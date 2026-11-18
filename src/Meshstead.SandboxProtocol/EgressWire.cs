@@ -12,9 +12,17 @@ public enum EgressKind { Connect, Http }
 /// One connection out of a workspace, as the sandbox service frames it for the core: the key of the socket it arrived on (never a
 /// key the workspace sent), what it asked for, and where. The egress token travels beside it on the wire and is never part of it, so
 /// no printed or logged preamble can hold the token. <see cref="Host"/> is as the workspace wrote it and may carry a secret; it is
-/// never written to a log as it is (the core writes "(a name carrying a key)" for one that does).
+/// never written to a log as it is (the core writes "(a name carrying a key)" for one that does), so the record's printed form leaves it out.
 /// </summary>
-public sealed record EgressPreamble(string Key, EgressKind Kind, string Host, int Port);
+public sealed record EgressPreamble(string Key, EgressKind Kind, string Host, int Port)
+{
+    /// <summary>Every member but <see cref="Host"/>, which may carry a secret, so no log template or exception message prints it.</summary>
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("Key = ").Append(Key).Append(", Kind = ").Append(Kind).Append(", Port = ").Append(Port);
+        return true;
+    }
+}
 
 /// <summary>
 /// Why the core refused a connection, or the sandbox service refused it before asking. Sent on the wire by name
@@ -49,19 +57,6 @@ public enum EgressRefusal
     BadRequest,
     /// <summary>The host, or the core, did not answer in time. Its figure is the seconds waited.</summary>
     Unreachable,
-}
-
-/// <summary>Why an allowed connection ended. Never on the wire and never stored: the core's record of a command's connections.</summary>
-public enum EgressEnd
-{
-    /// <summary>Either side closed it.</summary>
-    Closed,
-    /// <summary>No byte moved either way for the idle limit.</summary>
-    Idle,
-    /// <summary>The last command of its workspace ended.</summary>
-    CommandEnded,
-    /// <summary>Workspace network was turned off.</summary>
-    SwitchedOff,
 }
 
 /// <summary>
@@ -110,32 +105,34 @@ public static class EgressWire
     public const int MaxAnswerBytes = 64;
     public const int MaxHostLength = 255;
 
+    /// <summary>The shortest token either side reads or writes; a core or a sandbox set up with a shorter one frames and accepts nothing.</summary>
+    public const int MinTokenLength = 32;
+
     private static readonly FrozenDictionary<string, EgressRefusal> Codes =
         Enum.GetValues<EgressRefusal>().ToFrozenDictionary(c => c.ToString(), StringComparer.Ordinal);
 
     /// <summary>
-    /// The preamble line for <paramref name="preamble"/>, sent with <paramref name="token"/>; false, with nothing written, for a preamble
-    /// <see cref="TryParsePreamble"/> would refuse: a key that is not a workspace key, a host of other characters than letters, digits and
-    /// <c>. - _ : [ ]</c> or longer than <see cref="MaxHostLength"/>, a port outside 1 to 65535, an empty token or one with a character
-    /// outside printable ASCII, or a line over <see cref="MaxPreambleBytes"/>.
+    /// The preamble line for <paramref name="preamble"/>, sent with <paramref name="token"/>, when <see cref="TryParsePreamble"/> reads that
+    /// line back with that token as exactly <paramref name="preamble"/>; false, with nothing written, otherwise. The writer has no rule of
+    /// its own, so it cannot frame a line the reader refuses: a key that is not a workspace key, a host of other characters than letters,
+    /// digits and <c>. - _ : [ ]</c> or longer than <see cref="MaxHostLength"/>, a port outside 1 to 65535, a token shorter than
+    /// <see cref="MinTokenLength"/> or with a character outside printable ASCII, or a line over <see cref="MaxPreambleBytes"/>.
     /// </summary>
     public static bool TryFormatPreamble(EgressPreamble preamble, string token, [NotNullWhen(true)] out byte[]? line)
     {
         ArgumentNullException.ThrowIfNull(preamble);
         line = null;
-        if (!IsToken(token) || !WorkspaceKey.IsValid(preamble.Key) || KindText(preamble.Kind) is not { } kind || !IsHost(preamble.Host)
-            || preamble.Port is < 1 or > 65535)
-            return false;
-        var text = $"{Version} {token} {preamble.Key} {kind} {preamble.Host} {preamble.Port}\n";
-        if (text.Length > MaxPreambleBytes) return false;
-        line = Encoding.ASCII.GetBytes(text);
+        if (KindText(preamble.Kind) is not { } kind) return false;
+        var bytes = Encoding.ASCII.GetBytes($"{Version} {token} {preamble.Key} {kind} {preamble.Host} {preamble.Port}\n");
+        if (!TryParsePreamble(bytes, token, out var back) || back != preamble) return false;
+        line = bytes;
         return true;
     }
 
     /// <summary>
     /// The preamble in <paramref name="line"/> (its bytes up to and including the one <c>\n</c>), when it is exactly one this
     /// class writes and its token is <paramref name="token"/>, compared in fixed time. False for every other line, and for every line when
-    /// <paramref name="token"/> is empty: a core with no token accepts nothing.
+    /// <paramref name="token"/> is shorter than <see cref="MinTokenLength"/>: a core with no token, or a short one, accepts nothing.
     /// </summary>
     public static bool TryParsePreamble(ReadOnlySpan<byte> line, string token, [NotNullWhen(true)] out EgressPreamble? preamble)
     {
@@ -207,15 +204,6 @@ public static class EgressWire
         };
     }
 
-    /// <summary>The note the Network line adds for a connection that ended so; null when its end needs none.</summary>
-    public static string? Note(EgressEnd end) => end switch
-    {
-        EgressEnd.Closed or EgressEnd.Idle => null,
-        EgressEnd.CommandEnded => "cut when the command ended",
-        EgressEnd.SwitchedOff => "cut when workspace network was turned off",
-        _ => throw new ArgumentOutOfRangeException(nameof(end), end, null),
-    };
-
     internal static void CheckFigure(EgressRefusal why, int figure)
     {
         if (!Enum.IsDefined(why)) throw new ArgumentOutOfRangeException(nameof(why), why, null);
@@ -240,7 +228,7 @@ public static class EgressWire
         return Encoding.ASCII.GetString(body);
     }
 
-    private static bool IsToken(string? token) => !string.IsNullOrEmpty(token) && token.All(c => c is > ' ' and <= '~');
+    private static bool IsToken(string? token) => token is { Length: >= MinTokenLength } && token.All(c => c is > ' ' and <= '~');
 
     private static bool IsHost(string? host) =>
         host is { Length: > 0 and <= MaxHostLength } && host.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' or ':' or '[' or ']');

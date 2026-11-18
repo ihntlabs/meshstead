@@ -5,7 +5,7 @@ namespace Meshstead.Core.Tests.Egress;
 
 /// <summary>
 /// The egress wire between the sandbox service and the core: each line has one spelling, it reads back as it was written, and every
-/// other shape is refused. A preamble is read only with the core's own token, and a core with no token reads none.
+/// other shape is refused. A preamble is read only with the core's own token, and a core with no token, or a short one, reads none.
 /// </summary>
 public class EgressWireTests
 {
@@ -14,6 +14,9 @@ public class EgressWireTests
     private const string Room = "r-0123456789abcdef0123456789abcdef";
     private const string Scratch = "s-0123456789abcdef0123456789abcdef";
     private const string V = EgressWire.Version;
+
+    /// <summary>The shortest token read, 32 characters: written as a figure, not as the constant, so a changed minimum goes red.</summary>
+    private static readonly string Shortest = Token[..32];
 
     private static byte[] Ascii(string s) => Encoding.ASCII.GetBytes(s);
 
@@ -25,8 +28,9 @@ public class EgressWireTests
         { EgressKind.Connect, Person, "pypi.org", 443, Token },
         { EgressKind.Http, Room, "example.org", 80, Token },
         { EgressKind.Connect, Scratch, "[::1]", 443, Token },
-        { EgressKind.Connect, Person, "10.0.0.11", 8780, Token },
-        { EgressKind.Connect, Person, "Files_Pythonhosted.ORG", 1, Token },
+        { EgressKind.Connect, Person, "192.168.1.20", 8780, Token },
+        // The shortest token read, with case kept in the host.
+        { EgressKind.Connect, Person, "Files_Pythonhosted.ORG", 1, Shortest },
         { EgressKind.Connect, Person, new string('a', EgressWire.MaxHostLength), 65535, Token },
         // The longest line read: exactly 1,024 bytes.
         { EgressKind.Connect, Person, "pypi.org", 443, TokenFor(EgressWire.MaxPreambleBytes) },
@@ -43,6 +47,8 @@ public class EgressWireTests
         Encoding.ASCII.GetString(line).ShouldBe($"{V} {token} {key} {(kind == EgressKind.Connect ? "CONNECT" : "HTTP")} {host} {port}\n");
         EgressWire.TryParsePreamble(line, token, out var read).ShouldBeTrue();
         read.ShouldBe(preamble);
+        // Its printed form leaves the host out, which may carry a secret.
+        read.ToString().ShouldBe($"EgressPreamble {{ Key = {key}, Kind = {kind}, Port = {port} }}");
     }
 
     public static TheoryData<string, string> MalformedPreambles => new()
@@ -53,6 +59,8 @@ public class EgressWireTests
         { $"{V} {Token}x {Person} CONNECT pypi.org 443\n", Token },
         { $"{V}  {Person} CONNECT pypi.org 443\n", Token },
         { $"{V}  {Person} CONNECT pypi.org 443\n", "" },
+        // A matching token one character under the shortest read.
+        { $"{V} {Shortest[..^1]} {Person} CONNECT pypi.org 443\n", Shortest[..^1] },
         // A byte over 0x7E where the token has a "?", which ASCII decoding would read it as.
         { $"{V} egress-token-0123456789-abcdefghij\u00ffl {Person} CONNECT pypi.org 443\n", "egress-token-0123456789-abcdefghij?l" },
         // The line: unterminated, CRLF, a second line, spaces at either end, a tab, the wrong version, a field short or over.
@@ -101,18 +109,14 @@ public class EgressWireTests
         read.ShouldBeNull();
     }
 
+    /// <summary>The writer frames only what the reader reads back, so one row per field is enough: the reader's rows above hold the rest.</summary>
     public static TheoryData<string, EgressKind, string, int, string> Unwritable => new()
     {
         { "p-nope", EgressKind.Connect, "pypi.org", 443, Token },
         { Person, (EgressKind)7, "pypi.org", 443, Token },
-        { Person, EgressKind.Connect, "", 443, Token },
         { Person, EgressKind.Connect, "pypi org", 443, Token },
-        { Person, EgressKind.Connect, "user@pypi.org", 443, Token },
-        { Person, EgressKind.Connect, new string('a', EgressWire.MaxHostLength + 1), 443, Token },
         { Person, EgressKind.Connect, "pypi.org", 0, Token },
-        { Person, EgressKind.Connect, "pypi.org", 65536, Token },
         { Person, EgressKind.Connect, "pypi.org", 443, "" },
-        { Person, EgressKind.Connect, "pypi.org", 443, "has space" },
         { Person, EgressKind.Connect, "pypi.org", 443, TokenFor(EgressWire.MaxPreambleBytes + 1) },
     };
 
