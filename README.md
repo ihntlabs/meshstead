@@ -609,8 +609,8 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets
-one container there — no network, a read-only system, no privileges, only its own files — reused while in use and
-stopped after five idle minutes.
+one container there, with only its own files, reused while in use and removed after five idle minutes ("The workspace"
+below says what each kind of workspace can do).
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
@@ -710,9 +710,40 @@ and keep nothing readable by "other" that you would not hand to an agent.
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
 agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does is stopped with
-the container after five idle minutes. There is no network inside a workspace yet, so `pip install` and `npm install`
-do not work; that arrives with admin-granted capabilities. Sharing a file out of a workspace (the `share_file` tool's
+the container after five idle minutes. Sharing a file out of a workspace (the `share_file` tool's
 export) runs inside the workspace container and follows no links.
+
+### The workspace
+
+What an agent's terminal and code tools run in. The agent is told this in its prompt (the workspace block), so a change here
+and a change there go together.
+
+- **Network.** Only a person's own workspace, used from their private chat, has the internet. It goes out through the core's
+  guard, by name, over https (port 443) only: `git clone`, `npm install`, `pip install`, `dotnet restore` and `apt` work;
+  ssh, ping, plain http, other ports and the local network do not. A shared room's workspace and a scheduled check's have no
+  network, and neither has a person's workspace used from a shared room. An admin can turn the network off for the whole org
+  (Admin → Sandbox). Each command's result starts with its exit line, and the next line is a `Network:` line written by the
+  server, naming what the command connected to and what was refused. The server writes that line before the command's
+  output, so a `Network:` line further down is the command's own text.
+- **sudo.** Passwordless, in a person's own workspace only (above). Shared rooms and scheduled checks run as a user with no
+  sudo, a read-only system and no new privileges. A dev server in a person's workspace may listen below port 1024; the
+  agent is told to use 1024 and up, which works everywhere. In a person's own workspace a command that pipes a download into
+  a shell (`curl … | sh`) runs without an approval card, as `npm install`'s own scripts do; in a shared room it still asks.
+- **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
+  mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
+  `npm install -g` work as typed in a person's own workspace; a package that installs data files outside `/workspace`
+  (Jupyter, ipykernel) needs a venv under `/workspace` or `sudo pip install`, and a venv is the better habit for any project.
+  `execute_code` runs Python with `-P`, so the current directory is not on the import path and a planted `struct.py` cannot
+  stand in for the standard library.
+- **What persists.** `/workspace` persists, across conversations and across the container being recreated. Everything else
+  (apt packages, pip installs outside a venv, files outside `/workspace`, a dev server left running) lasts only while the
+  container exists, and the container is removed after 300 idle seconds (`Sandbox:IdleSeconds`), on an undo, when the workspace is deleted, or when the
+  runtime image or the sandbox's container settings change. The apt hook records what was installed by hand in
+  `/workspace/.meshstead/packages.txt`, but nothing installs those packages again yet, so the agent is told to keep its
+  install commands in a setup script under `/workspace`.
+- **Limits.** 2 GB of memory, 2 CPUs, 1024 processes and a 512 MB `/tmp` per container (see "Memory" below). A command
+  runs for up to 180 seconds by default. An admin can raise an agent's command time (Agents → Command time, `CommandSeconds`,
+  30 to 600 seconds) for a first `dotnet restore` or a large `apt install`; the call itself is given 30 seconds more, 630 at most.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
