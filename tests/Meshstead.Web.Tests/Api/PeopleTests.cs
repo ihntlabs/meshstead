@@ -80,8 +80,13 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         var body = await r.ReadAsTextAsync();
         r.Context.Response.StatusCode.ShouldBe(400, body);
         r.Context.Response.ContentType.ShouldNotBeNull().ShouldStartWith("application/problem+json");
-        using (var json = JsonDocument.Parse(body))
+        // The title is pinned on the number alone. Once the guest member leaves the enum (remove-guests Task 4) the name no longer parses,
+        // and Wolverine answers its own 400 for an unreadable body ("Invalid JSON format"); the number still parses and stays "Unknown role.".
+        if (role is int)
+        {
+            using var json = JsonDocument.Parse(body);
             json.RootElement.GetProperty("title").GetString().ShouldBe("Unknown role.");
+        }
         await using (var q = f.Query())
             (await q.Query<Person>().CountAsync()).ShouldBe(before, "no person is written");
     }
