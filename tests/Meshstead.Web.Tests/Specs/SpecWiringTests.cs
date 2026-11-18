@@ -1,4 +1,5 @@
 using System.Reflection;
+using ArchUnitNET.Loader;
 using Bobcat;
 
 namespace Meshstead.Web.Tests.Specs;
@@ -7,7 +8,7 @@ namespace Meshstead.Web.Tests.Specs;
 /// Trap: without Bobcat's generator (or with a spec that names no step), a specification records nothing and passes with no
 /// steps at all, so a test that cannot render cannot fail on what it says either. This finds every test in a
 /// <see cref="BobcatFeatureAttribute"/> class and requires the generator to have registered at least one step for it: a marker
-/// comment, a step helper or a projected assertion.
+/// comment or a step helper.
 /// </summary>
 public class SpecWiringTests
 {
@@ -28,8 +29,8 @@ public class SpecWiringTests
 
     /// <summary>
     /// Every class of specs on <see cref="MeshsteadSpec"/> is a <see cref="BobcatFeatureAttribute"/>. Without it, a <c>[Fact]</c> or
-    /// <c>[Theory]</c> in the class is never recorded, and outside a recording its steps' checks record nothing and fail nothing:
-    /// it passes whatever it claims. (A <c>[BobcatSpec]</c> opens a recording of its own, under a feature named after the class.)
+    /// <c>[Theory]</c> in the class is never recorded: it renders nothing, and its claims only throw. (A <c>[BobcatSpec]</c> opens a
+    /// recording of its own, under a feature named after the class.)
     /// </summary>
     [Fact]
     public void every_class_of_specs_is_a_feature()
@@ -41,6 +42,29 @@ public class SpecWiringTests
         specClasses.ShouldNotBeEmpty("control: there are classes of specs");
 
         specClasses.Where(t => !t.IsDefined(typeof(BobcatFeatureAttribute), inherit: false)).Select(t => t.Name).ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Outside a recording, Bobcat's <see cref="SpecAssert"/> records nothing and throws nothing, so a plain test whose claims go
+    /// through it passes whatever it claims. Claims go through <see cref="MeshsteadSpec"/>'s, which throw there; nothing else in
+    /// the suite calls <see cref="SpecAssert"/>. Read from the compiled code: a lambda, a closure or an async method counts as
+    /// its declaring type.
+    /// </summary>
+    /// <summary>By name, so this test does not depend on the type itself.</summary>
+    private const string SpecAssertType = "Bobcat.SpecAssert";
+
+    [Fact]
+    public void nothing_but_the_spec_base_calls_spec_assert()
+    {
+        var types = new ArchLoader().LoadAssemblies(typeof(SpecWiringTests).Assembly).Build().Types
+            .Where(t => t.Namespace.FullName.StartsWith("Meshstead", StringComparison.Ordinal));
+        var callers = types
+            .Where(t => t.Dependencies.Any(d => d.Target.FullName == SpecAssertType))
+            .Select(t => t.FullName.Split('+', '/')[0])
+            .Distinct().Order(StringComparer.Ordinal).ToList();
+
+        // The base itself is found, so the dependency is seen at all.
+        callers.ShouldBe([typeof(MeshsteadSpec).FullName!]);
     }
 
     /// <summary>Every test method of every <see cref="BobcatFeatureAttribute"/> class, with the identity Bobcat gives it.</summary>

@@ -94,20 +94,25 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// Every answer a search gives marks the chat as having read outside content (authority slice 2's rule for a tool that
     /// <see cref="ToolDefinition.BringsOutsideContent"/>), whatever the outcome: the chat has no mark before the call, and is marked
     /// at its answer after. Today's rule: a "not set up" answer and a refused query mark the chat too, although nothing was read.
+    /// The rows, in order: a search that answers, one the org has not set up, a query refused for carrying a key, and a search
+    /// service that is down. Each row says what it arranges and what it expects, down to how many requests reached the service.
     /// </summary>
     [BobcatTheory]
-    [BobcatExample("a search that answers", true, false, Query, "Succeeded", 1)]
-    [BobcatExample("a search the org has not set up", false, false, Query, "Failed", 0)]
-    [BobcatExample("a query refused for carrying a key", true, false, KeyShapedQuery, "Failed", 0)]
-    [BobcatExample("a search service that is down", true, true, Query, "Failed", 1)]
+    [BobcatExamples("""
+        | setUp | serviceDown | queryCarriesAKey | outcome   | requests |
+        | true  | false       | false            | Succeeded | 1        |
+        | false | false       | false            | Failed    | 0        |
+        | true  | false       | true             | Failed    | 0        |
+        | true  | true        | false            | Failed    | 1        |
+        """)]
     public async Task every_answer_of_a_search_marks_the_chat_as_having_read_outside_content(
-        bool setUp, bool down, string query, string outcome, int requests)
+        bool setUp, bool serviceDown, bool queryCarriesAKey, ToolOutcome outcome, int requests)
     {
         // Given an org whose agent may search, with the search set up or not, and its service up or down
         await AnOrgWhoseAgentMaySearch();
         if (setUp) await TheOrgSearchesWithBrave();
-        if (down) TheSearchServiceIsDown();
-        TheAgentWillSearchFor(query);
+        if (serviceDown) TheSearchServiceIsDown();
+        TheAgentWillSearchFor(queryCarriesAKey ? KeyShapedQuery : Query);
         // And a shared chat that has read nothing from outside
         await TheSharedChatHasReadNothingFromOutside();
 
@@ -157,8 +162,8 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public async Task TheSharedChatHasReadNothingFromOutside()
     {
         var chat = await ChatAsync(_people.GThread);
-        SpecAssert.Check<bool>("outside tracked", chat.OutsideTracked, true);
-        SpecAssert.Check<DateTimeOffset?>("read outside at", chat.ReadOutsideAt, null);
+        ClaimEqual("outside tracked", chat.OutsideTracked, true);
+        ClaimEqual<DateTimeOffset?>("read outside at", chat.ReadOutsideAt, null);
     }
 
     [When("the admin asks the agent in their private chat: {text}")]
@@ -180,7 +185,7 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     [Then("the search answers {outcome}, marked as from outside")]
-    public async Task TheSearchAnswersMarkedAsFromOutside(string outcome)
+    public async Task TheSearchAnswersMarkedAsFromOutside(ToolOutcome outcome)
     {
         var answers = await AnswersAsync();
         ThenExactly("tool answers", answers.Select(a => $"{a.CallId} {a.Outcome} outside: {a.Outside}"), $"c1 {outcome} outside: True");
@@ -189,8 +194,10 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Then("the shared chat is marked as having read outside content at the search's answer")]
     public async Task TheSharedChatIsMarkedAtTheSearchsAnswer()
     {
-        var answer = (await AnswersAsync()).ShouldHaveSingleItem();
-        SpecAssert.Check<DateTimeOffset?>("read outside at", (await ChatAsync(_people.GThread)).ReadOutsideAt, answer.At);
+        var answers = await AnswersAsync();
+        Claim(answers.Count == 1, $"the chat holds one tool answer; it holds {answers.Count}");
+        if (answers.Count == 1)
+            ClaimEqual<DateTimeOffset?>("read outside at", (await ChatAsync(_people.GThread)).ReadOutsideAt, answers[0].At);
     }
 
     [Then("no request reached a search service")]
@@ -200,7 +207,7 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public void TheSearchServiceWasAsked(int requests)
     {
         if (requests == 0) ThenNone("search requests", F.Search.Requests.Select(r => r.Url));
-        else SpecAssert.Check<int>("search requests", F.Search.Requests.Count, requests);
+        else ClaimEqual("search requests", F.Search.Requests.Count, requests);
     }
 
     [Then("the one request went to {url}, with no key in it")]
@@ -210,8 +217,8 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ThenExactly("search requests", sent.Select(r => r.Url), url);
         foreach (var r in sent)
         {
-            SpecAssert.Fact(!r.Headers.ContainsKey("X-Subscription-Token"), "the request carries no key header");
-            SpecAssert.Fact(!r.Headers.Values.Append(r.Url).Append(r.Body ?? "").Any(v => v.Contains(OtherOrgsKey)),
+            Claim(!r.Headers.ContainsKey("X-Subscription-Token"), "the request carries no key header");
+            Claim(!r.Headers.Values.Append(r.Url).Append(r.Body ?? "").Any(v => v.Contains(OtherOrgsKey)),
                 "the other org's key is nowhere in the request");
         }
     }

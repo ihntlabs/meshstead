@@ -9,7 +9,7 @@
     <BobcatSuppressTestSdkWarning>true</BobcatSuppressTestSdkWarning>
     <!-- BobcatProjectAssertions (a Shouldly call rendered as a step) stays off: in Bobcat.Generators 1.0.3 it fails the build
          with CS9159 on nullable Shouldly parameters, and with that warning suppressed the generated interceptor recurses until
-         the test host overflows its stack (docs/testing.md, "Traps"). A decorated test renders its marker comments. -->
+         the test host overflows its stack (docs/testing.md, "Traps"). Claims go through MeshsteadSpec instead. -->
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />
