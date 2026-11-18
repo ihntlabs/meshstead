@@ -772,6 +772,16 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
     runc 1.4.0, the spike's limits stated. **The `resolv.conf` bind is deleted** (coordinator ruling, 2026-11-18, from the spike), and
     the pip and npm config-file route (R6) is accepted by the coordinator, amended by the W1 probes (npm's file is `/usr/local/etc/npmrc`; pip needs the
     agent-owned system folders because of `PYTHONNOUSERSITE=1`; the image `PATH` has the system folders first); `p-` has exactly four mounts.
+14. **A live tunnel is not cut when a narrower command opens in the same workspace** (Decided, coordinator, 2026-11-18, from the E1-3
+    deep review's (3a)). A `p-` workspace serving a shared-room command (an audience of one) while a private chat's tunnel is open keeps
+    that tunnel; only new connections are refused (the AND of the windows). Never closed in milestone 1: the workspace's files already
+    carry data between a person's chats, so a cut would buy nothing over that channel, would kill the owner's own download, and would need
+    new copy. What is closed: a tunnel never outlives the commands it was decided under (E1-3, review finding 1). Revisit only if rooms
+    that share a key with private chats get network.
+15. **The held secrets are read once per command window, with the policy** (Decided, coordinator, 2026-11-18, from the E1-3 deep review's
+    (3b)). A refusal then costs no database read. A secret saved while a command runs is checked from the next window opened anywhere; the
+    residue is at most one log line and one Network line for that command, and a command that already holds the secret could send it in a
+    TLS body anyway. A fresh read per allowed connection is not added.
 
 ## Release checklist (not milestone 1; each must be true before a public release)
 

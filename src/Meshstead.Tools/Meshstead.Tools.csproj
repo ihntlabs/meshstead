@@ -13,5 +13,7 @@
   <ItemGroup>
     <!-- SecretKey.Bytes and SecretBox.UnwrapForTest are internal: the secrets key's bytes leave the module only for its tests. -->
     <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+    <!-- AttemptCap.Keys and EgressWindows.UnloggedKeys: the egress gate's sweeps of its per-workspace tables are tested there. -->
+    <InternalsVisibleTo Include="Meshstead.Core.Tests" />
   </ItemGroup>
 </Project>

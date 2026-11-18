@@ -134,7 +134,7 @@ public class EgressWireTests
         (EgressAnswer Answer, string Wire, string? Says)[] answers =
         [
             (EgressAnswer.Ok, "OK\n", null),
-            (EgressAnswer.No(EgressRefusal.Off), "NO Off\n", "workspace network is off; an admin can turn it on in Admin → Sandbox"),
+            (EgressAnswer.No(EgressRefusal.Off), "NO Off\n", "workspace network is off; an admin can turn it on for private chats in Admin → Sandbox"),
             (EgressAnswer.No(EgressRefusal.SharedRoom), "NO SharedRoom\n", "workspace network is off for this room"),
             (EgressAnswer.No(EgressRefusal.NoCommand), "NO NoCommand\n", "no command was running in this workspace"),
             (EgressAnswer.No(EgressRefusal.TooFast), "NO TooFast\n", "too many connection attempts; slow down"),
