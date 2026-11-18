@@ -4,7 +4,7 @@ import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
 export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null }
-export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive' }
+export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note?: string | null }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
 export const addPerson = (displayName: string, role: Role) =>
@@ -76,6 +76,16 @@ export type NetworkEntry = { id: string; host: string; port: number; addresses: 
 export const listNetwork = () => api<NetworkEntry[]>('/api/admin/network')
 /** Removes one address (204). 404 when it is already gone. */
 export const removeNetworkEntry = (id: string) => api(`/api/admin/network/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/**
+ * The org's web search setting. `kind` is `off` when none is set. `url` is a SearXNG server's address. The key itself is never sent:
+ * `keySet` says one is stored, and `keyLast4` is its last four characters (only for a key of 12 or more).
+ */
+export type SearchKind = 'off' | 'brave' | 'searxng'
+export type SearchView = { kind: SearchKind; url: string | null; keySet: boolean; keyLast4: string | null }
+export const getSearch = () => api<SearchView>('/api/admin/search')
+/** Saves the setting (204). An empty `apiKey` (null) keeps the stored key; `off` removes the setting. A 400 carries one plain sentence. */
+export const saveSearch = (input: { kind: SearchKind; url: string | null; apiKey: string | null }) => api('/api/admin/search', { method: 'PUT', body: input })
 
 export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
 /** A chat as the admin list shows it. The server sends no title: an admin picks a chat to delete without reading it. */
