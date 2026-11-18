@@ -430,7 +430,7 @@ describe('chat store', () => {
     chat.threads = [thread()]
     chat.messages = [{ messageId: 'm1', threadId: 't1', authorKind: 'Person', authorId: 'p1', authorName: 'member', text: 'hi', at: '2026-11-09T20:15:00Z', turnId: null }]
     chat.onTurnPart(part())
-    chat.approvals = [{ turnId: 'u1', callId: 'c1', agent: 'guest', tool: 'shell', arguments: '{}', reason: 'needs a command', owner: 'p1', ownerName: 'owner', target: 'person', canApprove: true, canDeny: true, requestedAt: '2026-11-09T20:16:00Z', expiresAt: '2026-11-09T20:46:00Z', canAllowTurn: false, canAlwaysAllow: false, standingLabel: null, turnLabel: null }]
+    chat.approvals = [{ turnId: 'u1', callId: 'c1', agent: 'jules', tool: 'shell', arguments: '{}', reason: 'needs a command', owner: 'p1', ownerName: 'owner', target: 'person', canApprove: true, canDeny: true, requestedAt: '2026-11-09T20:16:00Z', expiresAt: '2026-11-09T20:46:00Z', canAllowTurn: false, canAlwaysAllow: false, standingLabel: null, turnLabel: null }]
     expect(chat.messages).toHaveLength(1)
     expect(Object.keys(chat.parts)).toEqual(['u1'])
     expect(chat.approvals).toHaveLength(1)

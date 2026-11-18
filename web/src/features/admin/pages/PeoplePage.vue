@@ -42,7 +42,6 @@ const busy = computed(() => addPersonMutation.isPending.value)
 const roleHelp: Record<Role, string> = {
   Admin: 'Can add people, agents and rooms.',
   Member: `A full part of the ${nouns.org}.`,
-  Guest: "Sees only what's marked for guests.",
 }
 
 const error = computed(() =>
@@ -82,7 +81,6 @@ async function newLink(person: PersonSummary) {
                     <SelectGroup>
                       <SelectItem value="Member">Member</SelectItem>
                       <SelectItem value="Admin">Admin</SelectItem>
-                      <SelectItem value="Guest">Guest</SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>

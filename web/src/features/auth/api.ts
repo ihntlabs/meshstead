@@ -1,7 +1,7 @@
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser'
 import { api } from '@/shared/api/client'
 
-export type Role = 'Admin' | 'Member' | 'Guest'
+export type Role = 'Admin' | 'Member'
 export type Me = { personId: string; displayName: string; role: Role; orgName: string }
 
 export const getMe = () => api<Me>('/api/me')

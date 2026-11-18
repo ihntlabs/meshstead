@@ -68,12 +68,9 @@ const cartographer: Agent = { id: 'a1', displayName: 'The cartographer', soul: '
 async function mountPage(
   rooms: Room[],
   roomsRoute: Route = { status: 200, body: rooms },
-  guestsSeeEarlierFiles = false,
   opts: { me?: Person; extra?: Record<string, Route>; directory?: Room[]; open?: string; hold?: string } = {},
 ) {
   const table: Record<string, Route> = {
-    'GET /api/admin/room-settings': { status: 200, body: { guestsSeeEarlierFiles } },
-    'PUT /api/admin/room-settings': { status: 204 },
     'GET /api/admin/rooms': roomsRoute,
     'GET /api/people': { status: 200, body: [gardener, reader, admin] },
     'GET /api/agents': { status: 200, body: [cartographer] },
@@ -100,7 +97,7 @@ async function mountPage(
   wrappers.push(wrapper)
   // Every read the page starts on mount has come back, one way or the other.
   await until(() => {
-    for (const key of [keys.rooms.all(), keys.people.all(), keys.agents.all(), keys.rooms.settings()]) {
+    for (const key of [keys.rooms.all(), keys.people.all(), keys.agents.all()]) {
       expect(['success', 'error']).toContain(client.getQueryState(key)?.status)
     }
   })
@@ -166,38 +163,14 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect((wrapper.get('input#room-name').element as HTMLInputElement).value).toBe('')
   })
 
-  it('the_guest_files_option_shows_the_server_s_value_and_saves_a_change', async () => {
-    const { wrapper, calls, fetchMock } = await mountPage([])
+  it('the_page_asks_for_no_room_settings', async () => {
+    const { wrapper, calls } = await mountPage([room({ id: 'r1', name: 'Kitchen table', people: ['p1'] })])
 
-    const card = wrapper.get('[data-room-settings]')
-    expect(card.text()).toContain('Guests who join a shared room later can see files shared there before they joined.')
-    const box = card.get('button[role=checkbox]')
-    expect(box.attributes('data-state')).toBe('unchecked')
-
-    await box.trigger('click')
-    for (let i = 0; i < 4; i++) await flush()
-
-    const put = fetchMock.mock.calls.find(([input, init]) => init?.method === 'PUT' && String(input).endsWith('/api/admin/room-settings'))
-    expect(JSON.parse(put![1]!.body as string)).toEqual({ guestsSeeEarlierFiles: true })
-    // Read again after the save, so the box shows what the server holds.
-    expect(calls.filter((c) => c === 'GET /api/admin/room-settings')).toHaveLength(2)
-  })
-
-  it('a_setting_save_that_lost_a_race_shows_the_servers_plain_sentence_and_nothing_internal', async () => {
-    const { wrapper } = await mountPage([], undefined, false, {
-      extra: { 'PUT /api/admin/room-settings': { status: 409, body: { title: 'Conflict', status: 409, detail: 'This changed while it was being saved. Reload and try again.' } } },
-    })
-
-    await wrapper.get('[data-room-settings] button[role=checkbox]').trigger('click')
-    for (let i = 0; i < 4; i++) await flush()
-
-    expect(toast.error).toHaveBeenCalledWith('This changed while it was being saved. Reload and try again.')
-    expect(toast.success).not.toHaveBeenCalled()
-  })
-
-  it('the_guest_files_option_shows_on_when_the_server_says_so', async () => {
-    const { wrapper } = await mountPage([], undefined, true)
-    expect(wrapper.get('[data-room-settings] button[role=checkbox]').attributes('data-state')).toBe('checked')
+    // The rooms and the create form are drawn, and no shared-room setting was asked for or is shown.
+    expect(wrapper.get('[data-room="r1"]').text()).toContain('Kitchen table')
+    expect(calls.filter((c) => c.includes('/api/admin/room-settings'))).toEqual([])
+    expect(wrapper.find('[data-room-settings]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('earlier files')
   })
 
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
@@ -251,7 +224,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   }
 
   it('an_admin_deletes_a_chat_by_its_date_and_time', async () => {
-    const { wrapper, calls, fetchMock, chat, client } = await mountPage(oneRoom, undefined, false, {
+    const { wrapper, calls, fetchMock, chat, client } = await mountPage(oneRoom, undefined, {
       extra: {
         'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows },
         // The admin is not in the room, so the server declines to count.
@@ -316,7 +289,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     const zone = process.env.TZ
     process.env.TZ = 'Asia/Tokyo'
     try {
-      const { wrapper } = await mountPage(oneRoom, undefined, false, { extra: { 'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows } } })
+      const { wrapper } = await mountPage(oneRoom, undefined, { extra: { 'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows } } })
       await openChats(wrapper)
       await until(() => expect(wrapper.findAll('[data-room="r1"] [data-chat-line]').map((l) => l.text())).toEqual([
         'Started 13 November 2026, 00:45',
@@ -334,7 +307,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     const threadRoutes = { 'GET /api/admin/rooms/r1/threads': { status: 200, body: chatRows } } satisfies Record<string, Route>
 
     it('is_held_while_the_counts_are_being_read_and_says_nothing_is_withheld', async () => {
-      const { wrapper, calls, release } = await mountPage(inRoom, undefined, false, { extra: threadRoutes, hold: 'GET /api/threads/c1/loss' })
+      const { wrapper, calls, release } = await mountPage(inRoom, undefined, { extra: threadRoutes, hold: 'GET /api/threads/c1/loss' })
       await askToDelete(wrapper)
       await until(() => expect(calls).toContain('GET /api/threads/c1/loss'))
       await until(() => expect(dialog()?.querySelector('[data-reading]')).not.toBeNull())
@@ -351,7 +324,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     })
 
     it('stays_held_when_the_counts_cannot_be_read', async () => {
-      const { wrapper, calls } = await mountPage(inRoom, undefined, false, {
+      const { wrapper, calls } = await mountPage(inRoom, undefined, {
         extra: { ...threadRoutes, 'GET /api/threads/c1/loss': { status: 500, body: { title: 'The server could not count.' } } },
       })
       await askToDelete(wrapper)
@@ -365,7 +338,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
 
     it('does_not_leave_the_chat_menu_waiting_on_a_withheld_answer_it_never_asked_for', async () => {
       // The admin page has just been refused counts for c1 (it is not in the room): that null is cached.
-      const { wrapper, table, client, pinia } = await mountPage(oneRoom, undefined, false, {
+      const { wrapper, table, client, pinia } = await mountPage(oneRoom, undefined, {
         extra: { ...threadRoutes, 'GET /api/threads/c1/loss': { status: 404 } },
       })
       await askToDelete(wrapper)
@@ -397,7 +370,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   })
 
   it('a_room_with_no_chats_says_so', async () => {
-    const { wrapper } = await mountPage(oneRoom, undefined, false, {
+    const { wrapper } = await mountPage(oneRoom, undefined, {
       extra: { 'GET /api/admin/rooms/r1/threads': { status: 200, body: [] } },
     })
     await openChats(wrapper)
@@ -405,7 +378,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   })
 
   it('a_failed_chat_list_says_so', async () => {
-    const { wrapper } = await mountPage(oneRoom, undefined, false, {
+    const { wrapper } = await mountPage(oneRoom, undefined, {
       extra: { 'GET /api/admin/rooms/r1/threads': { status: 500, body: { title: 'The chats could not be read.' } } },
     })
     await openChats(wrapper)
@@ -445,7 +418,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     it.each(cases)('$action', async ({ archived, inRoom, call, run }) => {
       const { wrapper, calls } = await mountPage(
         [room({ id: 'r1', name: 'Kitchen table', people: inRoom ? ['p1', 'p2', 'p-admin'] : ['p1', 'p2'], owner: 'p1', archivedAt: archived ? FIXED_AT : null, archivedBy: archived ? 'p-admin' : null })],
-        undefined, false, { me: admin, extra: roomRoutes },
+        undefined, { me: admin, extra: roomRoutes },
       )
       expect(calls.filter((c) => c === 'GET /api/admin/rooms')).toHaveLength(1)
       await openMenu(wrapper, 'Kitchen table')
@@ -458,7 +431,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     it('deleting_from_the_admin_page_withholds_the_counts_and_leaves_an_open_room_alone', async () => {
       const elsewhere = room({ id: 'r9', name: 'Elsewhere', people: ['p-admin'], owner: 'p-admin' })
       const { wrapper, chat, calls, client } = await mountPage(
-        [room({ id: 'r1', name: 'Kitchen table', people: ['p1', 'p2'] })], undefined, false,
+        [room({ id: 'r1', name: 'Kitchen table', people: ['p1', 'p2'] })], undefined,
         { extra: roomRoutes, directory: [elsewhere], open: 'r9' },
       )
       await openMenu(wrapper, 'Kitchen table')

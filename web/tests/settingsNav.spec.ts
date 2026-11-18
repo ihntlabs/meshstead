@@ -14,7 +14,7 @@ vi.mock('@/shared/realtime/hub', () => ({
   createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
 }))
 
-type Role = 'Member' | 'Admin' | 'Guest'
+type Role = 'Member' | 'Admin'
 
 /** A fresh Pinia with the given person already signed in, without any network. */
 function signIn(role: Role, orgName: string) {
@@ -111,14 +111,6 @@ describe('the settings space', () => {
       '/admin/approvals',
     ])
     expect(links.at(-1)!.text()).toContain('Always allowed (everyone)')
-  })
-
-  it('a_guest_is_not_shown_the_jobs_page_they_cannot_use', async () => {
-    const wrapper = await mountNav('Guest')
-
-    const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
-    expect(hrefs).not.toContain('/settings/jobs')
-    expect(hrefs).toContain('/settings/approvals')
   })
 
   it('the_org_section_falls_back_to_the_noun_when_the_org_has_no_name', async () => {

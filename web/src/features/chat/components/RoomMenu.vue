@@ -34,8 +34,8 @@ const me = computed(() => session.me?.personId ?? null)
 const isMember = computed(() => me.value !== null && props.room.people.includes(me.value))
 const isOwner = computed(() => me.value !== null && props.room.owner === me.value)
 const archived = computed(() => props.room.archivedAt !== null)
-/** Who the room could be handed to: a member who is not a guest and does not already look after it. */
-const candidates = computed(() => chat.people.filter((p) => props.room.people.includes(p.id) && p.id !== me.value && p.id !== props.room.owner && p.role !== 'Guest'))
+/** Who the room could be handed to: someone in it, other than the person asking and whoever already looks after it. */
+const candidates = computed(() => chat.people.filter((p) => props.room.people.includes(p.id) && p.id !== me.value && p.id !== props.room.owner))
 
 const message = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback)
 /** The room, the directory, what the room menus read and the admin list of rooms are all read again after a change. */

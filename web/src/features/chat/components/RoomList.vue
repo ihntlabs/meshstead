@@ -22,8 +22,8 @@ const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind ===
 const showArchived = ref(false)
 /** The archived list the toggle shows and hides. */
 const archivedId = useId()
-/** Anyone but a guest may start a shared room. */
-const canStartRoom = computed(() => session.me !== null && session.me.role !== 'Guest')
+/** Anyone signed in may start a shared room. */
+const canStartRoom = computed(() => session.me !== null)
 const starting = ref(false)
 function opened(roomId: string) {
   starting.value = false
