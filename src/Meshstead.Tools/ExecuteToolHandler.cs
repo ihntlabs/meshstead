@@ -42,25 +42,25 @@ public static class ExecuteToolHandler
         {
             // Its visibility was decided once, with its artifact's: never worked out again.
             Final final => final.Reply,
-            // Every answer that is not final carries what its tool declares, whatever the outcome: one given before the tool ran (a
-            // refusal, a failed need, a late start), an earlier run's, and one for a tool that stopped, timed out or threw. One for a
-            // tool that is not registered carries nothing.
-            ToolExecuted done => await FinalAsync(registry.TryGet(cmd.Call.Tool, out var tool) ? Stamped(done, tool.Definition, null) : done,
-                cmd, scopes, logger, ct),
+            // Marked as from outside, or not, where its result was (Stamped): an earlier run's answer as it was stored, a throw with its
+            // tool's mark, and every other answer (given before the tool ran, or for a tool that stopped, timed out or gave nothing) unmarked.
+            ToolExecuted done => await FinalAsync(done, cmd, scopes, logger, ct),
             _ => answer,
         };
     }
 
     /// <summary>
-    /// <paramref name="reply"/> marked as from outside (<see cref="ToolExecuted.Outside"/>) when its tool declares outside content
-    /// (<see cref="ToolDefinition.BringsOutsideContent"/>, whatever the outcome) or <paramref name="result"/> says it came from outside
-    /// (<see cref="ToolResult.FromOutside"/>). The one definition of a result from outside. It only ever adds the mark, so stamping a
-    /// reply twice changes nothing. <see cref="Handle"/> stamps the definition's arm on every answer that is not final; the result's
-    /// arm is stamped inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer,
-    /// so a redelivery answered from that run carries the mark too.
+    /// <paramref name="reply"/> marked as from outside (<see cref="ToolExecuted.Outside"/>) when <paramref name="result"/> holds what
+    /// the tool read: it succeeded and its tool declares outside content (<see cref="ToolDefinition.BringsOutsideContent"/>), or it says
+    /// it came from outside (<see cref="ToolResult.FromOutside"/>, a failure carrying a site's own words included). The one definition of
+    /// a result from outside. Every other answer is a sentence of this server's own (a refusal, a failure the tool wrote, a timeout) and
+    /// read nothing, so it is never marked: a search that was never sent, or that no service answered, leaves the chat as it was. A
+    /// tool's exception text is not the server's own sentence, so it keeps its tool's mark (the throw in <see cref="InvokeAsync"/>). Stamped
+    /// only inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer, so a
+    /// redelivery answered from that run carries the mark too.
     /// </summary>
-    private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult? result) =>
-        reply with { Outside = reply.Outside || def.BringsOutsideContent || result?.FromOutside == true };
+    private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult result) =>
+        reply with { Outside = reply.Outside || (def.BringsOutsideContent && result.Outcome == ToolOutcome.Succeeded) || result.FromOutside };
 
     /// <summary>An answer already given its final visibility (a spilled result's, shared with its artifact).</summary>
     private sealed record Final(ToolExecuted Reply);
@@ -269,7 +269,8 @@ public static class ExecuteToolHandler
         catch (Exception e)
         {
             logger.LogWarning(e, "Tool {Tool} failed on call {CallId} for turn {TurnId}", def.Name, cmd.Call.CallId, cmd.TurnId);
-            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room), running, false);
+            // Not a sentence of this server's own: it keeps its tool's mark (Stamped).
+            return (Reply(cmd, ToolOutcome.Failed, Cut(e.Message, MaxErrorChars), room) with { Outside = def.BringsOutsideContent }, running, false);
         }
 
         if (result is null)
@@ -306,14 +307,13 @@ public static class ExecuteToolHandler
         var text = result.Content ?? "";
         if (notes.Length > 0)
             text = text + "\n" + notes;
-        // Only the two returns with a result are stamped here: Handle stamps the definition's arm on every other answer, which is not final.
+        // The two returns with a result are the only answers stamped: nothing else the model is shown was read.
         var cap = ResultCap(settings, cmd);
         if (text.Length <= cap)
             return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
 
         // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
-        // stamped before SpillAsync makes its final copy: the answer is final, so Handle does not stamp it again, and a write's run
-        // stores it marked.
+        // stamped before SpillAsync makes its final copy, so a write's run stores it marked.
         var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
             with { Parts = shown }, def, result);
         return (await SpillAsync(cut, text, cmd, ctx, services, scopes, settings, cap, clock, logger, ct), running, true);

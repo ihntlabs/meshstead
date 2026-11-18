@@ -74,8 +74,12 @@ public class StoredEnumTests
     [Theory]
     [InlineData(OrgRole.Admin, 0)] // Person
     [InlineData(OrgRole.Member, 1)]
-    [InlineData(OrgRole.Guest, 2)]
     public void org_role_numbers_never_change(OrgRole value, int stored) => ((int)value).ShouldBe(stored);
+
+    /// <summary>2 was a role that was removed: a stored 2 is a role this build does not know, so it must never mean one again. A new
+    /// role takes 3 or more.</summary>
+    [Fact]
+    public void org_role_2_is_never_reused() => Enum.IsDefined(typeof(OrgRole), 2).ShouldBeFalse();
 
     [Theory]
     [InlineData(VisibilityPreset.Open, 0)] // Organization

@@ -338,6 +338,8 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
 
         reply.Outcome.ShouldBe(ToolOutcome.Failed);
         reply.Content.ShouldBe($"ok.example sent {contentType}, which isn't text, so web_fetch can't read it.");
+        // The type is the site's own word: a failure after the site answered is from outside.
+        reply.Outside.ShouldBeTrue();
     }
 
     [Fact]

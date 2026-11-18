@@ -246,7 +246,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             ? approvedKey[ComposedHostKeyPrefix.Length..]
             : null;
         var answer = await FetchCoreAsync(raw!, known, onlyHost, ct);
-        return answer.Error is { } error ? ToolResult.Fail(error, room) : ToolResult.Ok(answer.Text!, room);
+        // A failure here can carry what the site sent (the type of its answer, the host it redirected to): from outside, as a page is.
+        return answer.Error is { } error ? ToolResult.Fail(error, room) with { FromOutside = true } : ToolResult.Ok(answer.Text!, room);
     }
 
     /// <summary>
