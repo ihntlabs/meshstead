@@ -49,7 +49,7 @@ One Marten document, with optimistic concurrency and indexes on `Owner` and `(St
 | `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
 | `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
 | `Check` | Optional: `{ Fetch: up to 3 URLs, Script: text up to 8,000 characters }`, exactly as in the approved call (§5) |
-| `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page with a step-up |
+| `OnCard`; `Approvals`, `YoloSince` | `wait` (default) or `skip` (§7C). **S2:** `ask` or `yolo`, set on the Jobs page ~~with a step-up~~ (no passkey: withdrawn 2026-11-18, see §7 (B)) |
 | `ThreadId` | The owner's "Briefs & alerts" chat with that agent, created on first run |
 | `State` | `on`, `paused` (by whom, why), or `done` (a finished one-shot, deleted after 7 days) |
 | `NextRunAt` | UTC, computed by code only |
@@ -218,12 +218,13 @@ Failure notices (§6) are always `normal`: a broken job is not a 3am emergency.
 
 **(B) A job's approval mode, `ask` (default) or `yolo`.** Yolo is an approval mode a job or a person's chat holds;
 the rules and floors are in `2026-11-16-approval-modes-design.md`. Job-specific parts only:
-- **Set on the Jobs page, never by the model**: `PUT /api/jobs/{id}/approval-mode`, with a passkey step-up (new:
-  `origin/dev` uses passkeys only to sign in) and the acknowledgement in approval modes §2, which names what yolo
+- **Set on the Jobs page, never by the model**: `PUT /api/jobs/{id}/approval-mode`, ~~with a passkey step-up (new:
+  `origin/dev` uses passkeys only to sign in) and~~ with the acknowledgement in approval modes §2, which names what yolo
   can do, tools gained later included. `job_manage` has no mode argument. A yolo badge shows on the page and posts.
 - **Read live from the `Job` at each call**, unlike the speaker. A paused or deleted job reads Ask; an update to its
-  instruction, check or agent returns it to Ask. **Decided (Jeff, 2026-11-16):** jobs keep the step-up, and tools
-  the agent gains later are covered (the page shows the current tool list; approval modes §5).
+  instruction, check or agent returns it to Ask. **Decided (Jeff, 2026-11-16):** ~~jobs keep the step-up, and~~ tools
+  the agent gains later are covered. **Withdrawn 2026-11-18:** the step-up, under Jeff's "ask and done" (2026-11-17); to be
+  confirmed (HA-first plan, question 3). Tools gained later stay covered (the page shows the current tool list; approval modes §5).
 - **A floor card stops the job** until answered (§4): the Jobs page shows "waiting for you since 02:10", the card's
   `RequestedAt` from the thread's pending approvals. Built first thing in S2; S1's done-when jobs need no writes.
 
@@ -244,7 +245,7 @@ over budget, done, yolo); actions pause/resume, run now, edit in chat, approvals
 **The API** (Wolverine.HTTP, one endpoint per file; create and update only through chat and the card): `GET
 /api/jobs` (the rows hold what the page shows, not the script text), `POST /api/jobs/{id}/pause`, `POST
 /api/jobs/{id}/resume` (recomputes from now, no backfill, as Wolverine's own resume), `POST /api/jobs/{id}/run`
-(`RunId = Hash(job, "manual", requestedAt)`, refused while running), `PUT /api/jobs/{id}/approval-mode` (step-up,
+(`RunId = Hash(job, "manual", requestedAt)`, refused while running), `PUT /api/jobs/{id}/approval-mode` (~~step-up,~~
 §7), `DELETE /api/jobs/{id}`, and `PUT /api/admin/jobs-paused`.
 
 ## 9. Acceptance scenarios
@@ -279,7 +280,7 @@ over budget, done, yolo); actions pause/resume, run now, edit in chat, approvals
   (price, shipping-status and advisory/CVE watches) and model briefs that need no connection. **Not yet:** mail
   sweeps and inbox polls, anything needing a token (issue-tracker watch), and host maintenance scripts (backups,
   memory reconciliation), which are not jobs.
-- **S2, built next with nothing queued between:** a job's yolo mode with its passkey step-up (§7), Telegram, quiet
+- **S2, built next with nothing queued between:** a job's yolo mode ~~with its passkey step-up~~ (§7; no passkey), Telegram, quiet
   hours on `Person` (default 21:00–07:00), `Notify` (§7), and one shadowed Hermes web watcher matching for three
   days. **S1 + S2 meet roadmap M2** ("a reminder reaches the right person on Telegram, outside quiet hours only,
   exactly once; and one shadowed Hermes job has matched for three days").

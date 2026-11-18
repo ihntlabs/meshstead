@@ -11,6 +11,9 @@ Owner rulings stand: one person owns a connection; the model never holds a secre
 
 - **Adopted.** This document is the direction; the three earlier specs are archived reference.
 - **Fastmail first.** Release 1 is mail on Fastmail with an app password (IMAP/SMTP, or JMAP if simpler to build and test; decide in the release-1 plan). Gmail with OAuth (using the owner's own Google project) and Calendar follow in release 2 or later.
+- **Home Assistant first (Jeff, 2026-11-17)**, then Fastmail, on the same core: `docs/superpowers/plans/2026-11-18-connections-ha-first.md`.
+  A connection is bound to recorded origins; a LAN address is reachable only as an internal destination an admin allowed on
+  the connect card.
 - **Six floors agreed** (section 4). A card tap approves a follow-up (`schedule_followup`); no passkey step-up in v1.
 - The Google spike S1 is not urgent while Fastmail comes first; start it when release 2 is planned.
 
@@ -141,7 +144,7 @@ switch, if wanted: **"Members may 'Always allow' sends"** (default on).
 - **Intent notes (one line each, not designed):** secrets in sandbox runs (placeholders at an egress proxy,
   core §7). Calendar tools (the same card, with `StandingKey` = calendar). Customer-service inbox
   (mailbox §7). A person's own model key. Password-manager import. Microsoft. Hosted Google client. Telegram
-  paste handling. LAN mail servers (needs `GuardedConnector` and an admin allowlist).
+  paste handling. LAN mail servers (~~needs `GuardedConnector` and an admin allowlist~~ through internal destinations, 2026-11-18).
 - **Kept as reference, not plan:** core §1 (encryption), §3g (Google wizard), §4 (OAuth), §8 (leak table),
   mailbox §2 (inbound authentication), for when their release comes.
 
