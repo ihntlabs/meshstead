@@ -216,6 +216,39 @@ npm pack --silent && mv *.tgz ..
     }
 
     /// <summary>
+    /// A package that is alone in the agent's pip folder can be reinstalled (and so upgraded or removed). Without a file of the
+    /// image's own beside it, pip's uninstall sees a folder that holds nothing but this package's files and moves the whole
+    /// folder aside, which is a rename inside root's <c>python3.13</c> folder: <c>[Errno 13] Permission denied</c>. A
+    /// single-module wheel with no dependencies is the shape that reaches it. Local files only.
+    /// </summary>
+    [Fact]
+    public async Task a_package_alone_in_the_pip_folder_can_be_reinstalled()
+    {
+        var id = await StartAsync();
+        var make = await ExecAsync(id, "10001:10001", """
+mkdir -p /tmp/w && cd /tmp/w
+python3 - <<'PY'
+import zipfile
+with zipfile.ZipFile('owsolo-1.0-py3-none-any.whl', 'w') as z:
+    z.writestr('owsolo.py', 'answer = 42\n')
+    z.writestr('owsolo-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\nName: owsolo\nVersion: 1.0\n')
+    z.writestr('owsolo-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+    z.writestr('owsolo-1.0.dist-info/RECORD', '')
+PY
+""");
+        make.Exit.ShouldBe(0, make.Describe("make a single-module wheel"));
+
+        // A fresh container: this is the only package in the pip folder.
+        var first = await ExecAsync(id, "10001:10001", "cd /tmp/w && pip install --no-index --find-links /tmp/w owsolo");
+        first.Exit.ShouldBe(0, first.Describe("pip install owsolo"));
+
+        var again = await ExecAsync(id, "10001:10001", "cd /tmp/w && pip install --force-reinstall --no-index --find-links /tmp/w owsolo");
+        again.Exit.ShouldBe(0, again.Describe("pip install --force-reinstall owsolo"));
+        var imported = await ExecAsync(id, "10001:10001", "python3 -c 'import owsolo; print(owsolo.answer)'");
+        imported.Lines.ShouldBe(["42"], imported.Describe("import the reinstalled wheel"));
+    }
+
+    /// <summary>
     /// The list a workspace keeps: an install made by hand (a local .deb: no network) lands in
     /// /workspace/.meshstead/packages.txt, alone (not one package of the image's own), the folder and file belong to the
     /// agent, and a removal takes it off again.

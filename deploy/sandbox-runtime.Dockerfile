@@ -120,8 +120,13 @@ RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /
 # /usr/local/bin first, so a file the agent puts in either runs as root under sudo. A change that withdraws sudo from a
 # workspace with a writable root must withdraw this ownership with it. The read-only profiles (shared rooms, scratch) never get it
 # to use: their root cannot be written.
+#
+# The root-owned file in the site is deliberate (empty, never imported, and not a .pth). When a single-module package is the
+# only thing in the site, pip's uninstall (reinstall, upgrade, remove) moves the whole site folder aside: a rename inside root's
+# python3.13 folder, which the agent cannot write ("[Errno 13] Permission denied"). /usr/local/bin already holds other files.
 RUN site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
  && install -d -o 10001 -g 10001 "$site" \
+ && touch "$site/.meshstead-keep" \
  && chown 10001:10001 /usr/local/bin
 
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/.local/bin:/workspace/.npm-global/bin:/workspace/.local/share/mise/shims:/workspace/.dotnet/tools
