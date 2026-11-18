@@ -21,7 +21,7 @@ namespace Meshstead.Web.Tests.Specs;
 public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 {
     private Guid _admin, _a, _b, _c, _d, _e;
-    private Guid _org, _room, _privateRoom, _roomChat, _privateChat;
+    private Guid _org, _otherOrg, _room, _privateRoom, _roomChat, _privateChat;
     private readonly Dictionary<string, Guid> _people = [];
 
     // ---------------------------------------------------------------- F1: the read floor
@@ -49,7 +49,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await AnOrgWithPeople();
         // And a shared room S of A and D, and A's private chat
         await ASharedRoomOfAAndD();
-        // And four commands each connected to a host of its own, R3 heard by A alone and R4 after S's workspace took a tag only A may read
+        // And four commands each connected to a host of its own, R3 heard by A alone and R4 after S's workspace took a tag only A may read, and a stray row of another org with A's scope
         await FourCommandsEachConnectedToAHostOfTheirOwn();
         // And B joined S afterwards and D left it
         await BJoinedAndDLeft();
@@ -179,7 +179,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await F.CreateAgentAsync(_admin, provider: "fake", tools: ["terminal"]);
 
         _e = Guid.NewGuid();
-        var otherOrg = Guid.NewGuid();
+        var otherOrg = _otherOrg = Guid.NewGuid();
         await using (var session = F.Host.DocumentStore().LightweightSession())
         {
             session.Store(new Organization { Id = otherOrg, Name = "Other org" });
@@ -228,7 +228,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     // ---------------------------------------------------------------- Steps: the commands
 
-    [Given("four commands each connected to a host of their own, R3 heard by A alone and R4 after S's workspace took a tag only A may read")]
+    [Given("four commands each connected to a host of their own, R3 heard by A alone and R4 after S's workspace took a tag only A may read, and a stray row of another org with A's scope")]
     public async Task FourCommandsEachConnectedToAHostOfTheirOwn()
     {
         await OnlyAMayReadTagT();
@@ -244,6 +244,11 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             await session.SaveChangesAsync();
         }
         await CommandAsync("r4.test", _room, _roomChat, [_a, _d]);
+        // A stray row of another org that carries the scope of A (no command makes one): A never reads it
+        var stray = Stored("stray.test", $"person:{_a}", F.Clock.GetUtcNow());
+        stray.OrgId = _otherOrg;
+        stray.Rows = [new NetworkUseRow { Host = "stray.test", Port = 443, Count = 1 }];
+        await StoreAsync(stray);
     }
 
     /// <summary>

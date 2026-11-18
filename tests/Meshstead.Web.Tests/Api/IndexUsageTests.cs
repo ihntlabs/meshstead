@@ -109,7 +109,8 @@ public class IndexUsageTests(MeshsteadFixture f)
         var room = Guid.NewGuid();
 
         // The list (NetworkUseStore.ListAsync), written as it writes it: the org, the last 30 days up to the moment of the read, and the scope
-        // arm (the person's scope and the scopes of their rooms: an IN list), newest first, one batch at a time. The composite leads with the scope.
+        // arm (the person's scope and the scopes of their rooms: an IN list), newest first, one batch at a time. The composite leads with the scope, so it serves
+        // the IN list and both time bounds; the order is made by a sort over the person's own rows of the 30 days (an IN list does not come out of it in time order).
         var orgId = Guid.NewGuid();
         var now = DateTimeOffset.UtcNow;
         List<string> scopes = [scope, $"room:{Guid.NewGuid()}", $"room:{Guid.NewGuid()}"];

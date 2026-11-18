@@ -138,7 +138,9 @@ Today 14:02 · Research agent · Private · Open chat
 ```
 
 - "Private" or the room's name, from the rooms list the client already holds ("A room" when it is not there). The
-  answer carries ids only, no title. "Open chat" links by room and thread id; the time identifies the turn.
+  answer carries ids only, no title. (As built: `{ blocks, capped }`; a block says `private` when its row's scope is the person's own,
+  so a one-person-audience row in a shared room reads "Private", and carries `roomId` and `threadId` for "Open chat"; a row's host is
+  already `(a name carrying a key)` where the verdict says so, and a refusal is already its sentence.) "Open chat" links by room and thread id; the time identifies the turn.
 - The "more" line shows the remainder: the totals minus the rows shown. The window keeps its first 32 hosts
   (`RowLocked`, `:432`), so a command that touches 32 harmless hosts first still cannot send the rest unseen.
 - Sizes follow `NetworkLine.Size` (decimal units), mirrored in one small web helper; a refusal uses the Network line's
