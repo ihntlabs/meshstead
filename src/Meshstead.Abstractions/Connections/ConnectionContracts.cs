@@ -82,6 +82,16 @@ public sealed class ConnectionUse : IDisposable
     /// <summary>The signing client; null when the connection is not usable (see <see cref="Refusal"/>).</summary>
     public HttpClient? Http { get; init; }
 
+    /// <summary>The connection's id: what a standing approval for it is keyed by. <see cref="Guid.Empty"/> when it is not usable.</summary>
+    public Guid ConnectionId { get; init; }
+
+    /// <summary>
+    /// The recorded origin, as its canonical text (<c>http://10.0.0.20:80</c>), of a kind that asks for an address: what a standing
+    /// approval for it is keyed by. <see cref="Http"/>'s <c>BaseAddress</c> is not that text (it drops a default port). Null for a
+    /// catalog kind, and when the connection is not usable.
+    /// </summary>
+    public string? Origin { get; init; }
+
     /// <summary>What the connection shows as: for the card and for the tool's own lines.</summary>
     public string? Account { get; init; }
 
