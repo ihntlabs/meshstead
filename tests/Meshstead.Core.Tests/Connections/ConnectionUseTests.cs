@@ -135,6 +135,23 @@ public class ConnectionUseTests
         e.Message.ShouldBe("Meshstead may not reach api.catalog.example:443 now: its address changed or an admin removed it. Connect Catalog service again.");
     }
 
+    [Theory]
+    [InlineData("http://ha.lan:8123/", "192.168.1.40:8123")]          // the use's destination: at its pinned address
+    [InlineData("http://public.example:8123/", "93.184.216.34:8123")] // anything else: by the public rules, never under the destination
+    public async Task the_transport_applies_a_destination_only_to_its_own_host_and_port(string url, string dialled)
+    {
+        var dials = new List<string>();
+        var connector = new GuardedConnector(new MapResolver(("ha.lan", "192.168.1.40"), ("public.example", "93.184.216.34")), new HashSet<string>(),
+            (endpoint, _) => { dials.Add(endpoint.ToString()); return ValueTask.FromResult<Stream>(new MemoryStream()); }, GuardFloor.None);
+        using var invoker = new HttpMessageInvoker(GuardedConnectionTransport.CreateHandler(connector,
+            [new ApprovedDestination("ha.lan", 8123, [IPAddress.Parse("192.168.1.40")])]));
+
+        // The dial gives an empty stream, so no answer comes (the handler tries a new connection a few times): only where it dialled matters.
+        await Should.ThrowAsync<HttpRequestException>(() => invoker.SendAsync(new HttpRequestMessage(HttpMethod.Get, url), CancellationToken.None));
+
+        dials.Distinct().ShouldBe([dialled]);
+    }
+
     private static Origin OriginOf(string text)
     {
         Origin.TryParse(text, out var origin).ShouldBeTrue(text);
@@ -145,6 +162,15 @@ public class ConnectionUseTests
     {
         var config = new ConfigurationBuilder().Build();
         return new ServiceCollection().AddSingleton<IConfiguration>(config).AddSingleton(resolver).AddMeshsteadTools(config).BuildServiceProvider();
+    }
+
+    /// <summary>Each name answers its one address; any other is not found.</summary>
+    private sealed class MapResolver(params (string Host, string Address)[] answers) : IHostResolver
+    {
+        public Task<IPAddress[]> ResolveAsync(string host, CancellationToken ct) =>
+            answers.FirstOrDefault(a => a.Host == host) is { Address: { } address }
+                ? Task.FromResult(new[] { IPAddress.Parse(address) })
+                : throw new SocketException((int)SocketError.HostNotFound);
     }
 
     /// <summary>Every name answers one address.</summary>
