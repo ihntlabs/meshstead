@@ -82,10 +82,10 @@ it prints, the Docker bridges' included, separated by commas, not spaces, for ex
 `MESHSTEAD_HOST_ADDRESSES=192.168.1.20,fd12:3456::20`. The floor's own subnets cover only the core's own compose networks,
 so the setting has to name every address of the machine. Each entry is
 one address, as `hostname -I` prints it: an IPv4 address with no leading zeros, or an IPv6 address that is reached from
-outside (a unique-local `fd…` or a global one). An IPv4-mapped `::ffff:10.0.0.11` is read as `10.0.0.11`. The core refuses to start,
+outside (a unique-local `fd…` or a global one). An IPv4-mapped `::ffff:192.168.1.20` is read as `192.168.1.20`. The core refuses to start,
 and says which entry, when an entry is not an address, is an IPv4 address in another spelling, or is an IPv6 address that is
 never connected to anyway: `::1`, a link-local `fe80…`, one with a zone (`%eth0`), or a form that carries an IPv4 address
-(`::10.0.0.11`). Leave such entries out. An empty or unset value is accepted, and then **the machine's own addresses are
+(`::192.168.1.20`). Leave such entries out. An empty or unset value is accepted, and then **the machine's own addresses are
 not refused by name**: the private ranges are still refused for hosts no admin has listed, but a listed host that resolves to
 one of the machine's own addresses is reached, and on a machine with a public address any site that resolves to it is. Set it
 on every install, and again if the machine's addresses change; compose reads it when the container is made
