@@ -41,6 +41,8 @@ public sealed class RealSandbox : IAsyncLifetime
 
     public string Prefix { get; } = "mstest-" + Guid.NewGuid().ToString("N")[..8];
     public ISandboxClient Client { get; private set; } = null!;
+    /// <summary>The core's egress listener, <c>host:port</c>; unset, an address nothing listens on (every connection is a 502).</summary>
+    public string? EgressCore { get; init; }
 
     public async ValueTask InitializeAsync()
     {
@@ -57,7 +59,7 @@ public sealed class RealSandbox : IAsyncLifetime
         await SandboxImageBuild.EnsureAsync(_docker, Path.Combine(RepoRoot(), "deploy"));
 
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}", .. SandboxEgressArgs.For()]);
+            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}", .. SandboxEgressArgs.For(core: EgressCore)]);
         builder.Logging.ClearProviders();
         _host = await AlbaHost.For(builder, SandboxHost.Configure);
 
