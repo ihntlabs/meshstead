@@ -156,22 +156,59 @@ public static partial class KeyShapes
         return null;
     }
 
-    private static readonly string[] ValueGroups = ["v", "cred", "bare"];
+    private static readonly string[] ValueGroups = ["v", "cred", "bare", "field", "env"];
 
-    /// <summary>Whether a matched value of <paramref name="text"/> is left alone.</summary>
+    /// <summary>
+    /// Whether a matched value of <paramref name="text"/> is left alone. Every kind: a value an earlier mask took out, and a bracketed
+    /// placeholder (<c>{your_password}</c>, <c>&lt;token&gt;</c>, <c>%VAR%</c>). Every kind but "v": a placeholder (YOUR_API_KEY,
+    /// ********), a number, an address, code (a following <c>(</c> or <c>[</c>). Then by kind: "bare" unless opaque; "cred" a plain
+    /// lower-case word or phrase (<c>app</c>, <c>dev-only-secret-change-me</c>); "field" (an unquoted field, often code or config) a lower-case word or phrase, an identifier or a dotted reference
+    /// with no digit (<c>cancellationToken</c>, <c>response.data.token</c>, <c>process.env.JWT_SECRET!</c>), or a path; "env" a
+    /// lower-case word of up to twelve letters, a lower-case phrase (<c>replace_me_in_prod</c>), or a path.
+    /// </summary>
     private static bool Spared(Group value, string text)
     {
         var v = value.ValueSpan;
         // A value an earlier mask already took out ("Password=[removed: a key]") is not masked again.
         if (v.StartsWith(Marker, StringComparison.Ordinal)) return true;
+        if (Bracketed(v)) return true;
         if (value.Name == "v") return false;
         // A placeholder (YOUR_API_KEY, REDACTED, xxxxxxxx, ********) or a number.
         if (!v.ContainsAnyExcept(PlaceholderUpper) || !v.ContainsAnyExcept(PlaceholderFill) || !v.ContainsAnyExceptInRange('0', '9')) return true;
         if (value.Name == "bare") return !Opaque(v);
-        // A looser rule's value: a plain word, an address, or code (os.environ["X"], getToken()).
         var next = value.Index + value.Length < text.Length ? text[value.Index + value.Length] : '\0';
-        return !v.ContainsAnyExceptInRange('a', 'z') || v.Contains("://", StringComparison.Ordinal) || next is '(' or '[';
+        if (v.Contains("://", StringComparison.Ordinal) || next is '(' or '[') return true;
+        var word = !v.ContainsAnyExceptInRange('a', 'z');
+        return value.Name switch
+        {
+            "cred" => word || Phrase(v),
+            "field" => word || Phrase(v) || Reference(v) || Path(v),
+            "env" => (word && v.Length <= 12) || (Phrase(v) && v.ContainsAny(Separators)) || Path(v),
+            _ => false,
+        };
     }
+
+    private static readonly System.Buffers.SearchValues<char> Separators = System.Buffers.SearchValues.Create("_-");
+    private static readonly System.Buffers.SearchValues<char> PhraseChars = System.Buffers.SearchValues.Create("abcdefghijklmnopqrstuvwxyz_-");
+
+    /// <summary>Lower-case letters with <c>_</c> or <c>-</c> between them: a placeholder phrase (<c>your-secret-key-here</c>).</summary>
+    private static bool Phrase(ReadOnlySpan<char> v) => v.Length > 0 && char.IsAsciiLetterLower(v[0]) && !v.ContainsAnyExcept(PhraseChars);
+
+    /// <summary>An identifier or a dotted reference with no digit, maybe ending in <c>!</c> or <c>?</c> (TypeScript): code, not a value.</summary>
+    private static bool Reference(ReadOnlySpan<char> v)
+    {
+        if (v.Length > 0 && v[^1] is '!' or '?') v = v[..^1];
+        if (v.Length == 0 || v[0] == '.' || v[^1] == '.' || v.Contains("..", StringComparison.Ordinal)) return false;
+        foreach (var c in v)
+            if (!(char.IsAsciiLetter(c) || c is '_' or '.')) return false;
+        return char.IsAsciiLetter(v[0]) || v[0] == '_';
+    }
+
+    private static bool Path(ReadOnlySpan<char> v) => v.StartsWith("/") || v.StartsWith("~/") || v.StartsWith("./") || v.StartsWith("../");
+
+    /// <summary>A placeholder in brackets: <c>{…}</c>, <c>${…}</c>, <c>&lt;…&gt;</c>, <c>%…%</c>.</summary>
+    private static bool Bracketed(ReadOnlySpan<char> v) =>
+        v.Length >= 2 && ((v[0] == '{' || (v[0] == '$' && v.Length > 2 && v[1] == '{')) && v[^1] == '}' || v[0] == '<' && v[^1] == '>' || v[0] == '%' && v[^1] == '%');
 
     private static readonly System.Buffers.SearchValues<char> PlaceholderUpper = System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
     private static readonly System.Buffers.SearchValues<char> PlaceholderFill = System.Buffers.SearchValues.Create("xX*.#-<>");
@@ -261,24 +298,35 @@ public static partial class KeyShapes
         "(?:access_token|refresh_token|id_token|client_secret|api_key|apikey|secret|secret_key|password|passwd|private_key|auth|auth_token"
         + "|token|aws_secret_access_key|aws_session_token)";
 
+    /// <summary>A name's prefix: words joined by <c>_</c>, <c>.</c> or <c>-</c> (<c>db_password</c>, <c>spring.datasource.password</c>).</summary>
+    private const string NamePrefix = "(?:[a-z0-9]+[._-])*";
+
     /// <summary>
     /// A credential field's value in JSON, YAML, INI or code: a quoted name and a quoted value (<c>"access_token": "…"</c>,
     /// <c>"auth": "…"</c>), or a name at a word's start and a value of eight characters or more after <c>=</c> or <c>:</c>
-    /// (<c>aws_secret_access_key = …</c>, <c>password: …</c>). Not a value: one that starts like a placeholder or a variable
-    /// (<c>$</c>, <c>{</c>, <c>&lt;</c>, <c>[</c>). Names are matched ignoring case.
+    /// (<c>aws_secret_access_key = …</c>, <c>db_password = "…"</c>). Not a value: one that starts like a placeholder or a variable
+    /// (<c>$</c>, <c>{</c>, <c>&lt;</c>, <c>[</c>). An unquoted value ("field") is spared more often than a quoted one: it is often code.
+    /// Names are matched ignoring case.
     /// </summary>
     private const string FieldCredentials =
-        Quote + FieldNames + Quote + "[ \\t]*[:=][ \\t]*" + Quote + "(?<cred>[^\"'\\\\\\s<$\\[{][^\"'\\\\\\s]{7,})"
-        + "|(?:^|[\\s{,;])" + FieldNames + "[ \\t]*[:=][ \\t]*[\"']?(?<cred>[^\\s\"'$<{\\[(),;][^\\s\"',;()\\[]{7,})";
+        Quote + NamePrefix + FieldNames + Quote + "[ \\t]*[:=][ \\t]*" + Quote + "(?<cred>[^\"'\\\\\\s<$\\[{][^\"'\\\\\\s]{7,})"
+        + "|(?:^|[\\s{,;(])" + NamePrefix + FieldNames + "[ \\t]*[:=][ \\t]*[\"']?(?<field>[^\\s\"'$<{\\[(),;][^\\s\"',;()\\[]{7,})";
 
-    /// <summary>An UPPER_SNAKE environment variable whose name says it is a credential, as a <c>.env</c> file or <c>env</c> prints it.</summary>
+    /// <summary>
+    /// An UPPER_SNAKE environment variable whose name ENDS in a credential word (<c>DB_PASSWORD</c>, <c>STRIPE_SECRET_KEY</c>,
+    /// <c>SECRET_KEY_BASE</c>), as a <c>.env</c> file or <c>env</c> prints it; <c>SECRET_MANAGER_REGION</c> or <c>TOKEN_ENDPOINT</c> is
+    /// not one.
+    /// </summary>
     private const string EnvAssignments =
-        "(?:^|[\\s;&|'\"])(?:export[ \\t]+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|CREDENTIAL)[A-Z0-9_]*"
-        + "=[\"']?(?<cred>[^\\s\"'$<{\\[(][^\\s\"']{7,})";
+        "(?:^|[\\s;&|'\"])(?:export[ \\t]+)?[A-Z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|SECRET_KEY|CREDENTIALS?)"
+        + "(?:_BASE)?=[\"']?(?<env>[^\\s\"'$<{\\[(][^\\s\"']{7,})";
 
-    /// <summary>The password of an address's user-info (<c>postgres://app:…@db</c>), or a bare token there (<c>https://…@github.com</c>).</summary>
+    /// <summary>
+    /// The password of an address's user-info (<c>postgres://app:…@db</c>; a plain dev word such as <c>app</c> is spared, as a "cred"),
+    /// or a bare token there (<c>https://…@github.com</c>).
+    /// </summary>
     private const string UserInfo =
-        "[A-Za-z][A-Za-z0-9+.-]*://(?:[^\\s/?#@:\"'<>]*:(?<v>[^\\s/?#@\"'<>]+)|(?<v>[A-Za-z0-9._~%+-]{16,}))@";
+        "[A-Za-z][A-Za-z0-9+.-]*://(?:[^\\s/?#@:\"'<>]*:(?<cred>[^\\s/?#@\"'<>]+)|(?<v>[A-Za-z0-9._~%+-]{16,}))@";
 
     private const string QueryValue = "[^&#;\\s\"'<>\\[\\]]";
 
@@ -287,7 +335,7 @@ public static partial class KeyShapes
     /// sixteen characters, any other credential from eight. Names are matched ignoring case.
     /// </summary>
     private const string QueryCredentials =
-        "[?&;#](?:password|passwd|pwd)=(?<v>" + QueryValue + "+)"
+        "[?&;#](?:password|passwd|pwd)=(?<cred>" + QueryValue + "+)"
         + "|[?&;#]code=(?<v>" + QueryValue + "{16,})"
         + "|[?&;#](?:access_token|refresh_token|id_token|token|api_key|apikey|client_secret|auth|jwt|secret|key|signature|x-amz-signature"
         + "|x-amz-security-token|x-goog-signature|sig)=(?<cred>" + QueryValue + "{8,})";
@@ -295,9 +343,9 @@ public static partial class KeyShapes
     private const string ConnectionKeys =
         "(?:server|host|data[ ]source|address|addr|user[ ]?id|uid|user|username|database|dbname|initial[ ]catalog|port)";
 
-    /// <summary>A connection string's password value: quoted (any characters but its quote) or not.</summary>
+    /// <summary>A connection string's password value: quoted (any characters but its quote) or not; a plain dev word (<c>app</c>) is spared.</summary>
     private const string ConnectionPassword =
-        "(?:password|pwd)[ \\t]*=[ \\t]*(?:\"(?<v>[^\"\\r\\n]+)\"|'(?<v>[^'\\r\\n]+)'|(?<v>[^;\\s\"'&]+))";
+        "(?:password|pwd)[ \\t]*=[ \\t]*(?:\"(?<cred>[^\"\\r\\n]+)\"|'(?<cred>[^'\\r\\n]+)'|(?<cred>[^;\\s\"'&]+))";
 
     /// <summary>
     /// A connection string's password (<c>Host=db;Password=…</c>, libpq's <c>host=db password=…</c>): only on a line that also names a

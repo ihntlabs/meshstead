@@ -88,6 +88,11 @@ public class KeyShapeMaskTests
         { "Azure account key", "AccountName=acct;AccountKey=Zm9vYmFyYmF6cXV4MDEyMzQ1Njc4OWFiY2RlZg==;EndpointSuffix=core.windows.net",
             $"AccountName=acct;AccountKey={Removed};EndpointSuffix=core.windows.net" },
         { "AWS temporary key", "AS" + "IAIOSFODNN7EXAMPLE", Removed },
+        // Credentials a developer's config holds (review 2): masked; a plain dev word beside them is not.
+        { "compose map and tfvars", "MYSQL_ROOT_PASSWORD: rootpass123\nMYSQL_PASSWORD: wordpress\ndb_password = \"SuperSecret123!\"",
+            $"MYSQL_ROOT_PASSWORD: {Removed}\nMYSQL_PASSWORD: wordpress\ndb_password = \"{Removed}\"" },
+        { "docker run and an app password", "docker run -e POSTGRES_PASSWORD=mysecretpassword -d postgres\nIMAP_PASSWORD=qwhzkfmprtxvbnly",
+            $"docker run -e POSTGRES_PASSWORD={Removed} -d postgres\nIMAP_PASSWORD={Removed}" },
         { "Telegram bot token", "bot 123456789:AAH" + "dQwlZ9k8vP3xR2mN7bT5yU1cE4fG6hJ0kL", $"bot {Removed}" },
         // Query and fragment parameters that name a credential.
         { "OAuth code", "https://x.example/cb?code=4%2F0AfJohXabcdef123456&state=xyz", $"https://x.example/cb?code={Removed}&state=xyz" },
@@ -143,6 +148,19 @@ public class KeyShapeMaskTests
         // The looser rules' values that are not keys: a number, a placeholder, a word, an address, code, a variable.
         { "env limits", "MAX_TOKENS=100000000\nTOKEN_URL=https://auth.example/token\nGITHUB_TOKEN=${{ secrets.GITHUB_TOKEN }}\nSECRET_NAME=REPLACE_ME" },
         { "field words and code", "password: required\ntoken = getToken(user)\n\"secret\": \"<your-secret>\"\napi_key: ********" },
+        // Code and config that name a credential without holding one (review 2's table): left exactly as it is.
+        { "code that reads a credential", "const token = response.data.token;\nvar page = await store.LoadAsync(id, token: cancellationToken);\n"
+            + "const secret = process.env.JWT_SECRET!;\nconst apiKey = process.env.API_KEY ?? '';\nsecret = cfg.Secret\ntoken = var.github_token\n"
+            + "auth = request.user.auth_backend\nclient = Client(api_key=settings.OPENAI_KEY, secret=config.client_secret)" },
+        { "types named for a credential", "interface Session {\n  token: AccessToken;\n  secret: SecretString;\n  password: HashedPassword;\n}\n"
+            + "def login(username: str, password: SecretStr) -> Token:\n    auth: AuthBackend = get_backend()" },
+        { "env names that are not credentials", "SECRET_MANAGER_REGION=us-east-1\nTOKEN_ENDPOINT=/oauth2/v1/token\nPASSWORD_POLICY=strong-v2\n"
+            + "SECRETS_DIR=/run/secrets/app\nGOOGLE_APPLICATION_CREDENTIALS=/home/dev/.config/gcloud/application_default_credentials.json" },
+        { "placeholders in config", "SECRET_KEY=your-secret-key-here\nSTRIPE_SECRET_KEY=sk_test_xxx\nSESSION_SECRET=replace_me_in_prod\nJWT_SECRET=changeme\n"
+            + "Server=tcp:db,1433;Database=app;User ID=app;Password={your_password};\nauth: /oauth/authorize\nsecret: client-secret-from-vault\n"
+            + "WARN auth: falling_back_to_anonymous" },
+        { "dev config", "POSTGRES_PASSWORD=postgres\nDATABASE_URL=postgres://app:app@localhost:5432/app\n"
+            + "Host=localhost;Database=app;Username=app;Password=app\n\"Smtp\": { \"Password\": \"mailhog\" }" },
         // A held secret already taken out: what stands in its place is not masked again.
         { "the marker", $"Authorization: Bearer {Removed} and https://u:{Removed}@x.example/ and Host=db;Password={Removed};Database=x" },
     };

@@ -231,33 +231,68 @@ public class SecretFormsTests
         removed.ShouldBe(1);
     }
 
-    /// <summary>Each row: a source's floor, a held secret's length, and whether it is taken out of an answer or a prompt.</summary>
+    /// <summary>
+    /// Each row: a source (the real provider directory, or any other), a held secret, and whether it is taken out of an answer or a
+    /// prompt. Provider keys count from twenty characters (placeholders); every other source's from eight, but under twenty only a
+    /// secret unlike ordinary text: six different characters and, under sixteen, two of lower case, upper case and digits. A call's
+    /// arguments are scrubbed of each from eight, whatever it is.
+    /// </summary>
     [Theory]
-    [InlineData("provider", 19, false)]
-    [InlineData("provider", 20, true)]
-    [InlineData("connection", 7, false)]
-    [InlineData("connection", 8, true)]
-    public void a_held_secret_is_taken_out_of_content_from_its_sources_floor(string source, int length, bool removed)
+    [InlineData("provider", "pQ7zK2mX9vB4nR6tY1w", false)]
+    [InlineData("provider", "pQ7zK2mX9vB4nR6tY1wE", true)]
+    [InlineData("connection", "pQ7zK2m", false)]
+    [InlineData("connection", "pQ7zK2mX", true)]
+    [InlineData("connection", "sunshine", false)]
+    [InlineData("connection", "12345678", false)]
+    [InlineData("connection", "https://", false)]
+    [InlineData("connection", "</div><div", false)]
+    [InlineData("connection", "qwhzkfmprtxvbnly", true)]
+    [InlineData("connection", "qwhz kfmp rtxv bnly", true)]
+    public void a_held_secret_is_taken_out_of_content_from_its_sources_floor_when_unlike_ordinary_text(string source, string secret, bool removed)
     {
-        // A provider directory's placeholder keys count from twenty characters; every other source's secrets from eight.
-        IKnownSecrets from = source == "provider" ? new ProviderFloor() : new OtherSource();
-        var secret = string.Concat(Enumerable.Repeat("pq7Z", 5))[..length];
+        IKnownSecrets from = source == "provider"
+            ? new Meshstead.Providers.ProviderDirectory(new Dictionary<string, Meshstead.Providers.ProviderSettings>(), null!, null!)
+            : new OtherSource();
 
         var listed = from.ForContent([secret]).ToList();
         var scrubbed = SecretForms.ScrubContent($"the word {secret} stays", HeldSecrets.Of(listed), out _);
 
-        scrubbed.Contains(secret, StringComparison.Ordinal).ShouldBe(!removed, $"{source}, {length} characters");
+        scrubbed.Contains(secret, StringComparison.Ordinal).ShouldBe(!removed, $"{source}, {secret}");
         SecretForms.Scrub(Args(new { v = secret }), [secret]).Contains(SecretForms.Removed, StringComparison.Ordinal)
-            .ShouldBe(length >= SecretForms.MinLength, "a call's arguments are scrubbed from eight, whatever the source");
+            .ShouldBe(secret.Length >= SecretForms.MinLength, "a call's arguments are scrubbed from eight, whatever the source");
     }
 
     [Fact]
-    public void the_provider_directory_counts_from_twenty_and_every_other_source_from_eight()
+    public void a_secret_saved_with_spaces_is_found_without_them_too()
     {
-        IKnownSecrets directory = new Meshstead.Providers.ProviderDirectory(new Dictionary<string, Meshstead.Providers.ProviderSettings>(), null!, null!);
-        directory.ContentFloor.ShouldBe(SecretForms.ContentMinLength);
-        SecretForms.ContentMinLength.ShouldBe(20);
-        ((IKnownSecrets)new OtherSource()).ContentFloor.ShouldBe(SecretForms.MinLength);
+        // An app password is shown in four groups; the service prints it joined.
+        SecretForms.ScrubContent("IMAP pass: qwhzkfmprtxvbnly ok", Held("qwhz kfmp rtxv bnly"), out var removed)
+            .ShouldBe($"IMAP pass: {SecretForms.Removed} ok");
+        removed.ShouldBe(1);
+    }
+
+    /// <summary>
+    /// A call's arguments get only the raw, %-encoded, hex and base64 spellings and the %-decoded rule: no other view and no any-case
+    /// match, so a file's content is never replaced whole because a held secret appears in it across a space or a line (review 2, D1).
+    /// </summary>
+    [Fact]
+    public void a_calls_arguments_are_not_wiped_by_a_view_of_them()
+    {
+        var file = Args(new { path = "notes/a.txt", content = "Long notes...\nThe sun shines; the sun shine was nice.\nphone 1234 5678\nmodel: lm-\n studio" });
+
+        SecretForms.Scrub(file, ["sunshine", "12345678", "lm-studio", Token.ToUpperInvariant()]).ShouldBeSameAs(file);
+        // The same content as an answer is not wiped either, by short secrets split across a space (D3).
+        var text = JsonDocument.Parse(file).RootElement.GetProperty("content").GetString()!;
+        SecretForms.ScrubContent(text, Held("Ab3dEf9hIj"), out _).ShouldBeSameAs(text);
+        SecretForms.ScrubContent("code Ab3dE f9hIj here", Held("Ab3dEf9hIj"), out _).ShouldBe("code Ab3dE f9hIj here");
+    }
+
+    [Fact]
+    public void the_longest_spelling_is_three_characters_for_each_utf8_byte()
+    {
+        // Every byte %-encoded: what a cut must keep clear of. Longer than the secret in characters, and longer again for a multi-byte one.
+        HeldSecrets.Of([new string('k', 2_000)]).LongestSpelling.ShouldBe(6_000);
+        HeldSecrets.Of(["zké-🔑-PLAIN-1234567"]).LongestSpelling.ShouldBe(3 * Encoding.UTF8.GetByteCount("zké-🔑-PLAIN-1234567"));
     }
 
     [Fact]
@@ -287,12 +322,6 @@ public class SecretFormsTests
         clean.ShouldBe($"creds {SecretForms.Removed} end");
         clean.ShouldNotContain("wJalrXUtnFEMI");
         (removed, masked).ShouldBe((1, 0));
-    }
-
-    private sealed class ProviderFloor : IKnownSecrets
-    {
-        public int ContentFloor => SecretForms.ContentMinLength;
-        public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
     }
 
     private sealed class OtherSource : IKnownSecrets

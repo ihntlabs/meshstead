@@ -633,7 +633,7 @@ Home Assistant long-lived token (a JWT, already a `KeyShapes` shape at `KeyShape
 checked for placeholders) stands. Commit as release-1.
 
 **As built (P1 "secrets out of tool results and model inputs", the widened T6, owner ruling 2026-11-18: the protections Hermes has,
-mask don't refuse, no new card; revised after deep review 1):**
+mask don't refuse, no new card; revised after deep reviews 1 and 2):**
 - **One cleaning, `AnswerText.Clean(text, held)`:** ANSI escapes out, then every held secret in every spelling
   (`SecretForms.ScrubContent`), then key shapes masked (`KeyShapes.Mask`). In that order, so a held secret that holds a key shape goes
   whole. Used for a tool's answer and for a job's check output.
@@ -651,22 +651,35 @@ mask don't refuse, no new card; revised after deep review 1):**
   the held secrets once (`HeldSecrets`) and hands the provider a copy of the messages with them taken out of every text, reasoning text,
   tool result and call's arguments. A listing failure sends nothing: a transient database fault is retried as a provider's blip is,
   anything else fails the turn with `SecretForms.PromptNotChecked` (Copy). A secret a source can't open is skipped by the source.
-- **Floors, per source (`IKnownSecrets.ContentFloor`):** the provider directory's keys from 20 characters (placeholders such as
-  `sk-local`); every other source (connections, search keys, tokens) from 8, as for arguments. A secret of 20 or more is found in any case.
-- **Spellings and views (`HeldSecrets`):** raw, %-encoded, hex (any case), base64 and base64url at three alignments, prepared once per
-  listing and found in one `SearchValues` pass. A text that holds one only in another view is replaced whole: %-decoded (up to 3 times),
-  JSON-unescaped, HTML-decoded, whitespace removed (wrapped base64 or hex), ANSI removed. Out of scope, and not reachable by a model that
-  never holds a held secret: gzip, base64 of base64, reversed or interleaved text, a secret split across two answers or messages, any
-  encryption. Measured: 600 messages of 2 KB against 200 secrets 16 to 21 ms (was 482); one 64 KB secret 15 ms (was 226).
+- **Floors, per source (`IKnownSecrets.ContentFloor`, `KnownSecrets.ForContent`):** the provider directory's keys from 20 characters
+  (placeholders such as `sk-local`); every other source's from 8, but under 20 only a secret unlike ordinary text (6 different
+  characters and, under 16, two of lower case, upper case and digits), so a chosen `sunshine`, `12345678` or `https://` cannot censor
+  every answer in the install. A secret saved with spaces (an app password in four groups) is found without them too. A call's
+  arguments are still scrubbed of every secret from 8, raw.
+- **Arguments keep their rule:** raw, %-encoded, hex and base64 spellings and the %-decoded rule only (`HeldSecrets.ForArguments`); no
+  other view and no any-case match, so a file's content is never replaced whole. And `write_file` refuses content holding the marker
+  (`[removed: a key]`), saying to change that value with a command (`sed`) instead: a masked read is never written back over the value.
+- **Spellings and views (`HeldSecrets`, answers and prompts only):** raw, %-encoded, hex (any case), base64 and base64url at three
+  alignments, prepared once per listing and found in one `SearchValues` pass. A text that holds one only in another view is replaced
+  whole: %-decoded (up to 3 times), JSON-unescaped, HTML-decoded, ANSI removed, and whitespace removed (searched only for the encodings
+  and for raw secrets of 20+, so a short secret split by a space in prose is not one). Out of scope, said plainly: a secret transformed
+  past these (gzip, base64 of base64, reversed or interleaved text, split across two answers or messages, encrypted). The model does not
+  need to hold a secret to transform it (`cat .env | rev`, a check script that reverses a page): this guards against a secret shown by
+  accident, not against a model steered to smuggle one out. The scan margin is not a bound for a secret over 682 characters spelt all
+  in `\uXXXX`, nor for HTML entities padded with zeros. A hostile page that knows a held secret can blank only its own fetch. Measured: 600 messages of 2 KB against 200 secrets 16 to 21 ms (was 482); one 64 KB secret 15 ms (was 226).
 - **Masking, not refusing:** `KeyShapes.Mask`, eight regexes with `RegexOptions.NonBacktracking`, run in turn: private-key blocks (PEM,
   PGP, SSH2, PuTTY, base64 PEM), well-known key prefixes (every `LooksLikeAKey` shape, plus Stripe, Slack `xapp-`, `npm_`, age, `ASIA`,
   Google `ya29.`, Telegram bot tokens, a JWT with its signature), credential headers (`Authorization` after a scheme word, or 16+ opaque
   characters; the API-key header family; `Cookie`; quoted and JSON-escaped names only with a quoted value), credential fields
-  (`access_token`, `client_secret`, `aws_secret_access_key`, `password`, `auth` and the rest, in JSON, YAML, INI or code), UPPER_SNAKE env
-  lines whose name says secret, token, password, API key, access key, private key or credential, user-info passwords, connection-string
+  (`access_token`, `client_secret`, `aws_secret_access_key`, `password`, `auth` and the rest, with a name prefix such as `db_` or
+  `spring.datasource.`, in JSON, YAML, INI or code; an unquoted value spares identifiers and dotted references with no digit
+  (`cancellationToken`, `response.data.token`, `process.env.JWT_SECRET!`), lower-case words and phrases, and paths), UPPER_SNAKE env
+  lines whose name ENDS in secret, token, password, API key, access key, private key, secret key or credentials (sparing paths, phrases
+  and plain words of up to 12 letters; `SECRET_MANAGER_REGION` and `TOKEN_ENDPOINT` are not credentials), user-info passwords, connection-string
   passwords (quoted too; only with a host, user, database or port on the line), Azure `AccountKey`, and credential query parameters (a
-  password at any length, an OAuth `code` from 16, others from 8). Spared: a marker, a placeholder (`YOUR_API_KEY`, `********`), a number,
-  and for the looser rules a plain word, an address or code; an unanchored value must be opaque (a 16-character run mixing letters and
+  password at any length, an OAuth `code` from 16, others from 8). Spared: a marker, a bracketed placeholder (`{your_password}`,
+  `<token>`, `${VAR}`), a placeholder (`YOUR_API_KEY`, `********`), a number, and for the looser rules a plain word or phrase (so a dev
+  `postgres://app:app@localhost` or `Password=app` reads back as written), an address or code; an unanchored value must be opaque (a 16-character run mixing letters and
   digits or cases). 1 MB of hostile input: 12 to 350 ms on APPSVR2 (40,000 connection-string matches is the slowest). The address check
   (`LooksLikeAKey`, `Carries`) is unchanged.
 - **Logs:** counts (held secrets, key shapes) and error types only.
@@ -684,8 +697,9 @@ mask don't refuse, no new card; revised after deep review 1):**
 
 Needs T3, T4 and D1. **Brief: release-1 Task 4 without Ruling 12** (that is R12), with these deltas.
 
-- **From P1 (review 1, F4/F12):** the card refuses a secret over a size cap (64 KB is far more than any token; every held secret is searched
-  for in every answer and prompt, so its size is a cost on every step).
+- **From P1 (reviews 1 and 2):** the card refuses a secret over a size cap (64 KB is far more than any token; every held secret is
+  searched for in every answer and prompt, so its size is a cost on every step), and a weak short one: under 8 characters, or under 16
+  of one character class (it would match ordinary text, and is not taken out of answers anyway).
 
 **Files (added):** none beyond Task 4's; `ConnectionStore.SaveAsync` gains the destination parameter.
 

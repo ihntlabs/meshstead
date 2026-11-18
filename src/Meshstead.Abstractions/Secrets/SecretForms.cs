@@ -75,12 +75,12 @@ public static class SecretForms
     /// <paramref name="argumentsJson"/> with every held secret in <paramref name="secrets"/> (of <see cref="MinLength"/>
     /// characters or more) taken out of every string in it, keys included: as it is, %-encoded (in part or whole, up to three
     /// times over), as hex, or as base64. Each spelling found is replaced with <see cref="Removed"/>; a string that would still
-    /// hold one in another view (<see cref="HeldSecrets"/>) is replaced whole. Arguments that hold none are returned exactly as given.
+    /// hold one once %-decoded is replaced whole (and no other view: <see cref="HeldSecrets.ForArguments"/>). Arguments that hold none are returned exactly as given.
     /// When <paramref name="secrets"/> is null (they could not be listed) every string is replaced with <see cref="Unchecked"/>.
     /// Text that is not JSON is scrubbed as one string.
     /// </summary>
     public static string Scrub(string argumentsJson, IReadOnlyList<string>? secrets) =>
-        ScrubPrepared(argumentsJson, secrets is null ? null : HeldSecrets.Of(secrets));
+        ScrubPrepared(argumentsJson, secrets is null ? null : HeldSecrets.ForArguments(secrets));
 
     /// <summary><see cref="Scrub(string, IReadOnlyList{string})"/>, with the held secrets already prepared (null: they could not be listed).</summary>
     public static string ScrubPrepared(string argumentsJson, HeldSecrets? held)
@@ -116,7 +116,7 @@ public static class SecretForms
     public static string ScrubText(string text, IReadOnlyList<string>? secrets)
     {
         ArgumentNullException.ThrowIfNull(text);
-        return secrets is null ? Unchecked : HeldSecrets.Of(secrets).Clean(text);
+        return secrets is null ? Unchecked : HeldSecrets.ForArguments(secrets).Clean(text);
     }
 
     /// <summary>
@@ -202,41 +202,81 @@ public static class SecretForms
 /// The secrets held now, each with its spellings (<see cref="SecretForms.Encodings"/>), built once for a listing and used for every text
 /// that listing checks: a prompt's every message, or one answer. A text is searched once for every spelling at the same time
 /// (<see cref="SearchValues{T}"/>); only a text that holds one is rewritten. A spelling found is replaced with
-/// <see cref="SecretForms.Removed"/>. A text that still holds one in another view of it takes the whole text with it: %-decoded (up to
-/// three times), JSON-unescaped (<c>\u002B</c>, <c>\/</c>), HTML-decoded (<c>&amp;#43;</c>), with whitespace removed (base64 or hex
-/// wrapped over lines), or with ANSI colour removed. A secret of <see cref="SecretForms.ContentMinLength"/> characters or more is found in
-/// any case. Out of reach, and so out of scope: gzip, base64 of base64, reversed or interleaved text, a secret split across two answers
-/// or messages, and any encryption; the model never holds a held secret, so it cannot make these itself.
+/// <see cref="SecretForms.Removed"/>; a text that still holds one once %-decoded (up to three times) takes the whole text with it.
+/// <para>
+/// For content (<see cref="Of"/>: a tool's answer, a prompt) three more things: a text that holds one in another view takes the whole
+/// text with it (JSON-unescaped, HTML-decoded, ANSI removed; and with whitespace removed, which is searched only for the encodings and
+/// for raw secrets of <see cref="SecretForms.ContentMinLength"/> characters or more, so a short secret split by a space in prose is not
+/// one); a secret of <see cref="SecretForms.ContentMinLength"/> or more is found in any case; and a secret saved with spaces in it (an
+/// app password shown as four groups) is found without them too. A call's arguments (<see cref="ForArguments"/>) get none of these: a
+/// whole argument (a file's content) is never replaced for a view's hit, and a write the model sends is never wiped by one.
+/// </para>
+/// <para>
+/// Out of scope, said plainly: a secret transformed past these spellings and views (gzip, base64 of base64, reversed or interleaved
+/// text, split across two answers or messages, encrypted). The model does not need to hold a secret to transform it (<c>cat .env |
+/// rev</c>, a check script that reverses a page), so this guards against a secret shown by accident, not against a model steered to
+/// smuggle one out. The scan margin (<see cref="LongestSpelling"/>) is not a bound for a secret over 682 characters spelt all in
+/// <c>\uXXXX</c>, nor for HTML entities padded with zeros.
+/// </para>
 /// </summary>
 public sealed class HeldSecrets
 {
     private const int MaxDecodes = 3;
 
+    private readonly bool _content;
     private readonly List<(string Text, StringComparison Comparison)> _spellings = [];
     private readonly SearchValues<string>? _exact;
     private readonly SearchValues<string>? _anyCase;
+    // What the whitespace-free view looks for: the encodings, and raw secrets long enough not to be a word split by a space.
+    private readonly SearchValues<string>? _wrappedExact;
+    private readonly SearchValues<string>? _wrappedAnyCase;
 
-    private HeldSecrets(IEnumerable<string> secrets)
+    private HeldSecrets(IEnumerable<string> secrets, bool content)
     {
-        foreach (var secret in secrets.Where(s => s is { Length: >= SecretForms.MinLength }).Distinct(StringComparer.Ordinal))
+        _content = content;
+        var wrapped = new List<(string Text, StringComparison Comparison)>();
+        var all = secrets.Where(s => s is not null).ToList();
+        // A secret saved with spaces in it is also held without them (content only).
+        if (content) all.AddRange(all.Where(s => s.Any(char.IsWhiteSpace)).Select(s => string.Concat(s.Where(c => !char.IsWhiteSpace(c)))).ToList());
+        foreach (var secret in all.Where(s => s.Length >= SecretForms.MinLength).Distinct(StringComparer.Ordinal))
         {
-            _spellings.Add((secret, secret.Length >= SecretForms.ContentMinLength ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+            var anyCase = content && secret.Length >= SecretForms.ContentMinLength;
+            _spellings.Add((secret, anyCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal));
+            if (secret.Length >= SecretForms.ContentMinLength) wrapped.Add((secret, StringComparison.OrdinalIgnoreCase));
             var escaped = Uri.EscapeDataString(secret);
             if (escaped != secret) _spellings.Add((escaped, StringComparison.OrdinalIgnoreCase));
-            _spellings.AddRange(SecretForms.Encodings(secret));
+            var encodings = SecretForms.Encodings(secret);
+            _spellings.AddRange(encodings);
+            wrapped.AddRange(encodings);
             LongestSpelling = Math.Max(LongestSpelling, 3 * Encoding.UTF8.GetByteCount(secret));
         }
-        var exact = _spellings.Where(s => s.Comparison == StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.Ordinal).ToArray();
-        var anyCase = _spellings.Where(s => s.Comparison != StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        _exact = exact.Length > 0 ? SearchValues.Create(exact, StringComparison.Ordinal) : null;
-        _anyCase = anyCase.Length > 0 ? SearchValues.Create(anyCase, StringComparison.OrdinalIgnoreCase) : null;
+        (_exact, _anyCase) = Search(_spellings);
+        if (content) (_wrappedExact, _wrappedAnyCase) = Search(wrapped);
     }
 
-    /// <summary>The secrets of <paramref name="secrets"/> of <see cref="SecretForms.MinLength"/> characters or more; shorter ones are not looked for.</summary>
+    private static (SearchValues<string>?, SearchValues<string>?) Search(List<(string Text, StringComparison Comparison)> spellings)
+    {
+        var exact = spellings.Where(s => s.Comparison == StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.Ordinal).ToArray();
+        var anyCase = spellings.Where(s => s.Comparison != StringComparison.Ordinal).Select(s => s.Text).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return (exact.Length > 0 ? SearchValues.Create(exact, StringComparison.Ordinal) : null,
+            anyCase.Length > 0 ? SearchValues.Create(anyCase, StringComparison.OrdinalIgnoreCase) : null);
+    }
+
+    /// <summary>
+    /// For content (an answer, a prompt): the secrets of <paramref name="secrets"/> of <see cref="SecretForms.MinLength"/> characters or
+    /// more, with every view. Which secrets are content's is the caller's (<see cref="KnownSecrets.ForContent"/>).
+    /// </summary>
     public static HeldSecrets Of(IEnumerable<string> secrets)
     {
         ArgumentNullException.ThrowIfNull(secrets);
-        return new HeldSecrets(secrets);
+        return new HeldSecrets(secrets, content: true);
+    }
+
+    /// <summary>For a call's arguments: raw, %-encoded, hex and base64 spellings only, and the %-decoded rule; no other view.</summary>
+    public static HeldSecrets ForArguments(IEnumerable<string> secrets)
+    {
+        ArgumentNullException.ThrowIfNull(secrets);
+        return new HeldSecrets(secrets, content: false);
     }
 
     public bool IsEmpty => _spellings.Count == 0;
@@ -263,10 +303,13 @@ public sealed class HeldSecrets
     {
         if (AnyIn(text)) return true;
         if (text.Contains('%') && Decodes(text)) return true;
+        if (!_content) return false;
         if (text.Contains('\\') && JsonUnescaped(text) is { } unescaped && (AnyIn(unescaped) || Decodes(unescaped))) return true;
         if (text.Contains('&') && WebUtility.HtmlDecode(text) is { } decoded && decoded != text && AnyIn(decoded)) return true;
         if (text.Contains('\u001b') && AnyIn(SecretForms.WithoutAnsi(text))) return true;
-        return text.AsSpan().IndexOfAny(" \t\r\n") >= 0 && AnyIn(WithoutWhitespace(text));
+        if (text.AsSpan().IndexOfAny(" \t\r\n") < 0) return false;
+        var joined = WithoutWhitespace(text).AsSpan();
+        return (_wrappedExact is not null && joined.IndexOfAny(_wrappedExact) >= 0) || (_wrappedAnyCase is not null && joined.IndexOfAny(_wrappedAnyCase) >= 0);
     }
 
     private bool Decodes(string text)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools;
@@ -201,6 +202,14 @@ public sealed class WriteFileTool : ITool
     public const string Name = "write_file";
     private const string ContentProperty = "content";
 
+    /// <summary>
+    /// Why content holding the marker of a hidden value (<see cref="SecretForms.Removed"/>) is not written: the file would lose the value.
+    /// </summary>
+    public const string MaskedContent =
+        "This text holds [removed: a key], where a value was hidden when it was read, so writing it would replace that value in the "
+        + "file. Change the file with a command that leaves that line alone, such as sed -i 's/^OLD_LINE$/NEW_LINE/' FILE, or write the "
+        + "value yourself if you mean to replace it.";
+
     public ToolDefinition Definition { get; } = new(
         Name,
         "Writes a text file in this conversation's workspace (the same files as the terminal's), replacing the whole file "
@@ -277,6 +286,12 @@ public sealed class WriteFileTool : ITool
             return false;
         }
         var text = content.GetString()!;
+        // A value hidden as a key when it was read would be written back as the marker, and the real value lost.
+        if (text.Contains(SecretForms.Removed, StringComparison.Ordinal) || text.Contains(SecretForms.Unchecked, StringComparison.Ordinal))
+        {
+            error = MaskedContent;
+            return false;
+        }
         if (CommandRun.OverBytes(text, SandboxLimits.MaxFileBytes))
         {
             error = $"The content is over {CommandRun.Bytes(SandboxLimits.MaxFileBytes)} bytes.";

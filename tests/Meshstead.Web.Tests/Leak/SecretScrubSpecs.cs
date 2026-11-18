@@ -42,6 +42,22 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     private const string Removed = SecretForms.Removed;
 
+    /// <summary>A secret a generator made for the dev .env: the one dev value that is hidden.</summary>
+    private const string GeneratedSecret = "Zq9Xw8Vu7Ts6Rq5Po4Nm3Lk2Jh1Gf0Ed9C";
+
+    private const string DevEnv =
+        "DB_PASSWORD=devpass\nPOSTGRES_PASSWORD=postgres\nJWT_SECRET=dev-secret-change-me\nSESSION_SECRET=changeme\nAPI_KEY=your-api-key-here\n"
+        + "DATABASE_URL=postgres://app:app@localhost:5432/app\nASPNETCORE_ENVIRONMENT=Development\nREDIS_URL=redis://localhost:6379\n"
+        + "CSRF_SECRET=" + GeneratedSecret;
+
+    private const string DevSettings =
+        "{\n  \"ConnectionStrings\": { \"Default\": \"Host=localhost;Database=app;Username=app;Password=app\" },\n"
+        + "  \"Jwt\": { \"Key\": \"dev-only-jwt-signing-key-32chars\" },\n  \"Smtp\": { \"Host\": \"localhost\", \"Port\": 1025, \"Password\": \"mailhog\" }\n}";
+
+    private const string DevCompose = "services:\n  db:\n    image: postgres\n    environment:\n      POSTGRES_PASSWORD: example";
+
+    private readonly List<string> _appSaw = [];
+
     private Family _people = null!;
     private SpanRecorder.Recording? _recording;
 
@@ -259,6 +275,75 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Then its output is posted with the marker for each, and none of the values
         await TheJobsOutputPostIs($"Status: degraded. Debug: {Removed} Authorization: Bearer {Removed} and {Removed}");
     }
+    /// <summary>A job's check script's output is cleaned as a page is, before it is hashed, kept or posted.</summary>
+    [BobcatSpec]
+    public async Task a_jobs_check_script_output_is_posted_without_held_secrets_or_key_shapes()
+    {
+        // Given a Home Assistant connection in the install, which holds the token
+        await AConnectionHoldsTheToken();
+        // And a job with no instruction whose check script prints the token and a key nobody saved
+        await AJobWithNoInstructionRunsAScriptThatPrints($"debug {Token} and {FreshKey}");
+
+        // When the job's time comes
+        await TheJobsTimeComes();
+
+        // Then its output is posted with the marker for each
+        await TheJobsOutputPostIs($"debug {Removed} and {Removed}");
+    }
+
+    /// <summary>
+    /// A watched page is cleaned before it is cut to what a check keeps (16,000 characters): a held token across that cut leaves no part
+    /// of itself in the output.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_held_secret_across_the_check_cut_leaves_no_part_in_the_jobs_output()
+    {
+        // Given a Home Assistant connection in the install, which holds the token
+        await AConnectionHoldsTheToken();
+        // And a job with no instruction that watches a page where the token starts 15 characters before the check's 16,000
+        await AJobWithNoInstructionWatchesAPageShowing(new string('a', 15_985) + Token + " and more after it");
+
+        // When the job's time comes
+        await TheJobsTimeComes();
+
+        // Then its output holds no part of the token
+        await TheJobsOutputHoldsNoPartOf(Token);
+    }
+
+    // ---------------------------------------------------------------- A developer's own config
+
+    /// <summary>
+    /// An agent building a web app writes its dev config (a .env, an appsettings file, a compose file), reads each back, runs the app,
+    /// and changes a value: every dev value (a placeholder, a plain word, localhost, a dev connection string) reads back as written;
+    /// only a generated secret is hidden. The files and the app keep the real value: masking touches only what the model is shown.
+    /// Writing the read text back whole is refused, saying to change the hidden value with a command; the command works, and the
+    /// value it sets reads back.
+    /// </summary>
+    [BobcatSpec]
+    public async Task an_agent_configures_an_app_reads_its_dev_config_back_and_changes_a_hidden_value_with_a_command()
+    {
+        // Given a private chat whose agent will write a dev .env, appsettings and compose file, read each back, cat the .env, run the app,
+        // write the .env back as it read it, change the generated secret with sed, and read the .env again
+        await TheAgentWillConfigureAnApp();
+
+        // When the admin asks the agent in their private chat
+        await TheAdminAsks("Set up the app's dev config and test it.");
+
+        // Then each file was read back exactly as written, but for the generated secret, which is hidden
+        await TheAnswersAre(
+            $"c4: {DevEnv.Replace(GeneratedSecret, Removed)}",
+            $"c5: {DevSettings}",
+            $"c6: {DevCompose}",
+            $"c7: exit 0\nNetwork: no connections.\n{DevEnv.Replace(GeneratedSecret, Removed)}",
+            $"c8: exit 0\nNetwork: no connections.\napp started with CSRF_SECRET={Removed}",
+            $"c9: {WriteFileTool.MaskedContent}",
+            "c10: exit 0\nNetwork: no connections.",
+            $"c11: {DevEnv.Replace(GeneratedSecret, "rotated-for-tests")}");
+        // And the app was given the real secret from the file, and the file now holds the value the command set
+        TheAppWasGivenTheRealSecret();
+        TheEnvFileHolds(DevEnv.Replace(GeneratedSecret, "rotated-for-tests"));
+    }
+
     // ---------------------------------------------------------------- Prompts
 
     /// <summary>
@@ -328,9 +413,10 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [BobcatSpec]
     public async Task the_model_is_not_called_when_the_secrets_cannot_be_listed()
     {
-        // Given a private chat whose agent would answer, and secrets that can't be listed
+        // Given a private chat whose agent would answer, a retry an hour off (so a retry would show), and secrets that can't be listed
         await APrivateChat();
         TheAgentWillAnswerPlainly();
+        F.Host.Services.GetRequiredService<Meshstead.Turns.TurnSettings>().RetryDelays = [TimeSpan.FromHours(1)];
         F.Secrets.Fails = true;
 
         // When the admin asks the agent in their private chat
@@ -339,6 +425,7 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Then the model was never called, and the turn failed with the sentence that says why
         ThenNone("model calls", F.Model.Calls.Select(c => string.Join(" | ", c.Everything())));
         await TheTurnFailedWith(SecretForms.PromptNotChecked);
+        ThenNone("step retries", (await F.ThreadEventsAsync(_people.PJThread)).OfType<TurnStepRetried>().Select(e => e.Reason));
     }
 
     /// <summary>
@@ -443,6 +530,58 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         job.Schedule = new Meshstead.Jobs.JobSchedule("*/10 * * * *", null);
         job.Check = new Meshstead.Jobs.JobCheck([$"http://{WatchedHost}/status"], null);
         await F.InsertJobsAsync(job);
+    }
+
+    [Given("a job with no instruction whose check script prints {stdout}")]
+    public async Task AJobWithNoInstructionRunsAScriptThatPrints(string stdout)
+    {
+        await AJobWithNoInstructionWatchesAPageShowing("the page the script reads");
+        await using (var session = F.Host.DocumentStore().LightweightSession())
+        {
+            var job = (await session.Query<Meshstead.Jobs.Job>().ToListAsync()).Single();
+            job.Check = new Meshstead.Jobs.JobCheck([.. job.Check!.Fetch], "#!/bin/sh\necho checked");
+            session.Store(job);
+            await session.SaveChangesAsync();
+        }
+        F.Sandbox.OnRun = (_, _) => new RunResult(0, stdout, "", RunEnd.Exited, false);
+    }
+
+    [Given("a private chat whose agent will configure an app in its workspace")]
+    public async Task TheAgentWillConfigureAnApp()
+    {
+        _people = await F.FamilyAsync(provider: "fake", tools: ["read_file", "write_file", "terminal"]);
+        F.Sandbox.OnRun = (workspace, request) =>
+        {
+            var files = F.Sandbox.Files[workspace];
+            switch (request.Command)
+            {
+                case "cat .env":
+                    return new RunResult(0, files[".env"], "", RunEnd.Exited, false);
+                case "dotnet run":
+                    // The app reads its own .env, as a process does: the real value.
+                    var secret = files[".env"].Split('\n').Single(l => l.StartsWith("CSRF_SECRET=", StringComparison.Ordinal))["CSRF_SECRET=".Length..];
+                    _appSaw.Add(secret);
+                    return new RunResult(0, $"app started with CSRF_SECRET={secret}", "", RunEnd.Exited, false);
+                default:
+                    // sed -i 's/^CSRF_SECRET=.*/CSRF_SECRET=rotated-for-tests/' .env
+                    files[".env"] = string.Join('\n', files[".env"].Split('\n')
+                        .Select(l => l.StartsWith("CSRF_SECRET=", StringComparison.Ordinal) ? "CSRF_SECRET=rotated-for-tests" : l));
+                    return new RunResult(0, "", "", RunEnd.Exited, false);
+            }
+        };
+        static FakeCall Write(string id, string path, string content) =>
+            new(id, "write_file", JsonSerializer.Serialize(new { path, content }));
+        static FakeCall Read(string id, string path) => new(id, "read_file", JsonSerializer.Serialize(new { path }));
+        static FakeCall Run(string id, string command) => new(id, "terminal", JsonSerializer.Serialize(new { command }));
+        F.Model.Script(
+            new FakeStep(Calls: [Write("c1", ".env", DevEnv), Write("c2", "appsettings.Development.json", DevSettings), Write("c3", "docker-compose.yml", DevCompose)]),
+            new FakeStep(Calls: [Read("c4", ".env"), Read("c5", "appsettings.Development.json"), Read("c6", "docker-compose.yml")]),
+            new FakeStep(Calls: [Run("c7", "cat .env"), Run("c8", "dotnet run")]),
+            // The .env as the agent read it, written back whole: it holds the marker where the secret was.
+            new FakeStep(Calls: [Write("c9", ".env", DevEnv.Replace(GeneratedSecret, Removed))]),
+            new FakeStep(Calls: [Run("c10", "sed -i 's/^CSRF_SECRET=.*/CSRF_SECRET=rotated-for-tests/' .env")]),
+            new FakeStep(Calls: [Read("c11", ".env")]),
+            new FakeStep("done"));
     }
 
     /// <summary>The minute's tick just after the job is due, under the host's clock (the schedule itself is paused in tests).</summary>
@@ -559,6 +698,31 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             .Where(m => m.Job?.Part == JobPart.Output).Select(m => m.Text);
         ThenExactly("output posts", posts, text);
     }
+
+    [Then("the job's output holds no part of {value}")]
+    public async Task TheJobsOutputHoldsNoPartOf(string value)
+    {
+        await using var q = F.Query();
+        var posts = (await q.Query<MessageRecord>().Where(m => m.AuthorKind == AuthorKind.Job).ToListAsync())
+            .Where(m => m.Job?.Part == JobPart.Output).Select(m => m.Text).ToList();
+        Claim(posts.Count == 1, $"{posts.Count} outputs were posted");
+        ThenNone("parts of the value in the output", posts.SelectMany(p => PartsOf(value, p)).Distinct());
+    }
+
+    /// <summary>The stored answers of the calls each of <paramref name="answers"/> names ("call: content"), exactly.</summary>
+    [Then("the answers are {answers}")]
+    public async Task TheAnswersAre(params string[] answers)
+    {
+        var stored = (await AnswersAsync()).ToDictionary(a => a.CallId, a => a.Content);
+        ThenExactly("answers", answers.Select(a => a[..a.IndexOf(':')]).Select(call => $"{call}: {stored.GetValueOrDefault(call, "(none)")}"), answers);
+    }
+
+    [Then("the app was given the real secret")]
+    public void TheAppWasGivenTheRealSecret() => ThenExactly("secrets the app was given", _appSaw, GeneratedSecret);
+
+    [Then("the .env file holds {text}")]
+    public void TheEnvFileHolds(string text) =>
+        ClaimEqual(".env in the workspace", F.Sandbox.Files.Values.Select(f => f.GetValueOrDefault(".env")).OfType<string>().SingleOrDefault(), text);
 
     [Then("the kept answer holds no part of {value}")]
     public async Task TheKeptAnswerHoldsNoPartOf(string value)
