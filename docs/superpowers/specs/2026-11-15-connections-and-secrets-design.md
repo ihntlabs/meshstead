@@ -611,7 +611,7 @@ gets nothing.
 - **The `Grant` shape**: Id, OrgId, ConnectionId, Owner, Grantee (`person`, `room` or `mailbox`), Purpose,
   Mode, ExpiresAt, RevokedAt. The resolver has a slot for three more branches, each requiring the same
   root-initiator check, filled by the specs that own them: a live grant naming P (audience = P alone,
-  R3-I2); a live room grant to the turn's room with P a confirmed non-guest member; a live mailbox grant for
+  R3-I2); a live room grant to the turn's room with P a confirmed member; a live mailbox grant for
   an external root of that mailbox (R3-I12). The core ships none of them; the resolver enforces each
   branch's purpose list itself.
 - **The Requests page** (an approval outside the asker's thread) is specified in the member-grants spec; the

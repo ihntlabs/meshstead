@@ -1,6 +1,10 @@
 # Authority and audience: one model for who may see what, and for whom a thing runs
 
-Status: design proposal, revision 3. Docs only. Approved by the owner (rulings of 2026-11-17/18).
+Status: design proposal, revision 4. Docs only. Approved by the owner (rulings of 2026-11-17/18).
+
+Revision 4 (2026-11-17): the owner removed the guest role ("I don't need guests"; plan `2026-11-18-remove-guests.md`). An org has
+admins and members, and every member of a room reads its history. What existed only for guests is marked "removed (guest role)"
+below. Everything about tags, readers, audience, acts-for, outside content, floors and memory is unchanged.
 
 Revision 3 applies the owner's eight decisions and three later rulings of 2026-11-18, review 1
 (`2026-11-18-authority-and-audience-design-review-1.md`) and the re-check of revision 2. Citations are against
@@ -73,7 +77,6 @@ audiences, and the admin routes the review read. In those, no case was found whe
 file or a skill's text reaches a person outside the room. These were found:
 
 - **Admin views break the "manage without reading" floor in three places.**
-- **A guest added to a room reads every message said before they joined.**
 - **A turn that read something narrower than its room can still write it into the room's lists and files.**
 - **"Always allow this site" works in a shared room after the agent has read a hostile page.**
 - **Tags are plumbed everywhere and applied nowhere.**
@@ -84,7 +87,7 @@ file or a skill's text reaches a person outside the room. These were found:
 1. Admin views: fix the breaches (org-level totals) and add the narrow job table.
 2. The two approval gaps: a room-store write wider than what the turn read asks on a card; the shared-room send
    limit moves into the one place a stored yes is decided.
-3. Guest history: the read-side filter.
+3. Guest history: removed (guest role).
 4. Wire tags.
 5. S3: room jobs.
 
@@ -96,29 +99,29 @@ file or a skill's text reaches a person outside the room. These were found:
 
 "Instance of" names the concept of section 2 that the rule really is.
 
-**Who can see it (17 mechanisms)**
+**Who can see it (17 mechanisms; rows 4 to 7 removed, 13 in code)**
 
 | # | Rule | Where | Protects | Instance of |
 |---|---|---|---|---|
 | 1 | A record has a scope: person, room, org or agent | `Abstractions/Visibility.cs:4-8`, `Scope.cs:3-6` | Others' privacy | Readers |
 | 2 | Tags narrow any scope, by org tag rules | `VisibilityPolicy.cs:17-25`, `Orgs/OrgSnapshot.cs:6` | Others' privacy | Readers |
 | 3 | Explicit shares (`SharedWith`) | `VisibilityPolicy.cs:28-32` | Others' privacy | Readers |
-| 4 | `GuestVisible` on org records | `VisibilityPolicy.cs:40-43` | Others' privacy | Readers (guest) |
-| 5 | `WrittenWithoutGuest` on lists, workspaces, files, skills | `ListStore.cs:91,97`, `Workspaces.cs:121`, `ToolContracts.cs:68`, `SkillReach.cs:118` | Others' privacy | Readers (guest) |
-| 6 | `BuiltWithGuest` on cards and summaries | `ApprovalAuthority.cs:32`, `MartenConversationReader.cs:148-154` | Others' privacy | Readers (guest) |
-| 7 | `AudienceHasGuest` carried on each tool call | `ToolSends.cs:40-41`, `ExecuteToolHandler.cs:91` | Others' privacy | Audience |
+| 4 | `GuestVisible` on org records: removed (guest role) | | | |
+| 5 | `WrittenWithoutGuest` on lists, workspaces, files, skills: removed (guest role) | | | |
+| 6 | `BuiltWithGuest` on cards and summaries: removed (guest role) | | | |
+| 7 | `AudienceHasGuest` carried on each tool call: removed (guest role) | | | |
 | 8 | Whole-audience read rule | `VisibilityPolicy.cs:54-55`, `MartenConversationReader.cs:64,97` | Others' privacy | In |
 | 9 | Audience pinned at turn start; leavers drop, joiners never added | `TurnContextBuilder.cs:62`, `TurnLoader.cs:70` | Others' privacy | Audience |
 | 10 | Source tags flow from what was read to what is written | `DecideNextHandler.cs:674-681`, `ExecuteToolHandler.cs:418-422` | Others' privacy | Out |
 | 11 | `ReadPrivate`: output pinned to the audience after a narrow read | `TurnOutputs.cs:16-17,27-35`, `DecideNextHandler.cs:668-672` | Others' privacy | Out |
 | 12 | Step withholding (words and arguments go with a withheld result) | `MartenConversationReader.cs:126-130,163-199` | Others' privacy | In |
-| 13 | Summary usable only for its own audience, tags and guest state | `MartenConversationReader.cs:141-155`, `CompactThreadHandler.cs:112,142-147` | Others' privacy | In + Out |
+| 13 | Summary usable only for its own audience and tags | `MartenConversationReader.cs:141-155`, `CompactThreadHandler.cs:112,142-147` | Others' privacy | In + Out |
 | 14 | Skill "reach" (room or agent), stated not to be a scope | `SkillReach.cs:9-13,45-56` | Others' privacy | Readers |
 | 15 | "Is this a private chat?", five different tests (section 1.3, F4) | `JobTools.cs:63-64`, `SkillReach.cs:136-139`, `ListStore.cs:38-39`, `TurnContextBuilder.cs:41`, `RoomAccess.cs:56` | Others' privacy | Audience |
 | 16 | A job is its owner's alone; anyone else's reads as missing | `Web/Jobs/JobGate.cs:33-40`, `JobManageTool.cs:212-215` | Others' privacy | Readers + Explain |
 | 17 | Room gates: member reads, manager changes without reading | `Web/Chat/RoomAccess.cs:31-35,53-59` | Others' privacy | Readers + Floors |
 
-**For whom is it acting (14 mechanisms)**
+**For whom is it acting (14 mechanisms; row 31 removed, 13 in code)**
 
 | # | Rule | Where | Protects | Instance of |
 |---|---|---|---|---|
@@ -135,7 +138,7 @@ file or a skill's text reaches a person outside the room. These were found:
 | 28 | Room owner | `RoomAccess.cs:57`, lifecycle §1 | Room operation | Owner |
 | 29 | Who may share, undo, erase a skill | `Skills/SkillAuthority.cs:19-45` | Others' privacy | Share |
 | 30 | Who may undo a checkpoint | `Tools/Sandbox/CheckpointAuthority.cs:43,69` | Owner's risk | Owner |
-| 31 | Guests refused per tool (workspace, jobs) | `Workspaces.cs:79-82`, `JobManageTool.cs:182` | Owner's risk | Authority |
+| 31 | Guests refused per tool (workspace, jobs): removed (guest role) | | | |
 
 **Where did it come from (6 mechanisms in code, 6 more in designs)**
 
@@ -154,10 +157,10 @@ file or a skill's text reaches a person outside the room. These were found:
 | 42 | Connection use only in the owner's turn; read only in a private chat | connections-simplification §2.4, §4 floor 3 (design only) | Secrets, others' privacy | Acts for + Readers |
 | 43 | LAN host list approved only in Settings | sandbox-egress §3 (design only) | The org | Share (admin) |
 
-**Count: 37 mechanisms in code, 6 more in designs, across three questions.**
+**Count: 32 mechanisms in code (37 before rows 4 to 7 and 31 were removed with the guest role), 6 more in designs, across three questions.**
 
 Notes on the table. "Share", "Approve" and "Confirm" in the last column are the one act of section 2. Row 2 (tags)
-and row 4 (`GuestVisible`) exist in code and are never set by any product path (F9).
+exists in code and is never set by any product path (F9).
 
 ### 1.2 What the tests already pin
 
@@ -189,18 +192,11 @@ Each was found by reading; none has a failing test yet.
   (`Web/Chat/HubTurnNotifier.cs:25-28,53-58,90-105`). An admin who joined after the turn began gets the provider's
   error text.
 
-**F2. A guest reads all earlier messages. Leak against the decided rule.**
-A person's message is stored room-scoped with no guest mark (`Web/Chat/PostMessage.cs:67`), and the policy checks
-membership only (`VisibilityPolicy.cs:34-38`). Files, lists, summaries, cards and workspaces written with no guest
-present are hidden from a guest; a reply that quotes them is not. The one fact "this was made before a guest was
-here" is held five ways (`GuestVisible`, `WrittenWithoutGuest`, `BuiltWithGuest`, `AudienceHasGuest`,
-`TurnPartAdded.WrittenWithoutGuest`) plus an org setting (`GuestsSeeEarlierFiles`,
-`Core/Artifacts/ChatArtifactStore.cs:77-79`), and is not applied to messages at all. The flags record who the
-writing turn was speaking to, not when it wrote; section 3.6 keeps that distinction.
+**F2. Withdrawn: the role was removed.**
 
 **F3. Room stores ignore "this turn read something narrower than its room". Real gap, low severity.**
 Such a turn sets `ReadPrivate` (`DecideNextHandler.cs:668-672`). Its reply is narrowed (`TurnOutputs.cs:27-35`) and a
-skill write is refused (`SkillReach.cs:145`, `SkillStore.cs:903`). A list write records only tags and the guest mark
+skill write is refused (`SkillReach.cs:145`, `SkillStore.cs:903`). A list write records only tags
 (`ListStore.cs:94-98`), and so does a workspace change (`Workspaces.cs:117-121`); among the tools only
 `SkillManageTool.cs:29` reads the flag. So the same content is hidden from a later member as a reply and readable by
 them as a list item. Exposure is to later joiners only.
@@ -393,7 +389,7 @@ labels at the exit.
 | **Egress** | The network is an exit. A room's network switch is its owner or an admin accepting, visibly, that the room's content can leave. |
 | **Notifications** | A write to one person. No text for an item whose tag stays in its chat (section 3.5). |
 | **Admin views** | Invariant 8, section 3.7. |
-| **Guests** | Section 3.6. |
+| **Guests** | Removed (guest role). There is no guest role. Every member of a room reads its history (section 3.9). |
 
 ### 3.3 Who says yes
 
@@ -488,55 +484,9 @@ reclassifies it. That is what the tag means. It is bounded three ways: the agent
 and only the messages of the person it is acting for; the tag is always visible; and the author removes it in one
 tap.
 
-### 3.6 Guests
+### 3.6 Guests: removed (guest role)
 
-**Decided by the owner: a guest sees a room's history only from when they joined. Members see history. No
-exceptions and no switch. A room that wants someone to see its history adds them as a member.**
-
-Join time alone is not enough to implement this. A turn that started before the guest joined can post its reply, a
-summary, a card or a list write after the join, built from the full history. The flags in code today record
-exactly that ("the turn that wrote this had no guest in its audience":
-`Agent/Turns/CompactThreadHandler.cs:143`, `Tools/Lists/ListStore.cs:97`), so they stay. The rule is by kind:
-
-| Kind of thing | A guest may read it when |
-|---|---|
-| A person's message, a job's post, a chat's title (as of the chat's start) or a room notice | It was posted or made at or after the guest's join time in that room (`Core/Rooms/Room.cs:24`). A chat that started before the join is listed to the guest as "Earlier conversation". |
-| Anything a turn wrote: a reply, a tool result, a card, a summary, a file | The guest was in that turn's audience and has been in the room since before the turn started (their join time is at or before the turn's start). A turn with no record, no stored audience or no start time is read by no guest. A file follows this rule by its turn. |
-| A list, a workspace write, a room-reach skill | Today's one "written without a guest" mark, unchanged. |
-| An org-wide record, or an agent's own skill | Its guest mark, as today (`VisibilityPolicy.cs:40-43`, `Core/Skills/SkillReach.cs:118`). These have no room and no join time. |
-
-A missing join time means the guest reads nothing earlier. Today a missing time is read as the oldest possible
-(`Core/Rooms/RoomOwnership.cs:40`); that default must not be reused here. Leaving and rejoining resets the time
-(`RoomOwnership.cs:18,24`).
-
-What is new is one pure rule, `GuestHistory` (`Core/Visibility/GuestHistory.cs`): a person's or a job's thing by time, a
-turn's work by its turn's witness (audience and start, from its `TurnRecord`). Every reader of room history asks it. Folding
-the five flags into one can wait.
-
-**The audience.** A guest is spoken to by a turn only when they joined at or before the time its message was posted. A guest
-added while a message waits for its turn, or who left and came back since, is not in that turn's audience. A guest with no join
-time is in no turn's audience; their own message still starts a turn.
-
-**Summaries.** A summary made while a guest of the room was in the audience covers only what was said since the join and is
-marked so (`ThreadCompacted.HistoryFromJoin`). It is used only for an audience with a guest, and only when every guest in it may
-read it by the turn rule. A summary made among members is used only for audiences without a guest. A summary built with a guest
-before this rule is never used for a guest again.
-
-**What the agent is told.** While a guest of the room is in the audience, the prompt's tail carries one fixed line: "A guest is
-in this conversation, so nothing said in this room before they joined is available here. If asked about it, say that it isn't
-available while a guest is present." Never in the head. The wording is the server's (section 2.4).
-
-**Rulings the rule encodes.**
-- A person the org does not know counts as a guest.
-- A room the snapshot does not know (being deleted, another org's, or no room) is read by no guest.
-- A guest's private room has no join rule: it is theirs alone.
-- A guest made a member reads all history, since members see history.
-- A member made a guest keeps their join time, which is when they joined as a member.
-
-The consequence, plainly: while a guest is in the audience, the agent has none of the room's earlier history,
-because of invariant 2. That is the price of the agent never repeating to a guest what was said before them.
-
-A guest never holds a stored yes and never owns a job.
+There is no guest role. Every member of a room reads its history (section 3.9).
 
 ### 3.7 Scheduled jobs and the admin view
 
@@ -623,10 +573,7 @@ minutes", next run in two minutes, last run posted, 480,000 tokens today. No nam
 job. A may resume it; if A does and it is still a problem, the admin's remaining tool is the switch for all jobs.
 The admin never learned what it was for.
 
-**2. A guest joins a room that has history.** The guest's screen starts at the moment they joined. A reply that was
-already being written when they joined is not shown to them either, because they were not in that turn's audience.
-In a turn the guest hears, the agent has no earlier messages, files, lists or summary, so nothing it says can repeat
-them. Members still see everything. When the guest leaves, the next turn has the full history again.
+**2. Removed (guest role).**
 
 **3. A sensitive item mentioned in a shared room.** A writes in a room: "my blood pressure is up again, can we move
 the hike?". A marks the message `health`, or the agent does while answering A. Everyone in the room can still read
@@ -679,7 +626,7 @@ a skill save waits for A's card showing the exact text, and a composed address a
 
 | # | Place | Today | Change |
 |---|---|---|---|
-| 1 | **In**: the prompt and every store read inside a turn | `MartenConversationReader`, one store class per document (`ReadPathTests.cs:117-143`) | The guest checks live in one pure rule, `GuestHistory`, called by the reader (messages, steps, summaries), the file store, the turn builder (the audience) and the two room reads with no store (chat titles, room notices). The read set is built from everything the prompt is handed, the skills index included. Tags are recomputed from their originals. |
+| 1 | **In**: the prompt and every store read inside a turn | `MartenConversationReader`, one store class per document (`ReadPathTests.cs:117-143`) | The read set is built from everything the prompt is handed, the skills index included. Tags are recomputed from their originals. |
 | 2 | **Out**: every write a turn makes | `TurnOutputs.For` for replies and tool results; separate marking in `ListStore`, `Workspaces`, `SkillStore`; none for jobs | A store write wider than the turn's label returns an approval need. A store write from a tagged turn is refused. |
 | 3 | **The stored-yes decision** | The `cover` expression (`Agent/Turns/ApprovalHandlers.cs:398-408`) | One pure function. It holds the shared-room limit. Yolo is built inside it. |
 | 4 | **A person's yes** | `GrantApproval`, and the tool handler's re-check (`ExecuteToolHandler.cs:124-136`); the tag chip's route | Unchanged, plus one route for the chip. |
@@ -697,11 +644,10 @@ each inherited tag. No new label type.
   write takes one.
 - **A leak test per store** for invariant 3: a turn that read something narrower writes to the store; without a
   granted card nothing is written.
-- **A guest test per kind** in section 3.6, including a turn that began before the guest joined and wrote after.
 - **An admin-route test:** no admin response type has a text, title, instruction, check or per-chat count field.
 
-**Fail closed.** A missing label reads as nobody (`VisibilityPolicy.cs:48-49`, `ExecuteToolHandler.cs:260-265`). A
-missing join time reads as "nothing earlier". An empty people list on a tag rule reads as nobody. An unclassified
+**Fail closed.** A missing label reads as nobody (`VisibilityPolicy.cs:48-49`, `ExecuteToolHandler.cs:260-265`). An
+empty people list on a tag rule reads as nobody. An unclassified
 route fails a test.
 
 ### 4.4 Audit
@@ -728,7 +674,7 @@ The order is the owner's. Sizes are rough.
 | 1 | **Admin views** | The four fixes below, and the admin job table (section 3.7), which serves the jobs already shipped. | Floor 8 | S-M | Low |
 | 2a | **Room-store writes ask** | A list or workspace write from a turn that read something narrower than the room returns the wider-write need of section 3.3. | A later member reading what a reply hid from them | S | Low |
 | 2b | **The shared-room send limit** | The chat's and the store's "has read outside content" flag. The `cover` expression becomes one function holding the limit of section 3.4. "For this reply" is keyed by site in a marked shared-room chat. | The trifecta's exit leg | S-M | Low. More cards in shared rooms after a fetch. |
-| 3 | **Guest history** | One rule, `GuestHistory` (section 3.6). Existing flags stay. Missing join time reads as nothing earlier. The org setting that lets guests see earlier files is removed. | Other people's words, from a guest | S | Medium: the agent loses earlier history while a guest listens. |
+| 3 | **Guest history**: removed (guest role) | | | | |
 | 4 | **Wire tags** | Tag rule: nullable people list, "stays in its chat". Two shipped tags. The org switch and the agent's add-a-tag tool. The chip and its route. The reclassify card in the author's turn. The original's id beside each inherited tag, and recomputation on read. The skills index joins the read set. Store writes from a tagged turn refuse. | The owner's sentence | M-L | Medium: over-tagging. The id beside each tag touches every place tags travel. |
 | 5 | **S3: room jobs** | `Job` gains readers and a home. A run's audience is the home's readers. `jobs_list` filters by readers. Takeover. | Jobs in shared spaces | M | Medium |
 
@@ -741,7 +687,7 @@ The order is the owner's. Sizes are rough.
 | Skills in places the admin is not in (`Core/Skills/SkillStore.cs:455-466`, `Web/Skills/SkillViews.cs:17`) | Per room, with count, last change and the person's name | One org total per agent. |
 | Failure detail and tool activity (`Web/Chat/HubTurnNotifier.cs:25-28,53-58,90-105`) | To current room members | To the turn's audience. |
 
-**Not scheduled.** Folding the five guest flags into one. One helper for "is this private", and room-based homes for
+**Not scheduled.** One helper for "is this private", and room-based homes for
 lists and workspaces (it moves stored data). One record for the read flags that travel together.
 
 ### 5.1 Code that exists
@@ -752,8 +698,8 @@ lists and workspaces (it moves stored data). One record for the read flags that 
 | Person-scoped job cards and results (`Tools/Jobs/JobManageTool.cs:111,152-153`), the place refusal (`:160-163`) | Generalise in slice 5 to "the job's readers". |
 | Who may read a check's output (`Core/Jobs/JobChecks.cs:31`) | One line, already in one place. Slice 5 changes it to the job's readers. |
 | `ReadOutside` per reply | Keep for the skill and job gates. The chat flag of 2b is separate. |
-| The guest flags on stores, cards and summaries | Keep. They are the rule for what a turn wrote (section 3.6). |
-| The org setting that lets guests see earlier files (`Core/Artifacts/ChatArtifactStore.cs:77-79`) | Conflicts with "no exceptions". **Removed in slice 3** (decided by the owner). |
+| The guest flags on stores, cards and summaries | Removed (guest role). |
+| The org setting that lets guests see earlier files (`Core/Artifacts/ChatArtifactStore.cs:77-79`) | Removed (guest role). |
 | Skill reach, `ApprovalAuthority`, `TurnOutputs.For`, the skills share route | Keep. |
 
 ### 5.2 Work in flight
@@ -804,7 +750,7 @@ and the tools' place refusal.
 - **The reclassify card in a turn that does not act for the item's author.**
 - **Removing a tag from a reply or any other derived thing.** Only the original is reclassified.
 - **A card for carrying a tagged item out of its chat.** It is refused; the way out is reclassification.
-- **The room-owner switch for guests to see earlier history.**
+- **The room-owner switch for guests to see earlier history**, and in revision 4 the role itself: removed (guest role).
 - A "stays in its chat" tag stopping a stored yes in a private chat.
 
 **Chosen not to build.**
@@ -837,7 +783,7 @@ checks, and lose two special cases in slice 5 and three admin row types in slice
 4. **Sticky narrowing.** A room chat that once read something narrower asks for every room-store write from then on.
    "For this reply, for this store" softens it. If it still stops work, the fix is a new chat, and the card should
    say so.
-5. **Guests make the agent forgetful.** Section 3.6. There is no switch; the answer is to add the person as a member.
+5. **Guests make the agent forgetful.** Removed (guest role).
 6. **A reply mixes several people's things** and belongs to the person the turn acted for. A reader of a reply can
    always retell it. The floor guards automation, not people.
 7. **The agent misquotes the rule or claims a change happened.** Only the server draws a card, and a tag chip changes
@@ -869,7 +815,7 @@ a room.
 1. Classification uses the existing tags and org tag rules. Health and the like are tag values.
 2. The agent may offer reclassification; a person approves; the agent never performs it. Non-readers get the answer
    for a thing that does not exist. No separate note to the owner. Existence is protected by filtering the prompt.
-3. A guest sees a room's history only from when they joined. Members see history. Join time only, no switch.
+3. Superseded 2026-11-17: no guest role.
 4. Two layers against injected sends: the prompt, and in shared rooms a structural limit on "always" and yolo for
    agent-written addresses after outside content was read in that chat. "Allow this reply" stays. Private chats are
    the owner's dial, and a "stays in its chat" tag does not change that.
@@ -880,10 +826,10 @@ a room.
 6. Fix the admin breaches by reducing to org-level totals.
 7. S3: room jobs get readers and a home; the card sits in the room; the creator leaving pauses the job and the
    room's owner or an admin can take it over; "remind me" stays personal.
-8. Build order: admin views, the two approval gaps, guest history, tags, S3.
+8. Build order: admin views, the two approval gaps, tags, S3. (Guest history, third, was removed (guest role).)
 9. The room-store card offers "allow for this reply", keyed per store.
 10. Two tags ship, `health` and `finance`. Agent tagging is an org switch.
-11. The org setting that lets guests see earlier files is removed in slice 3. Join time only, no exceptions.
+11. Superseded 2026-11-17: no guest role.
 12. The admin's list of a room's chats keeps id and start time only (no title, starter or content), so an admin can clear a room without reading it.
 13. Agent tagging is on by default, with the org switch. A wrong tag is fixed by the owner from the chip.
 
@@ -915,7 +861,5 @@ None open. The three items flagged in revision 3 were decided by the owner on 20
   visibility policy, approval authority, skill reach and authority, the job tools and web gates. Read in part:
   `PromptBuilder`, `ApprovalHandlers`, `SkillStore`, the file and terminal tools, `CheckpointStore`, the sandbox
   service. The web client was not read.
-- That a turn started before a guest joined can write after the join was taken from the re-check and from the flags'
-  own comments; no test was written to show it.
 - Spec citations came from two research passes; about a dozen were checked against the files.
 - Yolo, connections, memory, egress, previews and S3 exist as designs only.

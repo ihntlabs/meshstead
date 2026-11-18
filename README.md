@@ -253,6 +253,8 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
+**Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
+
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
 what is in it first, and leave a room. Once, from the repo root, in this order:
 
@@ -334,7 +336,7 @@ What else changes:
   `StandingApprovalRule`) and a new stream type (standing approvals) are created at startup. `TurnRecord` gained
   fields that read as empty on older records. `TurnStepRecord` gained fields too: rebuild it, as step 4 says.
 - *Who sees what was said before.* Agent replies and lists from before this version are untagged room records:
-  nothing on them says what their turn had read. So put a new person, and especially a guest, in a new room rather
+  nothing on them says what their turn had read. So put a new person in a new room rather
   than an existing one.
 - *Long commands.* A tool call may now run for up to ten and a half minutes, and its turn holds its thread that
   long. Agents get a `Command time` setting (Admin → Agents; 180 seconds when empty). Long tools run on a new durable

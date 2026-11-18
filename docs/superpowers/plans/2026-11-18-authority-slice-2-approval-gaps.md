@@ -357,7 +357,7 @@ Owner ruling: built in this slice (spec §3.4, "To add in slice 2"). Starts afte
   - `list_read`: a named list, `ListStore.IsMarked(list)`; the conversation's own lists, any shown list marked.
   - `read_file`, `list_files`, `share_file` (the file it shares is the store's content) and `CommandRun.RunAsync` (so `terminal` and
     `execute_code`): their success result, from the same `ReadAsync` read that gives its visibility, after the store call. Results that
-    show no store content (the guest sentence, a sandbox failure) are unchanged.
+    show no store content (a sandbox failure) are unchanged.
 - **Read the mark after the write that sets it (found in Task 1's review).** `ToolReplies.CompleteAsync` decides the next move
   with `w.Stream.Aggregate` as it was loaded, before its own append (`ToolReplyHandlers.cs`, the `WriteAsync` body): a decision
   made inside that same write does not see a mark the completion just set. Read `ConversationThread.ReadOutside` in a later
@@ -815,8 +815,7 @@ Starts after Tasks 3 and 4 have merged. Docs and screenshots only.
    existing shared chat. Cost: in those chats a site rule never covers an address the agent writes; a new chat starts clean.
 4. **The store mark is built (Task 1b), on every store, a person's own included; stores from before the field read as marked.** Cost:
    every existing list and every workspace ever written marks, for good, any chat that reads it; that matters only in shared rooms, where
-   it is the floor's purpose. (The precedent the other way is `WrittenWithoutGuest`, which reads an older record as written with a
-   guest; here failing open would let outside content through a store into a clean chat, spec §7 item 8.)
+   it is the floor's purpose. (Failing open would let outside content through a store into a clean chat, spec §7 item 8.)
 5. **The chat's mark reaches a tool in its own field** (`ExecuteTool.ChatReadOutside`), not in `ReadOutside`, which stays per reply.
 6. **The per-site key is the send need's own standing key,** and the per-site label is its standing label plus ", for the rest of this
    reply". A send need without a standing key is approved once under the floor. The redirect guard follows from the key.

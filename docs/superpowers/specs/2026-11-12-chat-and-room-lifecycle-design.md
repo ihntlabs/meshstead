@@ -74,14 +74,13 @@ What this needs, and the calls that go with it:
 - **What the owner can do** (*Claude's call*, owner or admin unless stated): rename the room; add and remove
   people and agents; transfer ownership to another person in the room; archive and restore; delete. An admin
   keeps every one of these on every room. Members can leave (§3); they can't change the room.
-- **Who can create a shared room (Jeff, 2026-11-12: "yes"):** any member, not a guest, can create a shared
+- **Who can create a shared room (Jeff, 2026-11-12: "yes"):** any person of the org can create a shared
   room and owns it. Adding people is the owner's (or an admin's), within the org. `POST /api/rooms` moves from
   the admin policy to members; the people endpoint moves from admin-only to owner-or-admin.
-- **"Loses their place in the org"** means: removed from the org, or made a guest. *Claude's call:* a guest
-  can't own a room, since guests have no standing to manage others' access.
+- **"Loses their place in the org"** means: removed from the org.
 - **Private rooms have no owner.** They belong to the pair; ownership, archive and room deletion don't apply
   to them. A person tidies a private room by deleting its chats (§2).
-- Every hand-over (transfer, leave, removal, demotion) is recorded in an audit record and shown to the room as
+- Every hand-over (transfer, leave, removal) is recorded in an audit record and shown to the room as
   a one-line notice ("Ruth now looks after this room"). *Claude's call.*
 
 ## 2. Deleting a chat
@@ -190,7 +189,7 @@ Real Postgres, web-suite style, each with a control.
 - `the_creator_owns_a_new_shared_room`; `an_upgraded_room_gets_an_admin_owner`.
 - `the_owner_cannot_leave_without_handing_on` (control: after handing on, they can).
 - `removing_the_owner_passes_ownership_to_the_longest_standing_member` (control: with no member left, an admin
-  owns it); `making_the_owner_a_guest_passes_ownership_on`.
+  owns it).
 - `only_the_owner_or_an_admin_can_change_a_room` (control: a member gets 403; the owner succeeds).
 - `a_chat_can_be_deleted_by_its_starter_the_room_owner_or_an_admin_and_nobody_else`.
 - `deleting_a_chat_in_a_shared_room_leaves_the_rooms_workspace`.
@@ -245,8 +244,8 @@ this design only says archived content is included. Per-turn streams and payload
 ### 10.4 Org-role triggers
 - No role-change or remove-person endpoint exists, and building one is the out-of-scope "delete a person".
   This plan builds succession as one function, `RoomOwnership.HandOn(room, leaving)`, called by leave and by
-  the people endpoint, and pins it with tests that call it directly for the guest case. The future
-  person-management feature must call it on removal and on demotion to guest. Recorded as a requirement.
+  the people endpoint, and pins it with tests that call it directly. The future
+  person-management feature must call it on removal. Recorded as a requirement.
 
 ### 10.5 Notices and audit
 - **Room notices** are `RoomNotice` documents (`RoomId, At, Kind, Actor, Subject` as person ids, never text),

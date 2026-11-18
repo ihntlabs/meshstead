@@ -44,7 +44,7 @@ One Marten document, with optimistic concurrency and indexes on `Owner` and `(St
 
 | Field | Meaning |
 |---|---|
-| `Id`, `OrgId`, `Owner`, `Agent` | One person (a member or admin, never a guest) and one agent |
+| `Id`, `OrgId`, `Owner`, `Agent` | One person (a person of the org) and one agent |
 | `Name` | Free text; copied into every post, so old posts keep it |
 | `Schedule`, `TimeZone` | `Once(at)` or `Cron(expr)`; the zone is the owner's at creation, stored |
 | `Instruction` | What the agent does each run, as confirmed on the card. Null: the job posts the script's output, no model |
