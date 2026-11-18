@@ -121,7 +121,12 @@ public sealed class RealSandbox : IAsyncLifetime
         var path = Path.Combine(RepoRoot(), "deploy", dockerfile);
         using var context = new MemoryStream();
         await using (var tar = new TarWriter(context, TarEntryFormat.Pax, leaveOpen: true))
+        {
             await tar.WriteEntryAsync(path, dockerfile);
+            // The small files the Dockerfile copies in (sudoers, apt and tool settings, the package scripts).
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(RepoRoot(), "deploy", "workspace")).Order(StringComparer.Ordinal))
+                await tar.WriteEntryAsync(file, "workspace/" + Path.GetFileName(file));
+        }
         context.Position = 0;
 
         var errors = new List<string>();

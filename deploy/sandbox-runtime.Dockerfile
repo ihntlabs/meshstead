@@ -1,30 +1,76 @@
-# The image every workspace container runs. Built for the host's own architecture (arm64 or amd64): the base is a
-# multi-arch manifest and every package comes from Debian or the official Node image, so nothing here is pinned to one architecture.
+# The one image every workspace container runs. Built for the host's own architecture (arm64 or amd64): every base is a
+# multi-arch manifest list, pinned by digest, so nothing here is pinned to one architecture. To move a pin, change the digest
+# and the comment beside it together.
 #
 #   podman build -f deploy/sandbox-runtime.Dockerfile -t localhost/meshstead-sandbox-runtime:local deploy
 #
-# The sandbox service creates each container from it with its own flags (no network, read-only root, every
-# capability dropped, user 10001:10001, one volume at /workspace); nothing in this file loosens them.
-# Node comes from the official image (the current LTS line), not Debian's package, which trails by years (bookworm
-# shipped an end-of-life Node 18). Both images are multi-arch.
-FROM docker.io/library/node:24-trixie-slim AS node
+# The sandbox service creates each container from it with its own flags (no network interface, every capability dropped but
+# the ones a workspace kind keeps, one volume at /workspace); nothing in this file loosens them. The toolchains, sudo and the
+# apt settings are here; `deploy/workspace/` holds the small files this image copies in.
+#
+# Node comes from the official image (the current LTS line), not Debian's package, which trails by years. The .NET SDK is
+# copied from Microsoft's image, and uv from its own.
 
-FROM docker.io/library/debian:trixie-slim
+# node:24-trixie-slim, 2026-11-18
+FROM docker.io/library/node@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS node
 
-# procps gives pgrep and ps, which agents (and the seal suite) use to see what is still running.
+# mcr.microsoft.com/dotnet/sdk:10.0, 2026-11-18 (SDK 10.0.x, Ubuntu 24.04 build: a plain copy runs on Debian 13 with ICU and OpenSSL)
+FROM mcr.microsoft.com/dotnet/sdk@sha256:fe0fd4e93bd2fbb47c883b7a6369e5c8d3db8bf01cdc5981f6ee35fbdf3ff4fb AS dotnet
+
+# ghcr.io/astral-sh/uv:latest, 2026-11-18
+FROM ghcr.io/astral-sh/uv@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+
+# debian:trixie-slim, 2026-11-18
+FROM docker.io/library/debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2
+
+# ca-certificates first, over http; then every apt source becomes https, so apt (and a workspace's apt, through its proxy)
+# needs only CONNECT to 443. procps gives pgrep and ps, which agents (and the seal suite) use to see what is still running.
+# libicu76 is what `dotnet` needs to start; libssl3t64 and zlib1g are what it links against.
 RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates \
+ && sed -i '/^URIs:/ s#http://#https://#g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
  && apt-get install -y --no-install-recommends \
-      bash coreutils findutils tar gzip python3 python3-venv python3-pip git curl jq ca-certificates procps \
+      bash coreutils findutils tar gzip python3 python3-venv python3-pip git curl jq procps \
+      build-essential ripgrep sqlite3 socat unzip xz-utils less file sudo \
+      libicu76 libssl3t64 zlib1g \
  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+# pnpm by exact version, installed while npm's prefix is still /usr/local (workspace/npmrc, copied below, moves it).
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
  && node --version && npm --version \
+ && npm install -g --no-fund --no-audit --no-update-notifier pnpm@12.21.0 \
+ && pnpm --version \
  # npm leaves a compile cache in /tmp, and the container's /tmp tmpfs copies the image's /tmp up: a new workspace must
  # start with an empty /tmp.
  && rm -rf /tmp/* /tmp/.[!.]* /root/.npm
+
+# The .NET SDK (the whole folder: the host finds the SDK and the runtime beside itself) and uv. Telemetry and the welcome text
+# are off for the build's own check; the workspace's environment sets them (the sandbox service's seal).
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
+COPY --from=uv /uv /uvx /usr/local/bin/
+RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
+ && DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet --version \
+ && uv --version \
+ && rm -rf /root/.dotnet /root/.nuget /root/.local /tmp/* /tmp/.[!.]*
+
+# mise, as a release binary checked against its published SHA-256 (there is no `curl | sh` in this build).
+ARG MISE_VERSION=v2026.11.9
+ARG MISE_SHA256_AMD64=f13f3e5ec88807e0161669b3aa07a91d84478cdf1e95b5b92b63f85a25d42395
+ARG MISE_SHA256_ARM64=b8dd05af6447cee933928664982a8cb2fa646e6951cfc8539db23ce2554a7b04
+RUN set -eu; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) asset=linux-x64; sum="$MISE_SHA256_AMD64" ;; \
+      arm64) asset=linux-arm64; sum="$MISE_SHA256_ARM64" ;; \
+      *) echo "no mise build for this architecture" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /usr/local/bin/mise "https://github.com/jdx/mise/releases/download/${MISE_VERSION}/mise-${MISE_VERSION}-${asset}"; \
+    echo "${sum}  /usr/local/bin/mise" | sha256sum -c -; \
+    chmod 0755 /usr/local/bin/mise; \
+    mise --version
 
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
@@ -32,6 +78,42 @@ RUN groupadd --gid 10001 agent \
  && mkdir /workspace \
  && chown 10001:10001 /workspace \
  && printf 'meshstead-sandbox-runtime\n' > /etc/meshstead-sandbox-image
+
+# What the packages above were, so the list a workspace keeps (record-packages) holds only what was added by hand. Written last
+# among the installs, and before the apt proxy file below: the build itself has no proxy.
+RUN mkdir -p /etc/meshstead && apt-mark showmanual | LC_ALL=C sort -u > /etc/meshstead/base-packages.txt
+
+# Settings as files, never image ENV: the sandbox service's seal compares the whole environment of a container, and an image
+# ENV would appear in it. The one exception is PATH, which the seal reads from the image. The workspace folders come after the
+# system ones, so nothing a workspace holds can shadow a system command.
+COPY workspace/sudoers-agent /etc/sudoers.d/agent
+COPY workspace/apt-proxy.conf /etc/apt/apt.conf.d/95meshstead-proxy
+COPY workspace/apt-record.conf /etc/apt/apt.conf.d/96meshstead-record
+COPY workspace/policy-rc.d /usr/sbin/policy-rc.d
+COPY workspace/record-packages workspace/replay-packages /usr/local/libexec/meshstead/
+COPY workspace/hosts /etc/hosts
+COPY workspace/hostname /etc/hostname
+COPY workspace/npmrc /usr/local/etc/npmrc
+COPY workspace/pip.conf /etc/pip.conf
+RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
+      /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/* /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
+ && chmod 0440 /etc/sudoers.d/agent \
+ && chmod 0644 /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
+      /usr/local/etc/npmrc /etc/pip.conf \
+ && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/* \
+ && visudo -c
+
+# `pip install` as typed, as the agent. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the agent plants under
+# /workspace may run when Python starts), so pip has no user site to fall back on and installs into the system folders: these
+# two belong to the agent. They matter only where the root is writable (a person's own workspace); elsewhere the root is
+# read-only and an install fails, as it does today. Packages installed this way last while the container exists.
+RUN site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+ && install -d -o 10001 -g 10001 "$site" \
+ && chown 10001:10001 /usr/local/bin
+
+ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/.local/bin:/workspace/.npm-global/bin:/workspace/.local/share/mise/shims:/workspace/.dotnet/tools
+
+LABEL meshstead.workspace-image="1"
 
 USER 10001:10001
 WORKDIR /workspace
