@@ -661,8 +661,10 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
 
         var look = await Run("test -e /checkpoints; echo $?; grep -c ckpt /proc/self/mountinfo");
         look.Stdout.ShouldBe("1\n0\n");
-        var mount = (await podman.Docker.Containers.InspectContainerAsync((await ContainersOf(_key)).Single().ID)).Mounts.ShouldHaveSingleItem();
-        mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
+        // Its volume and its network socket's folder, and no checkpoint volume.
+        var mounts = (await podman.Docker.Containers.InspectContainerAsync((await ContainersOf(_key)).Single().ID)).Mounts;
+        mounts.Select(m => m.Destination).Order(StringComparer.Ordinal).ShouldBe(["/run/meshstead", "/workspace"]);
+        mounts.Single(m => m.Destination == "/workspace").Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
         // Control: the helper that made it had the checkpoint volume as its second mount.
         helper.Inspect.Mounts.Count.ShouldBe(2);
         helper.Inspect.Mounts.ShouldContain(m => m.Name == CheckpointVolume);

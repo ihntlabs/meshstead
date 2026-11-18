@@ -156,8 +156,8 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
             "mkdir outputs && printf 'exact bytes\\n' > outputs/a.txt");
         plant.ExitCode.ShouldBe(0, plant.Stderr);
 
-        // Control: an ordinary python3 in that workspace runs it.
-        (await Run("python3 -c pass")).Stdout.ShouldContain("PLANTED");
+        // Control: a python3 in that workspace with the user site on (the seal's PYTHONNOUSERSITE=1 taken away) runs it.
+        (await Run("env -u PYTHONNOUSERSITE python3 -c pass")).Stdout.ShouldContain("PLANTED");
 
         var bytes = await _client.GetByteArrayAsync(Export("a.txt"));
         System.Text.Encoding.UTF8.GetString(bytes).ShouldBe("exact bytes\n");

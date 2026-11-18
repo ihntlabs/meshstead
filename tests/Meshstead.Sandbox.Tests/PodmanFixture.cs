@@ -69,24 +69,34 @@ public sealed class PodmanFixture : IAsyncLifetime
         Prefix = prefix,
     };
 
-    /// <summary>A runner with its startup checks run against the real engine.</summary>
+    /// <summary>
+    /// A runner with its startup checks run against the real engine, and its own workspace network sockets: in a fresh folder
+    /// of their own unless <paramref name="configure"/> names one, swept as the service's start sweeps it, with a core nothing
+    /// listens on unless it names one.
+    /// </summary>
     internal async Task<PodmanSandboxRunner> StartRunnerAsync(string prefix, IRunnerDelays? delays = null, IDockerClient? docker = null,
         TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<PodmanSandboxRunner>? log = null)
     {
         var configured = Settings(prefix);
+        configured.EgressDirectory = SandboxEgressArgs.NewFolder();
+        configured.EgressToken = SandboxEgressArgs.Token;
+        configured.EgressCore = "127.0.0.1:9";
         configure?.Invoke(configured);
         var settings = Options.Create(configured);
-        var runner = new PodmanSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), delays ?? new NoRunnerDelays(),
+        var egress = new EgressSockets(settings, time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        await egress.StartAsync(CancellationToken.None);
+        var runner = new PodmanSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), egress, delays ?? new NoRunnerDelays(),
             time ?? TimeProvider.System, log ?? NullLogger<PodmanSandboxRunner>.Instance);
         await runner.StartAsync(CancellationToken.None);
         return runner;
     }
 
-    /// <summary>The sandbox service as it is deployed (the public host builder), on this machine's Podman.</summary>
-    public Task<IAlbaHost> StartHostAsync(string prefix, Action<WebApplicationBuilder>? configure = null)
+    /// <summary>The sandbox service as it is deployed (the public host builder), on this machine's Podman; in <paramref name="egressFolder"/>, a restart of a service that used it.</summary>
+    public Task<IAlbaHost> StartHostAsync(string prefix, Action<WebApplicationBuilder>? configure = null, string? egressFolder = null)
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}", .. SandboxEgressArgs.For()]);
+            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}",
+                .. SandboxEgressArgs.For(folder: egressFolder)]);
         builder.Logging.ClearProviders();
         configure?.Invoke(builder);
         return AlbaHost.For(builder, SandboxHost.Configure);
