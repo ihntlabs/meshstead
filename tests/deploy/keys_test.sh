@@ -54,8 +54,14 @@ run_keys() {
   printf '%s' "${STDIN:-}" | "${env[@]}" bash "$tmp/deploy/keys.sh" "$@" > "$tmp/out" 2> "$tmp/err"
 }
 
-# The recovery key from init's output: the one line of 13 groups of four base32 characters.
-recovery() { grep -E '^  ([A-Z2-7]{4} ){12}[A-Z2-7]{4}$' "$tmp/out"; }
+# The recovery key from init's output: the one line of 14 groups of four base32 characters (13 for the key, 1 to check it).
+recovery() { grep -E '^  ([A-Z2-7]{4} ){13}[A-Z2-7]{4}$' "$tmp/out"; }
+
+# A key known in advance, the bytes 00 to 1f, and its recovery key: the base32 of the bytes, then the first four base32
+# characters of their SHA-256 (computed outside the script under test, with Python's base64 and hashlib).
+golden_hex="000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+golden="AAAQ EAYE AUDA OCAJ BIFQ YDIO B4IB CEQT CQKR MFYY DENB WHA5 DYPQ MMG4"
+typo_sentence='That recovery key has a typo: check it against the copy you printed.'
 
 restart_line='Now restart core: docker compose restart core'
 
@@ -66,14 +72,16 @@ if run_keys "$keys" UNSET init; then ok; else bad "init failed: $(cat "$tmp/out"
 [[ "$(stat -c %a "$keys/kek")" == 400 ]] && ok || bad "init's key is not mode 0400: $(stat -c %a "$keys/kek" 2>&1)"
 [[ "$(stat -c %a "$keys")" == 700 ]] && ok || bad "init's key folder is not mode 0700: $(stat -c %a "$keys" 2>&1)"
 grep -Eq "^install -d -m 0700 -o 1654 -g 1654 $keys\$" "$STUB_LOG" && ok || bad "init did not make the folder owned by 1654: $(cat "$STUB_LOG")"
-grep -Eq "^install -m 0400 -o 1654 -g 1654 .+ $keys/kek\$" "$STUB_LOG" && ok || bad "init did not install the key owned by 1654: $(cat "$STUB_LOG")"
-[[ "$(recovery | wc -l)" == 1 ]] && ok || bad "init did not print one recovery key of 13 groups: $(cat "$tmp/out")"
+grep -Eq "^install -m 0400 -o 1654 -g 1654 .+ $keys/\\.kek\\.[A-Za-z0-9]+\$" "$STUB_LOG" && ok || bad "init did not install the key owned by 1654: $(cat "$STUB_LOG")"
+# The key is renamed into place, never written where core reads it.
+! grep -Eq " $keys/kek\$" "$STUB_LOG" && ok || bad "init wrote the key file in place: $(cat "$STUB_LOG")"
+[[ "$(recovery | wc -l)" == 1 ]] && ok || bad "init did not print one recovery key of 14 groups: $(cat "$tmp/out")"
 grep -qxF "$restart_line" "$tmp/out" && ok || bad "init did not print the restart line: $(cat "$tmp/out")"
 [[ "$(ls -A "$keys")" == kek ]] && ok || bad "init left something beside the key: $(ls -A "$keys")"
 first_recovery="$(recovery)"
 first_bytes="$(od -An -tx1 "$keys/kek" | tr -d ' \n')"
-# The printed key is the file's bytes in base32, no more and no less.
-[[ "$(printf '%s====' "$(tr -d ' ' <<< "$first_recovery")" | base32 -d | od -An -tx1 | tr -d ' \n')" == "$first_bytes" ]] \
+# The printed key's first 13 groups are the file's bytes in base32, no more and no less.
+[[ "$(printf '%s====' "$(tr -d ' ' <<< "$first_recovery" | cut -c1-52)" | base32 -d | od -An -tx1 | tr -d ' \n')" == "$first_bytes" ]] \
   && ok || bad "the recovery key is not the key's bytes in base32"
 
 # Two inits make two different keys.
@@ -108,7 +116,7 @@ STDIN="$first_recovery"$'\n'
 if run_keys "$tmp/r1/keys" UNSET restore; then ok; else bad "restore failed: $(cat "$tmp/out" "$tmp/err")"; fi
 cmp -s "$tmp/r1/keys/kek" "$keys/kek" && ok || bad "restore did not give back the same bytes"
 [[ "$(stat -c %a "$tmp/r1/keys/kek")" == 400 ]] && ok || bad "the restored key is not mode 0400"
-grep -Eq "^install -d -m 0700 -o 1654 -g 1654 $tmp/r1/keys\$" "$STUB_LOG" && grep -Eq "^install -m 0400 -o 1654 -g 1654 .+ $tmp/r1/keys/kek\$" "$STUB_LOG" \
+grep -Eq "^install -d -m 0700 -o 1654 -g 1654 $tmp/r1/keys\$" "$STUB_LOG" && grep -Eq "^install -m 0400 -o 1654 -g 1654 .+ $tmp/r1/keys/\\.kek\\.[A-Za-z0-9]+\$" "$STUB_LOG" \
   && ok || bad "restore did not install the folder and key owned by 1654: $(cat "$STUB_LOG")"
 grep -qxF "$restart_line" "$tmp/out" && ok || bad "restore did not print the restart line: $(cat "$tmp/out")"
 ! grep -qF "$(tr -d ' ' <<< "$first_recovery" | cut -c1-12)" "$tmp/out" "$tmp/err" && ok || bad "restore printed the key back"
@@ -116,6 +124,23 @@ grep -qxF "$restart_line" "$tmp/out" && ok || bad "restore did not print the res
 # Typed in lower case, with dashes, on two lines, and with its padding: the same key.
 STDIN="$(tr 'A-Z ' 'a-z-' <<< "$first_recovery" | cut -c1-30)"$'\n'"$(tr 'A-Z ' 'a-z-' <<< "$first_recovery" | cut -c31-)====="$'\n'
 run_keys "$tmp/r2/keys" UNSET restore && cmp -s "$tmp/r2/keys/kek" "$keys/kek" && ok || bad "restore did not read a lower-case, dashed key: $(cat "$tmp/err")"
+
+# --- the recovery key's format is pinned, and a typo in any one character is caught -------------------------------------------
+STDIN="$golden"$'\n'
+run_keys "$tmp/g/keys" UNSET restore || bad "restore refused the known recovery key: $(cat "$tmp/err")"
+[[ "$(od -An -tx1 "$tmp/g/keys/kek" 2>/dev/null | tr -d ' \n')" == "$golden_hex" ]] && ok || bad "the known recovery key did not give the bytes 00 to 1f"
+alphabet=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567
+golden_text="${golden// /}"
+for (( i = 0; i < ${#golden_text}; i++ )); do
+  # Each character in turn becomes the next one in the alphabet: still a well-formed recovery key, one typo off.
+  c="${golden_text:i:1}"; rest="${alphabet#*"$c"}"; next="${rest:0:1}"; next="${next:-A}"
+  STDIN="${golden_text:0:i}$next${golden_text:i+1}"$'\n'
+  if run_keys "$tmp/t/keys" UNSET restore; then bad "restore accepted a typo at character $((i + 1))"; else ok; fi
+  grep -qxF "$typo_sentence" "$tmp/err" && ok || bad "a typo at character $((i + 1)) was not called a typo: $(cat "$tmp/err")"
+  [[ ! -e "$tmp/t/keys/kek" ]] && ok || bad "restore wrote a key with a typo at character $((i + 1))"
+  rm -rf "$tmp/t"
+done
+STDIN=""
 
 # --- restore refuses an existing key unless --replace -------------------------------------------------------------------------
 other="$(STDIN='' run_keys "$tmp/o/keys" UNSET init; recovery)"
@@ -125,6 +150,14 @@ if run_keys "$tmp/r1/keys" UNSET restore; then bad "restore over an existing key
 cmp -s "$tmp/r1/keys/kek" "$tmp/kek.before" && ok || bad "a refused restore changed the key"
 run_keys "$tmp/r1/keys" UNSET restore --replace || bad "restore --replace failed: $(cat "$tmp/err")"
 cmp -s "$tmp/r1/keys/kek" "$tmp/o/keys/kek" && ok || bad "restore --replace did not write the other key"
+# The key it replaced is kept beside it, owner-only, owned by the core's uid, and the output says where.
+cmp -s "$tmp/r1/keys/kek.replaced" "$tmp/kek.before" && ok || bad "restore --replace did not keep the old key as kek.replaced"
+[[ "$(stat -c %a "$tmp/r1/keys/kek.replaced" 2>&1)" == 600 ]] && ok || bad "kek.replaced is not mode 0600: $(stat -c %a "$tmp/r1/keys/kek.replaced" 2>&1)"
+grep -Eq "^install -m 0600 -o 1654 -g 1654 $tmp/r1/keys/kek $tmp/r1/keys/kek.replaced\$" "$STUB_LOG" && ok || bad "kek.replaced was not installed owned by 1654: $(cat "$STUB_LOG")"
+grep -qF "$tmp/r1/keys/kek.replaced" "$tmp/out" && ok || bad "restore --replace did not say where the old key is: $(cat "$tmp/out")"
+# The new key is renamed over the old one, never written where core reads it, so there is no moment without a key.
+! grep -Eq " $tmp/r1/keys/kek\$" "$STUB_LOG" && ok || bad "restore --replace wrote the key file in place: $(cat "$STUB_LOG")"
+[[ "$(ls -A "$tmp/r1/keys" | tr '\n' ' ')" == "kek kek.replaced " ]] && ok || bad "restore --replace left something else: $(ls -A "$tmp/r1/keys")"
 
 # --- restore refuses the key on the command line, and anything that is not a key ----------------------------------------------
 STDIN=""
@@ -138,6 +171,28 @@ for text in "" "ABCD" "$(tr -d ' ' <<< "$first_recovery")A" "$(tr -d ' ' <<< "$f
   rm -rf "$tmp/r4"
 done
 STDIN=""
+
+# --- a key folder that is not an absolute path is refused, from the environment or deploy/.env --------------------------------
+mkdir -p "$tmp/cwd"
+for where in environment file; do
+  if [[ "$where" == file ]]; then printf 'MESHSTEAD_KEY_DIR=relative/keys\n' > "$tmp/deploy/.env"; fi
+  folder=UNSET; [[ "$where" == environment ]] && folder=relative/keys
+  if (cd "$tmp/cwd" && run_keys "$folder" UNSET init); then bad "init took a relative MESHSTEAD_KEY_DIR from the $where"; else ok; fi
+  grep -q 'absolute' "$tmp/err" && ok || bad "the relative-folder refusal does not say absolute: $(cat "$tmp/err")"
+  [[ -z "$(ls -A "$tmp/cwd")" && ! -s "$STUB_LOG" ]] && ok || bad "init made something for a relative MESHSTEAD_KEY_DIR from the $where"
+  rm -f "$tmp/deploy/.env"
+done
+
+# --- on a terminal, the pasted recovery key is not shown ------------------------------------------------------------------------
+if command -v script > /dev/null; then
+  # util-linux script gives restore a terminal; the key is typed a second after start, once restore waits for it.
+  { sleep 1; printf '%s\n' "$golden"; sleep 1; } \
+    | env -u MESHSTEAD_CORE_UID MESHSTEAD_KEY_DIR="$tmp/tty/keys" script -qec "bash $tmp/deploy/keys.sh restore" /dev/null > "$tmp/tty.out" 2>&1
+  [[ "$(od -An -tx1 "$tmp/tty/keys/kek" 2>/dev/null | tr -d ' \n')" == "$golden_hex" ]] && ok || bad "restore on a terminal did not read the key: $(cat "$tmp/tty.out")"
+  ! grep -qF "${golden:0:14}" "$tmp/tty.out" && ok || bad "restore on a terminal showed the key as it was typed: $(cat "$tmp/tty.out")"
+else
+  echo "script (util-linux) not available: the terminal check was skipped" >&2
+fi
 
 # --- no command, or another one, is refused ------------------------------------------------------------------------------------
 for args in "" "show" "init extra"; do

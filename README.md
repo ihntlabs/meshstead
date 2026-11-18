@@ -233,7 +233,7 @@ key ring, and the shared files by unpacking the artifacts archive into `/data`:
 ```bash
 cd deploy
 docker compose stop core
-sudo ./keys.sh restore                 # on a new machine only: paste the recovery key, Enter, Ctrl-D (see below)
+sudo ./keys.sh restore                 # on a new machine only: paste the recovery key, then Enter (see below)
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-keys-<date>.tar.gz
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-artifacts-<date>.tar.gz
@@ -253,14 +253,15 @@ docker compose -f deploy/compose.yaml restart core
 docker compose -f deploy/compose.yaml exec core test -r /run/meshstead-keys/kek && echo readable
 ```
 
-Keep the printed recovery key (13 groups of four characters) in a password manager, never beside the backups: the
-key and a backup together open every token. `keys.sh init` refuses when a key is already there. On a new machine, or
-after the folder is lost, `sudo deploy/keys.sh restore` reads the recovery key from stdin (paste it, then Enter and
-Ctrl-D; never as an argument) and writes the same key back; `--replace` overwrites a key that is there. Without the key,
+Keep the printed recovery key (14 groups of four characters; the last group checks the other 13) in a password manager,
+never beside the backups: the key and a backup together open every token. `keys.sh init` refuses when a key is already
+there. On a new machine, or after the folder is lost, `sudo deploy/keys.sh restore` reads the recovery key from stdin
+(paste it, then Enter; it is not shown, and it is never given as an argument), refuses one with a typo, and writes the
+same key back; `--replace` puts it in place of a key that is there and keeps that one as `kek.replaced`. Without the key,
 stored connections can't be read, and people connect them again. Core reads the key once at start, so restart it after
 either command. It uses the key only when the file is exactly 32 bytes, readable by its owner only, and not under the
 data folder; otherwise core starts with connections off and logs one warning that says why. The folder and the uid core
-runs as are `MESHSTEAD_KEY_DIR` (default `/etc/meshstead/keys`) and `MESHSTEAD_CORE_UID` (default 1654, the image's
+runs as are `MESHSTEAD_KEY_DIR` (an absolute path; default `/etc/meshstead/keys`) and `MESHSTEAD_CORE_UID` (default 1654, the image's
 `app` user), from the environment or `deploy/.env`. So there are two sets of keys: the Data Protection key ring in the
 data volume (`/data/keys`: sign-ins and model keys), which `backup.sh` saves as `meshstead-keys-<date>.tar.gz`, and the
 secrets key, which nothing backs up. The script is tested by `bash tests/deploy/keys_test.sh`.

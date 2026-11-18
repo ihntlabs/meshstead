@@ -3,7 +3,8 @@
 # key wraps). It lives in a folder on the host, outside the data volume and outside every backup, mounted read-only into
 # core at /run/meshstead-keys (compose.yaml). Run as root, from anywhere:
 #   sudo deploy/keys.sh init                       make the key; prints its recovery key once
-#   sudo deploy/keys.sh restore [--replace]        write the key back from its recovery key, read from stdin (never an argument)
+#   sudo deploy/keys.sh restore [--replace]        write the key back from its recovery key, read from stdin (never an argument);
+#                                                  --replace keeps the key it replaces as kek.replaced
 # Keep the recovery key in a password manager, never beside the backups: a backup and its key together open every token.
 # Without the key, stored connections can't be read and people connect them again.
 # Core reads the key once at start, so restart it afterwards. A start without a usable key runs with connections off.
@@ -53,6 +54,11 @@ esac
 dir="${MESHSTEAD_KEY_DIR:-}"
 [[ -n "$dir" ]] || dir="$(from_env_file MESHSTEAD_KEY_DIR)"
 dir="${dir:-/etc/meshstead/keys}"
+# Compose reads a relative bind source from deploy/, and this script would read it from the current folder: two folders.
+if [[ "$dir" != /* ]]; then
+  echo "MESHSTEAD_KEY_DIR must be an absolute path (compose and keys.sh would read a relative one from different folders); got '$dir'" >&2
+  exit 2
+fi
 uid="${MESHSTEAD_CORE_UID:-}"
 [[ -n "$uid" ]] || uid="$(from_env_file MESHSTEAD_CORE_UID)"
 uid="${uid:-1654}"
@@ -69,43 +75,78 @@ if [[ -e "$file" || -L "$file" ]] && [[ "$command" == init || $replace == 0 ]]; 
   exit 1
 fi
 
-# The recovery key, before anything is made: 52 base32 characters (32 bytes), in any case, with any spaces, dashes,
-# line breaks or padding.
+# The check group: the first four base32 characters of the key's SHA-256, read from stdin. A typo in the recovery key's
+# other 13 groups gives another key, and so another check group.
+check_of() {
+  local hash
+  hash="$(sha256sum | cut -c1-6)"
+  printf "\\x${hash:0:2}\\x${hash:2:2}\\x${hash:4:2}" | base32 | cut -c1-4
+}
+
+# The recovery key, checked before anything is made: 14 groups of four base32 characters (13 for the 32 bytes, then the
+# check group), in any case, with any spaces, dashes, line breaks or padding. Piped in, it is read to the end; typed at
+# a terminal, it is one line, not shown as it is typed. The key goes only through pipes (printf is a shell builtin), never
+# into the arguments of a process.
 if [[ "$command" == restore ]]; then
-  [[ -t 0 ]] && printf 'Paste the recovery key, then press Enter and Ctrl-D: ' >&2
-  text="$(cat)"
+  if [[ -t 0 ]]; then
+    printf 'Paste the recovery key (it is not shown), then press Enter: ' >&2
+    tty_mode="$(stty -g)"
+    trap 'stty "$tty_mode"' EXIT
+    trap 'exit 130' INT TERM
+    stty -echo
+    IFS= read -r text || true
+    stty "$tty_mode"
+    echo >&2
+  else
+    text="$(cat)"
+  fi
   text="${text//[[:space:]=-]/}"
   text="${text^^}"
-  if [[ ! "$text" =~ ^[A-Z2-7]{52}$ ]]; then
-    echo "That is not a recovery key: it is 13 groups of four letters A-Z and digits 2-7. Nothing was changed." >&2
+  if [[ ! "$text" =~ ^[A-Z2-7]{56}$ ]]; then
+    echo "That is not a recovery key: it is 14 groups of four letters A-Z and digits 2-7. Nothing was changed." >&2
+    exit 1
+  fi
+  body="${text:0:52}"
+  # The 52nd character carries one bit of the key: only its canonical form is accepted, so every typo is caught.
+  if [[ "$(printf '%s====' "$body" | base32 -d | base32 -w0 | tr -d '=')" != "$body" ]] \
+    || [[ "$(printf '%s====' "$body" | base32 -d | check_of)" != "${text:52:4}" ]]; then
+    echo "That recovery key has a typo: check it against the copy you printed." >&2
     exit 1
   fi
 fi
 
 # The folder is made, or given back to core's uid and mode 0700 if it exists (Docker makes a missing bind-mount source
-# owned by root). The key is written to a temporary file beside it and installed 0400 for that uid.
+# owned by root). The key is written to a temporary file beside it, installed 0400 for that uid as a second temporary
+# file, and renamed over kek, so there is never a moment without a key. A key it replaces is kept as kek.replaced.
 install -d -m 0700 -o "$uid" -g "$uid" "$dir"
 staged="$(mktemp "$dir/.kek.XXXXXX")"
-trap 'rm -f "$staged"' EXIT
+ready="$(mktemp "$dir/.kek.XXXXXX")"
+trap 'rm -f "$staged" "$ready"' EXIT
 if [[ "$command" == init ]]; then
   head -c 32 /dev/urandom > "$staged"
 else
-  # printf is a shell builtin: the key is never an argument of another process.
-  printf '%s====' "$text" | base32 -d > "$staged"
+  printf '%s====' "$body" | base32 -d > "$staged"
 fi
 if [[ "$(wc -c < "$staged")" != 32 ]]; then
   echo "The key came out at $(wc -c < "$staged") bytes, not 32. Nothing was changed." >&2
   exit 1
 fi
-install -m 0400 -o "$uid" -g "$uid" "$staged" "$file"
+install -m 0400 -o "$uid" -g "$uid" "$staged" "$ready"
+kept=""
+if [[ -e "$file" ]]; then
+  install -m 0600 -o "$uid" -g "$uid" "$file" "$dir/kek.replaced"
+  kept="$dir/kek.replaced"
+fi
+mv -f "$ready" "$file"
 
 if [[ "$command" == init ]]; then
   echo "The secrets key is in $file (owner uid $uid, mode 0400)."
   echo "Its recovery key, shown this once. Keep it in a password manager, never beside the backups:"
   echo
-  echo "  $(base32 -w0 < "$staged" | tr -d '=' | sed -E 's/(.{4})/\1 /g; s/ $//')"
+  echo "  $({ base32 -w0 < "$staged" | tr -d '='; check_of < "$staged"; } | tr -d '\n' | sed -E 's/(.{4})/\1 /g; s/ $//')"
   echo
 else
   echo "The secrets key is back in $file (owner uid $uid, mode 0400)."
+  [[ -z "$kept" ]] || echo "The key it replaced is kept as $kept (mode 0600). Delete it once connections open again."
 fi
 echo "$restart"
