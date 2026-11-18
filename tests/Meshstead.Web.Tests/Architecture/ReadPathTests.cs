@@ -86,7 +86,8 @@ public class ReadPathTests
         }
     }
 
-    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name);
+    public static TheoryData<string> DeclarativelyGuarded() =>
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

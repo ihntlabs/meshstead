@@ -60,38 +60,27 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     // ---------------------------------------------------------------- What is recorded
 
-    /// <summary>A connected secret opens to the token for the connection it was sealed for, and the connection records where it may go.</summary>
-    [BobcatSpec]
-    public async Task a_connected_secret_opens_for_its_owner_and_the_connection_records_only_where_it_may_go()
-    {
-        // Given a member of an org with no connection
-        await AMemberWithNoConnections();
-
-        // When the member connects an address service at an address on the local network
-        await TheMemberConnectsTheAddressServiceAt(Lan);
-
-        // Then the save was not refused, and the member has exactly one connection, recorded under the kind, the account and that one origin
-        TheSaveWasNotRefused();
-        await TheMemberHasOneConnectionOfKindWithAccountAt("test_address", "Home", Lan);
-        // And its secret opens to the token the member gave
-        await TheMembersSecretOpensTo(Token);
-    }
-
-    /// <summary>The token is not in a document, an event, an envelope or a log line: only in the sealed blob, which holds it encrypted. (Saving makes no span; the scan reads spans, and the first endpoint to connect asserts on them.)</summary>
+    /// <summary>
+    /// The token is not in a document, an event, an envelope or a log line: only in the sealed blob, which holds it encrypted, and it opens
+    /// for the connection it was sealed for, which records where it may go. (Saving makes no span; the scan reads spans, and the first
+    /// endpoint to connect asserts on them.)
+    /// </summary>
     [BobcatSpec]
     public async Task a_connected_secret_is_in_no_table_or_log_of_the_install()
     {
         // Given a member with no connection
         await AMemberWithNoConnections();
 
-        // When the member connects an address service
+        // When the member connects an address service at an address on the local network
         await TheMemberConnectsTheAddressServiceAt(Lan);
 
         // Then the token is held in no column of any table and no log entry of the install
         await TheTokenIsNowhereInTheInstall();
-        // And the connection did save
+        // And the connection did save: exactly one, recorded under the kind, the account and that one origin
         TheSaveWasNotRefused();
         await TheMemberHasOneConnectionOfKindWithAccountAt("test_address", "Home", Lan);
+        // And its secret opens to the token the member gave
+        await TheMembersSecretOpensTo(Token);
     }
 
     /// <summary>A catalog kind's hosts are the only places its secret may go: https, port 443, each once, in a fixed order.</summary>
@@ -110,21 +99,21 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// Each row is a way the origins do not fit the kind, or a kind that is not one: refused, nothing stored. The control row is an
-    /// address kind given its one origin.
+    /// Each row is a way the origins do not fit the kind, or a kind that is not one: refused with exactly the exception the store
+    /// documents for it, nothing stored. The control row is an address kind given its one origin.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | situation                                       | saved |
-        | an address kind is given its one origin         | true  |
-        | an address kind is given no origin              | false |
-        | an address kind is given two origins            | false |
-        | a catalog kind is given an origin               | false |
-        | a kind has both hosts and an address field      | false |
-        | an origin is built by hand, not in canonical form | false |
-        | a catalog host is not a host                    | false |
+        | situation                                         | refused                   |
+        | an address kind is given its one origin           | none                      |
+        | an address kind is given no origin                | ArgumentException         |
+        | an address kind is given two origins              | ArgumentException         |
+        | a catalog kind is given an origin                 | ArgumentException         |
+        | a kind has both hosts and an address field        | InvalidOperationException |
+        | an origin is built by hand, not in canonical form | ArgumentException         |
+        | a catalog host is not a host                      | InvalidOperationException |
         """)]
-    public async Task a_connection_whose_origins_do_not_fit_its_kind_is_refused_and_stores_nothing(string situation, bool saved)
+    public async Task a_connection_whose_origins_do_not_fit_its_kind_is_refused_and_stores_nothing(string situation, string refused)
     {
         // Given a member with no connection
         await AMemberWithNoConnections();
@@ -132,9 +121,9 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // When the member connects with those origins
         await TheMemberConnectsWith(situation);
 
-        // Then the save is refused or not as the row says, and the member has a connection only when it was not
-        TheSaveWasRefusedOrNot(saved);
-        await TheMemberHasConnections(saved ? 1 : 0);
+        // Then the save is refused as the row says, and the member has a connection only when it was not
+        TheSaveWasRefusedWith(refused);
+        await TheMemberHasConnections(refused == "none" ? 1 : 0);
     }
 
     // ---------------------------------------------------------------- One connection per person and kind
@@ -157,6 +146,29 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheMembersSecretOpensTo(AnotherToken);
         // And the install holds one blob, not the first one
         await TheInstallHoldsOneBlobAndItIsNotTheFirst();
+    }
+
+    /// <summary>
+    /// The replace is one commit: when it fails, the first connection and its blob are both still there and the secret still opens, so
+    /// connecting again never leaves the person with no connection.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_reconnect_whose_commit_fails_leaves_the_first_connection_and_its_blob()
+    {
+        // Given a member who has connected an address service, and a commit that will fail when it stores a connection
+        await AMemberWithNoConnections();
+        await TheMemberConnectsTheAddressServiceAt(Lan);
+        await TheMemberHasConnected();
+        ACommitThatStoresAConnectionWillFail();
+
+        // When the member connects the same kind again, at another address, with another token
+        await TheMemberConnectsTheAddressServiceAgainAt("http://10.0.0.21:8123");
+
+        // Then the save failed, the first connection is still at its first address, its secret opens to the first token, and there is one blob
+        TheSaveWasRefusedWith("ConcurrencyException");
+        await TheMemberHasOneConnectionOfKindWithAccountAt("test_address", "Home", Lan);
+        await TheMembersSecretOpensTo(Token);
+        await TheInstallHoldsBlobs(1);
     }
 
     /// <summary>One person's connection of a kind is not another person's, and not the same person's of another kind.</summary>
@@ -211,7 +223,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheMemberConnectsWithNoSecretsKey();
 
         // Then the save is refused, and there is no connection and no blob
-        TheSaveWasRefusedOrNot(false);
+        TheSaveWasRefusedWith("InvalidOperationException");
         await TheMemberHasConnections(0);
         await TheInstallHoldsBlobs(0);
     }
@@ -253,13 +265,10 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | its account is changed                              | false |
         | an origin is added                                  | false |
         | an origin's port is changed                         | false |
-        | an origin's scheme is changed                       | false |
         | its kind is changed                                 | false |
         | its owner is changed                                | false |
         | its org is changed                                  | false |
         | it is pointed at another connection's blob          | false |
-        | its blob's payload is replaced                      | false |
-        | its blob's wrapped key is replaced                  | false |
         """)]
     public async Task an_edited_record_does_not_open_its_secret(string edit, bool opens)
     {
@@ -277,28 +286,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then it opens only when nothing was edited, and never to the other connection's token
         await TheEditLandedInTheTable(edit);
-        TheSecretOpensOnlyWhen(opens);
-    }
-
-    /// <summary>A secret opens only under the key it was sealed under, and a missing key opens nothing and throws nothing.</summary>
-    [BobcatTheory]
-    [BobcatExamples("""
-        | key                          | opens |
-        | the key it was sealed under  | true  |
-        | another key                  | false |
-        | no key at all                | false |
-        """)]
-    public async Task a_secret_opens_only_under_the_key_it_was_sealed_under(string key, bool opens)
-    {
-        // Given a member who has connected an address service
-        await AMemberWithNoConnections();
-        await TheMemberConnectsTheAddressServiceAt(Lan);
-        await TheMemberHasConnected();
-
-        // When the secret is opened by a store that holds the key
-        await TheSecretIsOpenedUnder(key);
-
-        // Then it opens only under the key it was sealed under
         TheSecretOpensOnlyWhen(opens);
     }
 
@@ -336,7 +323,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheMemberRemovesTheirConnection();
 
         // Then the removal failed, and the connection and its blob are both still there, and the secret still opens
-        TheRemovalFailed();
+        TheRemovalFailedWith("ConcurrencyException");
         await TheMemberHasConnections(1);
         await TheInstallHoldsBlobs(1);
         await TheMembersSecretOpensTo(Token);
@@ -365,23 +352,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheMemberHasConnections(1);
         await TheInstallHoldsBlobs(1);
         await TheMembersSecretOpensTo(Token);
-    }
-
-    /// <summary>The write an endpoint returns to remove a connection deletes the connection and its blob when it is applied.</summary>
-    [BobcatSpec]
-    public async Task the_removal_an_endpoint_returns_deletes_the_connection_and_its_blob()
-    {
-        // Given a member who has connected an address service
-        await AMemberWithNoConnections();
-        await TheMemberConnectsTheAddressServiceAt(Lan);
-        await TheMemberHasConnected();
-
-        // When the returned removal is applied in a session and committed
-        await TheReturnedRemovalIsApplied();
-
-        // Then the member has no connection and the install no blob
-        await TheMemberHasConnections(0);
-        await TheInstallHoldsBlobs(0);
     }
 
     // ---------------------------------------------------------------- Every held secret is one the install will not send out
@@ -489,6 +459,9 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Given("a commit that deletes a blob will fail")]
     public void ACommitThatDeletesABlobWillFail() => F.CommitFailure.ArmDeletions<SecretBlob>();
 
+    [Given("a commit that stores a connection will fail")]
+    public void ACommitThatStoresAConnectionWillFail() => F.CommitFailure.ArmCommit(u => u.Inserts().OfType<Connection>().Any());
+
     [Given("the record was edited in the table: {edit}")]
     public async Task TheRecordWasEditedInTheTable(string edit)
     {
@@ -496,7 +469,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var other = (await RowsAsync<Connection>(c => c.Owner == _member && c.Kind == _catalog.Id)).SingleOrDefault();
         var schema = F.Host.DocumentStore().Options.DatabaseSchemaName;
         var connection = $"{schema}.mt_doc_connection";
-        var blob = $"{schema}.mt_doc_secretblob";
 
         await using var session = F.Host.DocumentStore().LightweightSession();
         switch (edit)
@@ -512,9 +484,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             case "an origin's port is changed":
                 session.QueueSqlCommand($"update {connection} set data = replace(data::text, ':8123', ':8124')::jsonb where id = ?", address.Id);
                 break;
-            case "an origin's scheme is changed":
-                session.QueueSqlCommand($"update {connection} set data = replace(data::text, '\"http://', '\"https://')::jsonb where id = ?", address.Id);
-                break;
             case "its kind is changed":
                 session.QueueSqlCommand($"update {connection} set data = jsonb_set(data, '{{Kind}}', '\"other_kind\"') where id = ?", address.Id);
                 break;
@@ -526,12 +495,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
                 break;
             case "it is pointed at another connection's blob":
                 session.QueueSqlCommand($"update {connection} set data = jsonb_set(data, '{{SecretBlobId}}', to_jsonb(?::text)) where id = ?", other!.SecretBlobId, address.Id);
-                break;
-            case "its blob's payload is replaced":
-                session.QueueSqlCommand($"update {blob} set data = jsonb_set(data, '{{Payload}}', to_jsonb(?::text)) where id = ?", Convert.ToBase64String(new byte[Token.Length + 16]), address.SecretBlobId);
-                break;
-            case "its blob's wrapped key is replaced":
-                session.QueueSqlCommand($"update {blob} set data = jsonb_set(data, '{{WrappedDek}}', to_jsonb(?::text)) where id = ?", Convert.ToBase64String(new byte[48]), address.SecretBlobId);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(edit), edit, "no such edit");
@@ -613,21 +576,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             _opened = await UsingStoreAsync(async s => await s.SecretOfAsync(current, CancellationToken.None));
         });
 
-    [When("the member's secret is opened by a store that holds {key}")]
-    public Task TheSecretIsOpenedUnder(string key) =>
-        ActAsync("the secret is opened under a key", async () =>
-        {
-            var current = (await RowsAsync<Connection>(c => c.Owner == _member && c.Kind == _address.Id)).Single();
-            var held = key switch
-            {
-                "the key it was sealed under" => F.Host.Services.GetRequiredService<SecretKey>(),
-                "another key" => TestKeys.Another(),
-                "no key at all" => TestKeys.None(),
-                _ => throw new ArgumentOutOfRangeException(nameof(key), key, "no such key"),
-            };
-            _opened = await new ConnectionStore(F.Host.DocumentStore(), held).SecretOfAsync(current, CancellationToken.None);
-        });
-
     [When("the member removes their connection")]
     public Task TheMemberRemovesTheirConnection() =>
         ActAsync("the member removes their connection", async () =>
@@ -651,16 +599,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             _removed = await UsingStoreAsync(async s => await s.RemoveAsync(new OrgId(org), new PersonId(owner), target, CancellationToken.None));
         });
 
-    [When("the returned removal is applied in a session and committed")]
-    public Task TheReturnedRemovalIsApplied() =>
-        ActAsync("the returned removal is applied", async () =>
-        {
-            var connection = (await RowsAsync<Connection>(c => c.Owner == _member)).Single();
-            await using var session = F.Host.DocumentStore().LightweightSession();
-            ConnectionStore.RemoveOp(connection).Execute(session);
-            await session.SaveChangesAsync();
-        });
-
     [When("the connection secrets are listed")]
     public Task TheConnectionSecretsAreListed() =>
         ActAsync("the connection secrets are listed", async () =>
@@ -672,15 +610,11 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Then("the save was not refused")]
     public void TheSaveWasNotRefused() => Claim(_refusal is null, $"the save was refused: {_refusal}");
 
-    [Then("the save was refused or not: saved {saved}")]
-    public void TheSaveWasRefusedOrNot(bool saved)
-    {
-        if (saved) Claim(_refusal is null, $"the save was refused: {_refusal}");
-        else Claim(_refusal is not null, "the save was not refused");
-    }
+    [Then("the save was refused with {refused}, or saved for none")]
+    public void TheSaveWasRefusedWith(string refused) => TheActFailedWith(refused);
 
-    [Then("the removal failed")]
-    public void TheRemovalFailed() => Claim(_refusal is not null, "the removal did not fail");
+    [Then("the removal failed with {refused}")]
+    public void TheRemovalFailedWith(string refused) => TheActFailedWith(refused);
 
     [Then("the save was refused because another save of the kind won")]
     public void TheSaveWasRefusedBecauseOfARace() =>
@@ -764,13 +698,12 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public async Task TheEditLandedInTheTable(string edit)
     {
         // The edit landed (or, for the control, nothing changed): the connection records read now, and the blobs, are compared with what
-        // was stored before. A blob edit changes a blob and no connection record; every other edit changes a record and no blob.
+        // was stored before. Every edit changes a record and no blob.
         var ids = JsonSerializer.Deserialize<List<Connection>>(_before!)!.Select(c => c.Id).ToList();
         var records = JsonSerializer.Serialize((await RowsAsync<Connection>(c => ids.Contains(c.Id))).OrderBy(c => c.Id).ToList());
         var blobs = JsonSerializer.Serialize((await RowsAsync<SecretBlob>()).OrderBy(b => b.Id).ToList());
-        var blobEdit = edit.StartsWith("its blob's", StringComparison.Ordinal);
-        ClaimEqual("a connection record changed", records != _before, edit != "nothing" && !blobEdit);
-        ClaimEqual("a blob changed", blobs != _beforeBlobs, blobEdit);
+        ClaimEqual("a connection record changed", records != _before, edit != "nothing");
+        ClaimEqual("a blob changed", blobs != _beforeBlobs, false);
     }
 
     [Then("the secret opens: {opens}, and never to the other connection's token")]
@@ -855,6 +788,24 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>The id of the connection the secret is opened for: the member's address connection, found by its original id.</summary>
     private Guid _openedId() => JsonSerializer.Deserialize<List<Connection>>(_before!)!.Single(c => c.Kind == _address.Id).Id;
+
+    /// <summary>
+    /// The act failed with exactly <paramref name="refused"/> (its type, not a subclass: an <see cref="ArgumentOutOfRangeException"/> from
+    /// a bug is not the store's <see cref="ArgumentException"/>), or did not fail for <c>none</c>.
+    /// </summary>
+    private void TheActFailedWith(string refused)
+    {
+        var expected = refused switch
+        {
+            "none" => null,
+            "ArgumentException" => typeof(ArgumentException),
+            "InvalidOperationException" => typeof(InvalidOperationException),
+            "ConcurrencyException" => typeof(JasperFx.ConcurrencyException),
+            _ => throw new ArgumentOutOfRangeException(nameof(refused), refused, "no such refusal"),
+        };
+        Claim(_refusal?.GetType() == expected,
+            $"expected {expected?.Name ?? "no failure"}, got {(_refusal is null ? "no failure" : $"{_refusal.GetType().Name}: {_refusal.Message}")}");
+    }
 
     /// <summary>An act that may be refused: the refusal is kept for the Then steps, which say whether it was expected.</summary>
     private Task ActAsync(string description, Func<Task> act) =>

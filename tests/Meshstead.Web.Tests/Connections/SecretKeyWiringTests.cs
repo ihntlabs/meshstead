@@ -49,6 +49,13 @@ public sealed class SecretKeyWiringTests : IDisposable
         var warnings = logs.Entries.Where(e => e.StartsWith("Warning ", StringComparison.Ordinal)).ToList();
         warnings.Count.ShouldBe(present ? 0 : 1, string.Join("; ", logs.Entries));
         if (!present) warnings[0].ShouldContain($"Connections are off: the secrets key is {problem}");
-        provider.GetRequiredService<SecretKey>().Present.ShouldBe(present);
+
+        // And it is one key for the host's life: asked for again, at the root and in a scope (as a step asks), it is the same key, read
+        // and warned about no more
+        var key = provider.GetRequiredService<SecretKey>();
+        provider.GetRequiredService<SecretKey>().ShouldBeSameAs(key);
+        await using (var scope = provider.CreateAsyncScope()) scope.ServiceProvider.GetRequiredService<SecretKey>().ShouldBeSameAs(key);
+        key.Present.ShouldBe(present);
+        logs.Entries.Count(e => e.StartsWith("Warning ", StringComparison.Ordinal)).ShouldBe(present ? 0 : 1, string.Join("; ", logs.Entries));
     }
 }

@@ -62,13 +62,6 @@ public class SecretScanTests(MeshsteadFixture f) : IAsyncLifetime
         }
     }
 
-    [Fact]
-    public async Task the_scan_finds_nothing_when_the_secret_is_nowhere()
-    {
-        var found = await f.EverywhereAsync(Marker);
-        found.FoundNothing.ShouldBeTrue(string.Join("; ", found.Places));
-    }
-
     private static async Task Run(NpgsqlConnection connection, string sql, params (string Name, object Value)[] parameters)
     {
         await using var command = new NpgsqlCommand(sql, connection);

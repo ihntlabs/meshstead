@@ -19,8 +19,6 @@ public sealed record ScanResult(IReadOnlyDictionary<string, long> Columns, int L
         .. Logs > 0 ? [$"logs: {Logs} entr(ies)"] : Array.Empty<string>(),
         .. Spans > 0 ? [$"spans: {Spans}"] : Array.Empty<string>(),
     ];
-
-    public bool FoundNothing => Places.Count == 0;
 }
 
 /// <summary>
