@@ -189,7 +189,10 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         var warning = logger.Entries.ShouldHaveSingleItem();
         warning.Level.ShouldBe(LogLevel.Warning);
-        warning.Exception.ShouldBeOfType<AggregateException>().InnerException.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe("late kaboom");
+        // The fault's type, never the exception: its text (or an inner one's) may quote what the tool read (secrets review 1, F1).
+        warning.Exception.ShouldBeNull();
+        warning.Message.ShouldContain(nameof(InvalidOperationException));
+        warning.Message.ShouldNotContain("late kaboom");
         warning.Message.ShouldContain("stubborn_tool");
         warning.Message.ShouldContain("call_1");
         warning.Message.ShouldNotContain("do-not-log");

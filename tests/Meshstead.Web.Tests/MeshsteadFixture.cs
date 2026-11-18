@@ -234,6 +234,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Fails = false;
         Secrets.Held = [];
         Secrets.FailsWhen = null;
+        Secrets.Transient = false;
         WebFetch.Reset();
         Ha.Reset();
         Search.Reset();

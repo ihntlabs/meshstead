@@ -7,6 +7,7 @@ using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Wolverine;
 
 namespace Meshstead.Turns;
@@ -48,6 +49,7 @@ public static class CompactThreadHandler
         TurnSettings settings,
         CompactionSettings compaction,
         ContextWindows windows,
+        IEnumerable<IKnownSecrets> secrets,
         TimeProvider clock,
         ILogger<CompactThread> logger,
         CancellationToken ct)
@@ -130,7 +132,8 @@ public static class CompactThreadHandler
             }
 
             var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker);
-            var client = await providers.CreateAsync(summarizer, timeout.Token);
+            // The summarizer's input is checked for held secrets as every prompt is (SecretScrubbingChatClient).
+            var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(summarizer, timeout.Token), secrets, logger);
             called = true;
             var response = await client.GetResponseAsync(
                 [new ChatMessage(ChatRole.System, SummaryPrompt.For(budget.SummaryTokens)), new ChatMessage(ChatRole.User, input)],

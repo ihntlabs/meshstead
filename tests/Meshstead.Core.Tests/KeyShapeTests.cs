@@ -15,23 +15,29 @@ public class KeyShapeTests
 {
     private const string Refusal = "web_fetch won't fetch an address that carries something shaped like a key or token.";
 
+    /// <summary>Every shape the address check knows; a tool's result has each masked too (<c>KeyShapeMaskTests</c>).</summary>
+    public static TheoryData<string> AddressShapes() =>
+    [
+        "s" + "k-abcdefghijklmnopqrstuvwx1234",
+        "s" + "k-proj-Ab_cd-EFghIJklMNopQRst",
+        "gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789",
+        "gh" + "s_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab",
+        "github" + "_pat_11ABCDEFG0123456789_abcdefghij",
+        "xo" + "xb-1234567890-abcdefghij",
+        "AK" + "IAIOSFODNN7EXAMPLE",
+        "AI" + "zaSyA-abcdefghijklmnopqrstuvwxyz_0123",
+        "gl" + "pat-abcdefghij0123456789",
+        "h" + "f_abcdefghijklmnopqrstuvwxyz0123",
+        "ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl",
+        // Glued onto a letter or digit: only "sk-" needs a word start, so one character in front hides no other shape.
+        "xAK" + "IAIOSFODNN7EXAMPLE",
+        "xgh" + "p_abcdefghijklmnopqrstuvwxyz0123456789",
+        "0gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789",
+        "aey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl",
+    ];
+
     [Theory]
-    [InlineData("s" + "k-abcdefghijklmnopqrstuvwx1234")]
-    [InlineData("s" + "k-proj-Ab_cd-EFghIJklMNopQRst")]
-    [InlineData("gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
-    [InlineData("gh" + "s_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab")]
-    [InlineData("github" + "_pat_11ABCDEFG0123456789_abcdefghij")]
-    [InlineData("xo" + "xb-1234567890-abcdefghij")]
-    [InlineData("AK" + "IAIOSFODNN7EXAMPLE")]
-    [InlineData("AI" + "zaSyA-abcdefghijklmnopqrstuvwxyz_0123")]
-    [InlineData("gl" + "pat-abcdefghij0123456789")]
-    [InlineData("h" + "f_abcdefghijklmnopqrstuvwxyz0123")]
-    [InlineData("ey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl")]
-    // Glued onto a letter or digit: only "sk-" needs a word start, so one character in front hides no other shape.
-    [InlineData("xAK" + "IAIOSFODNN7EXAMPLE")]
-    [InlineData("xgh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
-    [InlineData("0gh" + "p_abcdefghijklmnopqrstuvwxyz0123456789")]
-    [InlineData("aey" + "JhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJl")]
+    [MemberData(nameof(AddressShapes))]
     public void key_shapes_are_recognised(string key)
     {
         var url = $"https://x.example/?t={key}";
