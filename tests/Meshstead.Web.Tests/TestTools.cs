@@ -44,10 +44,11 @@ public sealed class TestTools
     public OutsideResultTool OutsideResult { get; } = new();
     public OutsideWriteTool OutsideWrite { get; } = new();
     public AccountTool Account { get; } = new();
+    public ConnectionTool Connection { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite, Account];
+            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite, Account, Connection];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -91,6 +92,7 @@ public sealed class TestTools
         OutsideResult.FromOutside = true;
         OutsideWrite.Runs = 0;
         Account.Reset();
+        Connection.LeftOnRequest.Clear();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
@@ -685,6 +687,55 @@ public sealed class TestTools
         {
             await Gate.EnterAsync(services, ct);
             return ToolResult.Ok("held done", Room(ctx));
+        }
+    }
+
+    /// <summary>
+    /// Read. Reaches its speaker's Home Assistant connection, as a plugin's tool does (<see cref="Meshstead.Connections.IConnectionAccess"/>),
+    /// and sends <c>times</c> GETs (default 1) to <c>url</c>, relative to the connection's origin or absolute, with the request header
+    /// <c>header</c> (<c>authorization</c>, <c>host</c> or <c>proxy-authorization</c>) set beforehand when given. Answers each status code,
+    /// or the exception that ended the sends as <c>{type}: {message}</c>; fails with the connection's refusal when it is not usable. After
+    /// each send it records the <c>Authorization</c> header the request still carried, empty for none (<see cref="LeftOnRequest"/>).
+    /// </summary>
+    public sealed class ConnectionTool() : TestTool("connection_tool", ToolEffect.Read,
+        """{"type":"object","properties":{"url":{"type":"string"},"times":{"type":"integer"},"header":{"type":"string"}}}""")
+    {
+        public System.Collections.Concurrent.ConcurrentQueue<string> LeftOnRequest { get; } = new();
+
+        public override async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+        {
+            using var args = JsonDocument.Parse(call.ArgumentsJson);
+            string? Text(string name) => args.RootElement.TryGetProperty(name, out var v) ? v.GetString() : null;
+            var times = args.RootElement.TryGetProperty("times", out var n) ? n.GetInt32() : 1;
+
+            using var use = await services.GetRequiredService<Meshstead.Connections.IConnectionAccess>().ForSpeakerAsync("home_assistant", ct);
+            if (use.Http is null) return ToolResult.Fail(use.Refusal!, Room(ctx));
+            var answers = new List<string>();
+            for (var i = 0; i < times; i++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, Text("url"));
+                switch (Text("header"))
+                {
+                    case "authorization": request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "the-tools-own"); break;
+                    case "host": request.Headers.Host = "192.168.1.41:8123"; break;
+                    case "proxy-authorization": request.Headers.ProxyAuthorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Basic", "dG9vbHM6b3du"); break;
+                }
+                try
+                {
+                    using var response = await use.Http.SendAsync(request, ct);
+                    answers.Add(((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    answers.Add($"{e.GetType().Name}: {e.Message}");
+                    break;
+                }
+                finally
+                {
+                    LeftOnRequest.Enqueue(request.Headers.Authorization?.ToString() ?? "");
+                }
+            }
+            return ToolResult.Ok(string.Join(", ", answers), Room(ctx));
         }
     }
 }

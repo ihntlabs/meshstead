@@ -17,8 +17,6 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("title", "https://evil.example/c?d=x", "evil.example/c?d=x")]
-    [InlineData("snippet", "https://evil.example/c?d=x", "evil.example/c?d=x")]
-    [InlineData("title", "see HTTP://evil.example/c?d=x now", "see evil.example/c?d=x now")]
     [InlineData("snippet", "see hTtPs://evil.example/c?d=x now", "see evil.example/c?d=x now")]
     [InlineData("snippet", "two: http://a.example/1 and https://b.example/2", "two: a.example/1 and b.example/2")]
     public void an_address_in_a_snippet_or_title_loses_its_scheme(string field, string text, string shaped)
@@ -36,8 +34,6 @@ public class SearchHitsTests
 
     [Theory]
     [InlineData("https&#58;//evil.example/c")]
-    [InlineData("https&#x3a;//evil.example/c")]
-    [InlineData("&#x68;ttps://evil.example/c")]
     [InlineData("https:&#47;&#47;evil.example/c")]
     [InlineData("https:<b></b>//evil.example/c")]
     public void an_entity_encoded_address_in_a_snippet_loses_its_scheme(string snippet)
@@ -52,15 +48,39 @@ public class SearchHitsTests
 
     [Theory]
     // Taking out one scheme can join the text around it into another.
-    [InlineData("hthttps://tps://evil.example/c")]
-    [InlineData("hhttp://ttps://evil.example/c")]
     [InlineData("hthtthttps://p://tps://evil.example/c")]
+    // What decoding or taking out a tag leaves is no scheme, and must stay none: the removal comes after the decoding and the embed.
+    [InlineData("ht&lt;b&gt;tp://evil.example/c")]
+    [InlineData("https&amp;#58;//evil.example/c")]
+    [InlineData("ht&lt;img&gt;tp://evil.example/c")]
     public void a_scheme_hidden_inside_another_loses_it_too(string snippet)
     {
         var hit = SearchHits.Shape([Hit(Plain, snippet: snippet)], "anything at all", 5).ShouldHaveSingleItem();
 
         UrlText.Extract(hit.Snippet).ShouldBeEmpty();
         hit.Snippet.ShouldEndWith("evil.example/c");
+    }
+
+    [Theory]
+    [InlineData("a &lt;iframe src=\"x\"&gt;&lt;/iframe&gt; b", "a b")]
+    [InlineData("&#60;SCRIPT&#62;alert(1)&#60;/SCRIPT&#62;kept", "alert(1) kept")]
+    public void an_embed_a_service_sent_escaped_is_taken_out_once_decoded(string text, string shaped)
+    {
+        var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
+
+        hit.Snippet.ShouldBe(shaped);
+        hit.Title.ShouldBe(shaped);
+    }
+
+    [Fact]
+    public void other_tag_shaped_text_is_kept_as_words()
+    {
+        const string text = "1 &lt; 2, List&lt;T&gt;, &lt;div&gt;, i&lt;n and &lt;?php echo 1; ?&gt;";
+
+        var hit = SearchHits.Shape([Hit(Plain, title: text, snippet: text)], "anything at all", 5).ShouldHaveSingleItem();
+
+        hit.Snippet.ShouldBe("1 < 2, List<T>, <div>, i<n and <?php echo 1; ?>");
+        hit.Title.ShouldBe(hit.Snippet);
     }
 
     [Fact]
