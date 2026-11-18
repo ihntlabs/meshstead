@@ -18,8 +18,8 @@ public sealed class HomeAssistantKindTests
     {
         // The control: the name the home gives is its account.
         { "a home named Home", "Home", "Home" },
-        // A name that tries to forge a line or hide text reads as one plain line.
-        { "a name with a line break, a zero-width space and a direction override", "Ho\u200Bme\nBcc: x\u202E", "Home Bcc: x" },
+        // A name that tries to forge a line or hide text reads as one plain line; a NUL (which the store's JSON can't hold) is a space too.
+        { "a name with a line break, a NUL, a zero-width space and a direction override", "Ho\u200Bme\nBcc:\u0000 x\u202E", "Home Bcc: x" },
         // Cut at 100, where a cut would fall between the halves of a pair: the whole emoji goes, so the account is text a store can encode.
         { "a name whose hundredth unit is the first half of an emoji", new string('a', 99) + "\U0001F600", new string('a', 99) },
         { "a home that gives no name", null, "Home Assistant" },
@@ -50,7 +50,7 @@ public sealed class HomeAssistantKindTests
     [Theory]
     [InlineData("the token is refused", HttpStatusCode.Unauthorized, "", "Home Assistant didn't accept that token. Make a new long-lived access token and try again.")]
     [InlineData("the address refuses the caller", HttpStatusCode.Forbidden, "", "Home Assistant didn't accept that token. Make a new long-lived access token and try again.")]
-    [InlineData("something else answers at the address", HttpStatusCode.OK, """{"message": "Welcome"}""", "That address doesn't answer like Home Assistant. Check the address and the port.")]
+    [InlineData("something else answers at the address", HttpStatusCode.OK, """{"message": "Welcome \ud800"}""", "That address doesn't answer like Home Assistant. Check the address and the port.")]
     [InlineData("nothing answers at the address", null, "", "Home Assistant couldn't be reached at that address. Check the address and that Home Assistant is running.")]
     public async Task a_candidate_that_fails_the_check_is_told_why(string situation, HttpStatusCode? status, string body, string problem)
     {
@@ -67,13 +67,14 @@ public sealed class HomeAssistantKindTests
 
     [Theory]
     [InlineData("http://192.168.1.21:8123/api/")]
-    [InlineData("//192.168.1.21:8123/api/")]
+    // A leading space: HttpClient trims it, then reads "//host/..." as another host.
+    [InlineData(" //192.168.1.21:8123/api/")]
     public async Task a_path_that_could_name_another_place_is_never_requested(string path)
     {
         // Given a client bound to the connection's origin
         var ha = new StandIn(_ => Json(HttpStatusCode.OK, "{}"));
 
-        // When the plugin's API is asked for a path that is absolute, or names another host
+        // When the plugin's API is asked for a path that is absolute, or would name another host
         var asking = () => HaApi.GetAsync(ha.Client, path, CancellationToken.None);
 
         // Then it refuses, and nothing was requested

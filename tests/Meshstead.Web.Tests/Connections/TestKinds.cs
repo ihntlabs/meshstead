@@ -34,7 +34,7 @@ internal sealed class TestCatalogKind(params string[] hosts) : IConnectionKind
     public Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct) => Task.FromResult(new ConnectionCheck("person@example.test", null));
 }
 
-/// <summary>Test-only: a kind that is neither: catalog hosts and an address field both. The store refuses it.</summary>
+/// <summary>Test-only: a kind that is neither: catalog hosts and an address field both. A plugin bringing it stops the host.</summary>
 internal sealed class TestBothKind : IConnectionKind
 {
     public string Id => "test_both";

@@ -1,4 +1,5 @@
 using Meshstead.Connections;
+using Meshstead.Plugins;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -128,7 +129,7 @@ public static class ToolsServices
     /// not one of the two shapes (catalog hosts and no address field, or an address label and help and no hosts), and for a kind id that
     /// is already registered (naming both types).
     /// </summary>
-    public static IServiceCollection AddMeshsteadPlugin(this IServiceCollection services, Meshstead.Plugins.IMeshsteadPlugin plugin)
+    public static IServiceCollection AddMeshsteadPlugin(this IServiceCollection services, IMeshsteadPlugin plugin)
     {
         ArgumentNullException.ThrowIfNull(plugin);
         foreach (var tool in plugin.Tools)

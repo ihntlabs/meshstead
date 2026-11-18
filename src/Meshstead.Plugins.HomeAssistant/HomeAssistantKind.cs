@@ -40,8 +40,9 @@ public sealed class HomeAssistantKind : IConnectionKind
     public ConnectionAuth Auth => ConnectionAuth.Bearer;
 
     /// <summary>
-    /// Asks <c>api/</c> whether the API is running for this token (a refused token, or an answer that is not Home Assistant's, says so;
-    /// no answer at all says it couldn't be reached), then names the home from <c>api/config</c>'s <c>location_name</c>, flattened to one
+    /// Asks <c>api/</c> whether the API is running for this token: a refused token (401 or 403) says so; any other answer that is not
+    /// Home Assistant's "API running." (another status, another body) says the address doesn't answer like Home Assistant; no answer at
+    /// all (the request failed or timed out) says it couldn't be reached. Then it names the home from <c>api/config</c>'s <c>location_name</c>, flattened to one
     /// line of at most 100 characters, or <c>Home Assistant</c> when it gives none. Nothing Home Assistant sent is put in a problem.
     /// </summary>
     public async Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct)
@@ -57,7 +58,6 @@ public sealed class HomeAssistantKind : IConnectionKind
         }
 
         if (running.Status is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return new ConnectionCheck(null, TokenRefused);
-        if (running.Status != HttpStatusCode.OK) return new ConnectionCheck(null, Unreachable);
         if (HaApi.Text(running.Json, "message") != "API running.") return new ConnectionCheck(null, NotHomeAssistant);
         return new ConnectionCheck(await HomeNameAsync(http, ct), null);
     }

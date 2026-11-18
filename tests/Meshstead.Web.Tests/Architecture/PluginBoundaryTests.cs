@@ -11,9 +11,9 @@ namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
 /// The plugin seam (HA-first plan, Task T3): a plugin references only <c>Meshstead.Abstractions</c>, only the composition root references
-/// a plugin, the core never names one, a plugin makes no HTTP client of its own (it is given the core's, which signs and guards), and
-/// what a plugin brings is registered by <see cref="ToolsServices.AddMeshsteadPlugin"/>, which stops the host for a kind that is not one
-/// of the two shapes.
+/// a plugin, the core never names one, a plugin makes no HTTP client and opens no socket of its own (it is given the core's client, which
+/// signs and guards), and what a plugin brings is registered by <see cref="ToolsServices.AddMeshsteadPlugin"/>, which stops the host for
+/// a kind that is not one of the two shapes.
 /// </summary>
 [Collection("meshstead")]
 public partial class PluginBoundaryTests(MeshsteadFixture f)
@@ -80,18 +80,28 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
     [Fact]
     public void the_plugin_makes_no_http_client_of_its_own()
     {
-        // Given every call the plugin's types make
-        var calls = ArchitectureModel.TypesIn(Plugin)
+        // Given every call the plugin's types make, and every type they depend on in any way
+        var types = ArchitectureModel.TypesIn(Plugin).ToList();
+        var calls = types
             .SelectMany(t => t.Members.SelectMany(m => m.Dependencies.OfType<MethodCallDependency>().Select(c => (Caller: t, Call: c))))
             .ToList();
-        string[] makers = ["System.Net.Http.HttpClient", "System.Net.Http.HttpClientHandler", "System.Net.Http.SocketsHttpHandler", "System.Net.Sockets.Socket"];
+        var dependencies = types
+            .SelectMany(t => t.Dependencies.Concat(t.Members.SelectMany(m => m.Dependencies)).Select(d => (Caller: t, Target: d.Target)))
+            .ToList();
+        string[] makers = ["System.Net.Http.HttpClient", "System.Net.Http.HttpClientHandler", "System.Net.Http.SocketsHttpHandler", "System.Net.Http.HttpMessageInvoker"];
+        string[] networks = ["System.Net.Sockets.", "System.Net.WebSockets.", "System.Net.Quic."];
 
         // Then it uses the HttpClient it is given (the control: the rule sees HaApi's calls on it)
         calls.ShouldContain(x => x.Caller.FullName.StartsWith(typeof(HaApi).FullName!, StringComparison.Ordinal)
             && x.Call.Target.FullName == "System.Net.Http.HttpClient");
-        // And it never constructs a client, a handler or a socket
+        // And it never constructs a client or a handler
         calls.Where(x => x.Call.TargetMember is MethodMember { MethodForm: MethodForm.Constructor } && makers.Contains(x.Call.Target.FullName))
             .Select(x => $"{x.Caller.FullName} makes a {x.Call.Target.Name}")
+            .ShouldBeEmpty();
+        // And it touches no socket, web socket or QUIC type at all, which would reach the network around the core's client
+        dependencies.Where(x => networks.Any(n => x.Target.FullName.StartsWith(n, StringComparison.Ordinal)))
+            .Select(x => $"{x.Caller.FullName} uses {x.Target.FullName}")
+            .Distinct()
             .ShouldBeEmpty();
     }
 

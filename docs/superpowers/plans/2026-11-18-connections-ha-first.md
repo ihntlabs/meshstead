@@ -261,10 +261,13 @@ says about friction (BOUNDARY).
   `wolverine-http-return-types`, `wolverine-handlers-railway-programming`, `marten-advanced-indexes-and-query-optimization` (unique
   index), `wolverine-testing-integration-marten`, `critterstack-sdd-bobcat-authoring`.
 - **Module rules** (release-1's, extended): `Meshstead.Plugins.HomeAssistant` references only `Meshstead.Abstractions`, has no
-  `PackageReference`, and constructs no `HttpClient`, `HttpClientHandler`, `SocketsHttpHandler` or `Socket`. Only `Meshstead.Web`
+  `PackageReference`, constructs no `HttpClient`, `HttpClientHandler`, `SocketsHttpHandler` or `HttpMessageInvoker`, and uses no type
+  in `System.Net.Sockets`, `System.Net.WebSockets` or `System.Net.Quic` (T3 review 1, F4). Only `Meshstead.Web`
   (composition root) references it. No `src/**/*.cs` outside `src/Meshstead.Plugins.HomeAssistant/` matches
-  `(?i)home.?assistant|\bhass(io)?\b`, **except `src/Meshstead.Web/Program.cs`, which matches exactly once** (its
-  `AddMeshsteadPlugin(new HomeAssistantPlugin())` line). Only `ConnectionStore` reads `SecretBlob` or `Connection`; only
+  `(?i:home.?assistant|\bhass(io)?\b)|\bHa[A-Z]|\bha_[a-z]` (the last two case-sensitive: the plugin's type and tool prefixes, since
+  the first part alone can't see a type named `HaStates`; T3 review 1), **except `src/Meshstead.Web/Program.cs`, where exactly one
+  line matches** (its `AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin())` line). The pattern is a
+  heuristic (a name split across string literals passes it); trusted code and review remain the boundary. Only `ConnectionStore` reads `SecretBlob` or `Connection`; only
   `InternalDestinations` and the two admin network endpoints read `InternalDestination` (`ReadPathTests`, `ToolsModuleTests.OwnDocuments`).
 - **Logs, spans, ProblemDetails and messages hold ids, kinds and counts**, never a secret. An origin (scheme, host, port) is
   configuration, not a secret: it may appear on `Connection`, `InternalDestination`, `DestinationAudit`, the card, My connections,

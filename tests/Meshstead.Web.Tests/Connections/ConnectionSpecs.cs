@@ -99,7 +99,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// Each row is a way the origins do not fit the kind, or a kind that is not one: refused with exactly the exception the store
+    /// Each row is a way the origins do not fit the kind, or a catalog host that is not a host: refused with exactly the exception the store
     /// documents for it, nothing stored. The control row is an address kind given its one origin.
     /// </summary>
     [BobcatTheory]
@@ -109,7 +109,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | an address kind is given no origin                | ArgumentException         |
         | an address kind is given two origins              | ArgumentException         |
         | a catalog kind is given an origin                 | ArgumentException         |
-        | a kind has both hosts and an address field        | InvalidOperationException |
         | an origin is built by hand, not in canonical form | ArgumentException         |
         | a catalog host is not a host                      | InvalidOperationException |
         """)]
@@ -522,7 +521,6 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             "an address kind is given no origin" => SaveAsync(_member, _address, "Home", [], Token),
             "an address kind is given two origins" => SaveAsync(_member, _address, "Home", [OriginOf(Lan), OriginOf("http://10.0.0.21:8123")], Token),
             "a catalog kind is given an origin" => SaveAsync(_member, _catalog, "person@example.test", [OriginOf("https://api.catalog.example")], Token),
-            "a kind has both hosts and an address field" => SaveAsync(_member, new TestBothKind(), "x", [OriginOf(Lan)], Token),
             "an origin is built by hand, not in canonical form" => SaveAsync(_member, _address, "Home", [new Origin("HTTP", "10.0.0.20", 8123)], Token),
             "a catalog host is not a host" => SaveAsync(_member, new TestCatalogKind("not a host"), "x", [], Token),
             _ => throw new ArgumentOutOfRangeException(nameof(situation), situation, "no such situation"),

@@ -45,7 +45,9 @@ public interface IConnectionKind
     /// <summary>
     /// Checks a candidate before anything is stored: <paramref name="http"/> is bound to the candidate's origin (its
     /// <c>BaseAddress</c>, for a kind that asks for an address) and signs each request with the candidate secret. Answers the
-    /// account to show or the sentence to give the person.
+    /// account to show or the sentence to give the person. Throws <see cref="OperationCanceledException"/> only when
+    /// <paramref name="ct"/> is cancelled; every other failure (the request failing, the client's timeout, a body over the client's cap)
+    /// is answered as a <see cref="ConnectionCheck.Problem"/>.
     /// </summary>
     Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct);
 }
