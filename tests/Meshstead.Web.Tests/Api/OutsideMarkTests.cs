@@ -189,16 +189,18 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A result too long for the prompt is cut and kept whole as an artifact (<c>SpillAsync</c>). Its answer is final, so it is marked
-    /// before the spill or not at all: most real pages are that long.
+    /// before the spill or not at all: most real pages are that long. Here the tool's definition is what marks it (the result does not
+    /// say so), as for web_fetch and web_search; <see cref="a_write_result_cut_for_length_is_stored_marked"/> covers a result that does.
     /// </summary>
     [Fact]
     public async Task a_result_cut_for_length_still_marks_the_chat()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["outside_result_tool"]);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["fake_search"]);
+        f.Tools.FakeSearch.Definition.BringsOutsideContent.ShouldBeTrue("only the tool's definition marks it: the result does not say so");
         f.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = 10;
         await ShouldBeCleanAsync(fam.GThread);
 
-        f.Model.Script(new FakeStep(Calls: [Calling("c1", "outside_result_tool")]), new FakeStep("done"));
+        f.Model.Script(new FakeStep(Calls: [Calling("c1", "fake_search", """{"query":"x"}""")]), new FakeStep("done"));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules look it up");
 
         var result = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c1");
@@ -224,17 +226,18 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// An answer given before the tool ran (here, arguments that are not JSON) still carries what its tool declares. Deliberately unlike
-    /// a refusal made on the decide side, which never reaches the tools module and is not a result from outside.
+    /// An answer given before the tool ran (here, arguments that are not JSON) is a sentence of the tools module's own, whatever its
+    /// tool declares: nothing was read, so it carries no mark, as a refusal made on the decide side carries none.
     /// </summary>
     [Fact]
-    public async Task a_refused_call_to_a_tool_that_declares_outside_content_carries_its_mark()
+    public async Task a_call_answered_before_its_tool_ran_carries_no_mark()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["fake_search"]);
+        f.Tools.FakeSearch.Definition.BringsOutsideContent.ShouldBeTrue("the tool declares outside content: only not running it keeps the mark off");
 
         var reply = await ExecutedAsync(await CallAsync(fam, "fake_search", "not json"));
 
-        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Refused, true));
+        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Refused, false));
     }
 
     /// <summary>A call of <paramref name="tool"/> for a turn of its own in the shared room's chat (no turn is written: nothing records it).</summary>

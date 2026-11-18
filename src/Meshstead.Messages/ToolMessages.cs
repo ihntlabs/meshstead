@@ -39,7 +39,7 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// <see cref="ApprovedMode"/> is the grant's mode (<c>ApprovalModes</c>) whenever <see cref="ApprovedKey"/> is set: it says which
 /// of the need's keys the call must still match (the turn key for "turn" and "turn-allowance", the standing key for "always"
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
-/// <see cref="ReadOutside"/>: the turn's own steps hold a result of a tool that <see cref="ToolDefinition.BringsOutsideContent"/>, or
+/// <see cref="ReadOutside"/>: the turn's own steps hold a result marked from outside (<see cref="ToolExecuted.Outside"/>), or
 /// the prompt's history holds a job's message that is not the speaker's own instruction (an output post, a notice, or another
 /// person's trigger), so a skill write asks its speaker first (skills plan, Rulings 25 and 32) and a job is not made or changed (scheduling
 /// §3). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
@@ -71,10 +71,12 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
 /// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/> and
 /// <see cref="SharedWith"/>). A message from before it existed reads it as null: no parts.
-/// <see cref="Outside"/>: the result came from outside the org, because its tool declares outside content
-/// (<c>ToolDefinition.BringsOutsideContent</c>, for every outcome) or the result says so (<c>ToolResult.FromOutside</c>); the chat that
-/// records it is marked (<c>ConversationThread.ReadOutsideAt</c>). Stamped before a write's run stores its answer, so a redelivery
-/// answered from that run carries it too. A message, or a stored run, from before it existed reads it as false.
+/// <see cref="Outside"/>: the result came from outside the org, because it succeeded and its tool declares outside content
+/// (<c>ToolDefinition.BringsOutsideContent</c>) or the result says so (<c>ToolResult.FromOutside</c>); the chat that records it is
+/// marked (<c>ConversationThread.ReadOutsideAt</c>). False for an answer given before the tool ran, and for a failure that does not
+/// say it came from outside: those read nothing. A tool's thrown exception keeps its tool's mark. Stamped before a write's run stores
+/// its answer, so a redelivery answered from that run carries it too. A message, or a stored run, from before it existed reads it
+/// as false.
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
