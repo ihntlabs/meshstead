@@ -369,7 +369,7 @@ Commit `feat(image): one workspace image: toolchains, sudo, apt over https throu
 - **W3:** the dpkg hook rebuilds `packages.txt` from `apt-mark showmanual` after every apt run, the replay's own install included, so lines
   the agent wrote that are not installed packages (unknown names, local `.deb` names, non-names) are gone from the file after a replay. The
   list is "the manual packages", not a free-form file. `replay-packages` is exercised by hand in W1 (counts line, stamp, a second run) and tested in W3.
-- **W2:** a read-only bind of a host file at `/etc/hostname` worked on APPSVR2's Podman 5.7 in W1's runs (CLI `-v …:ro`, and `Binds` through the
+- **W2:** a read-only bind of a host file at `/etc/hostname` worked on APPSVR2's Podman 5.7 in W1's runs (CLI `-v ...:ro`, and `Binds` through the
   compat API in `RuntimeImageTests`): the engine's own is replaced, root gets `Read-only file system`, `umount` is refused. That is an
   observation, not W2's proof: W2's row (R3) still proves it through the sandbox service's own container creation.
 
