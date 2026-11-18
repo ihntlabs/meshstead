@@ -612,6 +612,10 @@ sandbox user first (README step), W1's image included; every container is replac
   reached as `[::1]` goes to the proxy and is refused; W6's `localhost:8000` row works (curl falls back to 127.0.0.1), and its comment must say so. E1-6's rows reach the service through a dead core: a `502 Bad Gateway` first line means forwarder, socket and service all
   answered (`LifecycleTests.NetworkProbe`).
 
+**Follow-up card (not built in W5):** a scheduled check's script runs with no network, and no agent runs workspace tools in that workspace, so the
+prompt says nothing about it; the sentence belongs in `job_manage`'s `script` schema description ("... whose printed output is what is checked. It runs
+with no network.").
+
 **Known (for the rooms-network follow-up, `feat/rooms-network`; harmless while the core refuses every `r-` connection):**
 - A shared room's `HOME` (`/workspace`) is every member's: one member can steer another's tools through `.npmrc`, `.curlrc`, `pip.conf` or
   `.gitconfig` (a proxy, `insecure`, an index, hooks); `PYTHONNOUSERSITE=1` closes only Python's user site. Give each command its own `HOME`,
