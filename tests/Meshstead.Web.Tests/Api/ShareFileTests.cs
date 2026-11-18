@@ -106,7 +106,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static string Shared(string title) => $"Shared as '{title}'. It shows in the chat; don't link it.";
 
-    private async Task<(ChatArtifact Artifact, FilePartData Data)> SharedHtmlAsync(string path, string? title)
+    private async Task<(ChatArtifact Artifact, FilePartData Data, Family Fam)> SharedHtmlAsync(string path, string? title)
     {
         var fam = await FamilyAsync();
         Put(JeffsKey(fam), path, System.Text.Encoding.UTF8.GetBytes("<h1>Headlines</h1>\n"));
@@ -121,7 +121,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         var data = FilePartData.TryParse(part.DataJson).ShouldNotBeNull();
         await using var q = f.Query();
         var artifact = (await q.LoadAsync<ChatArtifact>(part.PartId)).ShouldNotBeNull();
-        return (artifact, data);
+        return (artifact, data, fam);
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     {
         const string title = "Headlines \u2014 Tuesday 17 November 2026";
 
-        var (artifact, data) = await SharedHtmlAsync("outputs/headlines-2026-11-17.html", title);
+        var (artifact, data, fam) = await SharedHtmlAsync("outputs/headlines-2026-11-17.html", title);
 
         artifact.Title.ShouldBe(title);
         artifact.FileExtension.ShouldBe("html");
@@ -138,12 +138,18 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
         artifact.MediaType.ShouldBe("text/plain");
         artifact.Display.ShouldBe("text");
         ArtifactFileNames.DownloadName(artifact.Title, artifact.FileExtension).ShouldBe(title + ".html");
+
+        // And the download itself, from the share to the header.
+        var r = await f.FetchAsync(fam.Jeff, artifact.ThreadId, artifact.Id);
+        r.Status().ShouldBe(200);
+        r.Context.Response.Headers.ContentDisposition.ToString()
+            .ShouldBe("attachment; filename*=UTF-8''" + Uri.EscapeDataString(title + ".html"));
     }
 
     [Fact]
     public async Task an_untitled_file_is_named_by_its_file_and_the_extension_is_not_doubled()
     {
-        var (artifact, _) = await SharedHtmlAsync("outputs/Page.HTML", null);
+        var (artifact, _, _) = await SharedHtmlAsync("outputs/Page.HTML", null);
 
         artifact.Title.ShouldBe("Page.HTML");
         artifact.FileExtension.ShouldBe("html");
@@ -153,7 +159,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_title_that_already_ends_in_the_extension_is_not_doubled_in_any_case()
     {
-        var (artifact, _) = await SharedHtmlAsync("outputs/x.html", "Front Page.HtMl");
+        var (artifact, _, _) = await SharedHtmlAsync("outputs/x.html", "Front Page.HtMl");
 
         artifact.Title.ShouldBe("Front Page.HtMl");
         artifact.FileExtension.ShouldBe("html");
@@ -169,7 +175,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("outputs/x.ht\u200Bml")]
     public async Task a_file_without_a_plain_extension_keeps_none(string path)
     {
-        var (artifact, data) = await SharedHtmlAsync(path, "A page");
+        var (artifact, data, _) = await SharedHtmlAsync(path, "A page");
 
         artifact.FileExtension.ShouldBeNull();
         data.FileExtension.ShouldBeNull();
