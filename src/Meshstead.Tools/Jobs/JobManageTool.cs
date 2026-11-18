@@ -212,7 +212,8 @@ public sealed partial class JobManageTool : ITool
         var scripts = services.GetRequiredService<ISandboxClient>() is not NoSandboxClient;
         // One create per reply goes without a card (review 1, M4): a reply that has made its no-card job asks for the next one.
         var noCardId = JobIds.NoCardJobId(ctx.Turn.Value);
-        var firstCreate = args.Action == "create" && clean && await session.LoadAsync<Job>(noCardId, ct) is null;
+        var firstCreate = args.Action == "create" && clean
+            && await JobStore.OwnedAsync(session, noCardId, ctx.Speaker.Value, ctx.Org.Value, ct) is null;
         var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known, scripts, clean, firstCreate ? noCardId : null);
 
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
