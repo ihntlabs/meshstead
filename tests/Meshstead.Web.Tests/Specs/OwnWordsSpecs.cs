@@ -85,7 +85,7 @@ public class OwnWordsSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | with a check | resume                 | a card         |
         | with a check | delete                 | set up at once |
         """)]
-    public async Task a_job_with_a_check_or_a_change_that_adds_one_always_waits_on_its_card(string job, string change, string answers)
+    public async Task a_change_to_a_job_with_a_check_or_one_that_adds_a_check_waits_on_its_card_and_a_delete_never_does(string job, string change, string answers)
     {
         // Given an agent with the job tools
         await AnAgentWithTheJobTools();

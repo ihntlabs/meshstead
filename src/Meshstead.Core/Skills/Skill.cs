@@ -105,6 +105,9 @@ public sealed class SkillVersion
     public SkillEvidence Evidence { get; set; }
     /// <summary>Ids of the messages of this version's thread that the change cites; erased with the thread.</summary>
     public List<Guid> EvidenceMessages { get; set; } = [];
-    /// <summary>This change was kept from a turn that had read content from outside, with no person's approval (<see cref="Skill.FromOutside"/>).</summary>
+    /// <summary>
+    /// This change was kept from a turn that had read content from outside, with no person's approval. History only: nothing reads it to
+    /// decide anything; what a view answers is the skill's own <see cref="Skill.FromOutside"/>, which a later clean change never clears.
+    /// </summary>
     public bool FromOutside { get; set; }
 }

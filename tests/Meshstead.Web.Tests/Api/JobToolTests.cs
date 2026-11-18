@@ -387,6 +387,29 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// The reply's one no-card job id (<see cref="JobIds.NoCardJobId"/>), when it is already taken, is never written over: two creates of
+    /// one reply at the same moment collide on it, and the one that loses is told to ask again (review 2, M6). Here the id is taken by
+    /// another person's job, which is left exactly as it was.
+    /// </summary>
+    [Fact]
+    public async Task a_create_whose_no_card_id_is_taken_stores_nothing_and_says_to_ask_again()
+    {
+        var w = await WorldAsync();
+        var call = f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new Job { Id = JobIds.NoCardJobId(call.TurnId), OrgId = w.Org, Owner = w.MemberB, Agent = SkillWorld.Agent, Name = "Other" });
+            await s.SaveChangesAsync();
+        }
+
+        var made = await f.ExecutedListAsync(call);
+
+        (made.Outcome, made.Content).ShouldBe((ToolOutcome.Failed,
+            "Another job was set up in this reply at the same moment; ask again, and this one is shown on a card."));
+        (await f.AllJobsAsync()).Select(j => (j.Name, j.Owner)).ShouldBe([("Other", w.MemberB)]);
+    }
+
+    /// <summary>
     /// A new job is made in its owner's own zone, as the org has it now: the notice's schedule and the stored job are on that clock. The
     /// zone reaches the tools through the org's snapshot, which carries each person's. The notice says what the job does: its instruction on
     /// one line, cut to 200 characters (review 1, M2).

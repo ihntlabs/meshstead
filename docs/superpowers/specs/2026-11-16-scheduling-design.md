@@ -103,8 +103,12 @@ No run-history table: the chat is the history. "Late" is shown from `DueAt` and 
   is not its trigger, and by `skill_view` of a skill kept after outside content with no card (`Skill.FromOutside`).
   It does **not** see: (a) **a command's network output** (`terminal`, `execute_code`: one-workspace Cut 4, the owner's
   ruling, stands); (b) **files and lists written by a chat that read a page** and read back in another chat
-  (`read_file`, `list_read`: authority slice 2 Task 1b, planned, now load-bearing for the no-card job). Words that reach
-  a chat those ways count as the owner's own, so a plain job asked for after them is stored with no card.
+  (`read_file`, `list_read`: authority slice 2 Task 1b, planned, now load-bearing for the no-card job); (c) **a marked
+  skill's description** (up to 200 characters, possibly written from a page with no card): it sits in the skills index
+  in the head of every chat in that room (every room, once shared), and the index never marks the chat; only
+  `skill_view` of the skill does (coordinator ruling after review 2, M5: document only, for the owner's Hermes trade:
+  auto-saved skills are the point of F5). Words that reach a chat those ways count as the owner's own, so a plain job
+  asked for after them is stored with no card.
 - **The agent may propose a job unprompted** ("Want this every Monday?"), and sets it up only once the person says yes
   (the tool's description says so). A turn-level check can't tell a request from a proposal, so in a clean private chat
   it is not carded; the notice and the Jobs page are the fence. A job turn is offered

@@ -251,7 +251,8 @@ public sealed partial class JobManageTool : ITool
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var next = JobTimes.Next(d!.Schedule, zone, now);
-                var noCard = facts.NoCardId is not null && d.Check is null;
+                // The clean gate again (PlanAsync gives NoCardId only to a clean create): defence in depth (review 2, N4).
+                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null;
                 var created = new Job
                 {
                     Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,

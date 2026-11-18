@@ -21,9 +21,9 @@ public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 
 /// <summary>
 /// A skill as <c>skill_view</c> shows it. <paramref name="Note"/> (the specifics a skill was split from) is empty unless
-/// <see cref="SkillReach.NoteUsable"/>.
+/// <see cref="SkillReach.NoteUsable"/>. <paramref name="FromOutside"/> is the head's <see cref="Skill.FromOutside"/>, so the read marks
+/// the chat.
 /// </summary>
-/// <summary>A skill as <c>skill_view</c> shows it. <see cref="FromOutside"/>: <see cref="Skill.FromOutside"/>, so the read marks the chat.</summary>
 public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files, IReadOnlyList<string> Tags,
     bool FromOutside = false);
 

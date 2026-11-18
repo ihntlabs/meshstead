@@ -137,6 +137,70 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         await session.SaveChangesAsync();
     }
 
+    // ---- The outside mark (friction slice 2, review 2 T1) ----
+
+    /// <summary>
+    /// A skill that holds content kept after outside content with no card (<see cref="Skill.FromOutside"/>) keeps its mark wherever that
+    /// content goes, and every view of it answers as from outside, so the chat that reads it is marked: after a clean patch and an Undo
+    /// (the mark only grows, and a view reads the skill's mark, not its version's), viewed whole and by one file; in a room's fork of an
+    /// agent-wide marked skill; and in a share, onto no skill of that name and onto one with the same content that was unmarked.
+    /// </summary>
+    [Theory]
+    [InlineData("a clean patch, then an Undo")]
+    [InlineData("a room's fork")]
+    [InlineData("a share onto no skill of the name")]
+    [InlineData("a share onto the same content, unmarked")]
+    public async Task a_skills_outside_mark_goes_wherever_its_content_goes(string way)
+    {
+        var w = await f.SkillWorldAsync();
+        var chat = Use(w.Org, Agent, w.PrivateA, w.MemberA);
+        var clean = Write(w, w.PrivateA, w.MemberA);
+        var marked = clean with { FromOutside = true };
+        Guid head;
+        switch (way)
+        {
+            case "a clean patch, then an Undo":
+                head = (await CreateAsync(marked, "page-steps")).Skill!.Id;
+                Change(await WriteFileAsync(clean, "page-steps", "references/notes.md", "Notes."));
+                var patch = Change(await PatchAsync(clean, "page-steps", body: "1. Our own steps."));
+                (await HeadAsync(head)).FromOutside.ShouldBeTrue("a clean patch never clears the mark");
+                (await UndoAsync(w.MemberA, patch)).Status.ShouldBe(204);
+                break;
+            case "a room's fork":
+                var shared = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "page-steps", "1. From the page.");
+                await f.UpdateSkillAsync(shared.Id, s => s.FromOutside = true);
+                Change(await PatchAsync(clean, "page-steps", body: "1. Our own steps."));
+                head = (await SkillsAsync()).Single(s => s.Reach == ReachOf(w.PrivateA)).Id;
+                break;
+            case "a share onto no skill of the name":
+                var source = (await CreateAsync(marked, "page-steps")).Skill!;
+                (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
+                head = (await AgentSkillsAsync()).Single().Id;
+                chat = Use(w.Org, Agent, w.PrivateB, w.MemberB);
+                break;
+            case "a share onto the same content, unmarked":
+                var holder = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "page-steps", "1. From the page.");
+                var room = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "page-steps", "1. From the page.", privateTo: w.MemberA);
+                await f.UpdateSkillAsync(room.Id, s => s.FromOutside = true);
+                (await ShareAsync(w.MemberA, room.Id, 1)).Status.ShouldBe(200);
+                head = holder.Id;
+                chat = Use(w.Org, Agent, w.PrivateB, w.MemberB);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(way));
+        }
+
+        (await HeadAsync(head)).FromOutside.ShouldBeTrue(way);
+        var whole = await WithStoreAsync(s => SkillCommands.ViewAsync(s, chat, """{"name":"page-steps"}""", CancellationToken.None));
+        (whole.Ok, whole.FromOutside).ShouldBe((true, true), $"{way}: {whole.Text}");
+        if (way == "a clean patch, then an Undo")
+        {
+            var file = await WithStoreAsync(s => SkillCommands.ViewAsync(s, chat, """{"name":"page-steps","path":"references/notes.md"}""",
+                CancellationToken.None));
+            (file.Ok, file.Text, file.FromOutside).ShouldBe((true, "Notes.", true), "a view of one file marks too");
+        }
+    }
+
     // ---- Share ----
 
     [Fact]
