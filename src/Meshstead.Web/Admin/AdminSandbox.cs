@@ -1,23 +1,39 @@
+using Marten;
+using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Chat;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-/// <summary>The sandbox's state for an admin: set up, reachable, image present, and whatever it warns about. Never its address or its token.</summary>
-public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem);
+/// <summary>
+/// The org's workspace network for an admin: <paramref name="On"/> is false only after an admin turned it off. <paramref name="Since"/> and
+/// <paramref name="ByName"/> (a display name, "Someone" for a person who has since gone) say when and by whom it was last turned on or
+/// off, and are null for an org whose switch was never touched (the default, which leaves no audit row).
+/// </summary>
+public sealed record WorkspaceNetworkView(bool On, DateTimeOffset? Since, string? ByName);
+
+/// <summary>
+/// The sandbox's state for an admin: set up, reachable, image present, and whatever it warns about. Never its address or its token. And the
+/// org's workspace network, which is the org's and not the sandbox's, so it is answered when the sandbox is not.
+/// </summary>
+public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
+    WorkspaceNetworkView Network);
 
 public static class AdminSandboxEndpoint
 {
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/sandbox")]
-    public static async Task<SandboxView> Get(IOptions<SandboxOptions> options, ISandboxClient sandbox, CancellationToken ct)
+    public static async Task<SandboxView> Get([NotBody] Person caller, IOptions<SandboxOptions> options, ISandboxClient sandbox,
+        IQuerySession session, CancellationToken ct)
     {
+        var network = await NetworkAsync(caller.OrgId, session, ct);
         if (string.IsNullOrWhiteSpace(options.Value.Url))
-            return new SandboxView(false, false, false, [], null);
+            return new SandboxView(false, false, false, [], null, network);
 
         try
         {
@@ -26,11 +42,27 @@ public static class AdminSandboxEndpoint
             IReadOnlyList<string> warnings = status.Protocol < SandboxProtocol.Current
                 ? [.. status.Warnings, SandboxClient.LifecycleUnsupported]
                 : status.Warnings;
-            return new SandboxView(true, true, status.ImagePresent, warnings, null);
+            return new SandboxView(true, true, status.ImagePresent, warnings, null, network);
         }
         catch (SandboxUnavailableException e)
         {
-            return new SandboxView(true, false, false, [], e.Message);
+            return new SandboxView(true, false, false, [], e.Message, network);
         }
+    }
+
+    /// <summary>
+    /// The org's switch as it is stored (on unless <see cref="Organization.WorkspaceNetworkOff"/>, so an org stored before the field is on),
+    /// and, from the org's latest audit row for it, when and by whom it was last changed.
+    /// </summary>
+    private static async Task<WorkspaceNetworkView> NetworkAsync(Guid orgId, IQuerySession session, CancellationToken ct)
+    {
+        var org = await session.LoadAsync<Organization>(orgId, ct) ?? throw new InvalidOperationException("The caller's org does not exist.");
+        var last = await session.Query<OrgAudit>()
+            .Where(a => a.OrgId == orgId && (a.Kind == OrgAuditKind.WorkspaceNetworkOn || a.Kind == OrgAuditKind.WorkspaceNetworkOff))
+            .OrderByDescending(a => a.At)
+            .FirstOrDefaultAsync(ct);
+        if (last is null) return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, null, null);
+        var names = await AuthorNames.LoadAsync(session, orgId, ct);
+        return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, last.At, names.Person(last.Actor));
     }
 }
