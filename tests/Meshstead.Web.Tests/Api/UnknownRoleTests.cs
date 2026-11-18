@@ -10,7 +10,8 @@ namespace Meshstead.Web.Tests.Api;
 /// A person whose stored role this build does not know is not in the org (remove-guests plan, Decided 3). <see cref="OrgRole"/> keeps 0 and
 /// 1; 2 was the guest role, removed and reserved, so a person the old build stored as a guest holds a 2 that names no role here (as would a
 /// role a later build added, after a rollback). Such a row still loads, and it fails closed: the fallback policy refuses them every route,
-/// and the org's snapshot leaves them out, so the visibility rule shows them nothing of a room that still lists them.
+/// no room can be given them, and the org's snapshot leaves them out, so the visibility rule shows them nothing of a room that still lists
+/// them.
 /// <para>
 /// The row is the one the old build wrote (<c>TestData/removed-guest-role</c>, frozen with the role still defined; its ids are placeholders
 /// swapped for the test's own), inserted raw into the person table: not a round trip through today's type. The control row is the same row
@@ -50,7 +51,16 @@ public class UnknownRoleTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         var person = await StoreAsync(fam, storedRole);
-        // The shared room lists them, beside its two members.
+        var known = storedRole == 1;
+        // No route puts them in a room: the room's people are checked against the org's (RoomRules.OrgPersonIdsAsync).
+        var put = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new[] { fam.Jeff, fam.Amanda, person }).ToUrl($"/api/rooms/{fam.G}/people");
+            s.IgnoreStatusCode();
+        });
+        put.Context.Response.StatusCode.ShouldBe(known ? 204 : 400, "the owner lists them in the room");
+        // The shared room lists them anyway, beside its two members (as a room from before a rollback might).
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             var room = (await session.LoadAsync<Room>(fam.G)).ShouldNotBeNull();
@@ -58,7 +68,6 @@ public class UnknownRoleTests(MeshsteadFixture f) : IAsyncLifetime
             session.Store(room);
             await session.SaveChangesAsync();
         }
-        var known = storedRole == 1;
 
         await using var q = f.Query();
         var org = await new MartenOrgSnapshotSource(q).GetAsync(new OrgId(await f.OrgOfAsync(fam.Jeff)), default);

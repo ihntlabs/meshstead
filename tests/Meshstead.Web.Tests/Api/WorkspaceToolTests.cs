@@ -149,11 +149,16 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync(fam.GThread);
 
         var stranger = Guid.NewGuid();
-        var reply = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "execute_code",
+        // A command that would otherwise be put on a card: the refusal comes before anyone is asked.
+        var terminal = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "terminal", """{"command":"rm -rf ."}"""));
+        var code = await ExecutedAsync(Call(org, fam.G, fam.GThread, stranger, [stranger], "execute_code",
             """{"language":"bash","code":"ls"}"""));
 
-        reply.Outcome.ShouldBe(ToolOutcome.Failed);
-        reply.Content.ShouldBe("Only people in this organization can use the workspace.");
+        foreach (var reply in new[] { terminal, code })
+        {
+            reply.Outcome.ShouldBe(ToolOutcome.Failed);
+            reply.Content.ShouldBe("Only people in this organization can use the workspace.");
+        }
         Sandbox.Runs.ShouldBeEmpty();
     }
 

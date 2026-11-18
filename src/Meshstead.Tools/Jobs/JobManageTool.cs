@@ -176,7 +176,6 @@ public sealed partial class JobManageTool : ITool
         var (args, unreadable) = JobArgs.Read(call.ArgumentsJson);
         if (unreadable is not null) return JobPlan.Refused(unreadable);
 
-
         // A stored instruction replays unattended, so one proposed after reading a page or a mail would be a lasting injection (spec §3).
         // This reply's reading, as ToolSends.ReadOutside gives it: a result from outside in this reply's own steps, or a job's output post
         // anywhere in the chat's history (so a Briefs chat never clears, hence "a new chat"). A page an earlier reply read does not count,

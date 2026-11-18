@@ -96,7 +96,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/rooms/{roomId}"] = Audience.InlineGate,
         // ThreadDeleteAuthority: the chat's starter, the room's owner, or any admin (who need not be in a shared room).
         ["DELETE /api/threads/{threadId}"] = Audience.InlineGate,
-
         // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.InlineGate,

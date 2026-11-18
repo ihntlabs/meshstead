@@ -107,7 +107,6 @@ public class RoomOwnershipTests
         room.Owner.ShouldBe(owner);
     }
 
-
     [Fact]
     public void someone_outside_the_room_cannot_own_it()
     {

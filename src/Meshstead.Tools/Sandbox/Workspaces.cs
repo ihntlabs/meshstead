@@ -213,15 +213,14 @@ public static class Workspaces
 
     /// <summary>
     /// Whether <paramref name="viewer"/> may read what is in the workspace (to download it), against <paramref name="org"/> as it
-    /// is now: never someone not in it; never when its record can't be read; otherwise
-    /// <see cref="VisibilityPolicy.CanSee"/> on its scope and the tags of everything written into it, as
+    /// is now: never when its record can't be read; otherwise <see cref="VisibilityPolicy.CanSee"/> (which shows someone not in the org
+    /// nothing) on its scope and the tags of everything written into it, as
     /// <see cref="VisibilityAsync"/> reads them. A workspace nothing was ever written to has no record and only its scope.
     /// A record that can't be read is logged (<paramref name="logger"/>, required so that none goes unseen: the workspace's key and the kind of failure, nothing else).
     /// </summary>
     public static async Task<bool> ViewerMayReadAsync(Workspace workspace, PersonId viewer, OrgSnapshot org, IQuerySession query, CancellationToken ct,
         ILogger logger)
     {
-        if (!org.People.ContainsKey(viewer)) return false;
         WorkspaceTaint? taint;
         try
         {
