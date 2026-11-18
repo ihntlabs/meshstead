@@ -150,18 +150,26 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var clock = new ManualTimeProvider();
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
-        var faulted = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
-        var stalled = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
-        var removable = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+        var (faultedKey, stalledKey, removableKey) = (PodmanFixture.NewKey(), PodmanFixture.NewKey(), PodmanFixture.NewKey());
+        var faulted = await runner.Containers.EnsureAsync(faultedKey, CancellationToken.None);
+        var stalled = await runner.Containers.EnsureAsync(stalledKey, CancellationToken.None);
+        var removable = await runner.Containers.EnsureAsync(removableKey, CancellationToken.None);
         docker.FaultRemove(faulted);
         docker.StallRemove(stalled);
 
         clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
         var reaped = await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung);
         reaped.ShouldBe(1, "only the confirmed removal counts");
-        (await Exists(removable)).ShouldBeFalse();   // control: the one the engine removes goes
+        (await Exists(removable)).ShouldBeFalse();   // control: the one the engine removes goes, and its socket with it
+        Directory.Exists(runner.Egress.HostFolder(removableKey)).ShouldBeFalse();
         (await Exists(faulted)).ShouldBeTrue();
         (await Exists(stalled)).ShouldBeTrue();
+        // A container that may still run keeps its socket.
+        foreach (var key in new[] { faultedKey, stalledKey })
+        {
+            File.Exists(runner.Egress.SocketPath(key)).ShouldBeTrue(key);
+            runner.Egress.IsListening(key).ShouldBeTrue(key);
+        }
     }
 
     [Fact]
@@ -245,6 +253,27 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await Exists(idle)).ShouldBeFalse();
     }
 
+    /// <summary>
+    /// The socket is listening before the engine is asked to create the container that binds its folder: the forwarder may
+    /// dial it as soon as the container starts. Podman would make a missing folder itself at create, so only the order shows.
+    /// Not a floor: on Podman the order guards no identity or privilege (the socket made after the create lands in the same
+    /// folder the container binds). It keeps the code right for an engine that refuses a missing bind source.
+    /// </summary>
+    [Fact]
+    public async Task a_workspaces_socket_is_listening_before_its_container_is_created()
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var seen = new List<(string Name, bool Listening)>();
+        docker.BeforeCreate = p =>
+        {
+            if (p.Labels is { } labels && labels.TryGetValue(SealFlags.RoleLabel, out var role) && role == SealFlags.WorkspaceRole)
+                lock (seen) seen.Add((p.Name ?? "", File.Exists(runner.Egress.SocketPath(_key)) && runner.Egress.IsListening(_key)));
+        };
+        (await PodmanFixture.Bash(runner, _key, "true")).ExitCode.ShouldBe(0);
+        seen.ShouldBe([(SandboxNames.Container(_prefix, _key), true)]);
+    }
+
     [Fact]
     public async Task a_removal_the_engine_reports_as_failed_and_did_not_carry_out_still_fails()
     {
@@ -258,6 +287,16 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
         ran.ShouldBeFalse();
         (await Exists(id)).ShouldBeTrue();
+
+        // Deleting the workspace fails the same way, and its socket stays with the container that would not go.
+        await Should.ThrowAsync<DockerApiException>(() => runner.DeleteWorkspaceAsync(_key, CancellationToken.None).WaitAsync(Hung));
+        File.Exists(runner.Egress.SocketPath(_key)).ShouldBeTrue("the socket was closed while its container could still run");
+        // Control: once the container goes, the delete takes the socket and its folder with it.
+        docker.ClearRemoveFaults();
+        await runner.DeleteWorkspaceAsync(_key, CancellationToken.None).WaitAsync(Hung);
+        (await Exists(id)).ShouldBeFalse();
+        Directory.Exists(runner.Egress.HostFolder(_key)).ShouldBeFalse();
+        runner.Egress.IsListening(_key).ShouldBeFalse();
     }
 
     private async Task WaitUntilStoppedAsync(string id)
@@ -419,8 +458,16 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         /// <summary>Removing this container (by id) never answers until its token is cancelled.</summary>
         public void StallRemove(string id) { lock (_stalled) _stallRemove.Add(id); }
 
+        /// <summary>Called with every create's parameters before the engine sees them.</summary>
+        public Action<CreateContainerParameters>? BeforeCreate { get; set; }
+
         private object? RemoveFault(MethodInfo method, object?[]? args)
         {
+            if (method.Name == nameof(IContainerOperations.CreateContainerAsync) && args?[0] is CreateContainerParameters create)
+            {
+                BeforeCreate?.Invoke(create);
+                return null;
+            }
             if (method.Name != nameof(IContainerOperations.RemoveContainerAsync) || args?[0] is not string id) return null;
             var ct = args.OfType<CancellationToken>().LastOrDefault();
             lock (_stalled)

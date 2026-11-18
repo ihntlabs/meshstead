@@ -7,8 +7,14 @@ namespace Meshstead.Sandbox;
 
 /// <summary>
 /// One container per workspace, named from the key alone (<see cref="SandboxNames.Container"/>), with the key's own
-/// volume as its only mount. No code path takes a container id from anywhere but the key's own lookup under its lock
-/// (<see cref="UseAsync"/>, and <see cref="EnsureAsync"/> through it).
+/// volume (and, but for a scratch key, its own network socket's folder) as its mounts. No code path takes a container id
+/// from anywhere but the key's own lookup under its lock (<see cref="UseAsync"/>, and <see cref="EnsureAsync"/> through it).
+/// <para>
+/// The key's network socket (<see cref="EgressSockets"/>) is made before its container is created, and closed only once
+/// the container is confirmed gone and no new one can be made meanwhile: by an idle reap (under the key's lock) or a
+/// workspace's delete (under its preempt's hold). A container this process did not make the socket for is never used:
+/// it is replaced (see <see cref="EnsureLockedAsync"/>).
+/// </para>
 /// <para>
 /// Per workspace key it keeps a lock (held while the container is looked at, made, replaced or removed), the number of
 /// commands in flight, how many exclusives and preempts are holding new commands out, and the time of last use. A
@@ -17,7 +23,8 @@ namespace Meshstead.Sandbox;
 /// <see cref="PreemptAsync"/>.
 /// </para>
 /// </summary>
-sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, IRunnerDelays delays, TimeProvider time, ILogger log)
+sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings, SealFlags seal, EgressSockets egress, IRunnerDelays delays,
+    TimeProvider time, ILogger log)
 {
     /// <summary>
     /// A removal's own bound. Removal is cleanup that must happen even when the request that needed it was cancelled, so
@@ -173,7 +180,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             {
                 bool due;
                 lock (w) due = w.InFlight == 0 && w.HoldingOut == 0 && time.GetUtcNow() - w.LastUse > idle;
-                if (due && await TryRemoveAsync(container.ID, key)) reaped++;
+                if (due && await TryRemoveAsync(container.ID, key))
+                {
+                    reaped++;
+                    // Gone, and the key's lock is held: no new container binds the folder while it goes. The lock keeps this tidy;
+                    // what keeps it safe is the use-time check in EnsureLockedAsync: a container made beside a closed socket (were the
+                    // close ever outside the lock) answers 503 and is replaced at its next command, since its key has no socket.
+                    await CloseSocketAsync(key);
+                }
             }
             finally
             {
@@ -191,7 +205,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// Removes every container labelled as this prefix's, workspace or helper, running or not. For the service's start
     /// only: the times of last use died with the previous process, so every such container is an orphan. One that
     /// cannot be removed is logged and left (it does not stop the service starting); the next start tries again, and a
-    /// workspace container among them is replaced or reaped like any other.
+    /// workspace container among them is replaced at its next use (its key has no socket of this process's) or reaped.
+    /// Their sockets need no closing: the start's sweep (<see cref="EgressSockets.StartAsync"/>) has deleted every key's folder.
     /// </summary>
     public async Task ReapOrphansAsync(CancellationToken ct)
     {
@@ -367,9 +382,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     /// <summary>
     /// Under the key's lock: the id of the workspace's running container, making it when there is none and replacing one
-    /// that is stopped, differs from the seal (<see cref="SealFlags.Matches"/>) or, with nothing in flight, uses more
-    /// than half its pids. With commands in flight a running container that differs from the seal is not replaced
-    /// (that would end them) and no new command is started in it.
+    /// that is stopped, differs from the seal (<see cref="SealFlags.Matches"/>), has a network socket folder this process
+    /// has made no socket in or, with nothing in flight, uses more than half its pids. With commands in flight a running
+    /// container that differs from the seal is not replaced (that would end them) and no new command is started in it.
+    /// <para>
+    /// The socket check is what makes the start's sweep safe: the sweep deletes every key's whole folder, and a container
+    /// that outlived the start (its removal failed, or a later change keeps containers across a restart) still binds the
+    /// folder that was deleted, so it could never reach a socket again. Such a container is replaced, never reused.
+    /// </para>
     /// </summary>
     private async Task<string> EnsureLockedAsync(string workspace, bool busy, CancellationToken ct)
     {
@@ -380,6 +400,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             var running = existing.State?.Running == true;
             var difference = !running ? "not running" : seal.Matches(existing, workspace) ? null : seal.Difference(existing, workspace);
+            if (difference is null && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {
                 log.LogWarning("The container for {Workspace} differs from the seal ({Difference}) while commands run in it; starting nothing in it", workspace, difference);
@@ -393,6 +414,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         }
 
         await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
+        // The socket first: the container binds its folder, which must be the one the service listens in.
+        if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
         var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct)), ct);
         try
         {
@@ -405,6 +428,25 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         }
         log.LogInformation("Started the container for {Workspace}", workspace);
         return created.ID;
+    }
+
+    /// <summary>
+    /// Closes the key's network socket and deletes its folder. Only once its container is confirmed gone, and while no new
+    /// one can be made (under the key's lock, or a preempt's hold): a container still running would keep a bind to a
+    /// deleted folder. A failure is logged and does not stop the caller: the next <see cref="EgressSockets.EnsureAsync"/>
+    /// or the next start's sweep replaces what is left.
+    /// </summary>
+    public async Task CloseSocketAsync(string workspace)
+    {
+        if (!SealFlags.HasNetworkSocket(workspace)) return;
+        try
+        {
+            await egress.CloseAsync(workspace);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.LogWarning("Could not delete the network socket folder of {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+        }
     }
 
     private static void HoldOut(Workspace w)

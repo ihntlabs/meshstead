@@ -105,8 +105,10 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         {
             var settings = podman.Settings(_prefix);
             settings.Endpoint = "tcp://127.0.0.1:1";
+            settings.EgressDirectory = Meshstead.TestSupport.SandboxEgressArgs.NewFolder();
             if (sharedDirectory is not null) settings.SharedDirectory = sharedDirectory;
-            var runner = new PodmanSandboxRunner(podman.Docker, Options.Create(settings), new StubEngine(), new NoRunnerDelays(),
+            var runner = new PodmanSandboxRunner(podman.Docker, Options.Create(settings), new StubEngine(),
+                new EgressSockets(Options.Create(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
                 TimeProvider.System, NullLogger<PodmanSandboxRunner>.Instance);
             await runner.StartAsync(CancellationToken.None);
         }

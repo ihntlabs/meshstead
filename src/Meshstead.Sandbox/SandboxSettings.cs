@@ -23,6 +23,10 @@ public sealed class SandboxSettings
     /// <summary>
     /// The folder the service makes each workspace's network socket in (<c>&lt;folder&gt;/&lt;key&gt;/egress.sock</c>), as the service sees
     /// it: a full path, on persistent storage, the sandbox user's own and mode 0700 (README). Made, 0700, when it is missing.
+    /// <para>
+    /// One folder per install. Unlike containers and volumes it is not scoped by <see cref="Prefix"/>: a second service given the same
+    /// folder would delete this one's sockets at its start, and for a key both hold, replace this one's socket with its own.
+    /// </para>
     /// </summary>
     public string EgressDirectory { get; set; } = "";
     /// <summary>The same folder as Podman sees it (Compose sets it from <c>MESHSTEAD_EGRESS_DIR</c>). A full path. Empty: <see cref="EgressDirectory"/>.</summary>

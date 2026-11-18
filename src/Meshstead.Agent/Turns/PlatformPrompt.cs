@@ -165,7 +165,7 @@ public static class PlatformPrompt
 
         public PromptBlock Files { get; } = new(FilesKey, "Files",
             "## Files\n" +
-            $"To give someone a file, save it under outputs/ and call {ShareFileTool}. It then shows in the chat: don't write a link or a path to it.");
+            $"To give someone a file from your workspace, call {ShareFileTool} with its path. It then shows in the chat: don't write a link or a path to it.");
 
         public PromptBlock ToolResults { get; } = new(ToolResultsKey, "Tool results",
             "## Tool results\n" +
