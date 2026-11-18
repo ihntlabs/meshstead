@@ -214,7 +214,8 @@ docker compose -f deploy/compose.yaml up -d --build
 
 `backup.sh` writes three files a day: `meshstead-<date>.dump` (the database),
 `meshstead-keys-<date>.tar.gz` (the Data Protection key ring from the data volume, which encrypts
-stored model keys and sign-in cookies; it is readable only by the backup's owner), and
+stored model keys and sign-in cookies; it is readable only by the backup's owner; it is **not** the secrets key of
+connections, which no backup holds: see "Connections and the secrets key" below), and
 `meshstead-artifacts-<date>.tar.gz` (the shared files, which live in the data volume at `/data/artifacts`). It
 writes to `MESHSTEAD_BACKUP_DIR` if set, and also copies all three off the box when `MESHSTEAD_BACKUP_OFFBOX`
 is set to an rsync destination: set it in `deploy/.env`, which both the app and `backup.sh` read (the app uses it
@@ -232,6 +233,7 @@ key ring, and the shared files by unpacking the artifacts archive into `/data`:
 ```bash
 cd deploy
 docker compose stop core
+sudo ./keys.sh restore                 # on a new machine only: paste the recovery key, then Enter (see below)
 docker compose exec -T postgres sh -c 'pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean' < file.dump
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-keys-<date>.tar.gz
 docker compose run --rm --no-deps -T --entrypoint tar core -C /data -xzf - < meshstead-artifacts-<date>.tar.gz
@@ -239,6 +241,30 @@ docker compose start core
 ```
 
 Restoring a backup brings back chats and rooms deleted after it was taken.
+
+**Connections and the secrets key.** When a person connects a service, the token they give is stored encrypted: each
+token under a data key of its own, and every data key under the secrets key, 32 random bytes in `/etc/meshstead/keys/kek`
+on the host. The key is outside the data volume and outside every backup, so a backup on its own holds no usable token;
+core reads it, read-only, at `/run/meshstead-keys`. Make it once, as root, from the repo root:
+
+```bash
+sudo deploy/keys.sh init               # makes the key and prints its recovery key, once
+docker compose -f deploy/compose.yaml restart core
+docker compose -f deploy/compose.yaml exec core test -r /run/meshstead-keys/kek && echo readable
+```
+
+Keep the printed recovery key (14 groups of four characters; the last group checks the other 13) in a password manager,
+never beside the backups: the key and a backup together open every token. `keys.sh init` refuses when a key is already
+there. On a new machine, or after the folder is lost, `sudo deploy/keys.sh restore` reads the recovery key from stdin
+(paste it, then Enter; it is not shown, and it is never given as an argument), refuses one with a typo, and writes the
+same key back; `--replace` puts it in place of a key that is there and keeps that one as `kek.replaced`. Without the key,
+stored connections can't be read, and people connect them again. Core reads the key once at start, so restart it after
+either command. It uses the key only when the file is exactly 32 bytes, readable by its owner only, and not under the
+data folder; otherwise core starts with connections off and logs one warning that says why. The folder and the uid core
+runs as are `MESHSTEAD_KEY_DIR` (an absolute path; default `/etc/meshstead/keys`) and `MESHSTEAD_CORE_UID` (default 1654, the image's
+`app` user), from the environment or `deploy/.env`. So there are two sets of keys: the Data Protection key ring in the
+data volume (`/data/keys`: sign-ins and model keys), which `backup.sh` saves as `meshstead-keys-<date>.tar.gz`, and the
+secrets key, which nothing backs up. The script is tested by `bash tests/deploy/keys_test.sh`.
 
 How much an agent may share is set, with defaults, by `Meshstead:Artifacts:MaxFileBytes` (26,214,400 bytes, 25 MB,
 per file), `Meshstead:Artifacts:MaxFilesPerTurn` (10 files per turn) and `Meshstead:Artifacts:MaxThreadBytes`
