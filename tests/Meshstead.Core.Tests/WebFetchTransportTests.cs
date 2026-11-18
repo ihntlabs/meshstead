@@ -34,6 +34,13 @@ internal static class ThisMachine
         .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
         .SelectMany(n => n.GetIPProperties().UnicastAddresses).Select(u => u.Address)
         .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !UrlGuard.IsPublic(a) && !GuardFloor.None.Refuses(a));
+
+    /// <summary>
+    /// <see cref="LanAddress"/>, or the test fails saying why. These are floor tests: a machine that cannot run them
+    /// must say so, not skip them quietly.
+    /// </summary>
+    public static IPAddress RequireLanAddress() => LanAddress() ?? throw new InvalidOperationException(
+        "This test needs a private IPv4 address (10/8, 172.16/12, 192.168/16 or carrier NAT) on one of this machine's own interfaces, other than loopback; it has none.");
 }
 
 /// <summary>
@@ -100,13 +107,8 @@ public class WebFetchTransportTests
         return await transport.Create().SendAsync(request, cts.Token);
     }
 
-    /// <summary>This machine's private address, or the test is skipped (and the run says so).</summary>
-    private static IPAddress Own()
-    {
-        var own = ThisMachine.LanAddress();
-        Assert.SkipWhen(own is null, "This machine has no private address other than loopback.");
-        return own!;
-    }
+    /// <summary>This machine's private address, or the test fails saying why.</summary>
+    private static IPAddress Own() => ThisMachine.RequireLanAddress();
 
     [Theory]
     [InlineData("evil.example")]
@@ -202,18 +204,32 @@ public class WebFetchTransportTests
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
-    [Theory]
-    [InlineData("HostAddresses")]
-    [InlineData("FloorFromInterfaces")]
-    public async Task add_meshstead_tools_gives_the_shipped_transport_the_configured_floor(string setting)
+    [Fact]
+    public async Task add_meshstead_tools_gives_the_shipped_transport_the_configured_host_addresses()
     {
-        // The same listed host and the same address the test above connects to, with the floor's settings as compose
-        // gives them: this machine's address as the host's, or the subnets of this machine's own interfaces.
+        // Needs nothing of this machine: the floor refuses before any dial. 203.0.113.10 is a documentation address,
+        // never routed; only a transport built without the floor would try it (and then time out, red).
+        await using var provider = Tools(new MapResolver(("nas.test", "203.0.113.10")),
+            ($"{WebFetchOptions.Section}:AllowHosts:0", "nas.test"),
+            ($"{GuardFloor.Section}:HostAddresses", "203.0.113.10"));
+
+        var transport = provider.GetRequiredService<IWebFetchTransport>().ShouldBeOfType<WebFetchTransport>();
+        var e = await Should.ThrowAsync<HttpRequestException>(() => GetAsync(transport, "http://nas.test:8080/"));
+
+        e.InnerException.ShouldBeOfType<FetchRefusedException>().Reason.ShouldBe(FetchRefusal.Local);
+        provider.GetRequiredService<GuardFloor>().Refuses(IPAddress.Parse("203.0.113.10")).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task add_meshstead_tools_gives_the_shipped_transport_the_subnets_of_this_machines_interfaces()
+    {
+        // The same listed host and the same address the allow-list test connects to, with the interfaces floor on,
+        // as compose sets it.
         var own = Own();
         using var page = new LoopbackPage(own);
         await using var provider = Tools(new MapResolver(("nas.test", own.ToString())),
             ($"{WebFetchOptions.Section}:AllowHosts:0", "nas.test"),
-            ($"{GuardFloor.Section}:{setting}", setting == "HostAddresses" ? own.ToString() : "true"));
+            ($"{GuardFloor.Section}:FloorFromInterfaces", "true"));
 
         var transport = provider.GetRequiredService<IWebFetchTransport>().ShouldBeOfType<WebFetchTransport>();
         var e = await Should.ThrowAsync<HttpRequestException>(() => GetAsync(transport, $"http://nas.test:{page.Port}/"));
@@ -252,10 +268,9 @@ public class WebFetchProxyTests
             HttpClient.DefaultProxy = new WebProxy("http://proxy.test:3128");
 
             // The page is on this machine's own private address: a listed host can't be on loopback (the floor).
-            var own = ThisMachine.LanAddress();
-            Assert.SkipWhen(own is null, "This machine has no private address other than loopback.");
+            var own = ThisMachine.RequireLanAddress();
             using var page = new LoopbackPage(own);
-            var resolver = new MapResolver(("nas.test", own!.ToString()), ("proxy.test", own.ToString()));
+            var resolver = new MapResolver(("nas.test", own.ToString()), ("proxy.test", own.ToString()));
             using var transport = new WebFetchTransport(resolver, Options.Create(new WebFetchOptions { AllowHosts = ["nas.test", "proxy.test"] }), GuardFloor.None);
             var tool = new WebFetchTool(transport, []);
             var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(Guid.NewGuid()), new ThreadId(Guid.NewGuid()),

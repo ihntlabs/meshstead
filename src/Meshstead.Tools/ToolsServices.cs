@@ -37,8 +37,11 @@ public static class ToolsServices
         services.AddOptions<WebFetchOptions>().BindConfiguration(WebFetchOptions.Section);
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton<IHostResolver, DnsHostResolver>();
-        // Read once: the subnets of this machine's interfaces only when Meshstead:Egress:FloorFromInterfaces says so.
-        services.TryAddSingleton(_ => GuardFloor.FromSettings(config));
+        // Read once: the subnets of this machine's interfaces only when Meshstead:Egress:FloorFromInterfaces says so. A bad
+        // Meshstead:Egress:HostAddresses stops the host at start (every tool depends on the floor through web_fetch).
+        services.AddOptions<GuardFloorOptions>().BindConfiguration(GuardFloor.Section).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<GuardFloorOptions>, GuardFloorOptionsCheck>();
+        services.TryAddSingleton(sp => GuardFloor.From(sp.GetRequiredService<IOptions<GuardFloorOptions>>().Value));
         services.TryAddSingleton<IWebFetchTransport, WebFetchTransport>();
         // web_fetch refuses an address carrying any secret a registered IKnownSecrets holds; the host adds its own.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();

@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Sockets;
 using Meshstead.Tools;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Core.Tests;
 
@@ -190,8 +192,10 @@ public class GuardedConnectorTests
     [Theory]
     [InlineData("127.0.0.1")]
     [InlineData("127.0.0.2")]
+    [InlineData("127.255.255.254")]  // the far end of 127/8
     [InlineData("::1")]
     [InlineData("0.0.0.0")]
+    [InlineData("0.1.2.3")]          // inside 0/8, not only 0.0.0.0
     [InlineData("::")]
     public async Task a_listed_host_is_refused_when_it_resolves_to_loopback(string address)
     {
@@ -242,6 +246,7 @@ public class GuardedConnectorTests
     [InlineData("169.254.1.1")]
     [InlineData("fe80::1")]
     [InlineData("fe80::1%2")]
+    [InlineData("fec0::1")]  // the old site-local
     public async Task a_listed_host_is_refused_when_it_resolves_to_link_local(string address)
     {
         var resolver = new ScriptedResolver().Answer("nas.test", [address]);
@@ -258,6 +263,7 @@ public class GuardedConnectorTests
     [InlineData("255.255.255.255")]
     [InlineData("240.0.0.1")]
     [InlineData("ff02::1")]
+    [InlineData("ff05::1")]          // multicast beyond the link
     [InlineData("fd12:3456::20%3")]  // a zone has meaning only on one link
     public async Task a_listed_host_is_refused_when_it_resolves_to_multicast_broadcast_or_a_zone(string address)
     {
@@ -274,6 +280,9 @@ public class GuardedConnectorTests
     [InlineData("100.100.100.200")]  // Alibaba Cloud, inside carrier NAT
     [InlineData("fd00:ec2::254")]    // AWS over IPv6
     [InlineData("fd20:ce::254")]     // Google Cloud over IPv6
+    [InlineData("168.63.129.16")]    // Azure's WireServer, a public-looking address
+    [InlineData("192.0.0.192")]      // Oracle Cloud Classic, in 192.0.0.0/24
+    [InlineData("192.0.0.8")]        // elsewhere in 192.0.0.0/24, the protocol assignments
     public async Task a_listed_host_is_refused_when_it_resolves_to_a_cloud_metadata_address(string address)
     {
         var resolver = new ScriptedResolver().Answer("nas.test", [address]);
@@ -477,16 +486,15 @@ public class GuardedConnectorTests
     {
         // On bare metal the core's own interfaces include the LAN: reading them would make every LAN host "the core's
         // own subnet". So they are read only when Meshstead:Egress:FloorFromInterfaces says so (compose does).
-        var own = ThisMachine.LanAddress();
-        Assert.SkipWhen(own is null, "This machine has no address other than loopback.");
+        var own = ThisMachine.RequireLanAddress();
 
         var off = GuardFloor.FromSettings(Settings());
         var on = GuardFloor.FromSettings(Settings(("FloorFromInterfaces", "true")));
 
         off.Subnets.ShouldBeEmpty();
         off.HostAddresses.ShouldBeEmpty();
-        off.Refuses(own!).ShouldBeFalse();
-        on.Refuses(own!).ShouldBeTrue();
+        off.Refuses(own).ShouldBeFalse();
+        on.Refuses(own).ShouldBeTrue();
     }
 
     [Fact]
@@ -504,6 +512,7 @@ public class GuardedConnectorTests
     [InlineData("010.0.0.11")]   // .NET reads it as 8.0.0.11
     [InlineData("nas.lan")]
     [InlineData("10.0.0.0/24")]
+    [InlineData("::10.0.0.11")]  // IPv4-compatible: names an address nothing dials, so it would protect nothing
     public void a_host_address_that_is_not_one_plain_address_stops_the_floor(string entry)
     {
         // An entry the floor would read as some other address, or not at all, is refused, not dropped: dropped, the
@@ -511,6 +520,96 @@ public class GuardedConnectorTests
         var e = Should.Throw<InvalidOperationException>(() => GuardFloor.FromSettings(Settings(("HostAddresses", $"10.0.0.12,{entry}"))));
 
         e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+    }
+
+    [Theory]
+    [InlineData("64:ff9b::a00:b")]           // NAT64 for 10.0.0.11, the host's own address
+    [InlineData("64:ff9b::7f00:1")]          // NAT64 for 127.0.0.1
+    [InlineData("64:ff9b:1::7f00:1")]        // local-use NAT64
+    [InlineData("2002:7f00:1::1")]           // 6to4 for 127.0.0.1
+    [InlineData("2002:a9fe:a9fe::1")]        // 6to4 for 169.254.169.254
+    [InlineData("2001:0:4136:e378:8000:63bf:80ff:fffe")] // Teredo
+    [InlineData("::ffff:0:7f00:1")]          // IPv4-translated, for 127.0.0.1
+    [InlineData("::7f00:1")]                 // IPv4-compatible, for 127.0.0.1
+    [InlineData("100::1")]                   // discard
+    [InlineData("2001:db8::1")]              // documentation
+    public async Task a_listed_host_is_refused_when_it_resolves_to_an_ipv6_form_that_carries_an_ipv4_address(string address)
+    {
+        // Each of these can reach an IPv4 address through a translator or a tunnel, the floor's own included. Only
+        // global unicast and unique-local IPv6 are dialled.
+        var resolver = new ScriptedResolver().Answer("nas.test", [address]);
+        var dial = new RecordingDial();
+        var connector = new GuardedConnector(resolver, new HashSet<string> { "nas.test" }, dial.DialAsync, ComposeFloor);
+
+        (await RefusedAsync(connector, "nas.test")).Reason.ShouldBe(FetchRefusal.Local);
+        dial.Calls.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(PublicV6)]
+    [InlineData("2001:4860::8888")]   // inside 2001::/16, outside Teredo's 2001::/32 and 2001:db8::/32
+    [InlineData("fc00::1")]           // the low end of unique-local
+    public async Task a_listed_host_on_a_global_or_unique_local_ipv6_address_still_connects(string address)
+    {
+        // The control for the IPv6 rows above: the same connector and floor.
+        var resolver = new ScriptedResolver().Answer("nas.test", [address]);
+        var dial = new RecordingDial();
+        var connector = new GuardedConnector(resolver, new HashSet<string> { "nas.test" }, dial.DialAsync, ComposeFloor);
+
+        await using (await connector.ConnectAsync("nas.test", 443, CancellationToken.None)) { }
+
+        dial.Calls.ShouldHaveSingleItem().ShouldBe(new IPEndPoint(IPAddress.Parse(address), 443));
+    }
+
+    [Theory]
+    [InlineData("192.168.16.0", 20, "192.168.15.255", false)]
+    [InlineData("192.168.16.0", 20, "192.168.16.0", true)]
+    [InlineData("192.168.16.0", 20, "192.168.31.255", true)]
+    [InlineData("192.168.16.0", 20, "192.168.32.0", false)]
+    [InlineData("172.16.0.0", 12, "172.15.255.255", false)]
+    [InlineData("172.16.0.0", 12, "172.31.255.255", true)]
+    [InlineData("172.16.0.0", 12, "172.32.0.0", false)]
+    [InlineData("10.1.2.128", 25, "10.1.2.127", false)]
+    [InlineData("10.1.2.128", 25, "10.1.2.200", true)]
+    [InlineData("10.1.2.3", 32, "10.1.2.3", true)]
+    [InlineData("10.1.2.3", 32, "10.1.2.4", false)]
+    [InlineData("fd12:3456:8000::", 33, "fd12:3456:8000::1", true)]
+    [InlineData("fd12:3456:8000::", 33, "fd12:3456:7fff::1", false)]
+    public void the_floor_matches_a_subnet_whose_prefix_is_not_whole_bytes(string network, int prefix, string address, bool refused)
+    {
+        // Docker's default pools hand out /20s once 172.17-31 are used; a bridge may have any prefix.
+        var floor = new GuardFloor([(IPAddress.Parse(network), prefix)], new HashSet<IPAddress>());
+
+        floor.Refuses(IPAddress.Parse(address)).ShouldBe(refused);
+    }
+
+    [Fact]
+    public void a_bad_host_address_fails_the_hosts_start_up_check()
+    {
+        // Every tool depends on the floor through web_fetch, so a bad entry must stop the boot, not a tool call.
+        var config = Settings(("HostAddresses", "10.0.0.11,nas.lan"));
+        using var provider = new ServiceCollection()
+            .AddSingleton(config)
+            .AddMeshsteadTools(config)
+            .BuildServiceProvider();
+
+        var e = Should.Throw<OptionsValidationException>(
+            () => provider.GetRequiredService<IStartupValidator>().Validate());
+
+        e.Message.ShouldBe("Meshstead:Egress:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry 2 isn't one.");
+    }
+
+    [Fact]
+    public void a_good_host_address_passes_the_hosts_start_up_check()
+    {
+        var config = Settings(("HostAddresses", "10.0.0.11, 203.0.113.5"));
+        using var provider = new ServiceCollection()
+            .AddSingleton(config)
+            .AddMeshsteadTools(config)
+            .BuildServiceProvider();
+
+        provider.GetRequiredService<IStartupValidator>().Validate();
+        provider.GetRequiredService<GuardFloor>().HostAddresses.Count.ShouldBe(2);
     }
 
     private static IConfiguration Settings(params (string Key, string Value)[] settings) =>

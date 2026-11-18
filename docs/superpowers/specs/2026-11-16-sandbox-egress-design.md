@@ -35,6 +35,9 @@ list). Each is marked **[E1 plan]** where it lands; each is a default the owner 
   default). The footer (§4) and the load check (§5 verify 7) are deferred until then.
 - (i) **A result is "from outside" when its command had at least one allowed connection.** It is carried by slice 2's
   `ToolResult.FromOutside` → `StepCall.Outside`, which `ToolSends.ReadOutside` reads (§4).
+- (j) **The machine Meshstead runs on cannot be listed in E1.** The connector floor refuses `MESHSTEAD_HOST_ADDRESSES`
+  even for a listed host, because that machine holds the live database and the core's secrets. Listing it, with the
+  flag in §3, is a later step of its own, not part of E1 or its M1. This changes §2's table and §3.
 
 ## What it gives people
 
@@ -121,7 +124,8 @@ a working relay; curl, Node 24.22.2 `fetch`, git over https and pip each sent `C
 |---|---|
 | Public IPv4 internet, any TCP port but 25, by name or public literal | **Yes** |
 | IPv6 (on an IPv6 LAN every device has a "public" 2000::/3 address; E1 dials IPv4 only) | No, refused with a reason |
-| LAN (10/8, 172.16/12, 192.168/16, 100.64/10); the machine Meshstead runs on | Only a listed host and port (E2), flagged |
+| LAN (10/8, 172.16/12, 192.168/16, 100.64/10) | Only a listed host and port (E2) |
+| ~~the machine Meshstead runs on: only a listed host and port (E2), flagged~~ **[E1 plan (j)]** The machine Meshstead runs on (`MESHSTEAD_HOST_ADDRESSES`) | **Never** in E1, even listed (the connector floor); listing it, flagged, is a later step |
 | Core, Postgres, sandbox service, compose containers, Podman socket, other workspaces | **Never** |
 | Metadata (169.254.169.254), loopback, link-local, `0.0.0.0` | **Never** |
 | UDP, ICMP, QUIC, DNS from the container; ssh (works only with a `ProxyCommand`; not set up) | No |
@@ -160,6 +164,8 @@ The core resolves each name once and dials the checked address; a redirect is a 
 - **The host machine is flagged** in fixed words ("This is the machine Meshstead runs on") when an address matches
   `MESHSTEAD_HOST_ADDRESSES`, which setup writes (a README step now, the installer later). Unset, the entry says
   "Meshstead doesn't know its own machine's address: check this isn't it."
+  **[E1 plan (j)]** Until a later step lets the host machine be listed, an entry that matches it can't be approved: the
+  connector floor refuses those addresses even for a listed host. The flag stays the design for that step.
 - An admin approves or declines with the passkey; approval pins the shown addresses, writes an audit event and tells
   the other admins. The page lists host, port (or "all ports"), address, who asked and approved, when, which chat.
   **Remove** cuts that entry's relays. Admins may add an entry there directly, with the passkey.

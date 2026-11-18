@@ -69,8 +69,6 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
     /// <summary>The one host an admin allowed <c>web_fetch</c> to reach on the LAN, in the test host's settings.</summary>
     public const string AllowedLanHost = "nas.test";
-    /// <summary>The address of the machine Meshstead runs on, in the test host's settings (<c>Meshstead:Egress:HostAddresses</c>).</summary>
-    public const string HostAddress = "203.0.113.10";
     public string ConnectionString { get; private set; } = "";
 
     /// <summary>
@@ -125,9 +123,6 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
             x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
             x.UseSetting("Meshstead:Sandbox:Token", "test-sandbox-token-0123456789abcdef");
-            // The machine Meshstead runs on, as compose passes MESHSTEAD_HOST_ADDRESSES (a documentation address no test
-            // resolves to). Set, so Admin → Sandbox carries no warning about it (AdminSandboxTests).
-            x.UseSetting("Meshstead:Egress:HostAddresses", HostAddress);
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();

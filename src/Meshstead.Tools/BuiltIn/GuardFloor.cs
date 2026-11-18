@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Tools;
 
@@ -34,9 +35,16 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
     /// <summary>The machine Meshstead runs on (<c>MESHSTEAD_HOST_ADDRESSES</c>): refused even when public.</summary>
     public IReadOnlySet<IPAddress> HostAddresses { get; } = hostAddresses.Select(AsIPv4IfMapped).ToHashSet();
 
-    /// <summary>The clouds' instance metadata addresses outside link-local: Alibaba Cloud's, and AWS's and Google Cloud's over IPv6.</summary>
+    /// <summary>
+    /// The clouds' platform addresses outside link-local: Alibaba Cloud's metadata (inside carrier NAT), Azure's
+    /// WireServer (a public-looking address no network security group covers), and AWS's and Google Cloud's metadata over
+    /// IPv6. Oracle Cloud Classic's 192.0.0.192 is in 192.0.0.0/24, refused whole.
+    /// </summary>
     private static readonly IPAddress[] Metadata =
-        [IPAddress.Parse("100.100.100.200"), IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("fd20:ce::254")];
+    [
+        IPAddress.Parse("100.100.100.200"), IPAddress.Parse("168.63.129.16"),
+        IPAddress.Parse("fd00:ec2::254"), IPAddress.Parse("fd20:ce::254"),
+    ];
 
     /// <summary>True when <paramref name="address"/> may never be dialled, allowed host or not.</summary>
     public bool Refuses(IPAddress address)
@@ -60,12 +68,18 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
             return b[0] == 0                         // 0.0.0.0/8: unspecified, "this network"
                 || b[0] == 127                       // loopback
                 || (b[0] == 169 && b[1] == 254)      // link-local, and the metadata address 169.254.169.254
+                || (b[0] == 192 && b[1] == 0 && b[2] == 0) // 192.0.0.0/24, protocol assignments (Oracle Classic's metadata)
                 || b[0] >= 224;                      // multicast (224/4), reserved (240/4) and broadcast
         if (a.AddressFamily != AddressFamily.InterNetworkV6) return true;
-        return a.ScopeId != 0                        // a zone ("%eth0") has meaning only on a local link
-            || b.AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0 // ::/96: unspecified, loopback, the IPv4-compatible forms
-            || (b[0] == 0xfe && (b[1] & 0x80) == 0x80)       // fe80::/9: link-local and the old site-local
-            || b[0] == 0xff;                                 // multicast
+        if (a.ScopeId != 0) return true;             // a zone ("%eth0") has meaning only on a local link
+        // Only global unicast (2000::/3) and unique-local (fc00::/7, listable like the LAN) are ever dialled. That
+        // leaves out, with no list to keep: ::/8 (unspecified, loopback, the IPv4-compatible and -translated forms),
+        // NAT64 (64:ff9b::/96, 64:ff9b:1::/48), discard (100::/64), link-local and site-local (fe80::/9) and multicast.
+        // The forms that carry an IPv4 address could reach any IPv4 address, the floor's own included.
+        if ((b[0] & 0xE0) != 0x20 && (b[0] & 0xFE) != 0xFC) return true;
+        return (b[0] == 0x20 && b[1] == 0x02)                                // 6to4, 2002::/16
+            || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x00 && b[3] == 0x00)  // Teredo, 2001::/32
+            || (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8); // documentation, 2001:db8::/32
     }
 
     private static bool InSubnet(IPAddress a, IPAddress network, int prefix)
@@ -81,35 +95,51 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
         return (x[whole] & mask) == (n[whole] & mask);
     }
 
+    /// <summary>The floor from <c>Meshstead:Egress</c> in <paramref name="config"/> (see <see cref="From"/>).</summary>
+    public static GuardFloor FromSettings(IConfiguration config) =>
+        From(config.GetSection(Section).Get<GuardFloorOptions>() ?? new GuardFloorOptions());
+
     /// <summary>
-    /// The floor from <c>Meshstead:Egress</c>. <c>HostAddresses</c> is the machine's addresses, separated by commas
-    /// (compose passes <c>MESHSTEAD_HOST_ADDRESSES</c>). <c>FloorFromInterfaces</c>, when <c>true</c>, adds the
-    /// networks of this process's own interfaces, read once, now. Compose sets it: inside the core's container those
-    /// are the compose bridges. It is off by default because a core run on bare metal has the LAN among its
-    /// interfaces, and the whole LAN would become "the core's own subnet". Throws when an entry is not one plain
-    /// address, rather than run without the protection it was meant to give.
+    /// The floor from its settings. <see cref="GuardFloorOptions.HostAddresses"/> is the machine's addresses, separated
+    /// by commas (compose passes <c>MESHSTEAD_HOST_ADDRESSES</c>). <see cref="GuardFloorOptions.FloorFromInterfaces"/>,
+    /// when true, adds the networks of this process's own interfaces, read once, now. Compose sets it: inside the
+    /// core's container those are the compose bridges. It is off by default because a core run on bare metal has the
+    /// LAN among its interfaces, and the whole LAN would become "the core's own subnet". Throws when an entry is not
+    /// one plain address, rather than run without the protection it was meant to give; the host checks the same at
+    /// start (<see cref="GuardFloorOptionsCheck"/>), so a bad entry stops the boot, not a tool call.
     /// </summary>
-    public static GuardFloor FromSettings(IConfiguration config)
+    public static GuardFloor From(GuardFloorOptions options)
     {
-        var section = config.GetSection(Section);
-        var subnets = section.GetValue<bool>("FloorFromInterfaces") ? ThisMachinesSubnets() : [];
-        return new GuardFloor(subnets, ParseHostAddresses(section["HostAddresses"]));
+        var subnets = options.FloorFromInterfaces ? ThisMachinesSubnets() : [];
+        var hosts = ParseHostAddresses(options.HostAddresses) ?? throw new InvalidOperationException(Malformed(options.HostAddresses));
+        return new GuardFloor(subnets, hosts);
     }
 
-    private static HashSet<IPAddress> ParseHostAddresses(string? value)
+    /// <summary>Why <paramref name="value"/> can't be read as host addresses, or null when it can.</summary>
+    internal static string? Malformed(string? value) =>
+        ParseHostAddresses(value, out var bad) is null ? $"{Section}:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry {bad} isn't one." : null;
+
+    private static HashSet<IPAddress>? ParseHostAddresses(string? value) => ParseHostAddresses(value, out _);
+
+    private static HashSet<IPAddress>? ParseHostAddresses(string? value, out int bad)
     {
         var entries = (value ?? "").Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         var addresses = new HashSet<IPAddress>();
         for (var i = 0; i < entries.Length; i++)
         {
             // IPAddress.TryParse also reads "10.0.0" (10.0.0.0) and "010.0.0.11" (8.0.0.11): only an IPv4 address
-            // written as it reads back, or an IPv6 address, is taken as meant.
+            // written as it reads back is taken as meant. An IPv4-compatible "::10.0.0.11" would protect nothing (the
+            // address it names is not the one dialled), so it is refused too; the mapped "::ffff:10.0.0.11" is 10.0.0.11.
             if (!IPAddress.TryParse(entries[i], out var address)
-                || (address.AddressFamily == AddressFamily.InterNetwork && address.ToString() != entries[i]))
-                throw new InvalidOperationException(
-                    $"{Section}:HostAddresses must list IP addresses separated by commas, such as 10.0.0.11; entry {i + 1} isn't one.");
+                || (address.AddressFamily == AddressFamily.InterNetwork && address.ToString() != entries[i])
+                || (address.AddressFamily == AddressFamily.InterNetworkV6 && address.GetAddressBytes().AsSpan(0, 12).IndexOfAnyExcept((byte)0) < 0))
+            {
+                bad = i + 1;
+                return null;
+            }
             addresses.Add(address);
         }
+        bad = 0;
         return addresses;
     }
 
@@ -120,4 +150,21 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
             .Where(u => u.PrefixLength > 0)
             .Select(u => (u.Address, u.PrefixLength))];
+}
+
+/// <summary>The settings of <see cref="GuardFloor"/>, from <c>Meshstead:Egress</c>.</summary>
+public sealed class GuardFloorOptions
+{
+    /// <summary>The addresses of the machine Meshstead runs on, separated by commas; empty for none.</summary>
+    public string? HostAddresses { get; set; }
+
+    /// <summary>Whether the networks of this process's own interfaces are refused. Off by default (bare metal).</summary>
+    public bool FloorFromInterfaces { get; set; }
+}
+
+/// <summary>Checks <see cref="GuardFloorOptions"/> when the host starts, so a bad host address stops the boot.</summary>
+public sealed class GuardFloorOptionsCheck : IValidateOptions<GuardFloorOptions>
+{
+    public ValidateOptionsResult Validate(string? name, GuardFloorOptions options) =>
+        GuardFloor.Malformed(options.HostAddresses) is { } why ? ValidateOptionsResult.Fail(why) : ValidateOptionsResult.Success;
 }
