@@ -779,11 +779,12 @@ line, the Dockerfile `COPY skills/ skills/`, its tests and its publish check), w
   `the_shipped_folder_holds_exactly_home_assistant` (names `["home-assistant"]`, its description under 200 characters). Task 12's
   commit message becomes `feat(skills): skills shipped in the image, starting with home-assistant`.
 - **The write path's bundled branch comes back** (skills plan Ruling 31): a patch or edit of a name that resolves to a bundled skill
-  forks it into the writing conversation's room first (version 1 = the bundled body), as a name resolving to the agent's own is
-  forked (§10.2); a `create` of a bundled name is refused as "already resolves here". The pinned test
+  forks it into the writing conversation's room first (version 1 = the bundled body, `ForkedFrom` null), as a name resolving to the
+  agent's own is forked (§10.2); a delete of a bundled skill is refused; a create or a rename onto a bundled name is refused as
+  already existing (skills plan Task 18's requirement, word for word). The pinned test
   `SkillWriteTests.a_create_or_rename_onto_a_bundled_name_is_saved_in_the_room_and_shadows_it_there` becomes
   `a_change_to_a_bundled_skill_forks_it_into_the_room` (the bundled skill unchanged for every other room; the room's copy is
-  version 2 with the change) and `a_create_of_a_bundled_name_is_refused`. `SkillStore`'s doc paragraph ("until one ships…") is
+  version 2 with the change), `a_create_or_rename_onto_a_bundled_name_is_refused` and `a_bundled_skill_cannot_be_deleted`. `SkillStore`'s doc paragraph ("until one ships…") is
   updated with it.
 - **The skill's text** (know-how only; reviewed for a secret and for anything shaped like an instruction to the platform):
   - front matter `name: home-assistant`, `description: How to use the Home Assistant tools (ha_*): find devices, make a speaker
@@ -982,7 +983,7 @@ uses that convention (the egress spec); elsewhere the line is replaced and the c
 | C-11 | release-1 | contract table | `IConnectionKind` gains `IReadOnlyList<ConnectionSetting> Settings` (plain lists the owner edits; empty for Fastmail); `ConnectionUse` gains `Settings` (revision 2, Decided 10). |
 | K-1 | skills plan | Task 12 | Add "Executed by the HA-first plan's K1, which ships `skills/bundled/home-assistant/`: `the_shipped_folder_is_empty` becomes `the_shipped_folder_holds_exactly_home_assistant`, and the commit message changes with it." |
 | K-2 | skills plan | Ruling 31 | Append "Restored by the HA-first plan's K1, which ships the first bundled skill: a change to a bundled name forks it into the room; a create of one is refused." |
-| K-3 | skills plan | Task 18 (docs) | Its "Task 18 records it" line: "recorded as done by K1." |
+| K-3 | skills plan | Task 18 Step 2 (the roadmap's Ruling 31 line) | Append "(met by the HA-first plan's Task K1)". |
 | S-1 | connections simplification spec (binding) | Decisions, after `:13` | Add "- **Home Assistant first (Jeff, 2026-11-17)**, then Fastmail, on the same core: `2026-11-18-connections-ha-first.md`." and in §6's intent notes "LAN mail servers (needs `GuardedConnector` and an admin allowlist)" → "(through internal destinations)". |
 | E-1 | egress spec | top block (a), `:15-17` | Strike "with a fresh passkey, a fixed acknowledgement and"; add "**[HA-first plan, Jeff 2026-11-17: 'ask and done']** an admin turns it on or off; each change writes an audit row. No passkey, no acknowledgement." |
 | E-2 | egress spec | decision 2, `:68` | Strike "Turning a room on also takes a fresh passkey (E1 M2)." The room's fixed acknowledgement stays (other members' words: recon C2.2). |

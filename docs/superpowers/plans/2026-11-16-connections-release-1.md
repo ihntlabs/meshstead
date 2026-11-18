@@ -152,6 +152,7 @@ Review: `.superpowers/plan-review-1.md` in this worktree. Owner rulings on the f
 | `string? HelpUrl` | The provider's own help page, shown as a link beside `SecretHelp` (menu paths change; the page is the authority). |
 | `IReadOnlyList<string> Hosts` (`["api.fastmail.com"]`) | The only hosts the credential may reach. Copied onto the `Connection` at connect time and bound into its associated data. **Revision 2:** recorded as origins (`https://api.fastmail.com:443`); empty for an address kind. |
 | `string? AddressLabel`, `string? AddressHelp` (**revision 2**) | Null on both: a catalog kind (`Hosts`). Set on both: the card asks the person for the address (Home Assistant), recorded as the connection's one origin. |
+| `IReadOnlyList<ConnectionSetting> Settings` (**revision 2**) | Plain lists the owner edits on My connections (Home Assistant's entity allow and deny lists); empty for Fastmail. Stored on the `Connection`, not bound into its associated data (no secret; a setting only narrows). `ConnectionUse` carries them to the plugin. |
 | `ConnectionAuth Auth` (`enum { Bearer }`) | The core, not the plugin, attaches the secret, so it must know how. |
 | `Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct)` | The validate step, run against the *candidate* before anything is stored; returns the account to show or the `Problem` sentence. |
 | `sealed record ConnectionCheck(string? Account, string? Problem)` | Exactly one is set. |
