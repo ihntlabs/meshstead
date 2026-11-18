@@ -342,6 +342,12 @@ from the same workspace. No other step is needed.
 
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
+**Upgrading to the version where pip requires a venv in a shared room.** In a shared room's workspace (and a scheduled check's
+scratch one), whose system is read-only, pip now stops outside a venv instead of letting `pip install --user` report a success
+that cannot be imported. This takes effect after the sandbox service restarts (`docker compose restart sandbox`): the container
+settings change, so each such workspace container is replaced at its next command (files in `/workspace` stay). A person's own
+workspace is unchanged. No rebuild of the runtime image is needed.
+
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
 what is in it first, and leave a room. Once, from the repo root, in this order:
 
@@ -752,8 +758,9 @@ and a change there go together.
 - **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
   it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
   the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo, a
-  read-only system and no new privileges. In a room's workspace a plain `pip install` fails (the system is read-only) and
-  `pip install --user` succeeds but cannot be imported (`PYTHONNOUSERSITE` is set); a venv under `/workspace` works through
+  read-only system and no new privileges. In a room's workspace pip refuses to install outside a venv (both a plain
+  `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
+  package Python could never import), and a venv under `/workspace` is the way: it works through
   the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,

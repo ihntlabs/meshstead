@@ -371,6 +371,68 @@ public class WorkspaceEndToEndTests(MeshsteadFixture f, WorkspaceNetwork net) : 
     }
 
     /// <summary>
+    /// A wheel built inside the workspace by the command itself (no index, no network): <c>probemod</c>, whose module says
+    /// <c>VALUE = 42</c>. Written with the bare RECORD a hand-built wheel can have.
+    /// </summary>
+    private const string BuildProbeWheel = """
+cd /workspace
+python3 - <<'PY'
+import zipfile
+w = zipfile.ZipFile("/workspace/probemod-1.0-py3-none-any.whl", "w")
+w.writestr("probemod/__init__.py", "VALUE = 42\n")
+d = "probemod-1.0.dist-info/"
+w.writestr(d + "METADATA", "Metadata-Version: 2.1\nName: probemod\nVersion: 1.0\n")
+w.writestr(d + "WHEEL", "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+w.writestr(d + "RECORD", "probemod/__init__.py,,\n" + d + "METADATA,,\n" + d + "WHEEL,,\n" + d + "RECORD,,\n")
+w.close()
+PY
+
+""";
+
+    /// <summary>
+    /// In a shared room's workspace (no sudo, a read-only system, <c>PYTHONNOUSERSITE=1</c>) <c>pip install --user</c> used to print
+    /// "Successfully installed" for a package Python could never import. Pip now stops, as it stops a plain install, until it is in a venv,
+    /// and a venv under /workspace installs and imports the same wheel.
+    /// </summary>
+    [Fact]
+    public async Task in_a_shared_room_pip_refuses_outside_a_venv_and_a_venv_installs()
+    {
+        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
+
+        var ran = await RunAsync(fam.Jeff, fam.GThread, BuildProbeWheel + """
+pip install --no-index --user ./probemod-1.0-py3-none-any.whl > /tmp/user.txt 2>&1; echo "user exit $?"
+grep -o 'Could not find an activated virtualenv' /tmp/user.txt || echo "user: no refusal text"
+pip install --no-index ./probemod-1.0-py3-none-any.whl > /tmp/plain.txt 2>&1; echo "plain exit $?"
+grep -o 'Could not find an activated virtualenv' /tmp/plain.txt || echo "plain: no refusal text"
+python3 -m venv /workspace/v && /workspace/v/bin/pip install --no-index ./probemod-1.0-py3-none-any.whl > /dev/null; echo "venv exit $?"
+/workspace/v/bin/python -c 'import probemod; print(probemod.VALUE)'
+""", mention: true);
+
+        var (exit, _, output) = Parts(ran);
+        exit.ShouldBe("exit 0", ran.Content);
+        output.ShouldBe("user exit 3\nCould not find an activated virtualenv\nplain exit 3\nCould not find an activated virtualenv\nvenv exit 0\n42", ran.Content);
+    }
+
+    /// <summary>
+    /// The guard for the row above: a person's own workspace (writable system, sudo) must not have the venv requirement. A plain
+    /// <c>pip install</c> of the same wheel works there as documented, and the package imports.
+    /// </summary>
+    [Fact]
+    public async Task in_a_persons_own_workspace_plain_pip_still_installs_the_same_wheel()
+    {
+        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
+
+        var ran = await RunAsync(fam.Jeff, fam.PJThread, BuildProbeWheel + """
+pip install --no-index ./probemod-1.0-py3-none-any.whl > /tmp/plain.txt 2>&1; echo "plain exit $?"
+python3 -c 'import probemod; print(probemod.VALUE)'
+""");
+
+        var (exit, _, output) = Parts(ran);
+        exit.ShouldBe("exit 0", ran.Content);
+        output.ShouldBe("plain exit 0\n42", ran.Content);
+    }
+
+    /// <summary>
     /// A server left running by one command answers the next: the container and its processes outlive a command. <c>localhost</c> is in
     /// <c>NO_PROXY</c>, so curl goes straight to it and the line counts no connection. (<c>NO_PROXY</c> has no <c>::1</c>: a server reached as
     /// <c>[::1]</c> would go to the proxy and be refused. curl given <c>localhost</c> skips the proxy by the name, whichever address it then
