@@ -191,7 +191,6 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("shared", "the network folder writable")]
     [InlineData("shared", "another workspace's network folder")]
     [InlineData("scratch", "a network folder")]
-    [InlineData("private", "the network folder writable")]
     [InlineData("private", "no network folder")]
     [InlineData("private", "read-only root")]
     [InlineData("private", "user 10001")]
@@ -505,6 +504,8 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         // deletes the key's folder, which the container still binds.
         var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(key)));
         (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
+        // Another key's socket, made by the new start: the check is this key's socket, not any.
+        (await PodmanFixture.Bash(restarted, PodmanFixture.NewPrivateKey(), "true")).ExitCode.ShouldBe(0);
 
         var run = await PodmanFixture.Bash(restarted, key, NetworkProbe);
         run.Stdout.ShouldBe(ReachedTheService, run.Stderr);

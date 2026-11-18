@@ -117,11 +117,25 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
             }
             case "its network socket":
             {
-                // Through a writable bind the socket is root's to replace (on the host it is the sandbox user's own file).
-                var control = await StartControlAsync(p => p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").ReadOnly = false);
-                var written = await ExecAsync(control, command);
-                written.Stdout.ShouldContain(done, Case.Sensitive, written.Stderr);
-                (await Run("test -S /run/meshstead/egress.sock && echo socket")).Stdout.ShouldBe("socket\n", "the workspace's own socket was replaced");
+                // Through a writable bind the socket is root's to replace (on the host it is the sandbox user's own file): another key,
+                // its socket really made, its folder bound read-write. The host then finds a link where the socket was.
+                (await Run("test -S /run/meshstead/egress.sock && echo socket")).Stdout.ShouldBe("socket\n", "the workspace's own socket is still there");
+                var controlKey = PodmanFixture.NewPrivateKey();
+                await _runner.Egress.EnsureAsync(controlKey, CancellationToken.None);
+                var socket = new FileInfo(_runner.Egress.SocketPath(controlKey));
+                try
+                {
+                    (socket.Exists && socket.LinkTarget is null).ShouldBeTrue("the control's socket is made, and is not a link");
+                    var control = await StartControlAsync(p => p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").ReadOnly = false, controlKey);
+                    var written = await ExecAsync(control, command);
+                    written.Stdout.ShouldContain(done, Case.Sensitive, written.Stderr);
+                    socket.Refresh();
+                    socket.LinkTarget.ShouldBe("/workspace", "root swapped the control's socket for a link");
+                }
+                finally
+                {
+                    await _runner.Egress.CloseAsync(controlKey);
+                }
                 break;
             }
             default: throw new ArgumentOutOfRangeException(nameof(row), row, null);
@@ -338,10 +352,10 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>A container of the private set, by hand, with one change: the control for a refusal.</summary>
-    private async Task<string> StartControlAsync(Action<CreateContainerParameters> change)
+    private async Task<string> StartControlAsync(Action<CreateContainerParameters> change, string? key = null)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
-        var parameters = _runner.Seal.For(PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)));
+        var parameters = _runner.Seal.For(key ?? PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)));
         change(parameters);
         var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());

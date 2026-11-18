@@ -315,7 +315,9 @@ sealed class PodmanSandboxRunner(
             await Containers.RemoveVolumeAsync(SandboxNames.WorkspaceVolume(_settings.Prefix, workspace), bound.Token);
             await Containers.RemoveVolumeAsync(SandboxNames.CheckpointVolume(_settings.Prefix, workspace), bound.Token);
             // The container is confirmed gone (the preempt throws before this otherwise), and new commands are held out
-            // until this returns: no container can bind the folder while it goes.
+            // until this returns: no container binds the folder while it goes. The hold keeps this tidy; what keeps it safe is
+            // the use-time check in EnsureLockedAsync: a container made beside a closed socket answers 503 and is replaced at
+            // its next command, since its key has no socket.
             await Containers.CloseSocketAsync(workspace);
             return 0;
         }, ct, WorkspaceContainers.RemoveTimeout);

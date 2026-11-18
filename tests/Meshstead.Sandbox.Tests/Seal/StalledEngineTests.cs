@@ -256,6 +256,8 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     /// <summary>
     /// The socket is listening before the engine is asked to create the container that binds its folder: the forwarder may
     /// dial it as soon as the container starts. Podman would make a missing folder itself at create, so only the order shows.
+    /// Not a floor: on Podman the order guards no identity or privilege (the socket made after the create lands in the same
+    /// folder the container binds). It keeps the code right for an engine that refuses a missing bind source.
     /// </summary>
     [Fact]
     public async Task a_workspaces_socket_is_listening_before_its_container_is_created()

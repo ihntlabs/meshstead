@@ -324,7 +324,9 @@ until the version after it. To roll back, the folder and the two keys can stay: 
 image's network forwarder and mounts its own socket's folder, so **rebuild the runtime image first** (step 4 of "The
 sandbox", as the sandbox user), then deploy. Until the image is rebuilt, the admin Sandbox page says the image has no
 network forwarder, and every command in those workspaces fails. Every workspace container is replaced once, at its next command
-(files in `/workspace` stay; what `sudo` changed outside it does not). Set `MESHSTEAD_HOST_ADDRESSES` first if the machine
+(files in `/workspace` stay; what `sudo` changed outside it does not). After any later rebuild of the runtime image, restart
+the sandbox service (`docker compose restart sandbox`): the seal compares the image by name only, so without a restart a
+busy workspace's container can keep the old image indefinitely. Set `MESHSTEAD_HOST_ADDRESSES` first if the machine
 has a public address (see "The connector floor" above): workspaces reach the internet through the same floor.
 
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
@@ -673,7 +675,8 @@ in use and stopped after five idle minutes.
 
    Then `MESHSTEAD_EGRESS_DIR` (that folder; it is mounted at `/run/meshstead-egress`) and `MESHSTEAD_EGRESS_TOKEN` (a new
    `openssl rand -hex 32`, not the sandbox token; 32 to 256 characters, no spaces), which the core and the sandbox share.
-   The sandbox makes one socket for each workspace in that folder. The core's egress listener is port 8091, never
+   The sandbox makes one socket for each workspace in that folder. **One folder per install:** never give a second
+   install on the same machine (a staging stack, say) the same folder; its start would delete this one's sockets. The core's egress listener is port 8091, never
    published: the machine itself and the core's other networks can reach it, but it answers only the sandbox service's
    address, with that token. Write those six values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A

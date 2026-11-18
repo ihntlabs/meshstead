@@ -155,9 +155,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         sys.exit(0 if reached else 1)
         """;
 
+    /// <summary>The network flags are one for every profile; the seal theory pins them per kind, and the replaced-not-reused rows run this in each.</summary>
     [Theory]
     [InlineData("shared")]
-    [InlineData("scratch")]
     [InlineData("private")]
     public async Task a_run_has_only_loopback(string kind)
     {
@@ -309,11 +309,11 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     /// <summary>
     /// A command is bash with no startup file, and its Python has no user site, so nothing one person's agent plants in the
     /// workspace's home (a room's is shared by every person in it) runs in the next command. Through the service's own run
-    /// path. Controls: a login or interactive shell, or Python with the user site on, runs each plant.
+    /// path. Controls: a login or interactive shell, or Python with the user site on, runs each plant. A shared key only (rooms
+    /// are the cross-person case): the argv is the same for every profile, and the seal theory pins the private environment.
     /// </summary>
     [Theory]
     [InlineData("shared")]
-    [InlineData("private")]
     public async Task a_planted_profile_or_usercustomize_does_not_run(string kind)
     {
         var key = PodmanFixture.NewKey(kind);
@@ -415,7 +415,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             socket.Type.ShouldBe("bind");
             socket.Source.ShouldBe(network);
             socket.RW.ShouldBeFalse();
-            File.Exists(Path.Join(network, "egress.sock")).ShouldBeTrue("the socket is made before its container");
+            File.Exists(Path.Join(network, "egress.sock")).ShouldBeTrue("the socket exists once its container does");
             binds = [.. binds, network + ":/run/meshstead:ro,"];
         }
         if (isPrivate)

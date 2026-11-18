@@ -183,7 +183,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 if (due && await TryRemoveAsync(container.ID, key))
                 {
                     reaped++;
-                    // Gone, and the key's lock is held: no new container can bind the folder while it goes.
+                    // Gone, and the key's lock is held: no new container binds the folder while it goes. The lock keeps this tidy;
+                    // what keeps it safe is the use-time check in EnsureLockedAsync: a container made beside a closed socket (were the
+                    // close ever outside the lock) answers 503 and is replaced at its next command, since its key has no socket.
                     await CloseSocketAsync(key);
                 }
             }
