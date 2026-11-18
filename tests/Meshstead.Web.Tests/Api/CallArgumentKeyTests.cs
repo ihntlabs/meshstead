@@ -95,7 +95,8 @@ public class CallArgumentKeyTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_call_whose_keys_cant_be_checked_is_refused_and_never_runs(string tool)
     {
         var fam = await FamilyAsync();
-        f.Secrets.Fails = true;
+        // Only the listing for the step's calls: a prompt whose secrets can't be listed is not sent at all (SecretScrubSpecs).
+        f.Secrets.FailsWhen = () => Environment.StackTrace.Contains("HeldSecretsAsync", StringComparison.Ordinal);
 
         var (events, sent) = await AskAsync(fam, new FakeStep(Calls: [new FakeCall("c1", tool, JsonSerializer.Serialize(new { text = "write this" }))]));
 

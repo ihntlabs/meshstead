@@ -99,8 +99,40 @@ public class IndexUsageTests(MeshsteadFixture f)
         list.ShouldMatch(IndexScanOn(Meshstead.Connections.ConnectionStore.UniqueIndex), list);
     }
 
-    /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
-    private static string IndexScanOn(string index) => $@"Index Scan (using|on) {index}\b";
+    [Fact]
+    public async Task network_use_is_planned_on_its_scope_and_time_its_time_its_chat_and_its_room_indexes()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var scope = $"person:{Guid.NewGuid()}";
+        var since = DateTimeOffset.UtcNow.AddDays(-30);
+        var thread = Guid.NewGuid();
+        var room = Guid.NewGuid();
+
+        // The list: NetworkUseStore.ListQuery itself, the query ListAsync runs, with the scope arm (the person's scope and the scopes of
+        // their rooms: an IN list), a tag the viewer's rules hide, and the second batch. The composite leads with the scope, so it serves the IN
+        // list and both time bounds; the order is made by a sort over the person's own rows of the 30 days, which the tag condition (a filter) thins.
+        var now = DateTimeOffset.UtcNow;
+        string[] scopes = [scope, $"room:{Guid.NewGuid()}", $"room:{Guid.NewGuid()}"];
+        var list = await PlanAsync(NetworkUseStore.ListQuery(q, Guid.NewGuid(), since, now, scopes, ["secret", "work"], skip: 100).ToCommand());
+        var listNoHidden = await PlanAsync(NetworkUseStore.ListQuery(q, Guid.NewGuid(), since, now, scopes, [], skip: 0).ToCommand());
+        // The prune's predicate (NetworkUseStore.PruneAsync) as a select, since a delete is not planned here: the whole install, by time.
+        var prune = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ClosedAt < since).ToCommand());
+        // The erase of a deleted chat (ThreadEraser, SweepDeletedThreadHandler), as a select.
+        var erase = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ThreadId == thread).ToCommand());
+        // The erase of a deleted room (DeleteRoomHandler), as a select.
+        var eraseRoom = await PlanAsync(q.Query<NetworkUse>().Where(n => n.RoomId == room).ToCommand());
+
+        list.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_scopeclosed_at"), list);
+        // The tag condition is translated (not left to the client), as a filter over the row's Tags on top of the same index scan.
+        list.ShouldMatch(@"(?s)NOT EXISTS.*jsonb_array_elements_text", list);
+        listNoHidden.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_scopeclosed_at"), listNoHidden);
+        prune.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_closed_at"), prune);
+        erase.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_thread_id"), erase);
+        eraseRoom.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_room_id"), eraseRoom);
+    }
+
+    /// <summary>An index scan, forward or backward, or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Index Scan Backward using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
+    private static string IndexScanOn(string index) => $@"Index Scan( Backward)? (using|on) {index}\b";
 
     private async Task<string> PlanAsync(NpgsqlCommand query)
     {

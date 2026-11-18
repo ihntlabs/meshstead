@@ -102,6 +102,8 @@ public static class ToolsServices
         services.AddSingleton<IValidateOptions<EgressOptions>, EgressOptionsCheck>();
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();
+        // What each command that connected did, kept 30 days under its result's label; the only reader and writer of NetworkUse.
+        services.AddSingleton<NetworkUseStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])

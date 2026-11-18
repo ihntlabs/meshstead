@@ -62,6 +62,7 @@ public sealed class TestTools
     public void Reset()
     {
         Echo.Runs = 0;
+        Boom.Message = "kaboom";
         Secret.BeforeRun = null;
         Danger.Runs = 0;
         RoomDanger.Runs = 0;
@@ -187,11 +188,13 @@ public sealed class TestTools
         }
     }
 
-    /// <summary>Read. Always throws.</summary>
+    /// <summary>Read. Always throws, with <see cref="Message"/> ("kaboom" until a test sets it).</summary>
     public sealed class BoomTool() : TestTool("boom_tool", ToolEffect.Read)
     {
+        public volatile string Message = "kaboom";
+
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            throw new InvalidOperationException("kaboom");
+            throw new InvalidOperationException(Message);
     }
 
     /// <summary>Read, with a 200 ms timeout. Takes 5 s.</summary>
@@ -696,9 +699,10 @@ public sealed class TestTools
     /// <c>header</c> (<c>authorization</c>, <c>host</c> or <c>proxy-authorization</c>) set beforehand when given. Answers each status code,
     /// or the exception that ended the sends as <c>{type}: {message}</c>; fails with the connection's refusal when it is not usable. After
     /// each send it records the <c>Authorization</c> header the request still carried, empty for none (<see cref="LeftOnRequest"/>).
+    /// With <c>body</c> true, each status code is followed by a space and the body the service answered.
     /// </summary>
     public sealed class ConnectionTool() : TestTool("connection_tool", ToolEffect.Read,
-        """{"type":"object","properties":{"url":{"type":"string"},"times":{"type":"integer"},"header":{"type":"string"}}}""")
+        """{"type":"object","properties":{"url":{"type":"string"},"times":{"type":"integer"},"header":{"type":"string"},"body":{"type":"boolean"}}}""")
     {
         public System.Collections.Concurrent.ConcurrentQueue<string> LeftOnRequest { get; } = new();
 
@@ -707,6 +711,7 @@ public sealed class TestTools
             using var args = JsonDocument.Parse(call.ArgumentsJson);
             string? Text(string name) => args.RootElement.TryGetProperty(name, out var v) ? v.GetString() : null;
             var times = args.RootElement.TryGetProperty("times", out var n) ? n.GetInt32() : 1;
+            var body = args.RootElement.TryGetProperty("body", out var b) && b.GetBoolean();
 
             using var use = await services.GetRequiredService<Meshstead.Connections.IConnectionAccess>().ForSpeakerAsync("home_assistant", ct);
             if (use.Http is null) return ToolResult.Fail(use.Refusal!, Room(ctx));
@@ -723,7 +728,8 @@ public sealed class TestTools
                 try
                 {
                     using var response = await use.Http.SendAsync(request, ct);
-                    answers.Add(((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    var code = ((int)response.StatusCode).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    answers.Add(body ? $"{code} {await response.Content.ReadAsStringAsync(ct)}" : code);
                 }
                 catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
                 {

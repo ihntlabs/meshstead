@@ -487,11 +487,23 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// Every secret every source holds, asked afresh for each call. Also what a job's check passes to <see cref="FetchAsync"/>, and what
     /// <c>job_manage</c> checks a check's addresses against before its card (Task 8b): the same list <c>web_fetch</c> itself uses.
     /// </summary>
-    internal async Task<IReadOnlyList<string>> KnownSecretsAsync(CancellationToken ct)
+    internal async Task<IReadOnlyList<string>> KnownSecretsAsync(CancellationToken ct) => (await SecretsAsync(ct)).Known;
+
+    /// <summary>
+    /// <see cref="KnownSecretsAsync"/>, and from the same listing the secrets a job's check output is cleaned of
+    /// (<see cref="AnswerText.Clean"/>: each source at its own <see cref="IKnownSecrets.ContentFloor"/>).
+    /// </summary>
+    internal async Task<(IReadOnlyList<string> Known, HeldSecrets Content)> SecretsAsync(CancellationToken ct)
     {
         var all = new List<string>();
-        foreach (var source in secrets) all.AddRange(await source.ListAsync(ct));
-        return all;
+        var content = new List<string>();
+        foreach (var source in secrets)
+        {
+            var listed = await source.ListAsync(ct);
+            all.AddRange(listed);
+            content.AddRange(source.ForContent(listed));
+        }
+        return (all, HeldSecrets.Of(content));
     }
 
     /// <summary>The address as the model wrote it, trimmed; null when there is no string <c>url</c>.</summary>

@@ -44,6 +44,8 @@ public class ReadPathTests
             "Skills are read only through SkillStore, which applies SkillReach."),
         new(typeof(Job), typeof(JobStore), StoreReads.AnyRead,
             "Jobs are read only through JobStore, which applies the owner and the org (and the org's switch, for what is due)."),
+        new(typeof(NetworkUse), typeof(NetworkUseStore), StoreReads.AnyRead,
+            "Network use is read only through NetworkUseStore, which reads a person's own workspaces and the rooms they are in, and applies VisibilityPolicy to each row's label."),
         new(typeof(InternalDestination), typeof(InternalDestinations), StoreReads.AnyRead,
             "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds. (The admin's remove also has Wolverine load one by id, to delete it: the next test pins that as the only such load.)"),
         new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
@@ -87,7 +89,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]
