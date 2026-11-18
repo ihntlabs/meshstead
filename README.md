@@ -302,6 +302,24 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
 
+**Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
+until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,
+from the repo root (the commands write the token without printing it; run them as the account that owns `deploy/.env`). The
+third line ends the file's last line first, if it has no line end, so the new keys never join it:
+
+```bash
+sudo -u meshstead-sandbox install -d -m 0700 /home/meshstead-sandbox/.local/share/meshstead/egress
+sudo -u meshstead-sandbox stat -c '%U %a' /home/meshstead-sandbox/.local/share/meshstead/egress   # meshstead-sandbox 700
+[ -z "$(tail -c1 deploy/.env)" ] || echo >> deploy/.env
+printf 'MESHSTEAD_EGRESS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> deploy/.env
+printf 'MESHSTEAD_EGRESS_DIR=%s\n' /home/meshstead-sandbox/.local/share/meshstead/egress >> deploy/.env
+stat -c %a deploy/.env                                    # must print 600; if not: chmod 600 deploy/.env
+docker compose -f deploy/compose.yaml config -q && echo ok
+```
+
+Then deploy as usual (`docker compose up -d --build`). Nothing is opened by this alone: no workspace mounts its socket
+until the version after it. To roll back, the folder and the two keys can stay: an older version ignores them.
+
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
@@ -638,7 +656,19 @@ stopped after five idle minutes.
 
 6. In `deploy/.env`: `MESHSTEAD_SANDBOX_TOKEN` (`openssl rand -hex 32`), `MESHSTEAD_SANDBOX_UID` and
    `MESHSTEAD_SANDBOX_GID` (`id -u meshstead-sandbox`, `id -g meshstead-sandbox`), and
-   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman` (the folder that holds the socket; it is mounted at `/run/podman`). Write those four values first, then check with
+   `MESHSTEAD_PODMAN_DIR=/run/user/<that uid>/podman` (the folder that holds the socket; it is mounted at `/run/podman`).
+   And for workspace network, the egress folder and its token. Make the folder as that user, mode 0700, on persistent
+   storage: not under `/run/user`, a tmpfs emptied at every reboot (the sandbox refuses a folder under `/run`):
+
+   ```bash
+   sudo -u meshstead-sandbox install -d -m 0700 /home/meshstead-sandbox/.local/share/meshstead/egress
+   ```
+
+   Then `MESHSTEAD_EGRESS_DIR` (that folder; it is mounted at `/run/meshstead-egress`) and `MESHSTEAD_EGRESS_TOKEN` (a new
+   `openssl rand -hex 32`, not the sandbox token; 32 to 256 characters, no spaces), which the core and the sandbox share.
+   The sandbox makes one socket for each workspace in that folder. The core's egress listener is port 8091, never
+   published: the machine itself and the core's other networks can reach it, but it answers only the sandbox service's
+   address, with that token. Write those six values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
    `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f` — the seal tests don't see it, and the boot unit and `backup.sh`, which pass `-f compose.yaml`, don't use it.
 
@@ -668,9 +698,10 @@ stopped after five idle minutes.
 audit row. Each change after it, on or off, leaves one audit row naming the admin and the time. Turning it off closes
 every connection the org's workspaces have open at once.
 
-**What the sandbox service can do:** it holds that one user's Podman socket and nothing else — not Docker's socket,
-not the database, not the core's files. It accepts requests only from `core`, on a network nothing else is on,
-behind the token. **Holding the socket means everything that user can do**, including starting a container with the
+**What the sandbox service can do:** it holds that one user's Podman socket and the egress folder, and nothing else:
+not Docker's socket, not the database, not the core's files. It accepts requests only from `core`, on a network nothing
+else is on, behind the token. `/status` (the admin Sandbox page) warns when the egress folder is not the sandbox user's or not
+mode 0700, since any account that can reach a workspace's socket can use that workspace's network. **Holding the socket means everything that user can do**, including starting a container with the
 host's network or mounting any file that user can read. So keep that user poor: `chmod 600 deploy/.env` and
 `chmod 700 deploy`, run as the service user that owns the deploy files (not your login user), so
 `meshstead-sandbox` cannot read the Postgres password, give `meshstead-sandbox` no group memberships and no sudo,

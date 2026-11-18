@@ -24,7 +24,11 @@ public static class SandboxHost
             .Validate(s => s.ZipBytes >= 1,
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.ZipBytes)} must be at least 1 (it defaults to {Protocol.SandboxLimits.MaxZipBytes}).")
             .ValidateOnStart();
+        // The egress settings (EgressSettings) stop the start too, each with a sentence naming it; then each workspace's network socket.
+        builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<EgressSockets>();
+        builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());
         builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = MaxRequestBodyBytes);
         // The request line carries the file path in its query; the service logs workspace keys, sizes and exit codes only.
         builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);

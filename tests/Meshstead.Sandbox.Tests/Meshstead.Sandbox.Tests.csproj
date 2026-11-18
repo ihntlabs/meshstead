@@ -21,6 +21,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
+    <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />

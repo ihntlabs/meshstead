@@ -21,8 +21,10 @@ public sealed class EgressDial(Func<IPEndPoint, CancellationToken, ValueTask<Str
 
 /// <summary>
 /// The core's side of the sandbox-to-core egress socket: a TCP listener on every address at <see cref="EgressOptions.Port"/>, reached
-/// only over the compose <c>sandbox</c> network (the port is not published). For each connection the sandbox service opens:
+/// only over the compose <c>sandbox</c> network (the port is not published). For each connection:
 /// <list type="number">
+/// <item>one from an address that is not the sandbox service's (<see cref="EgressPeers"/>) is closed at once, unread and unanswered, before
+/// it takes a waiting place, so nothing else on the networks the core sits on, or on the machine, can fill those places;</item>
 /// <item>it reads one preamble line, at most <see cref="EgressWire.MaxPreambleBytes"/> bytes within <see cref="EgressOptions.PreambleSeconds"/>,
 /// with at most <see cref="EgressOptions.MaxWaitingPreambles"/> connections waiting at once, and the wire checks its token in fixed time and
 /// its key's shape; a wrong token, a bad line or one connection too many is closed with no answer, and counted;</item>
@@ -41,6 +43,7 @@ public sealed class EgressListener : BackgroundService
     private static readonly TimeSpan LogEvery = TimeSpan.FromMinutes(1);
 
     private readonly EgressWindows _windows;
+    private readonly EgressPeers _peers;
     private readonly GuardedConnector _connector;
     private readonly EgressOptions _options;
     private readonly AttemptCap _cap;
@@ -54,10 +57,11 @@ public sealed class EgressListener : BackgroundService
     internal int WaitingPreambles => Volatile.Read(ref _waiting);
     private DateTimeOffset? _unreadableLoggedAt;
 
-    public EgressListener(EgressWindows windows, IHostResolver resolver, GuardFloor floor, EgressDial dial, IOptions<EgressOptions> options,
-        TimeProvider time, ILogger<EgressListener> logger)
+    public EgressListener(EgressWindows windows, EgressPeers peers, IHostResolver resolver, GuardFloor floor, EgressDial dial,
+        IOptions<EgressOptions> options, TimeProvider time, ILogger<EgressListener> logger)
     {
         _windows = windows;
+        _peers = peers;
         _options = options.Value;
         _time = time;
         _log = logger;
@@ -99,6 +103,12 @@ public sealed class EgressListener : BackgroundService
         {
             socket.NoDelay = true;
             await using var client = new NetworkStream(socket, ownsSocket: true);
+            // Only the sandbox service is served: anything else is closed before it holds a place or a byte of it is read.
+            if (socket.RemoteEndPoint is not IPEndPoint from || !await _peers.AllowsAsync(from.Address, stopping))
+            {
+                CountUnreadable();
+                return;
+            }
             // Before any token is checked, only so many connections may be waiting on their preamble: one more is closed with no answer.
             if (Interlocked.Increment(ref _waiting) > _options.MaxWaitingPreambles)
             {
@@ -223,6 +233,6 @@ public sealed class EgressListener : BackgroundService
             _unreadable = 0;
             _unreadableLoggedAt = now;
         }
-        _log.LogInformation("Egress refused {Count} connections before a preamble was read: a bad line, a wrong token, or too many waiting", count);
+        _log.LogInformation("Egress refused {Count} connections before a preamble was read: not from the sandbox service, a bad line, a wrong token, or too many waiting", count);
     }
 }

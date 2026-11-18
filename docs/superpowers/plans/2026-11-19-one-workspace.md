@@ -543,6 +543,18 @@ As E1 Task 6, after E1-4, E1-5 and W2 (or before W2; see W2), with the three set
 chosen by the key. Every (S) row of E1 Task 6 stays, with W2's three row changes. **Deploy:** the runtime image rebuilt as the
 sandbox user first (README step), W1's image included; every container is replaced once at its next use.
 
+**Pending, BINDING (from E1-4's deep review, `.superpowers/sdd/ow-e1-4/review-1.md` finding 8; coordinator, 2026-11-18):**
+- **The key folder is mounted READ-ONLY, and the seal compares that exactly** (`RW false`, the exact source `EgressSockets.HostFolder(key)`,
+  the destination `/run/meshstead`). In rootless Podman container root is the sandbox user on the host and owns its key folder: through a
+  writable mount it could swap `egress.sock` for a link between the service's `Bind` and its `SetMode`, and the service would then make any
+  file the sandbox user owns 0666. The read-only mount is the only thing that stops it.
+- **The service's start sweep deletes whole key folders.** That is safe only while every container is removed when the service starts (the
+  runner does so today). If W4 or later work keeps containers across a service restart, the sweep must delete only the `egress.sock` inside
+  each key folder and keep the folder, or the surviving container keeps a bind to a deleted folder and loses its socket for good.
+- **The Admin -> Sandbox host-address warning** (E1 Task 4's `AdminSandboxTests.the_sandbox_view_warns_when_the_host_addresses_are_unset`, its
+  own card) **must land before E1-6 deploys**: from then on a workspace on a host with a public address can reach that address through the
+  guard while `MESHSTEAD_HOST_ADDRESSES` is unset.
+
 ---
 
 ### E1-7 [Opus]: A command's window, its Network line, and the private-chat card rule (as E1 Task 7, with one cut, one addition)

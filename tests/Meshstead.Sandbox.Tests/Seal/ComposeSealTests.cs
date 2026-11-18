@@ -19,7 +19,13 @@ public sealed class ComposeSealTests
     private static readonly string[] DatabaseWords = ["ConnectionStrings", "POSTGRES", "Password"];
 
     private const string PodmanDirVariable = "MESHSTEAD_PODMAN_DIR";
+    private const string PodmanDirSource = "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}";
     private const string PodmanDirTarget = "/run/podman";
+
+    // The egress folder (README, "The sandbox"): made by the sandbox user, mounted into the sandbox alone as a folder.
+    private const string EgressDirSource = "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}";
+    private const string EgressDirTarget = "/run/meshstead-egress";
+    private const string EgressToken = "${MESHSTEAD_EGRESS_TOKEN:?set MESHSTEAD_EGRESS_TOKEN in .env}";
 
     // The secrets key's folder (deploy/keys.sh, README "Connections and the secrets key"): the one other host path given by
     // a variable, mounted into the core alone, read-only, at this target and nowhere else.
@@ -79,15 +85,14 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
-    public void the_sandbox_mounts_only_the_podman_socket_directory()
+    public void the_sandbox_mounts_only_the_podman_folder_and_the_egress_folder()
     {
-        var mounts = _compose.Mounts("sandbox");
-        mounts.Count.ShouldBe(1);
-        mounts[0].Target.ShouldBe(PodmanDirTarget);
-        mounts[0].Source.ShouldNotBeOneOf("core-data", "pg-data");
-        mounts[0].Source.ShouldStartWith("${" + PodmanDirVariable + ":?");
-        // A missing directory must fail the start, not become a root-owned directory where Podman's socket should go.
-        mounts[0].CreatesHostPath.ShouldBeFalse();
+        // Both writable (the service writes its seccomp profile into one and binds the workspaces' sockets in the other), and both
+        // long form: a missing folder must fail the start, not become a root-owned one where the socket or the sockets should go.
+        _compose.Mounts("sandbox").ShouldBe([
+            new ComposeFile.Mount(PodmanDirSource, PodmanDirTarget, CreatesHostPath: false, ReadOnly: false),
+            new ComposeFile.Mount(EgressDirSource, EgressDirTarget, CreatesHostPath: false, ReadOnly: false),
+        ]);
     }
 
     [Fact]
@@ -95,16 +100,66 @@ public sealed class ComposeSealTests
     {
         // The seccomp profile is written into the mounted folder and passed to Podman by its host path: the same text as
         // the mount's source, so under Compose the two cannot disagree.
-        var source = _compose.Mounts("sandbox").ShouldHaveSingleItem().Source;
-        source.ShouldBe("${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}");
-        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__SharedDirectoryOnHost", source);
+        _compose.Mounts("sandbox").ShouldContain(m => m.Source == PodmanDirSource && m.Target == PodmanDirTarget);
+        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__SharedDirectoryOnHost", PodmanDirSource);
+    }
+
+    /// <summary>
+    /// The egress folder is mounted as a folder, never as a socket file (a file bind pins one inode, and the service makes a folder per
+    /// workspace in it), into the sandbox alone, at the path the service is told, with the mount's own source as its host path, so the folder
+    /// Podman later mounts into a workspace is the one the service made its socket in.
+    /// </summary>
+    [Fact]
+    public void the_egress_folder_is_mounted_as_a_folder_not_a_socket()
+    {
+        var sandbox = _compose.Environment("sandbox");
+        _compose.Mounts("sandbox").ShouldContain(m => m.Source == EgressDirSource && m.Target == EgressDirTarget);
+        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectory", EgressDirTarget);
+        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectoryOnHost", EgressDirSource);
+        _compose.ServiceNames.Where(s => s != "sandbox")
+            .SelectMany(s => _compose.Mounts(s))
+            .Where(m => m.Source.Contains("MESHSTEAD_EGRESS_DIR", StringComparison.Ordinal) || m.Target == EgressDirTarget)
+            .ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// The egress token is the core's and the sandbox's, from one variable compose refuses to start without, and no other service's; the
+    /// sandbox frames its connections for the core's listener on the sandbox network.
+    /// </summary>
+    [Fact]
+    public void the_core_and_the_sandbox_share_the_egress_token_and_nothing_else_gets_it()
+    {
+        _compose.Environment("core").ShouldContainKeyAndValue("Meshstead__Egress__Token", EgressToken);
+        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__EgressToken", EgressToken);
+        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__EgressCore", "core:8091");
+        _compose.Environment("postgres").Values.ShouldNotContain(v => v.Contains("MESHSTEAD_EGRESS", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Only the core publishes a port, and only 8080 (as 8780 on the machine): its egress listener (8091) and the sandbox's API are reached
+    /// over the internal networks only, so nothing outside the machine reaches either.
+    /// </summary>
+    [Fact]
+    public void the_core_publishes_8080_only()
+    {
+        _compose.Sequence("core", "ports").ShouldBe(["8780:8080"]);
+        _compose.ServiceNames.Where(s => s != "core" && _compose.Service(s).Children.ContainsKey("ports")).ShouldBeEmpty();
+        _compose.ServiceNames.Where(s => _compose.Service(s).Children.ContainsKey("expose")).ShouldBeEmpty();
     }
 
     [Fact]
-    public void the_podman_folder_is_mounted_writable()
+    public void every_service_rotates_its_logs()
     {
-        // The service writes its seccomp profile there at start.
-        _compose.Mounts("sandbox").ShouldHaveSingleItem().ReadOnly.ShouldBeFalse();
+        // So no service's log can fill the root filesystem that Postgres's data shares.
+        foreach (var service in _compose.ServiceNames)
+        {
+            _compose.Service(service).Children.TryGetValue("logging", out var node).ShouldBeTrue($"{service} sets no logging");
+            var logging = (YamlMappingNode)node!;
+            ((YamlScalarNode)logging.Children["driver"]).Value.ShouldBe("json-file", service);
+            var options = (YamlMappingNode)logging.Children["options"];
+            ((YamlScalarNode)options.Children["max-size"]).Value.ShouldBe("10m", service);
+            ((YamlScalarNode)options.Children["max-file"]).Value.ShouldBe("5", service);
+        }
     }
 
     [Fact]
@@ -126,13 +181,14 @@ public sealed class ComposeSealTests
     [Fact]
     public void nothing_mounts_the_host_root_or_its_runtime_directories()
     {
-        // A host path given by a variable can't be checked here, so the only ones allowed are the sandbox's Podman directory
-        // and the core's read-only secrets key folder.
+        // A host path given by a variable can't be checked here, so the only ones allowed are the sandbox's Podman directory and
+        // egress folder, and the core's read-only secrets key folder.
         var offending = _compose.ServiceNames
             .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, m.Source, m.Target, m.ReadOnly)))
             .Where(m => IsHostRuntimePath(m.Source)
                 || (m.Source.Contains("${", StringComparison.Ordinal)
                     && !(m.Service == "sandbox" && m.Source.StartsWith("${" + PodmanDirVariable + ":?", StringComparison.Ordinal))
+                    && !(m.Service == "sandbox" && m.Source == EgressDirSource && m.Target == EgressDirTarget)
                     && !(m.Service == "core" && m.Source == KeyDirSource && m.Target == KeyDirTarget && m.ReadOnly)))
             .Select(m => $"{m.Service}: {m.Source}");
         offending.ShouldBeEmpty();
@@ -175,14 +231,6 @@ public sealed class ComposeSealTests
         _compose.ServiceNames.Where(s => s != "core")
             .Where(s => keys.Any(k => _compose.Environment(s).ContainsKey(k)))
             .ShouldBeEmpty();
-    }
-
-    [Fact]
-    public void the_sandbox_publishes_no_port()
-    {
-        var sandbox = _compose.Service("sandbox");
-        sandbox.Children.ContainsKey("ports").ShouldBeFalse();
-        sandbox.Children.ContainsKey("expose").ShouldBeFalse();
     }
 
     [Fact]

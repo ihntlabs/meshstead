@@ -20,6 +20,20 @@ public sealed class SandboxSettings
     /// <c>MESHSTEAD_PODMAN_DIR</c>). A full path. Empty: <see cref="SharedDirectory"/>.
     /// </summary>
     public string SharedDirectoryOnHost { get; set; } = "";
+    /// <summary>
+    /// The folder the service makes each workspace's network socket in (<c>&lt;folder&gt;/&lt;key&gt;/egress.sock</c>), as the service sees
+    /// it: a full path, on persistent storage, the sandbox user's own and mode 0700 (README). Made, 0700, when it is missing.
+    /// </summary>
+    public string EgressDirectory { get; set; } = "";
+    /// <summary>The same folder as Podman sees it (Compose sets it from <c>MESHSTEAD_EGRESS_DIR</c>). A full path. Empty: <see cref="EgressDirectory"/>.</summary>
+    public string EgressDirectoryOnHost { get; set; } = "";
+    /// <summary>The core's egress listener, as <c>host:port</c> (<c>core:8091</c> in Compose).</summary>
+    public string EgressCore { get; set; } = "";
+    /// <summary>
+    /// The token the service writes in every preamble to the core (<c>MESHSTEAD_EGRESS_TOKEN</c>): at least
+    /// <see cref="Protocol.EgressWire.MinTokenLength"/> and at most <see cref="Protocol.EgressWire.MaxTokenLength"/> printable characters with no spaces. A secret: never logged, never sent to a workspace.
+    /// </summary>
+    public string EgressToken { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;

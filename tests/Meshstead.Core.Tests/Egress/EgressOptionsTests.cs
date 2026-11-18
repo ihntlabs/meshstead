@@ -18,8 +18,10 @@ public class EgressOptionsTests
     [InlineData("0 attempts a second", "Meshstead:Egress:AttemptsPerSecond must be at least 1.")]
     [InlineData("a burst of 0", "Meshstead:Egress:AttemptBurst must be at least 1.")]
     [InlineData("no waiting preambles", "Meshstead:Egress:MaxWaitingPreambles must be at least 1.")]
-    [InlineData("a token of 31 characters", "Meshstead:Egress:Token must be at least 32 printable characters with no spaces, or unset.")]
-    [InlineData("a token with a space", "Meshstead:Egress:Token must be at least 32 printable characters with no spaces, or unset.")]
+    [InlineData("a token of 31 characters", "Meshstead:Egress:Token must be at least 32 and at most 256 printable characters with no spaces, or unset.")]
+    [InlineData("a token with a space", "Meshstead:Egress:Token must be at least 32 and at most 256 printable characters with no spaces, or unset.")]
+    [InlineData("a token of 256 characters (control)", null)]
+    [InlineData("a token of 257 characters", "Meshstead:Egress:Token must be at least 32 and at most 256 printable characters with no spaces, or unset.")]
     public void settings_the_gate_cannot_use_are_refused_naming_the_setting(string row, string? expected)
     {
         var options = new EgressOptions();
@@ -37,6 +39,8 @@ public class EgressOptionsTests
             case "no waiting preambles": options.MaxWaitingPreambles = 0; break;
             case "a token of 31 characters": options.Token = Short; break;
             case "a token with a space": options.Token = Short[..20] + " " + Short[20..]; break;
+            case "a token of 256 characters (control)": options.Token = Short + new string('j', 256 - Short.Length); break;
+            case "a token of 257 characters": options.Token = Short + new string('j', 257 - Short.Length); break;
         }
 
         var result = new EgressOptionsCheck().Validate(null, options);

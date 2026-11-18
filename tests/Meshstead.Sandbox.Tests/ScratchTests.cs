@@ -6,6 +6,7 @@ using Docker.DotNet;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Tests.Api;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -413,7 +414,7 @@ public class ScratchApiTests
 
     private static Task<IAlbaHost> Start(FakeRunner runner, TimeProvider? time = null, ILoggerProvider? logs = null)
     {
-        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock"], b =>
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", .. SandboxEgressArgs.For()], b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);
             if (time is not null) b.Services.AddSingleton(time);
