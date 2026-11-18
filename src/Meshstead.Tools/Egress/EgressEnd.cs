@@ -1,8 +1,8 @@
 namespace Meshstead.Tools;
 
 /// <summary>
-/// Why an allowed connection ended. Never on the wire and never stored: the core's record of a command's connections, so it lives here
-/// and not in the protocol the sandbox shares.
+/// Why an allowed connection ended. Never on the wire: the core's record of a command's connections, so it lives here and not in the
+/// protocol the sandbox shares. Stored only by name, in a <see cref="NetworkUseRow"/>: a member is never renamed.
 /// </summary>
 public enum EgressEnd
 {

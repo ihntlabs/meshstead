@@ -99,8 +99,28 @@ public class IndexUsageTests(MeshsteadFixture f)
         list.ShouldMatch(IndexScanOn(Meshstead.Connections.ConnectionStore.UniqueIndex), list);
     }
 
-    /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
-    private static string IndexScanOn(string index) => $@"Index Scan (using|on) {index}\b";
+    [Fact]
+    public async Task network_use_is_planned_on_its_scope_and_time_its_time_and_its_chat_indexes()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var scope = $"person:{Guid.NewGuid()}";
+        var since = DateTimeOffset.UtcNow.AddDays(-30);
+        var thread = Guid.NewGuid();
+
+        // The list's shape (NetworkUseStore, next slice): one scope and the last 30 days, newest first. The scope arm leads the index.
+        var list = await PlanAsync(q.Query<NetworkUse>().Where(n => n.Scope == scope && n.ClosedAt >= since).OrderByDescending(n => n.ClosedAt).ToCommand());
+        // The prune's predicate (NetworkUseStore.PruneAsync) as a select, since a delete is not planned here: the whole install, by time.
+        var prune = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ClosedAt < since).ToCommand());
+        // The erase of a deleted chat (ThreadEraser, SweepDeletedThreadHandler), as a select.
+        var erase = await PlanAsync(q.Query<NetworkUse>().Where(n => n.ThreadId == thread).ToCommand());
+
+        list.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_scopeclosed_at"), list);
+        prune.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_closed_at"), prune);
+        erase.ShouldMatch(IndexScanOn("mt_doc_networkuse_idx_thread_id"), erase);
+    }
+
+    /// <summary>An index scan, forward or backward, or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Index Scan Backward using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
+    private static string IndexScanOn(string index) => $@"Index Scan( Backward)? (using|on) {index}\b";
 
     private async Task<string> PlanAsync(NpgsqlCommand query)
     {
