@@ -1,7 +1,7 @@
 namespace Meshstead.Connections;
 
 /// <summary>
-/// One person's connection of one kind in one org (a Home Assistant, a mail account): what it is, who owns it, where its secret may be
+/// One person's connection of one kind in one org (a home hub on the person's network, a mail account): what it is, who owns it, where its secret may be
 /// sent, and which <see cref="SecretBlob"/> holds the secret. It holds no secret. One per org, owner and kind
 /// (<see cref="ConnectionStore.UniqueIndex"/>): connecting again replaces it. <see cref="Account"/> and <see cref="Origins"/> are bound into
 /// the sealed secret, so a record edited behind the store's back no longer opens its secret. Read and written only by

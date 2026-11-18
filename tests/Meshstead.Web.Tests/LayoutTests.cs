@@ -29,7 +29,8 @@ public partial class LayoutTests
         crowded.ShouldBeEmpty("Each HTTP endpoint belongs in its own file; these hold several:\n" + string.Join("\n", crowded));
     }
 
-    [GeneratedRegex(@"<ProjectReference Include=""[^""]*[\\/](Meshstead\.\w+)\.csproj""")]
+    // A project's name may have several dotted parts (Meshstead.Plugins.HomeAssistant).
+    [GeneratedRegex(@"<ProjectReference Include=""[^""]*[\\/](Meshstead(?:\.\w+)+)\.csproj""")]
     private static partial Regex ProjectReference();
 
     [Theory]
@@ -39,7 +40,8 @@ public partial class LayoutTests
     [InlineData("Meshstead.Agent", "Meshstead.Core,Meshstead.Messages")]
     [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages,Meshstead.SandboxProtocol")]
     [InlineData("Meshstead.Identity", "")]
-    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Tools")]
+    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Plugins.HomeAssistant,Meshstead.Tools")]
+    [InlineData("Meshstead.Plugins.HomeAssistant", "Meshstead.Abstractions")]
     [InlineData("Meshstead.SandboxProtocol", "")]
     [InlineData("Meshstead.Sandbox", "Meshstead.SandboxProtocol")]
     public void modules_reference_only_what_they_may(string project, string allowed)
