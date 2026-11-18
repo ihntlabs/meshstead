@@ -123,16 +123,16 @@ shadcn-vue components in `web/src/shared/ui`.
 
 | Sub-slice | Tasks (model) | What ships | Depends on |
 |---|---|---|---|
-| **4a. Marks on originals, held in their chat** | 1 (Opus), 2 (Sonnet), 3 (Opus), 4 (Opus), 5 (Sonnet) | The skills index joins the read set (F8/I2); the org's tag list; a person marks and unmarks their own message; the reader returns current marks; the chat-level refusal at every exit; the chip. Tags with a reader list are **not offered or accepted** until 4f. | Nothing in slices 2 and 3. Tasks 3 and 4 share files with them (named below): whichever lands second rebases. |
+| **4a. Marks on originals, held in their chat** | 1 (Opus), 2 (Sonnet), 3 (Opus), 4 (Opus), 5 (Sonnet) | The skills index joins the read set (F8/I2); the org's tag list; a person marks and unmarks their own message; the reader returns current marks; the chat-level refusal at every exit; the chip. Tags with a reader list are **not offered or accepted** until 4f. | Nothing in slice 2. Tasks 3 and 4 share files with it (named below): whichever lands second rebases. |
 | **4e. The admin's rules and switch** | 6 (Sonnet), 7 (Pi) | The admin reads and saves the rules; the "agents may mark messages" switch (on by default); audit rows. | Task 2; slice 1 Task 8 for Task 6 (its `AdminAnswerTests`). |
-| **4b. Derived marks follow their original** | 8 (Opus), 9 (Opus) | `TagsFrom` beside every inherited tag on in-chat records (8: fields and writers, no behaviour change); the reader recomputes (9). | Task 3; **slices 2 and 3 merged**. |
-| **4f. Tags with a reader list become usable** | 10 (Opus), 11 (Opus), 12 (Sonnet) | A late mark reaches what was written before it, and a mark that lands mid-turn reaches what the turn writes (10); a turn's audience, chat titles and the offered list follow who may read the message (11); a guard naming every read for marks (12). Then a person may use a tag whose rule allows them. | Task 9; none beyond Task 9. |
+| **4b. Derived marks follow their original** | 8 (Opus), 9 (Opus) | `TagsFrom` beside every inherited tag on in-chat records (8: fields and writers, no behaviour change); the reader recomputes (9). | Task 3; **slice 2 merged**. |
+| **4f. Tags with a reader list become usable** | 10 (Opus), 11 (Opus), 12 (Sonnet) | A late mark reaches what was written before it, and a mark that lands mid-turn reaches what the turn writes (10); a turn's audience, chat titles and the offered list follow who may read the message (11); a guard naming every read for marks (12). Then a person may use a tag whose rule allows them. | Task 9. |
 | **4d. The carry-out refusal, read set** | 13 (Opus) | A turn whose recomputed read set holds a staying tag is refused the same exits; in shared rooms a tagged turn is a marked chat for slice 2's send floor. | Tasks 9 and 10; **slice 2 merged** (`StoredYes`). |
 | **4c. The agent's mark and the reclassify card** | 14 (Opus), 15 (Opus) | The agent marks the message it answers, never after outside content; the author's own turn offers the reclassify card; in anyone else's turn the fixed sentence. | Tasks 6 and 13; slice 2 (`ApprovalLimit`). |
 
 **Merge order:** **1** first and alone (it closes F8). Then **2**, then **3**, then **4**, then **5**. Tasks 3 and 4 merge back to back and
 before 5: until 5, nothing outside the API can mark, and nothing is ever marked without the chat-level refusal in place for a staying tag.
-**6 → 7** may follow 2 at any time (6 also after slice 1 Task 8). After slices 2 and 3: **8 → 9 → 10 → 11 → 12**, then **13** (after 10:
+**6 → 7** may follow 2 at any time (6 also after slice 1 Task 8). After slice 2: **8 → 9 → 10 → 11 → 12**, then **13** (after 10:
 both edit `DecideNextHandler.cs`), then **14** (after 6 and 13), then **15**.
 
 Each sub-slice leaves the app working and no answer wider than before:
@@ -148,7 +148,7 @@ Each sub-slice leaves the app working and no answer wider than before:
 - **`src/Meshstead.Core/Rooms/MartenConversationReader.cs`, `IConversationReader.cs`:** Tasks 3, 9, 10, 15.
 - **`src/Meshstead.Core/Rooms/ConversationThread.cs`:** Task 3 (`Tagged`, two `Apply`), Task 11 (`FirstMessage`); slice 2 Task 1
   (`ReadOutsideAt`, its own `Apply(MessagePosted)`).
-- **`src/Meshstead.Agent/Turns/DecideNextHandler.cs`:** Tasks 1, 4, 8, 10, 13, 14; slices 2 and 3.
+- **`src/Meshstead.Agent/Turns/DecideNextHandler.cs`:** Tasks 1, 4, 8, 10, 13, 14; slice 2.
 - **`src/Meshstead.Agent/Turns/ApprovalHandlers.cs`:** Task 4 (the refusal chain `:375-384`, the grant `:144-151`), Task 8 (`DeclinedResult`),
   Task 13, Task 15; slice 2 Tasks 1b, 2 and 4.
 - **`src/Meshstead.Agent/Turns/TurnContextBuilder.cs`:** Task 11.
@@ -556,8 +556,9 @@ lowercased on save). Save sends the whole list. No count or item anywhere.
 
 ### Task 8 [Opus]: Lineage fields and their writers (no behaviour change)
 
-After Task 3 and after slices 2 and 3 have merged (shared: the reader, `DecideNextHandler.cs`, `ExecuteToolHandler.cs`, `ToolMessages.cs`,
-`ApprovalHandlers.cs`, `CompactThreadHandler.cs`). Shippable alone: every record carries its lineage; nothing reads it yet.
+After Task 3 and after slice 2 has merged (shared: the reader, `DecideNextHandler.cs`, `ExecuteToolHandler.cs`, `ToolMessages.cs`,
+`ApprovalHandlers.cs`, `CompactThreadHandler.cs`). It threads `TagsFrom` through the same records remove-guests PR 2 strips the guest flags
+from, so whichever of the two lands second rebases around the other. Shippable alone: every record carries its lineage; nothing reads it yet.
 
 **Decided here (spec §7 item 3: plumbing against the fallback).** Recompute for the records the chat's reader returns, and keep the fallback
 (tags stay as written) everywhere else. Why:
