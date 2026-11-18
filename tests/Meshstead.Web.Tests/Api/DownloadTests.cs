@@ -22,10 +22,10 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     /// <summary>
-    /// An org: an admin who owns the room, a member, a member who is on the tag rule and is shared files, a guest, and an admin who is in no room. A shared room
-    /// with all four in it, and two chats.
+    /// An org: an admin who owns the room, a member, a member who is on the tag rule and is shared files, and an admin who is in no room. A shared room
+    /// with the first three in it, and two chats.
     /// </summary>
-    private sealed record Org(Guid Id, Guid Admin, Guid Member, Guid OnRule, Guid Guest, Guid Outsider, Guid Room, Guid First, Guid Second)
+    private sealed record Org(Guid Id, Guid Admin, Guid Member, Guid OnRule, Guid Outsider, Guid Room, Guid First, Guid Second)
     {
         public string Key => WorkspaceKey.ForRoom(Room);
     }
@@ -35,13 +35,12 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         var admin = (await f.SetupOrgAsync("Admin")).PersonId;
         var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
         var onRule = (await f.AddPersonAsync(admin, "On rule")).PersonId;
-        var guest = (await f.AddPersonAsync(admin, "Guest", OrgRole.Guest)).PersonId;
         var outsider = (await f.AddPersonAsync(admin, "Outsider admin", OrgRole.Admin)).PersonId;
         await f.CreateAgentAsync(admin);
-        var room = await f.CreateSharedRoomAsync(admin, "Room", [admin, member, onRule, guest], ["jules"]);
+        var room = await f.CreateSharedRoomAsync(admin, "Room", [admin, member, onRule], ["jules"]);
         var first = await f.StartThreadAsync(admin, room, "First chat");
         var second = await f.StartThreadAsync(admin, room, "Second chat");
-        return new Org(await f.OrgOfAsync(admin), admin, member, onRule, guest, outsider, room, first, second);
+        return new Org(await f.OrgOfAsync(admin), admin, member, onRule, outsider, room, first, second);
     }
 
     /// <summary>
@@ -214,12 +213,9 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await TaintAsync(org.Key);
         f.Sandbox.Zips[org.Key] = WorkspaceZip;
 
-        foreach (var person in new[] { org.Member, org.Guest })
-        {
-            var entries = await ZipOfAsync(person, $"/api/rooms/{org.Room}/download");
-            entries.Keys.ShouldNotContain("workspace.zip");
-            entries.Keys.ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt", "a workspace the requester may not read is not mentioned at all");
-        }
+        var entries = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
+        entries.Keys.ShouldNotContain("workspace.zip");
+        entries.Keys.ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt", "a workspace the requester may not read is not mentioned at all");
         f.Sandbox.ZipsAsked.ShouldBeEmpty("a workspace nobody asked may read is not asked for");
 
         // Control: a member on the rule gets it.
@@ -246,8 +242,6 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
 
         var member = await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss");
         member.ShouldBe(new Loss(2, 1, 5, "hidden", null, null, 14, false));
-        var guest = await LossAsync(org.Guest, $"/api/rooms/{org.Room}/loss");
-        guest.ShouldBe(member);
         f.Sandbox.UsageAsked.ShouldBe([org.Key], "only the on-rule member's count asked the sandbox: a workspace that is hidden is not measured");
     }
 

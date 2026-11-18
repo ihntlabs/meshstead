@@ -33,9 +33,8 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var setup = await f.SetupOrgAsync("Jeff", "Johnsons");
         var member = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
-        var guest = (await f.AddPersonAsync(setup.PersonId, "Gus", OrgRole.Guest)).PersonId;
 
-        foreach (var (who, id, name, role) in new[] { ("the admin", setup.PersonId, "Jeff", "Admin"), ("a member", member, "Amanda", "Member"), ("a guest", guest, "Gus", "Guest") })
+        foreach (var (who, id, name, role) in new[] { ("the admin", setup.PersonId, "Jeff", "Admin"), ("a member", member, "Amanda", "Member") })
         {
             var r = await f.Host.Scenario(s => { s.AsPerson(id); s.Get.Url("/api/me"); });
             using var json = JsonDocument.Parse(await r.ReadAsTextAsync());

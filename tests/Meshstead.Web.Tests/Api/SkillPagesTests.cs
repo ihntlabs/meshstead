@@ -189,8 +189,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         inside.GetProperty("hiddenCount").GetInt32().ShouldBe(1);
         // A member is never told even that much: member A is in the room and not in member B's private chats.
         (await ListAsync(o.World.MemberA)).GetProperty("hiddenCount").GetInt32().ShouldBe(0);
-        // Nor is a guest (the route is open to any person of the org): the guest is in none of the rooms.
-        (await ListAsync(o.World.Guest)).GetProperty("hiddenCount").GetInt32().ShouldBe(0, "nor is a guest");
+        // Nor is a member in none of the rooms (the route is open to any person of the org).
+        (await ListAsync(o.World.Guest)).GetProperty("hiddenCount").GetInt32().ShouldBe(0, "nor is a member in no room");
     }
 
     [Fact]
@@ -282,7 +282,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         last.GetProperty("note").GetString().ShouldBe("Marker note: attic.");
         last.GetProperty("files").EnumerateArray().Single().GetProperty("text").GetString().ShouldBe("Marker file: pecan.");
 
-        // Nobody else: another member, an admin outside the room, a guest. A number the skill never had, and an id of nothing, alike.
+        // Nobody else: another member, an admin outside the room, a member in no room. A number the skill never had, and an id of nothing, alike.
         foreach (var other in new[] { w.MemberB, w.Admin, w.Guest })
         {
             await ShouldBeNotFoundAsync(GetAsync(other, $"/api/skills/{skill.Id}"), "the page, for someone outside the room");
@@ -492,7 +492,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
             .ShouldBe([(versions[0].Id, true), (versions[1].Id, false)], "the undo is a person's, so it is no notice of the chat's");
 
         // Someone not in the chat's room is told it is not there.
-        await ShouldBeNotFoundAsync(GetAsync(w.Guest, $"/api/threads/{thread}/skill-changes"), "a guest outside the room");
+        await ShouldBeNotFoundAsync(GetAsync(w.Guest, $"/api/threads/{thread}/skill-changes"), "a member outside the room");
         await ShouldBeNotFoundAsync(GetAsync(w.MemberA, $"/api/threads/{Guid.NewGuid()}/skill-changes"), "a chat that does not exist");
     }
 

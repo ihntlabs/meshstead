@@ -41,7 +41,7 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
         JsonSerializer.Serialize(new { skills = (await f.AllSkillsAsync()).OrderBy(x => x.Id), versions = (await f.AllSkillVersionsAsync()).OrderBy(x => x.Id) });
 
     /// <summary>
-    /// For each act: a guest outside the shared room asks about the room's skill (hidden from them: 404); member A, in the room, asks
+    /// For each act: a member outside the shared room asks about the room's skill (hidden from them: 404); member A, in the room, asks
     /// about the skill they may see and may not act on (the room's skill for a Share, which is its owner's; the agent's own for an Undo
     /// or a Delete, which are an admin's or its sharer's: 403); the admin, the room's owner, asks about the same skill and passes.
     /// </summary>
@@ -60,7 +60,7 @@ public class SkillCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var before = await WorldAsync();
 
         var outsider = await SendAsync(act, w.Guest, roomsSkill, roomsChange);
-        (outsider.Status, outsider.Body).ShouldBe((404, ProblemBodies.NotFound), "the guest is not in the shared room: its skill is not there for them");
+        (outsider.Status, outsider.Body).ShouldBe((404, ProblemBodies.NotFound), "a member not in the shared room: its skill is not there for them");
         outsider.ContentType.ShouldStartWith(ProblemBodies.ContentType);
 
         var member = await SendAsync(act, w.MemberA, target, targetChange);

@@ -154,7 +154,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var org = await OrgAsync();
 
-        // Both name the owner, a valid non-guest member of the room, as the target.
+        // Both name the owner, a valid member of the room, as the target.
         var (member, memberRoom, memberTarget, memberReads) = await TransferLoadAsync(org.Room, org.Member, org.Owner);
         var (outsider, outsiderRoom, outsiderTarget, outsiderReads) = await TransferLoadAsync(org.Room, org.Outsider, org.Owner);
 
@@ -863,7 +863,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await ShareLoadAsync(source.Id, w.Guest);
 
         await ShouldRefuseAsync(member, 403, "a member who may see the room's skill and not share it");
-        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
+        await ShouldRefuseAsync(outsider, 404, "a member outside the room, from whom the room's skill is hidden");
         foreach (var (target, loaded, reads) in new[] { (memberTarget, memberLoaded, memberReads), (outsiderTarget, outsiderLoaded, outsiderReads) })
         {
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
@@ -906,7 +906,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (outsider, outsiderTarget, outsiderLoaded, outsiderReads) = await UndoLoadAsync(rename, w.Guest);
 
         await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not undo its change");
-        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
+        await ShouldRefuseAsync(outsider, 404, "a member outside the room, from whom the room's skill is hidden");
         foreach (var (target, loaded, reads) in new[] { (memberTarget, memberLoaded, memberReads), (outsiderTarget, outsiderLoaded, outsiderReads) })
         {
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
@@ -941,7 +941,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         var (outsider, outsiderTarget, outsiderReads) = await EraseLoadAsync(roomSkill.Id, w.Guest);
 
         await ShouldRefuseAsync(member, 403, "a member who may see the agent's own skill and not erase it");
-        await ShouldRefuseAsync(outsider, 404, "a guest the room's skill is hidden from");
+        await ShouldRefuseAsync(outsider, 404, "a member outside the room, from whom the room's skill is hidden");
         foreach (var (target, reads) in new[] { (memberTarget, memberReads), (outsiderTarget, outsiderReads) })
         {
             target.ShouldBe(SkillActTarget.None, "a refusal is handed nothing");
@@ -1077,7 +1077,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var refused = await LoadAsync(w.Guest);
-        await ShouldRefuseAsync(refused.Result, 404, "a guest outside the chat's room");
+        await ShouldRefuseAsync(refused.Result, 404, "a member outside the chat's room");
         refused.Read.ShouldBeNull("a refusal is handed nothing");
         refused.Reads.Commands.ShouldBe(2, "the chat and its room");
         refused.Reads.Touched(SkillTable).ShouldBeFalse();

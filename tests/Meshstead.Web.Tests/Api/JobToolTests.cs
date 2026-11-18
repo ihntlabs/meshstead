@@ -1,6 +1,8 @@
 using System.Text.Json;
+using Marten;
 using Meshstead.Jobs;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
 using Microsoft.Extensions.DependencyInjection;
@@ -10,7 +12,7 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// The job tools' refusals and the list (scheduling S1, Task 5): <c>job_manage</c> and <c>jobs_list</c> work only in the speaker's own
-/// private chat with the agent, never in a job's own run and never for a guest; a schedule, a name or an instruction that won't do is
+/// private chat with the agent, never in a job's own run; a schedule, a name or an instruction that won't do is
 /// refused before any card; the list holds only the speaker's own jobs with this agent; a job of anyone else is no job at all.
 /// Calls are sent as the agent module sends them; member A of <see cref="SkillWorld"/> is the speaker unless a row says otherwise.
 /// </summary>
@@ -133,41 +135,28 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A job spends its owner's tokens unattended, so a guest can't make one, change one or turn one back on. A guest who owns a job (made
-    /// while a member; its run pauses it) may still pause it and delete it: both only narrow.
+    /// A job spends its owner's tokens unattended, so someone not in the org can't set one up, even in their own private chat with the
+    /// agent: here a person stored with a role this build does not know (2, the removed role), whom the org's snapshot leaves out. Nothing
+    /// is stored and no card is asked. Control: a member is asked on a card.
     /// </summary>
     [Fact]
-    public async Task a_guest_cannot_own_a_job()
+    public async Task someone_not_in_the_org_cannot_set_up_a_job()
     {
         var w = await WorldAsync();
         f.ClockAt(WednesdayBefore);
-        var guestsRoom = await f.PrivateRoomAsync(w.Guest, SkillWorld.Agent);
-        var theirs = JobTestData.Weekly(w, name: "Guest's job");
-        theirs.Owner = w.Guest;
-        var paused = JobTestData.Weekly(w, name: "Guest's paused job");
-        paused.Owner = w.Guest;
-        paused.State = JobState.Paused;
-        await f.InsertJobsAsync(theirs, paused);
-        const string Guests = "Guests can't set up, change or resume jobs.";
+        var theirs = await f.PrivateRoomAsync(w.Guest, SkillWorld.Agent);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var person = (await session.LoadAsync<Person>(w.Guest)).ShouldNotBeNull();
+            person.Role = (OrgRole)2;
+            session.Store(person);
+            await session.SaveChangesAsync();
+        }
 
-        (string Row, object Args)[] rows =
-        [
-            ("create", Create()),
-            ("update", new { action = "update", id = theirs.Id, version = (await f.JobAsync(theirs.Id)).Version.ToString(), name = "Renamed",
-                cron = "0 8 * * 1", instruction = "Summarise the week." }),
-            ("resume", new { action = "resume", id = paused.Id, version = (await f.JobAsync(paused.Id)).Version.ToString() }),
-        ];
-        var n = 0;
-        foreach (var (row, args) in rows)
-            (await FailedAsync(f.JobCall(w, JobTools.Manage, args, guestsRoom, w.Guest, callId: $"c{++n}"), row)).ShouldBe((ToolOutcome.Failed, Guests), row);
-        (await f.AllJobsAsync()).Select(j => (j.Name, j.State)).ShouldBe([("Guest's job", JobState.On), ("Guest's paused job", JobState.Paused)]);
+        (await FailedAsync(f.JobCall(w, JobTools.Manage, Create(), theirs, w.Guest), "not in the org"))
+            .ShouldBe((ToolOutcome.Failed, "Only a member of this org can set up jobs."));
+        (await f.AllJobsAsync()).ShouldBeEmpty();
 
-        // Controls: the guest's pause of their own job is done at once, and their delete is asked on a card; a member is asked to create.
-        var pausedNow = await f.ExecutedListAsync(f.JobCall(w, JobTools.Manage, new { action = "pause", id = theirs.Id }, guestsRoom, w.Guest, callId: "c8"));
-        (pausedNow.Outcome, pausedNow.Content).ShouldBe((ToolOutcome.Succeeded, "The job Guest's job is paused. It won't run until it's resumed."));
-        (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage,
-            new { action = "delete", id = paused.Id, version = (await f.JobAsync(paused.Id)).Version.ToString() }, guestsRoom, w.Guest, callId: "c9")))
-            .ShouldBeOfType<ToolApprovalNeeded>();
         (await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, Create(), w.PrivateA, w.MemberA))).ShouldBeOfType<ToolApprovalNeeded>();
     }
 

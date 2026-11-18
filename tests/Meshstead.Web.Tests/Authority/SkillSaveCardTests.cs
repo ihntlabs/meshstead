@@ -151,29 +151,28 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// In a shared room the card is its speaker's: only they approve it; an admin there may decline it; a member or a guest who
-    /// heard the turn sees it and may do neither. It is never widened, and asking for that is a 400.
+    /// In a shared room the card is its speaker's: only they approve it; an admin there may decline it; another member who heard the
+    /// turn sees it and may do neither. It is never widened, and asking for that is a 400.
     /// </summary>
     [Fact]
     public async Task in_a_shared_room_only_the_speaker_approves_and_the_card_is_never_widened()
     {
         var w = await WorldAsync();
-        await f.SetRoomPeopleAsync(w.Admin, w.Shared, w.MemberA, w.MemberB, w.Admin, w.Guest);
+        await f.SetRoomPeopleAsync(w.Admin, w.Shared, w.MemberA, w.MemberB, w.Admin);
         var (thread, card) = await FetchThenSaveAsync(w, w.MemberA, w.Shared, Create("planted"), shared: true);
         var asked = card.ShouldNotBeNull();
-        asked.Audience.ShouldContain(w.Guest, "the guest heard the turn");
+        asked.Audience.ShouldContain(w.MemberB, "member B heard the turn");
 
         (bool Approve, bool Deny, bool Turn, bool Always) Can(JsonElement c) => (c.GetProperty("canApprove").GetBoolean(),
             c.GetProperty("canDeny").GetBoolean(), c.GetProperty("canAllowTurn").GetBoolean(), c.GetProperty("canAlwaysAllow").GetBoolean());
         Can((await CardsAsync(w.MemberA, thread)).ShouldHaveSingleItem()).ShouldBe((true, true, false, false));
         Can((await CardsAsync(w.Admin, thread)).ShouldHaveSingleItem()).ShouldBe((false, true, false, false));
         Can((await CardsAsync(w.MemberB, thread)).ShouldHaveSingleItem()).ShouldBe((false, false, false, false));
-        Can((await CardsAsync(w.Guest, thread)).ShouldHaveSingleItem()).ShouldBe((false, false, false, false));
 
         (await DecideAsync(w.MemberA, thread, asked, "grant", "turn")).ShouldBe(400);
         (await DecideAsync(w.MemberA, thread, asked, "grant", "always")).ShouldBe(400);
         (await DecideAsync(w.Admin, thread, asked, "grant")).ShouldBe(403);
-        (await DecideAsync(w.Guest, thread, asked, "grant")).ShouldBe(403);
+        (await DecideAsync(w.MemberB, thread, asked, "grant")).ShouldBe(403);
         (await f.AllSkillsAsync()).ShouldBeEmpty();
 
         // Control: the speaker's own "once" saves it, into the shared room.
@@ -262,27 +261,5 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         var own = await f.ExecuteListAsync(w.SkillCall(SkillTools.Manage, Create("from-private"), w.PrivateA, [w.MemberA], callId: "c5",
             readPrivate: true, readOutside: true));
         own.ShouldBeOfType<ToolApprovalNeeded>().Target.ShouldBe($"person:{w.MemberA}");
-    }
-
-    /// <summary>
-    /// A guest who asked is the speaker, and approves their own card, as an untainted save of theirs is honoured (Ruling 32). The
-    /// skill is kept.
-    /// </summary>
-    [Fact]
-    public async Task a_guest_speaker_approves_their_own_card()
-    {
-        var w = await WorldAsync();
-        await f.SetRoomPeopleAsync(w.Admin, w.Shared, w.MemberA, w.MemberB, w.Admin, w.Guest);
-        var (thread, card) = await FetchThenSaveAsync(w, w.Guest, w.Shared, Create("planted"), shared: true, startedBy: w.MemberA);
-        var asked = card.ShouldNotBeNull();
-        (asked.Owner, asked.Target).ShouldBe((w.Guest, $"person:{w.Guest}"));
-        var shown = (await CardsAsync(w.Guest, thread)).ShouldHaveSingleItem();
-        (shown.GetProperty("canApprove").GetBoolean(), shown.GetProperty("canDeny").GetBoolean()).ShouldBe((true, true));
-
-        (await DecideAsync(w.Guest, thread, asked, "grant")).ShouldBe(204);
-
-        var skill = (await f.AllSkillsAsync()).ShouldHaveSingleItem();
-        (skill.Name, skill.Reach).ShouldBe(("planted", ReachOf(w.Shared)));
-        ResultOf(f.Model.Calls[^1], "c2").ShouldStartWith("Approved by Guest." + Wrapper);
     }
 }

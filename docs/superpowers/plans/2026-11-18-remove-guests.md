@@ -108,9 +108,11 @@ Postgres (Testcontainers); Vue 3 + Vitest.
 3. **No startup guard** (coordinator, owner-delegated; the reviewer agrees: nothing can produce a stored guest). **A role this build does
    not know counts as "not in the org"** (Task 4): `OrgPersonHandler` refuses a person whose role is not defined, and
    `MartenOrgSnapshotSource` leaves such a person out of `People`. Then `VisibilityPolicy.CanSee`'s first line hides everything from them,
-   they are in no room's members and no audience, and no route or hub connection accepts them. Two lines, no copy. This also covers a
+   they are in no room's members in the snapshot, and no route or hub connection accepts them. Two lines, no copy. This also covers a
    rollback from a later build that adds a role. Not complete, and accepted: a job such a person owns still runs in their own private room,
-   which harms no one else.
+   which harms no one else. (As built in PR 3: a turn's audience comes from the room's own list, not the snapshot, so a room that still
+   lists such a person withholds from its turns what they cannot see; `RoomRules` keeps them from being put in a room, `IsOwnerGrade`
+   from owning one, and `JobRuns.WhyPause` pauses their job. Building the audience from the snapshot's room members is a follow-up.)
 4. **"Guest" sent to `POST /api/people` is an unknown role name**, answered like any other. In PR 1, while the enum still has the member,
    `Validate` refuses it with the same 400 "Unknown role." as an unknown number; from PR 3 on the name no longer parses and Wolverine answers
    its 400 problem for an unreadable body, as it does today for `"role":"Owner"`. The guard test pins what does not change: a 400 problem body
@@ -354,7 +356,8 @@ Tags are the classification and slice 4 builds them. Its edits (Task 5; line num
   protection is the one generic rule: `VisibilityPolicy.CanSee` answers false for a viewer not in the org (`:13-14`), so `UsableFor` is false
   for any audience holding one, `CanSeeCard` refuses them (`ApprovalAuthority.cs:25`), a summary is unusable for them, and the workspace
   speaker refusal keeps "not in the org". Such a person cannot call a route or hold a hub connection: the fallback policy needs a `Person` in
-  the org (`OrgAuthorization.cs:20-28`). From Task 4, a person whose stored role this build does not know is read the same way (Decided 3).
+  the org (`OrgAuthorization.cs:20-28`). From Task 4, a person whose stored role this build does not know is read the same way (Decided 3),
+  with one difference: a turn's audience is the room's own list, so a room still listing such a person withholds what they cannot see.
 - **B4. Task 4: the reserved number.** `OrgRole` has `Admin = 0` and `Member = 1`; 2 is never defined; a new role takes 3 or more.
 
 ---

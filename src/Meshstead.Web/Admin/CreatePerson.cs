@@ -19,8 +19,8 @@ public static class CreatePersonEndpoint
     {
         if (Names.Invalid(cmd.DisplayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
-        // The roles a person can be added with, named: anything else (no role given, an undefined number or the guest role being
-        // removed) is unknown.
+        // The roles a person can be added with, named: anything else (no role given, or a number this build does not define, such as
+        // the reserved 2) is unknown. A name that is not a role does not bind: Wolverine answers its 400 for an unreadable body.
         if (cmd.Role is not (OrgRole.Admin or OrgRole.Member))
             return new ProblemDetails { Status = 400, Title = "Unknown role." };
         return WolverineContinue.NoProblems;

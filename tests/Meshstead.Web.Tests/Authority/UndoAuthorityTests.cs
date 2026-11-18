@@ -3,7 +3,7 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Web.Tests.Authority;
 
 /// <summary>
-/// The Authority suite for undo and redo, over HTTP. Jeff is the admin, Amanda a member, Gus a guest who is not in the
+/// The Authority suite for undo and redo, over HTTP. Jeff is the admin, Amanda a member, Gus a member who is not in the
 /// family room. A person's own workspace answers only to them; a room's to the turn's asker or an admin in the room,
 /// and an undo that would take someone else's later changes with it needs the admin. Each test is written to fail when
 /// its rule is loosened, and checks that nothing was restored when the answer is no.

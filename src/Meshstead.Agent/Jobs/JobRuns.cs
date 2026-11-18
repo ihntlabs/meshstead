@@ -70,7 +70,6 @@ public static class JobRuns
 
     // Why the run paused the job instead of running it (scheduling design §3, lifecycle). Shown on the Jobs page.
     public const string OwnerLeft = "Paused because the person it runs for is no longer in this organization. It won't run unless it is resumed.";
-    public const string OwnerIsGuest = "Paused because the person it runs for is now a guest, and guests can't have jobs. It won't run unless it is resumed.";
     public const string AgentLeft = "Paused because its agent is no longer in the private chat. It won't run unless it is resumed.";
     public const string RoomLeft = "Paused because its private chat with the agent is gone. It won't run unless it is resumed.";
     public const string OwnerLeftRoom = "Paused because the person it runs for is no longer in its private chat with the agent. It won't run unless it is resumed.";
@@ -172,8 +171,8 @@ public static class JobRuns
     /// The start of a claimed run (scheduling design §4 step 2), under the Briefs chat's lock (<paramref name="chat"/>, null or closed
     /// when there is none open):
     /// <list type="bullet">
-    /// <item>The job is paused, with the reason, when its owner has left the org (or is a guest now), its agent has left, or its
-    /// owner's private room with the agent is gone, left or archived. Nothing is posted.</item>
+    /// <item>The job is paused, with the reason, when its owner has left the org (a stored role this build does not know counts as
+    /// not in it), its agent has left, or its owner's private room with the agent is gone, left or archived. Nothing is posted.</item>
     /// <item>Over the day's cap, in the job's zone: the run ends as over budget, with no turn and no model.</item>
     /// <item>Otherwise the trigger is posted in the owner's private room only (<see cref="Room.PrivateRoomId"/>): the job's
     /// instruction, as acting for its owner, with its turn queued, both in the open Briefs chat or in a new one. The run keeps the
@@ -271,8 +270,7 @@ public static class JobRuns
 
     internal static string? WhyPause(Job job, Person? owner, AgentDefinition? agent, Room? room)
     {
-        if (owner is null || owner.OrgId != job.OrgId) return OwnerLeft;
-        if (owner.Role == OrgRole.Guest) return OwnerIsGuest;
+        if (owner is null || owner.OrgId != job.OrgId || !Enum.IsDefined(owner.Role)) return OwnerLeft;
         if (agent is null || agent.OrgId != job.OrgId) return AgentLeft;
         if (room is null || room.Gone || room.OrgId != job.OrgId) return RoomLeft;
         if (!room.People.Contains(job.Owner)) return OwnerLeftRoom;

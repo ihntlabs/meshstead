@@ -265,7 +265,7 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var amandaAlone = new Where(org, await f.PrivateRoomAsync(fam.Amanda), fam.Amanda, [fam.Amanda]);
         (await f.ReadArtifactAsync(amandaAlone, id, offset: 64_000)).Content.ShouldContain("spill-5454");
 
-        // Outside the share: another member, and the guest.
+        // Outside the share: two other members.
         (await f.ReadArtifactAsync(sharedRoom with { Speaker = lee, Audience = [lee] }, id)).Content.ShouldBe(NoArtifact);
         (await f.ReadArtifactAsync(sharedRoom with { Speaker = fam.Gus, Audience = [fam.Gus] }, id)).Content.ShouldBe(NoArtifact);
         (await f.ReadArtifactAsync(sharedRoom with { Audience = [fam.Jeff, fam.Amanda, lee] }, id)).Content.ShouldBe(NoArtifact);

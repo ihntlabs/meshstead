@@ -1,6 +1,11 @@
 namespace Meshstead.Orgs;
 
-public enum OrgRole { Admin, Member, Guest }
+/// <summary>
+/// A person's role in their org. Stored as a number (<c>Person.Role</c>), so the numbers never change. 2 was a role that was removed; it
+/// is never reused. A new role takes 3 or more. A stored number this build does not define is not a role: such a person is not in the
+/// org (<c>MartenOrgSnapshotSource</c>, <c>OrgPersonHandler</c>).
+/// </summary>
+public enum OrgRole { Admin = 0, Member = 1 }
 
 /// <summary>An org policy rule: records carrying <see cref="Tag"/> are visible only to these people.</summary>
 public sealed record TagRule(string Tag, IReadOnlySet<PersonId> VisibleOnlyTo);
