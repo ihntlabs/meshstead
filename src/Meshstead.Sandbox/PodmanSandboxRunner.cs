@@ -450,7 +450,47 @@ sealed class PodmanSandboxRunner(
         if (timedOut && !await KillGroupAsync(spec.Workspace, id, output, afterGrace: true))
             await Containers.RemoveIfAloneAsync(spec.Workspace, id);
         if (timedOut) return new Ended(output, exit.Value, RunEnd.TimedOut);
-        return new Ended(output, exit.Value, exit is KilledExit && await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
+        if (exit is not KilledExit) return new Ended(output, exit.Value, RunEnd.Exited);
+        await delays.AfterKilledExitAsync();
+        // Removing the container KILLs the command too, and the engine may answer for the exec before it drops it with
+        // its container: a 137 from a container that is gone, or no longer running, is not the command's own.
+        if (await ContainerGoneAsync(spec.Workspace, id, ct)) return new Ended(output, -1, RunEnd.Lost);
+        return new Ended(output, exit.Value, await KilledForMemoryAsync(spec.Workspace, id, output, ct) ? RunEnd.OutOfMemory : RunEnd.Exited);
+    }
+
+    /// <summary>
+    /// Whether the engine says the container is gone or no longer running. False when it cannot say in time: a run is
+    /// never said to be lost without that evidence. An engine error is asked again: Podman 5.7 answers 500 ("no such
+    /// container") for a container in the middle of its removal, and 404 once it is done.
+    /// </summary>
+    private async Task<bool> ContainerGoneAsync(string workspace, string id, CancellationToken ct)
+    {
+        using var grace = new CancellationTokenSource(ExitCodeWait, time);
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, grace.Token);
+        try
+        {
+            while (true)
+            {
+                try
+                {
+                    var inspect = await docker.Containers.InspectContainerAsync(id, bound.Token);
+                    return inspect.State is { Running: false };
+                }
+                catch (DockerContainerNotFoundException)
+                {
+                    return true;
+                }
+                catch (DockerApiException)
+                {
+                    await Task.Delay(TimeSpan.FromMilliseconds(50), time, bound.Token);
+                }
+            }
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("Could not inspect the container of {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+            return false;
+        }
     }
 
     /// <summary>
