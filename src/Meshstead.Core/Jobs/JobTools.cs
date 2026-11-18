@@ -76,6 +76,14 @@ public static class JobTools
         ctx.Room.Value == Meshstead.Rooms.Room.PrivateRoomId(ctx.Speaker, ctx.Agent) && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
 
     /// <summary>
+    /// The owner's own words (friction slice 2, owner ruling 2026-11-18): the turn is in its speaker's private chat with this agent, heard by
+    /// them alone (<see cref="InPrivateChat"/>), and is their own message (<see cref="Initiators.BySpeaker"/>). Never a job's run, an agent's
+    /// turn or another person's message; never a shared room, so never a listening turn (only a shared room has one) or a wider audience.
+    /// Only such a turn may change a plain job (<c>job_manage</c>), or keep a skill after outside content (<c>skill_manage</c>), with no card.
+    /// </summary>
+    public static bool InPrivateChatBySpeaker(TurnContext ctx) => InPrivateChat(ctx) && Initiators.BySpeaker(ctx.InitiatedBy, ctx.Speaker);
+
+    /// <summary>
     /// Whether a job's turn's reply says it has nothing to say: the reply with its leading and trailing whitespace trimmed is exactly
     /// <see cref="Silent"/>. No other matching: "[SILENT] x" and "ok [SILENT]" are replies, and are posted.
     /// </summary>

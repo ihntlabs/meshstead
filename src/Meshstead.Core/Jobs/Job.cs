@@ -49,7 +49,10 @@ public sealed class Job
     public JobSchedule Schedule { get; set; } = new(null, null);
     /// <summary>The owner's zone when the job was made, as a time zone id. Stored: a later change of zone does not move the job.</summary>
     public string TimeZone { get; set; } = "";
-    /// <summary>What the agent does each run, as confirmed on the card. Null: the job posts the check's output, with no model.</summary>
+    /// <summary>
+    /// What the agent does each run, confirmed on the card, or written from the owner's own words in a clean private chat (a plain job, friction slice 2). Null: the job
+    /// posts the check's output, with no model.
+    /// </summary>
     public string? Instruction { get; set; }
     public JobCheck? Check { get; set; }
 

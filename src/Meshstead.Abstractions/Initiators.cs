@@ -26,6 +26,14 @@ public static class Initiators
     public static bool ByJob(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.Job) == true;
 
     /// <summary>
+    /// Whether the turn is <paramref name="speaker"/>'s own message: exactly one initiator, that person. A job's run, an agent's turn,
+    /// another person's message and a turn with more than one initiator are not. With the speaker's private chat
+    /// (<c>JobTools.InPrivateChatBySpeaker</c>), what "the owner's own words" means.
+    /// </summary>
+    public static bool BySpeaker(IReadOnlyList<Initiator>? initiatedBy, PersonId speaker) =>
+        initiatedBy is [var only] && only == Person(speaker);
+
+    /// <summary>
     /// What a turn stored, or, for a turn (or a wire) from before it was stored, what it meant then: its speaker's message.
     /// </summary>
     public static IReadOnlyList<Initiator> StoredOr(IReadOnlyList<Initiator>? stored, PersonId speaker) =>

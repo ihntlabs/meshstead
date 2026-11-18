@@ -10,6 +10,7 @@ internal static class SkillResults
     public static ToolResult Of(SkillAnswer answer, TurnContext ctx)
     {
         var visibility = new Visibility(Scope.Room(ctx.Room), answer.Tags.ToHashSet(StringComparer.Ordinal), NoShares);
-        return answer.Ok ? ToolResult.Ok(answer.Text, visibility) : ToolResult.Fail(answer.Text, visibility);
+        // A view of a skill kept after outside content with no card carries outside words: the chat that reads it is marked (I1c).
+        return answer.Ok ? ToolResult.Ok(answer.Text, visibility) with { FromOutside = answer.FromOutside } : ToolResult.Fail(answer.Text, visibility);
     }
 }
