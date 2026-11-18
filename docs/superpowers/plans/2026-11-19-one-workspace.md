@@ -559,7 +559,7 @@ As E1 Task 7, after E1-3a.
   from the network uncarded, so in a person's own workspace it stops nothing; it stays in shared rooms. One Bobcat spec:
   `curl_piped_to_a_shell_runs_without_a_card_in_a_private_chat_and_asks_in_a_shared_room`. Mutation: skip by tool rather than
   scope → the shared-room half red.
-- **Kept:** the window opens and closes however the command ends (S), the Network line always last (S), `python3 -P`.
+- **Kept:** the window opens and closes however the command ends (S), the Network line right after the exit line, before the undo note and the output (S; revised from "always last" by the E1-7 review, F1), `python3 -P`.
 
 ---
 
@@ -657,6 +657,8 @@ W2's sysctl trial fails (R2), that dev servers use ports 1024 and up. One cache 
 After E1-3, E1-6, E1-7 and W2. Changes no production code. **File:** `tests/Meshstead.Web.Tests/Seal/WorkspaceEndToEndTests.cs`
 (E1 Task 11a's setup: `RealSandbox`, the real `EgressListener`, a fake policy source, the strict resolver, loopback HTTPS upstreams
 under a test CA).
+A command's window is the real gate's: `CommandRun` takes `EgressWindows` directly (E1-7 deleted its temporary window seam once E1-3
+landed), so the end-to-end host needs no extra registration for commands to open and close real windows.
 
 **Rows (three):**
 - **(S)** `a_private_workspace_can_pip_install_through_the_guard`. Control: the switch off → refused, and the line says why.

@@ -144,6 +144,9 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
     /// <summary>Long enough for a first container to start on a loaded host; the 75 s command passes its own.</summary>
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(90);
 
+    /// <summary>The Network line of a command that made no connection, the line right after its exit line.</summary>
+    private const string NoNetwork = "\nNetwork: no connections.";
+
     private sealed record Said(string Reply, List<object> Turn)
     {
         public ToolCallCompleted Tool => Turn.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
@@ -247,7 +250,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         var ran = await RunAsync(p.Amanda, p.AmandaThread, "python3 hello.py");
 
         ran.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, ran.Tool.Content);
-        ran.Tool.Content.ShouldBe("exit 0\n42");
+        ran.Tool.Content.ShouldBe("exit 0" + NoNetwork + "\n42");
         ran.Reply.ShouldContain("42");
     }
 
@@ -294,7 +297,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         // Byte for byte: the workspace's copy hashes as the file in TestData does.
         var expected = Convert.ToHexStringLower(SHA256.HashData(
             await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "TestData", "cron", "inbox_digest.py"))));
-        (await RunAsync(p.Jeff, p.JeffThread, "sha256sum inbox_digest.py")).Tool.Content.ShouldBe($"exit 0\n{expected}  inbox_digest.py");
+        (await RunAsync(p.Jeff, p.JeffThread, "sha256sum inbox_digest.py")).Tool.Content.ShouldBe("exit 0" + NoNetwork + $"\n{expected}  inbox_digest.py");
 
         var first = await RunAsync(p.Jeff, p.JeffThread, "python3 inbox_digest.py");
 
@@ -317,15 +320,16 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
 
         (await RunAsync(p.Jeff, p.JeffThread, "rm -r inbox")).Tool.Content.ShouldStartWith("exit 0");
         var missing = await RunAsync(p.Jeff, p.JeffThread, "python3 inbox_digest.py");
-        missing.Tool.Content.ShouldBe("exit 2\n[stderr]\ninbox/ is missing");
+        missing.Tool.Content.ShouldBe("exit 2" + NoNetwork + "\n[stderr]\ninbox/ is missing");
     }
 
     /// <summary>A terminal result's first line (the exit) and the one line of stdout after it.</summary>
     private static (string Exit, string Stdout) Output(ToolCallCompleted tool)
     {
         var lines = tool.Content.Split('\n');
-        lines.Length.ShouldBe(2, tool.Content);
-        return (lines[0], lines[1]);
+        lines.Length.ShouldBe(3, tool.Content);
+        lines[1].ShouldBe(NoNetwork[1..]);
+        return (lines[0], lines[2]);
     }
 
     [Fact]
@@ -335,7 +339,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         await WriteAsync(p.Amanda, p.AmandaThread, "keep.txt", "keep me");
 
         var wrecked = await RunAsync(p.Amanda, p.AmandaThread, "rm keep.txt && echo gone > new.txt && chmod 000 new.txt");
-        wrecked.Tool.Content.ShouldBe("exit 0");
+        wrecked.Tool.Content.ShouldBe("exit 0" + NoNetwork);
         var turn = TurnOf(wrecked);
         var before = await ListAsync(p.Amanda, p.AmandaThread);
         ShouldList(before, "new.txt");
@@ -351,7 +355,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         ShouldList(redone, "new.txt");
         ShouldNotList(redone, "keep.txt");
         // Put back as it was taken: still unreadable.
-        (await RunAsync(p.Amanda, p.AmandaThread, "stat -c %a new.txt")).Tool.Content.ShouldBe("exit 0\n0");
+        (await RunAsync(p.Amanda, p.AmandaThread, "stat -c %a new.txt")).Tool.Content.ShouldBe("exit 0" + NoNetwork + "\n0");
     }
 
     [Fact]
@@ -362,7 +366,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         var ran = await RunAsync(p.Jeff, p.JeffThread, "sleep 75; echo done", wait: TimeSpan.FromSeconds(180));
 
         ran.Tool.Outcome.ShouldBe(ToolOutcome.Succeeded, ran.Tool.Content);
-        ran.Tool.Content.ShouldBe("exit 0\ndone");
+        ran.Tool.Content.ShouldBe("exit 0" + NoNetwork + "\ndone");
         ran.Reply.ShouldContain("done");
         (await f.ThreadEventsAsync(p.JeffThread)).OfType<TurnFailed>().ShouldBeEmpty();
     }
@@ -375,7 +379,7 @@ public class SandboxEndToEndTests(MeshsteadFixture f, RealSandbox real) : IClass
         await WriteAsync(p.Jeff, p.JeffThread, "b.txt", "two");
         // A folder really named "-delete": without it the sandbox's script stops at "no such folder" before find runs,
         // and neither the path rule nor the "./" before a path would be tested.
-        (await RunAsync(p.Jeff, p.JeffThread, "mkdir -- -delete")).Tool.Content.ShouldBe("exit 0");
+        (await RunAsync(p.Jeff, p.JeffThread, "mkdir -- -delete")).Tool.Content.ShouldBe("exit 0" + NoNetwork);
 
         var asked = await SayAsync(p.Jeff, p.JeffThread, Tool("list_files", new { path = "-delete" }));
 

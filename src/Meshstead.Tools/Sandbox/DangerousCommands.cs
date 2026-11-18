@@ -14,6 +14,9 @@ public sealed record DangerFinding(string Id, string Reason);
 public static partial class DangerousCommands
 {
     private const string SettingsFileId = "settings-file";
+
+    /// <summary>The rule for a script piped from the network into a shell, which asks only outside a person's own workspace.</summary>
+    public const string PipeToShellId = "pipe-to-shell";
     private const string SettingsFileReason = "This changes a settings file that other tools trust.";
 
     /// <summary>The id of every rule in the table, once each: every <c>danger:</c> key there can be.</summary>
@@ -92,7 +95,7 @@ public static partial class DangerousCommands
         ("recursive-permissions", "This changes permissions on everything below a folder.", RecursivePermissionsRule()),
         ("settings-file", SettingsFileReason, SettingsFileRule()),
         ("overwrite-data", "This overwrites data in a way that can't be undone.", OverwriteDataRule()),
-        ("pipe-to-shell", "This runs a script straight from the network.", PipeToShellRule()),
+        (PipeToShellId, "This runs a script straight from the network.", PipeToShellRule()),
         ("fork-bomb", "This is a fork bomb.", ForkBombRule()),
     };
 

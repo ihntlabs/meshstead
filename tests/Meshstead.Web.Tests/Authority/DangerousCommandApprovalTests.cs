@@ -258,7 +258,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         request.Command.ShouldBe("rm -rf .");
         request.Checkpoint.ShouldBe(CheckpointId.ForTurn(asked.TurnId));
         var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("exit 0\ngone");
+        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Content.ShouldBe("exit 0\nNetwork: no connections.\ngone");
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
     }
 
@@ -296,6 +296,6 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         DangerousCommands.Check(python).ShouldHaveSingleItem().Id.ShouldBe("force-push");
         (await AskAsync(fam.Jeff, thread, Code("python", python), tool: "execute_code")).ShouldBeNull();
         var (_, request) = Sandbox.Runs.ShouldHaveSingleItem();
-        (request.Command, request.Stdin).ShouldBe(("python3 -", python));
+        (request.Command, request.Stdin).ShouldBe(("python3 -P -", python));
     }
 }

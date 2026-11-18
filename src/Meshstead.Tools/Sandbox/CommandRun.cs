@@ -103,16 +103,20 @@ internal static class CommandRun
     /// change to the workspace shows, and whatever else is checked by name (a path, say), go through the same words and keys.
     /// </summary>
     /// <paramref name="what"/> names what the turn would cover, in the card's words ("any command").
+    /// In a person's own workspace a script piped from the network into a shell (<see cref="DangerousCommands.PipeToShellId"/>) is
+    /// not asked about: there the card stops nothing (<c>| sudo sh</c>, <c>bash &lt;(curl …)</c> and an install's own scripts run
+    /// without it), so it asks only in a room's workspace.
     public static ApprovalNeed? Need(TurnContext ctx, IReadOnlyList<DangerFinding> findings, string shown, string what = "any command")
     {
-        if (findings.Count == 0) return null;
         var workspace = Workspaces.For(ctx);
+        var own = workspace.Scope.Kind == ScopeKind.Person;
+        if (own) findings = [.. findings.Where(f => f.Id != DangerousCommands.PipeToShellId)];
+        if (findings.Count == 0) return null;
         var reason = string.Join("\n", findings.Select(f => f.Reason)) + "\n\n" + shown;
         if (findings.Count > 1) return new ApprovalNeed(reason, workspace.Scope);
 
         var only = findings[0];
         var key = "danger:" + only.Id;
-        var own = workspace.Scope.Kind == ScopeKind.Person;
         return new ApprovalNeed(reason, workspace.Scope)
         {
             TurnKey = key,
@@ -126,34 +130,54 @@ internal static class CommandRun
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
     /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
+    /// <para>
+    /// The command's network window (<see cref="EgressWindows"/>) is open only while the sandbox call is: opened before it, for the
+    /// workspace, the org and the room, and closed however the call ends. A policy or held secrets that cannot be read give a window that
+    /// is already closed (<see cref="EgressWindows.OpenAsync"/>): the command still runs, with no network. What the window recorded becomes the Network line
+    /// (<see cref="NetworkLine"/>), the line right after the one that says how the command ended (<see cref="Describe"/>), before
+    /// anything the command printed: a <c>Network:</c> line the command prints can only come after the real one, and cutting a long
+    /// result for the model, which keeps its head, never drops it. The sandbox-down failure carries it too, after its sentence.
+    /// In milestone 1 a command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4):
+    /// network is on only for a private chat's command in a person's own workspace, on the owner's own dial. The store mark (a workspace
+    /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
+    /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
         CancellationToken ct)
     {
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
+        var windows = services.GetRequiredService<EgressWindows>();
 
         await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
+        EgressWindow? window = null;
+        string? unavailable = null;
         try
         {
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct);
             answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds), ct);
         }
         catch (SandboxUnavailableException e)
         {
-            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+            unavailable = e.Message;
         }
         finally
         {
+            window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
         }
-        var result = answered;
+        // Read once the window is closed, when it is final.
+        var network = window!.Record;
 
         var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
-        return ToolResult.Ok(Describe(result, seconds), visibility);
+        var line = NetworkLine.Of(network);
+        return unavailable is null
+            ? ToolResult.Ok(Describe(answered!, seconds, line), visibility)
+            : ToolResult.Fail(unavailable + "\n" + line, visibility);
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>
@@ -161,12 +185,14 @@ internal static class CommandRun
         ToolResult.Fail(message, await Workspaces.VisibilityAsync(Workspaces.For(ctx), services, ct));
 
     /// <summary>
-    /// How the command ended (<see cref="Ending"/>), then stdout, then <c>[stderr]</c> and stderr when there is any,
-    /// <c>[output cut]</c> when the sandbox cut it, and last what became of the undo point when it is not what it should be.
+    /// The core's own lines first, then what the command printed: how the command ended (<see cref="Ending"/>), the
+    /// <paramref name="network"/> line, what became of the undo point when it is not what it should be; then stdout, then
+    /// <c>[stderr]</c> and stderr when there is any, and <c>[output cut]</c> when the sandbox cut it.
     /// </summary>
-    public static string Describe(RunResult result, int seconds)
+    public static string Describe(RunResult result, int seconds, string network)
     {
-        var lines = new List<string> { Ending(result, seconds) };
+        var lines = new List<string> { Ending(result, seconds), network };
+        if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         var stdout = WithoutFinalNewline(result.Stdout);
         if (stdout.Length > 0) lines.Add(stdout);
         var stderr = WithoutFinalNewline(result.Stderr);
@@ -176,7 +202,6 @@ internal static class CommandRun
             lines.Add(stderr);
         }
         if (result.OutputCut) lines.Add("[output cut]");
-        if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         return string.Join("\n", lines);
     }
 
