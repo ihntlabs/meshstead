@@ -44,27 +44,36 @@ public class SpecWiringTests
         specClasses.Where(t => !t.IsDefined(typeof(BobcatFeatureAttribute), inherit: false)).Select(t => t.Name).ShouldBeEmpty();
     }
 
+    /// <summary>By name, so this test does not depend on the type itself.</summary>
+    private const string SpecAssertType = "Bobcat.SpecAssert";
+
     /// <summary>
     /// Outside a recording, Bobcat's <see cref="SpecAssert"/> records nothing and throws nothing, so a plain test whose claims go
     /// through it passes whatever it claims. Claims go through <see cref="MeshsteadSpec"/>'s, which throw there; nothing else in
     /// the suite calls <see cref="SpecAssert"/>. Read from the compiled code: a lambda, a closure or an async method counts as
-    /// its declaring type.
+    /// its declaring type. Every type in the assembly is read; the two fixtures in <c>SpecAssertCallerFixtures.cs</c> (the global
+    /// namespace and a namespace outside Meshstead) are the control that it is.
     /// </summary>
-    /// <summary>By name, so this test does not depend on the type itself.</summary>
-    private const string SpecAssertType = "Bobcat.SpecAssert";
-
     [Fact]
     public void nothing_but_the_spec_base_calls_spec_assert()
     {
-        var types = new ArchLoader().LoadAssemblies(typeof(SpecWiringTests).Assembly).Build().Types
-            .Where(t => t.Namespace.FullName.StartsWith("Meshstead", StringComparison.Ordinal));
-        var callers = types
+        // Every type, the generator's own (Bobcat.Generated) included: none of those calls SpecAssert.
+        var callers = new ArchLoader().LoadAssemblies(typeof(SpecWiringTests).Assembly).Build().Types
             .Where(t => t.Dependencies.Any(d => d.Target.FullName == SpecAssertType))
             .Select(t => t.FullName.Split('+', '/')[0])
             .Distinct().Order(StringComparer.Ordinal).ToList();
 
-        // The base itself is found, so the dependency is seen at all.
-        callers.ShouldBe([typeof(MeshsteadSpec).FullName!]);
+        string[] expected =
+        [
+            typeof(MeshsteadSpec).FullName!,
+            typeof(global::GlobalNamespaceSpecAssertCaller).FullName!,
+            typeof(global::SpecWiringFixtures.OutsideNamespaceSpecAssertCaller).FullName!,
+        ];
+        callers.ShouldBe(expected.Order(StringComparer.Ordinal).ToList());
+
+        // Bobcat's other claim API, Wolverine.Bobcat.Verdicts, is internal, so nothing here can call it. If an upgrade makes it
+        // public, this fails, and the rule above has to cover it too.
+        typeof(Wolverine.Bobcat.WolverineSpec).Assembly.GetType("Wolverine.Bobcat.Verdicts", throwOnError: true)!.IsPublic.ShouldBeFalse();
     }
 
     /// <summary>Every test method of every <see cref="BobcatFeatureAttribute"/> class, with the identity Bobcat gives it.</summary>
