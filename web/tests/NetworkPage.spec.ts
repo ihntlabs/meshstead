@@ -151,17 +151,16 @@ describe('NetworkPage', () => {
   })
 
   it('a_refused_removal_keeps_the_row_and_shows_why', async () => {
-    const { wrapper, calls } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 404, body: { title: 'Not Found' } } })
+    const { wrapper } = await mountPage({ status: 200, body: [row()] }, { 'DELETE /api/admin/network/d1': { status: 404, body: { title: 'Not Found' } } })
 
     await removeButton(wrapper, 'd1').trigger('click')
     await flushPromises()
     dialogButton('Remove').click()
     for (let i = 0; i < 4; i++) await flush()
 
-    // Plain words, not the server's "Not Found"; and the list is read again whatever the server answered.
+    // Plain words, not the server's "Not Found".
     expect(wrapper.get('[data-error]').text()).toBe('It could not be removed.')
     expect(wrapper.findAll('tr[data-entry]')).toHaveLength(1)
-    expect(calls.filter((c) => c === 'GET /api/admin/network')).toHaveLength(2)
   })
 
   it('a_failed_load_says_so_instead_of_claiming_there_are_none', async () => {

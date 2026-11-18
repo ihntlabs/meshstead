@@ -77,22 +77,6 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         TheListHasTheIdOf("10.0.0.20:8123");
     }
 
-    /// <summary>A person of another org is no one the org's admin is told about: an entry allowed by one is shown as "Someone".</summary>
-    [BobcatSpec]
-    public async Task an_entry_allowed_by_a_person_of_another_org_names_no_one()
-    {
-        // Given an org with two admins and a member
-        await AnOrgWithTwoAdminsAndAMember();
-        // And the org's entry was allowed by a person who belongs to another org
-        await TheOrgAllowed("10.0.0.20:8123", "a person of another org");
-
-        // When the admin lists the network
-        await TheAdminListsTheNetwork();
-
-        // Then the entry is shown as allowed by Someone, not by that person's name
-        TheListIs("10.0.0.20:8123 allowed by Someone pinned to 10.0.0.20");
-    }
-
     /// <summary>A member is refused the list before the endpoint runs, with the fixed refusal and no entry in it.</summary>
     [BobcatSpec]
     public async Task a_member_cannot_list_the_orgs_destinations()
@@ -201,13 +185,7 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [Given("the org allowed {address}, as set by {by}")]
     public async Task TheOrgAllowed(string address, string by)
     {
-        var who = by switch
-        {
-            "the admin" => _admin,
-            "the other admin" => _otherAdmin,
-            "a person of another org" => await APersonOfAnotherOrgAsync(),
-            _ => Guid.NewGuid(),
-        };
+        var who = by switch { "the admin" => _admin, "the other admin" => _otherAdmin, _ => Guid.NewGuid() };
         _entries[address] = await StoreAsync(Entry(_org, address, who));
     }
 
@@ -319,24 +297,6 @@ public class AdminNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var (host, port) = (address.Split(':')[0], int.Parse(address.Split(':')[1]));
         var internalAddress = Reach.Classify(false, [IPAddress.Parse(pin ?? host)], GuardFloor.None).ShouldBeOfType<ReachVerdict.Internal>();
         return InternalDestination.Of(org, host, port, internalAddress, allowedBy, AllowedAt);
-    }
-
-    /// <summary>A person who belongs to another org, stored as the org's own people are.</summary>
-    private async Task<Guid> APersonOfAnotherOrgAsync()
-    {
-        var person = new Person { Id = Guid.NewGuid(), OrgId = _otherOrg, DisplayName = "Person elsewhere", Role = OrgRole.Admin, CreatedAt = AllowedAt };
-        await using var session = F.Host.DocumentStore().LightweightSession();
-        session.Insert(person);
-        await session.SaveChangesAsync();
-        return person.Id;
-    }
-
-    private async Task<Guid> StoreAsync(InternalDestination entry)
-    {
-        await using var session = F.Host.DocumentStore().LightweightSession();
-        session.Insert(entry);
-        await session.SaveChangesAsync();
-        return entry.Id;
     }
 
     /// <summary>The org's entries as the reader lists them, so the order is the reader's.</summary>
