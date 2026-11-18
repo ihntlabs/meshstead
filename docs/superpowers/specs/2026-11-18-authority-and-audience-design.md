@@ -151,7 +151,7 @@ file or a skill's text reaches a person outside the room. These were found:
 | 36 | Address guard, no redirects followed blindly | `Tools/BuiltIn/UrlGuard.cs`, `WebFetchTool.cs:163-181` | The host | Outside the model |
 | 37 | Dangerous-command cards | `Tools/Sandbox/DangerousCommands.cs` | Owner's risk | Approve |
 | 38 | Shared-room send floor (yolo only) | approval-modes §3 item 2 (design only) | Others' privacy | Out, to outside |
-| 39 | Room network toggle with acknowledgement | sandbox-egress Decisions 2 (design only) | Others' privacy | Out, to outside |
+| 39 | Room network toggle with acknowledgement (withdrawn, owner ruling 2026-11-18: the org switch governs shared rooms; its card names other people's words) | sandbox-egress Decisions 2 (design only) | Others' privacy | Out, to outside |
 | 40 | Preview pages locked to their own origin while network is off | dev-workspaces-reconciliation C11 (design only) | Others' privacy | Out, to outside |
 | 41 | Preview ticket bound to person, room and port | dev-workspaces §7 (design only) | Others' privacy | Readers |
 | 42 | Connection use only in the owner's turn; read only in a private chat | connections-simplification §2.4, §4 floor 3 (design only) | Secrets, others' privacy | Acts for + Readers |
@@ -386,7 +386,7 @@ labels at the exit.
 | **Standing rules, reply allowance, yolo** | Stored yeses. One function decides whether one covers a call. |
 | **Scheduled jobs** | Section 3.7. |
 | **Workspaces, previews** | A workspace is a store with readers (the person, or the room). A preview serves a room workspace to its members now; anyone else gets the answer for a preview that does not exist. |
-| **Egress** | The network is an exit. A room's network switch is its owner or an admin accepting, visibly, that the room's content can leave. |
+| **Egress** | The network is an exit. The org's network switch is an admin accepting, visibly, that a conversation's content can leave, a shared room's (other people's words) included (owner ruling 2026-11-18: no switch per room). |
 | **Notifications** | A write to one person. No text for an item whose tag stays in its chat (section 3.5). |
 | **Admin views** | Invariant 8, section 3.7. |
 | **Guests** | Removed (guest role). There is no guest role. Every member of a room reads its history (section 3.9). |

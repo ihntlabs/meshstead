@@ -45,6 +45,7 @@ public class EgressDecisionTests
         { "workspace network off for the org, a room's workspace", Room, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
         { "a scratch run's workspace, network on", Scratch, On, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
         { "plain http", Person, On, EgressKind.Http, 80, false, false, 0, None, EgressRefusal.HttpNotOpen },
+        { "plain http from a room's workspace", Room, On, EgressKind.Http, 80, false, false, 0, None, EgressRefusal.HttpNotOpen },
         { "CONNECT to port 80", Person, On, EgressKind.Connect, 80, false, false, 0, None, EgressRefusal.Port },
         { "CONNECT to port 22 from a room's workspace", Room, On, EgressKind.Connect, 22, false, false, 0, None, EgressRefusal.Port },
         { "the 65th open connection of a room's workspace", Room, On, EgressKind.Connect, 443, false, false, 64, None, EgressRefusal.TooMany },

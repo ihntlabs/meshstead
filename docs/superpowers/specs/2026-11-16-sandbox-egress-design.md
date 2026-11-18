@@ -10,6 +10,13 @@ The reconciliation (`2026-11-17-dev-workspaces-reconciliation.md`, "recon") list
 Each edit is marked **[recon Cn]** with the conflict it comes from; text it replaces is kept, struck through (~~like this~~),
 so the history stays readable. Nothing else in this spec was changed by the reconciliation.
 
+**Owner ruling, 2026-11-18 (rooms network; E1 plan revision 4, branch `feat/rooms-network`).** "Hermes is the guiding star": a
+shared room has the reach of a private chat. The org's one switch governs a shared room's commands as it governs a private chat's,
+in the room's own workspace and in a person's workspace serving a shared room. There is no room switch (E1 Task 13 is deleted), no
+room acknowledgement and no `SharedRoom` refusal. Sudo and the read-only system stay a person's own workspace's alone. Wherever
+this spec says a shared room is off, starts sealed, or carries network only after an admin turned it on with the room's
+acknowledgement ((c), (f), decision 2, the "[E1 plan (c)]" notes), this ruling replaces it; that text is kept for the record.
+
 **Changes made by the E1 plan, not by the reconciliation** (`docs/superpowers/plans/2026-11-18-egress-e1.md`, its "Decided"
 list). Each is marked **[E1 plan]** where it lands; each is a default the owner can override:
 - (a) **The org switch is off** on a new install and after the upgrade. An admin turns it on ~~with a fresh passkey, a fixed
