@@ -40,8 +40,9 @@ public sealed class EgressOptions
 /// <summary>
 /// Checks <see cref="EgressOptions"/> when the host starts, so a value the gate cannot use stops the boot rather than turning every
 /// refusal into a dropped connection. The port, the open limit and the connect seconds are figures a refusal names on the wire (1 to
-/// 65535); the other figures are at least 1; the token is unset, or at least <see cref="EgressWire.MinTokenLength"/> printable characters
-/// with no space, the only tokens the wire reads. A message never holds the token.
+/// 65535); the other figures are at least 1; the token is unset, or <see cref="EgressWire.MinTokenLength"/> to
+/// <see cref="EgressWire.MaxTokenLength"/> printable characters with no space (the wire reads no shorter one, and a longer one could not frame
+/// the longest preamble). A message never holds the token.
 /// </summary>
 public sealed class EgressOptionsCheck : IValidateOptions<EgressOptions>
 {
@@ -61,8 +62,8 @@ public sealed class EgressOptionsCheck : IValidateOptions<EgressOptions>
                      (nameof(EgressOptions.MaxWaitingPreambles), options.MaxWaitingPreambles),
                  })
             if (value < 1) wrong.Add($"{EgressOptions.Section}:{setting} must be at least 1.");
-        if (options.Token is { } token && (token.Length < EgressWire.MinTokenLength || !token.All(c => c is > ' ' and <= '~')))
-            wrong.Add($"{EgressOptions.Section}:Token must be at least {EgressWire.MinTokenLength} printable characters with no spaces, or unset.");
+        if (options.Token is { } token && (token.Length is < EgressWire.MinTokenLength or > EgressWire.MaxTokenLength || !token.All(c => c is > ' ' and <= '~')))
+            wrong.Add($"{EgressOptions.Section}:Token must be at least {EgressWire.MinTokenLength} and at most {EgressWire.MaxTokenLength} printable characters with no spaces, or unset.");
         return wrong.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(wrong);
     }
 }

@@ -15,6 +15,17 @@ internal sealed class AttemptCap(TimeProvider time)
     private double _tokens = Burst;
     private DateTimeOffset _at = time.GetUtcNow();
 
+    /// <summary>How long until one attempt is left: zero when one is.</summary>
+    public TimeSpan NextIn()
+    {
+        var now = time.GetUtcNow();
+        lock (_gate)
+        {
+            var tokens = Math.Min(Burst, _tokens + Math.Max(0, (now - _at).TotalSeconds) * PerSecond);
+            return tokens >= 1 ? TimeSpan.Zero : TimeSpan.FromSeconds((1 - tokens) / PerSecond);
+        }
+    }
+
     /// <summary>True, taking one attempt, when one is left; false when the workspace is over the rate.</summary>
     public bool TryTake()
     {

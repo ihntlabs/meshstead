@@ -81,9 +81,12 @@ public class EgressSocketTests
     }
 
     /// <summary>
-    /// A workspace's attempts are capped before the core is dialled: of 101 in a row (no time passing) the core sees 100, and the 101st is
-    /// refused here with the <c>TooFast</c> sentence; a second later 20 more are allowed. And at most 64 of its connections are open here at
-    /// once: the 65th is refused with the <c>TooMany</c> sentence and never reaches the core, and once they end the next one does.
+    /// A workspace's attempts are capped before the core is dialled, and before a byte is read: of 101 in a row (no time passing) the core
+    /// sees 100, and the 101st, which sends nothing at all, is refused here with the <c>TooFast</c> sentence. Then nothing more is accepted
+    /// until the next attempt is due, so a flood of 50 more costs the service no accept and no answer; a second later it goes on, 20 more
+    /// are allowed, and the next is refused again. And at most 64 of its connections are open here at once: the 65th is refused with the
+    /// <c>TooMany</c> sentence and never reaches the core, and once they end the next one does. Both refusals, sent before the request is
+    /// read, still reach a workspace that writes its request after them, and end cleanly.
     /// </summary>
     [Theory]
     [InlineData("attempts over the rate")]
@@ -97,16 +100,35 @@ public class EgressSocketTests
             rig.Core.Answer = _ => "NO Off\n";
             for (var i = 0; i < 100; i++)
                 using (var allowed = await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect())) (await allowed.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.Off));
-            using (var over = await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect()))
-                (await over.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.TooFast));
+            using (var over = await rig.ConnectAsync(EgressRig.KeyA))
+            {
+                var refusal = Refused(EgressRefusal.TooFast);
+                (await over.ReadAsync(refusal.Length)).ShouldBe(refusal);
+                await over.Stream.WriteAsync(Encoding.ASCII.GetBytes(EgressRig.Connect()));
+                (await over.ReadToCleanEndAsync()).ShouldBeEmpty();
+            }
             rig.Core.Accepted.ShouldBe(100);
+            rig.Sockets.AcceptedOn(EgressRig.KeyA).ShouldBe(101);
 
-            rig.Time.Advance(TimeSpan.FromSeconds(1));
-            for (var i = 0; i < 20; i++)
-                using (var refilled = await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect())) (await refilled.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.Off));
-            using (var over = await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect()))
-                (await over.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.TooFast));
-            rig.Core.Accepted.ShouldBe(120);
+            var flood = new List<EgressRig.Workspace>();
+            try
+            {
+                for (var i = 0; i < 50; i++) flood.Add(await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect()));
+                await Task.Delay(300);
+                rig.Sockets.AcceptedOn(EgressRig.KeyA).ShouldBe(101);
+
+                // A second later the service goes on with what waited: 20 reach the core, and the next is refused again.
+                rig.Time.Advance(TimeSpan.FromSeconds(1));
+                for (var i = 0; i < 20; i++) (await flood[i].ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.Off));
+                (await flood[20].ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.TooFast));
+                rig.Core.Accepted.ShouldBe(120);
+                await Task.Delay(100);
+                rig.Sockets.AcceptedOn(EgressRig.KeyA).ShouldBe(122);
+            }
+            finally
+            {
+                foreach (var workspace in flood) workspace.Dispose();
+            }
             return;
         }
 
@@ -116,8 +138,17 @@ public class EgressSocketTests
         {
             for (var i = 0; i < EgressSockets.MaxOpenPerWorkspace; i++) held.Add(await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect()));
             await Eventually(() => rig.Core.Preambles.Count == EgressSockets.MaxOpenPerWorkspace, "every held connection reached the core");
-            using (var over = await rig.SendAsync(EgressRig.KeyA, EgressRig.Connect()))
-                (await over.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.TooMany, EgressSockets.MaxOpenPerWorkspace));
+            // 300 times over: the refusal is read, the request written after it, and the end is clean (no reset, no broken pipe). The
+            // first 36 use the burst the held ones left; then 55 ms a time keeps one attempt ready, 14.5 s in all, inside the core's 15 s.
+            var refusal = Refused(EgressRefusal.TooMany, EgressSockets.MaxOpenPerWorkspace);
+            for (var i = 0; i < 300; i++)
+            {
+                if (i >= 100 - EgressSockets.MaxOpenPerWorkspace) rig.Time.Advance(TimeSpan.FromMilliseconds(55));
+                using var over = await rig.ConnectAsync(EgressRig.KeyA);
+                (await over.ReadAsync(refusal.Length)).ShouldBe(refusal, $"connection {i}");
+                await over.Stream.WriteAsync(Encoding.ASCII.GetBytes(EgressRig.Connect()));
+                (await over.ReadToCleanEndAsync()).ShouldBeEmpty($"connection {i}");
+            }
             rig.Core.Accepted.ShouldBe(EgressSockets.MaxOpenPerWorkspace);
 
             // The held ones end when the core's time runs out (a 502 each), and then the next one reaches the core.
@@ -203,14 +234,17 @@ public class EgressSocketTests
 
     /// <summary>
     /// After <c>OK</c> nothing is read as a request: bytes the workspace sent behind its head, and every byte after the 200, reach the core
-    /// unchanged, request lines and preambles among them; the core's bytes reach the workspace unchanged; each side's end is passed on as a
-    /// half-close while the other way still flows; and the core is asked once.
+    /// unchanged, request lines and preambles among them; the core's bytes reach the workspace unchanged, the first of them sent in the same
+    /// write as its <c>OK</c> (as a server that speaks first would), so the answer is read up to its line end and no further; each side's end
+    /// is passed on as a half-close while the other way still flows; and the core is asked once.
     /// </summary>
     [Fact]
     public async Task nothing_after_ok_is_read_as_a_request()
     {
         await using var rig = await EgressRig.StartAsync();
         await rig.Sockets.EnsureAsync(EgressRig.KeyA, default);
+        const string first = "SSH-2.0-banner\r\nOK\n";
+        rig.Core.Answer = _ => "OK\n" + first;
         var behind = Encoding.ASCII.GetBytes($"CONNECT other.test:443 HTTP/1.1\r\n\r\n{EgressWire.Version} {Token} {EgressRig.KeyB} CONNECT x 443\n");
         var after = Enumerable.Range(0, 256).Select(i => (byte)i).Concat(Encoding.ASCII.GetBytes(EgressRig.Connect("evil.test:22"))).ToArray();
         var down = Encoding.ASCII.GetBytes("HTTP/1.1 403 Forbidden\r\n\r\nNO Off\n").Concat(Enumerable.Range(0, 256).Select(i => (byte)(255 - i))).ToArray();
@@ -219,6 +253,7 @@ public class EgressSocketTests
         await workspace.Stream.WriteAsync((byte[])[.. Encoding.ASCII.GetBytes(EgressRig.Connect()), .. behind]);
         var core = await rig.Core.Tunnels.Reader.ReadAsync();
         (await workspace.ReadAsync(EgressSockets.Established.Length)).ShouldBe(EgressSockets.Established);
+        (await workspace.ReadAsync(first.Length)).ShouldBe(Encoding.ASCII.GetBytes(first));
         await workspace.Stream.WriteAsync(after);
         (await EgressRig.ReadExactlyAsync(core, behind.Length + after.Length)).ShouldBe([.. behind, .. after]);
         await core.WriteAsync(down);

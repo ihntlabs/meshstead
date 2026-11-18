@@ -304,12 +304,16 @@ line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Und
 
 **Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
 until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,
-from the repo root (the commands write the token without printing it; run them as the account that owns `deploy/.env`):
+from the repo root (the commands write the token without printing it; run them as the account that owns `deploy/.env`). The
+third line ends the file's last line first, if it has no line end, so the new keys never join it:
 
 ```bash
 sudo -u meshstead-sandbox install -d -m 0700 /home/meshstead-sandbox/.local/share/meshstead/egress
-(umask 077; printf 'MESHSTEAD_EGRESS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> deploy/.env)
+sudo -u meshstead-sandbox stat -c '%U %a' /home/meshstead-sandbox/.local/share/meshstead/egress   # meshstead-sandbox 700
+[ -z "$(tail -c1 deploy/.env)" ] || echo >> deploy/.env
+printf 'MESHSTEAD_EGRESS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> deploy/.env
 printf 'MESHSTEAD_EGRESS_DIR=%s\n' /home/meshstead-sandbox/.local/share/meshstead/egress >> deploy/.env
+stat -c %a deploy/.env                                    # must print 600; if not: chmod 600 deploy/.env
 docker compose -f deploy/compose.yaml config -q && echo ok
 ```
 
@@ -661,9 +665,10 @@ stopped after five idle minutes.
    ```
 
    Then `MESHSTEAD_EGRESS_DIR` (that folder; it is mounted at `/run/meshstead-egress`) and `MESHSTEAD_EGRESS_TOKEN` (a new
-   `openssl rand -hex 32`, not the sandbox token; at least 32 characters, no spaces), which the core and the sandbox share.
-   The sandbox makes one socket for each workspace in that folder, and the core's egress listener (port 8091 on the
-   `sandbox` network, never published) answers only the sandbox service's address and that token. Write those six values first, then check with
+   `openssl rand -hex 32`, not the sandbox token; 32 to 256 characters, no spaces), which the core and the sandbox share.
+   The sandbox makes one socket for each workspace in that folder. The core's egress listener is port 8091, never
+   published: the machine itself and the core's other networks can reach it, but it answers only the sandbox service's
+   address, with that token. Write those six values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
    `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f` — the seal tests don't see it, and the boot unit and `backup.sh`, which pass `-f compose.yaml`, don't use it.
 

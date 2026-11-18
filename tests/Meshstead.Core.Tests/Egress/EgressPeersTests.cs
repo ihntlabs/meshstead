@@ -46,6 +46,16 @@ public class EgressPeersTests
         (await peers.AllowsAsync(Sandbox, default)).ShouldBeFalse();
         lookups.ShouldBe(3);
 
+        // A look-up that fails, or that does not answer within its time, refuses: the set stays as it was.
+        var failing = new EgressPeers("sandbox", (_, _) => throw new System.Net.Sockets.SocketException(11001), time);
+        (await failing.AllowsAsync(Sandbox, default)).ShouldBeFalse();
+        var never = new TaskCompletionSource<IPAddress[]>();
+        var silent = new EgressPeers("sandbox", (_, _) => never.Task, time);
+        var asking = silent.AllowsAsync(Sandbox, default);
+        asking.IsCompleted.ShouldBeFalse();
+        time.Advance(EgressPeers.LookupTimeout);
+        (await asking.AsTask().WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeFalse();
+
         var literal = new EgressPeers("127.0.0.1", (_, _) => throw new InvalidOperationException("a literal is looked up"), time);
         (await literal.AllowsAsync(IPAddress.Loopback, default)).ShouldBeTrue();
         (await literal.AllowsAsync(IPAddress.Parse("127.0.0.2"), default)).ShouldBeFalse();

@@ -108,6 +108,12 @@ public static class EgressWire
     /// <summary>The shortest token either side reads or writes; a core or a sandbox set up with a shorter one frames and accepts nothing.</summary>
     public const int MinTokenLength = 32;
 
+    /// <summary>
+    /// The longest token either side is set up with (checked when each starts): so a preamble with the longest key and host still fits in
+    /// <see cref="MaxPreambleBytes"/>.
+    /// </summary>
+    public const int MaxTokenLength = 256;
+
     private static readonly FrozenDictionary<string, EgressRefusal> Codes =
         Enum.GetValues<EgressRefusal>().ToFrozenDictionary(c => c.ToString(), StringComparer.Ordinal);
 

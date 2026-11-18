@@ -103,10 +103,13 @@ public class SandboxApiTests
     [InlineData("no token", EgressSettings.NoToken)]
     [InlineData("a token of 31 characters", EgressSettings.NoToken)]
     [InlineData("a token with a space", EgressSettings.NoToken)]
+    [InlineData("a token of 257 characters", EgressSettings.NoToken)]
+    [InlineData("a token of 256 characters (control)", null)]
     [InlineData("no core", EgressSettings.NoCore)]
     [InlineData("a core with no port", EgressSettings.NoCore)]
     [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
     [InlineData("a folder on the host under /run", EgressSettings.HostDirectoryNotKept)]
+    [InlineData("a folder on the host under /var/run", EgressSettings.HostDirectoryNotKept)]
     [InlineData("the Podman folder", EgressSettings.NestsWithPodman)]
     [InlineData("inside the Podman folder", EgressSettings.NestsWithPodman)]
     [InlineData("holding the Podman folder", EgressSettings.NestsWithPodman)]
@@ -134,10 +137,13 @@ public class SandboxApiTests
             "no token" => (folder, "", "", "core:8091", ""),
             "a token of 31 characters" => (folder, "", secret, "core:8091", ""),
             "a token with a space" => (folder, "", secret[..20] + " " + secret[20..] + "x", "core:8091", ""),
+            "a token of 257 characters" => (folder, "", secret + new string('x', 257 - secret.Length), "core:8091", ""),
+            "a token of 256 characters (control)" => (folder, "", secret + new string('x', 256 - secret.Length), "core:8091", ""),
             "no core" => (folder, "", SandboxEgressArgs.Token, "", ""),
             "a core with no port" => (folder, "", SandboxEgressArgs.Token, "core", ""),
             "a relative folder on the host" => (folder, "egress", SandboxEgressArgs.Token, "core:8091", ""),
             "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091", ""),
+            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091", ""),
             "the Podman folder" => (folder, "", SandboxEgressArgs.Token, "core:8091", ""),
             "inside the Podman folder" => (Path.Join(folder, "egress"), "", SandboxEgressArgs.Token, "core:8091", ""),
             "inside the Podman folder on the host" => (folder, "/srv/podman/egress", SandboxEgressArgs.Token, "core:8091", "/srv/podman"),

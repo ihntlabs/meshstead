@@ -129,7 +129,7 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
         {
             await using var host = await StartHost(FreePort(), new Names(), EgressDial.Tcp, ("Meshstead:Egress:Token", shortToken));
         });
-        ex.Message.ShouldBe($"Meshstead:Egress:Token must be at least {EgressWire.MinTokenLength} printable characters with no spaces, or unset.");
+        ex.Message.ShouldBe($"Meshstead:Egress:Token must be at least {EgressWire.MinTokenLength} and at most {EgressWire.MaxTokenLength} printable characters with no spaces, or unset.");
         ex.ToString().ShouldNotContain(shortToken);
     }
 

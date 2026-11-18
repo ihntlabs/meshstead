@@ -18,10 +18,10 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
 
     public const string NoDirectory = "Sandbox:EgressDirectory must be set to a full path: the folder for the workspaces' network sockets.";
     public const string NestsWithPodman = "Sandbox:EgressDirectory must not be the Podman socket's folder, inside it, or hold it.";
-    public const string NoToken = "Sandbox:EgressToken is required and must be at least 32 printable characters with no spaces.";
+    public const string NoToken = "Sandbox:EgressToken is required and must be at least 32 and at most 256 printable characters with no spaces.";
     public const string NoCore = "Sandbox:EgressCore must be the core's egress listener as host:port, such as core:8091.";
     public const string HostDirectoryNotKept =
-        "Sandbox:EgressDirectoryOnHost must not be under /run, which is emptied at every reboot: use a folder in the sandbox user's home (see the README).";
+        "Sandbox:EgressDirectoryOnHost must not be under /run or /var/run, which are emptied at every reboot: use a folder in the sandbox user's home (see the README).";
 
     public static string TooLong(int bytes) =>
         $"Sandbox:EgressDirectory is too long: a workspace's socket path would be {bytes} bytes, over {MaxSocketPathBytes}. Use a shorter folder.";
@@ -55,7 +55,8 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
             yield break;
         }
         onHost = Normal(onHost);
-        if (Nests(onHost, "/run")) yield return HostDirectoryNotKept;
+        // The host's path, which the service cannot resolve from inside its container: /var/run is a link to /run on Debian and Ubuntu.
+        if (Nests(onHost, "/run") || Nests(onHost, "/var/run")) yield return HostDirectoryNotKept;
 
         // The Podman socket's folder, as the service sees it and as the host does: the egress folder may be neither, in neither, nor hold either.
         var podman = PodmanFolder(s);
@@ -65,8 +66,12 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
             yield return NestsWithPodman;
     }
 
-    /// <summary>The egress token's one shape, as the wire reads it: <see cref="EgressWire.MinTokenLength"/> or more printable characters, no space.</summary>
-    internal static bool IsToken(string? token) => token is { Length: >= EgressWire.MinTokenLength } && token.All(c => c is > ' ' and <= '~');
+    /// <summary>
+    /// The egress token's one shape: <see cref="EgressWire.MinTokenLength"/> to <see cref="EgressWire.MaxTokenLength"/> printable characters, no
+    /// space, as the wire reads it and the core's own check takes it.
+    /// </summary>
+    internal static bool IsToken(string? token) =>
+        token is { Length: >= EgressWire.MinTokenLength and <= EgressWire.MaxTokenLength } && token.All(c => c is > ' ' and <= '~');
 
     /// <summary><paramref name="text"/> as <c>host:port</c>: a host with no space or slash (an IPv6 one in brackets) and a port from 1 to 65535.</summary>
     internal static bool TryCore(string? text, out string host, out int port)

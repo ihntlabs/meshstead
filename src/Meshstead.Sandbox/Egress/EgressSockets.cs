@@ -13,8 +13,8 @@ namespace Meshstead.Sandbox;
 /// workspace made it: <b>the key in every preamble to the core is the socket's</b>, never one a workspace sent.
 /// <para>For each connection on a key's socket:</para>
 /// <list type="number">
-/// <item>one attempt is taken from the key's <see cref="AttemptCap"/> before any byte is read (over it: a 403 with the <c>TooFast</c> sentence),
-/// and at most <see cref="MaxOpenPerWorkspace"/> of the key's connections are open here at once (over it: the <c>TooMany</c> sentence);</item>
+/// <item>one attempt is taken from the key's <see cref="AttemptCap"/> when it is accepted, before any byte is read; over it, a 403 with the
+/// <c>TooFast</c> sentence, and nothing more is accepted on that socket until the next attempt is due; and at most <see cref="MaxOpenPerWorkspace"/> of the key's connections are open here at once (over it: the <c>TooMany</c> sentence);</item>
 /// <item>one request head is read (<see cref="ProxyRequest"/>; a head it cannot read is a 400);</item>
 /// <item>the core is asked (<see cref="CoreLink"/>), with the socket's key; its refusal is a 403 with that code's sentence, and a core that cannot
 /// be reached, or that names a host that cannot, a 502;</item>
@@ -34,6 +34,8 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
 
     internal static readonly byte[] Established = "HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray();
+    /// <summary>How long a refusal sent before the request was read waits for the workspace's bytes before it closes.</summary>
+    internal static readonly TimeSpan DrainTime = TimeSpan.FromSeconds(1);
 
     private readonly string _directory;
     private readonly string _onHost;
@@ -63,6 +65,12 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
 
     /// <summary>The folder Podman mounts into <paramref name="key"/>'s container: its own folder, as the host sees it.</summary>
     public string HostFolder(string key) => Path.Join(_onHost, Checked(key));
+
+    /// <summary>Connections the key's socket has accepted (for the tests of the attempt cap); 0 for a key with no socket.</summary>
+    internal int AcceptedOn(string key)
+    {
+        lock (_gate) return _listening.TryGetValue(key, out var listening) ? Volatile.Read(ref listening.Accepted) : 0;
+    }
 
     /// <summary>The key's socket, as the service sees it.</summary>
     internal string SocketPath(string key) => Path.Join(Folder(key), EgressSettings.SocketName);
@@ -209,6 +217,11 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         return [.. Encoding.ASCII.GetBytes(head), .. body];
     }
 
+    /// <summary>
+    /// Accepts on a key's socket, one attempt each. Over the rate, the connection that found the bucket empty is told so, and nothing more
+    /// is accepted until the next attempt is due: a flood then waits in the kernel's backlog, at no cost to this service, and a workspace
+    /// is answered <c>TooFast</c> at most once a pause.
+    /// </summary>
     private async Task AcceptAsync(Listening listening)
     {
         try
@@ -216,7 +229,14 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
             while (true)
             {
                 var socket = await listening.Socket.AcceptAsync(listening.Cut.Token);
-                _ = ServeAsync(listening, socket);
+                Interlocked.Increment(ref listening.Accepted);
+                if (listening.Cap.TryTake())
+                {
+                    _ = ServeAsync(listening, socket);
+                    continue;
+                }
+                _ = RefuseOverRateAsync(socket, listening.Cut.Token);
+                await Task.Delay(listening.Cap.NextIn(), _time, listening.Cut.Token);
             }
         }
         catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException)
@@ -233,15 +253,10 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         {
             await using var client = new NetworkStream(socket, ownsSocket: true);
             var cut = listening.Cut.Token;
-            if (!listening.Cap.TryTake())
-            {
-                await client.WriteAsync(Refusal(EgressAnswer.No(EgressRefusal.TooFast)), cut);
-                return;
-            }
             counted = true;
             if (Interlocked.Increment(ref listening.Open) > MaxOpenPerWorkspace)
             {
-                await client.WriteAsync(Refusal(EgressAnswer.No(EgressRefusal.TooMany, MaxOpenPerWorkspace)), cut);
+                await RefuseUnreadAsync(client, EgressAnswer.No(EgressRefusal.TooMany, MaxOpenPerWorkspace), cut);
                 return;
             }
             if (await ProxyRequest.ReadAsync(client, _time, cut) is not { } request)
@@ -277,6 +292,43 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         finally
         {
             if (counted) Interlocked.Decrement(ref listening.Open);
+        }
+    }
+
+    private async Task RefuseOverRateAsync(Socket socket, CancellationToken cut)
+    {
+        try
+        {
+            await using var client = new NetworkStream(socket, ownsSocket: true);
+            await RefuseUnreadAsync(client, EgressAnswer.No(EgressRefusal.TooFast), cut);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The workspace went away, or the key was closed.
+        }
+    }
+
+    /// <summary>
+    /// A refusal sent before the request is read: written, the send side shut, and then up to <see cref="ProxyRequest.MaxHeadBytes"/> or
+    /// <see cref="DrainTime"/> of what the workspace sends is read and thrown away, never looked at, before the close. Closing with bytes
+    /// still unread would reset the workspace's end, and a relay in between (the forwarder) can then lose the answer.
+    /// </summary>
+    private async Task RefuseUnreadAsync(NetworkStream client, EgressAnswer answer, CancellationToken cut)
+    {
+        await client.WriteAsync(Refusal(answer), cut);
+        client.Socket.Shutdown(SocketShutdown.Send);
+        using var drain = new CancellationTokenSource(DrainTime, _time);
+        using var both = CancellationTokenSource.CreateLinkedTokenSource(drain.Token, cut);
+        var buffer = new byte[4096];
+        var left = ProxyRequest.MaxHeadBytes;
+        try
+        {
+            int n;
+            while (left > 0 && (n = await client.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, left)), both.Token)) > 0) left -= n;
+        }
+        catch (OperationCanceledException) when (!cut.IsCancellationRequested)
+        {
+            // The workspace kept its end open: closed now.
         }
     }
 
@@ -335,7 +387,8 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
 
     /// <summary>
     /// True when the service's user owns <paramref name="path"/>: only the owner may change a mode, so setting the mode it already has is
-    /// refused for anyone else and changes nothing for the owner.
+    /// refused for anyone else and changes nothing for the owner. This holds only because the service has no capability (compose's
+    /// <c>cap_drop: [ALL]</c>): with <c>CAP_FOWNER</c> every folder would read as its own.
     /// </summary>
     private static bool IsOwn(string path, UnixFileMode mode)
     {
@@ -368,6 +421,7 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     private sealed class Listening(string key, Socket socket, AttemptCap cap)
     {
         public int Open;
+        public int Accepted;
 
         public string Key { get; } = key;
         public Socket Socket { get; } = socket;

@@ -42,7 +42,8 @@ internal sealed record ProxyRequest(EgressKind Kind, string Host, int Port, Read
                 if (at < 0) continue;
                 var headLength = from + at + End.Length;
                 if (headLength > MaxHeadBytes) return null;
-                return Parse(buffer.AsMemory(0, headLength), buffer.AsMemory(headLength, filled - headLength).ToArray());
+                // Copies, so the 16 KiB buffer is not held for the tunnel's life.
+                return Parse(buffer.AsMemory(0, headLength).ToArray(), buffer.AsMemory(headLength, filled - headLength).ToArray());
             }
             return null;
         }

@@ -62,11 +62,24 @@ internal sealed class EgressRig : IAsyncDisposable
         return new Workspace(socket);
     }
 
-    /// <summary>Connects to <paramref name="key"/>'s socket and writes <paramref name="head"/>.</summary>
+    /// <summary>
+    /// Connects to <paramref name="key"/>'s socket and writes <paramref name="head"/>. A write the service's end already refused (it answered
+    /// and closed first) is not a failure here: the workspace is returned so its answer can still be read.
+    /// </summary>
     public async Task<Workspace> SendAsync(string key, string head)
     {
         var workspace = await ConnectAsync(key);
-        await workspace.Stream.WriteAsync(Encoding.ASCII.GetBytes(head));
+        try
+        {
+            await workspace.Stream.WriteAsync(Encoding.ASCII.GetBytes(head));
+        }
+        catch (IOException e) when (e.InnerException is SocketException
+                                    {
+                                        SocketErrorCode: SocketError.Shutdown or SocketError.ConnectionReset or SocketError.ConnectionAborted
+                                    } || e.InnerException is SocketException { NativeErrorCode: 32 })
+        {
+            // EPIPE (32): the service closed before this write.
+        }
         return workspace;
     }
 
@@ -91,6 +104,15 @@ internal sealed class EgressRig : IAsyncDisposable
         /// an end (a unix socket closed with bytes still unread resets its peer), but only after every byte written before it has been read.
         /// </summary>
         public Task<byte[]> ReadToEndAsync() => ReadAllAsync(Stream);
+
+        /// <summary>Every byte until a clean end (a reset fails), ten seconds at most.</summary>
+        public async Task<byte[]> ReadToCleanEndAsync()
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var all = new MemoryStream();
+            await Stream.CopyToAsync(all, timeout.Token);
+            return all.ToArray();
+        }
 
         /// <summary>Exactly <paramref name="count"/> bytes, ten seconds at most.</summary>
         public Task<byte[]> ReadAsync(int count) => ReadExactlyAsync(Stream, count);
@@ -189,7 +211,8 @@ internal sealed class FakeCore : IAsyncDisposable
             }
             if (answer.Length == 0) return;
             await stream.WriteAsync(Encoding.ASCII.GetBytes(answer), _stop.Token);
-            if (answer == "OK\n") await Tunnels.Writer.WriteAsync(stream, _stop.Token);
+            // "OK\n" and the server's first bytes may come in one write: the connection is a tunnel all the same.
+            if (answer.StartsWith("OK\n", StringComparison.Ordinal)) await Tunnels.Writer.WriteAsync(stream, _stop.Token);
             // An answer that is not a line is left open: only the reader's own limit ends it.
             else if (answer.EndsWith('\n')) client.Dispose();
         }

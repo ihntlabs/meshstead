@@ -31,7 +31,7 @@ public sealed class SandboxSettings
     public string EgressCore { get; set; } = "";
     /// <summary>
     /// The token the service writes in every preamble to the core (<c>MESHSTEAD_EGRESS_TOKEN</c>): at least
-    /// <see cref="Protocol.EgressWire.MinTokenLength"/> printable characters with no spaces. A secret: never logged, never sent to a workspace.
+    /// <see cref="Protocol.EgressWire.MinTokenLength"/> and at most <see cref="Protocol.EgressWire.MaxTokenLength"/> printable characters with no spaces. A secret: never logged, never sent to a workspace.
     /// </summary>
     public string EgressToken { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
