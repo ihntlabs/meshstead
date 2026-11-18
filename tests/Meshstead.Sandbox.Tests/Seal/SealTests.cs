@@ -216,6 +216,16 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         points.ShouldContain("/workspace");
         var unexpected = points.Where(p => !Allowed(p)).ToArray();
         unexpected.ShouldBeEmpty("mounted, and not on the engine's own list: " + string.Join(", ", unexpected));
+        if (kind == "private")
+        {
+            // Root may write any read-write bind of a file or folder from outside (the engine's are on the sandbox account's
+            // runtime tmpfs, shared by every workspace): outside the kernel's own trees, only the volume may be one.
+            var writableBinds = mountinfo.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.Split(' '))
+                .Where(f => f[3] != "/" && !Under(Unescape(f[4]), "/proc") && !Under(Unescape(f[4]), "/dev") && !Under(Unescape(f[4]), "/sys")
+                    && Unescape(f[4]) != "/workspace" && !f[5].Split(',').Contains("ro"))
+                .Select(f => Unescape(f[4]) + " from " + Unescape(f[3])).ToArray();
+            writableBinds.ShouldBeEmpty("read-write binds root could fill: " + string.Join(", ", writableBinds));
+        }
 
         bool Allowed(string point) =>
             point is "/workspace" or "/tmp"
@@ -308,7 +318,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         (config.Entrypoint ?? []).ShouldBeEmpty();
 
         // The workspace's own volume, read-write at /workspace; a private container also the two fixed /etc files, read-only.
-        inspect.Mounts.Count.ShouldBe(isPrivate ? 3 : 1);
+        inspect.Mounts.Count.ShouldBe(isPrivate ? 4 : 1);
         var mount = inspect.Mounts.Single(m => m.Destination == "/workspace");
         mount.Type.ShouldBe("volume");
         mount.Name.ShouldBe(volume);
@@ -316,7 +326,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         string[] binds = [volume + ":/workspace:"];
         if (isPrivate)
         {
-            foreach (var (source, target) in new[] { (profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname") })
+            foreach (var (source, target) in new[] { (profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
+                (profile.ContainerenvHostPath, "/run/.containerenv") })
             {
                 var file = inspect.Mounts.Single(m => m.Destination == target);
                 file.Type.ShouldBe("bind");
@@ -324,7 +335,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 file.RW.ShouldBeFalse(target);
                 Path.GetDirectoryName(source).ShouldBe(folder);
             }
-            binds = [.. binds, profile.HostsHostPath + ":/etc/hosts:ro,", profile.HostnameHostPath + ":/etc/hostname:ro,"];
+            binds = [.. binds, profile.HostsHostPath + ":/etc/hosts:ro,", profile.HostnameHostPath + ":/etc/hostname:ro,",
+                profile.ContainerenvHostPath + ":/run/.containerenv:ro,"];
         }
         (host.Binds ?? []).ShouldAllBe(b => binds.Any(prefix => b.StartsWith(prefix, StringComparison.Ordinal)));
         (host.Mounts ?? []).ShouldBeEmpty();
@@ -399,6 +411,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("a bind", i => i.HostConfig.Binds = [.. i.HostConfig.Binds ?? [], "/run/user/1000/podman/podman.sock:/run/podman.sock"]),
             ("a host mount", i => i.HostConfig.Mounts = [new Mount { Type = "bind", Source = "/", Target = "/host" }]),
             ("another volume", i => i.Mounts.Single(m => m.Destination == "/workspace").Name = volume + "-other"),
+            ("the volume at another path", i => i.Mounts.Single(m => m.Destination == "/workspace").Destination = "/srv"),
             ("read-only workspace", i => i.Mounts.Single(m => m.Destination == "/workspace").RW = false),
             ("volumes from", i => i.HostConfig.VolumesFrom = ["other"]),
             ("a device", i => i.HostConfig.Devices = [new DeviceMapping { PathOnHost = "/dev/kvm", PathInContainer = "/dev/kvm" }]),
@@ -450,6 +463,13 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                     i.HostConfig.Binds = i.HostConfig.Binds.Select(b => b.Replace(profile.HostnameHostPath + ":", profile.HostsHostPath + ":")).ToList();
                 }),
                 ("the hostname file as a volume", i => i.Mounts.Single(m => m.Destination == "/etc/hostname").Type = "volume"),
+                ("the /etc/hosts bind at another path", i => i.Mounts.Single(m => m.Destination == "/etc/hosts").Destination = "/etc/hosts.bak"),
+                ("the /run/.containerenv bind read-write", i => i.Mounts.Single(m => m.Destination == "/run/.containerenv").RW = true),
+                ("no /run/.containerenv bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/run/.containerenv").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/run/.containerenv:", StringComparison.Ordinal)).ToList();
+                }),
             ]);
         }
         else

@@ -20,7 +20,8 @@ enum SealProfile
     /// <summary>
     /// A person's own workspace (<c>p-</c>): made as <c>0:0</c> with seven capabilities, no <c>no-new-privileges</c> and
     /// a writable root, so the agent (every command still runs as 10001 with no capability) can <c>sudo</c>; the
-    /// engine's writable <c>/etc/hosts</c> and <c>/etc/hostname</c> are replaced by read-only binds of fixed files.
+    /// engine's writable <c>/etc/hosts</c>, <c>/etc/hostname</c> and <c>/run/.containerenv</c> are replaced by read-only
+    /// binds of fixed files.
     /// </summary>
     Private,
 }
@@ -48,6 +49,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public const string WorkspacePath = "/workspace";
     public const string HostsPath = "/etc/hosts";
     public const string HostnamePath = "/etc/hostname";
+    public const string ContainerenvPath = "/run/.containerenv";
     public const string OwnerLabel = "meshstead.sandbox.owner";
     public const string RoleLabel = "meshstead.role";
     public const string WorkspaceLabel = "meshstead.workspace";
@@ -173,15 +175,16 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     private sealed record Expected(string Type, string Source, string Target, bool ReadOnly);
 
     /// <summary>
-    /// Sealed and shared: the workspace's own volume, read-write at /workspace, alone. Private: that volume and the two
-    /// fixed <c>/etc</c> files, read-only, in place of the engine's writable ones (which sit on the sandbox account's
-    /// runtime tmpfs, where root could fill them).
+    /// Sealed and shared: the workspace's own volume, read-write at /workspace, alone. Private: that volume and three fixed
+    /// files, read-only, in place of the engine's writable ones (<c>/etc/hosts</c>, <c>/etc/hostname</c>,
+    /// <c>/run/.containerenv</c>: binds from the sandbox account's runtime tmpfs, which root could fill for everyone).
     /// </summary>
     private IReadOnlyList<Expected> MountsOf(SealProfile p, string key)
     {
         var volume = new Expected("volume", SandboxNames.WorkspaceVolume(settings.Prefix, key), WorkspacePath, ReadOnly: false);
         return p == SealProfile.Private
-            ? [volume, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true)]
+            ? [volume, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
+                new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)]
             : [volume];
     }
 

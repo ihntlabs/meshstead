@@ -68,6 +68,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("the pids limit")]
     [InlineData("/etc/hosts")]
     [InlineData("/etc/hostname")]
+    [InlineData("/run/.containerenv")]
     public async Task what_root_still_cannot_do(string row)
     {
         var (command, refused, done) = Rows[row];
@@ -104,10 +105,11 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
                 break;
             case "/etc/hosts":
             case "/etc/hostname":
+            case "/run/.containerenv":
             {
                 // Without the seal's read-only binds, the engine's own file is root's to write (and sits on the host's tmpfs).
                 var control = await StartControlAsync(p =>
-                    p.HostConfig.Mounts = p.HostConfig.Mounts.Where(m => m.Target is not ("/etc/hosts" or "/etc/hostname")).ToList());
+                    p.HostConfig.Mounts = p.HostConfig.Mounts.Where(m => m.Type != "bind").ToList());
                 var written = await ExecAsync(control, command);
                 written.Stdout.ShouldContain(done, Case.Sensitive, written.Stderr);
                 break;
@@ -121,7 +123,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     {
         ["a user namespace"] = ("sudo -n unshare -U true && echo unshared", "Operation not permitted", "unshared"),
         // Root lacks SYS_ADMIN; the agent's way round that is a user namespace of its own, which the profile refuses.
-        ["a mount"] = ("sudo -n mount -t tmpfs none /mnt 2>&1; unshare -Urm sh -c 'mount -t tmpfs none /mnt && echo mounted' 2>&1",
+        ["a mount"] = ("sudo -n mount -t tmpfs none /mnt && echo mounted; unshare -Urm sh -c 'mount -t tmpfs none /mnt && echo mounted' 2>&1",
             "unshare failed: Operation not permitted", "mounted"),
         // An address on lo:1 is a new (alias) interface: it needs NET_ADMIN. The image has no ip(8), so Python's ioctl.
         ["a network address"] = ("""
@@ -150,6 +152,9 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
         ["/etc/hosts"] = ("sudo -n sh -c 'echo 192.168.1.20 planted >> /etc/hosts && echo written'; sudo -n umount /etc/hosts",
             "Read-only file system", "written"),
         ["/etc/hostname"] = ("sudo -n sh -c 'echo planted >> /etc/hostname && echo written'; sudo -n umount /etc/hostname",
+            "Read-only file system", "written"),
+        // Podman's own is a read-write bind from the runtime tmpfs, as the /etc files were.
+        ["/run/.containerenv"] = ("sudo -n sh -c 'head -c 1048576 /dev/zero >> /run/.containerenv && echo written'; sudo -n umount /run/.containerenv; sudo -n rm -f /run/.containerenv",
             "Read-only file system", "written"),
     };
 

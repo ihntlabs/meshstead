@@ -54,13 +54,15 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         // Beside it, a private workspace's two fixed /etc files, which the agent reads inside the container: 0644.
         var hosts = runner.Seal.Profile.HostsHostPath;
         var hostname = runner.Seal.Profile.HostnameHostPath;
+        var containerenv = runner.Seal.Profile.ContainerenvHostPath;
         File.ReadAllText(hosts).ShouldBe("127.0.0.1 localhost\n::1 localhost\n");
         File.ReadAllText(hostname).ShouldBe("localhost\n");
-        foreach (var file in new[] { hosts, hostname })
+        File.ReadAllText(containerenv).ShouldBe("");
+        foreach (var file in new[] { hosts, hostname, containerenv })
             File.GetUnixFileMode(file).ShouldBe(OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead, file);
         // Written to temp files and renamed: nothing else is left in the folder.
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-            .ShouldBe(new[] { FileName, Path.GetFileName(hosts), Path.GetFileName(hostname) }.Order(StringComparer.Ordinal));
+            .ShouldBe(new[] { FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv) }.Order(StringComparer.Ordinal));
     }
 
     [Fact]
@@ -182,6 +184,27 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         four.Checkpoint.ShouldBe(CheckpointState.Created);
         four.Stdout.ShouldBe("four\n");
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
+    }
+
+    [Fact]
+    public async Task an_empty_folder_left_at_a_fixed_files_path_is_replaced_and_a_full_one_refused()
+    {
+        // A create whose bind source was missing leaves Podman's empty folder at that path, which no rename can replace.
+        var folder = NewFolder();
+        var runner = await Start(folder);
+        var hostname = runner.Seal.Profile.HostnameHostPath;
+        File.Delete(hostname);
+        Directory.CreateDirectory(hostname);
+        (await PodmanFixture.Bash(runner, PodmanFixture.NewPrivateKey(), "cat /etc/hostname")).Stdout.ShouldBe("localhost\n");
+        File.ReadAllText(hostname).ShouldBe("localhost\n");
+
+        // A folder with something in it is not one Podman left: it stays, and the create says why it can't go on.
+        File.Delete(hostname);
+        Directory.CreateDirectory(hostname);
+        File.WriteAllText(Path.Join(hostname, "kept"), "x");
+        var refused = await Should.ThrowAsync<Exception>(() => PodmanFixture.Bash(runner, PodmanFixture.NewPrivateKey(), "true"));
+        refused.ToString().ShouldContain("can't write it again");
+        File.Exists(Path.Join(hostname, "kept")).ShouldBeTrue();
     }
 
     [Fact]

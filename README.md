@@ -689,13 +689,19 @@ workspaces and scheduled checks' scratch workspaces have no `sudo`: their root f
 is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
-reaches nothing), raise its own memory or process limit, or write `/etc/hosts` or `/etc/hostname` (both are read-only
-copies of fixed files). A dev server may listen on any port, 80 included.
+reaches nothing), raise its own memory or process limit, or write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
+(read-only copies of fixed files: Podman's own are writable files on the sandbox account's shared runtime tmpfs, which root
+could fill for every workspace). A dev server may listen on any port, 80 included.
 
 - **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
   from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.
   As uid 10001 it would have landed on an unprivileged sub-uid. Keep Podman, runc and the kernel patched. This is accepted
   for a single-owner install; separating container root from the sandbox account is planned before a public release.
+- **The programs the sandbox runs inside a person's workspace are the agent's to replace** (with `sudo`, any of them): the
+  command timeout, the kill of what is left of a command, the file listings, the undo check of whether a turn changed files,
+  and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
+  turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
+  because the workspace has one person; a shared room's workspace has no `sudo` and no writable root.
 - **Only `/workspace` is kept.** What `sudo` changes outside it (installed packages, `/etc`) lasts while the container
   exists: removing the container (deleting the workspace, an undo, a new runtime image, a change to the sandbox's
   container settings) discards it. Prefer installs under `/workspace`.

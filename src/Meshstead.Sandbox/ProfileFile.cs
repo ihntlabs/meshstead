@@ -11,9 +11,10 @@ namespace Meshstead.Sandbox;
 /// as Podman sees it (they differ when the service runs in a container). Every container the sandbox starts is created
 /// through <see cref="CreateContainerAsync"/>, and every seal checks <see cref="IsTheOnlyProfileIn"/>.
 /// <para>
-/// Beside it, the two fixed <c>/etc</c> files a private workspace's container binds read-only in place of the engine's
-/// writable ones (<see cref="SealProfile.Private"/>): <see cref="Hosts"/> and <see cref="Hostname"/>, each named by its
-/// hash too, so a container bound to other bytes differs from the seal.
+/// Beside it, the three fixed files a private workspace's container binds read-only in place of the engine's writable
+/// ones, which sit on the sandbox account's runtime tmpfs where root could fill them (<see cref="SealProfile.Private"/>):
+/// <see cref="Hosts"/>, <see cref="Hostname"/> and an empty <c>/run/.containerenv</c>, each named by its hash too, so a
+/// container bound to other bytes differs from the seal.
 /// </para>
 /// </summary>
 sealed class ProfileFile(SeccompProfile profile, string directory, string directoryOnHost, ILogger log)
@@ -30,6 +31,8 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     private static readonly byte[] HostnameBytes = Encoding.ASCII.GetBytes(Hostname);
     private static readonly string HostsFileName = "etc-hosts-" + Convert.ToHexStringLower(SHA256.HashData(HostsBytes))[..16];
     private static readonly string HostnameFileName = "etc-hostname-" + Convert.ToHexStringLower(SHA256.HashData(HostnameBytes))[..16];
+    /// <summary>Empty: tools that ask whether they run in a container test only that the file exists.</summary>
+    private static readonly string ContainerenvFileName = "run-containerenv-" + Convert.ToHexStringLower(SHA256.HashData([]))[..16];
 
     public string LocalPath { get; } = Path.Join(directory, profile.FileName);
     public string HostPath { get; } = Path.Join(directoryOnHost, profile.FileName);
@@ -38,6 +41,8 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     public string HostsHostPath { get; } = Path.Join(directoryOnHost, HostsFileName);
     /// <summary>Where Podman reads the fixed <c>hostname</c> file a private container binds read-only at <c>/etc/hostname</c>.</summary>
     public string HostnameHostPath { get; } = Path.Join(directoryOnHost, HostnameFileName);
+    /// <summary>Where Podman reads the empty file a private container binds read-only at <c>/run/.containerenv</c>.</summary>
+    public string ContainerenvHostPath { get; } = Path.Join(directoryOnHost, ContainerenvFileName);
 
     public static string ProfileNotReadable(string hostPath) =>
         $"Podman can't open the seccomp profile at {hostPath}: the path is wrong, or Podman's user can't read the file. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it, and the file is readable only by the user the service runs as; under Docker Compose both folders come from MESHSTEAD_PODMAN_DIR and the service runs as the socket's owner.";
@@ -46,7 +51,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         $"The seccomp profile at {hostPath} was missing, and the sandbox can't write it again into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
-    /// Writes the profile (mode 0600: only Podman reads it) and the two <c>/etc</c> files (mode 0644: the agent reads them
+    /// Writes the profile (mode 0600: only Podman reads it) and the three fixed files (mode 0644: the agent reads them
     /// inside the container, where they belong to container root), each to a temp file of its own in the folder, then
     /// renamed over its name: a concurrent writer or a create reading a file never sees half of it.
     /// </summary>
@@ -56,10 +61,15 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         const UnixFileMode readable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
         WriteOne(HostsFileName, HostsBytes, readable);
         WriteOne(HostnameFileName, HostnameBytes, readable);
+        WriteOne(ContainerenvFileName, [], readable);
     }
 
     private void WriteOne(string name, ReadOnlySpan<byte> bytes, UnixFileMode mode)
     {
+        var target = Path.Join(directory, name);
+        // A create whose bind source is missing makes Podman leave an empty folder at that path, which no rename can
+        // replace. An empty one is removed; one with anything in it is not this service's, and the write fails.
+        if (Directory.Exists(target)) Directory.Delete(target, recursive: false);
         var temp = Path.Join(directory, $".{name}.{Guid.NewGuid():N}.tmp");
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
         if (!OperatingSystem.IsWindows()) options.UnixCreateMode = mode;
@@ -68,7 +78,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
             using (var file = new FileStream(temp, options)) file.Write(bytes);
             // The umask may have taken bits the agent needs (0644's read for others).
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temp, mode);
-            File.Move(temp, Path.Join(directory, name), overwrite: true);
+            File.Move(temp, target, overwrite: true);
         }
         catch
         {
@@ -92,7 +102,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     /// </summary>
     public async Task<CreateContainerResponse> CreateContainerAsync(IDockerClient docker, CreateContainerParameters parameters, CancellationToken ct)
     {
-        if (!File.Exists(LocalPath) || !File.Exists(Path.Join(directory, HostsFileName)) || !File.Exists(Path.Join(directory, HostnameFileName)))
+        if (new[] { profile.FileName, HostsFileName, HostnameFileName, ContainerenvFileName }.Any(name => !File.Exists(Path.Join(directory, name))))
         {
             try
             {
