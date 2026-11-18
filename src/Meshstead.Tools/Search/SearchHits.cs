@@ -28,14 +28,24 @@ public static class SearchHits
 
     private static readonly Regex Spaces = new(@"\s+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    // An embed a service sent escaped ("&lt;iframe src=...&gt;") is literal markup once HtmlText.From has decoded it, and it is
+    // no words of the page, so it is taken out. Other tag-shaped text ("List<T>", "<div>", "i<n") is kept as words. Non-backtracking,
+    // as the rest: the field is hostile.
+    private static readonly Regex Embed = new(
+        @"</?(iframe|script|style|object|embed|img|svg|video|audio|source|link|meta|noscript)\b[^<>]*>",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     /// <summary>
     /// The hits of <paramref name="raw"/> as the model is shown them, in order, at most <paramref name="count"/>:
     /// <list type="number">
     /// <item>The title and snippet are first cut to <see cref="RawFactor"/> times their limit, so that no answer can make
     /// the rest slow. Then they are reduced to text (<see cref="HtmlText.From"/>, which decodes entities) and lose every
     /// <c>http://</c> and <c>https://</c> (ignoring case, again until none is left), so that no address in them can be read
-    /// as one. Then they are put on one line, the title is cut to <see cref="MaxTitleChars"/> and the snippet to
-    /// <see cref="MaxSnippetChars"/>. An empty title becomes the address's host.</item>
+    /// as one. Between the two, an embed-style tag that decoding leaves in the text (<c>&amp;lt;iframe src=...&amp;gt;</c> sent
+    /// escaped: script, style, iframe, object, embed, img, svg, video, audio, source, link, meta, noscript, open or close) is
+    /// replaced by a space. Other tag-shaped text such as <c>List&amp;lt;T&amp;gt;</c> is kept as words. Then they are put on
+    /// one line, the title is cut to <see cref="MaxTitleChars"/> and the snippet to <see cref="MaxSnippetChars"/>. An empty
+    /// title becomes the address's host.</item>
     /// <item>The address is <see cref="UrlText.Normalize">normalized</see>, as the turn's seen addresses are. A hit is left
     /// out when it does not normalize; when any form of it (<see cref="KeyShapes.Forms"/>, as given and as normalized)
     /// looks like a key; or when it repeats <paramref name="query"/>, that is, the query (trimmed, lower-cased, each
@@ -128,12 +138,14 @@ public static class SearchHits
 
     private static string Text(string? html, int max)
     {
-        // Cut first: each pass below is linear and nested schemes ("htht...https://...tps://tps://") take one pass a layer,
-        // so an uncut field of 1 MB would take tens of seconds. A cut can't make a scheme: the removal still comes after.
+        // Cut first: the scheme removal below is linear and nested schemes ("htht...https://...tps://tps://") take one pass a
+        // layer, so an uncut field of 1 MB would take tens of seconds. A cut can't make a scheme: the removal still comes after.
         var raw = html ?? "";
         if (raw.Length > max * RawFactor) raw = raw[..TextCuts.End(raw, max * RawFactor)];
-        // Decoded before the schemes come out, so that "https&#58;//" is a scheme by then.
-        var text = HtmlText.From(raw);
+        // Decoded before the schemes come out, so that "https&#58;//" is a scheme by then. HtmlText.From strips tags and decodes
+        // last, so a service's escaped embed is literal markup after it: that comes out before the schemes do, as a space, so it
+        // never joins what was around it.
+        var text = Embed.Replace(HtmlText.From(raw), " ");
         // Again until none is left: taking one out can join what was around it into another ("hthttps://tps://"). It
         // never takes out a line's end, so two lines can't join into one.
         while (Scheme.IsMatch(text)) text = Scheme.Replace(text, "");

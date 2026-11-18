@@ -592,7 +592,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         def.ProvidesAddresses.ShouldBeTrue();
         def.BringsOutsideContent.ShouldBeTrue();
         def.Description.ShouldBe("Searches the web and returns up to 10 results, each with a title, an address and a short extract. " +
-            "Use it to find pages, then read one with web_fetch. The search words are sent to a search service, so put no private details in them.");
+            "Use it to find pages, then read one with web_fetch. The search words are sent to a search service.");
         using var schema = JsonDocument.Parse(def.ParametersSchema);
         schema.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()).ShouldBe(["query"]);
         var count = schema.RootElement.GetProperty("properties").GetProperty("count");
