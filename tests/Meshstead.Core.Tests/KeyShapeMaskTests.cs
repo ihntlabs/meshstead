@@ -98,6 +98,7 @@ public class KeyShapeMaskTests
             $"postgres://admin:{Removed}@prod-db.example.com/app\nimaps://me%40gmail.com:{Removed}@imap.gmail.com\n"
             + $"https://x.example/login?password={Removed}\nHost=db;Password={Removed};\nICLOUD_PASSWORD={Removed}\n"
             + $"{{\"password\": \"{Removed}\"}}\nsmtp://me:{Removed}@smtp.example.com\npassword: {Removed}" },
+        { "YAML flow map: the brace stays", "db: {user: app, password: hunter2secret}", $"db: {{user: app, password: {Removed}}}" },
         { "docker run and an app password", "docker run -e POSTGRES_PASSWORD=mysecretpassword -d postgres\nIMAP_PASSWORD=qwhzkfmprtxvbnly",
             $"docker run -e POSTGRES_PASSWORD={Removed} -d postgres\nIMAP_PASSWORD={Removed}" },
         { "Telegram bot token", "bot 123456789:AAH" + "dQwlZ9k8vP3xR2mN7bT5yU1cE4fG6hJ0kL", $"bot {Removed}" },
