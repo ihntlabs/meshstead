@@ -1,5 +1,9 @@
 using System.Diagnostics;
+using System.Net;
+using System.Reflection;
 using System.Text;
+using Docker.DotNet;
+using Docker.DotNet.Handler.Abstractions;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
 
@@ -348,6 +352,25 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         result.End.ShouldBe(RunEnd.Lost);
     }
 
+    [Theory]
+    [InlineData("removed")]
+    [InlineData("stopped")]
+    [InlineData("removed, answering 500 on the way")]
+    public async Task a_command_whose_container_ends_after_its_kill_is_read_has_no_exit_code(string ends)
+    {
+        // The race the row above loses only sometimes, held open: the engine has already answered 137 for the exec when
+        // the container is removed (or stopped), and the runner has not yet decided what killed the command.
+        var key = PodmanFixture.NewKey();
+        var end = new EndContainerAfterKilledExit(podman, ends);
+        var runner = await podman.StartRunnerAsync(_prefix, end, docker: end);
+        end.Container = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+
+        var result = await PodmanFixture.Bash(runner, key, "kill -9 $$");
+
+        end.Ended.ShouldBe(1);   // control: the exec answered 137, and only then did the container end
+        result.End.ShouldBe(RunEnd.Lost);
+    }
+
     [Fact]
     public async Task an_exit_code_is_returned_as_it_is_and_is_not_a_timeout()
     {
@@ -383,5 +406,50 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     {
         public Task BeforeContainerReadyAsync() => Task.Delay(delay);
         public Task BeforeSnapshotAsync() => Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Ends the container once the runner has read the command's 137. Its engine is the real one, except that "answering
+    /// 500" makes the next inspect of the container fail as Podman 5.7's does while a removal is under way.
+    /// </summary>
+    private sealed class EndContainerAfterKilledExit(PodmanFixture podman, string ends) : IRunnerDelays, IDockerClient
+    {
+        private readonly IDockerClient _inner = podman.Docker;
+        private int _fail;
+        public string Container { get; set; } = "";
+        public int Ended { get; private set; }
+        public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+
+        public async Task AfterKilledExitAsync()
+        {
+            if (ends.StartsWith("removed", StringComparison.Ordinal))
+                await _inner.Containers.RemoveContainerAsync(Container, new ContainerRemoveParameters { Force = true });
+            else
+                await _inner.Containers.StopContainerAsync(Container, new ContainerStopParameters { WaitBeforeKillSeconds = 0 });
+            if (ends.Contains("500", StringComparison.Ordinal)) _fail = 1;
+            Ended++;
+        }
+
+        private object? MidRemoval(MethodInfo method, object?[]? args) =>
+            method.Name == nameof(IContainerOperations.InspectContainerAsync) && Interlocked.Exchange(ref _fail, 0) == 1
+                ? Task.FromException<ContainerInspectResponse>(new DockerApiException(HttpStatusCode.InternalServerError,
+                    "{\"cause\":\"no such container\",\"message\":\"no container with ID found in database: no such container\",\"response\":500}"))
+                : null;
+
+        public IContainerOperations Containers => field ??= StalledEngineTests.Stalling<IContainerOperations>.Wrap(_inner.Containers, () => [], MidRemoval);
+        public ResolvedClientOptions Options => _inner.Options;
+        public IExecOperations Exec => _inner.Exec;
+        public IImageOperations Images => _inner.Images;
+        public INetworkOperations Networks => _inner.Networks;
+        public IVolumeOperations Volumes => _inner.Volumes;
+        public ISecretsOperations Secrets => _inner.Secrets;
+        public ISwarmOperations Swarm => _inner.Swarm;
+        public ITasksOperations Tasks => _inner.Tasks;
+        public ISystemOperations System => _inner.System;
+        public IPluginOperations Plugin => _inner.Plugin;
+        public IConfigOperations Configs => _inner.Configs;
+        public IDistributionOperations Distribution => _inner.Distribution;
+        public void Dispose() { }
     }
 }

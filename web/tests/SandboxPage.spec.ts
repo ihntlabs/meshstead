@@ -106,6 +106,18 @@ describe('SandboxPage', () => {
     expect(wrapper.findAll('[data-warning]').map((p) => p.text())).toEqual(['the memory limit is not enforced', 'the CPU limit is not enforced'])
   })
 
+  it('a_warning_is_shown_as_text_never_as_markup', async () => {
+    const markup = '<img src=x onerror="window.__injected = true"> <b>bold</b> MESHSTEAD_HOST_ADDRESSES'
+    const { wrapper } = await mountPage({ configured: true, reachable: false, imagePresent: false, warnings: [markup], problem: "The sandbox can't be reached." })
+
+    // Shown while the sandbox is down too: a warning from the core is not the sandbox's to answer.
+    const warnings = wrapper.findAll('[data-warning]')
+    expect(warnings.map((p) => p.text())).toEqual([markup])
+    expect(warnings[0].element.children).toHaveLength(0)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('b').exists()).toBe(false)
+  })
+
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/admin/sandbox': { status: 500, body: { title: 'The status could not be read.' } },

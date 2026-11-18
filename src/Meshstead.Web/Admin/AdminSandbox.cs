@@ -29,26 +29,35 @@ public static class AdminSandboxEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/sandbox")]
     public static async Task<SandboxView> Get([NotBody] Person caller, IOptions<SandboxOptions> options, ISandboxClient sandbox,
-        IQuerySession session, CancellationToken ct)
+        GuardFloor floor, IQuerySession session, CancellationToken ct)
     {
         var network = await NetworkAsync(caller.OrgId, session, ct);
         if (string.IsNullOrWhiteSpace(options.Value.Url))
             return new SandboxView(false, false, false, [], null, network);
 
+        // The core's own warning, kept whether or not the sandbox answers: it is about the core's settings, not the sandbox's state.
+        IReadOnlyList<string> own = floor.HostAddresses.Count == 0 ? [HostAddressesUnset] : [];
         try
         {
             var status = await sandbox.StatusAsync(ct);
             // A sandbox from before protocol 2 has no usage, stop or delete routes: the admin is told to update it.
             IReadOnlyList<string> warnings = status.Protocol < SandboxProtocol.Current
-                ? [.. status.Warnings, SandboxClient.LifecycleUnsupported]
-                : status.Warnings;
+                ? [.. status.Warnings, SandboxClient.LifecycleUnsupported, .. own]
+                : [.. status.Warnings, .. own];
             return new SandboxView(true, true, status.ImagePresent, warnings, null, network);
         }
         catch (SandboxUnavailableException e)
         {
-            return new SandboxView(true, false, false, [], e.Message, network);
+            return new SandboxView(true, false, false, own, e.Message, network);
         }
     }
+
+    /// <summary>
+    /// What an admin reads while <c>Meshstead:Egress:HostAddresses</c> is empty: with no address of the machine in the guard's floor, a
+    /// workspace on a host with a public address can reach that address through the guard.
+    /// </summary>
+    public const string HostAddressesUnset =
+        "The address of the machine Meshstead runs on isn't set (MESHSTEAD_HOST_ADDRESSES), so workspaces can't be kept from reaching it by a public address. See the README.";
 
     /// <summary>
     /// The org's switch as it is stored (on unless <see cref="Organization.WorkspaceNetworkOff"/>, so an org stored before the field is on),
