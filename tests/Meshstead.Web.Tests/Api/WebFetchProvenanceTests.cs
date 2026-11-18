@@ -102,11 +102,11 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public void only_web_fetch_and_fake_search_provide_addresses()
+    public void only_web_fetch_web_search_and_fake_search_provide_addresses()
     {
         var catalog = f.Host.Services.GetRequiredService<IToolCatalog>();
 
-        catalog.All.Where(t => t.ProvidesAddresses).Select(t => t.Name).ShouldBe(["fake_search", "web_fetch"]);
+        catalog.All.Where(t => t.ProvidesAddresses).Select(t => t.Name).ShouldBe(["fake_search", "web_fetch", "web_search"]);
     }
 
     [Fact]

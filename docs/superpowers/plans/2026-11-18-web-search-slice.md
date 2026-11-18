@@ -877,6 +877,10 @@ What was read for this, on 2026-11-17:
 3. **Only a result's address line is a source of addresses.** Addresses in titles and snippets lose their scheme. A
    result address that repeats the query is dropped. The query is never echoed.
 4. **The service may be on the LAN.** The admin chooses it, as with a model provider.
+   - **The search transport is an accepted exception to the egress connector floor** (which covers `GuardedConnector`
+     only), while the address is set only by an admin and an answer is read back only as SearXNG's JSON results. The
+     whole floor would refuse `http://searxng:8080` on the compose network. Follow-up card: once egress-1 merges, refuse
+     only the metadata and link-local ranges on the search transport.
 5. **The tool stays tickable while search is off.** Once search is set up, it is offered at the next step.
 6. **`ISecretProtector` moves to `Meshstead.Secrets`, and `SearchSetting` lives in Core** as one of the tools module's
    own documents.
