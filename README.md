@@ -74,6 +74,22 @@ once setup is done.
 for example `https://meshstead.example.org`. Meshstead will not start without it. Passkeys are bound to its
 hostname, so set it before anyone registers. (`Meshstead:Passkeys:ServerDomain` overrides the hostname only.)
 
+**The connector floor: `MESHSTEAD_HOST_ADDRESSES`.** What an agent's `web_fetch` can reach is limited by a floor that
+nothing switches off: loopback, link-local and the cloud metadata addresses are always refused. Compose also refuses the
+networks the core itself sits on (`Meshstead__Egress__FloorFromInterfaces`, which compose sets to `true`) and the machine's own
+addresses, which come from `MESHSTEAD_HOST_ADDRESSES` in `deploy/.env`. Find them with `hostname -I`, and write them
+separated by commas, not spaces, for example `MESHSTEAD_HOST_ADDRESSES=10.0.0.11,10.77.0.1`. Each entry is
+one address, as `hostname -I` prints it: an IPv4 address with no leading zeros, or an IPv6 address that is reached from
+outside (a unique-local `fd…` or a global one). An IPv4-mapped `::ffff:10.0.0.11` is read as `10.0.0.11`. The core refuses to start,
+and says which entry, when an entry is not an address, is an IPv4 address in another spelling, or is an IPv6 address that is
+never connected to anyway: `::1`, a link-local `fe80…`, one with a zone (`%eth0`), or a form that carries an IPv4 address
+(`::10.0.0.11`). Leave such entries out. An empty or unset value is accepted, and then **the machine's own addresses are
+not refused by name**: only the private ranges are refused, so on a host with a public address `web_fetch` could still
+reach that address. Set it on every install, and again if the machine's addresses change; compose reads it when the container is
+made (`docker compose up -d core`). Running the core outside compose (bare metal), leave `FloorFromInterfaces` off, which is its
+default: the core's interfaces there include the LAN, and the whole LAN would count as the core's own network. Set
+`Meshstead__Egress__HostAddresses` to the same list instead.
+
 **When agents speak in shared rooms.** In a private room the agent answers everything. In a shared
 room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
 passed), then listens in that conversation until someone presses **Send away** (naming it again brings it back for new messages), nobody involves it
