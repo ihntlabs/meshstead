@@ -132,6 +132,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
             x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
             x.UseSetting("Meshstead:Sandbox:Token", "test-sandbox-token-0123456789abcdef");
+            // The machine's own address, as a deployment sets it: Admin -> Sandbox warns while it is empty.
+            x.UseSetting("Meshstead:Egress:HostAddresses", "192.168.1.20");
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
