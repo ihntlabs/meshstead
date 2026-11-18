@@ -8,6 +8,7 @@ using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Providers;
 using Meshstead.Rooms;
+using Meshstead.Search;
 using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
@@ -122,10 +123,11 @@ public static class DecideNextHandler
         var ticked = catalog.For(agent.Tools);
         // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
         // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below. A turn a job's check woke
-        // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is.
+        // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is. web_search is offered only once the org has set
+        // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
         var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
-            ctx.InitiatedBy, gated);
+            ctx.InitiatedBy, gated).Where(t => loaded.SearchReady || t.Name != SearchSetting.ToolName).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
         if (gated && cmd.Step == 1)
@@ -155,7 +157,7 @@ public static class DecideNextHandler
         List<string> sourceTags;
         // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
         bool readPrivate;
-        // Whether this turn's own steps hold a result of a tool that brings in outside content, or its history holds a job's message
+        // Whether this turn's own steps hold a result that came from outside, or its history holds a job's message
         // that is not the speaker's own instruction (ToolSends.ReadOutside): its skill saves then wait for the speaker's card.
         var readOutside = false;
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
@@ -208,7 +210,7 @@ public static class DecideNextHandler
             // card it makes). The index leaves readPrivate as it is: a skill usable here is the room's or the agent's own (SkillReach.Usable).
             sourceTags = SourceTags(history, steps, context.Summary, skills?.Tags);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
-            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, catalog, history, ctx.Speaker);
+            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary. And, for a gated job's own turn,
             // the addresses its trigger carries from the job's check, approved on the job's card: no read, since the trigger is loaded.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker, trigger, ctx.InitiatedBy);

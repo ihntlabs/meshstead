@@ -26,7 +26,8 @@ public sealed class StepCall
     public bool Truncated { get; set; }
     /// <summary>
     /// The result came from outside the org (<see cref="ToolCallCompleted.Outside"/>): this reply has read outside content. False until
-    /// the call is done, and on every record projected before it existed (its tool's name still counts, <c>ToolSends.ReadOutside</c>).
+    /// the call is done, for a call that never ran, and on every record projected before it existed (<c>ToolSends.ReadOutside</c> reads
+    /// only the running turn's own steps, so only a turn begun before the field was kept, and still running, misses an earlier result).
     /// </summary>
     public bool Outside { get; set; }
     /// <summary>The result is kept from a reader who may not see it. Set by whoever withholds it, never by the projection.</summary>

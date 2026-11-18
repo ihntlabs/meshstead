@@ -224,17 +224,18 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// An answer given before the tool ran (here, arguments that are not JSON) still carries what its tool declares. Deliberately unlike
-    /// a refusal made on the decide side, which never reaches the tools module and is not a result from outside.
+    /// An answer given before the tool ran (here, arguments that are not JSON) is a sentence of the tools module's own, whatever its
+    /// tool declares: nothing was read, so it carries no mark, as a refusal made on the decide side carries none.
     /// </summary>
     [Fact]
-    public async Task a_refused_call_to_a_tool_that_declares_outside_content_carries_its_mark()
+    public async Task a_call_answered_before_its_tool_ran_carries_no_mark()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["fake_search"]);
+        f.Tools.FakeSearch.Definition.BringsOutsideContent.ShouldBeTrue("the tool declares outside content: only not running it keeps the mark off");
 
         var reply = await ExecutedAsync(await CallAsync(fam, "fake_search", "not json"));
 
-        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Refused, true));
+        (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Refused, false));
     }
 
     /// <summary>A call of <paramref name="tool"/> for a turn of its own in the shared room's chat (no turn is written: nothing records it).</summary>
