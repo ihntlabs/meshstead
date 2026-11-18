@@ -150,7 +150,8 @@ public class PromptBuilderTests
         system.ShouldContain("## Where you are");
         system.ShouldContain("Meshstead is a self-hosted harness");
         // It must not let the agent promise what doesn't exist yet.
-        system.ShouldContain("Plugins and scheduled tasks don't exist yet");
+        system.ShouldContain("Plugins don't exist yet");
+        system.ShouldNotContain("scheduled tasks don't exist");
     }
 
     [Fact]
