@@ -67,6 +67,9 @@ public sealed class ProviderDirectory(IReadOnlyDictionary<string, ProviderSettin
     /// Every key in the clear: each configured key, and each stored one that decrypts. A stored provider that a
     /// configured one of the same name hides is included too, since its key is still held.
     /// </summary>
+    /// <summary>A placeholder key (a local model's "sk-local") is taken out of answers and prompts only from twenty characters.</summary>
+    int IKnownSecrets.ContentFloor => SecretForms.ContentMinLength;
+
     async Task<IReadOnlyList<string>> IKnownSecrets.ListAsync(CancellationToken ct)
     {
         await using var session = store.QuerySession();

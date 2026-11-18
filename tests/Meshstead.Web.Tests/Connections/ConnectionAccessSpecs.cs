@@ -67,6 +67,28 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
+    /// A service that sends its token back (a broken or hostile one) does not get it into the tool's answer: the answer is cleaned of
+    /// every secret the install holds, the one opened for this very use included, before it is kept or sent back to the agent.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_token_the_service_sends_back_is_not_in_the_tools_answer()
+    {
+        // Given the speaker's Home Assistant at an address the org lists, which answers with the token it was sent
+        await TheSpeakersHomeAssistantIsAt(Lan);
+        await TheOrgListsAt("192.168.1.40", 8123, "192.168.1.40");
+        F.Ha.Answer("/api/states", 200, $"{{\"you sent\":\"Bearer {Token}\"}}");
+
+        // When a tool in the speaker's private chat asks it for its states, and answers with what it read
+        await TheToolSendsAndShowsTheAnswer("api/states");
+
+        // Then the tool's answer holds the marker where the token was
+        TheToolAnswers($"Succeeded: 200 {{\"you sent\":\"Bearer {Meshstead.Secrets.SecretForms.Removed}\"}}");
+        // And the service was sent the token, which is in no table, log or span of the install
+        TheServiceSawExactly($"GET 192.168.1.40:8123/api/states Bearer {Token}");
+        await TheTokenIsNowhereInTheInstall();
+    }
+
+    /// <summary>
     /// Each row is a request that is not to the connection's recorded origin as recorded, or a recorded origin Meshstead may not reach:
     /// refused before anything is sent (by the signing handler, or by the connector when it would open the connection), so nothing is
     /// dialled, the service sees nothing, and the request the tool holds carries no token. A connector's refusal says to connect again
@@ -415,6 +437,9 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [When("a tool in the speaker's private chat sends a GET to {url}")]
     public Task TheToolSends(string url, int times = 1, string? header = null) =>
         TheCallIsReceived(Call("connection_tool", new { url, times, header }));
+
+    [When("a tool in the speaker's private chat sends a GET to {url} and answers with what it read")]
+    public Task TheToolSendsAndShowsTheAnswer(string url) => TheCallIsReceived(Call("connection_tool", new { url, body = true }));
 
     [When("the tool sends to it in: {turn}")]
     public Task TheToolSendsIn(string turn)

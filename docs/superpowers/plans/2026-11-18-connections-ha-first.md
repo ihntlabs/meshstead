@@ -632,11 +632,90 @@ Needs T2. **Brief: release-1 Task 6, unchanged except:** the `fmu1-` shape and i
 Home Assistant long-lived token (a JWT, already a `KeyShapes` shape at `KeyShapes.cs:96`)" → 400. The pre-step (APPSVR2's provider keys
 checked for placeholders) stands. Commit as release-1.
 
+**As built (P1 "secrets out of tool results and model inputs", the widened T6, owner ruling 2026-11-18: the protections Hermes has,
+mask don't refuse, no new card; revised after deep reviews 1 and 2):**
+- **One cleaning, `AnswerText.Clean(text, held)`:** ANSI escapes out, then every held secret in every spelling
+  (`SecretForms.ScrubContent`), then key shapes masked (`KeyShapes.Mask`). In that order, so a held secret that holds a key shape goes
+  whole. Used for a tool's answer and for a job's check output.
+- **A tool's answer:** `ExecuteToolHandler.CleanAsync`, on the answer's text and a thrown tool's message, before either is cut, stored as
+  the write's run, spilled, logged or sent back. It lists every `IKnownSecrets` source after the tool ran (a secret saved or opened
+  during the call is included; a connection's secret opened for a use is the same record and blob `ConnectionStore.AllSecretsAsync`
+  opens). Only a window is scanned: `MaxArtifactChars` and a margin (4,096, or the longest held spelling, every byte %-encoded). When
+  the window was cut, the clean text's last margin characters go too (a secret across the window's end was scanned only in part), and
+  the answer is spilled with its cut notice. A listing or scan failure makes the text `SecretForms.Unchecked` and keeps the outcome: the
+  arguments' rule. A thrown message is logged as its type and its clean text; the handler's other log lines carry types only.
+- **A job's check output:** `RunCheckHandler` cleans each fetched page (or a script's stdout) with the same `AnswerText.Clean` before it is
+  cut, hashed, kept as the check artifact or posted (a no-instruction job's output post). Listing failure is the existing `KeysUnchecked`.
+- **A prompt:** `SecretScrubbingChatClient`, wrapped round every client a turn (`DecideNextHandler`) or a summary (`CompactThreadHandler`)
+  makes; an architecture test (`PromptCheckTests`) fails a new caller of the factory that forgets the wrap. Before each call it lists
+  the held secrets once (`HeldSecrets`) and hands the provider a copy of the messages with them taken out of every text, reasoning text,
+  tool result and call's arguments. A listing failure sends nothing: a transient database fault is retried as a provider's blip is,
+  anything else fails the turn with `SecretForms.PromptNotChecked` (Copy). A secret a source can't open is skipped by the source.
+- **Floors, per source (`IKnownSecrets.ContentFloor`, `KnownSecrets.ForContent`):** the provider directory's keys from 20 characters
+  (placeholders such as `sk-local`); every other source's from 8, but under 20 only a secret unlike ordinary text (6 different
+  characters and, under 16, two of lower case, upper case and digits), so a chosen `sunshine`, `12345678` or `https://` cannot censor
+  every answer in the install. A secret saved with spaces (an app password in four groups) is found without them too. A call's
+  arguments are still scrubbed of every secret from 8, raw.
+- **Prompt lines (owner-approved, verbatim):** the platform prompt's tools block says "Keep credentials out of chat, files you share, and
+  notes you save: if a tool or a person shows you a key, token or password, say you found one and where, but don't repeat it."; the
+  summarizer's instructions say "Never include API keys, tokens, passwords or connection strings in the summary; write [removed: a key]
+  instead." Each is pinned word for word.
+- **Arguments keep their rule:** raw, %-encoded, hex and base64 spellings and the %-decoded rule only (`HeldSecrets.ForArguments`); no
+  other view and no any-case match, so a file's content is never replaced whole. And `write_file` refuses content holding the marker
+  (`[removed: a key]`), and so do `terminal` and `execute_code` for a command or program holding it, all with one sentence whose advice
+  works on a hidden line (name-anchored `sed -i 's|^NAME=.*|NAME=new value|' FILE`, or `echo 'NAME=value' >> FILE`): a masked read is
+  never written back over the value. A past call's arguments in a prompt are shown by the arguments' rule too.
+- **Spellings and views (`HeldSecrets`, answers and prompts only):** raw, %-encoded, hex (any case), base64 and base64url at three
+  alignments, prepared once per listing and found in one `SearchValues` pass. A text that holds one only in another view is replaced
+  whole: %-decoded (up to 3 times), JSON-unescaped, HTML-decoded, ANSI removed, and whitespace removed (searched only for the encodings
+  and for raw secrets of 20+, so a short secret split by a space in prose is not one). Out of scope, said plainly: a secret transformed
+  past these (gzip, base64 of base64, reversed or interleaved text, split across two answers or messages, encrypted). The model does not
+  need to hold a secret to transform it (`cat .env | rev`, a check script that reverses a page): this guards against a secret shown by
+  accident, not against a model steered to smuggle one out. The scan margin is not a bound for a secret over 682 characters spelt all
+  in `\uXXXX`, nor for HTML entities padded with zeros. A hostile page that knows a held secret can blank only its own fetch. Measured: 600 messages of 2 KB against 200 secrets 16 to 21 ms (was 482); one 64 KB secret 15 ms (was 226).
+- **Masking, not refusing:** `KeyShapes.Mask`, eight regexes with `RegexOptions.NonBacktracking`, run in turn: private-key blocks (PEM,
+  PGP, SSH2, PuTTY, base64 PEM), well-known key prefixes (every `LooksLikeAKey` shape, plus Stripe, Slack `xapp-`, `npm_`, age, `ASIA`,
+  Google `ya29.`, Telegram bot tokens, a JWT with its signature), credential headers (`Authorization` after a scheme word, or 16+ opaque
+  characters; the API-key header family; `Cookie`; quoted and JSON-escaped names only with a quoted value), credential fields
+  (`access_token`, `client_secret`, `aws_secret_access_key`, `password`, `auth` and the rest, with a name prefix such as `db_` or
+  `spring.datasource.`, in JSON, YAML, INI or code; an unquoted value spares identifiers and dotted references with no digit
+  (`cancellationToken`, `response.data.token`, `process.env.JWT_SECRET!`), lower-case words and phrases, and paths), UPPER_SNAKE env
+  lines whose name ENDS in secret, token, password, API key, access key, private key, secret key or credentials (sparing paths, phrases
+  and plain words of up to 12 letters; `SECRET_MANAGER_REGION` and `TOKEN_ENDPOINT` are not credentials), user-info passwords, connection-string
+  passwords (quoted too; only with a host, user, database or port on the line), Azure `AccountKey`, and credential query parameters (a
+  password at any length, an OAuth `code` from 16, others from 8). Spared: a marker, a bracketed placeholder (`{your_password}`,
+  `<token>`, `${VAR}`), a placeholder (`YOUR_API_KEY`, `********`), a number, and for the looser rules a plain word or phrase (so a dev
+  `postgres://app:app@localhost` or `Password=app` reads back as written), an address or code; an unanchored value must be opaque (a 16-character run mixing letters and
+  digits or cases). 1 MB of hostile input: 12 to 350 ms on APPSVR2 (40,000 connection-string matches is the slowest). The address check
+  (`LooksLikeAKey`, `Carries`) is unchanged.
+- **Logs:** counts (held secrets, key shapes) and error types only.
+- **Not built here, accepted:** the paste check (release-1 Ruling 9); the model's own reply, deltas and unposted text are not cleaned (it
+  can only repeat what it saw, which was cleaned); prompts are not key-shape masked, and tool results stored before P1 stay as stored;
+  bytes of files a tool shares (`share_file`) are not scanned (follow-up card: mask text files at share time). `AllSecretsAsync` is not
+  cached (a few milliseconds a listing), so nothing outlives a secret change or a delete.
+- **Tests:** `KeyShapeMaskTests` and `SecretFormsTests` (Core); `SecretScrubSpecs` (Bobcat) and
+  `ConnectionAccessSpecs.a_token_the_service_sends_back_is_not_in_the_tools_answer`, `PromptCheckTests` (Web). The first spec scans recorded
+  spans for real (`SpansSeen > 0`).
+
 ---
 
 ### Task T5 [Opus]: The secret card (server), its address, and the destination it adds
 
 Needs T3, T4 and D1. **Brief: release-1 Task 4 without Ruling 12** (that is R12), with these deltas.
+
+- **From P1 (reviews 1 and 2):** the card refuses a secret over a size cap (64 KB is far more than any token; every held secret is
+  searched for in every answer and prompt, so its size is a cost on every step), and a weak short one: under 8 characters, or under 16
+  of one character class (it would match ordinary text, and is not taken out of answers anyway).
+- **From P1 (review 3, R5): scrub a turn of its own org's secrets, not every org's.** A turn's answers, prompts and arguments are cleaned
+  of its OWN org's connection secrets plus the install-level secrets (provider keys, search keys, the sandbox and egress tokens), not
+  of every connection in the install (`ConnectionStore.AllSecretsAsync` today). Keep the weak-secret refusal at save time. The reason is
+  an install-wide censorship vector: once anyone can save a connection, a person in one org who saves a common value (`admin123`,
+  `Password1`, `https://github.com`, `application/json`, or a common string of 20+ characters with a space in it) would cut it out of
+  every tool answer and prompt in the install, blank whole answers through the whitespace view, and make every `write_file` holding it
+  refuse. No code in P1: there is no save endpoint yet.
+- **Later card (review 3, R6):** a file that genuinely holds the marker (`[removed: a key]`: this feature's own source, its docs, a file
+  an earlier write corrupted) can never be written whole by `write_file`, nor by `terminal` or `execute_code`. Allow a write when the
+  file on disk already holds at least as many markers; tell the terminal how to split the literal.
 
 **Files (added):** none beyond Task 4's; `ConnectionStore.SaveAsync` gains the destination parameter.
 
@@ -1031,6 +1110,9 @@ Commit `feat(home-assistant): an entity allow and deny list on your Home Assista
 | Secret route 403, admin | Only an admin can let Meshstead reach {host}:{port} on your network. Once an admin has connected something at that address, you can connect it too. |
 | Secret route 409 | Someone else was connecting at the same moment. Try again. |
 | `CheckAsync` problems | Home Assistant didn't accept that token. Make a new long-lived access token and try again. · That address doesn't answer like Home Assistant. Check the address and the port. · Home Assistant couldn't be reached at that address. Check the address and that Home Assistant is running. |
+| Prompt whose held secrets can't be listed (P1; the turn fails, nothing is sent) | The conversation couldn't be checked for keys, so it wasn't sent; ask again. |
+| Where a held secret or a key shape was, in a tool's answer or a prompt (P1; the arguments' marker) | [removed: a key] |
+| A tool's answer whose held secrets can't be listed (P1; the arguments' marker, the outcome kept) | [removed: could not be checked for keys] |
 | `ask_for_secret` results | {DisplayName} is connected. Its tools can use it now. · {DisplayName} is connected. This agent doesn't have the {DisplayName} tools yet: an admin can add them in Admin → Agents. · No {DisplayName} connection was saved. |
 | "May not reach now" (`ConnectionUse.Refusal` and the connector refusal, only when connecting again mends it: the entry was removed, or the address moved off its pin) | Meshstead may not reach {host}:{port} now: its address changed or an admin removed it. Connect {DisplayName} again. |
 | "Won't help" (the connector refusal for an address this server never reaches: its own machine, loopback, the compose subnet, a catalog host answering a private or 0.0.0.0 address; a reconnect would burn a long-lived token for nothing) | {host}:{port} is not an address Meshstead may reach from this server. Connecting {DisplayName} again won't help. |

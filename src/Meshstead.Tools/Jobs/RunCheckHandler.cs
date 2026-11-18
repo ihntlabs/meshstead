@@ -2,6 +2,7 @@ using System.Text;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Microsoft.Extensions.Logging;
 using Wolverine.Persistence;
 
@@ -92,9 +93,10 @@ public static class RunCheckHandler
     private static async Task<CheckResult> RunAsync(RunCheck check, WebFetchTool web, ISandboxClient sandbox, ILogger logger, CancellationToken ct)
     {
         IReadOnlyList<string> known;
+        HeldSecrets content;
         try
         {
-            known = await web.KnownSecretsAsync(ct);
+            (known, content) = await web.SecretsAsync(ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -117,8 +119,11 @@ public static class RunCheckHandler
         // The note is shown first, in the same 16,000 characters, so what is kept of the output is what is left.
         var room = JobLimits.MaxCheckOutputChars - (note is null ? 0 : note.Length + 1);
 
-        if (check.Script is not { } script) return CheckResult.Found(Shared(check.Fetch, pages, room), note);
-        var ran = await ScriptAsync(check, script, pages, sandbox, logger, room, ct);
+        // What the check brought in is cleaned as a tool's answer is (AnswerText), before it is cut, hashed, kept or posted. A script reads
+        // the pages as they came: its output is what is cleaned.
+        string Clean(string text) => AnswerText.Clean(text, content, out _, out _);
+        if (check.Script is not { } script) return CheckResult.Found(Shared(check.Fetch, [.. pages.Select(Clean)], room), note);
+        var ran = await ScriptAsync(check, script, pages, sandbox, logger, room, Clean, ct);
         return ran.Output is null ? ran : ran with { Note = note };
     }
 
@@ -176,7 +181,7 @@ public static class RunCheckHandler
     /// stopped, or the sandbox failed after the files were written), the workspace is deleted here too, as best it can be.
     /// </summary>
     private static async Task<CheckResult> ScriptAsync(RunCheck check, string script, IReadOnlyList<string> pages, ISandboxClient sandbox,
-        ILogger logger, int room, CancellationToken ct)
+        ILogger logger, int room, Func<string, string> clean, CancellationToken ct)
     {
         // No sandbox is set up on this install: the job asks for what it can't have (job_manage refuses such a script before its card).
         if (sandbox is NoSandboxClient) return CheckResult.Failed(CheckFaults.Own, NoSandboxClient.NotSetUp);
@@ -191,7 +196,7 @@ public static class RunCheckHandler
             answered = true;
             return run.End switch
             {
-                RunEnd.Exited when run.ExitCode == 0 => CheckResult.Found(Cap(run.Stdout, room)),
+                RunEnd.Exited when run.ExitCode == 0 => CheckResult.Found(Cap(clean(run.Stdout), room)),
                 RunEnd.Exited => CheckResult.Failed(CheckFaults.Own, ExitedWith(run.ExitCode)),
                 RunEnd.TimedOut => CheckResult.Failed(CheckFaults.Own, TookTooLong),
                 RunEnd.OutOfMemory => CheckResult.Failed(CheckFaults.Own, OutOfMemory),
