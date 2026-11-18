@@ -278,12 +278,16 @@ public class SecretFormsTests
     [Fact]
     public void a_calls_arguments_are_not_wiped_by_a_view_of_them()
     {
-        var file = Args(new { path = "notes/a.txt", content = "Long notes...\nThe sun shines; the sun shine was nice.\nphone 1234 5678\nmodel: lm-\n studio" });
+        // An upper-cased copy and base64 wrapped over lines: views an answer has, which a write must not get.
+        var wrapped = string.Join("\n", Convert.ToBase64String(Encoding.UTF8.GetBytes(Token)).Chunk(16).Select(c => new string(c)));
+        var file = Args(new { path = "notes/a.txt", content = "Long notes...\nThe sun shines; the sun shine was nice.\nphone 1234 5678\nmodel: lm-\n studio\n"
+            + $"id {Token.ToUpperInvariant()}\nblob:\n{wrapped}\nend" });
 
-        SecretForms.Scrub(file, ["sunshine", "12345678", "lm-studio", Token.ToUpperInvariant()]).ShouldBeSameAs(file);
+        SecretForms.Scrub(file, ["sunshine", "12345678", "lm-studio", Token]).ShouldBeSameAs(file);
         // The same content as an answer is not wiped either, by short secrets split across a space (D3).
         var text = JsonDocument.Parse(file).RootElement.GetProperty("content").GetString()!;
         SecretForms.ScrubContent(text, Held("Ab3dEf9hIj"), out _).ShouldBeSameAs(text);
+        SecretForms.ScrubContent(text, Held(Token), out _).ShouldBe(SecretForms.Removed, "the control: as an answer, the views find it");
         SecretForms.ScrubContent("code Ab3dE f9hIj here", Held("Ab3dEf9hIj"), out _).ShouldBe("code Ab3dE f9hIj here");
     }
 
