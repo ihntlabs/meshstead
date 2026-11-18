@@ -172,7 +172,7 @@ as an error.
 - *Usage.* Admin → Usage shows the tokens each agent used per day.
 
 ```bash
-Meshstead__Turns__MaxSteps=12              # tool steps one message may take
+Meshstead__Turns__MaxSteps=60              # tool steps one message may take
 Meshstead__Approvals__ExpireHours=24       # an approval nobody gives is declined after this
 Meshstead__Compaction__Threshold=0.75      # summarize at this share of the context window
 Meshstead__Compaction__AssumedWindow=32000 # used when neither the agent nor the provider gives a window

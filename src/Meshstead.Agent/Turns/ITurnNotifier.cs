@@ -73,6 +73,13 @@ public static class TurnNotices
     /// <summary>What people are told when an agent's turn fails.</summary>
     public static string FailureMessage(string agentName) => $"{agentName} couldn't answer just now — try again.";
 
+    /// <summary>
+    /// What people are told when a turn used every step it was allowed and still gave no answer: what happened, and that saying
+    /// so carries on (the next turn reads the steps already taken).
+    /// </summary>
+    public static string StepLimitMessage(string agentName, int steps) =>
+        $"{agentName} used up its {steps} {(steps == 1 ? "step" : "steps")} on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
+
     /// <summary>Live updates are best-effort: a notification failure never fails or reopens a turn.</summary>
     public static async Task NotifyAsync(ILogger logger, Func<Task> send)
     {

@@ -241,7 +241,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         turns.CommitDelays = CommitRetry.ProductionDelays;
         // One attempt per provider call unless a test asks for retries, so failure tests see one failure.
         turns.RetryDelays = [];
-        turns.MaxSteps = 12;
+        turns.MaxSteps = new TurnSettings().MaxSteps;
         turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         turns.ApprovalLifetime = TurnSettings.DefaultApprovalLifetime;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();

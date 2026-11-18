@@ -117,6 +117,8 @@ public static class DecideNextHandler
         // What the model may call this step. The step past the limit is offered nothing, so it must answer. A listening turn is
         // an invited agent's turn: it is offered what a named one is.
         var atLimit = cmd.Step > settings.MaxSteps;
+        // What people are told when this step fails the turn, when it is not the plain "couldn't answer" (the step limit says so).
+        string? failureMessage = null;
         var ticked = catalog.For(agent.Tools);
         // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
         // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below. A turn a job's check woke
@@ -362,6 +364,7 @@ public static class DecideNextHandler
             // A hard stop: the step past the limit gave no answer, and there is never another step. A listening turn here has used
             // tools, so it fails as a named one does rather than passing in silence.
             var reason = $"step limit: no answer after {settings.MaxSteps} tool steps";
+            failureMessage = TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, sourceTags, now,
                 UnpostedText: unposted, ReadPrivate: readPrivate));
@@ -489,7 +492,7 @@ public static class DecideNextHandler
                 if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
                 return;
             }
-            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, TurnNotices.FailureMessage(agent.DisplayName), reason));
+            await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, failureMessage ?? TurnNotices.FailureMessage(agent.DisplayName), reason));
         }
     }
 

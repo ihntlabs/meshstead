@@ -16,6 +16,8 @@ public class TurnConfigurationTests
         var turns = TurnConfiguration.Read(Config());
         turns.Timeout.ShouldBe(TurnSettings.DefaultTimeout);
         turns.MaxSteps.ShouldBe(new TurnSettings().MaxSteps);
+        // Pinned to the number: 12 stopped any build or research task part-way; Hermes has no cap at all.
+        turns.MaxSteps.ShouldBe(60);
         turns.ApprovalLifetime.ShouldBe(TurnSettings.DefaultApprovalLifetime);
     }
 
