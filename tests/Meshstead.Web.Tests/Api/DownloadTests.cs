@@ -171,8 +171,16 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text($"SHARED-ONLY-{marker}", $"shared-only-{marker}.txt"));
         await f.SeedFileAsync(org.Second, scope, SeedFile.Text($"WORK-{marker}", $"work-{marker}.txt"), tags: ["work"]);
         await f.SeedListAsync(org.Id, scope, "Open list", org.Admin, "anyone may read this");
+        var workList = (await f.SeedListAsync(org.Id, scope, $"Work {marker}", org.Admin, $"WORK-LIST-{marker}")).Id;
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var work = (await session.LoadAsync<SharedList>(workList))!;
+            work.Tags = ["work"];
+            session.Update(work);
+            await session.SaveChangesAsync();
+        }
 
-        // A plain member is on neither the person-scoped file nor the tag rule: nothing of either is anywhere in their zip.
+        // A plain member is on neither the person-scoped file nor the tag rule: nothing of any of them is anywhere in their zip.
         var asMember = await GetAsync(org.Member, $"/api/rooms/{org.Room}/download");
         asMember.Status.ShouldBe(200);
         var seen = Entries(asMember.Body);
@@ -188,8 +196,10 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
             "chats/01 First chat/shared-only-" + marker + ".txt",
             "chats/02 Second chat/work-" + marker + ".txt",
             "lists/Open list.md",
+            "lists/Work " + marker + ".md",
             "workspace.zip",
         ]);
+        Text(asOnRule[$"lists/Work {marker}.md"]).ShouldContain($"WORK-LIST-{marker}");
         Text(asOnRule[$"chats/01 First chat/shared-only-{marker}.txt"]).ShouldBe($"SHARED-ONLY-{marker}");
         Text(asOnRule[$"chats/02 Second chat/work-{marker}.txt"]).ShouldBe($"WORK-{marker}");
     }

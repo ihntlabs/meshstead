@@ -81,7 +81,8 @@ public static class Workspaces
 
     /// <summary>
     /// Marks the workspace as holding what this call's turn has read (<see cref="ToolCallScope.SourceTags"/>). Called by a
-    /// changing tool before the sandbox. Only ever adds.
+    /// changing tool before the sandbox. Only ever adds. The first change always leaves a record, tags or none: a workspace with no
+    /// record has never been changed.
     /// A conflict with another call doing the same is retried from a fresh read; when it can't be written, this throws a
     /// <see cref="WorkspaceRecordException"/> saying <see cref="TaintFailedText"/>, and the change is not made.
     /// </summary>
@@ -109,7 +110,7 @@ public static class Workspaces
             await using var session = store.LightweightSession();
             var taint = await session.LoadAsync<WorkspaceTaint>(workspace.Key, ct);
             var added = tags.Where(t => taint?.Tags.Contains(t, StringComparer.Ordinal) != true).ToList();
-            if (added.Count == 0) return;
+            if (added.Count == 0 && taint is not null) return;
 
             if (taint is null)
             {

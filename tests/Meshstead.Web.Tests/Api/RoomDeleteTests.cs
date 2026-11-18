@@ -221,8 +221,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
         var scope = $"room:{room}";
         var turn = Guid.NewGuid();
-        // After a tagged read, so the workspace has a record of what it was given (an untagged write leaves none).
-        await f.WriteAsync(thread, speaker, audience, $"{marker}.txt", $"written {marker}", turn: turn, callId: "c3", sourceTags: ["notes"]);
+        await f.WriteAsync(thread, speaker, audience, $"{marker}.txt", $"written {marker}", turn: turn, callId: "c3");
 
         var trigger = await f.SeedMessageAsync(thread, speaker, $"asked {marker}");
         await f.SeedMessageAsync(thread, speaker, $"again {marker}");

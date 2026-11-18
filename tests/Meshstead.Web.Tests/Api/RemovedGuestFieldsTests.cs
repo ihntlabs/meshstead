@@ -348,6 +348,46 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         NoLongerHas(typeof(Artifact), "GuestVisible");
     }
 
+    /// <summary>
+    /// A tool run keeps the whole answer it gave (<see cref="ToolRun.Reply"/>, a <see cref="ToolExecuted"/> in Marten's shape), so a run stored
+    /// before the guest fields went carries <c>Reply.GuestVisible</c> and <c>Reply.Parts[n].WrittenWithoutGuest</c>. A redelivery of its call is
+    /// answered from it, as the app reads it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task a_tool_run_stored_with_the_guest_fields_still_answers_its_redelivered_call(bool withTheGuestKeys)
+    {
+        var w = await WorldAsync();
+        var id = ToolRun.IdFor(w.Turn, "c1");
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new ToolRun
+            {
+                Id = id, Tool = "write_file", StartedAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow,
+                Reply = new ToolExecuted(w.Thread, w.Turn, 1, "c1", ToolOutcome.Succeeded, "An answer kept from before the guest flags went.",
+                    $"room:{w.Room}", ["work"], [], false, [new PartOutput(w.Part, TurnPartKinds.File, 1, "File: old.txt", "{}")]),
+            });
+            await session.SaveChangesAsync();
+        }
+        string[][] guestPaths = [["Reply", "GuestVisible"], ["Reply", "Parts", "0", "WrittenWithoutGuest"]];
+        if (withTheGuestKeys)
+            foreach (var path in guestPaths)
+                await SetKeyAsync("mt_doc_toolrun", id, path);
+        foreach (var path in guestPaths)
+            (await StoredAtAsync("mt_doc_toolrun", id, path)).ShouldBe(withTheGuestKeys ? "true" : null, string.Join('.', path));
+
+        var again = await ExecutedAsync(new ExecuteTool(w.Thread, w.Turn, 1, new ToolCall("c1", "write_file", "{}"),
+            new TurnContextWire(w.Org, w.Room, w.Thread, w.Owner, [w.Owner, w.Other], "jules", w.Turn), DateTimeOffset.UtcNow.AddMinutes(1),
+            BudgetSeconds: 210));
+
+        (again.Outcome, again.Content).ShouldBe((ToolOutcome.Succeeded, "An answer kept from before the guest flags went."));
+        again.Tags.ShouldBe(["work"]);
+        again.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(w.Part);
+        NoLongerHas(typeof(ToolExecuted), "GuestVisible");
+        NoLongerHas(typeof(PartOutput), "WrittenWithoutGuest");
+    }
+
     // ---- The world and the mechanics ------------------------------------------------------------------------------------------
 
     /// <summary>

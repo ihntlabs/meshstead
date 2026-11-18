@@ -274,13 +274,10 @@ public class WorkspaceLeakTests(MeshsteadFixture f) : IAsyncLifetime
         for (var round = 0; round < 20; round++)
         {
             var workspace = RoomWorkspace(Guid.NewGuid());
-            // A record already there: an untagged turn writes none, so the earlier write carries a tag of its own.
-            var written = round % 2 == 1;
-            if (written) await TaintAsync(workspace, ["earlier"]);
+            if (round % 2 == 1) await TaintAsync(workspace, []);
             await Task.WhenAll(Task.Run(() => TaintAsync(workspace, ["work"])), Task.Run(() => TaintAsync(workspace, ["health"])));
 
-            (await VisibilityAsync(workspace)).Tags.Order(StringComparer.Ordinal).ToList()
-                .ShouldBe(written ? ["earlier", "health", "work"] : ["health", "work"], $"round {round}");
+            (await VisibilityAsync(workspace)).Tags.Order(StringComparer.Ordinal).ToList().ShouldBe(["health", "work"], $"round {round}");
         }
     }
 
