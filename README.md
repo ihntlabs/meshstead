@@ -329,6 +329,12 @@ the sandbox service (`docker compose restart sandbox`): the seal compares the im
 busy workspace's container can keep the old image indefinitely. Set `MESHSTEAD_HOST_ADDRESSES` first if the machine
 has a public address (see "The connector floor" above): workspaces reach the internet through the same floor.
 
+**Upgrading to the version where shared rooms have network.** After this update, a shared room's commands reach the internet
+whenever Workspace network is on (Admin → Sandbox), as a private chat's do: the one switch governs both, and it is on unless an
+admin turned it off. Nothing is asked of you at the deploy, and no room is told. A room's workspace still has no `sudo` and a
+read-only system. An agent in a shared room that reads a hostile page can be made to send the room's messages and files, other
+people's words included, to any site. If that is not what you want for your org, turn Workspace network off before you deploy.
+
 **Upgrading to the version without guests.** Guests are gone. An org has admins and members. No rebuild is needed.
 
 **Upgrading to the version with chat and room lifecycle.** This version lets people delete a chat or a room, download
