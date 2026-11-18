@@ -403,19 +403,58 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Flag((await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
     }
 
-    [Fact]
-    public async Task a_rule_for_delete_all_does_not_cover_a_command_that_also_force_pushes()
+    [Theory]
+    [InlineData("rm -rf .", "git clean -fd", "rm -rf . && git clean -fd")]
+    [InlineData(":(){ :|:& };:", "git clean -fd", ":(){ :|:& };: ; git clean -fd")]
+    [InlineData("git push --force", "git clean -fd", "git push --force && git clean -fd")]
+    public async Task rules_for_each_danger_never_cover_a_command_that_mixes_in_delete_all_a_fork_bomb_or_a_force_push(string floor, string other, string both)
     {
         var fam = await FamilyAsync();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Start over.", Terminal("c1", "rm -rf ."));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Do one.", Terminal("c1", floor));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Do the other.", Terminal("c1", other));
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Start over, and push.", new FakeStep(Calls: [Terminal("c1", "rm -rf . && git push --force")])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Do both.", new FakeStep(Calls: [Terminal("c1", both)])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
         (turn.OfType<ApprovalRequested>().ShouldHaveSingleItem().StandingKey).ShouldBeNull();
         var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
         (Flag(card, "canApprove"), Flag(card, "canAlwaysAllow")).ShouldBe((true, false));
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["rm -rf ."]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe([floor, other]);
+    }
+
+    [Fact]
+    public async Task a_command_with_two_dangers_runs_without_a_card_when_a_rule_covers_each()
+    {
+        var fam = await FamilyAsync();
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Clean it.", Terminal("c1", "git clean -fd"));
+
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Both.", new FakeStep(Calls: [Terminal("c1", "git reset --hard && git clean -fd")])));
+
+        (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
+        turn.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", "git reset --hard && git clean -fd"]);
+    }
+
+    [Fact]
+    public async Task a_command_with_two_dangers_asks_when_one_has_no_rule_and_always_on_that_card_covers_that_command_next_time()
+    {
+        var fam = await FamilyAsync();
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
+        const string both = "git reset --hard && git clean -fd";
+
+        var card = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Both.", new FakeStep(Calls: [Terminal("c1", both)])), "c1");
+
+        card.StandingKey.ShouldBe("danger:clean+danger:reset-hard");
+        Flag((await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard"]);
+        (await DecideAsync(fam.Jeff, fam.PJThread, card, mode: "always")).ShouldBe(204);
+
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Terminal("c1", both)])));
+
+        var decided = turn.OfType<ApprovalDecided>().ShouldHaveSingleItem();
+        (decided.Mode, decided.Rule).ShouldBe((ApprovalModes.StandingRule, (Guid?)StandingApprovals.IdFor(fam.Jeff, "terminal", card.Target, card.StandingKey!)));
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", both, both]);
     }
 
     [Fact]
