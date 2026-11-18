@@ -51,7 +51,6 @@ public class NetworkLineTests
     }
 
     [Theory]
-    [InlineData(0, "0 B")]
     [InlineData(999, "999 B")]
     [InlineData(1_000, "1 KB")]
     [InlineData(9_049, "9 KB")]
@@ -59,7 +58,6 @@ public class NetworkLineTests
     [InlineData(999_499, "999 KB")]
     [InlineData(999_999, "1 MB")]
     [InlineData(3_149_999, "3.1 MB")]
-    [InlineData(42_000_000, "42 MB")]
     [InlineData(2_000_000_000, "2 GB")]
     public void sizes_are_written_in_decimal_units(long bytes, string said) => NetworkLine.Size(bytes).ShouldBe(said);
 

@@ -21,9 +21,6 @@ public static class NetworkLine
 {
     public const string None = "Network: no connections.";
 
-    /// <summary>What stands for a host that carries something shaped like a key.</summary>
-    public const string HiddenHost = "(a name carrying a key)";
-
     public static string Of(EgressRecord record)
     {
         if (record.Rows.Count == 0 && record.More == 0) return None;
@@ -34,8 +31,7 @@ public static class NetworkLine
 
     private static string Entry(EgressRow row)
     {
-        var hidden = row.Verdict.Refused == EgressRefusal.CarriesKey || row.Host is null;
-        var target = hidden ? HiddenHost : $"{row.Host}:{row.Port.ToString(CultureInfo.InvariantCulture)}";
+        var target = row.HostHidden ? EgressRow.HiddenHost : $"{row.Host}:{row.Port.ToString(CultureInfo.InvariantCulture)}";
         var what = row.Verdict.Refused is { } refused
             ? $"{target} refused: {EgressWire.Says(refused, row.Verdict.Figure)}"
             : $"{target} ↓ {Size(row.Down)} ↑ {Size(row.Up)}";
