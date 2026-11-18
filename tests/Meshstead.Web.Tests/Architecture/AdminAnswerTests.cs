@@ -29,13 +29,15 @@ namespace Meshstead.Web.Tests.Architecture;
 /// tuple, lists (by their <c>IEnumerable&lt;T&gt;</c>, so a Meshstead class that derives from <c>List&lt;T&gt;</c> is read too), arrays,
 /// nullable values, <c>[JsonDerivedType]</c> subtypes, the members of an interface and its base interfaces, and every nested type of a
 /// Meshstead assembly. A name is split into words (<c>PauseReason</c>, <c>pause_reason</c> and <c>ThreadID</c> are read as words), on its
-/// C# spelling and its wire name. A content word (title, text, name, error, reason, output, summary, description, and the rest of
-/// <see cref="ContentWords"/>) bans a member when it is the <i>last</i> word, so <c>JobName</c>, <c>LastError</c> and <c>PauseReason</c>
-/// are found and <c>OutputTokens</c> is not; a job-content word (<see cref="JobContentWords"/>) bans a member wherever it stands. A
+/// C# spelling and its wire name. A content word (title, text, name, error, reason, output, result, stdout, file, summary, and the rest of
+/// <see cref="ContentWords"/>) bans a member that can hold text (a string, a <c>Uri</c>, or a list of them) wherever it stands in the
+/// name, so <c>JobName</c>, <c>LastError</c>, <c>TitleHtml</c> and <c>PauseReason</c> are found; a number, an id, a flag, a date or an enum
+/// cannot hold text, so <c>OutputTokens</c> and <c>ErrorCount</c> pass. A job-content word (<see cref="JobContentWords"/>) bans a member of
+/// any type wherever it stands (<c>InstructionLength</c>). Digits and acronyms split off (<c>Title2</c>, <c>HTMLTitle</c>); <c>-ies</c> folds to <c>-y</c>. A
 /// chat, thread, message, turn or conversation in a name bans a number, an id, a key or a list under it (<c>MessagesCount</c>,
 /// <c>ChatsTotal</c>, <c>ThreadKey</c>, <c>thread_id</c>), whatever the neutral part of the name.
 /// A leaf must be a scalar (numbers, strings, <c>Guid</c>, dates and times, enums) or a Meshstead type: anything else (<c>JsonArray</c>,
-/// <c>IEnumerable</c>, a tuple class, <c>ProblemDetails</c>, <c>object</c>) is read as <c>(opaque T)</c>, since it can hold anything.
+/// <c>IEnumerable</c>, a tuple, <c>ProblemDetails</c>, <c>object</c>) is read as <c>(opaque T)</c>, since it can hold anything.
 /// Every dictionary is flagged, because a map keyed by room or person is a value per room or per person. Each finding names the route
 /// and the field path that reaches it. An endpoint marked <c>[EmptyResponse]</c> answers nothing, and the side effects a tuple carries
 /// after its first element (<c>IStorageAction</c>, <c>IMartenOp</c>, <c>OutgoingMessages</c>, cascaded messages) are not answers.
@@ -46,6 +48,9 @@ namespace Meshstead.Web.Tests.Architecture;
 /// <b>What it cannot do.</b> It judges names and types, not meaning: a field called <c>Status</c> that holds a job's name passes, so does
 /// free text in a neutral name (<c>Warnings</c> is listed, <c>Items</c> would not be), and so does a count per room under a name with
 /// no chat, thread, message or turn in it (<c>(Guid RoomId, int Activity)</c>). It does not read refusal text, hub sends or logs. It
+/// does not read a bare answer that is a scalar or a list of scalars (<c>Task&lt;string&gt;</c> answering a name), nor a method that
+/// returns void or <c>Task</c> and writes its own body to an <c>HttpResponse</c>; no admin endpoint does either today, and one that did
+/// would need its own exact-body test. It
 /// covers the admin-policy routes only. A route that is not admin-policy but can be called by an admin and returns history must be
 /// added to the review by hand: today those are the <c>Audience.InlineGate</c> routes of <see cref="EndpointAuthorizationTests"/> (a
 /// room's owner or any admin: <c>DELETE /api/rooms/{roomId}</c>, <c>DELETE /api/threads/{threadId}</c>, the rename and the approval
@@ -68,23 +73,26 @@ public class AdminAnswerTests
     // ---- the rule ----
 
     /// <summary>
-    /// Words that make a member content when the <i>last</i> word of its name (or its wire name) is one of them, singular or plural: a
-    /// title, text, a name, a file, a note, a stored sentence, the output of a job, the sentence a run failed or paused with. Matching
-    /// the last word, not any word, is what lets <c>OutputTokens</c> and <c>ErrorCount</c> pass while <c>JobOutput</c> and
-    /// <c>LastError</c> are found.
+    /// Words that make a member content when any word of its name (or its wire name) is one of them, singular or plural, and the member
+    /// can hold text (<see cref="CanHoldText"/>): a title, text, a name, a file, a note, a stored sentence, what a job produced, or the
+    /// sentence a run failed or paused with. A number or an id cannot hold text, so <c>OutputTokens</c> and <c>ErrorCount</c> pass
+    /// by type, and <c>JobOutput</c>, <c>LastResult</c>, <c>Stdout</c> and <c>TitleHtml</c> are found by word. (<c>subject</c> is left out:
+    /// it names a person's id on the audit rows.)
     /// </summary>
     private static readonly HashSet<string> ContentWords = new(StringComparer.Ordinal)
     {
         // A title, text or file name (invariant 8).
-        "title", "heading", "text", "body", "content", "note", "comment", "name", "label", "path", "message", "msg",
-        "summary", "description", "detail", "preview", "excerpt", "snippet", "prompt", "soul", "persona",
+        "title", "heading", "caption", "text", "body", "content", "note", "comment", "name", "label", "path", "file", "filename",
+        "message", "msg", "summary", "description", "desc", "detail", "info", "preview", "excerpt", "snippet", "html", "topic",
+        "prompt", "soul", "persona",
         // What a job produced, or the sentence it failed or paused with (decision 5).
-        "output", "reason", "why", "refusal", "error", "exception", "failure", "fault", "problem", "warning",
+        "output", "result", "response", "answer", "reply", "log", "stdout", "stderr", "transcript",
+        "reason", "why", "refusal", "error", "err", "exception", "failure", "fault", "problem", "warning",
         // A job's content by another name.
-        "instruction", "script", "cron", "once", "check",
+        "instruction", "script", "cron", "once", "check", "command", "goal", "query",
     };
 
-    /// <summary>Words that are a job's content wherever they stand in a name: a count of an instruction's words is still about the instruction.</summary>
+    /// <summary>Words that are a job's content in a member of any type, wherever they stand in a name: a count of an instruction's words is still about the instruction.</summary>
     private static readonly HashSet<string> JobContentWords = new(StringComparer.Ordinal) { "instruction", "script", "cron" };
 
     /// <summary>A word that makes a number (a count) a count of history: a number of chats, messages or turns can be kept per chat.</summary>
@@ -106,13 +114,13 @@ public class AdminAnswerTests
         new("AdminStandingApprovalView", "OwnerName", ["GET /api/admin/standing-approvals"],
             "The display name of the person whose rule it is: decision 5 lets an admin see whose a rule is, so any rule can be taken back."),
         new("AdminStandingApprovalView", "Label", ["GET /api/admin/standing-approvals"],
-            "Fixed words from the tool, and null unless the admin may see the rule's target themselves (VisibilityPolicy.CanSee); AdminStandingApprovalTests pin both cases."),
+            "Fixed words from the tool around a host or a list's name, and null unless the admin may see the rule's target themselves (VisibilityPolicy.CanSee); StandingApprovalTests (Authority) pin both cases."),
         new("SoulTemplate", "Title", ["GET /api/admin/soul-templates"],
-            "A starting soul shipped with the product (SoulTemplates.All, a constant list), not anything a person wrote."),
+            "A starting soul shipped with the product (templates/souls/*.md next to the app, read once), not anything a person wrote."),
         new("SoulTemplate", "Summary", ["GET /api/admin/soul-templates"],
-            "The one-line summary of a starting soul shipped with the product (SoulTemplates.All, a constant list), not anything a person wrote."),
+            "The one-line summary of a starting soul shipped with the product (templates/souls/*.md next to the app, read once), not anything a person wrote."),
         new("SoulTemplate", "Soul", ["GET /api/admin/soul-templates"],
-            "The text of a starting soul shipped with the product (SoulTemplates.All, a constant list), not anything a person wrote."),
+            "The text of a starting soul shipped with the product (templates/souls/*.md next to the app, read once), not anything a person wrote."),
         new("RoomView", "Name", ["GET /api/admin/rooms"],
             "A shared room's name, which an admin must read to manage the room's people. This route lists shared rooms only and never a private room; a route that lists other rooms is a new decision."),
         new("ProviderView", "Name", ["GET /api/admin/provider-settings"],
@@ -129,6 +137,8 @@ public class AdminAnswerTests
             "The warnings the sandbox reports about its own setup, plus a fixed sentence when it needs an update: operating facts about the sandbox, not a person's content."),
         new("ThreadDeletionTotal", "Chats", ["GET /api/admin/thread-deletions"],
             "One total for the whole org over a window (Task 3), never per chat, room or person; the exact body is pinned in AdminRoomListsTests, and a per-chat count would need a new field and fail here."),
+        new("PlatformPromptView", "NameLine", ["GET /api/agents/{id}/platform-prompt"],
+            "The line that tells the agent who it is, built from the agent's own display name and its org's name (PromptBuilder.NameLine): admin configuration of the agent and the org, not a person's content."),
         new("PromptBlock", "Title", ["GET /api/agents/{id}/platform-prompt"],
             "The heading of one of the product's own prompt blocks (PlatformPrompt.For), a sentence of the build with placeholders, not a person's content."),
         new("PromptBlock", "Text", ["GET /api/agents/{id}/platform-prompt"],
@@ -215,15 +225,19 @@ public class AdminAnswerTests
         .Where(i => i.IsGenericType && (i.GetGenericTypeDefinition() == typeof(IDictionary<,>) || i.GetGenericTypeDefinition() == typeof(IReadOnlyDictionary<,>)))
         .Select(i => i.GetGenericArguments()).FirstOrDefault();
 
-    /// <summary>The words of a name, lower-case, plurals folded to singular: <c>PauseReason</c>, <c>pause_reason</c> and <c>ThreadIDs</c> split at case, underscore, hyphen and space.</summary>
+    /// <summary>The words of a name, lower-case, plurals folded to singular: <c>PauseReason</c>, <c>pause_reason</c>, <c>HTMLTitle</c> and <c>Title2</c> split at case, acronym, digit, underscore, hyphen and space.</summary>
     private static List<string> Words(string name) =>
-        Regex.Split(name, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|[_\\-\\s]+")
+        Regex.Split(name, "(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])|[_\\-\\s]+")
             .Where(w => w.Length > 0).Select(w => w.ToLowerInvariant())
-            .Select(w => w.Length > 3 && w.EndsWith('s') && !w.EndsWith("ss", StringComparison.Ordinal) ? w[..^1] : w).ToList();
+            .Select(w => w.Length > 4 && w.EndsWith("ies", StringComparison.Ordinal) ? w[..^3] + "y"
+                : w.Length > 3 && w.EndsWith('s') && !w.EndsWith("ss", StringComparison.Ordinal) ? w[..^1] : w).ToList();
 
     private static string Pretty(Type t) => t.IsGenericType
         ? $"{t.Name[..t.Name.IndexOf('`')]}<{string.Join(", ", t.GetGenericArguments().Select(Pretty))}>"
         : t.IsArray ? $"{Pretty(t.GetElementType()!)}[]" : t.Name;
+
+    /// <summary>A member that can write words into the answer: a string, a <c>Uri</c>, or a list or array of them.</summary>
+    private static bool CanHoldText(Type type) => Bare(type) is var t && (t == typeof(string) || t == typeof(Uri) || Elements(t).Any(CanHoldText));
 
     /// <summary>Why a property of this name and type may not be in an admin answer, or null. Both the CLR name and the wire name are read, as words.</summary>
     private static string? BannedBecause(string clrName, string? wireName, Type type)
@@ -235,8 +249,9 @@ public class AdminAnswerTests
             // Dates, times, flags and enums say when or whether, or one of a fixed few, not what: LastMessageAt, HasMessages, PauseReason
             // as an enum and MessageKind are neither text nor a handle on a chat.
             if (IsDateOrTime(type) || Bare(type) == typeof(bool) || Bare(type).IsEnum) continue;
-            if (ContentWords.Contains(words[^1])) return $"\"{name}\" is a title, text, a name, a job's content, output or the sentence a failure or pause left";
             if (words.FirstOrDefault(JobContentWords.Contains) is { } jc) return $"\"{name}\" is about a job's {jc}";
+            if (CanHoldText(type) && words.FirstOrDefault(ContentWords.Contains) is { } cw)
+                return $"\"{name}\" holds text and has the content word \"{cw}\" in it: a title, a name, a job's content or output, or the sentence a failure or pause left";
 
             if (IsNumber(type))
             {
@@ -264,8 +279,8 @@ public class AdminAnswerTests
         void Flag(string property, string why) => w.Found.Add(new Finding(route, path, where, property, why));
 
         if (IsScalar(t)) return;
-        if (t == typeof(object) || t.Namespace?.StartsWith("System.Text.Json", StringComparison.Ordinal) == true
-            || t == typeof(byte[]) || t == typeof(Type))
+        // byte[] is an array of scalars that is a file's bytes; Type is nothing an answer should carry.
+        if (t == typeof(byte[]) || t == typeof(Type))
         {
             Flag($"(opaque {Pretty(t)})", $"a {Pretty(t)} cannot be read for what it holds");
             return;
@@ -280,7 +295,6 @@ public class AdminAnswerTests
             Visit(value, owner, member, path + "[value]", route, seen, w);
             return;
         }
-        if (t.IsValueType && typeof(ITuple).IsAssignableFrom(t)) { foreach (var a in t.GetGenericArguments()) Visit(a, owner, member, path, route, seen, w); return; }
         if (Elements(t) is { Length: > 0 } elements)
         {
             foreach (var e in elements) Visit(e, owner, member, path + "[]", route, seen, w);
@@ -288,7 +302,8 @@ public class AdminAnswerTests
         }
         if (!IsOurs(t))
         {
-            // IResult, ProblemDetails, KeyValuePair, Tuple, Lazy, IAsyncEnumerable, a non-generic IEnumerable, Hashtable: each can hold anything.
+            // object, JsonElement, JsonNode, IResult, ProblemDetails, KeyValuePair, a tuple (it loses its element names), Lazy, IAsyncEnumerable,
+            // a non-generic IEnumerable, Hashtable: each can hold anything.
             Flag($"(opaque {Pretty(t)})", $"a {Pretty(t)} is neither a scalar nor a Meshstead type, so it cannot be read for what it holds");
             return;
         }
@@ -386,7 +401,7 @@ public class AdminAnswerTests
 
     public sealed record NestedContent(Guid Id, string? Reason);
     public sealed record Quiet(Guid Id, int Calls, string Schedule, string OwnerName, NestedContent? Last);
-    public sealed record WireRenamed([property: JsonPropertyName("title")] string Heading);
+    public sealed record WireRenamed([property: JsonPropertyName("title")] string Value);
     public sealed record PerChat(Guid Id, int MessageCount, Guid LastTurnId);
     public sealed record Clean(Guid Id, string Agent, long TokensToday, DateTimeOffset At);
     public sealed record SideMessage(string Text);
@@ -441,12 +456,12 @@ public class AdminAnswerTests
     public sealed record PThreadTitle(Guid Id, string ThreadTitle);
     public sealed record PRoomName(Guid Id, string RoomName);
     public sealed record PInstructionLength(Guid Id, int InstructionLength);
-    public sealed record PWirePauseReason(Guid Id, [property: JsonPropertyName("pause_reason")] string? Why);
+    public sealed record PWirePauseReason(Guid Id, [property: JsonPropertyName("pause_reason")] string? Code);
     public sealed record PFailure(Guid Id, string? Failure);
     public sealed record PConversationId(Guid Id, Guid ConversationId);
     public sealed record PThreadKey(Guid Id, Guid ThreadKey);
     public sealed record PThread_Id(Guid Id, Guid Thread_Id);
-    public sealed record PWireThreadId(Guid Id, [property: JsonPropertyName("thread_id")] Guid Conversation);
+    public sealed record PWireThreadId(Guid Id, [property: JsonPropertyName("thread_id")] Guid Conv);
     public sealed record PGuidThread(Guid Id, Guid Thread);
     public sealed record PGuidChat(Guid Id, Guid? Chat);
     public sealed record PMessageIds(Guid Id, List<Guid> MessageIds);
@@ -458,6 +473,18 @@ public class AdminAnswerTests
     public sealed record PDoubleTurns(Guid Id, double TurnsPerDay);
     public sealed record PDecimalThreads(Guid Id, decimal ThreadAverage);
     public sealed record PChatCountPerRoom(Guid Id, int ChatCountPerRoom);
+    public sealed record PLastResult(Guid Id, string? LastResult);
+    public sealed record PStdout(Guid Id, string? Stdout);
+    public sealed record PLogs(Guid Id, string? Logs);
+    public sealed record PResponse(Guid Id, string? Response);
+    public sealed record PCommand(Guid Id, string? Command);
+    public sealed record PFile(Guid Id, string? File);
+    public sealed record PFilename(Guid Id, string? Filename);
+    public sealed record PTitleHtml(Guid Id, string? TitleHtml);
+    public sealed record PErrorInfo(Guid Id, string? ErrorInfo);
+    public sealed record PTitle2(Guid Id, string? Title2);
+    public sealed record PSummaries(Guid Id, List<string> Summaries);
+    public sealed record PHtmlTitle(Guid Id, string? HTMLTitle);
     public sealed record PJsonArray(Guid Id, System.Text.Json.Nodes.JsonArray Stuff);
     public sealed record PJsonValue(Guid Id, System.Text.Json.Nodes.JsonValue Stuff);
     public sealed record PJsonNode(Guid Id, System.Text.Json.Nodes.JsonNode? Stuff);
@@ -489,8 +516,8 @@ public class AdminAnswerTests
 
     // Probe members that pass: neutral names, scalars, and the words that sit beside a content word without being one.
     public sealed record PPass(
-        Guid Id, Guid Owner, Guid RoomId, Guid PersonId, Guid CallId, string Agent, string Schedule, string State, string TimeZone, int Calls, int Replies,
-        int Returns, long TokensToday, long OutputTokens, int ErrorCount, int Runs, bool Running, bool HasMessages, DateTimeOffset LastMessageAt,
+        Guid Id, Guid Owner, Guid RoomId, Guid PersonId, Guid CallId, Guid? Subject, string Agent, string Schedule, string State, string TimeZone, int Calls, int Replies,
+        int Returns, long TokensToday, long OutputTokens, int ErrorCount, int ResultCount, int LogCount, bool HasFile, int Runs, bool Running, bool HasMessages, DateTimeOffset LastMessageAt,
         DateTimeOffset? LastRunAt, TimeSpan Late, Uri? Home, Clean? Nested, List<Clean> Rows);
 
     private static List<Finding> FindingsIn(Type answer)
@@ -596,7 +623,7 @@ public class AdminAnswerTests
 
         NamesFound(endpoints, "BannedFixture.Nested").ShouldBe(["NestedContent.Reason", "Quiet.OwnerName"], ignoreOrder: true,
             "a banned name in a type nested in a list in a Task is found, and so is OwnerName (a name); Schedule and Calls are not (the schedule in words is an operating fact)");
-        NamesFound(endpoints, "BannedFixture.Wire").ShouldBe(["WireRenamed.Heading"], "a property renamed on the wire to a banned name is found");
+        NamesFound(endpoints, "BannedFixture.Wire").ShouldBe(["WireRenamed.Value"], "a property renamed on the wire to a banned name is found, though its C# name (Value) is not banned");
         NamesFound(endpoints, "BannedFixture.Chatty").ShouldBe(["PerChat.MessageCount", "PerChat.LastTurnId"], ignoreOrder: true,
             "a per-chat count and a turn id are found; the cascaded message after the first element is not an answer");
         NamesFound(endpoints, "BannedFixture.Map").ShouldBe(["BannedFixture.Map.(map of Guid to Clean)"], "a map is a value per key");
@@ -624,20 +651,32 @@ public class AdminAnswerTests
             [typeof(PErrorMessage)] = "ErrorMessage", [typeof(PSummary)] = "Summary", [typeof(PDescription)] = "Description", [typeof(PDetails)] = "Details",
             [typeof(PPrompt)] = "Prompt", [typeof(PMsg)] = "Msg", [typeof(PMessage)] = "Message", [typeof(PTitles)] = "Titles", [typeof(PNames)] = "Names",
             [typeof(PInstructions)] = "Instructions", [typeof(PThreadTitle)] = "ThreadTitle", [typeof(PRoomName)] = "RoomName",
-            [typeof(PInstructionLength)] = "InstructionLength", [typeof(PWirePauseReason)] = "Why", [typeof(PFailure)] = "Failure",
-            [typeof(PConversationId)] = "ConversationId", [typeof(PThreadKey)] = "ThreadKey", [typeof(PThread_Id)] = "Thread_Id", [typeof(PWireThreadId)] = "Conversation",
+            [typeof(PInstructionLength)] = "InstructionLength", [typeof(PWirePauseReason)] = "Code", [typeof(PFailure)] = "Failure",
+            [typeof(PConversationId)] = "ConversationId", [typeof(PThreadKey)] = "ThreadKey", [typeof(PThread_Id)] = "Thread_Id", [typeof(PWireThreadId)] = "Conv",
             [typeof(PGuidThread)] = "Thread", [typeof(PGuidChat)] = "Chat", [typeof(PMessageIds)] = "MessageIds", [typeof(PRunIdText)] = "RunId",
             [typeof(PMessagesCount)] = "MessagesCount", [typeof(PChatsTotal)] = "ChatsTotal", [typeof(PMsgCount)] = "MsgCount", [typeof(PFloatChats)] = "Chats",
             [typeof(PDoubleTurns)] = "TurnsPerDay", [typeof(PDecimalThreads)] = "ThreadAverage", [typeof(PChatCountPerRoom)] = "ChatCountPerRoom",
             [typeof(PPrivateInclude)] = "Title",
             [typeof(PInterface)] = "Title", [typeof(PInterfaceBase)] = "Title", [typeof(PPoly)] = "Title",
             [typeof(PCustomCollection)] = "Reason",
+            [typeof(PLastResult)] = "LastResult", [typeof(PStdout)] = "Stdout", [typeof(PLogs)] = "Logs", [typeof(PResponse)] = "Response",
+            [typeof(PCommand)] = "Command", [typeof(PFile)] = "File", [typeof(PFilename)] = "Filename", [typeof(PTitleHtml)] = "TitleHtml",
+            [typeof(PErrorInfo)] = "ErrorInfo", [typeof(PTitle2)] = "Title2", [typeof(PSummaries)] = "Summaries",
+            [typeof(PHtmlTitle)] = "HTMLTitle", // read as html + title only because an acronym splits from the word after it
         };
         var missed = caught.Where(c => !FindingsIn(c.Key).Any(f => f.Property == c.Value)).Select(c => $"{c.Key.Name} ({c.Value})").ToList();
         missed.ShouldBeEmpty("the rule passes names it must catch:\n");
 
         FindingsIn(typeof(PPass)).Select(f => f.Property).ShouldBeEmpty(
-            "OutputTokens, ErrorCount, Runs, HasMessages, LastMessageAt, RoomId, CallId, Schedule and the like are operating facts and pass");
+            "OutputTokens, ErrorCount, ResultCount, HasFile, Runs, HasMessages, LastMessageAt, RoomId, CallId, Subject, Schedule and the like are operating facts and pass: only a member that can hold text is read for a content word");
+
+        // A wire name is read on its own: the C# names of the three wire probes are not banned, so only the wire name can trip them.
+        BannedBecause("Value", null, typeof(string)).ShouldBeNull();
+        BannedBecause("Code", null, typeof(string)).ShouldBeNull();
+        BannedBecause("Conv", null, typeof(Guid)).ShouldBeNull();
+        BannedBecause("Value", "title", typeof(string)).ShouldNotBeNull();
+        BannedBecause("Code", "pause_reason", typeof(string)).ShouldNotBeNull();
+        BannedBecause("Conv", "thread_id", typeof(Guid)).ShouldNotBeNull();
     }
 
     [Fact]
