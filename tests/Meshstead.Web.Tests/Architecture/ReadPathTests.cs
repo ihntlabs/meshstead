@@ -1,4 +1,5 @@
 using Meshstead.Artifacts;
+using Meshstead.Connections;
 using Meshstead.Rooms;
 using Meshstead.Jobs;
 using Meshstead.Skills;
@@ -45,6 +46,10 @@ public class ReadPathTests
             "Jobs are read only through JobStore, which applies the owner and the org (and the org's switch, for what is due)."),
         new(typeof(InternalDestination), typeof(InternalDestinations), StoreReads.AnyRead,
             "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds. (The admin's remove also has Wolverine load one by id, to delete it: the next test pins that as the only such load.)"),
+        new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
+            "Connections are read only through ConnectionStore, which finds one by org, owner and kind, and opens its secret only for the record it was sealed for."),
+        new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
+            "A connection's sealed secret is read only through ConnectionStore, which opens it only for the connection it was sealed for."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -81,7 +86,8 @@ public class ReadPathTests
         }
     }
 
-    public static TheoryData<string> DeclarativelyGuarded() => new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name);
+    public static TheoryData<string> DeclarativelyGuarded() =>
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]
