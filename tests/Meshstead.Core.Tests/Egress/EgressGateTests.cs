@@ -29,6 +29,7 @@ public class EgressGateTests
         var room = row == "a shared room's command (allowed)";
         var key = room ? EgressHarness.Room : EgressHarness.Person;
         using var window = row == "no command running" ? null : await gate.OpenAsync(key, room ? EgressHarness.Shared : null);
+        using var roomWindow = row == "over the attempt rate" ? await gate.OpenAsync(EgressHarness.Room, EgressHarness.Shared) : null;
         if (row == "over the attempt rate")
             (await gate.AskAsync("pypi.test", port: 22)).Answer.ShouldBe("NO Port 22"); // takes the workspace's one attempt
 
@@ -48,6 +49,9 @@ public class EgressGateTests
             "a name carrying the egress token" => "NO CarriesKey",
             _ => "OK",
         });
+        // The attempt cap is the workspace's own: the flooded workspace's neighbour (a shared room's) is not slowed by it.
+        if (row == "over the attempt rate")
+            (await gate.AskAsync("pypi.test", port: 22, key: EgressHarness.Room)).Answer.ShouldBe("NO Port 22");
         if (row is "allowed (control)" or "a shared room's command (allowed)")
         {
             gate.Resolver.Lookups.ShouldBe(["pypi.test"]);
@@ -58,7 +62,7 @@ public class EgressGateTests
             gate.Resolver.Lookups.ShouldBeEmpty();
             gate.Dial.Calls.ShouldBeEmpty();
         }
-        gate.Policies.Reads.ShouldBe(window is null ? 0 : 1);
+        gate.Policies.Reads.ShouldBe((window is null ? 0 : 1) + (roomWindow is null ? 0 : 1));
     }
 
     /// <summary>

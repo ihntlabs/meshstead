@@ -40,7 +40,7 @@ public class EgressDecisionTests
         { "no command running outranks a name carrying a key", Person, NoWindow, EgressKind.Connect, 443, true, true, 0, None, EgressRefusal.NoCommand },
         { "a name carrying a key", Person, On, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
         { "a name carrying a key, in a room's workspace with network off", Room, Off, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
-        { "over the attempt rate", Person, On, EgressKind.Connect, 443, false, true, 0, None, EgressRefusal.TooFast },
+        { "over the attempt rate, a room's workspace", Room, On, EgressKind.Connect, 443, false, true, 0, None, EgressRefusal.TooFast },
         { "workspace network off for the org", Person, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
         { "workspace network off for the org, a room's workspace", Room, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
         { "a scratch run's workspace, network on", Scratch, On, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },

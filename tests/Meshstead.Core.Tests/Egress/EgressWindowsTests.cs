@@ -23,13 +23,17 @@ public class EgressWindowsTests
         return c.Admit(EgressKind.Connect, "pypi.test", 443, overRate: false, maxOpen: 64);
     }
 
-    [Fact]
-    public async Task an_open_tunnel_is_cut_when_the_last_command_ends()
+    /// <summary>A tunnel never outlives the commands it was decided under, in a person's workspace and in a shared room's alike.</summary>
+    [Theory]
+    [InlineData("a person's workspace")]
+    [InlineData("a shared room's workspace")]
+    public async Task an_open_tunnel_is_cut_when_the_last_command_ends(string workspace)
     {
         await using var gate = await EgressHarness.StartAsync();
-        var first = await gate.OpenAsync();
-        var second = await gate.OpenAsync();
-        using var asked = await gate.AskAsync("pypi.test");
+        var (key, room) = workspace == "a shared room's workspace" ? (EgressHarness.Room, EgressHarness.Shared) : (EgressHarness.Person, EgressHarness.Private);
+        var first = await gate.OpenAsync(key, room);
+        var second = await gate.OpenAsync(key, room);
+        using var asked = await gate.AskAsync("pypi.test", key: key);
         asked.Answer.ShouldBe("OK");
 
         first.Dispose();
@@ -183,14 +187,20 @@ public class EgressWindowsTests
     [Theory]
     [InlineData("two commands that are on (control)", null)]
     [InlineData("one command that is on and one that is off", EgressRefusal.Off)]
+    [InlineData("one command that is off and then one that is on", EgressRefusal.Off)]
     public async Task a_connection_is_allowed_only_when_every_command_it_counts_for_allows_it(string row, EgressRefusal? expected)
     {
         var policies = new Policies();
         policies.ByRoom[PrivateOff] = EgressPolicy.Off;
         var windows = new EgressWindows(policies);
-        using var a = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, EgressHarness.Private, default);
-        var other = row == "one command that is on and one that is off" ? PrivateOff : EgressHarness.Shared;
-        using var b = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, other, default);
+        var (firstRoom, secondRoom) = row switch
+        {
+            "one command that is on and one that is off" => (EgressHarness.Private, PrivateOff),
+            "one command that is off and then one that is on" => (PrivateOff, EgressHarness.Private),
+            _ => (EgressHarness.Private, EgressHarness.Shared),
+        };
+        using var a = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, firstRoom, default);
+        using var b = await windows.OpenAsync(EgressHarness.Person, EgressHarness.Org, secondRoom, default);
 
         (Decided(windows, EgressHarness.Person)?.Refused).ShouldBe(expected);
     }

@@ -14,7 +14,7 @@ public class EgressSocketTests
 
     /// <summary>
     /// The key in the preamble is the key of the socket the connection arrived on, whatever the request says: a host, a header or an
-    /// authorization naming another workspace changes nothing, and each of two sockets carries its own.
+    /// authorization naming another workspace changes nothing, and each of two sockets (a person's and a shared room's) carries its own.
     /// </summary>
     [Theory]
     [InlineData("a plain CONNECT")]
@@ -82,7 +82,8 @@ public class EgressSocketTests
 
     /// <summary>
     /// A workspace's attempts are capped before the core is dialled, and before a byte is read: of 101 in a row (no time passing) the core
-    /// sees 100, and the 101st, which sends nothing at all, is refused here with the <c>TooFast</c> sentence. Then nothing more is accepted
+    /// sees 100, and the 101st, which sends nothing at all, is refused here with the <c>TooFast</c> sentence, while another workspace's first
+    /// attempt still reaches the core. Then nothing more is accepted
     /// until the next attempt is due, so a flood of 50 more costs the service no accept and no answer; a second later it goes on, 20 more
     /// are allowed, and the next is refused again. And at most 64 of its connections are open here at once: the 65th is refused with the
     /// <c>TooMany</c> sentence and never reaches the core, and once they end the next one does. Both refusals, sent before the request is
@@ -109,6 +110,10 @@ public class EgressSocketTests
             }
             rig.Core.Accepted.ShouldBe(100);
             rig.Sockets.AcceptedOn(EgressRig.KeyA).ShouldBe(101);
+            // The cap is the workspace's own: another workspace's (a shared room's) first attempt still reaches the core.
+            await rig.Sockets.EnsureAsync(EgressRig.KeyB, default);
+            using (var other = await rig.SendAsync(EgressRig.KeyB, EgressRig.Connect())) (await other.ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.Off));
+            rig.Core.Accepted.ShouldBe(101);
 
             var flood = new List<EgressRig.Workspace>();
             try
@@ -121,7 +126,7 @@ public class EgressSocketTests
                 rig.Time.Advance(TimeSpan.FromSeconds(1));
                 for (var i = 0; i < 20; i++) (await flood[i].ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.Off));
                 (await flood[20].ReadToEndAsync()).ShouldBe(Refused(EgressRefusal.TooFast));
-                rig.Core.Accepted.ShouldBe(120);
+                rig.Core.Accepted.ShouldBe(121);
                 await Task.Delay(100);
                 rig.Sockets.AcceptedOn(EgressRig.KeyA).ShouldBe(122);
             }

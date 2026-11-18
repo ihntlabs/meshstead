@@ -20,7 +20,8 @@ namespace Meshstead.Sandbox.Tests.Egress;
 internal sealed class EgressRig : IAsyncDisposable
 {
     public static readonly string KeyA = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "helper");
-    public static readonly string KeyB = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000002"), "helper");
+    /// <summary>A shared room's workspace, so every row that uses both keys covers a person's socket and a room's.</summary>
+    public static readonly string KeyB = WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000002"));
 
     private EgressRig(string folder, ManualTime time, FakeCore core, string? coreAddress, string onHost)
     {
