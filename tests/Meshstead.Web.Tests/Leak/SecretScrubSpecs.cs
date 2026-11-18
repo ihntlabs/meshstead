@@ -32,6 +32,9 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     /// <summary>A key nobody saved, shaped like a GitHub token.</summary>
     private const string FreshKey = "gh" + "p_Zq9Xw8Vu7Ts6Rq5Po4Nm3Lk2Jh1Gf0Ed9Cb8A";
 
+    /// <summary>A token saved during a turn, by no other spec: no list made before it was saved can hold it.</summary>
+    private const string SavedMidTurn = "ztk-PLAIN-saved-mid-turn-Kd8Lm2Np4Qr6St9Vw";
+
     private const string Removed = SecretForms.Removed;
 
     private Family _people = null!;
@@ -100,22 +103,21 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// A secret saved while the command runs is taken out of its answer: the secrets are listed when the answer is checked, after the
-    /// tool ran, never from a list made before it, or kept from an earlier call.
+    /// A secret saved while a turn runs is taken out of the next answer: the secrets are listed afresh for each answer, after its tool
+    /// ran, never taken from a list made for an earlier one.
     /// </summary>
     [BobcatSpec]
-    public async Task a_secret_saved_while_the_command_runs_is_taken_out_of_its_answer()
+    public async Task a_secret_saved_between_two_commands_of_a_turn_is_taken_out_of_the_second_answer()
     {
-        // Given a private chat whose agent will run a command during which the token is saved as a connection's, and which prints it
-        await TheAgentWillRunACommandDuringWhichTheTokenIsSavedThatPrints($"HA_TOKEN={Token}");
+        // Given a private chat whose agent will run two commands, the second of which saves a new token as a connection's and prints it
+        await TheAgentWillRunTwoCommandsTheSecondSavingANewTokenAndPrinting($"HA_TOKEN={SavedMidTurn}");
 
         // When the admin asks the agent in their private chat
-        await TheAdminAsks("Connect it and show me.");
+        await TheAdminAsks("Check, then connect it and show me.");
 
-        // Then the answer is stored, and shown to the model, with the marker in the token's place
-        await TheStoredAnswerEndsWith($"HA_TOKEN={Removed}");
-        TheNextPromptShows($"HA_TOKEN={Removed}");
-        NoPromptHoldsAnyPartOf(Token);
+        // Then the second answer is stored with the marker in the new token's place, and no prompt holds any part of it
+        await TheStoredAnswersAre("exit 0\nNetwork: no connections.\nnothing yet", $"exit 0\nNetwork: no connections.\nHA_TOKEN={Removed}");
+        NoPromptHoldsAnyPartOf(SavedMidTurn);
     }
 
     /// <summary>
@@ -127,13 +129,16 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         // Given a Home Assistant connection in the install, which holds the token
         await AConnectionHoldsTheToken();
-        // And a private chat whose agent will run a command that prints 70,000 characters, with the token over and over across the cut
-        await TheAgentWillRunACommandThatPrints(new string('a', 63_900) + string.Concat(Enumerable.Repeat(Token + " ", 10)) + new string('b', 6_000));
+        // And answers cut at 4,000 characters
+        AnswersAreCutAt(4_000);
+        // And a private chat whose agent will run a command that prints 7,330 characters, with the token over and over across the cut
+        await TheAgentWillRunACommandThatPrints(new string('a', 3_900) + string.Concat(Enumerable.Repeat(Token + " ", 10)) + new string('b', 3_000));
 
         // When the admin asks the agent in their private chat
         await TheAdminAsks("Show me the log.");
 
-        // Then the answer the model reads is cut, and holds no part of the token
+        // Then the answer the model reads is cut there, and holds no part of the token
+        TheNextPromptShowsAnAnswerCutAt("4,000");
         NoPromptHoldsAnyPartOf(Token);
         // And the artifact that keeps the whole answer holds the marker for each copy, and no part of the token
         await TheKeptAnswerHoldsTheMarkerAndNoPartOf(Token, copies: 10);
@@ -266,13 +271,15 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- Steps
 
     [Given("a Home Assistant connection in the install, which holds the token")]
-    public async Task AConnectionHoldsTheToken()
+    public Task AConnectionHoldsTheToken() => SaveAConnectionHolding(Token);
+
+    /// <summary>Anyone's, in any org: the install holds it, so it is taken out wherever it appears.</summary>
+    private async Task SaveAConnectionHolding(string token)
     {
         Origin.TryParse("http://192.168.1.40:8123", out var origin).ShouldBeTrue();
         await using var scope = F.Host.Services.CreateAsyncScope();
-        // Anyone's, in any org: the install holds it, so it is taken out wherever it appears.
         await scope.ServiceProvider.GetRequiredService<ConnectionStore>().SaveAsync(new OrgId(Guid.NewGuid()), new PersonId(Guid.NewGuid()),
-            new HomeAssistantKind(), "Home", [origin], Token, CancellationToken.None);
+            new HomeAssistantKind(), "Home", [origin], token, CancellationToken.None);
     }
 
     [Given("a private chat whose agent may run commands")]
@@ -309,17 +316,26 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         F.Model.Reset();
     }
 
-    [Given("a private chat whose agent will run a command during which the token is saved as a connection's, and which prints {printed}")]
-    public async Task TheAgentWillRunACommandDuringWhichTheTokenIsSavedThatPrints(string printed)
+    [Given("a private chat whose agent will run two commands, the second of which saves a new token as a connection's and prints {printed}")]
+    public async Task TheAgentWillRunTwoCommandsTheSecondSavingANewTokenAndPrinting(string printed)
     {
-        await TheAgentWillRunACommandThatPrints(printed);
+        await APrivateChat();
+        var runs = 0;
         F.Sandbox.OnRun = (_, _) =>
         {
-            // The sandbox's answer is synchronous: the save is waited for here, before the command "ends".
-            AConnectionHoldsTheToken().GetAwaiter().GetResult();
+            if (Interlocked.Increment(ref runs) == 1) return new RunResult(0, "nothing yet", "", RunEnd.Exited, false);
+            // The sandbox's answer is synchronous: the save is waited for here, before the command ends.
+            SaveAConnectionHolding(SavedMidTurn).GetAwaiter().GetResult();
             return new RunResult(0, printed, "", RunEnd.Exited, false);
         };
+        F.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", "terminal", """{"command":"check"}""")]),
+            new FakeStep(Calls: [new FakeCall("c2", "terminal", """{"command":"connect"}""")]),
+            new FakeStep("done"));
     }
+
+    [Given("answers cut at {cap} characters")]
+    public void AnswersAreCutAt(int cap) => F.Host.Services.GetRequiredService<ToolSettings>().MaxResultChars = cap;
 
     [Given("the agent will answer with no tool")]
     public void TheAgentWillAnswerPlainly() => F.Model.Reply = _ => "all done";
@@ -374,6 +390,18 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         if (calls.Count >= 2)
             Claim(calls[1].Everything().Any(t => t.Contains("\n" + shown + "\n</tool_output>", StringComparison.Ordinal)),
                 $"the next prompt shows no answer ending with {shown}");
+    }
+
+    [Then("the stored answers are {answers}")]
+    public async Task TheStoredAnswersAre(params string[] answers) =>
+        ThenExactly("stored answers", (await AnswersAsync()).Select(a => a.Content), answers);
+
+    [Then("the model's next prompt shows an answer cut at {cap} characters")]
+    public void TheNextPromptShowsAnAnswerCutAt(string cap)
+    {
+        var calls = F.Model.Calls;
+        Claim(calls.Count >= 2 && calls[1].Everything().Any(t => t.Contains($"[Result cut at {cap} characters.", StringComparison.Ordinal)),
+            $"the next prompt shows no answer cut at {cap} characters");
     }
 
     [Then("the model was sent {text}")]
