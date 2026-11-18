@@ -1,0 +1,47 @@
+#!/bin/sh
+# Installs again the packages in /workspace/.meshstead/packages.txt in a new container. Run as root through `sudo -n` by the
+# sandbox, only in a command that has network. The list is the agent's own: this reads at most 500 lines and 64 KiB, keeps only
+# lines that are package names, installs the ones apt knows, and prints one line of counts. It never prints a line of the list.
+set -u
+export DEBIAN_FRONTEND=noninteractive
+list=/workspace/.meshstead/packages.txt
+stamp=/var/lib/meshstead/replayed
+start=$(date +%s)
+installed=0 skipped=0 unknown=0 ok=1
+
+report() {
+  printf 'installed=%s skipped=%s unknown=%s seconds=%s ok=%s\n' "$installed" "$skipped" "$unknown" "$(( $(date +%s) - start ))" "$ok"
+}
+
+if [ ! -f "$list" ]; then report; exit 0; fi
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+head -c 65536 "$list" | head -n 500 | tr -d '\r' | grep -v '^$' > "$tmp/lines" || true
+name='^[a-z0-9][a-z0-9+.-]{0,98}[a-z0-9+]$'
+grep -E "$name" "$tmp/lines" | LC_ALL=C sort -u > "$tmp/names" || true
+skipped=$(grep -cvE "$name" "$tmp/lines" || true)
+
+if [ -s "$tmp/names" ]; then
+  if apt-get update -q > /dev/null 2>&1; then
+    while read -r name; do
+      if apt-cache show "$name" > /dev/null 2>&1; then echo "$name" >> "$tmp/known"; else unknown=$((unknown + 1)); fi
+    done < "$tmp/names"
+    if [ -s "$tmp/known" ]; then
+      # Names only reach here: each starts with a letter or digit, so none can be read as an option.
+      if xargs apt-get install -y -q --no-install-recommends -- < "$tmp/known" > /dev/null 2>&1; then
+        installed=$(wc -l < "$tmp/known")
+      else
+        ok=0
+      fi
+    fi
+  else
+    ok=0
+  fi
+fi
+
+if [ "$ok" = 1 ]; then
+  mkdir -p /var/lib/meshstead
+  : > "$stamp"
+fi
+report

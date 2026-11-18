@@ -42,15 +42,24 @@ public sealed class ImageTagTests : IDisposable
     public void every_file_of_the_real_build_context_is_in_the_tag()
     {
         var deploy = Path.Combine(PodmanFixture.RepoRoot(), "deploy");
+        var files = SandboxImageBuild.ContextFiles(deploy);
         var copy = NewFolder();
-        foreach (var file in SandboxImageBuild.ContextFiles) File.Copy(Path.Combine(deploy, file), Path.Combine(copy, file));
+        foreach (var file in files)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(copy, file))!);
+            File.Copy(Path.Combine(deploy, file), Path.Combine(copy, file));
+        }
         var baseline = SandboxImageBuild.Tag(copy);
         // A copy of the same context: the same tag (what two worktrees share).
         baseline.ShouldBe(SandboxImageBuild.Tag(deploy));
 
-        // The forwarder script and the Dockerfile are both in the context the build tars; each one changes the tag.
-        SandboxImageBuild.ContextFiles.ShouldContain("egress-forwarder.py");
-        foreach (var file in SandboxImageBuild.ContextFiles)
+        // The Dockerfile, the forwarder script and every file the image copies in from deploy/workspace are in the context the
+        // build tars (every one the folder holds, so a file left out of the hash would be left out of the build too); each one changes the tag.
+        files.ShouldContain("egress-forwarder.py");
+        var workspace = Directory.GetFiles(Path.Combine(deploy, "workspace")).Select(f => "workspace/" + Path.GetFileName(f)).Order(StringComparer.Ordinal);
+        files.Skip(2).ShouldBe(workspace);
+        files.Count(f => f.StartsWith("workspace/", StringComparison.Ordinal)).ShouldBeGreaterThan(5);
+        foreach (var file in files)
         {
             var path = Path.Combine(copy, file);
             var original = File.ReadAllBytes(path);

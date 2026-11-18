@@ -146,9 +146,24 @@ on `p-`).
 - **R6. `pip install` and `npm install -g` as typed fail** (`pip --user`: PEP 668; `npm -g` as 10001: `EACCES`). The image makes
   both work with the settings in system config files instead of `ENV`, because the seal compares the container's whole
   environment and **an image `ENV` appears in the container's inspected `Env`** (`SealFlags.Difference` counts every non-engine
-  entry; only `PATH=` is read from the image). W1 writes `/etc/pip.conf` (`[global]` `break-system-packages = true`) and `/etc/npmrc`
-  (`prefix=/workspace/.npm-global`), and the image's `ENV PATH` gains `/workspace/.npm-global/bin` (the one `PATH` entry the seal
-  already carries). The pinned counts **stay** (sealed seven, private and shared fourteen), and `env_keep` needs neither
+  entry; only `PATH=` is read from the image). W1 writes `/etc/pip.conf` (`[global]` `break-system-packages = true`) and **`/usr/local/etc/npmrc`**
+  (`prefix=/workspace/.npm-global`; **W1 probe, accepted by the coordinator 2026-11-18:** npm does not read `/etc/npmrc`, its global file is
+  `<prefix>/etc/npmrc` and the prefix starts as node's folder, `/usr/local`), and the image's `ENV PATH` gains `/workspace/.npm-global/bin`
+  (the one `PATH` entry the seal already carries). **pip needs more than the config file** (W1 probe): every workspace sets
+  `PYTHONNOUSERSITE=1`, which takes pip's user-install fallback away, so as 10001 it tries the system `dist-packages` and gets
+  `EACCES`. The image makes the system purelib folder and `/usr/local/bin` owned by 10001 (accepted by the coordinator for private
+  workspaces: in `p-` the agent already holds passwordless `sudo`, so this adds no boundary; the planted-`sitecustomize` floor is about the
+  user site and `/workspace`, which `PYTHONNOUSERSITE` still closes, and it is **not** dropped). The limits: it works only where the root is
+  writable (`p-`; shared and scratch workspaces keep the read-only root and fail as today); pip packages live in the container's layer
+  while the container exists and are **not** in the replay list (W3 replays apt only), so the README and W5's prompt say "only `/workspace` is
+  kept; use a venv under `/workspace` for what must stay". **`pip install` as typed does not cover a package that installs data files**
+  (review of W1, finding 2: a local wheel with a `.data/data/share/...` entry fails with `EACCES` on `/usr/local/share`; real cases are
+  `ipykernel`, `jupyterlab`, `notebook`): ownership is **not** widened (`/usr/local/share` holds `ca-certificates`, `/usr/local/etc` holds the
+  npmrc), and the README and W5's prompt say "a package that installs data files needs a venv under `/workspace` or `sudo pip install`".
+  **The ownership is safe only while every workspace with a writable root gives 10001 passwordless `sudo`** (review of W1, finding 5): root's
+  Python loads `.pth` files from the purelib folder, and `sudo`'s `secure_path` searches `/usr/local/bin` first, so a file the agent puts in
+  either runs as root under `sudo`. A change that withdraws `sudo` from a workspace with a writable root must withdraw this ownership with it.
+  The test pins the owned set exactly (the two folders) so a widening is a reviewed change. The pinned counts **stay** (sealed seven, private and shared fourteen), and `env_keep` needs neither
   variable. Had `ENV` been used, every set would carry two more (sealed nine, private and shared sixteen). `sudo pip` and `sudo
   npm -g` read the same files, so root installs follow the same prefix (root-owned files under `/workspace`, as the volume
   story says). W5's prompt mentions venvs.
@@ -229,7 +244,7 @@ As the E1 plan's (branches, foreground commands on APPSVR2, tests first), with t
 - **E1-3, E1-4: the core decides before any lookup; the key is the socket's; attempts are capped before any work, in the
   sandbox and in the core; no platform secret in a container** (E1's binding points, unchanged).
 - **W2, E1-6: one seal, exact.** A container that differs in user, the effective capability set, `no-new-privileges`
-  (present on `p-`, absent on the others), seccomp, root-filesystem mode, mounts or environment is replaced at its next use.
+  (absent on `p-`, present on `r-` and `s-`), seccomp, root-filesystem mode, mounts or environment is replaced at its next use.
   Checkpoint helpers keep `no-new-privileges`, their four capabilities and today's limits.
 - **W3: a replay never reads more than package names and never reports agent text.** It runs as 10001 through `sudo -n`, in the
   workspace's own container, only inside a command whose network window is on; it reports counts only.
@@ -324,25 +339,60 @@ test build contexts (`PodmanFixture.cs`, `SandboxEndToEndTests.cs`) gain the fol
   W2's `Hostname`, so `sudo` does not warn `unable to resolve host`), no `resolv.conf` (**Decided (coordinator, 2026-11-18, from the spike):** deleted; under `--network none` the engine does not
   bind it from the runtime folder, and root's writes there land in the overlay layer, harmless). The service writes
   them once beside the seccomp profile (W2). The image also ships an `/etc/hosts` (trixie-slim has none).
-- **Tool settings without env files** (E1 runs `bash --noprofile --norc`): `/etc/npmrc` (`update-notifier=false`, `fund=false`,
-  `prefix=/workspace/.npm-global`); `/etc/pip.conf` (`[global]`, `break-system-packages = true`); the image's `ENV PATH` adding
+- **Tool settings without env files** (E1 runs `bash --noprofile --norc`): **`/usr/local/etc/npmrc`** (not `/etc/npmrc`, which npm ignores: `update-notifier=false`, `fund=false`,
+  `prefix=/workspace/.npm-global`); `/etc/pip.conf` (`[global]`, `break-system-packages = true`) plus the system purelib folder and
+  `/usr/local/bin` owned by 10001 (R6: with `PYTHONNOUSERSITE=1` pip has no user site; works only where the root is writable, i.e. `p-`;
+  packages live in the container layer and are not in the replay list); the image's `ENV PATH` is the system folders **first** and then
   `/workspace/.local/bin`, `/workspace/.npm-global/bin`, mise's shims and `/workspace/.dotnet/tools` (written out; `~` does not expand
-  in `ENV`). **Decided, R6:** `pip install` and `npm install -g` as typed fail on the stock image (PEP 668; `EACCES`), so the two
+  in `ENV`; **after** the system folders so a file planted under `/workspace` cannot shadow a system command, which means mise's shims
+  do not override the system `node` or `python3` on `PATH`; `mise exec` and `mise run` do). **Decided, R6:** `pip install` and `npm install -g` as typed fail on the stock image (PEP 668; `EACCES`), so the two
   files make them work. They are files, not image `ENV`, because an image `ENV` is part of the container's inspected environment
   and the seal's pinned counts (sealed seven, private and shared fourteen) would grow by two; as files they stay. No other image
   `ENV` is added. Telemetry off goes in the seal's environment (W2).
 - `LABEL meshstead.workspace-image="1"`.
 
-**Tests (plain facts, three theories and one fact):** `RuntimeImageTests.the_image_has_its_toolchains` (rows: `dotnet --version`, `pnpm`,
+**Files added to the list above (W1):** `pip.conf` and `apt-record.conf` (the dpkg hook's apt setting) beside the others; the test image's content-addressed tag
+(`tests/Shared/SandboxImageBuild.cs`) lists the context from the Dockerfile, `egress-forwarder.py` and every file of `deploy/workspace/`, so a
+file there is in the build and in the hash (`ImageTagTests`).
+
+**Tests (as built: seven methods, 18 rows):** `RuntimeImageTests.the_image_has_its_toolchains` (rows: `dotnet --version`, `pnpm`,
 `uv`, `rg`, `sqlite3`, `gcc`, `mise`, `socat -V`, `node`, as 10001); `the_apt_and_sudo_files_are_root_owned_and_strict` (sudoers 0440
-and `visudo -c` passes; `/etc/apt` not writable by 10001; every source `https://`; both apt proxy lines present); `sudo_keeps_the_proxy_variables` (R1; a container made with the proxy,
-`NODE_USE_ENV_PROXY` and telemetry variables set: `sudo env` and `sudo -i env` still show each, and `sudo pip install` and `sudo npm -g`
-see the proxy); plus one fact, `pip_install_and_npm_global_work_as_typed` (**Decided, R6, accepted by the coordinator:** proves the config-file route on a real image;
-`pip install` and `npm install -g` as typed, a local wheel and a local tarball, no network, both as 10001 and under `sudo`; the global
-lands under `/workspace/.npm-global`). Mutations (sampled): leave one
+and `visudo -c` passes; `/etc/apt` not writable by 10001; 10001 owns exactly the two pip folders outside `/workspace`; every source `https://`; both apt proxy lines present); `sudo_keeps_the_proxy_variables` (R1; a container made with the proxy,
+`NODE_USE_ENV_PROXY` and telemetry variables set, and the caller's `LD_PRELOAD`, `PYTHONPATH`, `NODE_OPTIONS`, `BASH_ENV`, `PERL5LIB` and
+`LD_LIBRARY_PATH` set too: `sudo env` and `sudo -i env` show each of the ten kept names and nothing else of the caller's, and `sudo pip` and
+`sudo npm` reach the proxy); plus one fact, `pip_install_and_npm_global_work_as_typed` (**Decided, R6, accepted by the coordinator:** proves the config-file route on a real image;
+`pip install` and `npm install -g` as typed, a local wheel (with a console script, which it runs: that is what needs `/usr/local/bin`) and a
+local tarball, no network, both as 10001 and under `sudo`; the global lands under `/workspace/.npm-global`; run with `PYTHONNOUSERSITE=1` in the container's environment, as the real one has it). As built, three more
+methods: the package list's hook (a local `.deb`: it lands in `/workspace/.meshstead/packages.txt`, alone, owned by the agent), the fixed `hosts`
+and `hostname` files (bound read-only: `sudo true` is silent, the name matches), and the image's environment and `PATH` (exactly one `PATH`
+entry, system folders first). Mutations (sampled): leave one
 `http://` source; make the sudoers file 0644; drop `libicu76`; drop one name from `env_keep`.
 
 Commit `feat(image): one workspace image: toolchains, sudo, apt over https through the proxy, and the package list`.
+
+**Notes from W1's build and its review for later tasks (recorded, not fixed in W1):**
+- **E1-4 or W2:** `SandboxApi.cs` (about `:123`) still runs `bash -lc`, and Debian's `/etc/profile` resets `PATH` for non-root users, dropping the
+  image's `/workspace/...` entries. E1's `bash --noprofile --norc` fixes it; whichever of E1-4 and W2 lands the change owns it. W1's tests
+  run commands through `bash --noprofile --norc -c`.
+- **W3:** the dpkg hook rebuilds `packages.txt` from `apt-mark showmanual` after every apt run, the replay's own install included, so lines
+  the agent wrote that are not installed packages (unknown names, local `.deb` names, non-names) are gone from the file after a replay. The
+  list is "the manual packages", not a free-form file. `replay-packages` is exercised by hand in W1 (counts line, stamp, a second run) and tested in W3.
+- **W3 (review of W1, finding 7):** `replay-packages` accepts apt regexes: a name such as `sqlit.+` passes the name pattern (it allows `.` and `+`)
+  and apt expands it in both `apt-cache show` and `apt-get install`. Match exact names instead (`apt-cache pkgnames | LC_ALL=C sort -u |
+  LC_ALL=C comm -12 names -`: one call instead of 500). One bad or uninstallable name fails the single batch install, and "retry until it
+  succeeds" would then retry forever on every networked command: fall back to installing one name at a time when the batch fails. `installed=`
+  counts names asked for, not packages installed (four already-present names print `installed=4`): count from `dpkg-query` before and after.
+- **E1-6 (review of W1, finding 8):** launch the forwarder with `-I -S` as well as `-I`: in `p-` it runs as root, and `-I` still runs `site`, hence
+  the purelib `.pth` files the agent can write. It imports only `selectors`, `socket` and `sys`. Defence in depth, since the agent has root through
+  `sudo` anyway.
+- **W2/W4 (review of W1):** after an image rebuild under the same tag, an existing container keeps running the old image until the idle reap or a
+  delete removes it, because the seal compares `config.Image` by name (`SealFlags.cs`). The host step's "every container is replaced once" holds
+  only because E1-6 changes the flags. This predates W1.
+- **Follow-up (not built):** the mise checksum comes from the same release as the binary (trust on first use); the release also ships a GPG-signed
+  `SHASUMS256.asc`: verify it when the pin moves. A cooldown on young pins (mise two days old, pnpm five when pinned) is optional.
+- **W2:** a read-only bind of a host file at `/etc/hostname` worked on APPSVR2's Podman 5.7 in W1's runs (CLI `-v ...:ro`, and `Binds` through the
+  compat API in `RuntimeImageTests`): the engine's own is replaced, root gets `Read-only file system`, `umount` is refused. That is an
+  observation, not W2's proof: W2's row (R3) still proves it through the sandbox service's own container creation.
 
 ---
 
@@ -558,7 +608,8 @@ Commit `feat(sandbox): an idle private workspace is stopped, not removed, so wha
 workspaces); `tests/Meshstead.Core.Tests/PlatformPromptTests.cs` (the one pin, replacing E1 Task 10's); `README.md` ("The
 workspace": network, sudo where it applies, toolchains, the list, what persists, the idle period, the 180 s default command time
 and the agent's `CommandSeconds` up to 630 s for a first `dotnet restore` or a large `apt install`). The prompt says `pip install` and
-`npm install -g` work as typed (the image's config files, R6), that a venv is still the better habit for a project, and, only if
+`npm install -g` work as typed (the image's config files, R6; pip only for packages without data files, so Jupyter's need a venv under
+`/workspace` or `sudo pip install`), that a venv is still the better habit for a project, and, only if
 W2's sysctl trial fails (R2), that dev servers use ports 1024 and up. One cache miss. Deploys with E1-7.
 
 ---
@@ -719,7 +770,8 @@ Stream 4:  E1-7 (after E1-3a) ────────────────�
 13. **The spike's rulings R1-R9** (Step 0 facts, above): `env_keep` in the sudoers file, the port sysctl on trial, the hostname bind to
     prove, both kill paths and `Tty = false` pinned, pip and npm settings as config files, 2 GB kept with the slice step to verify,
     runc 1.4.0, the spike's limits stated. **The `resolv.conf` bind is deleted** (coordinator ruling, 2026-11-18, from the spike), and
-    the pip and npm config-file route (R6) is accepted by the coordinator; `p-` has exactly four mounts.
+    the pip and npm config-file route (R6) is accepted by the coordinator, amended by the W1 probes (npm's file is `/usr/local/etc/npmrc`; pip needs the
+    agent-owned system folders because of `PYTHONNOUSERSITE=1`; the image `PATH` has the system folders first); `p-` has exactly four mounts.
 
 ## Release checklist (not milestone 1; each must be true before a public release)
 
@@ -756,7 +808,7 @@ Candidates the review should weigh:
 
 Counted by name against E1 Tasks 3-9 and 11a as specified (the reviewer's count: 93 tests, 49 marked (S)); revision 1 came to about
 108 (about 58 (S)). This revision, by task: C0 +1; E1-3 −1 (the ceiling row); E1-7 −3 +1; E1-8 −2; E1-9 −2; W6 (Task 11a's seven) −4;
-W1 +3 (+1 for R1's `sudo` row, +1 for R6's pip and npm fact); W2 +9 (its other changes are rows of existing theories; R2, R3, R4, R5
+W1 +7 as built (the plan's four, plus the package list's hook, the `hosts`/`hostname` files, the image's environment and `PATH`; 18 rows, Sandbox 452 to 470); W2 +9 (its other changes are rows of existing theories; R2, R3, R4, R5
 add four more, the sysctl row going if the trial fails); W3 +5; W4 +4. **About 104 named tests, about 55 (S).** Existing tests
 changed in place (W2's list) are not counted twice.
 
@@ -823,7 +875,7 @@ today's flags, nomap a plan of its own.)
 | 21 | The killer as `0:0` with `KILL` closes M2 | The spike confirms M2 on 5.7 and adds that the immediate path needs both too, and that `kill -KILL -- -pgid` exits 0 on a partial kill | Resolved, R4: a row for the immediate path; tests check the processes are gone, not the exit code |
 | 22 | A detached root child is ended by the kill | The spike: a root `setsid` child escapes every group kill (a 10001 one does today); only removing or stopping the container ends it | Accepted, R4 |
 | 23 | Commands may run with a tty | The spike: with a tty, `sudo`'s `use_pty` moves the command out of the group | Resolved, R5: `Tty = false` pinned |
-| 24 | `pip install` and `npm install -g` work as typed | The spike: PEP 668 and `EACCES` | Resolved, R6: `/etc/pip.conf`, `/etc/npmrc` prefix, `PATH` in the image; counts unchanged |
+| 24 | `pip install` and `npm install -g` work as typed | The spike: PEP 668 and `EACCES` | Resolved, R6, as amended by W1 (not for packages with data files: a venv or `sudo pip`): `/etc/pip.conf`, `/usr/local/etc/npmrc` prefix, agent-owned system purelib and `/usr/local/bin` (private workspaces only), `PATH` in the image; counts unchanged |
 | 25 | The runtime is crun | The spike: runc 1.4.0 | Resolved, R8 |
 | 26 | The seal compares the effective capability set | The spike: `CapAdd` is `[]`, `CapDrop` the default set minus the seven, spelled without `CAP_` in the compat API | Resolved, R8: the seal compares that spelling |
 | 27 | The cgroup limit files are guarded by more than the mount | The spike: only the `ro` mount guards them (the review's M6 row, already in `what_root_still_cannot_do`, is needed) | Confirmed; no change |

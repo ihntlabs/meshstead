@@ -1,0 +1,5 @@
+; npm reads its global file from <prefix>/etc/npmrc, and the prefix starts as the folder node is installed in (/usr/local), so
+; this file is /usr/local/etc/npmrc, not /etc/npmrc. It makes `npm install -g` work as typed: a global install lands under /workspace.
+prefix=/workspace/.npm-global
+update-notifier=false
+fund=false
