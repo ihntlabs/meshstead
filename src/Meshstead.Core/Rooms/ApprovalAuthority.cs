@@ -86,4 +86,11 @@ public static class ApprovalAuthority
     /// </summary>
     public static bool MayAlwaysAllow(PersonId viewer, PendingApproval approval, RoomId threadRoom, OrgSnapshot org) =>
         approval.StandingKey is not null && viewer.Value == approval.Owner && For(viewer, approval, threadRoom, org).Approve;
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may let Meshstead reach a new address on the org's network (an internal destination): they
+    /// are an admin of <paramref name="org"/>, as it is now. Asked each time, against the org as it is then, so a demoted admin may not.
+    /// </summary>
+    public static bool MayAllowDestination(PersonId viewer, OrgSnapshot org) =>
+        org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
 }

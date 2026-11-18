@@ -12,7 +12,7 @@ public class ToolsModuleTests
 
     // The documents the tools module owns. People, orgs and rooms reach it as an OrgSnapshot.
     private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint),
-        typeof(SearchSetting)];
+        typeof(SearchSetting), typeof(InternalDestination), typeof(DestinationAudit)];
 
     private const string AnotherModulesNamespaces = @"^Meshstead\.(Rooms|Agents|Turns|Providers|Addressing)(\..*)?$";
 
@@ -24,7 +24,7 @@ public class ToolsModuleTests
         var reads = StoreReads.In(tools, StoreReads.AnyRead).ToList();
 
         // The rule must see the module's own reads, or the check below passes by matching nothing.
-        foreach (var own in new[] { typeof(Artifact), typeof(SharedList), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint) })
+        foreach (var own in new[] { typeof(Artifact), typeof(SharedList), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint), typeof(InternalDestination) })
             reads.Any(r => r.Names(own)).ShouldBeTrue($"no read of {own.Name} found in {ToolsAssembly}; the rule no longer recognises the module's reads");
 
         // A read whose type argument is an open generic parameter cannot be shown to be one of the module's own.
@@ -34,7 +34,7 @@ public class ToolsModuleTests
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint, SearchSetting); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
+        offenders.ShouldBeEmpty("Meshstead.Tools may read only its own documents (Artifact, SharedList, ToolRun, WorkspaceTaint, WorkspaceCheckpoint, SearchSetting, InternalDestination, DestinationAudit); people, orgs and rooms reach it as an OrgSnapshot. Offending reads:\n");
     }
 
     [Fact]

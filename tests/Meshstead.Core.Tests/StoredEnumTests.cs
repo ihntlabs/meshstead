@@ -117,4 +117,9 @@ public class StoredEnumTests
     [InlineData(SkillEvidence.AgentConclusion, 1)]
     [InlineData(SkillEvidence.PersonCorrection, 2)]
     public void skill_evidence_numbers_never_change(SkillEvidence value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(DestinationAuditKind.Allowed, 0)] // DestinationAudit
+    [InlineData(DestinationAuditKind.Removed, 1)]
+    public void destination_audit_kind_numbers_never_change(DestinationAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 }

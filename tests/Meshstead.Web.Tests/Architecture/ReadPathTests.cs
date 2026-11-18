@@ -43,6 +43,8 @@ public class ReadPathTests
             "Skills are read only through SkillStore, which applies SkillReach."),
         new(typeof(Job), typeof(JobStore), StoreReads.AnyRead,
             "Jobs are read only through JobStore, which applies the owner and the org (and the org's switch, for what is due)."),
+        new(typeof(InternalDestination), typeof(InternalDestinations), StoreReads.AnyRead,
+            "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
