@@ -99,6 +99,7 @@ public static class ExecuteToolHandler
             }
             var call = services.GetRequiredService<ToolCallScope>();
             call.TurnId = cmd.TurnId;
+            call.Context = ctx;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
             // What the turn had read: a workspace the call changes takes it on.

@@ -36,6 +36,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestTools Tools { get; } = new();
     public TestSecrets Secrets { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
+    /// <summary>The service on the LAN a connection reaches: the production connection transport over a scripted lookup and a loopback dial.</summary>
+    public HomeAssistant.FakeHa Ha { get; } = new();
     /// <summary>The search service <c>web_search</c> reaches: every request recorded, every answer scripted.</summary>
     public TestSearch Search { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
@@ -153,6 +155,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.ConfigureMarten(o => o.Listeners.Add(OutageGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
+                // A connection's transport: the production one, held to the host's floor, with a scripted lookup and a dial that lands on loopback.
+                services.AddSingleton<Meshstead.Connections.IConnectionTransport>(sp => Ha.TransportOver(sp.GetRequiredService<GuardFloor>()));
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -230,6 +234,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Fails = false;
         Secrets.FailsWhen = null;
         WebFetch.Reset();
+        Ha.Reset();
         Search.Reset();
         Sandbox.Reset();
         ListGate.Disarm();
@@ -313,6 +318,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     {
         if (Host is not null) await Host.DisposeAsync();
         await WebFetch.DisposeAsync();
+        await Ha.DisposeAsync();
         if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
         if (Directory.Exists(KeyDir)) Directory.Delete(KeyDir, recursive: true);
         if (_container is not null) await _container.DisposeAsync();
