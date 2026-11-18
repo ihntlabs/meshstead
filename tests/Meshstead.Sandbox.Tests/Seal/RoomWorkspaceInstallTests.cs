@@ -33,10 +33,10 @@ public sealed class RoomWorkspaceInstallTests(PodmanFixture podman) : IAsyncLife
         var premises = await Run("""
 sudo -n true 2>/dev/null && echo sudo-works || echo no-sudo
 grep '^NoNewPrivs:' /proc/self/status | tr -d '\t'
-touch /usr/local/probe 2>/dev/null && echo system-writable || echo system-read-only
+awk '$2 == "/" { split($4, o, ","); print "root " o[1] }' /proc/mounts
 id -u
 """);
-        premises.Stdout.ShouldBe("no-sudo\nNoNewPrivs:1\nsystem-read-only\n10001\n", Describe(premises));
+        premises.Stdout.ShouldBe("no-sudo\nNoNewPrivs:1\nroot ro\n10001\n", Describe(premises));
 
         // A venv under /workspace, and its pip installs a wheel built here into it.
         var venv = await Run("""
