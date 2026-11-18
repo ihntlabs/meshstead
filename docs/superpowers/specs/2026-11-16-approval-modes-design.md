@@ -92,6 +92,8 @@ create/update refusal (scheduling §3), and is set by a job's `job_check` step.
    constants: `danger:delete-all`, `danger:pipe-to-shell` and `danger:fork-bomb`. Fable's case for dropping them (no
    sandbox network today, an undo point every turn) may not last: sandbox network is under consideration, and an undo
    point can't reach a remote effect. A person's own standing rule may still cover them (`CommandRun.cs:120`).
+   **Pending owner confirmation (rooms-network, 2026-11-18):** branch `feat/rooms-network` deletes the `pipe-to-shell` rule in a
+   separate commit, which would leave two constants; this reverses the "keep" above only once the owner confirms it.
 5. **Listening turns, a switched-off or unreadable `YoloAllowed`, and `JobsPaused`** for jobs.
 
 ## 4. Chat yolo
