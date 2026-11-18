@@ -370,10 +370,10 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             $"c8: exit 0\nNetwork: no connections.\napp started with CSRF_SECRET={Removed}",
             $"c9: {WriteFileTool.MaskedContent}",
             "c10: exit 0\nNetwork: no connections.",
-            $"c11: {DevEnv.Replace(GeneratedSecret, "rotated-for-tests")}");
+            $"c11: {DevEnv.Replace(GeneratedSecret, "/run/secrets/csrf")}");
         // And the app was given the real secret from the file, and the file now holds the value the command set
         TheAppWasGivenTheRealSecret();
-        TheEnvFileHolds(DevEnv.Replace(GeneratedSecret, "rotated-for-tests"));
+        TheEnvFileHolds(DevEnv.Replace(GeneratedSecret, "/run/secrets/csrf"));
         // And the refused write never reached the file: the .env was written once, by the first write
         TheFilesWrittenAre(".env", "appsettings.Development.json", "docker-compose.yml");
     }
@@ -643,7 +643,7 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             new FakeStep(Calls: [Run("c7", "cat .env"), Run("c8", "dotnet run")]),
             // The .env as the agent read it, written back whole: it holds the marker where the secret was.
             new FakeStep(Calls: [Write("c9", ".env", DevEnv.Replace(GeneratedSecret, Removed))]),
-            new FakeStep(Calls: [Run("c10", AdvisedCommand("CSRF_SECRET", "rotated-for-tests", ".env"))]),
+            new FakeStep(Calls: [Run("c10", AdvisedCommand("CSRF_SECRET", "/run/secrets/csrf", ".env"))]),
             new FakeStep(Calls: [Read("c11", ".env")]),
             new FakeStep("done"));
     }
