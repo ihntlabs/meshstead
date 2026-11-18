@@ -74,6 +74,27 @@ once setup is done.
 for example `https://meshstead.example.org`. Meshstead will not start without it. Passkeys are bound to its
 hostname, so set it before anyone registers. (`Meshstead:Passkeys:ServerDomain` overrides the hostname only.)
 
+**The connector floor: `MESHSTEAD_HOST_ADDRESSES`.** What an agent's `web_fetch` can reach is limited by a floor that
+nothing switches off: loopback, link-local and the cloud metadata addresses are always refused. Compose also refuses the
+networks the core itself sits on (`Meshstead__Egress__FloorFromInterfaces`, which compose sets to `true`) and the machine's own
+addresses, which come from `MESHSTEAD_HOST_ADDRESSES` in `deploy/.env`. Find them with `hostname -I`, and list every address
+it prints, the Docker bridges' included, separated by commas, not spaces, for example
+`MESHSTEAD_HOST_ADDRESSES=192.168.1.20,fd12:3456::20`. The floor's own subnets cover only the core's own compose networks,
+so the setting has to name every address of the machine. Each entry is
+one address, as `hostname -I` prints it: an IPv4 address with no leading zeros, or an IPv6 address that is reached from
+outside (a unique-local `fd…` or a global one). An IPv4-mapped `::ffff:192.168.1.20` is read as `192.168.1.20`. The core refuses to start,
+and says which entry, when an entry is not an address, is an IPv4 address in another spelling, or is an IPv6 address that is
+never connected to anyway: `::1`, a link-local `fe80…`, one with a zone (`%eth0`), or a form that carries an IPv4 address
+(`::192.168.1.20`). Leave such entries out. An empty or unset value is accepted, and then **the machine's own addresses are
+not refused by name**: the private ranges are still refused for hosts no admin has listed, but a listed host that resolves to
+one of the machine's own addresses is reached, and on a machine with a public address any site that resolves to it is. Set it
+on every install, and again if the machine's addresses change; compose reads it when the container is made
+(`docker compose up -d core`). Under compose, set `MESHSTEAD_HOST_ADDRESSES`: a `Meshstead__Egress__HostAddresses` line in
+`deploy/.env` is overridden by compose's own `environment:` value and has no effect. Running the core outside compose (bare
+metal), leave `FloorFromInterfaces` off, which is its default: the core's interfaces there include the LAN, and the whole LAN
+would count as the core's own network. There the key is read directly, so set `Meshstead__Egress__HostAddresses` to the same
+list instead.
+
 **When agents speak in shared rooms.** In a private room the agent answers everything. In a shared
 room an agent answers when someone names it (`@carlos` must be answered; a plain "Carlos" may be
 passed), then listens in that conversation until someone presses **Send away** (naming it again brings it back for new messages), nobody involves it
@@ -587,13 +608,14 @@ stopped after five idle minutes.
 
 4. Build the image agents run in — Debian 13 + Node 24 (`node:24-trixie-slim`) — into that user's Podman storage.
    The user can't read `deploy/` (below), and its Podman can't read a pipe from your shell, so copy the Dockerfile
-   into a temporary folder the user owns and build from there (it has no COPY from its context). From the
+   and the forwarder script it copies into a temporary folder the user owns and build from there. From the
    repository folder:
 
    ```bash
    cd /tmp
    ctx=$(sudo -u meshstead-sandbox mktemp -d)
    sudo -u meshstead-sandbox tee "$ctx/Dockerfile" > /dev/null < /srv/meshstead/deploy/sandbox-runtime.Dockerfile
+   sudo -u meshstead-sandbox tee "$ctx/egress-forwarder.py" > /dev/null < /srv/meshstead/deploy/egress-forwarder.py
    sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
      podman build -t meshstead-sandbox-runtime:local -f "$ctx/Dockerfile" "$ctx"
    sudo -u meshstead-sandbox rm -rf "$ctx"

@@ -191,6 +191,13 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, InternalDestinations.UniqueIndex, d => d.OrgId, d => d.Host, d => d.Port);
         // Who allowed or removed one, and when: kept after the entry goes. Read by org.
         opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
+        // A person's connection and its sealed secret: one connection per org, owner and kind, so connecting again replaces it and two
+        // saves at the same moment leave one (the loser is a ConnectionRaceException, a 409), under a fixed index name so the writer can
+        // tell this violation from any other. Found and listed by org and owner, both on this index (IndexUsageTests). The blob has no
+        // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
+        opts.Schema.For<Meshstead.Connections.Connection>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
+        opts.Schema.For<Meshstead.Connections.SecretBlob>();
         // Every writer of the org (the jobs switch, the room settings, the tag rules) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
         // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).

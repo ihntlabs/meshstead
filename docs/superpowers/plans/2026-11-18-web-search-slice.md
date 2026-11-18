@@ -620,6 +620,14 @@ do. A tool keeps no scoped service (`ToolsServices.cs:13`).
 **Interfaces:** only the two lines above. `JobTools.OfferedTo`, `UrlProvenance` and `ToolSends.ReadOutside` are not
 changed. The tests pin them for the real tool.
 
+> **Amended in Task 4 (the owner's direction):** a search that read nothing marks nothing. `ExecuteToolHandler.Stamped`
+> marks a result of a `BringsOutsideContent` tool only when it succeeded, or when the result says `FromOutside`; an answer
+> given before the tool ran is never marked. `web_fetch` sets `FromOutside` on a fetch's failure, which can carry the site's
+> own words. A tool's thrown exception keeps its tool's mark, since its text is not the server's own. `ToolSends.ReadOutside`
+> loses its tool-name arm, which counted a refused call by its name. The tests are specs in `Specs/WebSearchSpecs.cs`
+> (docs/testing.md), not a new `WebSearchTurnTests.cs`. Losing that arm unmarks an earlier page only for a turn begun before
+> deploy 6 that is still open; the coordinator checks at deploy time that no such turn is open.
+
 - [ ] **Step 1: Failing tests** in `WebSearchTurnTests`:
   - `with_no_setting_web_search_is_not_offered_even_when_ticked` **(full proof)**: `FakeChatClient.OfferedTools` holds no
     `web_search`.

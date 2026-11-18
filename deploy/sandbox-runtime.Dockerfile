@@ -33,5 +33,13 @@ RUN groupadd --gid 10001 agent \
  && chown 10001:10001 /workspace \
  && printf 'meshstead-sandbox-runtime\n' > /etc/meshstead-sandbox-image
 
+# The network forwarder: the workspace profile's command (a later change), listening on 127.0.0.1:3128 and copying bytes to
+# the workspace's own socket. It is not run by anything in this file. The file is root-owned and read-only to the sandbox
+# user. meshstead-egress is a symlink to python3, so the process has a name of its own and `pkill python` does not match it.
+RUN mkdir -p /usr/local/libexec/meshstead \
+ && ln -s /usr/bin/python3 /usr/local/libexec/meshstead/meshstead-egress
+COPY --chown=0:0 --chmod=0444 egress-forwarder.py /usr/local/libexec/meshstead/egress.py
+LABEL meshstead.egress-forwarder="1"
+
 USER 10001:10001
 WORKDIR /workspace

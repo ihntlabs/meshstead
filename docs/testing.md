@@ -89,9 +89,9 @@ nit.** For a spec that means:
 - Each spec is seen red under the mutation of the rule it names (in a scratch copy, never the worktree), and the mutation
   and the red are recorded with the work. The rendered spec in the failure output shows which step failed and why.
 - Rendering is not evidence. A spec that renders every step green has proved nothing until it has been seen red.
-- A data-driven spec is red on the rows the mutation breaks: the outside-mark theory is red on all four rows when
-  `web_search` stops declaring outside content, and on the refused-query row alone when the handler stops stamping an
-  answer given before the tool ran.
+- A data-driven spec is red on the rows the mutation breaks: the outside-mark theory is red on the succeeded row alone when
+  `web_search` stops declaring outside content, and on the service-down row alone when the handler marks a failed result
+  as well.
 
 ## Traps (Bobcat 1.0.3, WolverineFx.Bobcat 6.64.0)
 

@@ -164,6 +164,20 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
+    public void the_core_runs_with_the_connector_floor_settings()
+    {
+        // The core's web_fetch floor knows the compose bridges and the host's own addresses only through these two. The
+        // empty default ("${X:-}") keeps a missing key from stopping the stack; the other services have no connector.
+        string[] keys = ["Meshstead__Egress__FloorFromInterfaces", "Meshstead__Egress__HostAddresses"];
+        var core = _compose.Environment("core");
+        core.ShouldContainKeyAndValue(keys[0], "true");
+        core.ShouldContainKeyAndValue(keys[1], "${MESHSTEAD_HOST_ADDRESSES:-}");
+        _compose.ServiceNames.Where(s => s != "core")
+            .Where(s => keys.Any(k => _compose.Environment(s).ContainsKey(k)))
+            .ShouldBeEmpty();
+    }
+
+    [Fact]
     public void the_sandbox_publishes_no_port()
     {
         var sandbox = _compose.Service("sandbox");
