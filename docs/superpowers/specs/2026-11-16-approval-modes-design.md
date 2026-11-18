@@ -44,11 +44,12 @@ Yolo answers a card **only when the need carries a `TurnKey` and its target is `
 
 **Covered. Decided (Jeff, 2026-11-16): "yolo should be yolo".** Sends: `web_fetch`'s composed-address card has
 `TurnKey = ComposedTurnKey` and target `Person(speaker)` (`WebFetchTool.cs:181-187`); future send tools must set a
-`TurnKey` and a reason naming the recipient. Single dangers in your own workspace, except the hardline ones.
+`TurnKey` and a reason naming the recipient. Single dangers in your own workspace, except the hardline ones; and a command with several dangers in your own workspace
+(friction slice 3, owner ruling 2026-11-18), because its card carries one combined key that is never one of the three hardline constants.
 Destructive calls on your own things, such as clearing your own list (a room's list has a room target). Tools gained
 later. **Never covered**, having no key: `job_manage` (no `TurnKey`, no `StandingKey`, scheduling §3); the skill-save
 card, **verified at 791f5fb** (`SkillManageTool.cs:27-28`; `SkillSaveCardTests.cs:89` asserts all four null);
-multi-danger commands that include `delete-all`, `fork-bomb` or `force-push`, and every multi-danger command in a room's workspace (`CommandRun.TogetherNeed`; friction slice 3, 2026-11-18: in a person's own workspace any other multi-danger command is widened under its rules' keys together and is covered when each rule is covered on its own); and, after Task 2, the default destructive need.
+multi-danger commands that include `delete-all`, `fork-bomb`, `pipe-to-shell` or `force-push` (a floor rule is never covered along with another; `CommandRun.NeverTogether`), and every multi-danger command in a room's workspace. In a person's own workspace any other multi-danger command is widened under its rules' keys together (`CommandRun.TogetherNeed`, `ApprovalKeys`) and is covered when it has an allowance or standing rule for that combination, or when every one of its rules has its own: all by allowances for this reply, or all by standing rules (a mix of the two does not cover, and the card still appears). Revoking the combined rule does not stop the command while each rule has its own, and revoking one single rule leaves an existing combined rule in force; and, after Task 2, the default destructive need.
 
 **Y1 builds after approval-clarity Task 2 merges, with these edits to Task 2** (it owns these keys and their tests, so
 Y1 doing it too would duplicate it). Today the default destructive need carries `TurnKey = "destructive:<tool>"` and
@@ -68,8 +69,8 @@ returns its own need.
 > lists, notes, files and skills) to any website, following redirects, and later to any person by mail or message;
 > run risky commands in your own workspace, except a few that are never allowed; and delete or overwrite your own
 > lists, files and (later) mail. A web page, mail or earlier message it reads could talk it into any of this. This
-> covers tools and connections {agent} is given later. It still asks for: changes to jobs and skills, commands with
-> several dangers, and anything that is not yours.
+> covers tools and connections {agent} is given later. It still asks for: changes to jobs and skills, a command that
+> also deletes everything, runs a fork bomb or a script piped from the network, or force-pushes, and anything that is not yours.
 
 **Audit, with no second log.** A covered call is written as covers are today, with `By` = the holder and
 `ApprovalModes.Yolo`. Its chip, "Allowed by Jeff's yolo" plus the card's `Reason` ("fetched X"), is built from the

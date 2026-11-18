@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
-using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -128,8 +127,13 @@ internal static class CommandRun
         };
     }
 
-    /// <summary>The rules that are never covered along with another: they ask whenever they share a command (the hardline rules and force-push).</summary>
-    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push"];
+    /// <summary>
+    /// The rules that are never covered along with another: they ask whenever they share a command (the three hardline rules and force-push).
+    /// This is what keeps yolo's whole-key hardline check sound (approval modes §3.4): a combined key never holds a hardline rule, so
+    /// it can never equal, or hide, one of the three constants. Pipe-to-shell is listed although a person's own workspace drops it before
+    /// this point, so the floor does not depend on that drop.
+    /// </summary>
+    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", DangerousCommands.PipeToShellId, "force-push"];
 
     /// <summary>
     /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it
@@ -145,7 +149,7 @@ internal static class CommandRun
         return new ApprovalNeed(reason, target)
         {
             TurnKey = key,
-            TurnLabel = $"{string.Join(", ", findings.Select(f => f.Reason.TrimEnd('.')))}, all together, for {what} in the rest of this reply",
+            TurnLabel = $"{string.Join(", ", findings.Select((f, i) => i == 0 ? f.Reason.TrimEnd('.') : char.ToLowerInvariant(f.Reason[0]) + f.Reason[1..].TrimEnd('.')))}, all together, for {what} in the rest of this reply",
             StandingKey = key,
             StandingLabel = dangers + " (all together, in your own workspaces, with any agent)",
         };

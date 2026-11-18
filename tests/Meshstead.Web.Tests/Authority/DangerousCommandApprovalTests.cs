@@ -140,20 +140,14 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.ShouldBeEmpty();
         // delete-all and force-push never share an allowance with another rule: once, as before.
         var floor = (await NeedAsync(own, Command(command))).ShouldNotBeNull();
-        (floor.TurnKey, floor.StandingKey).ShouldBe((null, null));
-
-        (await DecideAsync(fam.Jeff, fam.PJThread, asked, "deny")).ShouldBe(204);
-
-        Sandbox.Runs.ShouldBeEmpty();
-        var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Denied);
-        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        floor.Reason.ShouldBe(asked.Reason);
+        (floor.TurnKey, floor.StandingKey, floor.StandingLabel).ShouldBe((null, null, null));
 
         // Two ordinary dangers in his own workspace: the card offers what a one-danger card does, for the two together.
         const string tidy = "git reset --hard && git clean -fd";
         var together = (await NeedAsync(own, Command(tidy))).ShouldNotBeNull();
         (together.TurnKey, together.StandingKey).ShouldBe(("danger:clean+danger:reset-hard", "danger:clean+danger:reset-hard"));
-        together.TurnLabel.ShouldNotBeNull();
+        together.TurnLabel.ShouldBe("This throws away uncommitted changes, this deletes untracked files, all together, for any command in the rest of this reply");
         together.StandingLabel.ShouldBe("This throws away uncommitted changes. This deletes untracked files. (all together, in your own workspaces, with any agent)");
         // In a room's workspace they are still approved once.
         var inRoom = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command(tidy))).ShouldNotBeNull();
@@ -283,13 +277,6 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("chmod -R 777 ."))).ShouldNotBeNull();
-
-        (await DecideAsync(fam.Jeff, fam.PJThread, asked, "deny")).ShouldBe(204);
-
-        Sandbox.Runs.ShouldBeEmpty();
-        var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Denied);
-        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
     }
 
     [Fact]

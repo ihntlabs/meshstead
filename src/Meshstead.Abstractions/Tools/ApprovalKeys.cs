@@ -1,4 +1,4 @@
-namespace Meshstead.Rooms;
+namespace Meshstead.Tools;
 
 /// <summary>
 /// The key a card for a command with several dangers is widened under: its rules' own keys (<c>danger:reset-hard</c>) in

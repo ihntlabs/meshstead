@@ -486,40 +486,33 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_runs_without_a_card_when_each_was_allowed_for_the_turn_and_asks_when_one_was_not()
+    public async Task a_command_with_two_dangers_runs_when_each_was_allowed_for_the_turn_or_the_pair_was_and_asks_otherwise()
     {
         var fam = await FamilyAsync();
         const string both = "git reset --hard && git clean -fd";
+        const string pair = "git clean -fd && chmod -R 777 .";
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset and clean.",
             new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
             new FakeStep(Calls: [Terminal("c2", "git clean -fd")]),
             new FakeStep(Calls: [Terminal("c3", both)]),
-            new FakeStep(Calls: [Terminal("c4", "git reset --hard && chmod -R 777 .")]));
+            new FakeStep(Calls: [Terminal("c4", pair)]),
+            new FakeStep(Calls: [Terminal("c5", pair)]),
+            new FakeStep(Calls: [Terminal("c6", "chmod -R 777 .")]));
 
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(await f.ThreadEventsAsync(fam.PJThread), "c2"), mode: "turn")).ShouldBe(204);
 
-        // c3 ran on the two allowances; c4 has one danger nobody allowed and waits.
+        // c3 ran on the two allowances, with no card.
         Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", both]);
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().Last().Mode.ShouldBe(ApprovalModes.TurnAllowance);
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c4");
-    }
+        // c4 has one danger nobody allowed (chmod, which sorts after the allowed clean) and waits; allowed as a pair it covers c5.
+        var asked = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
+        (asked.CallId, asked.TurnKey).ShouldBe(("c4", "danger:clean+danger:recursive-permissions"));
+        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(await f.ThreadEventsAsync(fam.PJThread), "c4"), mode: "turn")).ShouldBe(204);
 
-    [Fact]
-    public async Task allowing_a_command_with_two_dangers_for_the_turn_covers_that_command_and_neither_danger_alone()
-    {
-        var fam = await FamilyAsync();
-        const string both = "git reset --hard && git clean -fd";
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset and clean.",
-            new FakeStep(Calls: [Terminal("c1", both)]),
-            new FakeStep(Calls: [Terminal("c2", both)]),
-            new FakeStep(Calls: [Terminal("c3", "git reset --hard")]));
-        Asked(events, "c1").TurnKey.ShouldBe("danger:clean+danger:reset-hard");
-
-        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
-
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe([both, both]);
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c3");
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", both, pair, pair]);
+        // The pair's allowance covers neither danger alone: c6 waits.
+        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c6");
     }
 
     [Fact]
