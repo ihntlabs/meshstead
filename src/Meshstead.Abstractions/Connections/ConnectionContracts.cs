@@ -1,0 +1,102 @@
+namespace Meshstead.Connections;
+
+/// <summary>
+/// One service a person can connect: what the secret card asks for, where the secret may be sent, and how a candidate is checked
+/// before anything is stored. A plugin declares its kinds; the core stores the secret (encrypted) and signs each request with it, so
+/// a kind never holds the secret.
+/// <para>
+/// A kind has either catalog hosts (<see cref="Hosts"/> non-empty, <see cref="AddressLabel"/> and <see cref="AddressHelp"/> null: the
+/// service is at a known address) or asks for an address (<see cref="Hosts"/> empty, both set: the person types where the service is,
+/// as for a Home Assistant on their own network). Any other mix is not a kind.
+/// </para>
+/// </summary>
+public interface IConnectionKind
+{
+    /// <summary>The kind's id, such as <c>home_assistant</c>: stored on the connection, the values <c>ask_for_secret</c> takes for its <c>service</c>, and the key tools ask for.</summary>
+    string Id { get; }
+
+    /// <summary>The name the card, My connections and every sentence the agent gets use.</summary>
+    string DisplayName { get; }
+
+    /// <summary>The masked field's label, shown by the server part of the card.</summary>
+    string SecretLabel { get; }
+
+    /// <summary>One line saying where to make the secret. Server-rendered, so the agent cannot rewrite it.</summary>
+    string SecretHelp { get; }
+
+    /// <summary>The service's own help page, shown as a link beside <see cref="SecretHelp"/> (menu paths change; the page is the authority). Null for none.</summary>
+    string? HelpUrl { get; }
+
+    /// <summary>
+    /// A catalog kind's hosts: the only hosts the secret may be sent to, each over https on port 443. The store records them as
+    /// origins (<c>https://api.fastmail.com:443</c>) when a connection is saved. Empty for a kind that asks for an address.
+    /// </summary>
+    IReadOnlyList<string> Hosts { get; }
+
+    /// <summary>The label of the address field of a kind that asks for one. Null for a catalog kind.</summary>
+    string? AddressLabel { get; }
+
+    /// <summary>The help line under the address field. Null for a catalog kind.</summary>
+    string? AddressHelp { get; }
+
+    /// <summary>How the secret is attached to a request. The core attaches it, so it must know how.</summary>
+    ConnectionAuth Auth { get; }
+
+    /// <summary>
+    /// Checks a candidate before anything is stored: <paramref name="http"/> is bound to the candidate's origin (its
+    /// <c>BaseAddress</c>, for a kind that asks for an address) and signs each request with the candidate secret. Answers the
+    /// account to show or the sentence to give the person.
+    /// </summary>
+    Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct);
+}
+
+/// <summary>How the core attaches a secret to a request.</summary>
+public enum ConnectionAuth
+{
+    /// <summary>An <c>Authorization: Bearer</c> header.</summary>
+    Bearer,
+}
+
+/// <summary>The answer of <see cref="IConnectionKind.CheckAsync"/>: exactly one of the two is set.</summary>
+/// <param name="Account">What to show for the connection (an address, a name): set when the candidate was accepted.</param>
+/// <param name="Problem">The sentence for the person: set when it was not.</param>
+public sealed record ConnectionCheck(string? Account, string? Problem);
+
+/// <summary>
+/// The only way a tool reaches a connection: the call's own speaker, this kind. It takes no person, id or context, so a tool cannot
+/// ask for someone else's connection; the core binds it to the call being run.
+/// </summary>
+public interface IConnectionAccess
+{
+    /// <summary>The speaker's connection of <paramref name="kind"/>, ready to use, or the sentence that says why it is not.</summary>
+    Task<ConnectionUse> ForSpeakerAsync(string kind, CancellationToken ct);
+}
+
+/// <summary>
+/// A connection ready to use, or why it is not. <see cref="Http"/> is bound to the connection's recorded origins (with a
+/// <c>BaseAddress</c> for a kind that asks for an address) and signs each request with the secret, which the tool never sees.
+/// Disposing it drops the client, and with it the secret.
+/// </summary>
+public sealed class ConnectionUse : IDisposable
+{
+    /// <summary>The signing client; null when the connection is not usable (see <see cref="Refusal"/>).</summary>
+    public HttpClient? Http { get; init; }
+
+    /// <summary>The connection's id: what a standing approval for it is keyed by. <see cref="Guid.Empty"/> when it is not usable.</summary>
+    public Guid ConnectionId { get; init; }
+
+    /// <summary>
+    /// The recorded origin, as its canonical text (<c>http://10.0.0.20:80</c>), of a kind that asks for an address: what a standing
+    /// approval for it is keyed by. <see cref="Http"/>'s <c>BaseAddress</c> is not that text (it drops a default port). Null for a
+    /// catalog kind, and when the connection is not usable.
+    /// </summary>
+    public string? Origin { get; init; }
+
+    /// <summary>What the connection shows as: for the card and for the tool's own lines.</summary>
+    public string? Account { get; init; }
+
+    /// <summary>The fixed sentence for the model when the connection is not usable. Null when it is.</summary>
+    public string? Refusal { get; init; }
+
+    public void Dispose() => Http?.Dispose();
+}

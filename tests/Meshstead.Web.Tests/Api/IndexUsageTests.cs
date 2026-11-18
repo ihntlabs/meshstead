@@ -82,6 +82,23 @@ public class IndexUsageTests(MeshsteadFixture f)
         list.ShouldMatch(IndexScanOn(InternalDestinations.UniqueIndex), list);
     }
 
+    [Fact]
+    public async Task a_persons_connections_are_planned_on_the_unique_index()
+    {
+        await using var q = f.Host.DocumentStore().QuerySession();
+        var org = Guid.NewGuid();
+        var owner = Guid.NewGuid();
+        var kind = "home_assistant";
+
+        // The two queries of ConnectionStore (FindAsync, ListAsync), written as it writes them: both on the unique index, which leads with
+        // the org and the owner, so no index of the owner alone is declared.
+        var find = await PlanAsync(q.Query<Meshstead.Connections.Connection>().Where(c => c.OrgId == org && c.Owner == owner && c.Kind == kind).ToCommand());
+        var list = await PlanAsync(q.Query<Meshstead.Connections.Connection>().Where(c => c.OrgId == org && c.Owner == owner).ToCommand());
+
+        find.ShouldMatch(IndexScanOn(Meshstead.Connections.ConnectionStore.UniqueIndex), find);
+        list.ShouldMatch(IndexScanOn(Meshstead.Connections.ConnectionStore.UniqueIndex), list);
+    }
+
     /// <summary>An index scan or a bitmap index scan on the index (<c>Index Scan using x on t</c>, <c>Bitmap Index Scan on x</c>).</summary>
     private static string IndexScanOn(string index) => $@"Index Scan (using|on) {index}\b";
 

@@ -83,6 +83,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
     public string WebRoot { get; private set; } = "";
     public string DataDir { get; } = Path.Combine(Path.GetTempPath(), "meshstead-tests-" + Guid.NewGuid().ToString("N"));
+    /// <summary>The secrets key's folder, outside <see cref="DataDir"/>: the host finds a present key there (<c>Meshstead:Secrets:KeyDir</c>), as it does at <c>/run/meshstead-keys</c> in production.</summary>
+    public string KeyDir { get; } = Path.Combine(Path.GetTempPath(), "meshstead-test-keys-" + Guid.NewGuid().ToString("N"));
     /// <summary>Where the test host keeps shared files' bytes: its own temporary folder, deleted when the fixture is disposed.</summary>
     public string ArtifactsRoot { get; } = Path.Combine(Path.GetTempPath(), "meshstead-artifacts-" + Guid.NewGuid().ToString("N"));
 
@@ -104,6 +106,12 @@ public sealed class MeshsteadFixture : IAsyncLifetime
 
         JasperFxEnvironment.AutoStartHost = true;
 
+        // A secrets key of 32 random bytes, owner-readable only, as keys.sh makes one.
+        Directory.CreateDirectory(KeyDir);
+        var keyFile = Path.Combine(KeyDir, Meshstead.Connections.SecretKey.FileName);
+        await File.WriteAllBytesAsync(keyFile, System.Security.Cryptography.RandomNumberGenerator.GetBytes(Meshstead.Connections.SecretKey.Length));
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(keyFile, UnixFileMode.UserRead);
+
         // A stand-in for the built web app, so SPA hosting is testable without running pnpm.
         WebRoot = Directory.CreateTempSubdirectory("meshstead-webroot-").FullName;
         await File.WriteAllTextAsync(Path.Combine(WebRoot, "index.html"), "<!doctype html><title>Meshstead</title><div id=\"app\"></div>");
@@ -118,6 +126,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Providers:echo:Kind", "echo");
             x.UseSetting("Meshstead:Proxy:KnownProxies:0", KnownProxy);
             x.UseSetting("Meshstead:DataDir", DataDir);
+            x.UseSetting("Meshstead:Secrets:KeyDir", KeyDir);
             x.UseSetting("Meshstead:Artifacts:Root", ArtifactsRoot);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
@@ -303,6 +312,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         if (Host is not null) await Host.DisposeAsync();
         await WebFetch.DisposeAsync();
         if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
+        if (Directory.Exists(KeyDir)) Directory.Delete(KeyDir, recursive: true);
         if (_container is not null) await _container.DisposeAsync();
     }
 }
