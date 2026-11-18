@@ -90,6 +90,7 @@ public static class ToolsServices
         services.AddOptions<EgressOptions>().BindConfiguration(EgressOptions.Section);
         services.TryAddSingleton<IEgressPolicySource, NoEgressPolicySource>();
         services.AddSingleton<EgressWindows>();
+        services.AddSingleton<IWorkspaceRelays, EgressWindowsRelays>();
 
         services.AddScoped<ArtifactStore>();
         services.AddSingleton<ITool, ArtifactReadTool>();

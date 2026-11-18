@@ -376,6 +376,11 @@ builder.Host.UseWolverine(opts =>
     // JobCheckTests.a_check_runs_on_its_own_queue_and_its_answer_on_the_jobs_queue.
     opts.PublishMessage<RunCheck>().ToLocalQueue(JobChecks.Queue);
     opts.LocalQueue(JobChecks.Queue).UseDurableInbox().MaximumParallelMessages(2);
+    // Turning workspace network off cuts every open relay of the org (E1-8): the message is sent in the commit that stores the switch, and
+    // runs on its own durable queue, so a cut waits behind no tool call on "tools" and no command on the long queue. Checked on the live
+    // runtime by WorkspaceNetworkTests.the_cut_message_goes_to_the_egress_queue.
+    opts.PublishMessage<WorkspaceNetworkTurnedOff>().ToLocalQueue(WorkspaceNetworkTurnedOff.Queue);
+    opts.LocalQueue(WorkspaceNetworkTurnedOff.Queue).UseDurableInbox();
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
     // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were

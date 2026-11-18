@@ -65,4 +65,16 @@ public class ToolRegistrationTests
         write.Timeout.ShouldBeGreaterThan(SandboxClient.FileWrite);
         ToolLimits.IsLong(write).ShouldBeFalse();
     }
+
+    /// <summary>
+    /// What cuts an org's relays when the switch goes off is the gate's windows: the web tests replace <see cref="IWorkspaceRelays"/> with
+    /// a recorder, so this registration is the only place the real wiring is read.
+    /// </summary>
+    [Fact]
+    public void the_hosts_relays_are_the_egress_windows_the_gate_registers()
+    {
+        var services = new ServiceCollection().AddMeshsteadTools(new ConfigurationBuilder().Build());
+
+        services.Single(d => d.ServiceType == typeof(IWorkspaceRelays)).ImplementationType.ShouldBe(typeof(EgressWindowsRelays));
+    }
 }

@@ -60,6 +60,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public ProviderStub Provider { get; } = new();
     /// <summary>The sandbox the test host's ISandboxClient resolves to.</summary>
     public FakeSandbox Sandbox { get; } = new();
+    /// <summary>What cuts an org's open relays in the test host: it records the org of each cut and cuts nothing.</summary>
+    public RecordingRelays Relays { get; } = new();
     /// <summary>The host's clock: real time, plus whatever a test moves it forward by. Reset to real time in <see cref="ResetAsync"/>.</summary>
     public TestClock Clock { get; } = new();
     /// <summary>The spans the host's tracer provider ends, while a test records them (see <see cref="SpanRecorder"/>).</summary>
@@ -154,6 +156,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<ISandboxClient>(Sandbox);
+                services.AddSingleton<Meshstead.Tools.IWorkspaceRelays>(Relays);
                 services.AddSingleton<TimeProvider>(Clock);
                 // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
                 services.ConfigureOpenTelemetryTracerProvider(b => b.AddProcessor(Spans));
@@ -230,6 +233,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         WebFetch.Reset();
         Search.Reset();
         Sandbox.Reset();
+        Relays.Clear();
         ListGate.Disarm();
         RoomGate.Disarm();
         SkillGate.Disarm();
