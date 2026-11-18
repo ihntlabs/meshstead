@@ -212,7 +212,8 @@ public static class Approvals
     /// a grant for the turn (<see cref="ApprovalModes.Turn"/>) also names what it allows (the approval's tool, target and turn
     /// key), which the turn's record keeps. The call is sent approved, as its owner, for exactly the approval's target and
     /// under <paramref name="approvedKey"/> (null for "once") and, with a key, <paramref name="mode"/> as its
-    /// <c>ApprovedMode</c> (the tool matches the key against that mode's key only), with <paramref name="context"/> (the turn's, rebuilt from the
+    /// <c>ApprovedMode</c> (the tool matches the key against that mode's key only), and always with the approval's standing key as its
+    /// <c>CardStandingKey</c> (the tool must still name it, in every mode), with <paramref name="context"/> (the turn's, rebuilt from the
     /// room as it is now), what the turn has read, whether it speaks to a guest, its seen addresses, the budget stored on the
     /// call (so a long tool's goes to the sandbox queue), and <see cref="TurnSettings.ToolStartWindow"/> to start in. The grant
     /// says when that call must have ended (<see cref="ApprovalDecided.CallsEndBy"/>). It moves the turn nowhere: the call is
@@ -248,7 +249,10 @@ public static class Approvals
             // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from):
             // skill_manage asks only after outside content and job_manage only without it, and each must find its need again to run. A
             // card from before it was carried reads as read, the reading that fails closed.
-            ReadOutside: approval.ReadOutside ?? true), longTool: budget is not null);
+            ReadOutside: approval.ReadOutside ?? true,
+            // The standing key the card showed, on every grant whatever its mode: the call runs only while the tool still names it, so a
+            // grant once or for the turn binds what the card named (the account a connection acts on) as "always" does.
+            CardStandingKey: approval.StandingKey), longTool: budget is not null);
         return decided;
     }
 

@@ -145,9 +145,11 @@ public static class ExecuteToolHandler
                         cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel, cmd.ReadOutside);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
-                     || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode)))
+                     || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode))
+                     || (cmd.CardStandingKey is { } shown && shown != need.StandingKey))
             {
-                // An approval widened to a key covers only a call the tool still finds under that key, for its own mode.
+                // An approval widened to a key covers only a call the tool still finds under that key, for its own mode; and any approval
+                // covers only a call the tool still finds under the standing key its card showed (release-1 Ruling 12), whatever the mode.
                 return Reply(cmd, ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again.", room);
             }
 
