@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The microVM backend: cloud-hypervisor run as a direct child of the sandbox service (D3, option B). No container engine:
+       tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs holds it to Abstractions and the protocol projects. -->
+  <PropertyGroup>
+    <RootNamespace>Meshstead.Sandbox.MicroVm</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.Sandbox.Abstractions\Meshstead.Sandbox.Abstractions.csproj" />
+    <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Sandbox.MicroVm.Tests" />
+  </ItemGroup>
+</Project>

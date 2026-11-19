@@ -85,6 +85,13 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends podman crun netavark uidmap libcap2-bin podman-compose \
  && rm -rf /var/lib/apt/lists/*
 
+# The microVM guest kit's packages (deploy/vm/): e2fsprogs, for a guest to check its own disks; iproute2, for guest-init to bring
+# up lo. A container machine does not use them. Not catatonit: once it is installed, rootless Podman's pause process in a
+# container machine is `catatonit -P` instead of `podman`, and the idle pass (IdleProcesses.Pause) would never let it sleep.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends e2fsprogs iproute2 \
+ && rm -rf /var/lib/apt/lists/*
+
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
  && useradd --uid 10001 --gid 10001 --home-dir /workspace --no-create-home --shell /bin/bash agent \
@@ -174,14 +181,23 @@ RUN chown root:root /etc/containers/containers.conf /etc/containers/storage.conf
  && install -d -o 10001 -g 10001 -m 0755 /var/lib/meshstead-containers
 LABEL meshstead.containers="1"
 
+# The microVM guest kit (deploy/vm/): guest-init is a microVM's PID 1, guest-sleep and guest-busy are what the host runs in it as
+# root. Root's, read-only to the agent. A container machine never runs them. The label says the image can be a microVM's root.
+COPY --chown=0:0 --chmod=0755 vm/guest-init vm/guest-sleep vm/guest-busy /usr/local/libexec/meshstead/
+LABEL meshstead.guest="1"
+
 # No setuid or setgid program but sudo, after every install. A person's own workspace does all of their work through sudo, as root;
 # a scratch workspace and a room's without containers have no-new-privileges, under which they could not elevate anyway; a room's
 # machine with containers has no-new-privileges off (for newuidmap's file capabilities), and there any bug in a setuid program
 # (su, mount, umount, newgrp, passwd, chfn, chsh, gpasswd; the setgid shadow helpers chage, expiry, unix_chkpwd) would run as root
 # over a writable root that root owns. sudo stays setuid for a person's own workspace, and a room machine binds an empty file over
-# it. The file capabilities of newuidmap and newgidmap stay (above). The build fails if anything else is left.
+# it. The file capabilities of newuidmap and newgidmap stay (above), and they are the only file capabilities in the image: a
+# capability on any other file (a package may set one) is a privilege a room member could reach. The build fails if anything
+# else is left.
 RUN find / -xdev -perm /6000 -type f ! -path /usr/bin/sudo -exec chmod ug-s {} + \
- && test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo
+ && test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo \
+ && test "$(find / -xdev -type f -exec getcap {} + | LC_ALL=C sort)" \
+       = "$(printf '%s\n' '/usr/bin/newgidmap cap_setgid=ep' '/usr/bin/newuidmap cap_setuid=ep')"
 
 USER 10001:10001
 WORKDIR /workspace
