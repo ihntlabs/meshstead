@@ -341,7 +341,32 @@ ls -A /var/lib/meshstead-containers | wc -l
 
         var tools = await ExecAsync(id, "10001:10001",
             "podman --version; podman-compose --version 2>/dev/null | grep -c '^podman-compose version'; command -v docker docker-compose buildah || echo none");
-        tools.Lines.ShouldBe(["podman version 5.4.2", "1", "none"], tools.Describe("the container tools"));
+        // The major version only: apt is not pinned, and a point or security release must not turn this red.
+        tools.Lines.Length.ShouldBe(3, tools.Describe("the container tools"));
+        tools.Lines[0].ShouldStartWith("podman version 5.", customMessage: tools.Describe("the container tools"));
+        tools.Lines[1..].ShouldBe(["1", "none"], tools.Describe("the container tools"));
+    }
+
+    /// <summary>
+    /// Every setuid or setgid file and every file with capabilities in the image, by name: a package that adds one (passt, fuse3)
+    /// must show here as a reviewed change, never arrive silently. The two file-capability helpers are the machine's
+    /// (<see cref="the_image_carries_rootless_podman_for_machines"/>); the setuid ones are Debian's own, sudo among them.
+    /// </summary>
+    [Fact]
+    public async Task the_privileged_files_are_exactly_these()
+    {
+        var id = await StartAsync();
+        var setid = await ExecAsync(id, "10001:10001", "find / -xdev -perm /6000 -type f 2>/dev/null | LC_ALL=C sort");
+        setid.Lines.ShouldBe(
+        [
+            "/usr/bin/chage", "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/expiry", "/usr/bin/gpasswd", "/usr/bin/mount",
+            "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo", "/usr/bin/umount", "/usr/sbin/unix_chkpwd",
+        ], setid.Describe("the setuid and setgid files"));
+
+        // Every file of the image's own file system (-xdev leaves out /proc, /sys, /dev, /tmp and /workspace), as for the setuid scan.
+        var caps = await ExecAsync(id, "10001:10001",
+            "find / -xdev -type f -print0 2>/dev/null | xargs -0 getcap 2>/dev/null | LC_ALL=C sort");
+        caps.Lines.ShouldBe(["/usr/bin/newgidmap cap_setgid=ep", "/usr/bin/newuidmap cap_setuid=ep"], caps.Describe("the files with capabilities"));
     }
 
     /// <summary>

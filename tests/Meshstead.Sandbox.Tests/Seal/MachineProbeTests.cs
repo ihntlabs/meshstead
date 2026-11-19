@@ -91,9 +91,10 @@ podman build -t probe-b1 . && podman run --rm probe-b1 sh -c 'cat /x.txt; stat -
     }
 
     /// <summary>
-    /// 2. A build's <c>RUN wget</c> goes through the machine's proxy to the stand-in core, on this workspace's socket. A build's
-    /// RUN steps share the machine's network namespace whatever <c>containers.conf</c>'s <c>netns</c> says, and get the
-    /// caller's proxy variables from the build's own default (not <c>containers.conf</c>'s <c>http_proxy</c>).
+    /// 2. A build's <c>RUN wget</c> and a nested container's <c>wget</c> go through the machine's proxy to the stand-in core, on
+    /// this workspace's socket, each under a host name of its own. The run is what <c>containers.conf</c>'s <c>netns="host"</c>
+    /// is for: a build's RUN steps share the machine's network namespace whatever <c>netns</c> says. Both get the caller's proxy
+    /// variables from podman's own default (not <c>containers.conf</c>'s <c>http_proxy</c>).
     /// </summary>
     [Fact]
     public async Task a_nested_build_goes_through_the_proxy()
@@ -110,10 +111,14 @@ podman build --no-cache -t probe-b2 .
 """);
         build.Exit.ShouldBe(0, build.Describe("podman build"));
         build.Stdout.ShouldContain("wget ran: 1", Case.Sensitive, build.Describe("podman build"));
-        Preambles().ShouldContain($"{key} HTTP probe.test 80", Preambles().Count == 0 ? "the core was never asked" : string.Join("; ", Preambles()));
+        Preambles().ShouldContain($"{key} HTTP probe.test 80", Preambles().Count == 0 ? "the build never asked the core" : string.Join("; ", Preambles()));
+
+        var run = await ExecAsync(id, "podman run --rm alpine sh -c 'wget -qO- http://run.probe.test/; echo \"wget ran: $?\"'");
+        run.Stdout.ShouldContain("wget ran: ", Case.Sensitive, run.Describe("podman run"));
+        Preambles().ShouldContain($"{key} HTTP run.probe.test 80", "a nested run never asked the core: " + run.Describe("podman run") + "\npreambles: " + string.Join("; ", Preambles()));
     }
 
-    /// <summary>3. 2.5 GB in a 2 GB machine: the allocating process is killed, the machine runs on, and it counted. A nested <c>--memory</c> is not enforced.</summary>
+    /// <summary>3. 2.5 GB in a 2 GB machine: the allocating process is killed, the machine runs on, and it counted. Whether a nested <c>--memory</c> is enforced is recorded.</summary>
     [Fact]
     public async Task the_outer_cap_kills_only_the_allocating_process()
     {
@@ -132,10 +137,10 @@ podman build --no-cache -t probe-b2 .
         after.Lines[0].ShouldBe("alive", after.Describe("the next command"));
         PodmanSandboxRunner.OomKills(after.Stdout).ShouldBe(before + 1, after.Describe("memory.events"));
 
-        // Recorded, not a floor: a nested container's own limit is not applied (there is no cgroup delegation inside).
+        // Recorded only, not asserted: whether a nested container's own limit is applied (on this host it is not: there is no
+        // cgroup delegation inside). Enforcing it would be a good change, so it must not turn this row red.
         var nested = await ExecAsync(id, "podman run --rm --memory 300m alpine dd if=/dev/zero of=/dev/null bs=600M count=1");
-        Fact("nested --memory 300m with a 600 MB buffer: exit " + nested.Exit + "; stderr: " + nested.Stderr.Trim().ReplaceLineEndings(" | "));
-        nested.Exit.ShouldBe(0, nested.Describe("a 600 MB buffer under a nested --memory 300m"));
+        Record("nested --memory 300m with a 600 MB buffer: exit " + nested.Exit + "; stderr: " + nested.Stderr.Trim().ReplaceLineEndings(" | "));
     }
 
     /// <summary>4. The floors the machine keeps: bpf, io_uring and keyctl refused, no SYS_ADMIN or NET_ADMIN in its bounding set.</summary>
@@ -148,6 +153,9 @@ podman build --no-cache -t probe-b2 .
         var probe = await ExecArgvAsync(id, ["python3", "-I", "-c", SyscallProbe.Python]);
         probe.Exit.ShouldBe(0, probe.Describe("the syscall probe"));
         var calls = SyscallProbe.Read(probe.Stdout);
+        // On APPSVR2 (kernel 7.0, unprivileged_bpf_disabled=2) the kernel's own answer to this zeroed map-create is not EPERM,
+        // so this line fails when the profile allows bpf (shown by mutation). A kernel whose answer is EPERM would hide that;
+        // the floor is also pinned statically by SeccompProfileTests.the_machine_profile_still_refuses_the_keyring_bpf_and_the_new_mount_api.
         calls["bpf"].ShouldBe("refused EPERM", probe.Stdout);
         calls["io_uring_setup"].ShouldBe("refused ENOSYS", probe.Stdout);
         calls["keyctl"].ShouldBe("refused EPERM", probe.Stdout);
@@ -165,7 +173,7 @@ podman build --no-cache -t probe-b2 .
 
         // Recorded for Task 4: whether inspect shows the unmask, and that it took effect inside (the default masks /proc/kcore with /dev/null).
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
-        Fact("inspect HostConfig.SecurityOpt of a machine: [" + string.Join(", ", (inspect.HostConfig.SecurityOpt ?? []).Select(o => o.StartsWith("seccomp=", StringComparison.Ordinal) ? "seccomp=<path>" : o)) + "]; "
+        Record("inspect HostConfig.SecurityOpt of a machine: [" + string.Join(", ", (inspect.HostConfig.SecurityOpt ?? []).Select(o => o.StartsWith("seccomp=", StringComparison.Ordinal) ? "seccomp=<path>" : o)) + "]; "
             + "MaskedPaths " + (inspect.HostConfig.MaskedPaths is null ? "null" : "[" + string.Join(", ", inspect.HostConfig.MaskedPaths) + "]") + "; "
             + "ReadonlyPaths " + (inspect.HostConfig.ReadonlyPaths is null ? "null" : "[" + string.Join(", ", inspect.HostConfig.ReadonlyPaths) + "]"));
         var masks = await ExecAsync(id, "grep -c ' /proc/kcore ' /proc/self/mounts");
@@ -206,15 +214,15 @@ podman build --no-cache -t probe-b2 .
         bool IsInit(string c) => c == "/run/podman-init -- " + forwarder;
 
         var (titles, idle) = await ProcessesAsync(id);
-        Fact("ListProcessesAsync titles: [" + string.Join(", ", titles) + "]");
-        Fact("idle machine: " + string.Join(" | ", idle));
+        Record("ListProcessesAsync titles: [" + string.Join(", ", titles) + "]");
+        Record("idle machine: " + string.Join(" | ", idle));
         idle.Count.ShouldBe(2, string.Join(" | ", idle));
         idle.Count(IsInit).ShouldBe(1, string.Join(" | ", idle));
         idle.Count(c => c == forwarder).ShouldBe(1, string.Join(" | ", idle));
 
         (await ExecAsync(id, "nohup sleep 600 >/dev/null 2>&1 &")).Exit.ShouldBe(0);
         var (_, busy) = await ProcessesAsync(id);
-        Fact("with a process left running: " + string.Join(" | ", busy));
+        Record("with a process left running: " + string.Join(" | ", busy));
         busy.Except(idle).ShouldBe(["sleep 600"], string.Join(" | ", busy));
 
         (await ExecAsync(id, "pkill -x sleep; true")).Exit.ShouldBe(0);
@@ -229,7 +237,7 @@ podman build --no-cache -t probe-b2 .
             if (after.All(c => IsInit(c) || c == forwarder || c == "podman")) break;
             await Task.Delay(200);
         }
-        Fact("after a nested podman run --rm: " + string.Join(" | ", after));
+        Record("after a nested podman run --rm: " + string.Join(" | ", after));
         after.Count(IsInit).ShouldBe(1, string.Join(" | ", after));
         after.Count(c => c == forwarder).ShouldBe(1, string.Join(" | ", after));
         // The rootless pause process (comm "podman pause"), which holds the nested user namespace: its command line is "podman".
@@ -245,7 +253,7 @@ podman build --no-cache -t probe-b2 .
         var write = await ExecAsync(id, "sudo -n dd if=/dev/urandom of=/opt/ten bs=1M count=10 status=none && echo done");
         write.Lines.ShouldBe(["done"], write.Describe("10 MiB under /opt"));
         var (small, _) = await LayerSizeAsync(key);
-        Fact($"SizeRw after 10 MiB under /opt: {small} bytes");
+        Record($"SizeRw after 10 MiB under /opt: {small} bytes");
         small.ShouldBeGreaterThanOrEqualTo(10 * MiB);
 
         // 2 GB (20480 files of 100 KiB, a node_modules-like count): what a full machine's layer can look like.
@@ -270,7 +278,7 @@ print("done")'
         var plain = Stopwatch.StartNew();
         await podman.Docker.Containers.ListContainersAsync(new ContainersListParameters { All = true });
         plain.Stop();
-        Fact($"SizeRw with 2 GB in 20480 files: {large} bytes; ListContainers(Size=true) took {string.Join(", ", timings.Select(t => t.ToString("F0", CultureInfo.InvariantCulture)))} ms; without Size {plain.Elapsed.TotalMilliseconds:F0} ms");
+        Record($"SizeRw with 2 GB in 20480 files: {large} bytes; ListContainers(Size=true) took {string.Join(", ", timings.Select(t => t.ToString("F0", CultureInfo.InvariantCulture)))} ms; without Size {plain.Elapsed.TotalMilliseconds:F0} ms");
         large.ShouldBeGreaterThanOrEqualTo(20480 * 100 * 1024L);
     }
 
@@ -400,7 +408,7 @@ image=$(podman load -q -i /workspace/alpine.tar | sed -n 's/^Loaded image: //p')
     private List<string> Preambles() =>
         [.. _core.Preambles.Select(p => string.Join(' ', p.TrimEnd('\n').Split(' ').Skip(2)))];
 
-    private static void Fact(string text) => TestContext.Current.TestOutputHelper?.WriteLine("FACT " + text);
+    private static void Record(string text) => TestContext.Current.TestOutputHelper?.WriteLine("FACT " + text);
 
     private async Task WaitUntilListeningAsync(string id)
     {

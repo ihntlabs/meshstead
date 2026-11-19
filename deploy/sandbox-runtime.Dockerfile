@@ -37,15 +37,6 @@ RUN apt-get update \
       libicu76 libssl3t64 zlib1g \
  && rm -rf /var/lib/apt/lists/*
 
-# Rootless Podman, for containers inside a person's machine: nothing runs it unless an admin turns containers on for the agent,
-# and the sandbox service then makes that machine with the flags it needs. netavark is one of podman's own Depends, named so apt
-# picks it for "a container network stack" instead of pulling the CNI plugins and iptables as well. libcap2-bin is for the
-# setcap below. podman-compose runs a compose file with every service on the machine's network (network_mode: host). No
-# Docker tools: the Docker-compatible API of `podman system service` serves a client that wants one.
-RUN apt-get update \
- && apt-get install -y --no-install-recommends podman crun netavark uidmap libcap2-bin podman-compose \
- && rm -rf /var/lib/apt/lists/*
-
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 # pnpm by exact version, installed while npm's prefix is still /usr/local (workspace/npmrc, copied below, moves it).
@@ -83,6 +74,16 @@ RUN set -eu; \
     echo "${sum}  /usr/local/bin/mise" | sha256sum -c -; \
     chmod 0755 /usr/local/bin/mise; \
     mise --version
+
+# Rootless Podman, for containers inside a person's machine: nothing runs it unless an admin turns containers on for the agent,
+# and the sandbox service then makes that machine with the flags it needs. After the toolchains and the downloads above, so a
+# change here rebuilds none of them; before the package list below, which must follow every install. netavark is one of podman's own Depends, named so apt
+# picks it for "a container network stack" instead of pulling the CNI plugins and iptables as well. libcap2-bin is for the
+# setcap below. podman-compose runs a compose file with every service on the machine's network (network_mode: host). No
+# Docker tools: the Docker-compatible API of `podman system service` serves a client that wants one.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends podman crun netavark uidmap libcap2-bin podman-compose \
+ && rm -rf /var/lib/apt/lists/*
 
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
