@@ -6,6 +6,17 @@ import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
+/** The sandbox view of a current sandbox whose image can run containers. */
+const capableSandbox = {
+  configured: true,
+  reachable: true,
+  imagePresent: true,
+  warnings: [],
+  problem: null,
+  network: { on: true, since: null, byName: null },
+  machine: { memoryMb: 2048, totalMemoryMb: 0, imageHasContainers: true, containersSupported: true },
+}
+
 const carlos = { id: 'carlos', displayName: 'Carlos', role: 'Finds things out.', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
 
 async function mountPage(models: { models: string[] | null; error?: string | null }) {
@@ -26,6 +37,7 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
+    'GET /api/admin/sandbox': { status: 200, body: capableSandbox },
   })
   const pinia = createPinia()
   setActivePinia(pinia)
@@ -57,6 +69,7 @@ async function mountToolsPage(options: { tools?: typeof installedTools; agentToo
     'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
+    'GET /api/admin/sandbox': { status: 200, body: capableSandbox },
   }
   const stub = deferProviders ? stubApiDeferred(routes, 'GET /api/admin/providers') : { ...stubApi(routes), release: () => {} }
   const pinia = createPinia()
@@ -83,6 +96,259 @@ async function mountToolsPage(options: { tools?: typeof installedTools; agentToo
   }
   return { wrapper, ...stub, turnOnAll, turnOffAll, disabled, checked, savedTools }
 }
+
+const LINE =
+  "Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once."
+const TOO_OLD = 'Update the sandbox to turn on containers.'
+const NO_LABEL = "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."
+const UNREACHABLE = "The sandbox can't be reached, so containers can't be turned on."
+
+const ada = { ...carlos, id: 'ada', displayName: 'Ada', containers: false }
+
+/**
+ * The agent form with Carlos holding the given container flag, over the given sandbox view (a route, so a failing status can be given too).
+ * `second` adds Ada (flag off); `put` is what Carlos's and Ada's PUT answers; `deferred` holds one route back until `release(route)`.
+ */
+async function mountContainers(
+  containers: boolean | undefined,
+  sandbox: { status: number; body?: unknown } = { status: 200, body: capableSandbox },
+  options: { second?: boolean; put?: { status: number; body?: unknown }; deferred?: string } = {},
+) {
+  const { second = false, put = { status: 204 }, deferred } = options
+  const routes = {
+    'GET /api/agents': { status: 200, body: [containers === undefined ? carlos : { ...carlos, containers }, ...(second ? [ada] : [])] },
+    'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
+    'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
+    'GET /api/admin/tools': { status: 200, body: [] },
+    'PUT /api/agents/carlos': put,
+    'PUT /api/agents/ada': { status: 204 },
+    'GET /api/admin/soul-templates': { status: 200, body: [] },
+    'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
+    'GET /api/agents/ada/platform-prompt': { status: 200, body: { nameLine: 'You are Ada.', blocks: [], tailExample: '', listeningExample: '' } },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/admin/sandbox': sandbox,
+  }
+  const stub = deferred ? stubApiDeferred(routes, deferred) : { ...stubApi(routes), release: (_route: { status: number; body?: unknown }) => {} }
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const client = testQueryClient()
+  const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(client)] }, attachTo: document.body })
+  for (let i = 0; i < 4; i++) await flush()
+  const box = () => wrapper.get('input#agent-containers')
+  const checked = () => (box().element as HTMLInputElement).checked
+  const disabled = () => (box().element as HTMLInputElement).disabled
+  /** Saves the form and returns the body the server got. */
+  const save = async () => {
+    const before = stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').length).toBeGreaterThan(before))
+    await flush()
+    return JSON.parse(stub.fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT').at(-1)![1]!.body as string) as Record<string, unknown>
+  }
+  return { wrapper, client, ...stub, box, checked, disabled, save }
+}
+
+describe('AgentsPage containers', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('the_checkbox_sends_containers_and_shows_the_line', async () => {
+    const { wrapper, box, checked, disabled, save } = await mountContainers(false)
+
+    expect(wrapper.get('[data-containers] label').text()).toBe('Containers in its machine')
+    expect(wrapper.get('[data-containers-about]').text()).toBe(LINE)
+    expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
+    expect(checked()).toBe(false)
+    expect(disabled()).toBe(false)
+
+    await box().setValue(true)
+    expect((await save()).containers).toBe(true)
+    // No dialog: ticking and saving is the whole of it.
+    expect(document.querySelector('[role="alertdialog"], [role="dialog"]')).toBeNull()
+  })
+
+  it('unticking_sends_false', async () => {
+    const { box, checked, save } = await mountContainers(true)
+
+    expect(checked()).toBe(true)
+    await box().setValue(false)
+    expect((await save()).containers).toBe(false)
+  })
+
+  it('containers_is_sent_only_when_changed', async () => {
+    const off = await mountContainers(false)
+    // Saving something else leaves the flag out: another admin's change to it is not rewritten by this save.
+    await off.wrapper.get('input#agent-role').setValue('Something else.')
+    const unchangedOff = await off.save()
+    expect(unchangedOff.role).toBe('Something else.')
+    expect('containers' in unchangedOff).toBe(false)
+    off.wrapper.unmount()
+
+    const on = await mountContainers(true)
+    expect('containers' in (await on.save())).toBe(false)
+    on.wrapper.unmount()
+
+    // Ticked and unticked again is no change either.
+    const toggled = await mountContainers(false)
+    await toggled.box().setValue(true)
+    await toggled.box().setValue(false)
+    expect('containers' in (await toggled.save())).toBe(false)
+  })
+
+  it('a_second_save_after_a_change_does_not_send_it_again', async () => {
+    const { box, save } = await mountContainers(false)
+
+    await box().setValue(true)
+    expect((await save()).containers).toBe(true)
+    // The saved value is now the loaded one.
+    expect('containers' in (await save())).toBe(false)
+  })
+
+  it('a_new_agent_has_no_checkbox', async () => {
+    const { wrapper } = await mountContainers(false)
+
+    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await flush()
+
+    expect(wrapper.find('input#agent-containers').exists()).toBe(false)
+  })
+
+  it('the_checkbox_is_disabled_on_an_old_sandbox', async () => {
+    // A sandbox from before the machine settings sends none; one that sends them with an older protocol says it does not support the flag. The
+    // second is also on an image without the label: the server names the old sandbox first, and so does the form.
+    for (const machine of [null, { ...capableSandbox.machine, containersSupported: false, imageHasContainers: false }]) {
+      const { wrapper, disabled, checked } = await mountContainers(false, { status: 200, body: { ...capableSandbox, machine } })
+
+      expect(disabled()).toBe(true)
+      expect(checked()).toBe(false)
+      expect(wrapper.get('[data-containers-reason]').text()).toBe(TOO_OLD)
+      expect(wrapper.get('[data-containers-about]').text()).toBe(LINE)
+      wrapper.unmount()
+    }
+  })
+
+  it('the_checkbox_is_disabled_when_the_image_has_no_containers_label', async () => {
+    const { wrapper, disabled } = await mountContainers(false, {
+      status: 200,
+      body: { ...capableSandbox, machine: { ...capableSandbox.machine, imageHasContainers: false } },
+    })
+
+    expect(disabled()).toBe(true)
+    expect(wrapper.get('[data-containers-reason]').text()).toBe(NO_LABEL)
+  })
+
+  it('the_checkbox_is_disabled_when_the_sandbox_cannot_be_reached', async () => {
+    for (const body of [
+      { ...capableSandbox, reachable: false, imagePresent: false, machine: null, problem: "The sandbox can't be reached." },
+      { ...capableSandbox, configured: false, reachable: false, imagePresent: false, machine: null },
+    ]) {
+      const { wrapper, disabled } = await mountContainers(false, { status: 200, body })
+
+      expect(disabled()).toBe(true)
+      expect(wrapper.get('[data-containers-reason]').text()).toBe(UNREACHABLE)
+      wrapper.unmount()
+    }
+    // The status itself failing to load is as unreachable as a sandbox that does not answer.
+    const failed = await mountContainers(false, { status: 500, body: { title: 'The status could not be read.' } })
+    expect(failed.disabled()).toBe(true)
+    expect(failed.wrapper.get('[data-containers-reason]').text()).toBe(UNREACHABLE)
+  })
+
+  it('an_agent_with_containers_on_can_always_be_unticked', async () => {
+    // Turning them off never asks the sandbox (the server), so a sandbox that is down, old or unlabelled does not lock the box.
+    const { wrapper, box, checked, disabled, save } = await mountContainers(true, {
+      status: 200,
+      body: { ...capableSandbox, reachable: false, imagePresent: false, machine: null, problem: "The sandbox can't be reached." },
+    })
+
+    expect(disabled()).toBe(false)
+    expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
+    await box().setValue(false)
+    expect(checked()).toBe(false)
+    // Still enabled after the change (only an agent that has them off is locked), and the save carries the untick.
+    expect(disabled()).toBe(false)
+    expect((await save()).containers).toBe(false)
+  })
+
+  it('a_save_that_lands_after_switching_agents_does_not_change_the_other_agents_box', async () => {
+    const { wrapper, box, checked, save, release } = await mountContainers(false, undefined, { second: true, deferred: 'PUT /api/agents/carlos' })
+
+    // Carlos is ticked and saved, and the answer is held back while the admin moves on to Ada.
+    await box().setValue(true)
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    // The page's own agent chips (the app shell's sidebar also lists Ada, and its buttons open a chat).
+    await wrapper.findAll('button[aria-pressed]').find((b) => b.text().includes('Ada'))!.trigger('click')
+    await flush()
+    release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Ada's box is hers: off, and a save that left it alone does not send it (it would otherwise send `false` over another admin's tick).
+    expect(checked()).toBe(false)
+    expect('containers' in (await save())).toBe(false)
+    // And ticking it is a change from what Ada loaded with, so it is sent.
+    await box().setValue(true)
+    expect((await save()).containers).toBe(true)
+  })
+
+  it('a_ticked_box_whose_sandbox_goes_away_can_still_be_unticked', async () => {
+    const { wrapper, client, box, checked, disabled, save } = await mountContainers(false)
+
+    await box().setValue(true)
+    // The status is read again (on focus) and now says the sandbox is down.
+    client.setQueryData(keys.sandbox.status(), { ...capableSandbox, reachable: false, imagePresent: false, machine: null, problem: "The sandbox can't be reached." })
+    await flush()
+
+    expect(disabled()).toBe(false)
+    expect(checked()).toBe(true)
+    expect(wrapper.get('[data-containers-reason]').text()).toBe(UNREACHABLE)
+    // The admin can go back to what it was and save their other edits.
+    await box().setValue(false)
+    await wrapper.get('input#agent-role').setValue('Something else.')
+    const body = await save()
+    expect(body.role).toBe('Something else.')
+    expect('containers' in body).toBe(false)
+  })
+
+  it('an_unticked_box_whose_sandbox_goes_away_is_locked', async () => {
+    const { wrapper, client, checked, disabled } = await mountContainers(false)
+    expect(disabled()).toBe(false)
+
+    client.setQueryData(keys.sandbox.status(), { ...capableSandbox, reachable: false, imagePresent: false, machine: null, problem: "The sandbox can't be reached." })
+    await flush()
+
+    expect(disabled()).toBe(true)
+    expect(checked()).toBe(false)
+    expect(wrapper.get('[data-containers-reason]').text()).toBe(UNREACHABLE)
+  })
+
+  it('the_box_waits_with_no_sentence_while_the_status_loads', async () => {
+    const { wrapper, disabled, release } = await mountContainers(false, undefined, { deferred: 'GET /api/admin/sandbox' })
+
+    expect(disabled()).toBe(true)
+    expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
+
+    release({ status: 200, body: capableSandbox })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(disabled()).toBe(false)
+  })
+
+  it('a_refused_tick_is_shown_and_sent_again', async () => {
+    const { wrapper, box, checked, save } = await mountContainers(false, undefined, { put: { status: 409, body: { title: UNREACHABLE } } })
+
+    await box().setValue(true)
+    expect((await save()).containers).toBe(true)
+    await flush()
+
+    // The server's sentence is shown as it is, and the box stays ticked.
+    expect(wrapper.get('[data-error]').text()).toBe(UNREACHABLE)
+    expect(checked()).toBe(true)
+    // A failed save did not become the saved value: the next save asks again.
+    expect((await save()).containers).toBe(true)
+  })
+})
 
 describe('AgentsPage', () => {
   afterEach(() => {

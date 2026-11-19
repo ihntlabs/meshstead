@@ -98,7 +98,13 @@ const tone = computed(() => {
         >
           <Box class="size-5" />
         </span>
-        <p data-status class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">{{ line(view) }}</p>
+        <div class="flex min-w-0 flex-1 flex-col gap-1 self-center">
+          <p data-status class="text-[0.9375rem] leading-relaxed text-card-foreground">{{ line(view) }}</p>
+          <template v-if="view.machine">
+            <p data-machine-memory class="text-sm leading-snug text-muted-foreground">Each machine: {{ view.machine.memoryMb }} MB</p>
+            <p v-if="view.machine.totalMemoryMb > 0" data-machine-total class="text-sm leading-snug text-muted-foreground">All machines: {{ view.machine.totalMemoryMb }} MB</p>
+          </template>
+        </div>
       </section>
       <section ref="card" data-network class="flex items-start gap-3.5 rounded-2xl border bg-card p-4 shadow-soft sm:p-5" aria-labelledby="workspace-network-title">
         <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground" aria-hidden="true">

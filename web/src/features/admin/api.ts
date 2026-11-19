@@ -3,7 +3,7 @@ import type { JobOutcome } from '@/features/settings/jobWords'
 import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null }
+export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; contextWindow: number | null; commandSeconds: number | null; containers?: boolean }
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -65,7 +65,9 @@ export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/a
 
 /** `since` and `byName` come from the latest change, and are null while the switch has never been touched. `byName` is a display name. */
 export type WorkspaceNetworkView = { on: boolean; since: string | null; byName: string | null }
-export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network: WorkspaceNetworkView }
+/** What the sandbox says about its machines; null when it isn't set up, can't be reached, or is from before it sent them. `totalMemoryMb` 0 means no sum check. */
+export type MachineView = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
+export type SandboxView = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network: WorkspaceNetworkView; machine: MachineView | null }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
 /** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
 export const setWorkspaceNetwork = (on: boolean) => api('/api/admin/workspace-network', { method: 'PUT', body: { on } })

@@ -18,11 +18,21 @@ namespace Meshstead.Web.Admin;
 public sealed record WorkspaceNetworkView(bool On, DateTimeOffset? Since, string? ByName);
 
 /// <summary>
+/// What the sandbox says about its machines: <paramref name="MemoryMb"/> each machine's memory, <paramref name="TotalMemoryMb"/> the most all
+/// running machines may use together (0: no such check), <paramref name="ImageHasContainers"/> whether its runtime image can run containers
+/// in a machine, and <paramref name="ContainersSupported"/> whether its protocol honours the container flag
+/// (<see cref="UpdateAgentEndpoint.ContainersProtocol"/> or later): the facts the agent form's checkbox is disabled by. Numbers and flags only.
+/// The disk threshold is not here: the sandbox's own warning for it is in <see cref="SandboxView.Warnings"/>.
+/// </summary>
+public sealed record MachineView(int MemoryMb, int TotalMemoryMb, bool ImageHasContainers, bool ContainersSupported);
+
+/// <summary>
 /// The sandbox's state for an admin: set up, reachable, image present, and whatever it warns about. Never its address or its token. And the
-/// org's workspace network, which is the org's and not the sandbox's, so it is answered when the sandbox is not.
+/// org's workspace network, which is the org's and not the sandbox's, so it is answered when the sandbox is not. <paramref name="Machine"/> is
+/// null when the sandbox is not set up, cannot be reached, or is from before it sent machine settings.
 /// </summary>
 public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
-    WorkspaceNetworkView Network);
+    WorkspaceNetworkView Network, MachineView? Machine = null);
 
 public static class AdminSandboxEndpoint
 {
@@ -44,7 +54,10 @@ public static class AdminSandboxEndpoint
             IReadOnlyList<string> warnings = status.Protocol < SandboxProtocol.Current
                 ? [.. status.Warnings, SandboxClient.LifecycleUnsupported, .. own]
                 : [.. status.Warnings, .. own];
-            return new SandboxView(true, true, status.ImagePresent, warnings, null, network);
+            var machine = status.Machine is { } m
+                ? new MachineView(m.MemoryMb, m.TotalMemoryMb, m.ImageHasContainers, status.Protocol >= UpdateAgentEndpoint.ContainersProtocol)
+                : null;
+            return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine);
         }
         catch (SandboxUnavailableException e)
         {

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using Meshstead.Orgs;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
 using Microsoft.Extensions.Options;
@@ -17,7 +18,9 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     private sealed record Sandbox(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
-        NetworkState Network);
+        NetworkState Network, MachineState? Machine = null);
+
+    private sealed record MachineState(int MemoryMb, int TotalMemoryMb, bool ImageHasContainers, bool ContainersSupported);
 
     private sealed record NetworkState(bool On, DateTimeOffset? Since, string? ByName);
 
@@ -132,5 +135,52 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         on.On.ShouldBeTrue();
         on.ByName.ShouldBe("Admin Person");
         on.Since.ShouldNotBeNull().ShouldBeInRange(onAt, f.Clock.GetUtcNow());
+    }
+
+    /// <summary>
+    /// The view carries what the sandbox says about its machines: each machine's memory, the sum all running machines may use (0: none), whether
+    /// the runtime image has the containers label, and whether the sandbox's protocol honours the container flag (the checkbox's reasons). Nothing
+    /// when the sandbox is not set up, cannot be reached, or is one that sends none (from before it).
+    /// </summary>
+    [Fact]
+    public async Task the_view_carries_machine_info()
+    {
+        var admin = (await f.SetupOrgAsync("Admin Person")).PersonId;
+
+        (await SandboxAsync(admin)).Machine.ShouldBe(new MachineState(2048, 0, true, true));
+
+        f.Sandbox.Machine = new MachineInfo(4096, 16384, 5L * 1024 * 1024 * 1024, ImageHasContainers: false);
+        (await SandboxAsync(admin)).Machine.ShouldBe(new MachineState(4096, 16384, false, true));
+
+        f.Sandbox.Protocol = UpdateAgentEndpoint.ContainersProtocol - 1;
+        (await SandboxAsync(admin)).Machine.ShouldBe(new MachineState(4096, 16384, false, false));
+
+        f.Sandbox.Machine = null;
+        (await SandboxAsync(admin)).Machine.ShouldBeNull();
+
+        f.Sandbox.Machine = FakeSandbox.CurrentMachine;
+        f.Sandbox.Protocol = SandboxProtocol.Current;
+        f.Sandbox.Down = true;
+        (await SandboxAsync(admin)).Machine.ShouldBeNull();
+
+        // The disk threshold is the sandbox's own warning, in Warnings: the view does not repeat it as a field.
+        var r = await f.Host.Scenario(s => { s.AsPerson(admin); s.Get.Url("/api/admin/sandbox"); });
+        var body = await r.ReadAsTextAsync();
+        body.ShouldNotContain("diskWarn", Case.Insensitive);
+    }
+
+    /// <summary>An org with no sandbox set up has no machine info to show.</summary>
+    [Fact]
+    public async Task an_unconfigured_sandbox_has_no_machine_info()
+    {
+        var fam = await f.FamilyAsync();
+        await using var session = f.Host.DocumentStore().QuerySession();
+        var caller = await session.LoadAsync<Person>(fam.Jeff) ?? throw new InvalidOperationException("The family's admin is stored.");
+        var floor = new GuardFloor([], new HashSet<IPAddress> { IPAddress.Parse("192.168.1.20") });
+
+        var view = await AdminSandboxEndpoint.Get(caller, Options.Create(new SandboxOptions()), f.Sandbox, floor, session, CancellationToken.None);
+
+        view.Configured.ShouldBeFalse();
+        view.Machine.ShouldBeNull();
     }
 }

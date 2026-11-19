@@ -18,7 +18,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, updateAgent } from '../api'
+import { createAgent, getSandbox, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, type SandboxView, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
@@ -35,7 +35,10 @@ const tools = computed(() => toolsQuery.data.value ?? [])
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '' })
+const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false })
+// The container flag as the server last gave it (or as this form last saved it): the form sends `containers` only when the box differs from it,
+// because an agent has no version to check, so a save that did not touch the box must not overwrite another admin's change to it.
+const loadedContainers = ref(false)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -67,8 +70,8 @@ const commandSecondsInvalid = computed(() => {
 })
 
 const pristine = () => {
-  const { tools, ...text } = form.value
-  return tools.length === 0 && Object.values(text).every((v) => v === '')
+  const { tools, containers, ...text } = form.value
+  return tools.length === 0 && !containers && Object.values(text).every((v) => v === '')
 }
 
 // When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
@@ -91,7 +94,8 @@ watch(
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '' }
+  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '', containers: false }
+  loadedContainers.value = false
 }
 
 function edit(agent: AgentSummary) {
@@ -106,8 +110,32 @@ function edit(agent: AgentSummary) {
     tools: [...(agent.tools ?? [])],
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
     commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
+    containers: agent.containers === true,
   }
+  loadedContainers.value = agent.containers === true
 }
+
+// Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
+// status can't be read), then too old to honour the flag, then a runtime image without the containers label. Null once it can, and while
+// the status is still loading (the box waits, with no sentence).
+const SANDBOX_UNREACHABLE = "The sandbox can't be reached, so containers can't be turned on."
+const SANDBOX_TOO_OLD = 'Update the sandbox to turn on containers.'
+const IMAGE_WITHOUT_CONTAINERS = "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."
+const sandboxQuery = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
+const containersRefusal = (view: SandboxView | undefined, failed: boolean): string | null => {
+  if (failed || (view && (!view.configured || !view.reachable))) return SANDBOX_UNREACHABLE
+  if (!view) return null
+  if (!view.machine || !view.machine.containersSupported) return SANDBOX_TOO_OLD
+  return view.machine.imageHasContainers ? null : IMAGE_WITHOUT_CONTAINERS
+}
+const refusal = computed(() => containersRefusal(sandboxQuery.data.value, sandboxQuery.isError.value))
+// Only turning containers ON needs the sandbox (the server never asks it for an untick), so an agent that has them on keeps an enabled box
+// whatever the sandbox says, and one that has them off is locked while the sandbox can't take them (or hasn't answered yet).
+// A box that is ticked is never locked, so a status that turns bad after the tick (a refetch on focus) cannot trap an unsaved tick: unticking
+// goes back to the loaded value, which needs nothing from the sandbox.
+const containersLocked = computed(() => !loadedContainers.value && !form.value.containers && (sandboxQuery.isPending.value || refusal.value !== null))
+// The sentence shows whenever turning containers on would be refused, so a ticked box also says why its save will be.
+const showRefusal = computed(() => !loadedContainers.value && refusal.value !== null)
 
 function toggleTool(name: string) {
   const i = form.value.tools.indexOf(name)
@@ -147,10 +175,13 @@ function suggestRole(summary: string) {
 const saveAgent = useMutation({
   mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
   onSuccess: (_result, { id, input }) => {
+    // The form may show another agent by now (a save does not block switching): its state is not this save's to change.
+    const showing = form.value.id === id
+    if (showing && input.containers !== undefined) loadedContainers.value = input.containers
     void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
     void chat.loadDirectory()
     toast.success(`${input.displayName} saved.`)
-    editing.value = id
+    if (showing) editing.value = id
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
 })
@@ -166,7 +197,9 @@ function save() {
   // The disabled button stops a click; this stops an Enter-key submit too.
   if (commandSecondsInvalid.value) return
   const { id, ...rest } = form.value
-  const input = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
+  // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
+  if (!isNew.value && form.value.containers !== loadedContainers.value) input.containers = form.value.containers
   saveAgent.mutate({ id, input, create: isNew.value })
 }
 </script>
@@ -297,6 +330,21 @@ function save() {
                 </label>
               </div>
             </FieldSet>
+            <Field v-if="!isNew" data-containers>
+              <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
+                <input
+                  type="checkbox"
+                  class="check mt-px"
+                  id="agent-containers"
+                  v-model="form.containers"
+                  :disabled="containersLocked"
+                  :aria-describedby="showRefusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
+                />
+                <span class="font-semibold">Containers in its machine</span>
+              </label>
+              <FieldDescription id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
+              <FieldDescription v-if="showRefusal" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
+            </Field>
             <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @update:role="suggestRole" @turn-on="addSuggestedTools" />
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
