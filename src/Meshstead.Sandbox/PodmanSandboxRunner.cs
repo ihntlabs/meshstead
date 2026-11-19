@@ -161,10 +161,13 @@ sealed class PodmanSandboxRunner(
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
     {
         bool present;
+        var containers = false;
         IReadOnlyList<string> warnings = _warnings;
         try
         {
-            warnings = [.. _warnings, .. ImageWarnings(_settings.Image, await docker.Images.InspectImageAsync(_settings.Image, ct))];
+            var image = await docker.Images.InspectImageAsync(_settings.Image, ct);
+            warnings = [.. _warnings, .. ImageWarnings(_settings.Image, image)];
+            containers = image.Config?.Labels is { } labels && labels.TryGetValue(ContainersLabel, out var value) && value == "1";
             present = true;
         }
         catch (DockerImageNotFoundException)
@@ -175,8 +178,13 @@ sealed class PodmanSandboxRunner(
         {
             present = false;
         }
-        return new SandboxStatus(Version, present, warnings, SandboxProtocol.Current);
+        if (_containers?.DiskWarning() is { } disk) warnings = [.. warnings, disk];
+        var machine = new MachineInfo(_settings.MemoryMb, _settings.TotalMemoryMb, _settings.DiskWarnMb * 1024L * 1024, containers);
+        return new SandboxStatus(Version, present, warnings, SandboxProtocol.Current, machine);
     }
+
+    /// <summary>The image label of a runtime image that can run containers inside a machine (<c>deploy/sandbox-runtime.Dockerfile</c>).</summary>
+    public const string ContainersLabel = "meshstead.containers";
 
     /// <summary>
     /// What <c>/status</c> says about the configured image, when it is there: that it has no forwarder (an image built before it), in
@@ -400,24 +408,44 @@ sealed class PodmanSandboxRunner(
         List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
         // No Env here: an exec gets the container's environment, which the seal fixes to exactly the profile's variables.
         ContainerExecCreateResponse exec;
-        try
+        for (var attempt = 0; ; attempt++)
         {
-            exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+            try
             {
-                AttachStdin = true,
-                AttachStdout = true,
-                AttachStderr = true,
-                // As 10001 in every profile, so the agent holds no capability until it runs sudo; never a tty, where
-                // sudo's use_pty would move the command out of the wrapper's process group and the group kill would miss it.
-                User = SealFlags.User,
-                TTY = false,
-                WorkingDir = SealFlags.WorkspacePath,
-                Cmd = argv,
-            }, untilBudget);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return NotStarted();   // a created exec that was never started runs nothing
+                exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+                {
+                    AttachStdin = true,
+                    AttachStdout = true,
+                    AttachStderr = true,
+                    // As 10001 in every profile, so the agent holds no capability until it runs sudo; never a tty, where
+                    // sudo's use_pty would move the command out of the wrapper's process group and the group kill would miss it.
+                    User = SealFlags.User,
+                    TTY = false,
+                    WorkingDir = SealFlags.WorkspacePath,
+                    Cmd = argv,
+                }, untilBudget);
+                break;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                return NotStarted();   // a created exec that was never started runs nothing
+            }
+            catch (DockerApiException) when (attempt == 0 && Containers.Persists(spec.Workspace))
+            {
+                // A kept machine that is not running (it stopped as it woke, its command unable to start, or since) is replaced
+                // once, and the command runs in the new one. Anything else, or a second failure, is the error it was.
+                string? replacement;
+                try
+                {
+                    replacement = await Containers.HealAsync(spec.Workspace, id, untilBudget);
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    return NotStarted();
+                }
+                if (replacement is null) throw;
+                id = replacement;
+            }
         }
 
         var started = time.GetTimestamp();

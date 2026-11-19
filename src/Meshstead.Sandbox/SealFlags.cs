@@ -310,6 +310,17 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     }
 
     /// <summary>
+    /// <c>image id</c> when the container was made from another image than <paramref name="currentImageId"/>, the one the configured
+    /// image name names now; null when it is the same. <see cref="Difference"/> compares the name only, which a rebuild or a retag
+    /// keeps: a container that is replaced when idle needs no more, a kept machine (started again, not made again) does. Ids are
+    /// compared without their <c>sha256:</c> prefix.
+    /// </summary>
+    public static string? ImageIdDifference(ContainerInspectResponse inspect, string currentImageId) =>
+        string.Equals(BareId(inspect.Image), BareId(currentImageId), StringComparison.Ordinal) && BareId(currentImageId).Length > 0 ? null : "image id";
+
+    private static string BareId(string? id) => id is null ? "" : id.StartsWith("sha256:", StringComparison.Ordinal) ? id[7..] : id;
+
+    /// <summary>
     /// What the container holds, from what Podman reports (Step 0 of the one-workspace plan, Podman 5.7): its default set
     /// less <c>CapDrop</c>, plus <c>CapAdd</c>, either spelling (<c>CAP_</c> or not). A container made with
     /// <c>CapDrop ALL</c> and the seven is reported as <c>CapAdd []</c> and <c>CapDrop</c> = the default set less the seven.

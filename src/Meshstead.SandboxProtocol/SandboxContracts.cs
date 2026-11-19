@@ -84,8 +84,16 @@ public sealed record FileListing(IReadOnlyList<FileEntry> Entries, bool Cut);
 /// <summary>
 /// <see cref="Protocol"/> is the version of the sandbox's API (<see cref="SandboxProtocol.Current"/>). A sandbox from before
 /// the field answers without it, which reads as 1: no usage, stop, delete-workspace or delete-checkpoints routes.
+/// <see cref="Machine"/> is the sandbox's machine settings; null from a sandbox from before it.
 /// </summary>
-public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1);
+public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1, MachineInfo? Machine = null);
+
+/// <summary>
+/// A workspace machine's settings, as the sandbox has them: each machine's memory, the most all running machines may use
+/// together (0: no such check), the layer size past which <c>/status</c> warns, and whether the runtime image can run
+/// containers inside a machine (its label <c>meshstead.containers=1</c>).
+/// </summary>
+public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnBytes, bool ImageHasContainers);
 
 /// <summary>The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes.</summary>
 public static class SandboxProtocol

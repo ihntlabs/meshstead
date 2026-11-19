@@ -137,6 +137,10 @@ services:
       Sandbox__EgressDirectoryOnHost: "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}"
       Sandbox__EgressCore: "core:8091"
       Sandbox__EgressToken: "${MESHSTEAD_EGRESS_TOKEN:?set MESHSTEAD_EGRESS_TOKEN in .env}"
+      # Optional. Each workspace machine's memory, and the most all running machines may use together (0: no such check;
+      # set it to the sandbox account's systemd memory cap, less 1 GB, and a start past it is refused until another sleeps).
+      Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
+      Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
       ASPNETCORE_URLS: "http://+:8090"
     cpus: 1
     mem_limit: 512m

@@ -172,6 +172,41 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// A machine's sleep (the agent-machine plan, Task 2 row 10): its socket is closed, and its memory released, only once inspect
+    /// confirms it stopped. A stop the engine does not answer, and one it answers without stopping, leave both; the next pass tries again.
+    /// </summary>
+    [Theory]
+    [InlineData("unanswered")]
+    [InlineData("answered, not done")]
+    public async Task a_stop_the_engine_does_not_confirm_keeps_the_socket(string stop)
+    {
+        var clock = new ManualTimeProvider();
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+        var key = PodmanFixture.NewPrivateKey();
+        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        if (stop == "unanswered") docker.StallStop(id);
+        else docker.IgnoreStop(id);
+
+        clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(0);
+        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
+        File.Exists(runner.Egress.SocketPath(key)).ShouldBeTrue("the socket was closed while its machine still ran");
+        runner.Egress.IsListening(key).ShouldBeTrue();
+        // It still answers through its socket.
+        (await PodmanFixture.Bash(runner, key, "exec 3<>/dev/tcp/127.0.0.1/3128 && printf 'CONNECT a.test:443 HTTP/1.1\\r\\n\\r\\n' >&3 && head -n 1 <&3"))
+            .Stdout.ShouldBe("HTTP/1.1 502 Bad Gateway\r\n");
+
+        // Control: with the stop let through, the next pass puts it to sleep and closes the socket.
+        docker.ClearStopFaults();
+        clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeFalse();
+        Directory.Exists(runner.Egress.HostFolder(key)).ShouldBeFalse();
+        runner.Egress.IsListening(key).ShouldBeFalse();
+    }
+
     [Fact]
     public async Task an_orphan_that_cannot_be_removed_does_not_stop_the_service_starting()
     {
@@ -458,6 +493,17 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         /// <summary>Removing this container (by id) never answers until its token is cancelled.</summary>
         public void StallRemove(string id) { lock (_stalled) _stallRemove.Add(id); }
 
+        private readonly HashSet<string> _stallStop = [];
+        private readonly HashSet<string> _ignoreStop = [];
+
+        /// <summary>Stopping this container (by id) never answers until its token is cancelled.</summary>
+        public void StallStop(string id) { lock (_stalled) _stallStop.Add(id); }
+
+        /// <summary>Stopping this container (by id) answers as done, and does nothing.</summary>
+        public void IgnoreStop(string id) { lock (_stalled) _ignoreStop.Add(id); }
+
+        public void ClearStopFaults() { lock (_stalled) { _stallStop.Clear(); _ignoreStop.Clear(); } }
+
         /// <summary>Called with every create's parameters before the engine sees them.</summary>
         public Action<CreateContainerParameters>? BeforeCreate { get; set; }
 
@@ -466,6 +512,16 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             if (method.Name == nameof(IContainerOperations.CreateContainerAsync) && args?[0] is CreateContainerParameters create)
             {
                 BeforeCreate?.Invoke(create);
+                return null;
+            }
+            if (method.Name == nameof(IContainerOperations.StopContainerAsync) && args?[0] is string stopped)
+            {
+                var token = args.OfType<CancellationToken>().LastOrDefault();
+                lock (_stalled)
+                {
+                    if (_stallStop.Contains(stopped)) return NeverStops(token);
+                    if (_ignoreStop.Contains(stopped)) return Task.FromResult(true);
+                }
                 return null;
             }
             if (method.Name != nameof(IContainerOperations.RemoveContainerAsync) || args?[0] is not string id) return null;
@@ -478,6 +534,12 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
                 if (_slowRemove.TryGetValue(id, out var slow)) return SlowThenRemove(method, args, slow.Delay, slow.Reached);
             }
             return null;
+        }
+
+        private static async Task<bool> NeverStops(CancellationToken ct)
+        {
+            await Task.Delay(Timeout.Infinite, ct);
+            return false;
         }
 
         private HashSet<string> Stalled() { lock (_stalled) return [.. _stalled]; }

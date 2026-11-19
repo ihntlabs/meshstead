@@ -162,10 +162,11 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     /// Makes the egress folder (0700) when it is missing, and deletes every entry in it named like a workspace key: a socket of an earlier run
     /// has no listener behind it. Anything else is left alone, and counted in one warning.
     /// <para>
-    /// A key's whole folder goes, not only its socket. A container of an earlier run that is still there binds that folder, and would lose
-    /// its socket for good; it is never used: the start removes every container of the prefix (<see cref="WorkspaceContainers.ReapOrphansAsync"/>),
-    /// and one whose removal failed is replaced at its next use, since this process has made no socket for its key
-    /// (<see cref="IsListening"/>). A change that keeps containers across a restart must delete only each folder's socket here instead.
+    /// A key's whole folder goes, not only its socket. A container of an earlier run that is still running binds that folder, and would lose
+    /// its socket for good; it is never used so: the start removes every container of the prefix but the kept machines
+    /// (<see cref="WorkspaceContainers.ReapOrphansAsync"/>), and stops those, which bind the folder again only when they are started, after
+    /// <see cref="EnsureAsync"/> has made it anew. One whose removal or stop failed is replaced at its next use, since this process has made
+    /// no socket for its key (<see cref="IsListening"/>).
     /// </para>
     /// </summary>
     public Task StartAsync(CancellationToken ct)

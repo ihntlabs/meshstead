@@ -41,6 +41,23 @@ public sealed class SandboxSettings
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;
+    /// <summary>
+    /// A person's own workspace machine (<c>p-</c>) is stopped when idle and started again at its next use, with its writable
+    /// layer, instead of being removed. False: every workspace container is removed when idle, as before.
+    /// </summary>
+    public bool KeepStopped { get; set; } = true;
+    /// <summary>
+    /// The longest a kept machine with processes of its own still running stays up after its last use, in hours. One with only
+    /// its own init and forwarder sleeps after <see cref="IdleSeconds"/>.
+    /// </summary>
+    public int AwakeHours { get; set; } = 24;
+    /// <summary>
+    /// The most memory all running workspace containers may hold together, in MB: a start that would take the sum past it is
+    /// refused (409) until another sleeps. 0: no such check. Set it to the sandbox account's systemd memory cap, less 1 GB.
+    /// </summary>
+    public int TotalMemoryMb { get; set; }
+    /// <summary>A kept machine whose writable layer is larger than this, in MB, is named in <c>/status</c>'s warnings. Nothing is refused for disk.</summary>
+    public int DiskWarnMb { get; set; } = 10240;
     /// <summary>Each workspace container's memory, without swap: a ceiling, not a reservation (checkpoint helpers have their own).</summary>
     public int MemoryMb { get; set; } = 2048;
     public double Cpus { get; set; } = 2.0;

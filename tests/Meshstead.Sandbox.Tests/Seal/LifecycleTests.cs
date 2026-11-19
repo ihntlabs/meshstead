@@ -493,23 +493,46 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
     }
 
+    /// <summary>
+    /// A person's machine is kept across a restart: the start's sweep deletes the key's folder, which the running machine still
+    /// binds, and the start pass stops it; its next command starts it again with a socket of the new start.
+    /// </summary>
     [Fact]
-    public async Task a_container_that_outlived_the_services_start_is_replaced_not_used_without_its_socket()
+    public async Task a_container_that_outlived_the_services_start_is_stopped_and_wakes_with_its_socket()
     {
         var key = PodmanFixture.NewPrivateKey();
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var before = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
 
-        // A start that did not remove the container (its removal failed, or a later change keeps containers): its sweep
-        // deletes the key's folder, which the container still binds.
         var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(key)));
         (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
+        await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
+        (await Inspect(before)).State.Running.ShouldBeFalse("the start pass left the machine running without its socket");
         // Another key's socket, made by the new start: the check is this key's socket, not any.
         (await PodmanFixture.Bash(restarted, PodmanFixture.NewPrivateKey(), "true")).ExitCode.ShouldBe(0);
 
         var run = await PodmanFixture.Bash(restarted, key, NetworkProbe);
         run.Stdout.ShouldBe(ReachedTheService, run.Stderr);
-        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldNotBe(before);
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(before);
+    }
+
+    /// <summary>
+    /// A room's container that outlived the start (its removal failed) is never used without its socket: it is replaced at its
+    /// next command, since this start made no socket for its key.
+    /// </summary>
+    [Fact]
+    public async Task a_room_container_that_outlived_the_services_start_is_replaced_not_used_without_its_socket()
+    {
+        (await Run(_key, "true")).ExitCode.ShouldBe(0);
+        var before = (await ContainersOf(_key)).ShouldHaveSingleItem().ID;
+
+        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(_key)));
+        (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
+        (await PodmanFixture.Bash(restarted, PodmanFixture.NewKey(), "true")).ExitCode.ShouldBe(0);
+
+        var run = await PodmanFixture.Bash(restarted, _key, NetworkProbe);
+        run.Stdout.ShouldBe(ReachedTheService, run.Stderr);
+        (await ContainersOf(_key)).ShouldHaveSingleItem().ID.ShouldNotBe(before);
     }
 
     [Fact]
