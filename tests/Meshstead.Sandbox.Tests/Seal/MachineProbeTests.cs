@@ -1,7 +1,6 @@
 // Docker.DotNet's models mark every field nullable; these tests assert on what the engine returned.
 #nullable disable warnings
 using System.Diagnostics;
-using System.Formats.Tar;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Text;
@@ -9,13 +8,14 @@ using Docker.DotNet;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Sandbox.Tests.Egress;
+using Meshstead.TestSupport;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// Containers inside a person's machine, on the real harness (the agent-machine plan, Task 1): nothing in the service uses
-/// this yet. Each row makes a <c>p-</c> container with <see cref="SealFlags.For"/>, patched by <see cref="MachineProbe.Patch"/>
-/// where it says "machine", with its own network socket from a runner whose core is a stand-in (<see cref="FakeCore"/>), and
+/// Containers inside a person's machine, on the real harness (the agent-machine plan, Task 1; since Task 4 the flags are the
+/// product's own). Each row makes a <c>p-</c> container with <see cref="SealFlags.For"/>, with the container flag where it says
+/// "machine" (<see cref="SealProfile.Machine"/>), with its own network socket from a runner whose core is a stand-in (<see cref="FakeCore"/>), and
 /// runs every command as the agent (10001). Nested images come from one tar: the pinned alpine, pulled by digest by the host's
 /// engine once (that needs the network on a cold cache, as the runtime image's bases do; the rows are not gated) and copied in
 /// with the engine's archive call. What the engine reports (the process list, the layer size and its query time, the
@@ -25,8 +25,6 @@ namespace Meshstead.Sandbox.Tests.Seal;
 [UnsupportedOSPlatform("windows")]
 public sealed class MachineProbeTests(PodmanFixture podman) : IAsyncLifetime
 {
-    /// <summary>alpine:latest (3.24.4) on 2026-11-18, the manifest list.</summary>
-    private const string Alpine = "docker.io/library/alpine@sha256:0f49f331d9212aff11b932863be4eb01cdf962969aa86dab7d1ee21ac6f5f52b";
     /// <summary>
     /// The nested store's driver: native overlay refuses the machine's layer, itself overlayfs, as its backing file system
     /// (<c>'overlay' is not supported over overlayfs, a mount_program is required</c>), and fuse-overlayfs needs <c>/dev/fuse</c>.
@@ -34,20 +32,13 @@ public sealed class MachineProbeTests(PodmanFixture podman) : IAsyncLifetime
     private const string Driver = "vfs";
     private const long MiB = 1024 * 1024;
     private static readonly TimeSpan ExecLimit = TimeSpan.FromMinutes(5);
-    private static readonly SemaphoreSlim AlpineGate = new(1, 1);
-    private static byte[] _alpineTar;
 
     private readonly string _prefix = podman.NewPrefix();
-    private readonly string _folder = Path.Join(Path.GetTempPath(), "mstest-" + Guid.NewGuid().ToString("N")[..8]);
     private FakeCore _core;
     private PodmanSandboxRunner _runner;
 
-    private string MachineProfilePath => Path.Join(_folder, SeccompProfile.Machine.FileName);
-
     public async ValueTask InitializeAsync()
     {
-        Directory.CreateDirectory(_folder);
-        File.WriteAllBytes(MachineProfilePath, SeccompProfile.Machine.Bytes.ToArray());
         _core = await FakeCore.StartAsync();
         // Plain http is framed for the core only to refuse: close it unanswered (the service then answers 502). A tunnel is
         // accepted, so a CONNECT through the socket gets the service's 200.
@@ -60,7 +51,6 @@ public sealed class MachineProbeTests(PodmanFixture podman) : IAsyncLifetime
         await podman.RemoveAllAsync(_prefix);
         await _runner.Egress.DisposeAsync();
         await _core.DisposeAsync();
-        Directory.Delete(_folder, recursive: true);
     }
 
     // ----------------------------------------------------------------------------------------------------- the rows
@@ -318,14 +308,13 @@ timeout 120 podman-compose -p probe up -d
 
     // ----------------------------------------------------------------------------------------------------- helpers
 
-    /// <summary>A <c>p-</c> container made by <see cref="SealFlags.For"/> (patched when <paramref name="machine"/>), with its socket, started and listening.</summary>
+    /// <summary>A <c>p-</c> container made by <see cref="SealFlags.For"/> (a machine when <paramref name="machine"/>), with its socket, started and listening.</summary>
     private async Task<string> StartAsync(string key, bool machine)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         await _runner.Egress.EnsureAsync(key, CancellationToken.None);
-        var parameters = _runner.Seal.For(key, image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false);
-        if (machine) MachineProbe.Patch(parameters, MachineProfilePath);
-        var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
+        var parameters = _runner.Seal.For(key, image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), machine);
+        var created = await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, parameters, CancellationToken.None);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
         await WaitUntilListeningAsync(created.ID);
         return created.ID;
@@ -334,49 +323,9 @@ timeout 120 podman-compose -p probe up -d
     /// <summary>Copies the pinned alpine into the container, loads it as the agent and names it <c>docker.io/library/alpine:latest</c>.</summary>
     private async Task LoadAlpineAsync(string id)
     {
-        var tar = await AlpineTarAsync();
-        using var archive = new MemoryStream();
-        await using (var writer = new TarWriter(archive, TarEntryFormat.Pax, leaveOpen: true))
-        {
-            var entry = new PaxTarEntry(TarEntryType.RegularFile, "alpine.tar")
-            {
-                DataStream = new MemoryStream(tar), Uid = 10001, Gid = 10001,
-                Mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead,
-            };
-            await writer.WriteEntryAsync(entry);
-        }
-        archive.Position = 0;
-        await podman.Docker.Containers.ExtractArchiveToContainerAsync(id, new CopyToContainerParameters { Path = "/workspace" }, archive);
-        var load = await ExecAsync(id, """
-image=$(podman load -q -i /workspace/alpine.tar | sed -n 's/^Loaded image: //p') && podman tag "$image" docker.io/library/alpine:latest && echo loaded
-""");
+        await PinnedAlpine.UploadAsync(podman.Docker, id);
+        var load = await ExecAsync(id, PinnedAlpine.Load);
         load.Lines.ShouldBe(["loaded"], load.Describe("podman load"));
-    }
-
-    /// <summary>The pinned alpine as an archive, from the host's engine: pulled by digest only when it does not have it.</summary>
-    private async Task<byte[]> AlpineTarAsync()
-    {
-        await AlpineGate.WaitAsync();
-        try
-        {
-            if (_alpineTar is not null) return _alpineTar;
-            try
-            {
-                await podman.Docker.Images.InspectImageAsync(Alpine);
-            }
-            catch (DockerImageNotFoundException)
-            {
-                await podman.Docker.Images.CreateImageAsync(new ImagesCreateParameters { FromImage = Alpine }, null, new Progress<JSONMessage>());
-            }
-            using var saved = await podman.Docker.Images.SaveImageAsync(Alpine);
-            using var copy = new MemoryStream();
-            await saved.CopyToAsync(copy);
-            return _alpineTar = copy.ToArray();
-        }
-        finally
-        {
-            AlpineGate.Release();
-        }
     }
 
     /// <summary>The key's container's <c>SizeRw</c> from <c>ListContainers(Size=true)</c>, and how long the call took.</summary>

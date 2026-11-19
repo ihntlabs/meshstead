@@ -4,10 +4,17 @@
   python3 -I make-profile.py podman-default.json > seccomp.json
   python3 -I make-profile.py --machine podman-default.json > seccomp-machine.json
 
---machine makes the profile of a machine that may run containers inside it: the pinned profile with mount, umount2,
-pivot_root and setns allowed, and clone and unshare allowed with CLONE_NEWUSER (a nested rootless container needs a user
-namespace, its own mounts and pivot_root, and podman joins its namespaces with setns). Everything else is as in the
-pinned profile. Without the flag the output is the pinned profile, byte for byte.
+--machine makes the profile of a machine that may run containers inside it: the pinned profile with mount, umount2 and
+pivot_root allowed, clone and unshare allowed with CLONE_NEWUSER and CLONE_NEWNS (a nested rootless container needs a user
+namespace, its own mounts and pivot_root), and setns allowed (podman joins its namespaces). A new cgroup or network
+namespace stays refused, by clone, unshare and setns alike: a cgroup2 mount needs CAP_SYS_ADMIN over the user namespace
+that owns the cgroup namespace, which a child user namespace never has unless it made its own cgroup namespace (with one,
+root there could mount cgroup2 read-write and raise the machine's own memory.max on a host without nsdelegate); and a
+network namespace of its own would give it CAP_NET_ADMIN over a network stack (nf_tables) and a sysfs to mount. Nested
+podman runs with cgroupns, netns and utsns "host" (deploy/workspace/containers/containers.conf), so it needs neither.
+setns with nstype 0 ("any type") stays allowed: podman needs it, and the only cgroup and network namespaces a machine can
+name are its own, which it cannot join (its owner is the machine's user namespace, not one of the agent's).
+Everything else is as in the pinned profile. Without the flag the output is the pinned profile, byte for byte.
 
 Input: containers/container-libs, tag common/v0.66.0, common/pkg/seccomp/seccomp.json
 (sha256 886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75; the same bytes as
@@ -22,6 +29,8 @@ import sys
 PINNED = "886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75"
 EPERM, ENOSYS = 1, 38
 CLONE_NEWUSER = 0x10000000
+CLONE_NEWCGROUP = 0x02000000
+CLONE_NEWNET = 0x40000000
 
 # Answer "not permitted" (EPERM), whatever capabilities the container holds.
 DENIED = sorted([
@@ -34,7 +43,11 @@ FILTERED = ["clone", "unshare"]
 # "Not implemented", so glibc falls back to clone, whose flags can be filtered.
 NOT_IMPLEMENTED = ["clone3"]
 # Allowed in a machine's profile (--machine) whatever the capabilities: they act only in namespaces the machine's own user made.
-MACHINE_ALLOWED = ["mount", "pivot_root", "setns", "umount2"]
+MACHINE_ALLOWED = ["mount", "pivot_root", "umount2"]
+# In a machine's profile, allowed unless they would make or join a cgroup or network namespace (flags: clone and unshare's
+# argument 0, setns's argument 1).
+MACHINE_NO_NEW = [(["clone", "unshare"], 0), (["setns"], 1)]
+MACHINE_REFUSED_NAMESPACES = [(CLONE_NEWCGROUP, "cgroup"), (CLONE_NEWNET, "network")]
 # Never listed, so they get the default action (ENOSYS), as in Podman's default.
 UNLISTED = ["io_uring_setup", "io_uring_enter", "io_uring_register"]
 ARCHES = {"SCMP_ARCH_X86_64", "SCMP_ARCH_AARCH64"}
@@ -62,13 +75,20 @@ for rule in profile["syscalls"]:
     rule["names"] = [n for n in rule["names"] if n not in removed]
     if rule["names"]:
         rules.append(rule)
-rules.append({"names": [n for n in DENIED if not (machine and n in MACHINE_ALLOWED)], "action": "SCMP_ACT_ERRNO",
+rules.append({"names": [n for n in DENIED if not (machine and (n in MACHINE_ALLOWED or n == "setns"))], "action": "SCMP_ACT_ERRNO",
               "errnoRet": EPERM, "args": [], "comment": "meshstead: refused whatever the capabilities"})
 if machine:
     rules.append({"names": MACHINE_ALLOWED, "action": "SCMP_ACT_ALLOW", "args": [],
                   "comment": "meshstead machine: mounts in namespaces of its own"})
-    rules.append({"names": FILTERED, "action": "SCMP_ACT_ALLOW", "args": [],
-                  "comment": "meshstead machine: user namespaces allowed"})
+    both = CLONE_NEWCGROUP | CLONE_NEWNET
+    for names, index in MACHINE_NO_NEW:
+        rules.append({"names": names, "action": "SCMP_ACT_ALLOW",
+                      "args": [{"index": index, "value": both, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+                      "comment": "meshstead machine: allowed without a new cgroup or network namespace"})
+        for flag, kind in MACHINE_REFUSED_NAMESPACES:
+            rules.append({"names": names, "action": "SCMP_ACT_ERRNO", "errnoRet": EPERM,
+                          "args": [{"index": index, "value": flag, "valueTwo": flag, "op": "SCMP_CMP_MASKED_EQ"}],
+                          "comment": f"meshstead machine: no {kind} namespace"})
 else:
     rules.append({"names": FILTERED, "action": "SCMP_ACT_ALLOW",
                   "args": [{"index": 0, "value": CLONE_NEWUSER, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],

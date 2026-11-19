@@ -95,7 +95,7 @@ public static partial class PromptBuilder
     /// <summary>
     /// The head, then the already-filtered history with this agent's own tool steps woven in, then the tail.
     /// The head is one system message: the agent's name line (<see cref="NameLine"/>), its soul (left out when blank), and
-    /// the platform blocks (<see cref="PlatformPrompt.For"/>, chosen by the agent's tools and by <paramref name="toolsOffered"/>).
+    /// the platform blocks (<see cref="PlatformPrompt.For"/>, chosen by the agent's tools, its container flag and by <paramref name="toolsOffered"/>).
     /// Up to the skills block it depends only on the agent, the org name, the product and the tools, never on who is speaking, who
     /// is present, the thread, the time or the turn's mode, so it is byte-identical across every conversation of one agent and the
     /// provider's prompt cache can reuse it. With <paramref name="skills"/> (the index of the skills usable in this conversation,
@@ -152,7 +152,7 @@ public static partial class PromptBuilder
 
         var head = NameLine(agent, orgName) + "\n\n" +
             (string.IsNullOrWhiteSpace(agent.Soul) ? "" : agent.Soul + "\n\n") +
-            string.Join("\n\n", PlatformPrompt.For(agent.Tools, toolsOffered).Select(b => b.Text));
+            string.Join("\n\n", PlatformPrompt.For(agent.Tools, toolsOffered, machineContainers: agent.MachineContainers).Select(b => b.Text));
         // The skills block closes the head, so everything before it is the same in every room of this agent.
         if (toolsOffered && skills is not null && PlatformPrompt.Skills(agent.Tools, skills) is { } block)
             head += "\n\n" + block.Text;

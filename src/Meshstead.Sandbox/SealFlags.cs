@@ -5,8 +5,9 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// The three flag sets a workspace container is made with, chosen by its key alone (<see cref="SealFlags.ProfileOf"/>):
-/// what a container may do follows whose workspace it is, never what the container itself says.
+/// The four flag sets a workspace container is made with, chosen by its key and, for a person's own workspace, the agent's container
+/// flag (<see cref="SealFlags.ProfileOf(string, bool)"/>, the flag an admin sets and the core sends): what a container may do follows
+/// whose workspace it is and what an admin allowed, never what the container itself says.
 /// </summary>
 enum SealProfile
 {
@@ -32,12 +33,21 @@ enum SealProfile
     /// binds of fixed files. The network socket, the proxy variables and the forwarder as <see cref="Shared"/>.
     /// </summary>
     Private,
+    /// <summary>
+    /// A person's own workspace whose agent an admin allowed containers inside its machine (<c>p-</c> with the flag <c>n=1</c>):
+    /// <see cref="Private"/>, plus <c>SYS_CHROOT</c> in its bounding set (image unpacking and a build's <c>COPY</c>), the machine
+    /// seccomp profile (<see cref="SeccompProfile.Machine"/>: user namespaces, <c>mount</c>, <c>pivot_root</c>, <c>setns</c>; never a new
+    /// cgroup or network namespace, so nested containers share the machine's and its limits cannot be raised) in place
+    /// of the pinned one, and <c>unmask=/proc/*</c> (a nested container mounts its own <c>/proc</c>). Nothing else: still no network,
+    /// no <c>SYS_ADMIN</c> or <c>NET_ADMIN</c>, no device; the keyring, <c>bpf</c>, <c>io_uring</c> and the new mount API stay refused.
+    /// </summary>
+    Machine,
 }
 
 /// <summary>
 /// The flags every workspace container is created with, per <see cref="SealProfile"/>, and the one check
 /// (<see cref="Difference"/>) that a container found by name still carries exactly its key's set. For every profile: no
-/// network, every capability dropped but the profile's own, the pinned seccomp profile (<see cref="ProfileFile"/>,
+/// network, every capability dropped but the profile's own, the pinned seccomp profile, or a machine's own (<see cref="ProfileFile"/>,
 /// compared by its whole host path), an init process, a size-limited /tmp, memory without swap, a pids limit, a CPU
 /// limit where the engine can apply one, and an environment of exactly the profile's variables (<see cref="Environment"/>).
 /// Commands always run as <see cref="User"/>; only a private container is itself made as root, and only its killers run
@@ -109,6 +119,16 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// </summary>
     public static readonly IReadOnlyList<string> PrivateCapabilities = ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID", "KILL"];
 
+    /// <summary>A machine's bounding set: the private seven and <c>SYS_CHROOT</c>, which unpacking an image and a build's <c>COPY</c> need.</summary>
+    public static readonly IReadOnlyList<string> MachineCapabilities = [.. PrivateCapabilities, "SYS_CHROOT"];
+
+    /// <summary>
+    /// A machine's one security option besides its seccomp profile: <c>/proc</c> unmasked, so a nested container can mount its own.
+    /// Podman 5.7 reports it in no field of inspect (the agent-machine plan, Task 1), so <see cref="Difference"/> accepts it on a machine
+    /// and refuses it elsewhere, and does not require it; a row that reads <c>/proc/kcore</c> inside pins that it applies.
+    /// </summary>
+    public const string Unmask = "unmask=/proc/*";
+
     /// <summary>
     /// A private container may listen below port 1024 (a dev server on 80): its own network namespace's setting, nothing
     /// of the host's. Podman 5.7 reports no sysctl in either inspect, so the seal cannot compare it; a container without it
@@ -128,11 +148,26 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     private long TmpfsBytes => settings.TmpfsMb * MiB;
     public long NanoCpus => cpuLimit ? (long)Math.Round(settings.Cpus * 1_000_000_000) : 0;
 
-    /// <summary>The key's profile: <c>p-</c> private, <c>r-</c> shared, <c>s-</c> (and anything that is not a key) sealed.</summary>
+    /// <summary>
+    /// The key's kind of profile: <c>p-</c> private, <c>r-</c> shared, <c>s-</c> (and anything that is not a key) sealed. A machine is a
+    /// kind of private one (<see cref="ProfileOf(string, bool)"/> says which), so what follows from the key alone (a kept machine, a
+    /// network socket, who ends a command) is the same for both.
+    /// </summary>
     public static SealProfile ProfileOf(string key) =>
         !WorkspaceKey.IsValid(key) || WorkspaceKey.IsScratch(key) ? SealProfile.Sealed
         : key[0] == 'p' ? SealProfile.Private
         : SealProfile.Shared;
+
+    /// <summary>
+    /// The flags the key's container is made with and held to: <see cref="SealProfile.Machine"/> for a person's own key whose agent has
+    /// containers (<paramref name="containers"/>, the flag as <see cref="WorkspaceContainers"/> decided it), else the key's own
+    /// (<see cref="ProfileOf(string)"/>). The flag changes nothing for a room's or a scratch key.
+    /// </summary>
+    public static SealProfile ProfileOf(string key, bool containers) =>
+        ProfileOf(key) is SealProfile.Private && containers ? SealProfile.Machine : ProfileOf(key);
+
+    /// <summary>A person's own workspace, with or without containers: made as root, with a writable root, the fixed files and sudo.</summary>
+    public static bool IsPrivate(SealProfile p) => p is SealProfile.Private or SealProfile.Machine;
 
     /// <summary>Whether the key's container has a network socket: every profile but <see cref="SealProfile.Sealed"/>.</summary>
     public static bool HasNetworkSocket(string key) => ProfileOf(key) != SealProfile.Sealed;
@@ -141,7 +176,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static IReadOnlyList<string> CommandOf(SealProfile p) => p == SealProfile.Sealed ? Command : ForwarderCommand;
 
     /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key, else <see cref="User"/>.</summary>
-    public static string ContainerUser(SealProfile p) => p == SealProfile.Private ? PrivateContainerUser : User;
+    public static string ContainerUser(SealProfile p) => IsPrivate(p) ? PrivateContainerUser : User;
 
     /// <summary>
     /// Who ends a command's process group. In a private container, root with <c>KILL</c>: a command's group may hold root
@@ -150,12 +185,24 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// </summary>
     public static string KillerUser(string key) => ProfileOf(key) == SealProfile.Private ? PrivateContainerUser : User;
 
-    /// <summary>The capabilities a container of the profile holds: the seven for a private one, none otherwise.</summary>
-    public static IReadOnlyList<string> Capabilities(SealProfile p) => p == SealProfile.Private ? PrivateCapabilities : [];
+    /// <summary>The capabilities a container of the profile holds: the seven for a private one, those and <c>SYS_CHROOT</c> for a machine, none otherwise.</summary>
+    public static IReadOnlyList<string> Capabilities(SealProfile p) => p switch
+    {
+        SealProfile.Machine => MachineCapabilities,
+        SealProfile.Private => PrivateCapabilities,
+        _ => [],
+    };
 
-    /// <summary>Exactly these: the seccomp profile, with <c>no-new-privileges</c> before it except in a private container (where <c>sudo</c> needs it off).</summary>
-    public IList<string> SecurityOptions(SealProfile p) =>
-        p == SealProfile.Private ? [profile.SecurityOption] : ["no-new-privileges", profile.SecurityOption];
+    /// <summary>
+    /// Exactly these: the seccomp profile, with <c>no-new-privileges</c> before it except in a private container (where <c>sudo</c> needs
+    /// it off); a machine's are the machine profile and <see cref="Unmask"/>.
+    /// </summary>
+    public IList<string> SecurityOptions(SealProfile p) => p switch
+    {
+        SealProfile.Machine => [profile.MachineSecurityOption, Unmask],
+        SealProfile.Private => [profile.SecurityOption],
+        _ => ["no-new-privileges", profile.SecurityOption],
+    };
 
     /// <summary>
     /// Exactly these, nothing from the service: eight for a sealed container, fifteen for a shared one, fourteen for a private
@@ -173,7 +220,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static IList<string> Environment(SealProfile p, string imagePath)
     {
         List<string> env = ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
-        if (p != SealProfile.Private) env.Add("PIP_REQUIRE_VIRTUALENV=1");
+        if (!IsPrivate(p)) env.Add("PIP_REQUIRE_VIRTUALENV=1");
         if (p != SealProfile.Sealed)
             env.AddRange(["HTTP_PROXY=" + Proxy, "HTTPS_PROXY=" + Proxy, "http_proxy=" + Proxy, "https_proxy=" + Proxy,
                 "NO_PROXY=" + NoProxy, "no_proxy=" + NoProxy, "NODE_USE_ENV_PROXY=1"]);
@@ -184,11 +231,14 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static bool IsEngineVariable(string entry) =>
         entry.StartsWith("container=", StringComparison.Ordinal) || entry.StartsWith("HOSTNAME=", StringComparison.Ordinal);
 
-    /// <summary><paramref name="containers"/>: the agent's flag for containers inside its machine, kept in the container's <see cref="MachineLabel"/>.</summary>
+    /// <summary>
+    /// <paramref name="containers"/>: the agent's flag for containers inside its machine, kept in the container's <see cref="MachineLabel"/>,
+    /// which makes a person's own container a <see cref="SealProfile.Machine"/>.
+    /// </summary>
     public CreateContainerParameters For(string key, string imagePath, bool containers)
     {
-        var p = ProfileOf(key);
-        var isPrivate = p == SealProfile.Private;
+        var p = ProfileOf(key, containers);
+        var isPrivate = IsPrivate(p);
         var parameters = new CreateContainerParameters
         {
             Name = SandboxNames.Container(settings.Prefix, key),
@@ -223,7 +273,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (isPrivate)
         {
             parameters.Hostname = PrivateHostname;
-            parameters.HostConfig.CapAdd = [.. PrivateCapabilities];
+            parameters.HostConfig.CapAdd = [.. Capabilities(p)];
             parameters.HostConfig.Sysctls = new Dictionary<string, string>(PrivateSysctls);
         }
         return parameters;
@@ -243,7 +293,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var volume = new Expected("volume", SandboxNames.WorkspaceVolume(settings.Prefix, key), WorkspacePath, ReadOnly: false);
         if (p == SealProfile.Sealed) return [volume];
         var socket = new Expected("bind", egress.HostFolder(key), EgressPath, ReadOnly: true);
-        return p == SealProfile.Private
+        return IsPrivate(p)
             ? [volume, socket, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
                 new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)]
             : [volume, socket];
@@ -263,15 +313,19 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>
     /// The first flag the container differs in, by name (never a value), or null when it matches. <paramref name="containers"/> is
     /// the flag it is held to: a container whose <see cref="MachineLabel"/> says another, or says something unreadable, differs; one with
-    /// no label reads as <c>n=0</c>.
+    /// no label reads as <c>n=0</c>. The flag also picks the set (<see cref="ProfileOf(string, bool)"/>): a machine must hold the machine
+    /// seccomp profile and <c>SYS_CHROOT</c>, and a private container neither of them. Inspect does not report <see cref="Unmask"/>
+    /// (Podman 5.7), so it cannot be checked either way: on a machine a reported one is allowed, not required; elsewhere a reported one
+    /// differs, and an unreported one would not be seen (only the sandbox creates these containers).
     /// </summary>
     public string? Difference(ContainerInspectResponse inspect, string key, bool containers)
     {
         var config = inspect.Config;
         var host = inspect.HostConfig;
         if (config is null || host is null) return "configuration";
-        var p = ProfileOf(key);
-        var isPrivate = p == SealProfile.Private;
+        var p = ProfileOf(key, containers);
+        var isPrivate = IsPrivate(p);
+        var isMachine = p == SealProfile.Machine;
 
         if (inspect.Name?.TrimStart('/') != SandboxNames.Container(settings.Prefix, key)) return "name";
         if (config.Image != settings.Image) return "image";
@@ -286,8 +340,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var securityOpt = host.SecurityOpt ?? [];
         // Absent on a private key (sudo needs it off), present on every other.
         if (securityOpt.Any(IsNoNewPrivileges) == isPrivate) return "no-new-privileges";
-        if (!profile.IsTheOnlyProfileIn(securityOpt)) return "seccomp profile";
-        if (securityOpt.Any(o => !IsNoNewPrivileges(o) && o != profile.SecurityOption)) return "security options";
+        if (!profile.IsTheOnlyProfileIn(securityOpt, isMachine)) return "seccomp profile";
+        var seccomp = isMachine ? profile.MachineSecurityOption : profile.SecurityOption;
+        if (securityOpt.Any(o => !IsNoNewPrivileges(o) && o != seccomp && !(isMachine && o == Unmask))) return "security options";
         if (config.User != ContainerUser(p)) return "user";
         if (isPrivate && config.Hostname != PrivateHostname) return "hostname";
         if (host.Init != true) return "init";

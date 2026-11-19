@@ -363,11 +363,15 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("shared")]
     [InlineData("scratch")]
     [InlineData("private")]
+    [InlineData("machine")]
     public async Task the_container_is_created_with_the_seal_flags(string kind)
     {
         var key = PodmanFixture.NewKey(kind);
-        var isPrivate = kind == "private";
+        var isMachine = kind == "machine";
+        var isPrivate = kind is "private" or "machine";
         var isScratch = kind == "scratch";
+        // A machine is a private key whose agent has containers: the core's flag n=1.
+        if (isMachine) _runner.SetMachineFlag(key, true);
         var id = await _runner.Containers.EnsureAsync(key, CancellationToken.None);
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
         var config = inspect.Config;
@@ -383,16 +387,18 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         config.Labels["meshstead.sandbox.owner"].ShouldBe(_prefix);
         config.Labels["meshstead.role"].ShouldBe("workspace");
         config.Labels["meshstead.workspace"].ShouldBe(key);
-        // A container made with no request's flag says n=0: the label's name and its two values are pinned (the wire's own text).
-        config.Labels["meshstead.machine"].ShouldBe("n=0");
+        // A container made with no request's flag says n=0, a machine n=1: the label's name and its two values are pinned (the wire's own text).
+        config.Labels["meshstead.machine"].ShouldBe(isMachine ? "n=1" : "n=0");
 
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
         host.ReadonlyRootfs.ShouldBe(!isPrivate);
         (host.CapAdd ?? []).ShouldBeEmpty();
-        string[] kept = isPrivate ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"] : [];
+        string[] kept = isMachine ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SYS_CHROOT"]
+            : isPrivate ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"] : [];
         host.CapDrop.Order(StringComparer.Ordinal).ShouldBe(SealFlags.PodmanDefaultCapabilities.Except(kept).Order(StringComparer.Ordinal));
-        string seccomp = "seccomp=" + Path.Join(folder, SeccompProfile.Embedded.FileName);
+        string seccomp = "seccomp=" + Path.Join(folder, (isMachine ? SeccompProfile.Machine : SeccompProfile.Embedded).FileName);
+        // A machine is also made with unmask=/proc/*, which Podman 5.7 reports in no field (MachineProfileTests reads /proc/kcore for it).
         host.SecurityOpt.ShouldBe(isPrivate ? [seccomp] : ["no-new-privileges", seccomp]);
         config.User.ShouldBe(isPrivate ? "0:0" : "10001:10001");
         if (isPrivate) config.Hostname.ShouldBe("localhost");
@@ -464,21 +470,30 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // The one function the reuse check calls agrees, and refuses each of these differences.
         var seal = _runner.Seal;
-        seal.Difference(inspect, key, false).ShouldBeNull();
-        seal.Difference(inspect, PodmanFixture.NewKey(kind), false).ShouldNotBeNull("another workspace's key");
-        seal.Difference(inspect, key, true).ShouldBe("container flag", "the flag the core asks for now is not the one it was made with");
+        seal.Difference(inspect, key, isMachine).ShouldBeNull();
+        seal.Difference(inspect, PodmanFixture.NewKey(kind), isMachine).ShouldNotBeNull("another workspace's key");
+        seal.Difference(inspect, key, !isMachine).ShouldBe("container flag", "the flag the core asks for now is not the one it was made with");
         // A container with no flag label was made before it: it reads as n=0, so the label's arrival replaces no machine, and it still
         // differs from n=1. (A label that is there and unreadable is a tamper row below.)
         var unlabelled = Copy(inspect);
         unlabelled.Config.Labels.Remove("meshstead.machine");
-        seal.Difference(unlabelled, key, false).ShouldBeNull("a container made before the label differed from n=0");
+        if (isMachine)
+        {
+            // A machine whose label is gone is still not a private container: its own flags differ from the normal seal.
+            seal.Difference(unlabelled, key, false).ShouldBe("capabilities");
+            // Inspect may one day report the unmask: a machine is not replaced for it.
+            var reported = Copy(inspect);
+            reported.HostConfig.SecurityOpt = [seccomp, SealFlags.Unmask];
+            seal.Difference(reported, key, true).ShouldBeNull("a machine that reports its unmask differed");
+        }
+        else seal.Difference(unlabelled, key, false).ShouldBeNull("a container made before the label differed from n=0");
         seal.Difference(unlabelled, key, true).ShouldBe("container flag");
         // Every row is tried, so a failure names each difference the seal let through.
         var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Egress.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);
-            return seal.Difference(copy, key, false) is null;
+            return seal.Difference(copy, key, isMachine) is null;
         }).Select(row => row.Item1).ToList();
         letThrough.ShouldBeEmpty("the seal let these differences through");
     }
@@ -487,7 +502,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string kind, string volume, string folder, ProfileFile profile,
         string network, string othersNetwork)
     {
-        var isPrivate = kind == "private";
+        var isMachine = kind == "machine";
+        var isPrivate = kind is "private" or "machine";
         const string forwarder = "/usr/local/libexec/meshstead/meshstead-egress";
         const string script = "/usr/local/libexec/meshstead/egress.py";
         // The network folder's mount, as the engine reports it in both places, given another source, destination or mode.
@@ -499,7 +515,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             i.HostConfig.Binds = [.. (i.HostConfig.Binds ?? []).Where(b => !b.Contains(":/run/meshstead:", StringComparison.Ordinal)),
                 $"{source}:{destination}:{(rw ? "rw" : "ro")},rprivate,nosuid,nodev,rbind"];
         }
-        string seccomp = profile.SecurityOption;
+        string seccomp = isMachine ? profile.MachineSecurityOption : profile.SecurityOption;
         // A private container's options have no no-new-privileges; every other's have it first.
         string[] Opts(params string[] rest) => isPrivate ? rest : ["no-new-privileges", .. rest];
         List<(string, Action<ContainerInspectResponse>)> rows =
@@ -507,7 +523,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
             ("owner label", i => i.Config.Labels["meshstead.sandbox.owner"] = "someone-else"),
             ("role label", i => i.Config.Labels["meshstead.role"] = "helper"),
-            ("the container flag turned on", i => i.Config.Labels["meshstead.machine"] = "n=1"),
+            isMachine ? ("the container flag turned off", i => i.Config.Labels["meshstead.machine"] = "n=0")
+                : ("the container flag turned on", i => i.Config.Labels["meshstead.machine"] = "n=1"),
             ("an unreadable container flag", i => i.Config.Labels["meshstead.machine"] = "n=2"),
             ("an empty container flag", i => i.Config.Labels["meshstead.machine"] = ""),
             ("network", i => i.HostConfig.NetworkMode = "bridge"),
@@ -517,14 +534,16 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("an eighth capability", i => i.HostConfig.CapAdd = ["NET_ADMIN"]),
             ("a capability added, spelled with CAP_", i => i.HostConfig.CapAdd = ["CAP_NET_RAW"]),
             ("no capability dropped", i => i.HostConfig.CapDrop = []),
-            // SYS_CHROOT is in Podman's default set and in no profile's.
-            ("one capability kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SYS_CHROOT").ToList()),
+            // SYS_CHROOT is in Podman's default set and in no profile's but a machine's (which must have it).
+            isMachine ? ("SYS_CHROOT dropped", i => i.HostConfig.CapDrop = [.. i.HostConfig.CapDrop, "SYS_CHROOT"])
+                : ("one capability kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "SYS_CHROOT").ToList()),
             ("everything dropped, the seven added back but one",
                 i => (i.HostConfig.CapDrop, i.HostConfig.CapAdd) = (["ALL"], ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "SETUID", "SETGID"])),
             // A container made before the profile carries no seccomp entry at all.
             ("no seccomp profile", i => i.HostConfig.SecurityOpt = Opts()),
             ("another seccomp profile", i => i.HostConfig.SecurityOpt = Opts($"seccomp={folder}/seccomp-0000000000000000.json")),
-            ("the same file name in another folder", i => i.HostConfig.SecurityOpt = Opts("seccomp=/elsewhere/" + SeccompProfile.Embedded.FileName)),
+            ("the same file name in another folder", i => i.HostConfig.SecurityOpt =
+                Opts("seccomp=/elsewhere/" + (isMachine ? SeccompProfile.Machine : SeccompProfile.Embedded).FileName)),
             ("seccomp unconfined", i => i.HostConfig.SecurityOpt = Opts("seccomp=unconfined")),
             ("two seccomp profiles", i => i.HostConfig.SecurityOpt = Opts(seccomp, $"seccomp={folder}/seccomp-0000000000000000.json")),
             ("another security option", i => i.HostConfig.SecurityOpt = Opts(seccomp, "unmask=ALL")),
@@ -592,6 +611,28 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 ("the sealed command", i => i.Config.Cmd = ["tail", "-f", "/dev/null"]),
                 ("the forwarder with site", i => i.Config.Cmd = [forwarder, "-I", script]),
                 ("no proxy", i => i.Config.Env = i.Config.Env.Where(e => !e.StartsWith("HTTPS_PROXY=", StringComparison.Ordinal)).ToList()),
+            ]);
+        }
+        if (isMachine)
+        {
+            rows.AddRange(
+            [
+                // A machine is held to the machine profile: the pinned one, or both, is a difference.
+                ("the pinned seccomp profile", i => i.HostConfig.SecurityOpt = [profile.SecurityOption]),
+                ("the pinned and the machine profile", i => i.HostConfig.SecurityOpt = [profile.SecurityOption, seccomp]),
+                ("the pinned profile with the unmask", i => i.HostConfig.SecurityOpt = [profile.SecurityOption, SealFlags.Unmask]),
+                ("another unmask", i => i.HostConfig.SecurityOpt = [seccomp, "unmask=/sys/*"]),
+                ("SYS_ADMIN added", i => i.HostConfig.CapAdd = ["SYS_ADMIN"]),
+            ]);
+        }
+        else
+        {
+            rows.AddRange(
+            [
+                // A machine's flags on a key without the flag: its profile, its unmask, or both.
+                ("the machine seccomp profile", i => i.HostConfig.SecurityOpt = Opts(profile.MachineSecurityOption)),
+                ("the unmask", i => i.HostConfig.SecurityOpt = Opts(seccomp, SealFlags.Unmask)),
+                ("the machine's options", i => i.HostConfig.SecurityOpt = Opts(profile.MachineSecurityOption, SealFlags.Unmask)),
             ]);
         }
         if (isPrivate)

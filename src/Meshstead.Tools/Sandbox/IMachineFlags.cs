@@ -9,8 +9,8 @@ namespace Meshstead.Tools;
 public interface IMachineFlags
 {
     /// <summary>
-    /// The flag for the key, or null when there is none to send: a scratch key, a key of a kind that has no flag, or an agent that is
-    /// not stored. Throws when the flag could not be read; the request is then not sent.
+    /// The flag for the key, or null when there is none to send: a scratch key, or a key of a kind that has no flag. A person's key for
+    /// an agent that is not stored reads as false. Throws when the flag could not be read; the request is then not sent.
     /// </summary>
     Task<bool?> ForKeyAsync(string key, CancellationToken ct);
 }

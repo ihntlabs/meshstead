@@ -676,21 +676,27 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     }
 
     /// <summary>
-    /// The flag for containers inside the key's machine, as the latest request for the key said it (<see cref="MachineHeader"/>), or
-    /// null when that request said nothing: last writer wins. What the key's container is made with, held to, and (when asleep)
-    /// removed for. A key with no flag is held to what its container has (<see cref="FlagFor"/>), so a request without the
-    /// header never replaces or removes a machine.
+    /// The flag for containers inside the key's machine, as the latest request with the header said it (<see cref="MachineHeader"/>): last
+    /// writer wins. What the key's container is made with, held to, and (when asleep) removed for. A request without the header (only an
+    /// older core sends one, and it cannot tick or untick) clears a stored <c>n=1</c>, so the key is held to what its container has
+    /// (<see cref="FlagFor"/>) and such a request never replaces or removes a machine for containers. It never clears a stored
+    /// <c>n=0</c>: that is an untick the core sent, and a request that says nothing between it and the next command must not bring the
+    /// machine's containers back. Only a header changes a stored <c>n=0</c>.
     /// </summary>
     public void SetContainers(string workspace, bool? containers)
     {
         // Nothing to say about a key that has no entry: no entry is made for it.
         var w = containers is null ? _workspaces.GetValueOrDefault(workspace) : For(workspace);
         if (w is null) return;
-        lock (w) w.Containers = containers;
+        lock (w)
+        {
+            if (containers is null && w.Containers == false) return;
+            w.Containers = containers;
+        }
     }
 
     /// <summary>
-    /// The flag for the key, read once per decision (the caller passes it on to whatever it then makes): the latest request's, else
+    /// The flag for the key, read once per decision (the caller passes it on to whatever it then makes): the latest stored one (<see cref="SetContainers"/>), else
     /// the existing container's own label (<see cref="SealFlags.ContainersOf"/>: no label reads as <c>n=0</c>), else <c>n=0</c>. An
     /// existing container whose label is present but unreadable reads as <c>n=0</c> too, which it does not have, so it differs.
     /// </summary>

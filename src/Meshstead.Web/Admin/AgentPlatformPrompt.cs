@@ -33,7 +33,7 @@ public static class AgentPlatformPromptEndpoint
         if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 
         var orgName = (await session.LoadAsync<Organization>(agent.OrgId, ct))?.Name ?? "";
-        IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0);
+        IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0, machineContainers: agent.MachineContainers);
         // The skills block lists the conversation's skills, so the admin view shows its sentences with a placeholder line.
         if (agent.Tools.Contains(SkillTools.View))
             blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];

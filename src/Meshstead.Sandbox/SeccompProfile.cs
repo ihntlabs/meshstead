@@ -24,8 +24,10 @@ sealed class SeccompProfile
     /// <summary>
     /// The profile of a machine that may run containers inside it (<c>make-profile.py --machine</c>, the resource
     /// <c>Meshstead.Sandbox.seccomp-machine.json</c>): the pinned profile with <c>mount</c>, <c>umount2</c>,
-    /// <c>pivot_root</c> and <c>setns</c> allowed, and <c>clone</c> and <c>unshare</c> allowed with a new user namespace.
-    /// Everything else is refused as in <see cref="Embedded"/>. Not used by the service yet.
+    /// <c>pivot_root</c> and <c>setns</c> allowed, and <c>clone</c> and <c>unshare</c> allowed with a new user namespace, but never with a
+    /// new cgroup or network namespace (<c>setns</c> naming either type is refused; nstype 0 is allowed, and the only such namespaces a
+    /// machine can name are its own, which it cannot join): with a cgroup namespace of its own, root in a nested user namespace
+    /// could mount cgroup2 read-write and raise the machine's own limits. Everything else is refused as in <see cref="Embedded"/>. A <see cref="SealProfile.Machine"/> container runs under it.
     /// </summary>
     public static SeccompProfile Machine => MachineProfile.Value;
 
