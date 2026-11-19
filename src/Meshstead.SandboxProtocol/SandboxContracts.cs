@@ -95,10 +95,13 @@ public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyL
 /// </summary>
 public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnBytes, bool ImageHasContainers);
 
-/// <summary>The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes.</summary>
+/// <summary>
+/// The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes. 3 added the
+/// <see cref="MachineHeader"/>, which a core of protocol 3 sends on every request for a person's workspace.
+/// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 2;
+    public const int Current = 3;
 }
 
 /// <summary>

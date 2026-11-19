@@ -21,6 +21,11 @@ public sealed class FakeRunner : ISandboxRunner
     /// <summary>When set, every call throws it.</summary>
     public Exception? Throws { get; set; }
 
+    /// <summary>Every <see cref="SetMachineFlag"/> call, in order: the workspace and what the request said (null: nothing). Not part of <see cref="SawAnything"/>: a request with no header records a null.</summary>
+    public ConcurrentQueue<(string Workspace, bool? Containers)> MachineFlags { get; } = new();
+
+    public void SetMachineFlag(string workspace, bool? containers) => MachineFlags.Enqueue((workspace, containers));
+
     public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || !Fingerprints.IsEmpty || StatusCalls > 0
         || !Usages.IsEmpty || !Stops.IsEmpty || !Deletes.IsEmpty || !CheckpointDeletes.IsEmpty;
     public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();

@@ -355,7 +355,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<string> StartControlAsync(Action<CreateContainerParameters> change, string? key = null)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
-        var parameters = _runner.Seal.For(key ?? PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)));
+        var parameters = _runner.Seal.For(key ?? PodmanFixture.NewPrivateKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false);
         change(parameters);
         var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());

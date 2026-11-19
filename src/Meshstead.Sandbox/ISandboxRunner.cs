@@ -29,6 +29,12 @@ public interface ISandboxRunner
     Task<bool> RestoreAsync(string workspace, string checkpoint, CancellationToken ct) => RestoreAsync(workspace, checkpoint, false, ct);
     Task<SandboxStatus> StatusAsync(CancellationToken ct);
     /// <summary>
+    /// Records what the latest request for the workspace said about containers inside its machine (<see cref="MachineHeader"/>): the flag
+    /// the workspace's container is made with and held to from now on, or null when the request said nothing, which holds an existing
+    /// container to the flag it has. Called by the API before the request's own call; last writer wins.
+    /// </summary>
+    void SetMachineFlag(string workspace, bool? containers);
+    /// <summary>
     /// The workspace's fingerprint (<see cref="WorkspaceFingerprint"/>) as it is now, or null when it can't be taken. Throws
     /// only when <paramref name="ct"/> is cancelled.
     /// </summary>

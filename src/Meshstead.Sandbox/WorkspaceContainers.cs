@@ -333,7 +333,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             if (await InspectAsync(container.ID, ct) is not { } asleep) return false;
             if (asleep.State?.Running == true) return pastAwake || await OnlyItsOwnProcessesAsync(container.ID, key, ct) ? await SleepAsync(container.ID, key, w) : false;
             _admission.Release(key);
-            if (await KeptDifferenceAsync(asleep, key, image, ct) is not { } difference) return false;
+            if (await KeptDifferenceAsync(asleep, key, FlagFor(key, asleep), image, ct) is not { } difference) return false;
             log.LogInformation("Removing the sleeping machine for {Workspace}: {Difference}", key, difference);
             if (!await TryRemoveAsync(container.ID, key)) return false;
             Gone(key, w);
@@ -464,8 +464,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// What makes a kept machine unfit to start again: the seal's first difference (<see cref="SealFlags.Difference"/>), or an image
     /// id other than the one the configured image name names now (a rebuild or a retag). Null when it may be started.
     /// </summary>
-    private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, CurrentImage image, CancellationToken ct) =>
-        seal.Difference(inspect, key) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
+    private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, bool containers, CurrentImage image, CancellationToken ct) =>
+        seal.Difference(inspect, key, containers) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
 
     /// <summary>
     /// The configured image's id, asked of the engine once per pass. Null when the engine cannot say: a pass then removes no
@@ -557,7 +557,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             log.LogWarning("Could not inspect the machine for {Workspace}: {ExceptionType}", key, e.GetType().Name);
             return false;
         }
-        if (inspect is null || await KeptDifferenceAsync(inspect, key, image, ct) is not null) return false;
+        if (inspect is null || await KeptDifferenceAsync(inspect, key, FlagFor(key, inspect), image, ct) is not null) return false;
         if (inspect.State?.Running == true && !await StopConfirmedAsync(container.ID, key))
             _admission.Hold(key, inspect.HostConfig?.Memory ?? seal.MemoryBytes);
         return true;
@@ -675,6 +675,31 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         return false;
     }
 
+    /// <summary>
+    /// The flag for containers inside the key's machine, as the latest request for the key said it (<see cref="MachineHeader"/>), or
+    /// null when that request said nothing: last writer wins. What the key's container is made with, held to, and (when asleep)
+    /// removed for. A key with no flag is held to what its container has (<see cref="FlagFor"/>), so a request without the
+    /// header never replaces or removes a machine.
+    /// </summary>
+    public void SetContainers(string workspace, bool? containers)
+    {
+        // Nothing to say about a key that has no entry: no entry is made for it.
+        var w = containers is null ? _workspaces.GetValueOrDefault(workspace) : For(workspace);
+        if (w is null) return;
+        lock (w) w.Containers = containers;
+    }
+
+    /// <summary>
+    /// The flag for the key, read once per decision (the caller passes it on to whatever it then makes): the latest request's, else
+    /// the existing container's own label (<see cref="SealFlags.ContainersOf"/>: no label reads as <c>n=0</c>), else <c>n=0</c>. An
+    /// existing container whose label is present but unreadable reads as <c>n=0</c> too, which it does not have, so it differs.
+    /// </summary>
+    private bool FlagFor(string workspace, ContainerInspectResponse? existing)
+    {
+        var w = For(workspace);
+        lock (w) return w.Containers ?? (existing is null ? false : SealFlags.ContainersOf(existing)) ?? false;
+    }
+
     private Workspace For(string workspace)
     {
         if (!WorkspaceKey.IsValid(workspace)) throw new ArgumentException("That is not a workspace key.", nameof(workspace));
@@ -724,7 +749,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     /// <summary>
     /// Under the key's lock: the id of the workspace's running container, making it when there is none and replacing one
-    /// that is stopped, differs from the seal (<see cref="SealFlags.Matches"/>), has a network socket folder this process
+    /// that is stopped, differs from the seal (<see cref="SealFlags.Difference"/>), has a network socket folder this process
     /// has made no socket in or, with nothing in flight, uses more than half its pids. With commands in flight a running
     /// container that differs from the seal is not replaced (that would end them) and no new command is started in it.
     /// <para>
@@ -746,12 +771,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         var kept = Persists(workspace);
 
         var existing = await InspectAsync(name, ct);
+        // Read once, here: what is compared and what is then made (or started, or replaced) is the same flag, whoever calls SetContainers meanwhile.
+        var containers = FlagFor(workspace, existing);
         if (existing is not null)
         {
             var running = existing.State?.Running == true;
             var difference = kept
-                ? await KeptDifferenceAsync(existing, workspace, ImageOfThisCommand(), ct)
-                : !running ? "not running" : seal.Matches(existing, workspace) ? null : seal.Difference(existing, workspace);
+                ? await KeptDifferenceAsync(existing, workspace, containers, ImageOfThisCommand(), ct)
+                : !running ? "not running" : seal.Difference(existing, workspace, containers);
             if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {
@@ -760,13 +787,13 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             }
             if (difference is null && kept)
             {
-                if (!running) return await WakeAsync(workspace, existing.ID, ct);
+                if (!running) return await WakeAsync(workspace, existing.ID, containers, ct);
                 // With a command in flight, its processes count: a busy machine is not a fork bomb's leftovers.
                 if (busy || !await OutOfProcessIdsAsync(existing.ID, settings.PidsLimit - PidsHeadroom, ct)) return existing.ID;
                 log.LogWarning("Restarting the machine for {Workspace}: out of process ids", workspace);
                 if (!await StopConfirmedAsync(existing.ID, workspace)) throw new InvalidOperationException(RestartFailed);
                 _admission.Release(workspace);
-                return await WakeAsync(workspace, existing.ID, ct);
+                return await WakeAsync(workspace, existing.ID, containers, ct);
             }
             // With a command in flight, its processes count: a busy container is not a fork bomb's leftovers.
             if (difference is null && !busy && await OutOfProcessIdsAsync(existing.ID, settings.PidsLimit / 2, ct)) difference = "out of process ids";
@@ -774,7 +801,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
             if (await RemoveAsync(existing.ID)) Gone(workspace, For(workspace));
         }
-        return await CreateAsync(workspace, ct);
+        return await CreateAsync(workspace, containers, ct);
     }
 
     /// <summary>
@@ -782,7 +809,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// which refuses before anything is made), its volume, its socket, then the container. A failure releases the memory and
     /// removes what was made.
     /// </summary>
-    private async Task<string> CreateAsync(string workspace, CancellationToken ct)
+    private async Task<string> CreateAsync(string workspace, bool containers, CancellationToken ct)
     {
         _admission.Reserve(workspace, seal.MemoryBytes);
         try
@@ -790,7 +817,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
             // The socket first: the container binds its folder, which must be the one the service listens in.
             if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
-            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct)), ct);
+            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct), containers), ct);
             try
             {
                 await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);
@@ -816,7 +843,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// once it has) is replaced once (<see cref="ReplaceAsync"/>); a failure of the replacement is the error. A socket that
     /// cannot be made is the command's error, and the machine is left as it is.
     /// </summary>
-    private async Task<string> WakeAsync(string workspace, string id, CancellationToken ct)
+    private async Task<string> WakeAsync(string workspace, string id, bool containers, CancellationToken ct)
     {
         _admission.Reserve(workspace, seal.MemoryBytes);
         // Before the try: a socket that cannot be made (a full disk, the folder's permissions) is not a machine that cannot
@@ -844,15 +871,15 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             log.LogWarning("The machine for {Workspace} could not start ({ExceptionType}); replacing it", workspace, e.GetType().Name);
         }
-        return await ReplaceAsync(workspace, id, ct);
+        return await ReplaceAsync(workspace, id, containers, ct);
     }
 
     /// <summary>Removes a kept machine that cannot run and makes a new one, under the key's lock. The workspace's files stay; its layer goes.</summary>
-    private async Task<string> ReplaceAsync(string workspace, string id, CancellationToken ct)
+    private async Task<string> ReplaceAsync(string workspace, string id, bool containers, CancellationToken ct)
     {
         if (!await RemoveAsync(id)) throw new InvalidOperationException(PreemptFailed);
         Gone(workspace, For(workspace));
-        return await CreateAsync(workspace, ct);
+        return await CreateAsync(workspace, containers, ct);
     }
 
     /// <summary>
@@ -876,7 +903,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             if (existing.State?.Running == true) return existing.ID == id ? null : existing.ID;
             if (existing.ID != id) return null;
             log.LogWarning("The machine for {Workspace} is not running under a command; replacing it", workspace);
-            return await ReplaceAsync(workspace, id, ct);
+            return await ReplaceAsync(workspace, id, FlagFor(workspace, existing), ct);
         }
         finally
         {
@@ -981,6 +1008,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         public DateTimeOffset LastUse = DateTimeOffset.MinValue;
         /// <summary>A kept machine's writable layer, in bytes, as measured when it last went to sleep or at the service's start; null when unknown or gone.</summary>
         public long? LayerBytes;
+        /// <summary>The flag for containers inside the machine from the latest request that carried one; null when the latest carried none.</summary>
+        public bool? Containers;
     }
 
     /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>

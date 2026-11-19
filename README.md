@@ -312,6 +312,16 @@ which overrides a `MemoryMb` set in a mounted appsettings file: if you changed i
 rebuild of the runtime image that changes its id (any change to its files, or a `--no-cache` or `--pull` build) replaces
 every person's machine at its next command, and then only `/workspace` is kept.
 
+**Upgrading to the version where an agent's container flag reaches the sandbox.** Nothing to do, and nothing changes for
+anyone: no agent can have containers inside its machine until the checkbox that turns them on exists, and no machine is
+replaced by this upgrade. The core now sends the agent's setting with every request for a person's workspace (the
+`Meshstead-Machine` header; the sandbox API is protocol 3), and each machine the sandbox makes from now on carries it as a
+label, `meshstead.machine`; a machine made before has no label, which counts as off. Update the core and the sandbox
+together. If they are not, nothing breaks: a sandbox that gets no header from an older core leaves machines as they are and
+makes new ones with the setting off, and an older sandbox ignores the header, which a newer core sends anyway. A core that
+cannot read an agent's settings sends nothing and fails the request with `The agent's settings could not be read; nothing
+was run.`
+
 **Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
 until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,
 from the repo root (the commands write the token without printing it; run them as the account that owns `deploy/.env`). The

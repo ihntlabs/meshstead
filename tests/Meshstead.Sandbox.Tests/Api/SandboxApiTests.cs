@@ -7,6 +7,7 @@ using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -970,13 +971,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_2()
+    public async Task status_reports_protocol_3()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(2);
+        status!.Protocol.ShouldBe(3);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -1292,6 +1293,170 @@ public class SandboxApiTests
         response.Content.Headers.ContentType!.MediaType.ShouldBe("application/zip");
         response.Content.Headers.ContentLength.ShouldBeNull();
         (await response.Content.ReadAsByteArrayAsync()).ShouldBe(pieces.SelectMany(p => p).ToArray());
+    }
+
+    // ---- protocol 3: the machine header ----------------------------------------------------------------------
+
+    private static readonly string PersonKey = WorkspaceKey.ForPerson(Guid.Parse("00112233445566778899aabbccddeeff"), "agent");
+    private static readonly string ScratchKey = WorkspaceKey.ForScratch(Guid.Parse("ffeeddccbbaa99887766554433221100"));
+
+    /// <summary>The routes of <see cref="AllRoutes"/> and <see cref="NewRoutes"/> that name a workspace, for any key.</summary>
+    private static List<Func<string, HttpRequestMessage>> RoutesFor() =>
+    [
+        key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/runs") { Content = JsonContent.Create(new RunRequest("echo hi", null, 10)) },
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/files?path=a.txt"),
+        key => new HttpRequestMessage(HttpMethod.Put, $"/v1/workspaces/{key}/files?path=a.txt") { Content = JsonContent.Create(new WriteFileRequest("hi")) },
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/entries?path=."),
+        key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore"),
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/exports?path=a.png&max=10"),
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/fingerprint"),
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/usage"),
+        key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/stop"),
+        key => new HttpRequestMessage(HttpMethod.Delete, $"/v1/workspaces/{key}"),
+        key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/checkpoints/delete") { Content = JsonContent.Create(new DeleteCheckpointsRequest([Ckpt])) },
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/zip"),
+    ];
+
+    /// <summary>
+    /// A value that is not exactly <c>n=0</c> or <c>n=1</c>, two of them, or any on a scratch workspace, is a 400 on every route that
+    /// names a workspace, and nothing reaches the runner (not its flag either). The controls: the two good values on a person's and a
+    /// room's key are not refused. (A header with an empty value is not a row: the in-memory test server drops it before the service sees it.)
+    /// </summary>
+    [Theory]
+    [InlineData("n=2")]
+    [InlineData("n=")]
+    [InlineData("N=1")]
+    [InlineData("n=01")]
+    [InlineData("n=1,n=0")]
+    [InlineData("yes")]
+    [InlineData("n=1;x")]
+    [InlineData("two")]
+    [InlineData("scratch")]
+    public async Task a_bad_or_misplaced_header_is_400(string row)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var (values, key, title) = row switch
+        {
+            "two" => (new[] { "n=1", "n=0" }, PersonKey, SandboxApi.BadMachineHeader),
+            "scratch" => (new[] { "n=0" }, ScratchKey, SandboxApi.ScratchTakesNoMachineHeader),
+            _ => (new[] { row }, PersonKey, SandboxApi.BadMachineHeader),
+        };
+
+        foreach (var make in RoutesFor())
+        {
+            using var request = make(key);
+            foreach (var value in values) request.Headers.TryAddWithoutValidation(MachineHeader.Name, value);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            using var response = await host.Server.CreateClient().SendAsync(request);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest, $"{request.Method} {request.RequestUri} with '{string.Join(" | ", values)}'");
+            (await Problem(response)).Title.ShouldBe(title);
+        }
+        runner.SawAnything.ShouldBeFalse();
+        runner.MachineFlags.ShouldBeEmpty();
+        (runner.Runs.Count + runner.Restores.Count).ShouldBe(0);
+
+        // Controls: the same routes with a good value on a key that may have one.
+        foreach (var good in new[] { "n=0", "n=1" })
+            foreach (var goodKey in new[] { PersonKey, Key })
+            {
+                using var request = RoutesFor()[7](goodKey);   // the usage: answered 200 with nothing set up
+                request.Headers.TryAddWithoutValidation(MachineHeader.Name, good);
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+                using var response = await host.Server.CreateClient().SendAsync(request);
+                response.StatusCode.ShouldBe(HttpStatusCode.OK, $"{good} on {goodKey}");
+            }
+    }
+
+    /// <summary>
+    /// A header with an empty value, which the in-memory test server drops before the service sees it, on a real Kestrel and over a raw
+    /// socket: a 400, and the runner hears nothing. The control: <c>n=1</c> on the same socket is answered.
+    /// </summary>
+    [Fact]
+    public async Task an_empty_header_value_is_400_on_a_real_server()
+    {
+        var runner = new FakeRunner();
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", .. SandboxEgressArgs.For()], b =>
+        {
+            b.Services.AddSingleton<ISandboxRunner>(runner);
+            b.Logging.ClearProviders();
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        SandboxHost.Configure(app);
+        await app.StartAsync();
+        try
+        {
+            var port = new Uri(app.Urls.First()).Port;
+            async Task<string> StatusLine(string headerLine)
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                await tcp.ConnectAsync("127.0.0.1", port);
+                var stream = tcp.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"GET /v1/workspaces/{PersonKey}/usage HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {Token}\r\n{headerLine}\r\nConnection: close\r\n\r\n"));
+                using var reader = new StreamReader(stream, Encoding.ASCII);
+                return (await reader.ReadLineAsync())!;
+            }
+
+            (await StatusLine(MachineHeader.Name + ":")).ShouldContain(" 400 ");
+            runner.MachineFlags.ShouldBeEmpty();
+            runner.Usages.ShouldBeEmpty();
+            (await StatusLine(MachineHeader.Name + ": n=1")).ShouldContain(" 200 ");
+            runner.MachineFlags.ShouldHaveSingleItem().ShouldBe((PersonKey, true));
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
+    }
+
+    /// <summary>
+    /// Every route that names a workspace hands the header's flag to the runner before its own call, whichever it is; no header hands
+    /// it null (nothing said); a key that is not a key is the route's own 400 and the runner hears nothing. The status names no workspace.
+    /// </summary>
+    [Fact]
+    public async Task every_route_for_a_workspace_hands_the_flag_to_the_runner()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        foreach (var (value, expected) in new (string? Value, bool? Flag)[] { ("n=1", true), ("n=0", false), (null, null) })
+        {
+            runner.MachineFlags.Clear();
+            foreach (var key in new[] { PersonKey, Key })
+                foreach (var make in RoutesFor())
+                {
+                    using var request = make(key);
+                    if (value is not null) request.Headers.TryAddWithoutValidation(MachineHeader.Name, value);
+                    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+                    // Whatever the route answers with nothing set up is not the point: the runner heard the flag first.
+                    using var response = await host.Server.CreateClient().SendAsync(request);
+                }
+            runner.MachineFlags.Count.ShouldBe(2 * RoutesFor().Count, $"every route, once ({value})");
+            runner.MachineFlags.ShouldAllBe(f => f.Containers == expected, $"the flag for {value ?? "no header"}");
+        }
+
+        // No workspace, no flag; a scratch workspace without a header says nothing, and a key that is not one is left alone.
+        runner.MachineFlags.Clear();
+        using (var status = new HttpRequestMessage(HttpMethod.Get, "/v1/status"))
+        {
+            status.Headers.TryAddWithoutValidation(MachineHeader.Name, "n=1");
+            status.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            (await host.Server.CreateClient().SendAsync(status)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+        using (var scratch = RoutesFor()[0](ScratchKey))
+        {
+            scratch.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            (await host.Server.CreateClient().SendAsync(scratch)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+        using (var notAKey = RoutesFor()[0]("not-a-key"))
+        {
+            notAKey.Headers.TryAddWithoutValidation(MachineHeader.Name, "n=1");
+            notAKey.Headers.Authorization = new AuthenticationHeaderValue("Bearer", Token);
+            (await host.Server.CreateClient().SendAsync(notAKey)).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+        runner.MachineFlags.ShouldBeEmpty();
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------
