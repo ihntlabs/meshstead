@@ -75,6 +75,16 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/mise; \
     mise --version
 
+# Rootless Podman, for containers inside a person's machine: nothing runs it unless an admin turns containers on for the agent,
+# and the sandbox service then makes that machine with the flags it needs. After the toolchains and the downloads above, so a
+# change here rebuilds none of them; before the package list below, which must follow every install. netavark is one of podman's own Depends, named so apt
+# picks it for "a container network stack" instead of pulling the CNI plugins and iptables as well. libcap2-bin is for the
+# setcap below. podman-compose runs a compose file with every service on the machine's network (network_mode: host). No
+# Docker tools: the Docker-compatible API of `podman system service` serves a client that wants one.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends podman crun netavark uidmap libcap2-bin podman-compose \
+ && rm -rf /var/lib/apt/lists/*
+
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
  && useradd --uid 10001 --gid 10001 --home-dir /workspace --no-create-home --shell /bin/bash agent \
@@ -140,6 +150,24 @@ RUN mkdir -p /usr/local/libexec/meshstead \
  && ln -s /usr/bin/python3 /usr/local/libexec/meshstead/meshstead-egress
 COPY --chown=0:0 --chmod=0444 egress-forwarder.py /usr/local/libexec/meshstead/egress.py
 LABEL meshstead.egress-forwarder="1"
+
+# Containers inside a machine, as the agent (the packages are installed above). The settings: every container on the
+# machine's own network and host name, crun without a keyring of its own (the machine's seccomp profile refuses keyctl), and the
+# store in the machine's writable layer (vfs: native overlay refuses an overlayfs layer). newuidmap and newgidmap get file
+# capabilities instead of their setuid bit: the setuid-root copy cannot write a nested container's id map without SYS_ADMIN.
+# The agent's sub-ids lie inside the container's own map (0-65535). The label tells the service the image can run them.
+COPY workspace/containers/containers.conf workspace/containers/storage.conf /etc/containers/
+COPY workspace/containers/crun-nokeyring /usr/local/libexec/meshstead/crun-nokeyring
+RUN chown root:root /etc/containers/containers.conf /etc/containers/storage.conf /usr/local/libexec/meshstead/crun-nokeyring \
+ && chmod 0644 /etc/containers/containers.conf /etc/containers/storage.conf \
+ && chmod 0755 /usr/local/libexec/meshstead/crun-nokeyring \
+ && chmod u-s /usr/bin/newuidmap /usr/bin/newgidmap \
+ && setcap cap_setuid=ep /usr/bin/newuidmap \
+ && setcap cap_setgid=ep /usr/bin/newgidmap \
+ && printf 'agent:20000:40000\n' > /etc/subuid \
+ && printf 'agent:20000:40000\n' > /etc/subgid \
+ && install -d -o 10001 -g 10001 -m 0755 /var/lib/meshstead-containers
+LABEL meshstead.containers="1"
 
 USER 10001:10001
 WORKDIR /workspace

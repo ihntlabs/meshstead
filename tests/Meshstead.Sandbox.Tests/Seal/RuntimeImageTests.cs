@@ -97,10 +97,12 @@ stat -c '%a %U:%G %n' /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy
         var writable = await ExecAsync(id, "10001:10001", "find /etc/apt /etc/sudoers.d /etc/sudoers /usr/local/libexec/meshstead -writable");
         writable.Stdout.Trim().ShouldBeEmpty(writable.Describe("what 10001 can write under /etc/apt, sudoers and the scripts"));
 
-        // The agent owns exactly two folders outside /workspace (pip's system folders: R6); widening that is a reviewed change.
+        // The agent owns exactly three folders outside /workspace: pip's system folders (R6), and the empty folder its nested
+        // containers' store goes in (a machine's, in the writable layer); widening that is a reviewed change.
         var owned = await ExecAsync(id, "10001:10001",
             "find / -xdev \\( -user 10001 -o -group 10001 \\) -not -path /workspace -not -path '/workspace/*' 2>/dev/null | LC_ALL=C sort");
-        owned.Lines.ShouldBe(["/usr/local/bin", "/usr/local/lib/python3.13/dist-packages"], owned.Describe("what 10001 owns outside /workspace"));
+        owned.Lines.ShouldBe(["/usr/local/bin", "/usr/local/lib/python3.13/dist-packages", "/var/lib/meshstead-containers"],
+            owned.Describe("what 10001 owns outside /workspace"));
 
         var syntax = await ExecAsync(id, "0:0", "visudo -c");
         syntax.Exit.ShouldBe(0, syntax.Describe("visudo -c"));
@@ -299,6 +301,72 @@ dpkg-deb --build deb owhello_1.0_all.deb
         names.Lines.Take(2).ShouldBe(["localhost", "localhost"], names.Describe("the host name and /etc/hostname"));
         names.Lines.ShouldContain(l => l.StartsWith("127.0.0.1", StringComparison.Ordinal) || l.StartsWith("::1", StringComparison.Ordinal),
             names.Describe("getent hosts localhost"));
+    }
+
+    /// <summary>
+    /// Rootless Podman for containers inside a machine (the agent-machine plan; nothing runs it until an admin turns it on): the
+    /// label the service will check, <c>newuidmap</c> and <c>newgidmap</c> with file capabilities and no setuid bit (the
+    /// setuid-root copy cannot write a nested map without <c>SYS_ADMIN</c>), the agent's sub-id range inside the container's
+    /// own map, the settings files root-owned, the store's folder the agent's and empty, and no Docker tools.
+    /// </summary>
+    [Fact]
+    public async Task the_image_carries_rootless_podman_for_machines()
+    {
+        var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
+        image.Config.Labels.ShouldContainKeyAndValue("meshstead.containers", "1");
+
+        var id = await StartAsync();
+        var files = await ExecAsync(id, "10001:10001", """
+stat -c '%a %U:%G %n' /etc/containers/containers.conf /etc/containers/storage.conf /usr/local/libexec/meshstead/crun-nokeyring \
+  /var/lib/meshstead-containers /usr/bin/newuidmap /usr/bin/newgidmap
+cat /etc/subuid /etc/subgid
+getcap /usr/bin/newuidmap /usr/bin/newgidmap
+ls -A /var/lib/meshstead-containers | wc -l
+""");
+        files.Exit.ShouldBe(0, files.Describe("the machine files"));
+        files.Lines.ShouldBe(
+        [
+            "644 root:root /etc/containers/containers.conf",
+            "644 root:root /etc/containers/storage.conf",
+            "755 root:root /usr/local/libexec/meshstead/crun-nokeyring",
+            "755 agent:agent /var/lib/meshstead-containers",
+            "755 root:root /usr/bin/newuidmap",
+            "755 root:root /usr/bin/newgidmap",
+            "agent:20000:40000",
+            "agent:20000:40000",
+            "/usr/bin/newuidmap cap_setuid=ep",
+            "/usr/bin/newgidmap cap_setgid=ep",
+            "0",
+        ], files.Describe("the machine files"));
+
+        var tools = await ExecAsync(id, "10001:10001",
+            "podman --version; podman-compose --version 2>/dev/null | grep -c '^podman-compose version'; command -v docker docker-compose buildah || echo none");
+        // The major version only: apt is not pinned, and a point or security release must not turn this red.
+        tools.Lines.Length.ShouldBe(3, tools.Describe("the container tools"));
+        tools.Lines[0].ShouldStartWith("podman version 5.", customMessage: tools.Describe("the container tools"));
+        tools.Lines[1..].ShouldBe(["1", "none"], tools.Describe("the container tools"));
+    }
+
+    /// <summary>
+    /// Every setuid or setgid file and every file with capabilities in the image, by name: a package that adds one (passt, fuse3)
+    /// must show here as a reviewed change, never arrive silently. The two file-capability helpers are the machine's
+    /// (<see cref="the_image_carries_rootless_podman_for_machines"/>); the setuid ones are Debian's own, sudo among them.
+    /// </summary>
+    [Fact]
+    public async Task the_privileged_files_are_exactly_these()
+    {
+        var id = await StartAsync();
+        var setid = await ExecAsync(id, "10001:10001", "find / -xdev -perm /6000 -type f 2>/dev/null | LC_ALL=C sort");
+        setid.Lines.ShouldBe(
+        [
+            "/usr/bin/chage", "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/expiry", "/usr/bin/gpasswd", "/usr/bin/mount",
+            "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo", "/usr/bin/umount", "/usr/sbin/unix_chkpwd",
+        ], setid.Describe("the setuid and setgid files"));
+
+        // Every file of the image's own file system (-xdev leaves out /proc, /sys, /dev, /tmp and /workspace), as for the setuid scan.
+        var caps = await ExecAsync(id, "10001:10001",
+            "find / -xdev -type f -print0 2>/dev/null | xargs -0 getcap 2>/dev/null | LC_ALL=C sort");
+        caps.Lines.ShouldBe(["/usr/bin/newgidmap cap_setgid=ep", "/usr/bin/newuidmap cap_setuid=ep"], caps.Describe("the files with capabilities"));
     }
 
     /// <summary>

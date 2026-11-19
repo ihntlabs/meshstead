@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 
@@ -12,6 +13,10 @@ public class SeccompProfileTests
     // Every literal below is written out here on purpose: none is read back from the code or the generator under test.
     const string ReviewedHash = "18d90acc2c03d41c0c4f85573f4c86e5da5011d420547ef2c426e819a8080376";
     const string UpstreamHash = "886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75";
+    const string MachineReviewedHash = "a9e92b1f0be6b9bd4393da908851f23fd3d800cd1a384edc534eb3c359f4e875";
+
+    // What a machine's profile allows on top of the pinned one: the four mount calls a nested container needs.
+    static readonly string[] MachineAllowed = ["mount", "pivot_root", "setns", "umount2"];
 
     static readonly string[] Refused =
     [
@@ -28,6 +33,10 @@ public class SeccompProfileTests
     static readonly string[] KeptArches = ["amd64", "x32", "x86", "arm", "arm64"];
 
     static JsonObject Profile() => (JsonObject)JsonNode.Parse(SeccompProfile.Embedded.Bytes.Span)!;
+
+    static JsonObject Machine() => (JsonObject)JsonNode.Parse(SeccompProfile.Machine.Bytes.Span)!;
+
+    static string SeccompFolder() => Path.Combine(PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox", "Seccomp");
 
     static byte[] UpstreamBytes() =>
         File.ReadAllBytes(Path.Combine(
@@ -201,5 +210,94 @@ public class SeccompProfileTests
         var profile = Profile();
         foreach (var name in new[] { "io_uring_setup", "io_uring_enter", "io_uring_register" })
             RuleNumbersNaming(profile, name).ShouldBeEmpty($"{name} must stay unlisted, so it gets the default answer");
+    }
+
+    // ---- a machine's profile (containers inside it) ---------------------------------------------------------------
+
+    [Fact]
+    public void the_machine_profile_is_the_reviewed_one()
+    {
+        var bytes = SeccompProfile.Machine.Bytes.ToArray();
+        const string message = "The machine profile changed. As for the pinned profile: regenerate it with " +
+            "`make-profile.py --machine`, check every machine row in this class, and run MachineProbeTests and the network " +
+            "tests (MESHSTEAD_TEST_NETWORK=1) before updating this hash.";
+        Convert.ToHexStringLower(SHA256.HashData(bytes)).ShouldBe(MachineReviewedHash, message);
+        bytes.Length.ShouldBe(19079, message);
+        SeccompProfile.Machine.FileName.ShouldBe("seccomp-" + MachineReviewedHash[..16] + ".json");
+        SeccompProfile.Machine.FileName.ShouldNotBe(SeccompProfile.Embedded.FileName);
+    }
+
+    /// <summary>The same document as the pinned profile in every key and every rule but rules 32 to 34.</summary>
+    [Fact]
+    public void the_machine_profile_is_the_pinned_one_but_for_three_rules()
+    {
+        var machine = Machine();
+        var pinned = Profile();
+        machine.Select(kv => kv.Key).ShouldBe(pinned.Select(kv => kv.Key));
+        foreach (var key in new[] { "defaultAction", "defaultErrnoRet", "defaultErrno", "archMap" })
+            JsonNode.DeepEquals(machine[key], pinned[key]).ShouldBeTrue(key);
+
+        var rules = Rules(machine);
+        var pinnedRules = Rules(pinned);
+        rules.Count.ShouldBe(35);
+        foreach (var i in Enumerable.Range(0, 31).Append(34))
+            JsonNode.DeepEquals(rules[i], pinnedRules[i]).ShouldBeTrue($"{Describe(i + 1, rules[i])} differs from the pinned profile");
+    }
+
+    [Fact]
+    public void the_machine_profile_still_refuses_the_keyring_bpf_and_the_new_mount_api()
+    {
+        var machine = Machine();
+        ShouldBeExactly(Rules(machine)[31], """
+            {"names": ["add_key", "bpf", "fsconfig", "fsmount", "fsopen", "fspick", "keyctl", "mount_setattr",
+                       "move_mount", "open_by_handle_at", "open_tree", "perf_event_open", "request_key", "umount", "userfaultfd"],
+             "action": "SCMP_ACT_ERRNO", "errnoRet": 1, "args": [],
+             "comment": "meshstead: refused whatever the capabilities"}
+            """, "rule 32");
+        foreach (var name in Refused.Except(MachineAllowed))
+            RuleNumbersNaming(machine, name).ShouldBe([32], $"{name} must be named by rule 32 alone");
+        RuleNumbersNaming(machine, "clone3").ShouldBe([35], "clone3 stays not implemented");
+        foreach (var name in new[] { "io_uring_setup", "io_uring_enter", "io_uring_register" })
+            RuleNumbersNaming(machine, name).ShouldBeEmpty($"{name} must stay unlisted, so it gets the default answer");
+    }
+
+    [Fact]
+    public void the_machine_profile_allows_mounts_and_user_namespaces_whatever_the_capabilities()
+    {
+        var machine = Machine();
+        var rules = Rules(machine);
+        ShouldBeExactly(rules[32], """
+            {"names": ["mount", "pivot_root", "setns", "umount2"], "action": "SCMP_ACT_ALLOW", "args": [],
+             "comment": "meshstead machine: mounts in namespaces of its own"}
+            """, "rule 33");
+        ShouldBeExactly(rules[33], """
+            {"names": ["clone", "unshare"], "action": "SCMP_ACT_ALLOW", "args": [],
+             "comment": "meshstead machine: user namespaces allowed"}
+            """, "rule 34");
+        foreach (var name in MachineAllowed)
+            RuleNumbersNaming(machine, name).ShouldBe([33], $"{name} must be named by rule 33 alone");
+        foreach (var name in Filtered)
+            RuleNumbersNaming(machine, name).ShouldBe([34], $"{name} must be named by rule 34 alone");
+    }
+
+    /// <summary>Both committed files are the generator's output, and the flag changes nothing of the pinned one.</summary>
+    [Theory]
+    [InlineData("", "seccomp.json")]
+    [InlineData("--machine ", "seccomp-machine.json")]
+    public async Task the_generator_makes_the_committed_file(string flag, string file)
+    {
+        var folder = SeccompFolder();
+        var start = new ProcessStartInfo("python3") { WorkingDirectory = folder, RedirectStandardOutput = true, RedirectStandardError = true };
+        foreach (var arg in new[] { "-I", "make-profile.py" }.Concat(flag.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Append("podman-default.json"))
+            start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        using var output = new MemoryStream();
+        var copy = process.StandardOutput.BaseStream.CopyToAsync(output);
+        var errors = await process.StandardError.ReadToEndAsync();
+        await copy;
+        await process.WaitForExitAsync();
+        process.ExitCode.ShouldBe(0, errors);
+        Convert.ToHexStringLower(SHA256.HashData(output.ToArray()))
+            .ShouldBe(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(folder, file)))), $"make-profile.py {flag}is not {file}");
     }
 }
