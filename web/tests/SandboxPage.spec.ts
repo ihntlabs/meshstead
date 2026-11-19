@@ -6,7 +6,8 @@ import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 type Network = { on: boolean; since: string | null; byName: string | null }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network }
+type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null }
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
@@ -218,5 +219,41 @@ describe('SandboxPage', () => {
     expect(toast.success).not.toHaveBeenCalled()
     // Not stuck: the button can be pressed again.
     expect((toggle(wrapper).element as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('the_sandbox_page_shows_machine_memory', async () => {
+    const machine = { memoryMb: 2048, totalMemoryMb: 8192, imageHasContainers: true, containersSupported: true }
+    const { wrapper } = await mountPage({ ...healthy, machine })
+
+    expect(wrapper.get('[data-machine-memory]').text()).toBe('Each machine: 2048 MB')
+    expect(wrapper.get('[data-machine-total]').text()).toBe('All machines: 8192 MB')
+    // The status line itself is unchanged.
+    expect(wrapper.get('[data-status]').text()).toBe('Connected.')
+  })
+
+  it('the_total_line_is_left_out_when_no_total_is_set', async () => {
+    const { wrapper } = await mountPage({ ...healthy, machine: { memoryMb: 4096, totalMemoryMb: 0, imageHasContainers: true, containersSupported: true } })
+
+    expect(wrapper.get('[data-machine-memory]').text()).toBe('Each machine: 4096 MB')
+    expect(wrapper.find('[data-machine-total]').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('All machines')
+  })
+
+  it('no_machine_lines_without_machine_info', async () => {
+    // A sandbox from before it, one that cannot be reached, or none set up: nothing to say about its machines.
+    for (const view of [{ ...healthy, machine: null }, { ...healthy }, { ...healthy, reachable: false, imagePresent: false, problem: "The sandbox can't be reached." }]) {
+      const { wrapper } = await mountPage(view)
+      expect(wrapper.find('[data-machine-memory]').exists()).toBe(false)
+      expect(wrapper.find('[data-machine-total]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+  })
+
+  it('the_disk_warning_is_shown_once_from_the_warnings_list', async () => {
+    const disk = '3 machines use more than 10 GB of disk each (40 GB in all). Deleting a chat deletes its machine; an undo keeps it.'
+    const { wrapper } = await mountPage({ ...healthy, warnings: [disk], machine: { memoryMb: 2048, totalMemoryMb: 0, imageHasContainers: true, containersSupported: true } })
+
+    expect(wrapper.findAll('[data-warning]').map((p) => p.text())).toEqual([disk])
+    expect(wrapper.text().split('Deleting a chat deletes its machine').length - 1).toBe(1)
   })
 })
