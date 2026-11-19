@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The seam between the sandbox service and its machine backends (containers, microVMs). It names no engine, no
+       hypervisor and no package of either; tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs holds it to that. -->
+  <PropertyGroup>
+    <RootNamespace>Meshstead.Sandbox.Abstractions</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
+  </ItemGroup>
+</Project>

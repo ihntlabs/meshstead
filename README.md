@@ -707,13 +707,13 @@ in use and removed after five idle minutes ("The workspace" below says what each
    the agent only there, each time it starts that workspace; those packages last while the machine exists and are not in the
    package list. A package that installs data files (Jupyter's) needs a venv under
    `/workspace` or `sudo pip install`. The user can't read `deploy/` (below), and its Podman can't read a
-   pipe from your shell, so copy the Dockerfile, the forwarder script it copies and that folder into a temporary folder the user owns and build from
-   there. From the repository folder:
+   pipe from your shell, so copy the Dockerfile, the forwarder script it copies, that folder and the three guest scripts of `deploy/vm/`
+   (for microVMs; a container machine does not run them) into a temporary folder the user owns and build from there. From the repository folder:
 
    ```bash
    cd /tmp
    ctx=$(sudo -u meshstead-sandbox mktemp -d)
-   tar -C /srv/meshstead/deploy -cf - sandbox-runtime.Dockerfile egress-forwarder.py workspace | sudo -u meshstead-sandbox tar -C "$ctx" -xf -
+   tar -C /srv/meshstead/deploy -cf - sandbox-runtime.Dockerfile egress-forwarder.py workspace vm/guest-init vm/guest-sleep vm/guest-busy | sudo -u meshstead-sandbox tar -C "$ctx" -xf -
    sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
      podman build -t meshstead-sandbox-runtime:local -f "$ctx/sandbox-runtime.Dockerfile" "$ctx"
    sudo -u meshstead-sandbox rm -rf "$ctx"

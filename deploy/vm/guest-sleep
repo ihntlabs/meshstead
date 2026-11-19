@@ -1,0 +1,12 @@
+#!/bin/bash
+# Puts a workspace microVM to sleep: run by the host as root in the guest (cgroup infra). Gives the freed blocks of every disk
+# back to the host (the images are sparse), writes everything out, remounts read-only (clean journals, so the next boot does
+# not replay them) and powers off. The host gives it 5 s, then kills the VMM (a frozen file system hangs fstrim and sync).
+# Commands from the read-only root only. (The image has no poweroff program: it has no init system; the kernel powers off.)
+set -u
+RO=/run/meshstead/ro
+"$RO"/usr/sbin/fstrim -a
+"$RO"/usr/bin/sync
+echo u > /proc/sysrq-trigger
+( "$RO"/usr/bin/timeout 1 "$RO"/usr/bin/grep -q -m1 'Emergency Remount complete' /dev/kmsg ) 2>/dev/null
+echo o > /proc/sysrq-trigger

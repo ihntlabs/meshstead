@@ -59,7 +59,10 @@ public sealed class ImageTagTests : IDisposable
         var workspace = Directory.GetFiles(Path.Combine(deploy, "workspace"), "*", SearchOption.AllDirectories)
             .Select(f => "workspace/" + Path.GetRelativePath(Path.Combine(deploy, "workspace"), f).Replace(Path.DirectorySeparatorChar, '/'))
             .Order(StringComparer.Ordinal);
-        files.Skip(2).ShouldBe(workspace);
+        files.Skip(2).Take(workspace.Count()).ShouldBe(workspace);
+        // Then the microVM guest kit's scripts, which the image copies in from deploy/vm (the folder's other files are host scripts).
+        files.Skip(2 + workspace.Count()).ShouldBe(["vm/guest-init", "vm/guest-sleep", "vm/guest-busy"]);
+        files.Count.ShouldBe(2 + workspace.Count() + 3);
         // A file in a subfolder is in the context too (the machine's container settings).
         files.ShouldContain("workspace/containers/containers.conf");
         files.Count(f => f.StartsWith("workspace/", StringComparison.Ordinal)).ShouldBeGreaterThan(5);
