@@ -5,7 +5,7 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// The four flag sets a workspace container is made with, chosen by its key and, for a person's own workspace, the agent's container
+/// The five flag sets a workspace container is made with, chosen by its key and, for a person's own workspace or a room's, the container
 /// flag (<see cref="SealFlags.ProfileOf(string, bool)"/>, the flag an admin sets and the core sends): what a container may do follows
 /// whose workspace it is and what an admin allowed, never what the container itself says.
 /// </summary>
@@ -66,8 +66,8 @@ enum SealProfile
 /// network, every capability dropped but the profile's own, the pinned seccomp profile, or a machine's own (<see cref="ProfileFile"/>,
 /// compared by its whole host path), an init process, a size-limited /tmp, memory without swap, a pids limit, a CPU
 /// limit where the engine can apply one, and an environment of exactly the profile's variables (<see cref="Environment"/>).
-/// Commands always run as <see cref="User"/>; only a private container is itself made as root, and only its killers run
-/// as root (<see cref="KillerUser"/>).
+/// Commands always run as <see cref="User"/>; only a private container and a room machine are themselves made as root
+/// (<see cref="MadeAsRoot"/>), and only a private container's killers run as root (<see cref="KillerUser"/>).
 /// <para>
 /// A shared or private container also binds its own key's network socket folder (<see cref="EgressSockets.HostFolder"/>)
 /// at <see cref="EgressPath"/>, read-only, and runs the forwarder as its command. Read-only is the floor: in rootless
@@ -160,13 +160,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
     /// <summary>
     /// A room machine's bounding set: what the file-capability <c>newuidmap</c>/<c>newgidmap</c> need (<c>SETUID</c>, <c>SETGID</c>) and
-    /// <c>SYS_CHROOT</c> (a build's <c>COPY</c>). No <c>CHOWN</c>, <c>DAC_OVERRIDE</c> or <c>FOWNER</c>: even a root process there cannot
-    /// hand a system folder to the agent.
+    /// <c>SYS_CHROOT</c> (a build's <c>COPY</c>). No <c>CHOWN</c>, <c>DAC_OVERRIDE</c> or <c>FOWNER</c>. That does not make a root process
+    /// harmless: uid 0 owns every system file and may chmod and write it, so no agent code may ever run as root here (RoomMachineTests
+    /// row 2; the image has no setuid program but sudo, and sudo is not even executable in a room machine: <see cref="SudoPath"/>).
     /// </summary>
     public static readonly IReadOnlyList<string> RoomMachineCapabilities = ["SETUID", "SETGID", "SYS_CHROOT"];
 
     /// <summary>Where a room machine binds the fixed empty sudoers file (<see cref="ProfileFile.SudoersHostPath"/>).</summary>
     public const string SudoersPath = "/etc/sudoers.d/agent";
+
+    /// <summary>
+    /// Where a room machine binds the same empty file over sudo itself, so it cannot even be run (exec of a 0644 file is EACCES): the one
+    /// setuid-root program left in the image, and the one whose bugs a room machine (no no-new-privileges, SYS_CHROOT) would arm.
+    /// </summary>
+    public const string SudoPath = "/usr/bin/sudo";
 
     /// <summary>
     /// A machine's one security option besides its seccomp profile: <c>/proc</c> unmasked, so a nested container can mount its own.
@@ -243,17 +250,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>The container's command: <see cref="ForwarderCommand"/> where it has a network socket, else <see cref="Command"/>.</summary>
     public static IReadOnlyList<string> CommandOf(SealProfile p) => p == SealProfile.Sealed ? Command : ForwarderCommand;
 
-    /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key, else <see cref="User"/>.</summary>
+    /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key and a room machine (<see cref="MadeAsRoot"/>), else <see cref="User"/>.</summary>
     public static string ContainerUser(SealProfile p) => MadeAsRoot(p) ? PrivateContainerUser : User;
 
     /// <summary>
     /// Who ends a command's process group. In a private container, root with <c>KILL</c>: a command's group may hold root
-    /// processes (through <c>sudo</c>) and the agent's own, and only root holding <c>KILL</c> can signal both. Elsewhere every
-    /// process is 10001's and the container has no capability, so 10001 is the one that can.
+    /// processes (through <c>sudo</c>) and the agent's own, and only root holding <c>KILL</c> can signal both. Elsewhere a command's
+    /// processes are 10001's, so 10001 is the one that can (its killer holds no capability). In a room machine init and the forwarder
+    /// are root with three capabilities, but they are never in a command's group. A nested container's process (a sub-uid) that is in
+    /// the group cannot be signalled by 10001; the backstop, which stops a kept machine when its command is alone
+    /// (<see cref="WorkspaceContainers.RemoveIfAloneAsync"/>), ends it. That is liveness, not a wall.
     /// </summary>
     public static string KillerUser(string key) => ProfileOf(key) == SealProfile.Private ? PrivateContainerUser : User;
 
-    /// <summary>The capabilities a container of the profile holds: the seven for a private one, those and <c>SYS_CHROOT</c> for a machine, none otherwise.</summary>
+    /// <summary>The capabilities a container of the profile holds: the seven for a private one, those and <c>SYS_CHROOT</c> for a machine, SETUID, SETGID and SYS_CHROOT for a room machine, none otherwise.</summary>
     public static IReadOnlyList<string> Capabilities(SealProfile p) => p switch
     {
         SealProfile.Machine => MachineCapabilities,
@@ -264,7 +274,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
     /// <summary>
     /// Exactly these: the seccomp profile, with <c>no-new-privileges</c> before it except in a private container (where <c>sudo</c> needs
-    /// it off); a machine's are the machine profile and <see cref="Unmask"/>.
+    /// it off) and a room machine (where <c>newuidmap</c>'s file capabilities need it off); a machine's, a person's or a room's, are the
+    /// machine profile and <see cref="Unmask"/>.
     /// </summary>
     public IList<string> SecurityOptions(SealProfile p) => p switch
     {
@@ -358,7 +369,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// Sealed: the workspace's own volume, read-write at /workspace, alone. Shared: that volume and the key's own network
     /// socket folder, read-only at <see cref="EgressPath"/>. Private: those two and three fixed files, read-only, in place
     /// of the engine's writable ones (<c>/etc/hosts</c>, <c>/etc/hostname</c>, <c>/run/.containerenv</c>: binds from the
-    /// sandbox account's runtime tmpfs, which root could fill for everyone).
+    /// sandbox account's runtime tmpfs, which root could fill for everyone). A room machine: those five, and the empty file over
+    /// <see cref="SudoersPath"/> and over <see cref="SudoPath"/>.
     /// </summary>
     private IReadOnlyList<Expected> MountsOf(SealProfile p, string key)
     {
@@ -368,7 +380,11 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (!MadeAsRoot(p)) return [volume, socket];
         List<Expected> mounts = [volume, socket, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
             new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)];
-        if (p == SealProfile.RoomMachine) mounts.Add(new("bind", profile.SudoersHostPath, SudoersPath, ReadOnly: true));
+        if (p == SealProfile.RoomMachine)
+        {
+            mounts.Add(new("bind", profile.SudoersHostPath, SudoersPath, ReadOnly: true));
+            mounts.Add(new("bind", profile.SudoersHostPath, SudoPath, ReadOnly: true));
+        }
         return mounts;
     }
 

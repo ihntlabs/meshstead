@@ -169,7 +169,10 @@ sealed class PodmanSandboxRunner(
         {
             var image = await docker.Images.InspectImageAsync(_settings.Image, ct);
             warnings = [.. _warnings, .. ImageWarnings(_settings.Image, image)];
-            containers = image.Config?.Labels is { } labels && labels.TryGetValue(ContainersLabel, out var value) && value == "1";
+            // Containers need both: the image's nested Podman (meshstead.containers) and system paths that are all root's, without which a
+            // room's machine keeps a read-only root and cannot store an image (the relaxed shape must never exist where it cannot work).
+            containers = image.Config?.Labels is { } labels && labels.TryGetValue(ContainersLabel, out var value) && value == "1"
+                && SealFlags.SystemPathsAreRoots(labels);
             present = true;
         }
         catch (DockerImageNotFoundException)

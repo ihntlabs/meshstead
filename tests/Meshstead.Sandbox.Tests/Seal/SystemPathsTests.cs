@@ -350,6 +350,28 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
         }
     }
 
+    /// <summary>
+    /// The status says an image can run containers only when it carries both <c>meshstead.containers=1</c> and the system-paths label
+    /// (Task 6 review, finding 4): on an image without the second a room's machine would get the relaxed shape with a read-only root that
+    /// cannot store an image, so ticking is refused there with the existing sentence. Control: the labelled image says yes.
+    /// </summary>
+    [Fact]
+    public async Task the_status_offers_containers_only_on_an_image_whose_system_paths_are_roots()
+    {
+        var docker = new RecordingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        try
+        {
+            (await runner.StatusAsync(CancellationToken.None)).Machine.ImageHasContainers.ShouldBeTrue("control: the labelled image");
+            docker.WithoutSystemPathsLabel = true;
+            (await runner.StatusAsync(CancellationToken.None)).Machine.ImageHasContainers.ShouldBeFalse("an image without meshstead.system-paths");
+        }
+        finally
+        {
+            await runner.Egress.DisposeAsync();
+        }
+    }
+
     // ---- T7: the heads of the sandbox's own execs never look a name up on PATH -----------------------------------------
 
     /// <summary>

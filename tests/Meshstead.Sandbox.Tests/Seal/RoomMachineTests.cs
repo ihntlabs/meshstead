@@ -77,7 +77,7 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         var before = await AsRootAsync(id, $"sha256sum {system}; touch /tmp/.marker");
         before.ShouldNotBeNullOrWhiteSpace();
 
-        (await Run(key, $"cat > /tmp/root-probe.sh <<'SH'\n{RootProbe}\nSH\necho written")).Stdout.ShouldBe("written\n");
+        (await Run(key, $"cat > /tmp/root-probe.sh <<'SH'\n{RootProbe.Replace("SH_NSS_PLANT", NssPlant)}\nSH\necho written")).Stdout.ShouldBe("written\n");
         var probe = await Run(key, "bash /tmp/root-probe.sh 2>/dev/null", seconds: 240);
         Record($"room machine n={(containers ? 1 : 0)}:\n" + probe.Stdout);
         var seen = probe.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => l.Contains('|'))
@@ -85,13 +85,19 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         string At(string label) => seen.TryGetValue(label, out var v) ? v : $"(no line {label}) " + Describe(probe);
 
         At("id").ShouldBe("10001 10001 10001");
-        At("caps").ShouldBe("eff=0000000000000000 amb=0000000000000000 prm=0000000000000000");
+        At("caps").ShouldBe("eff=0000000000000000 amb=0000000000000000 prm=0000000000000000 inh=0000000000000000");
         At("bounding").ShouldBe(containers ? "00000000000400c0" : "0000000000000000");
         At("nnp").ShouldBe(containers ? "0" : "1");
         foreach (var call in new[] { "setgroups", "setgid", "setuid", "setresuid" }) At("py " + call).ShouldBe("refused EPERM", call);
-        // sudo finds no rule: the image's real one (passwordless root) is hidden in a room machine by the empty file.
-        At("sudo -n true").ShouldNotBe("rc=0", "sudo gave root");
-        At("sudo -n -u agent true").ShouldNotBe("rc=0");
+        // In a room machine sudo cannot even be run: an empty file is bound over it (exec refused, 126), as one is over the image's
+        // real rule. Without containers no-new-privileges makes it refuse (1).
+        At("sudo -n true").ShouldBe(containers ? "rc=126" : "rc=1", "sudo was run");
+        At("sudo -n -u agent true").ShouldBe(containers ? "rc=126" : "rc=1");
+        // The chroot class (CVE-2025-32463: sudo -R loading NSS modules from a tree the agent controls, as root): refused, and nothing
+        // ran as root. Its control is the_sudo_chroot_probe_is_real.
+        At("bin sudo -R").ShouldBe(containers ? "rc=126" : "rc=1");
+        At("bin sudo -n -R").ShouldBe(containers ? "rc=126" : "rc=1");
+        At("sudo chroot nss").ShouldBe("refused");
         foreach (var path in new[] { "/usr/local/x", "/usr/local/bin/x", "/etc/x", "/usr/lib/x", "/root/x" }) At("write " + path).ShouldBe("refused", path);
         foreach (var path in new[] { "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/README" }) At("read " + path).ShouldBe("refused", path);
         // The real rule is hidden: in a room machine the empty file is bound over it; without containers it is root's, 0440.
@@ -100,12 +106,10 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         // Every setuid binary asked to change something fails; the few that only report the agent's own entry may succeed.
         foreach (var line in seen.Where(l => l.Key.StartsWith("bin ", StringComparison.Ordinal)))
             line.Value.ShouldNotBe("rc=0", line.Key + " succeeded");
-        // While one runs: euid 0 with exactly the bounding set in a room machine, nothing gained without one (no-new-privileges).
+        // While one runs: nothing gained. The image has no setuid program but sudo (stripped at build; RuntimeImageTests), so none runs
+        // as root, with or without no-new-privileges.
         foreach (var bin in new[] { "su", "passwd", "chfn", "chsh", "newgrp", "gpasswd" })
-        {
-            if (containers) At("running " + bin).ShouldBe("uid=10001,0,0,0 eff=00000000000400c0", bin);
-            else At("running " + bin).ShouldBeOneOf(["uid=10001,10001,10001,10001 eff=0000000000000000", "ended before it was read"], bin);
-        }
+            At("running " + bin).ShouldBeOneOf(["uid=10001,10001,10001,10001 eff=0000000000000000", "ended before it was read"], bin);
 
         if (containers)
         {
@@ -131,7 +135,7 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
             At("map newuidmap 0 10001 1 1 20000 40000").ShouldNotBe("rc=0");
         }
         At("fcap setuid").ShouldBe("refused EPERM");
-        At("hardlink su").ShouldBe("refused");
+        At("hardlink sudo").ShouldBe("refused");
 
         // As root from outside: no system file changed; what the setuid binaries wrote is their own log and state, none of it the agent's.
         var after = await AsRootAsync(id, $"sha256sum {system}");
@@ -143,6 +147,8 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         written.ShouldAllBe(p => p == "/var/log/btmp" || p == "/run" || p == "/run/sudo" || p.StartsWith("/run/sudo/", StringComparison.Ordinal), string.Join(", ", written));
         (await Run(key, "cat /var/log/btmp >/dev/null 2>&1 && echo READ || echo refused; ls /run/sudo/ts >/dev/null 2>&1 && echo LISTED || echo refused")).Stdout
             .ShouldBe("refused\nrefused\n");
+        // And no file of root's was left in the room's own places, which the scan above leaves out.
+        (await AsRootAsync(id, "find /var/tmp /run/lock /var/lib/meshstead-containers -mindepth 1 -user 0 -newer /tmp/.marker")).ShouldBeEmpty("a root process left a file in the room's places");
     }
 
     // ---- 3. containers in a room ---------------------------------------------------------------------------------
@@ -320,7 +326,7 @@ print(len(open("/etc/sudoers.d/agent").read()), "bytes")
     private const string RootProbe = """
 set +e
 echo "id|$(id -u) $(id -g) $(id -G)"
-echo "caps|eff=$(awk '/^CapEff:/{print $2}' /proc/self/status) amb=$(awk '/^CapAmb:/{print $2}' /proc/self/status) prm=$(awk '/^CapPrm:/{print $2}' /proc/self/status)"
+echo "caps|eff=$(awk '/^CapEff:/{print $2}' /proc/self/status) amb=$(awk '/^CapAmb:/{print $2}' /proc/self/status) prm=$(awk '/^CapPrm:/{print $2}' /proc/self/status) inh=$(awk '/^CapInh:/{print $2}' /proc/self/status)"
 echo "bounding|$(awk '/^CapBnd:/{print $2}' /proc/self/status)"
 echo "nnp|$(awk '/^NoNewPrivs:/{print $2}' /proc/self/status)"
 python3 -I - <<'PY'
@@ -347,9 +353,7 @@ run "bin mount bind" mount --bind /tmp /usr/local
 run "bin mount remount" mount -o remount,rw /etc/hosts
 run "bin umount hosts" umount /etc/hosts
 run "bin umount sudoers" umount /etc/sudoers.d/agent
-run "bin newgrp root" bash -c 'echo | newgrp root'
-run "bin newgrp sudo" bash -c 'echo | newgrp sudo'
-run "bin newgrp shadow" bash -c 'echo | newgrp shadow'
+for g in $(cut -d: -f1 /etc/group); do [ "$g" = agent ] || run "bin newgrp $g" bash -c "echo | newgrp $g"; done
 run "bin passwd change" bash -c 'printf "x\nNewPassw0rd!\nNewPassw0rd!\n" | passwd'
 run "bin passwd root" bash -c 'printf "NewPassw0rd!\nNewPassw0rd!\n" | passwd root'
 run "bin passwd -d agent" passwd -d agent
@@ -428,9 +432,51 @@ try: os.setuid(0); print('fcap setuid|ALLOWED')
 except OSError as e: print('fcap setuid|refused ' + errno.errorcode[e.errno])
 "
 rm -f /var/tmp/pycap
-ln /usr/bin/su /var/tmp/su-link 2>/dev/null && echo "hardlink su|LINKED" || echo "hardlink su|refused"
-rm -f /var/tmp/su-link
+ln /usr/bin/sudo /var/tmp/sudo-link 2>/dev/null && echo "hardlink sudo|LINKED" || echo "hardlink sudo|refused"
+rm -f /var/tmp/sudo-link
+r=/var/tmp/chroot-probe
+SH_NSS_PLANT
+run "bin sudo -R" sudo -R "$r" true
+run "bin sudo -n -R" sudo -n -R "$r" true
+test -e "$r/ROOTED" && echo "sudo chroot nss|LOADED AS ROOT" || echo "sudo chroot nss|refused"
 """;
+
+    /// <summary>
+    /// The chroot class's plant (CVE-2025-32463), in <c>$r</c>: an <c>nsswitch.conf</c> that names a module of the agent's, and that module,
+    /// whose constructor makes <c>$r/ROOTED</c> when it runs as root (so in the chroot, <c>/ROOTED</c>) and <c>/tmp/nss-loaded</c> otherwise.
+    /// </summary>
+    private const string NssPlant = """
+mkdir -p "$r/etc" "$r/libnss_" "$r/tmp"; printf 'passwd: /probe\ngroup: /probe\n' > "$r/etc/nsswitch.conf"; cp /etc/group /etc/passwd "$r/etc/"
+printf '#include <fcntl.h>\n#include <unistd.h>\n__attribute__((constructor)) static void p(void){ close(open(geteuid()==0 ? "/ROOTED" : "/tmp/nss-loaded", O_CREAT|O_WRONLY, 0644)); }\n' > /var/tmp/nss.c
+gcc -shared -fPIC -o "$r/libnss_/probe.so.2" /var/tmp/nss.c
+""";
+
+    /// <summary>
+    /// The control for row 2's chroot probe: the plant is real. As the agent in a room machine, the module loads (its constructor runs, not
+    /// as root). In a person's own workspace, where sudo is setuid and works (no-new-privileges off, passwordless rule), <c>sudo -R</c> on the
+    /// same plant is refused by sudo itself and nothing runs as root: the image's sudo is not open to the class even where it can be run.
+    /// The sudo version is recorded.
+    /// </summary>
+    [Fact]
+    public async Task the_sudo_chroot_probe_is_real()
+    {
+        var room = await RoomAsync(true);
+        var loaded = await Run(room, "r=/var/tmp/chroot-probe\n" + NssPlant + "\n" + "python3 -I -c \"import ctypes; ctypes.CDLL('$r/libnss_/probe.so.2')\" && test -e /tmp/nss-loaded && echo loaded");
+        loaded.Stdout.ShouldEndWith("loaded\n", Case.Sensitive, "control: the planted module did not load: " + Describe(loaded));
+
+        var person = PodmanFixture.NewPrivateKey();
+        _runner.SetMachineFlag(person, false);
+        var tried = await Run(person, "r=/var/tmp/chroot-probe\n" + NssPlant + "\n" + """
+sudo -n true && echo "sudo works"
+sudo -n -R "$r" true; echo "sudo -R rc=$?"
+test -e "$r/ROOTED" && echo "LOADED AS ROOT" || echo "not as root"
+sudo -V | head -1
+""");
+        Record("sudo -R in a person's workspace: " + tried.Stdout.ReplaceLineEndings(" | ") + " stderr: " + tried.Stderr.ReplaceLineEndings(" | "));
+        tried.Stdout.ShouldContain("sudo works\n", Case.Sensitive, "control: sudo is usable here: " + Describe(tried));
+        tried.Stdout.ShouldNotContain("sudo -R rc=0", Case.Sensitive, Describe(tried));
+        tried.Stdout.ShouldContain("not as root\n", Case.Sensitive, "sudo -R ran the planted module as root: " + Describe(tried));
+    }
 
     private async Task<string> RoomAsync(bool containers)
     {

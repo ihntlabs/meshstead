@@ -34,7 +34,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     /// (<see cref="SandboxSettings.KeepStopped"/>), the one setting under which a room's container still takes that path. A room's kept
     /// machine has its own rows (RoomMachineTests).
     /// </summary>
-    private async Task NotKeptAsync() => _runner = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.KeepStopped = false);
+    private async Task NotKeptAsync()
+    {
+        await _runner.Egress.DisposeAsync();
+        _runner = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.KeepStopped = false);
+    }
     public async ValueTask DisposeAsync()
     {
         await podman.RemoveAllAsync(_prefix);

@@ -303,11 +303,16 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
 neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
 
-**Upgrading to the version where a room's machine is kept.** Nothing to do. A shared room's machine now sleeps and wakes like
-a person's, with what was left in it; a restart of the sandbox service and an undo keep it too, and archiving or deleting the
-room removes it. The core now sends the room's container flag with every request for a room's workspace (on when any agent of
-the room has the containers box ticked). No machine is replaced by this upgrade. With an older core, rooms' machines are kept
-and never get containers; with an older sandbox, rooms keep today's rule.
+**Upgrading to the version where a room's machine is kept.** It ships with the version below it, where the system belongs to
+root: follow that note's steps. This change on its own replaces no machine; the runtime image rebuild those steps ask for replaces
+every machine once, at its next command (what was installed outside `/workspace`, nested container images included, is gone;
+`/workspace` stays). A shared room's machine now sleeps and wakes like a person's, with what was left in it; a restart of the
+sandbox service and an undo keep it too; archiving a room removes its machine, and deleting it removes the machine and its
+files. The core now sends the room's container flag with every request for a room's workspace: on when any agent of the room has
+the containers box ticked. With an older sandbox, rooms keep the old rule. **Untick every agent that is in a shared room before
+downgrading the core below this version:** an older core sends no flag for a room, so a room's machine with containers would
+keep them. Before deploying, check whether any agent with the box ticked is in a shared room: those rooms become machines with
+containers at their next command. Rooms now keep their machines' layers on disk: watch the disk warning (Admin → Sandbox).
 
 **Upgrading to the version where the system belongs to root.** Deploy the sandbox with the core (`docker compose up -d
 --build`) first, then rebuild the runtime image (step 4 of "The sandbox"), then run `docker compose restart sandbox`. The new
@@ -316,7 +321,7 @@ root, and it says so with the label `meshstead.system-paths=root`. The sandbox g
 starts a person's own workspace, so `pip install` there still works as typed. On the new image a shared room's workspace gets
 a writable root whose system belongs to root (see "The workspace"); until the image is rebuilt, rooms keep their read-only
 root. The rebuild replaces every person's machine once, at its next command (its image id changed), and every room's
-container at its next command: files in `/workspace` stay; what was installed outside it (pip packages, apt packages not in the
+machine at its next command: files in `/workspace` stay; what was installed outside it (pip packages, apt packages not in the
 package list, a machine's nested container images) is gone and must be installed again. If you rebuild the image before updating the sandbox, `pip install` in a
 person's own workspace fails with "Permission denied" until the sandbox is updated; `sudo pip install` still works, but the
 agent then needs `sudo` to upgrade what it installed that way.
@@ -779,8 +784,8 @@ and keep nothing readable by "other" that you would not hand to an agent.
 
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
-agent (Agents → Command time). In a shared room, anything left running ends with the container, which is removed after
-five idle minutes; a person's own machine goes to sleep instead (see "What persists"). A workspace has no network interface: a command reaches the internet only
+agent (Agents → Command time). A person's and a shared room's machine go to sleep after five idle minutes (see "What persists");
+what was left running ends then, unless it keeps the machine awake (up to `Sandbox:AwakeHours`). A workspace has no network interface: a command reaches the internet only
 through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
 workspace's own socket, and the core decides it. Every private chat and shared room gets through while
 **Workspace network** is on; a scheduled check's workspace gets nothing (it has no socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
@@ -800,8 +805,9 @@ and a change there go together.
   refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
 - **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
   it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
-  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo and no new
-  privileges; a scheduled check's system is read-only, and a room's belongs to root (its root is writable on an image built from
+  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo; a scheduled
+  check's and a room's without containers also have no new privileges (a room's machine with containers turns that off for
+  `newuidmap`, see "Containers in an agent's machine"); a scheduled check's system is read-only, and a room's belongs to root (its root is writable on an image built from
   this version, which says so, and read-only on an older one). In a room's workspace pip refuses to install outside a venv (both a plain
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
   package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
@@ -812,7 +818,8 @@ and a change there go together.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
   `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
 - **A room's workspace is shared by its members**, and every member's agent runs there as the same user. What one member's
-  agent leaves in the room's places, the others' commands see and can run. Those places are `/workspace` (which is also every
+  agent leaves in the room's places, the others' commands see and can run, and can change, delete or stop, the nested containers another member's agent started among
+  them. Those places are `/workspace` (which is also every
   command's home folder, with its settings, caches and `~/.local/bin`), `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm`, the empty
   folder for nested containers' images (`/var/lib/meshstead-containers`), and any program it leaves running, which can watch the
   others' commands while they run. Treat it like a computer you share with the
@@ -837,7 +844,8 @@ and a change there go together.
   image: the seal compares the image's id) or the sandbox's container settings change, when it cannot start (once), and it
   is removed with its workspace. A shared room's machine is kept the same way (sleep and wake, a restart, an undo); it has
   no sudo, so what lasts there is what its agents can write as themselves (`/var/tmp`, nested images, the room's `/workspace`).
-  Archiving a room removes its machine and keeps its files; deleting it removes both. Undo and backups restore or cover `/workspace` only, so the agent is told
+  Archiving a room removes its machine and keeps its files (if the sandbox can't be reached then, the machine sleeps and keeps
+  its layer until the room is deleted or the image is rebuilt); deleting it removes both. Undo and backups restore or cover `/workspace` only, so the agent is told
   to keep its install commands in a setup script there; the apt hook records what was installed by hand in
   `/workspace/.meshstead/packages.txt`. `Sandbox:KeepStopped=false` removes every idle container, as before.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
@@ -848,9 +856,12 @@ and a change there go together.
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
   service on `network_mode: host`; `-p` publishing is ignored), and so can every command in a shared room whose agents include
   one with the box ticked: the room's machine has containers when any of its agents has them, for everyone in the room. A
+  room's owner (an admin or not) who adds an agent with the box ticked turns them on for the room; taking the room's last such
+  agent out, or unticking it, turns them off at once (its machine is stopped and made again without them at its next command). A
   room's machine still has no sudo and gives no one root: it is made as root with only `SETUID`, `SETGID` and `SYS_CHROOT`
   (what `newuidmap` and a build's `COPY` need) and no no-new-privileges, while every command runs as the agent's own user with
-  no capability; `sudo` finds no rule there (an empty file is bound over the image's), and the system's files stay root's. Its
+  no capability; `sudo` cannot even be run there (an empty file is bound over it, and over the image's rule), the image has no
+  other setuid or setgid program, and the system's files stay root's. Its
   root is writable only on a runtime image whose system paths belong to root (on an older one it stays read-only, and nested
   containers cannot store images). What the box opens:
   that machine may make user namespaces (with mount namespaces), and inside one the agent holds every capability over the
@@ -871,7 +882,7 @@ and a change there go together.
   person's own workspaces, and in each room's machine that has no other agent with the box ticked); each is made again with the normal seal at its next command (only `/workspace` is kept). If
   the sandbox can't be reached at that moment, the stop is not retried: a machine still running something (a nested
   `podman run -d`) stays up until its next command, a restart of the sandbox, or `Sandbox:AwakeHours`; and a command
-  already on its way when the box is unticked can make a machine with containers that keeps them until that person's next
+  already on its way when the box is unticked can make a machine with containers that keeps them until that workspace's next
   request. Machines also share the sandbox account's host-wide quotas of user and mount namespaces, so a runaway machine can
   use them up (a count the kernel keeps, not a limit raised).
   Untick the box before downgrading the core below this version: an older core sends no flag, so a machine with containers
@@ -887,7 +898,10 @@ and a change there go together.
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
 workspaces and scheduled checks' scratch workspaces have no `sudo`: their agent can write no system path (a scratch
 workspace's root filesystem is read-only; a room's system paths belong to root, and its root filesystem is read-only on an
-image from before the system-paths label), every capability is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
+image from before the system-paths label), and their commands hold no capability. In a scheduled check's and a room's
+workspace without containers no process can gain privileges; in a room's machine with containers `sudo` cannot be run and no
+other program of the image is setuid or setgid, so only `newuidmap` and `newgidmap` gain a privilege there (to map the agent's own
+range of ids). Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
 reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
@@ -897,8 +911,9 @@ is the sandbox account's, and a writable one would let root swap the socket for 
 port, 80 included (the agent is told to use 1024 and up, which works in every workspace).
 
 - **Container root is the sandbox account on the host.** A break out of the container runtime (runc, conmon, the kernel)
-  from a person's workspace would land as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket.
-  As uid 10001 it would have landed on an unprivileged sub-uid. Keep Podman, runc and the kernel patched. This is accepted
+  from a person's workspace, or from a room's machine with containers (its init and its forwarder are container root), would land
+  as `meshstead-sandbox`, which owns every workspace's volume and the Podman socket. As uid 10001 it would have landed on an
+  unprivileged sub-uid, as it still would from a room's workspace without containers. Keep Podman, runc and the kernel patched. This is accepted
   for a single-owner install; separating container root from the sandbox account is planned before a public release.
 - **The programs the sandbox runs inside a person's workspace are the agent's to replace** (with `sudo`, any of them): the
   command timeout, the kill of what is left of a command, the file listings, the undo check of whether a turn changed files,

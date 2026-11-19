@@ -419,8 +419,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // The workspace's own volume, read-write at /workspace; a shared or private container also its own key's network socket
         // folder, read-only at /run/meshstead; a private one also the three fixed files, read-only.
-        // A room machine also the empty sudoers file, read-only over /etc/sudoers.d/agent.
-        inspect.Mounts.Count.ShouldBe(isRoomMachine ? 6 : isPrivate ? 5 : isScratch ? 1 : 2);
+        // A room machine also the empty file, read-only over /etc/sudoers.d/agent and over /usr/bin/sudo.
+        inspect.Mounts.Count.ShouldBe(isRoomMachine ? 7 : isPrivate ? 5 : isScratch ? 1 : 2);
         var mount = inspect.Mounts.Single(m => m.Destination == "/workspace");
         mount.Type.ShouldBe("volume");
         mount.Name.ShouldBe(volume);
@@ -439,7 +439,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         if (madeAsRoot)
         {
             (string Source, string Target)[] files = [(profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
-                (profile.ContainerenvHostPath, "/run/.containerenv"), .. isRoomMachine ? [(profile.SudoersHostPath, SealFlags.SudoersPath)] : Array.Empty<(string, string)>()];
+                (profile.ContainerenvHostPath, "/run/.containerenv"),
+                .. isRoomMachine ? [(profile.SudoersHostPath, SealFlags.SudoersPath), (profile.SudoersHostPath, SealFlags.SudoPath)] : Array.Empty<(string, string)>()];
             foreach (var (source, target) in files)
             {
                 var file = inspect.Mounts.Single(m => m.Destination == target);
@@ -449,9 +450,10 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 Path.GetDirectoryName(source).ShouldBe(folder);
             }
             binds = [.. binds, profile.HostsHostPath + ":/etc/hosts:ro,", profile.HostnameHostPath + ":/etc/hostname:ro,",
-                profile.ContainerenvHostPath + ":/run/.containerenv:ro,", profile.SudoersHostPath + ":/etc/sudoers.d/agent:ro,"];
+                profile.ContainerenvHostPath + ":/run/.containerenv:ro,", profile.SudoersHostPath + ":/etc/sudoers.d/agent:ro,",
+                profile.SudoersHostPath + ":/usr/bin/sudo:ro,"];
         }
-        if (!isRoomMachine) binds = [.. binds.Where(b => !b.Contains(":/etc/sudoers.d/agent:", StringComparison.Ordinal))];
+        if (!isRoomMachine) binds = [.. binds.Where(b => !b.Contains(":/etc/sudoers.d/agent:", StringComparison.Ordinal) && !b.Contains(":/usr/bin/sudo:", StringComparison.Ordinal))];
         (host.Binds ?? []).ShouldAllBe(b => binds.Any(prefix => b.StartsWith(prefix, StringComparison.Ordinal)));
         (host.Mounts ?? []).ShouldBeEmpty();
         (host.VolumesFrom ?? []).ShouldBeEmpty();
@@ -673,6 +675,12 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                     i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/etc/sudoers.d/agent:", StringComparison.Ordinal)).ToList();
                 }),
                 ("the sudoers bind read-write", i => i.Mounts.Single(m => m.Destination == SealFlags.SudoersPath).RW = true),
+                ("no sudo bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != SealFlags.SudoPath).ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/usr/bin/sudo:", StringComparison.Ordinal)).ToList();
+                }),
+                ("the sudo bind read-write", i => i.Mounts.Single(m => m.Destination == SealFlags.SudoPath).RW = true),
                 ("the sudoers bind from another file", i => i.Mounts.Single(m => m.Destination == SealFlags.SudoersPath).Source = folder + "/sudoers"),
                 ("no /etc/hosts bind", i =>
                 {

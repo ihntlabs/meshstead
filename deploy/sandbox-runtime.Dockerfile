@@ -174,5 +174,14 @@ RUN chown root:root /etc/containers/containers.conf /etc/containers/storage.conf
  && install -d -o 10001 -g 10001 -m 0755 /var/lib/meshstead-containers
 LABEL meshstead.containers="1"
 
+# No setuid or setgid program but sudo, after every install. A person's own workspace does all of their work through sudo, as root;
+# a scratch workspace and a room's without containers have no-new-privileges, under which they could not elevate anyway; a room's
+# machine with containers has no-new-privileges off (for newuidmap's file capabilities), and there any bug in a setuid program
+# (su, mount, umount, newgrp, passwd, chfn, chsh, gpasswd; the setgid shadow helpers chage, expiry, unix_chkpwd) would run as root
+# over a writable root that root owns. sudo stays setuid for a person's own workspace, and a room machine binds an empty file over
+# it. The file capabilities of newuidmap and newgidmap stay (above). The build fails if anything else is left.
+RUN find / -xdev -perm /6000 -type f ! -path /usr/bin/sudo -exec chmod ug-s {} + \
+ && test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo
+
 USER 10001:10001
 WORKDIR /workspace
