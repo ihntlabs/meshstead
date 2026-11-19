@@ -108,7 +108,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var after = await Inspect(id);
         after.ID.ShouldBe(id);
         after.State.StartedAt.ShouldNotBe(before.State.StartedAt, "control: it was started again");
-        _runner.Seal.Difference(after, key).ShouldBeNull();
+        _runner.Seal.Difference(after, key, false).ShouldBeNull();
         Mounts(after).ShouldBe(Mounts(before));
         after.Config.User.ShouldBe(before.Config.User);
         after.Config.User.ShouldBe(SealFlags.PrivateContainerUser);
@@ -133,7 +133,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         run.Stdout.ShouldBe("kept\n", run.Stderr);
         var replacement = (await ContainersOf(key)).ShouldHaveSingleItem();
         replacement.ID.ShouldNotBe(old);
-        resized.Seal.Difference(await Inspect(replacement.ID), key).ShouldBeNull();
+        resized.Seal.Difference(await Inspect(replacement.ID), key, false).ShouldBeNull();
 
         // (b) The image's tag moved to a child image (one LABEL more): the same name, a new id.
         var repository = $"localhost/{_prefix}-image";
@@ -178,23 +178,23 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         // Made with the seal's flags and never started.
         var createdOnly = PodmanFixture.NewPrivateKey();
         await _runner.Egress.EnsureAsync(createdOnly, CancellationToken.None);
-        var createdId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, _runner.Seal.For(createdOnly, path), CancellationToken.None)).ID;
+        var createdId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, _runner.Seal.For(createdOnly, path, false), CancellationToken.None)).ID;
         // The seal's flags without the workspace label: no key to keep it for.
         var unlabelled = PodmanFixture.NewPrivateKey();
         await _runner.Egress.EnsureAsync(unlabelled, CancellationToken.None);
-        var unlabelledParameters = _runner.Seal.For(unlabelled, path);
+        var unlabelledParameters = _runner.Seal.For(unlabelled, path, false);
         unlabelledParameters.Labels.Remove(SealFlags.WorkspaceLabel);
         var unlabelledId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, unlabelledParameters, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(unlabelledId, new ContainerStartParameters());
         // A kept key's machine, asleep, made under another /tmp size: an old seal.
         var mismatched = PodmanFixture.NewPrivateKey();
         await _runner.Egress.EnsureAsync(mismatched, CancellationToken.None);
-        var mismatchedParameters = _runner.Seal.For(mismatched, path);
+        var mismatchedParameters = _runner.Seal.For(mismatched, path, false);
         mismatchedParameters.HostConfig.Tmpfs["/tmp"] = "size=" + (300 * MiB);
         var mismatchedId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, mismatchedParameters, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(mismatchedId, new ContainerStartParameters());
         await podman.Docker.Containers.StopContainerAsync(mismatchedId, new ContainerStopParameters { WaitBeforeKillSeconds = 1 });
-        _runner.Seal.Difference(await Inspect(mismatchedId), mismatched).ShouldBe("tmpfs", "control: its seal is old");
+        _runner.Seal.Difference(await Inspect(mismatchedId), mismatched, false).ShouldBe("tmpfs", "control: its seal is old");
         // A shared room's: not kept.
         var room = PodmanFixture.NewKey();
         (await Run(room, "true")).ExitCode.ShouldBe(0);

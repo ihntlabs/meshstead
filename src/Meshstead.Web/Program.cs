@@ -133,6 +133,9 @@ builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssi
 // The egress gate reads the org's switch and the room's kind from the store: AddSingleton, so it replaces the tools module's closed
 // default (which TryAdd'ed one that reads everything as off). A singleton with a query session of its own per read.
 builder.Services.AddSingleton<IEgressPolicySource, Meshstead.Web.Egress.MartenEgressPolicySource>();
+// The sandbox client sends the agent's container flag with every request for its workspace: from the store, so AddSingleton replaces the
+// tools module's default (which TryAdd'ed one that sends nothing). A singleton with a query session of its own per read.
+builder.Services.AddSingleton<Meshstead.Tools.IMachineFlags, Meshstead.Web.Admin.MartenMachineFlags>();
 builder.Services.AddSingleton(_ =>
 {
     var s = builder.Configuration.GetSection("Meshstead:Engagement");

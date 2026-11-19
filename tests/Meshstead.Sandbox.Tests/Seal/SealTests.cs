@@ -383,6 +383,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         config.Labels["meshstead.sandbox.owner"].ShouldBe(_prefix);
         config.Labels["meshstead.role"].ShouldBe("workspace");
         config.Labels["meshstead.workspace"].ShouldBe(key);
+        // A container made with no request's flag says n=0: the label's name and its two values are pinned (the wire's own text).
+        config.Labels["meshstead.machine"].ShouldBe("n=0");
 
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
@@ -462,14 +464,15 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // The one function the reuse check calls agrees, and refuses each of these differences.
         var seal = _runner.Seal;
-        seal.Difference(inspect, key).ShouldBeNull();
-        seal.Matches(inspect, PodmanFixture.NewKey(kind)).ShouldBeFalse("another workspace's key");
+        seal.Difference(inspect, key, false).ShouldBeNull();
+        seal.Matches(inspect, PodmanFixture.NewKey(kind), false).ShouldBeFalse("another workspace's key");
+        seal.Difference(inspect, key, true).ShouldBe("container flag", "the flag the core asks for now is not the one it was made with");
         // Every row is tried, so a failure names each difference the seal let through.
         var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Egress.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);
-            return seal.Matches(copy, key);
+            return seal.Matches(copy, key, false);
         }).Select(row => row.Item1).ToList();
         letThrough.ShouldBeEmpty("the seal let these differences through");
     }
@@ -498,6 +501,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
             ("owner label", i => i.Config.Labels["meshstead.sandbox.owner"] = "someone-else"),
             ("role label", i => i.Config.Labels["meshstead.role"] = "helper"),
+            ("the container flag turned on", i => i.Config.Labels["meshstead.machine"] = "n=1"),
+            ("an unreadable container flag", i => i.Config.Labels["meshstead.machine"] = "n=2"),
+            ("no container flag (made before the label)", i => i.Config.Labels.Remove("meshstead.machine")),
             ("network", i => i.HostConfig.NetworkMode = "bridge"),
             ("host network", i => i.HostConfig.NetworkMode = "host"),
             ("privileged", i => i.HostConfig.Privileged = true),

@@ -32,6 +32,7 @@ public static class ToolsServices
     /// And the egress gate's <see cref="EgressWindows"/>, always, with <see cref="EgressOptions"/> from <c>Meshstead:Egress</c> (checked at
     /// start by <see cref="EgressOptionsCheck"/>) and the egress token as a known secret (<see cref="EgressTokenSecret"/>); its
     /// <see cref="IEgressPolicySource"/> is the host's, and <see cref="NoEgressPolicySource"/> (everything off) when the host registers none.
+    /// The sandbox client's <see cref="IMachineFlags"/> is the host's too, and <see cref="NoMachineFlags"/> (no header sent) when the host registers none.
     /// With both a sandbox <c>Url</c> and <c>Meshstead:Egress:Token</c>, the gate's <see cref="EgressListener"/> too, dialling through
     /// <see cref="EgressDial.Tcp"/> and serving only the sandbox service at that <c>Url</c>'s host (<see cref="EgressPeers"/>).
     /// Binds <see cref="SandboxOptions"/> from <c>Meshstead:Sandbox</c>. With a <c>Url</c> there, <see cref="ISandboxClient"/>
@@ -132,10 +133,11 @@ public static class ToolsServices
         services.AddSingleton<ITool, JobCheckTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
+        services.TryAddSingleton<IMachineFlags, NoMachineFlags>();
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
             services.AddSingleton<ISandboxClient>(sp => new SandboxClient(
-                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value),
+                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>()),
                 sp.GetRequiredService<IOptions<SandboxOptions>>(),
                 sp.GetRequiredService<TimeProvider>()));
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
@@ -195,15 +197,19 @@ public static class ToolsServices
     /// The sandbox's own connection pool. Its timeout is infinite because every request carries its own deadline; redirects
     /// are not followed (the sandbox never redirects); pooled connections are renewed so a moved sandbox is found again.
     /// </summary>
-    private static HttpClient NewSandboxHttpClient(SandboxOptions options)
+    private static HttpClient NewSandboxHttpClient(SandboxOptions options, IMachineFlags flags)
     {
         var url = options.Url!.Trim();
-        return new HttpClient(new SocketsHttpHandler
+        // The machine header goes on every request for a workspace, whichever route the client takes.
+        return new HttpClient(new MachineHeaderHandler(flags)
         {
-            AllowAutoRedirect = false,
-            UseCookies = false,
-            UseProxy = false,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            InnerHandler = new SocketsHttpHandler
+            {
+                AllowAutoRedirect = false,
+                UseCookies = false,
+                UseProxy = false,
+                PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+            },
         })
         {
             // A trailing slash keeps a path prefix in the URL when the client's relative routes are added to it.

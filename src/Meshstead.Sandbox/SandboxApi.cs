@@ -26,6 +26,9 @@ static class SandboxApi
     public static readonly string BadMax = ExportProblems.BadMax;
     /// <summary>The answer to a checkpoint asked for in a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>).</summary>
     public const string ScratchTakesNoCheckpoint = "A scratch workspace takes no checkpoint.";
+    public const string BadMachineHeader = "The " + MachineHeader.Name + " header must be exactly n=0 or n=1, once.";
+    /// <summary>The answer to a machine header on a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>): it is no machine.</summary>
+    public const string ScratchTakesNoMachineHeader = "A scratch workspace takes no " + MachineHeader.Name + " header.";
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;
@@ -39,6 +42,8 @@ static class SandboxApi
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Meshstead.Sandbox.Api");
         var time = app.Services.GetRequiredService<TimeProvider>();
         var v1 = app.MapGroup("/v1");
+        // Before any route's own check or call: the machine header of a request for a workspace, read once for all of them.
+        v1.AddEndpointFilter(ReadMachineHeader);
 
         v1.MapGet("/status", (ISandboxRunner runner, EgressSockets egress, CancellationToken aborted) => Status(runner, egress, log, aborted));
         v1.MapPost("/workspaces/{key}/runs", (string key, [FromBody] RunRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
@@ -67,6 +72,29 @@ static class SandboxApi
             DeleteCheckpoints(key, request, runner, log, aborted));
         v1.MapGet("/workspaces/{key}/zip", (string key, HttpContext http, ISandboxRunner runner, IOptions<SandboxSettings> settings) =>
             Zip(key, http, runner, settings.Value, log, time));
+    }
+
+    /// <summary>
+    /// Reads <see cref="MachineHeader"/> on every route that names a workspace, before the runner is called. A value that is not
+    /// exactly <c>n=0</c> or <c>n=1</c>, or two of them, is a 400, and so is any on a scratch workspace; nothing is done then. A valid one
+    /// is handed to the runner (<see cref="ISandboxRunner.SetMachineFlag"/>); none at all hands it null, which leaves a machine as it is.
+    /// A key that is not a key is left for the route's own 400.
+    /// </summary>
+    private static async ValueTask<object?> ReadMachineHeader(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var http = context.HttpContext;
+        if (http.Request.RouteValues["key"] is not string key || !WorkspaceKey.IsValid(key)) return await next(context);
+        bool? containers = null;
+        // Present with nothing in it, with an empty value or with two is as wrong as a value that is not n=0 or n=1.
+        if (http.Request.Headers.TryGetValue(MachineHeader.Name, out var values))
+        {
+            if (values.Count != 1 || !MachineHeader.TryParse(values[0], out var flag)) return BadRequest(BadMachineHeader);
+            if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoMachineHeader);
+            containers = flag;
+        }
+        if (containers is not null || !WorkspaceKey.IsScratch(key))
+            http.RequestServices.GetRequiredService<ISandboxRunner>().SetMachineFlag(key, containers);
+        return await next(context);
     }
 
     private static async Task<IResult> Status(ISandboxRunner runner, EgressSockets egress, ILogger log, CancellationToken aborted)

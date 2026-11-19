@@ -18,6 +18,12 @@ public static partial class WorkspaceKey
     /// <summary>True only for exactly what the three methods above produce: ^(p-[0-9a-f]{32}-[a-z][a-z0-9-]{1,31}|r-[0-9a-f]{32}|s-[0-9a-f]{32})\z</summary>
     public static bool IsValid(string? key) => key is not null && Valid().IsMatch(key);
 
+    /// <summary>The agent's id in a key made by <see cref="ForPerson"/> (the part after <c>p-&lt;32 hex&gt;-</c>); null for any other key.</summary>
+    public static string? AgentOf(string? key) => IsValid(key) && key![0] == 'p' ? key[PersonPrefixLength..] : null;
+
+    /// <summary><c>p-</c>, the person's 32 hex digits and the dash that follows them.</summary>
+    private const int PersonPrefixLength = 2 + 32 + 1;
+
     /// <summary>True for a valid key made by <see cref="ForScratch"/>.</summary>
     public static bool IsScratch(string? key) => IsValid(key) && key![0] == 's';
 }

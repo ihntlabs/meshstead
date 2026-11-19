@@ -45,4 +45,20 @@ public class WorkspaceKeyTests
         SealFlags.ProfileOf("p-0123456789abcdef0123456789abcdef-agent").ShouldBe(SealProfile.Private);
         SealFlags.ProfileOf("r-0123456789abcdef0123456789abcdef").ShouldBe(SealProfile.Shared);
     }
+
+    /// <summary>The agent is what follows the person's 32 digits; only a person's key has one.</summary>
+    [Theory]
+    [InlineData("p-0123456789abcdef0123456789abcdef-agent", "agent")]
+    [InlineData("p-0123456789abcdef0123456789abcdef-a-b-9", "a-b-9")]
+    [InlineData("r-0123456789abcdef0123456789abcdef", null)]
+    [InlineData("s-0123456789abcdef0123456789abcdef", null)]
+    [InlineData("p-0123456789abcdef0123456789abcdef-Agent", null)]
+    [InlineData("p-0123456789abcdef0123456789abcdef-agent\n", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void the_agent_of_a_key(string? key, string? agent)
+    {
+        WorkspaceKey.AgentOf(key).ShouldBe(agent);
+        if (agent is not null) WorkspaceKey.AgentOf(WorkspaceKey.ForPerson(Guid.NewGuid(), agent)).ShouldBe(agent);
+    }
 }

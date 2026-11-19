@@ -74,6 +74,11 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public const string RoleLabel = "meshstead.role";
     public const string WorkspaceLabel = "meshstead.workspace";
     public const string WorkspaceRole = "workspace";
+    /// <summary>
+    /// The container's flag for containers inside its machine, as <see cref="MachineHeader.Format"/> writes it (<c>n=0</c> or
+    /// <c>n=1</c>): what the container was made with, compared with what the core says now. Every workspace container has it.
+    /// </summary>
+    public const string MachineLabel = "meshstead.machine";
 
     /// <summary>A sealed container's command. Not <c>sleep</c>, so a test that looks for a leftover <c>sleep</c> cannot find the container's own.</summary>
     public static readonly IReadOnlyList<string> Command = ["tail", "-f", "/dev/null"];
@@ -179,7 +184,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static bool IsEngineVariable(string entry) =>
         entry.StartsWith("container=", StringComparison.Ordinal) || entry.StartsWith("HOSTNAME=", StringComparison.Ordinal);
 
-    public CreateContainerParameters For(string key, string imagePath)
+    /// <summary><paramref name="containers"/>: the agent's flag for containers inside its machine, kept in the container's <see cref="MachineLabel"/>.</summary>
+    public CreateContainerParameters For(string key, string imagePath, bool containers)
     {
         var p = ProfileOf(key);
         var isPrivate = p == SealProfile.Private;
@@ -196,6 +202,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
                 [OwnerLabel] = settings.Prefix,
                 [RoleLabel] = WorkspaceRole,
                 [WorkspaceLabel] = key,
+                [MachineLabel] = MachineHeader.Format(containers),
             },
             HostConfig = new HostConfig
             {
@@ -243,10 +250,21 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     }
 
     /// <summary>True only when the inspected container is this workspace's and carries exactly its key's flags.</summary>
-    public bool Matches(ContainerInspectResponse inspect, string key) => Difference(inspect, key) is null;
+    public bool Matches(ContainerInspectResponse inspect, string key, bool containers) => Difference(inspect, key, containers) is null;
 
-    /// <summary>The first flag the container differs in, by name (never a value), or null when it matches.</summary>
-    public string? Difference(ContainerInspectResponse inspect, string key)
+    /// <summary>
+    /// The flag for containers the container was made with (its <see cref="MachineLabel"/>), or null when it has none or not one
+    /// <see cref="MachineHeader.TryParse"/> accepts: a container made before the label, which is always replaced once.
+    /// </summary>
+    public static bool? ContainersOf(ContainerInspectResponse inspect) =>
+        inspect.Config?.Labels is { } labels && labels.TryGetValue(MachineLabel, out var value) && MachineHeader.TryParse(value, out var containers)
+            ? containers : null;
+
+    /// <summary>
+    /// The first flag the container differs in, by name (never a value), or null when it matches. <paramref name="containers"/> is
+    /// the flag it is held to: a container whose <see cref="MachineLabel"/> says another, or says nothing, differs.
+    /// </summary>
+    public string? Difference(ContainerInspectResponse inspect, string key, bool containers)
     {
         var config = inspect.Config;
         var host = inspect.HostConfig;
@@ -258,6 +276,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (config.Image != settings.Image) return "image";
         if (!Label(config, OwnerLabel, settings.Prefix) || !Label(config, RoleLabel, WorkspaceRole) || !Label(config, WorkspaceLabel, key))
             return "labels";
+        if (ContainersOf(inspect) != containers) return "container flag";
 
         if (host.NetworkMode != "none") return "network";
         if (host.Privileged) return "privileged";

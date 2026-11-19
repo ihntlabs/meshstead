@@ -18,11 +18,18 @@ public class SandboxClientTests
     private sealed class Stub(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
     {
         public List<(HttpMethod Method, string Uri, string? Authorization, string? Body)> Requests { get; } = [];
+        /// <summary>The value of the machine header of each request, in the order of <see cref="Requests"/>; null where there was none.</summary>
+        public List<string?> MachineHeaders { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var body = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
-            lock (Requests) Requests.Add((request.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.ToString(), body));
+            var machine = request.Headers.TryGetValues(MachineHeader.Name, out var values) ? string.Join("|", values) : null;
+            lock (Requests)
+            {
+                Requests.Add((request.Method, request.RequestUri!.PathAndQuery, request.Headers.Authorization?.ToString(), body));
+                MachineHeaders.Add(machine);
+            }
             return await answer(request, ct);
         }
     }
@@ -437,6 +444,141 @@ public class SandboxClientTests
         clock.Advance(TimeSpan.FromSeconds(SandboxLimits.MaxTimeoutSeconds + 30));
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => run.WaitAsync(TimeSpan.FromSeconds(10)));
         ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    // ---------- The machine header ----------
+
+    private const string PersonWorkspace = "p-0123456789abcdef0123456789abcdef-agent";
+
+    /// <summary>The flags a test host has: what each key says, every key asked recorded, or a lookup that throws.</summary>
+    private sealed class Flags(Func<string, CancellationToken, Task<bool?>> answer) : IMachineFlags
+    {
+        public List<string> Asked { get; } = [];
+
+        public Task<bool?> ForKeyAsync(string key, CancellationToken ct)
+        {
+            lock (Asked) Asked.Add(key);
+            return answer(key, ct);
+        }
+    }
+
+    /// <summary>The client as the host builds it: the handler in front of the stub, under the client's own base address.</summary>
+    private static SandboxClient FlaggedClient(Stub stub, IMachineFlags flags, string baseAddress = "http://sandbox.test/") =>
+        new(new HttpClient(new MachineHeaderHandler(flags) { InnerHandler = stub }) { BaseAddress = new Uri(baseAddress), Timeout = Timeout.InfiniteTimeSpan },
+            Options.Create(new SandboxOptions { Url = baseAddress, Token = Token }),
+            TimeProvider.System);
+
+    /// <summary>Every call of <see cref="ISandboxClient"/>, by method name, for any workspace. A method the interface gains must be added here.</summary>
+    private static Dictionary<string, Func<ISandboxClient, string, Task>> EveryCall() => new()
+    {
+        [nameof(ISandboxClient.RunAsync)] = (c, w) => c.RunAsync(w, Run(), default),
+        [nameof(ISandboxClient.ReadFileAsync)] = (c, w) => c.ReadFileAsync(w, "a.txt", default),
+        [nameof(ISandboxClient.WriteFileAsync)] = (c, w) => c.WriteFileAsync(w, "a.txt", new WriteFileRequest("x"), default),
+        [nameof(ISandboxClient.ListAsync)] = (c, w) => c.ListAsync(w, ".", default),
+        [nameof(ISandboxClient.RestoreAsync)] = (c, w) => c.RestoreAsync(w, CheckpointId.ForTurn(Guid.NewGuid()), true, default),
+        [nameof(ISandboxClient.ExportAsync)] = (c, w) => c.ExportAsync(w, "a.png", 10, default),
+        [nameof(ISandboxClient.FingerprintAsync)] = (c, w) => c.FingerprintAsync(w, default),
+        [nameof(ISandboxClient.UsageAsync)] = (c, w) => c.UsageAsync(w, default),
+        [nameof(ISandboxClient.ZipAsync)] = (c, w) => c.ZipAsync(w, default),
+        [nameof(ISandboxClient.StopAsync)] = (c, w) => c.StopAsync(w, default),
+        [nameof(ISandboxClient.DeleteWorkspaceAsync)] = (c, w) => c.DeleteWorkspaceAsync(w, default),
+        [nameof(ISandboxClient.DeleteCheckpointsAsync)] = (c, w) => c.DeleteCheckpointsAsync(w, [CheckpointId.ForTurn(Guid.NewGuid())], default),
+    };
+
+    /// <summary>Row 4: a lookup that throws sends nothing: no request reaches the stub, and the error is the table's sentence, not the store's.</summary>
+    [Fact]
+    public async Task a_failed_lookup_sends_nothing()
+    {
+        var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var flags = new Flags((_, _) => throw new InvalidOperationException("the database said: password=hunter2"));
+        var client = FlaggedClient(stub, flags);
+
+        foreach (var (name, call) in EveryCall())
+        {
+            var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => call(client, PersonWorkspace), name);
+            ex.Message.ShouldBe("The agent's settings could not be read; nothing was run.", name);
+            ex.Message.ShouldBe(MachineHeaderHandler.CouldNotRead);
+            ex.InnerException.ShouldBeNull(name);
+        }
+        stub.Requests.ShouldBeEmpty();
+        flags.Asked.Count.ShouldBe(EveryCall().Count, "the lookup was tried for every call");
+
+        // Control: with the lookup answering, the same calls are sent.
+        var working = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        await FlaggedClient(working, new Flags((_, _) => Task.FromResult<bool?>(false))).StopAsync(PersonWorkspace, default);
+        working.Requests.ShouldHaveSingleItem();
+    }
+
+    /// <summary>A call given up on while the lookup waits is a cancellation, as it is while the request waits, not "the settings could not be read".</summary>
+    [Fact]
+    public async Task a_cancelled_lookup_is_a_cancellation()
+    {
+        var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var started = new TaskCompletionSource();
+        var flags = new Flags(async (_, ct) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.Infinite, ct);
+            return false;
+        });
+        using var cancel = new CancellationTokenSource();
+
+        var call = FlaggedClient(stub, flags).StopAsync(PersonWorkspace, cancel.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        cancel.Cancel();
+
+        await Should.ThrowAsync<OperationCanceledException>(() => call.WaitAsync(TimeSpan.FromSeconds(10)));
+        stub.Requests.ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Row 5: every route of <see cref="ISandboxClient"/> for a private key carries <c>Meshstead-Machine</c> with the agent's flag,
+    /// whichever way the flag is, and the lookup is asked for exactly that key. The interface's methods are all in the table, so a new one
+    /// cannot be left out. The status names no workspace and carries none.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "n=1")]
+    [InlineData(false, "n=0")]
+    public async Task every_route_for_a_private_key_carries_the_header(bool flag, string header)
+    {
+        var calls = EveryCall();
+        typeof(ISandboxClient).GetMethods().Select(m => m.Name).Where(n => n != nameof(ISandboxClient.StatusAsync)).Distinct().Order()
+            .ShouldBe(calls.Keys.Order(), "a method of ISandboxClient is not in the table of calls");
+
+        foreach (var (name, call) in calls)
+        {
+            // Whatever the sandbox answers is not the point; the request was sent.
+            var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            var flags = new Flags((_, _) => Task.FromResult<bool?>(flag));
+            var client = FlaggedClient(stub, flags);
+            try { await call(client, PersonWorkspace); } catch (SandboxUnavailableException) { }
+            stub.Requests.Count.ShouldBeGreaterThan(0, name);
+            stub.MachineHeaders.ShouldAllBe(h => h == header, $"{name} did not carry the header");
+            stub.Requests.ShouldAllBe(r => r.Uri.Contains("/v1/workspaces/" + PersonWorkspace), name);
+            flags.Asked.ShouldAllBe(k => k == PersonWorkspace, name);
+        }
+
+        var status = Answering(_ => Json(HttpStatusCode.OK, new SandboxStatus("1", true, [])));
+        var asked = new Flags((_, _) => Task.FromResult<bool?>(true));
+        await FlaggedClient(status, asked).StatusAsync(default);
+        status.MachineHeaders.ShouldHaveSingleItem().ShouldBeNull();
+        asked.Asked.ShouldBeEmpty();
+    }
+
+    /// <summary>A key with no flag (a room's, an agent not stored) sends no header; the client's base address may carry a path before the routes.</summary>
+    [Fact]
+    public async Task a_key_with_no_flag_sends_no_header_and_a_base_path_is_no_hindrance()
+    {
+        var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        await FlaggedClient(stub, new Flags((_, _) => Task.FromResult<bool?>(null))).StopAsync(PersonWorkspace, default);
+        stub.MachineHeaders.ShouldHaveSingleItem().ShouldBeNull();
+
+        var prefixed = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
+        var flags = new Flags((_, _) => Task.FromResult<bool?>(true));
+        await FlaggedClient(prefixed, flags, "http://sandbox.test/sandbox/").StopAsync(PersonWorkspace, default);
+        prefixed.Requests.ShouldHaveSingleItem().Uri.ShouldBe($"/sandbox/v1/workspaces/{PersonWorkspace}/stop");
+        prefixed.MachineHeaders.ShouldHaveSingleItem().ShouldBe("n=1");
+        flags.Asked.ShouldBe([PersonWorkspace]);
     }
 
     // ---------- Cancellation ----------

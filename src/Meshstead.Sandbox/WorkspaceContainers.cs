@@ -465,7 +465,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// id other than the one the configured image name names now (a rebuild or a retag). Null when it may be started.
     /// </summary>
     private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, CurrentImage image, CancellationToken ct) =>
-        seal.Difference(inspect, key) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
+        seal.Difference(inspect, key, WantedContainers(key, inspect)) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
 
     /// <summary>
     /// The configured image's id, asked of the engine once per pass. Null when the engine cannot say: a pass then removes no
@@ -675,6 +675,37 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         return false;
     }
 
+    /// <summary>
+    /// The flag for containers inside the key's machine, as the latest request for the key said it (<see cref="MachineHeader"/>), or
+    /// null when that request said nothing: last writer wins. What the key's container is made with, held to, and (when asleep)
+    /// removed for. A key with no flag is held to what its container has (<see cref="WantedContainers"/>), so a request without the
+    /// header never replaces or removes a machine.
+    /// </summary>
+    public void SetContainers(string workspace, bool? containers)
+    {
+        // Nothing to say about a key that has no entry: no entry is made for it.
+        var w = containers is null ? _workspaces.GetValueOrDefault(workspace) : For(workspace);
+        if (w is null) return;
+        lock (w) w.Containers = containers;
+    }
+
+    /// <summary>
+    /// The flag the key's existing container is held to: the latest request's, else the container's own label. A container with
+    /// neither (made before the label) is held to <c>n=0</c>, which it does not have, so it is replaced once.
+    /// </summary>
+    private bool WantedContainers(string workspace, ContainerInspectResponse existing)
+    {
+        var w = For(workspace);
+        lock (w) return w.Containers ?? SealFlags.ContainersOf(existing) ?? false;
+    }
+
+    /// <summary>The flag a container made now for the key gets: the latest request's, else <c>n=0</c>.</summary>
+    private bool NewContainers(string workspace)
+    {
+        var w = For(workspace);
+        lock (w) return w.Containers ?? false;
+    }
+
     private Workspace For(string workspace)
     {
         if (!WorkspaceKey.IsValid(workspace)) throw new ArgumentException("That is not a workspace key.", nameof(workspace));
@@ -751,7 +782,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             var running = existing.State?.Running == true;
             var difference = kept
                 ? await KeptDifferenceAsync(existing, workspace, ImageOfThisCommand(), ct)
-                : !running ? "not running" : seal.Matches(existing, workspace) ? null : seal.Difference(existing, workspace);
+                : !running ? "not running" : seal.Difference(existing, workspace, WantedContainers(workspace, existing));
             if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {
@@ -790,7 +821,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
             // The socket first: the container binds its folder, which must be the one the service listens in.
             if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
-            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct)), ct);
+            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct), NewContainers(workspace)), ct);
             try
             {
                 await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);
@@ -981,6 +1012,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         public DateTimeOffset LastUse = DateTimeOffset.MinValue;
         /// <summary>A kept machine's writable layer, in bytes, as measured when it last went to sleep or at the service's start; null when unknown or gone.</summary>
         public long? LayerBytes;
+        /// <summary>The flag for containers inside the machine from the latest request that carried one; null when the latest carried none.</summary>
+        public bool? Containers;
     }
 
     /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>

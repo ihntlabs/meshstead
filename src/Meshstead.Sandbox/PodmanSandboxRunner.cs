@@ -158,6 +158,8 @@ sealed class PodmanSandboxRunner(
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
 
+    public void SetMachineFlag(string workspace, bool? containers) => Containers.SetContainers(workspace, containers);
+
     public async Task<SandboxStatus> StatusAsync(CancellationToken ct)
     {
         bool present;
