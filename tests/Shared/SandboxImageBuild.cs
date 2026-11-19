@@ -24,14 +24,20 @@ internal static class SandboxImageBuild
 
     /// <summary>
     /// Every file of the build context, relative to <c>deploy/</c> with <c>/</c> separators: the Dockerfile, the forwarder script
-    /// and every file of <c>deploy/workspace/</c> (the settings and scripts the image copies in). Listed from the folder, so a file
-    /// added there is in the tar the build is given and in the hash of the tag.
+    /// and every file under <c>deploy/workspace/</c>, its subfolders included (the settings and scripts the image copies in). Listed
+    /// from the folder, so a file added there is in the tar the build is given and in the hash of the tag.
     /// </summary>
     public static IReadOnlyList<string> ContextFiles(string deployDirectory) =>
     [
         Dockerfile, "egress-forwarder.py",
-        .. Directory.EnumerateFiles(Path.Combine(deployDirectory, "workspace")).Select(f => "workspace/" + Path.GetFileName(f)).Order(StringComparer.Ordinal),
+        .. WorkspaceFiles(deployDirectory),
     ];
+
+    /// <summary>Every file under <c>deploy/workspace/</c>, as <c>workspace/…</c> with <c>/</c> separators, in ordinal order.</summary>
+    private static IEnumerable<string> WorkspaceFiles(string deployDirectory) =>
+        Directory.EnumerateFiles(Path.Combine(deployDirectory, "workspace"), "*", SearchOption.AllDirectories)
+            .Select(f => Path.GetRelativePath(deployDirectory, f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Order(StringComparer.Ordinal);
 
     /// <summary>The tag for the context in this <c>deploy/</c> folder.</summary>
     public static string Tag(string deployDirectory) =>

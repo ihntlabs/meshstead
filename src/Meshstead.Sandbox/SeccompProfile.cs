@@ -13,11 +13,21 @@ namespace Meshstead.Sandbox;
 sealed class SeccompProfile
 {
     const string ResourceName = "Meshstead.Sandbox.seccomp.json";
+    const string MachineResourceName = "Meshstead.Sandbox.seccomp-machine.json";
 
-    static readonly Lazy<SeccompProfile> EmbeddedProfile = new(Load);
+    static readonly Lazy<SeccompProfile> EmbeddedProfile = new(() => Load(ResourceName));
+    static readonly Lazy<SeccompProfile> MachineProfile = new(() => Load(MachineResourceName));
 
     /// <summary>The embedded resource <c>Meshstead.Sandbox.seccomp.json</c>, loaded once.</summary>
     public static SeccompProfile Embedded => EmbeddedProfile.Value;
+
+    /// <summary>
+    /// The profile of a machine that may run containers inside it (<c>make-profile.py --machine</c>, the resource
+    /// <c>Meshstead.Sandbox.seccomp-machine.json</c>): the pinned profile with <c>mount</c>, <c>umount2</c>,
+    /// <c>pivot_root</c> and <c>setns</c> allowed, and <c>clone</c> and <c>unshare</c> allowed with a new user namespace.
+    /// Everything else is refused as in <see cref="Embedded"/>. Not used by the service yet.
+    /// </summary>
+    public static SeccompProfile Machine => MachineProfile.Value;
 
     SeccompProfile(byte[] bytes)
     {
@@ -33,10 +43,10 @@ sealed class SeccompProfile
     internal static string FileNameOf(ReadOnlySpan<byte> bytes) =>
         "seccomp-" + Convert.ToHexStringLower(SHA256.HashData(bytes))[..16] + ".json";
 
-    static SeccompProfile Load()
+    static SeccompProfile Load(string resourceName)
     {
-        using var stream = typeof(SeccompProfile).Assembly.GetManifestResourceStream(ResourceName)
-            ?? throw new InvalidOperationException("The embedded resource " + ResourceName + " is missing.");
+        using var stream = typeof(SeccompProfile).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new InvalidOperationException("The embedded resource " + resourceName + " is missing.");
         using var memory = new MemoryStream();
         stream.CopyTo(memory);
         return new SeccompProfile(memory.ToArray());

@@ -1,0 +1,14 @@
+#!/bin/sh
+# crun, with no new session keyring for a container: a workspace machine's seccomp profile refuses keyctl and add_key.
+# --no-new-keyring is an option of `crun create` and `crun run`, not a global one, so it goes right after the first of them;
+# every other call (state, start, kill, delete, --version) is passed on as it is.
+added=
+for arg do
+    shift
+    set -- "$@" "$arg"
+    if [ -z "$added" ] && { [ "$arg" = create ] || [ "$arg" = run ]; }; then
+        set -- "$@" --no-new-keyring
+        added=1
+    fi
+done
+exec /usr/bin/crun "$@"

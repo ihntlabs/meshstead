@@ -56,8 +56,12 @@ public sealed class ImageTagTests : IDisposable
         // The Dockerfile, the forwarder script and every file the image copies in from deploy/workspace are in the context the
         // build tars (every one the folder holds, so a file left out of the hash would be left out of the build too); each one changes the tag.
         files.ShouldContain("egress-forwarder.py");
-        var workspace = Directory.GetFiles(Path.Combine(deploy, "workspace")).Select(f => "workspace/" + Path.GetFileName(f)).Order(StringComparer.Ordinal);
+        var workspace = Directory.GetFiles(Path.Combine(deploy, "workspace"), "*", SearchOption.AllDirectories)
+            .Select(f => "workspace/" + Path.GetRelativePath(Path.Combine(deploy, "workspace"), f).Replace(Path.DirectorySeparatorChar, '/'))
+            .Order(StringComparer.Ordinal);
         files.Skip(2).ShouldBe(workspace);
+        // A file in a subfolder is in the context too (the machine's container settings).
+        files.ShouldContain("workspace/containers/containers.conf");
         files.Count(f => f.StartsWith("workspace/", StringComparison.Ordinal)).ShouldBeGreaterThan(5);
         foreach (var file in files)
         {
