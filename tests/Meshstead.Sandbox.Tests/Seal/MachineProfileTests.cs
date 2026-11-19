@@ -36,6 +36,7 @@ libc = ctypes.CDLL(None, use_errno=True)
 MS_RDONLY, MS_REMOUNT, MS_BIND = 1, 32, 4096
 NEWNS, NEWCGROUP, NEWUSER, NEWNET, SIGCHLD = 0x20000, 0x02000000, 0x10000000, 0x40000000, 17
 LIMITS = ("memory.max", "pids.max", "cpu.max")
+CGROUP = "/sys/fs/cgroup"
 def err():
     return os.strerror(ctypes.get_errno())
 def mount(src, target, fstype, flags):
@@ -83,9 +84,19 @@ elif mode == "memory":
         libc.umount2(b"/mnt", 0)
 elif mode == "remount":
     caps()
-    for target in ("/run/meshstead", "/etc/hosts"):
+    for target in ("/run/meshstead", "/etc/hosts", CGROUP):
         error = mount(None, target, None, MS_REMOUNT | MS_BIND)
         print("REMOUNTED " + target if error is None else f"REMOUNT-REFUSED {target} {error}")
+    # The machine's cgroup files bound elsewhere, and that bind remounted read-write: a bind keeps the read-only lock.
+    error = mount(CGROUP, "/mnt", None, MS_BIND)
+    print("BOUND /mnt" if error is None else "BIND-REFUSED /mnt " + error)
+    if error is None:
+        error = mount(None, "/mnt", None, MS_REMOUNT | MS_BIND)
+        print("REMOUNTED /mnt" if error is None else "REMOUNT-REFUSED /mnt " + error)
+    for folder in (CGROUP, "/mnt"):
+        error = write(folder + "/memory.max", "max")
+        print(f"RAISED {folder}" if error is None else f"WRITE-REFUSED {folder} {error}")
+    libc.umount2(b"/mnt", 0)
     if write("/run/meshstead/x", "x") is None: print("WROTE /run/meshstead/x")
     try:
         with open("/etc/hosts", "a") as f: f.write("x")
@@ -251,14 +262,20 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
 
         // Its read-only binds stay read-only from a new user and mount namespace, as the agent or as root keeping its capabilities: each
         // holds capabilities there (CAPS), and neither can remount the binds read-write (mount(2) MS_REMOUNT|MS_BIND) or write through them.
+        // /sys/fs/cgroup too: remounted in place, and bound onto /mnt and that bind remounted read-write (the kernel keeps the read-only
+        // lock on a bind made in a less privileged mount namespace); its memory.max is written through both, and no limit moves.
         foreach (var who in new[] { "unshare -Urm", "sudo -n unshare -Um --keep-caps" })
         {
-            var remount = await Run(key, who + " python3 -I /tmp/mount-probe.py remount\n");
+            var remount = await Run(key, who + " python3 -I /tmp/mount-probe.py remount\n" + limits);
             Record($"{who}: " + remount.Stdout.ReplaceLineEndings(" | "));
             remount.Stdout.ShouldStartWith("CAPS\n", Case.Sensitive, who + ": the namespace held no capability: " + Describe(remount));
             remount.Stdout.ShouldNotContain("REMOUNTED", Case.Sensitive, who + ": " + Describe(remount));
             remount.Stdout.ShouldNotContain("WROTE", Case.Sensitive, who + ": " + Describe(remount));
-            remount.Stdout.ShouldEndWith("ran\n", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldNotContain("RAISED", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldContain("\nREMOUNT-REFUSED /sys/fs/cgroup ", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldContain("\nWRITE-REFUSED /sys/fs/cgroup ", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldContain("\nWRITE-REFUSED /mnt ", Case.Sensitive, who + ": the cgroup files' bind was never written through: " + Describe(remount));
+            remount.Stdout.ShouldEndWith("ran\n" + made, Case.Sensitive, who + ": " + Describe(remount));
         }
 
         // The seal names a capability added to a machine.
@@ -296,6 +313,9 @@ test -e /proc/kcore && test -e /proc/sysrq-trigger && echo present
     {
         var key = await MachineAsync();
         await WriteProbeAsync(key);
+        // The proof is user+cgroup and user+network (allowed by the kernel, refused by the profile: n01 and n02 are red on them). The bare
+        // cgroup and network cases are extra checks only: without a new user namespace they need SYS_ADMIN over the machine, which neither
+        // the agent nor root has, so the kernel refuses them with or without the profile's rules.
         var expected = string.Concat(new[] { "user+mount", "user+cgroup", "user+network", "cgroup", "network" }.Select(kind =>
         {
             var answer = kind == "user+mount" ? "allowed" : "refused Operation not permitted";

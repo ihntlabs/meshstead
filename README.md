@@ -830,7 +830,12 @@ and a change there go together.
   images live in the machine's writable layer with the `vfs` driver, which stores every layer whole (a 250 MB image can take
   about 900 MB), so watch the disk warning; an undo keeps them, a replacement of the machine removes them. Files a nested
   container writes into `/workspace` as a non-root user are owned by a high uid (20000 and up). Unticking ends what runs in
-  that agent's machines at once; each is made again with the normal seal at its next command (only `/workspace` is kept).
+  that agent's machines at once; each is made again with the normal seal at its next command (only `/workspace` is kept). If
+  the sandbox can't be reached at that moment, the stop is not retried: a machine still running something (a nested
+  `podman run -d`) stays up until its next command, a restart of the sandbox, or `Sandbox:AwakeHours`; and a command
+  already on its way when the box is unticked can make a machine with containers that keeps them until that person's next
+  request. Machines also share the sandbox account's host-wide quotas of user and mount namespaces, so a runaway machine can
+  use them up (a count the kernel keeps, not a limit raised).
   Untick the box before downgrading the core below this version: an older core sends no flag, so a machine with containers
   would keep them. The box is refused while the sandbox cannot be reached, is older than its protocol 3, or runs a runtime
   image built before containers (`The sandbox's runtime image is from before containers; rebuild it (see the README) to
