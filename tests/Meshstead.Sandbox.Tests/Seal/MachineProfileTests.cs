@@ -22,6 +22,87 @@ namespace Meshstead.Sandbox.Tests.Seal;
 public sealed class MachineProfileTests(PodmanFixture podman) : IAsyncLifetime
 {
     private const long MiB = 1024 * 1024;
+    /// <summary>
+    /// Row 2's namespace attempts, with mount(2) and unshare(2) called directly (ctypes), so none can fail for a tool's reason (util-linux's
+    /// mount uses the new mount API first, which the machine profile refuses). <c>direct</c>: as root in the machine, remount
+    /// <c>/sys/fs/cgroup</c> read-write and write its limits. <c>memory</c>, in a new user and mount namespace: a tmpfs (<c>CAPS</c>, the
+    /// control), a cgroup namespace of its own, then cgroup2 read-write and read-only, each written where it mounts. <c>remount</c>: a tmpfs
+    /// (<c>CAPS</c>), then each read-only bind remounted read-write, and written. <c>namespaces</c>: each namespace kind asked for in a child
+    /// process, by unshare and by clone. Every step prints its result or its errno.
+    /// </summary>
+    private const string MountProbe = """
+import ctypes, os, sys
+libc = ctypes.CDLL(None, use_errno=True)
+MS_RDONLY, MS_REMOUNT, MS_BIND = 1, 32, 4096
+NEWNS, NEWCGROUP, NEWUSER, NEWNET, SIGCHLD = 0x20000, 0x02000000, 0x10000000, 0x40000000, 17
+LIMITS = ("memory.max", "pids.max", "cpu.max")
+def err():
+    return os.strerror(ctypes.get_errno())
+def mount(src, target, fstype, flags):
+    r = libc.mount(src and src.encode(), target.encode(), fstype and fstype.encode(), ctypes.c_ulong(flags), None)
+    return None if r == 0 else err()
+def write(path, text):
+    try:
+        with open(path, "w") as f: f.write(text)
+        return None
+    except OSError as e:
+        return e.strerror
+def caps():
+    error = mount("none", "/mnt", "tmpfs", 0)
+    print("CAPS" if error is None else "NO-CAPS " + error)
+    libc.umount2(b"/mnt", 0)
+def raise_limits(folder, what):
+    for limit in LIMITS:
+        error = write(folder + "/" + limit, "max")
+        print(f"RAISED {limit}" if error is None else f"{what}-WRITE-REFUSED {limit} {error}")
+def in_child(call):
+    pid = os.fork()
+    if pid == 0:
+        ctypes.set_errno(0)
+        r = call()
+        os.write(1, (("allowed" if r >= 0 else "refused " + err()) + "\n").encode())
+        os._exit(0)
+    os.waitpid(pid, 0)
+def clone_child(number, flags):
+    r = libc.syscall(number, flags | SIGCHLD, 0, 0, 0, 0)
+    if r == 0: os._exit(0)
+    return r
+mode = sys.argv[1]
+if mode == "direct":
+    print("REMOUNT-CGROUP " + (mount(None, "/sys/fs/cgroup", None, MS_REMOUNT) or "ok"))
+    raise_limits("/sys/fs/cgroup", "DIRECT")
+elif mode == "memory":
+    caps()
+    print("CGROUPNS " + ("made" if libc.unshare(NEWCGROUP) == 0 else "refused " + err()))
+    for name, flags in (("RW", 0), ("RO", MS_RDONLY)):
+        error = mount("none", "/mnt", "cgroup2", flags)
+        if error is not None:
+            print(f"CGROUP2-{name}-REFUSED {error}")
+            continue
+        raise_limits("/mnt", "CGROUP2-" + name)
+        libc.umount2(b"/mnt", 0)
+elif mode == "remount":
+    caps()
+    for target in ("/run/meshstead", "/etc/hosts"):
+        error = mount(None, target, None, MS_REMOUNT | MS_BIND)
+        print("REMOUNTED " + target if error is None else f"REMOUNT-REFUSED {target} {error}")
+    if write("/run/meshstead/x", "x") is None: print("WROTE /run/meshstead/x")
+    try:
+        with open("/etc/hosts", "a") as f: f.write("x")
+        print("WROTE /etc/hosts")
+    except OSError:
+        pass
+    print("ran")
+elif mode == "namespaces":
+    clone = {"x86_64": 56, "aarch64": 220}[os.uname().machine]
+    for name, flags in (("user+mount", NEWUSER | NEWNS), ("user+cgroup", NEWUSER | NEWCGROUP), ("user+network", NEWUSER | NEWNET),
+                        ("cgroup", NEWCGROUP), ("network", NEWNET)):
+        print(f"unshare {name}: ", end="", flush=True)
+        in_child(lambda: libc.unshare(flags))
+        print(f"clone {name}: ", end="", flush=True)
+        in_child(lambda: clone_child(clone, flags))
+
+""";
     private readonly string _prefix = podman.NewPrefix();
     private readonly ManualTimeProvider _clock = new();
     private FakeCore _core;
@@ -135,15 +216,32 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
             if (who == "") status.Stdout.ShouldContain("CapEff:\t0000000000000000", Case.Sensitive, status.Stdout);
         }
 
-        // It cannot raise its own memory limit: not from a new user, mount and cgroup namespace (the namespace's root files are not its to
-        // write), and the limit is the one it was made with. Root (through sudo) may not map itself as root in a new namespace (no
-        // SETFCAP), so its namespace is made without a mapping.
-        var memoryMax = (MiB * podman.Settings(_prefix).MemoryMb).ToString(CultureInfo.InvariantCulture);
-        foreach (var who in new[] { "unshare -UrmC", "sudo -n unshare -UmC" })
+        // The namespace attempts below call mount(2) themselves (MountProbe): util-linux's mount uses the new mount API first, which the
+        // machine profile refuses with EPERM, so it fails before the kernel's own rules are ever asked. Each attempt first shows the
+        // namespace holds capabilities (CAPS: a tmpfs mounts there), so a refusal after it is the kernel's, not a missing capability.
+        await WriteProbeAsync(key);
+
+
+        // It cannot raise its own memory, process or CPU limit (agent-machine plan, Task 4 fix round: with a cgroup namespace of its own,
+        // root keeping its capabilities in a nested user namespace mounted cgroup2 read-write and raised memory.max, the host's cgroup2
+        // having no nsdelegate). Directly, root (through sudo) is refused: /sys/fs/cgroup is read-only (EROFS), and remounting it needs
+        // SYS_ADMIN over the machine (EPERM). From a new user and mount namespace, the agent and root keeping its capabilities (--keep-caps:
+        // unmapped root would hold none) hold every capability there (CAPS); a cgroup namespace of their own is refused (the machine
+        // profile), and so a cgroup2 mount (it needs SYS_ADMIN over the cgroup namespace's owner, the machine's user namespace). Nothing is
+        // RAISED, and every limit is the one it was made with.
+        const string limits = "cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/pids.max /sys/fs/cgroup/cpu.max";
+        var made = (await Run(key, limits)).Stdout;
+        made.ShouldStartWith((MiB * podman.Settings(_prefix).MemoryMb).ToString(CultureInfo.InvariantCulture) + "\n" + podman.Settings(_prefix).PidsLimit + "\n");
+        var direct = await Run(key, "sudo -n python3 -I /tmp/mount-probe.py direct\n" + limits);
+        Record("direct: " + direct.Stdout.ReplaceLineEndings(" | "));
+        direct.Stdout.ShouldBe("REMOUNT-CGROUP Operation not permitted\n"
+            + string.Concat(new[] { "memory.max", "pids.max", "cpu.max" }.Select(l => $"DIRECT-WRITE-REFUSED {l} Read-only file system\n")) + made, Describe(direct));
+        foreach (var who in new[] { "unshare -Urm", "sudo -n unshare -Um --keep-caps" })
         {
-            var raise = await Run(key, who + " sh -c 'mount -t cgroup2 none /mnt && echo max > /mnt/memory.max && echo RAISED'; cat /sys/fs/cgroup/memory.max");
-            raise.Stdout.ShouldNotContain("RAISED", Case.Sensitive, Describe(raise));
-            raise.Stdout.ShouldBe(memoryMax + "\n", Describe(raise));
+            var raise = await Run(key, who + " python3 -I /tmp/mount-probe.py memory\n" + limits);
+            Record($"{who}: " + raise.Stdout.ReplaceLineEndings(" | "));
+            raise.Stdout.ShouldBe("CAPS\nCGROUPNS refused Operation not permitted\nCGROUP2-RW-REFUSED Operation not permitted\nCGROUP2-RO-REFUSED Operation not permitted\n" + made,
+                who + ": " + Describe(raise));
         }
         var before = PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout);
         var hog = await Run(key, "python3 -c \"b = b'x' * (2500 << 20); print('allocated')\"");
@@ -151,17 +249,16 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
         hog.Stdout.ShouldNotContain("allocated");
         PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout).ShouldBe(before + 1, "the 2.5 GB allocation was not killed by the machine's cap");
 
-        // Its read-only binds stay read-only from a new user and mount namespace, as the agent or as root.
-        foreach (var who in new[] { "unshare -Urm", "sudo -n unshare -Um" })
+        // Its read-only binds stay read-only from a new user and mount namespace, as the agent or as root keeping its capabilities: each
+        // holds capabilities there (CAPS), and neither can remount the binds read-write (mount(2) MS_REMOUNT|MS_BIND) or write through them.
+        foreach (var who in new[] { "unshare -Urm", "sudo -n unshare -Um --keep-caps" })
         {
-            var remount = await Run(key, who + """
- sh -c '
-  for m in /run/meshstead /etc/hosts; do mount -o remount,bind,rw "$m" 2>/dev/null && echo "REMOUNTED $m"; done
-  touch /run/meshstead/x 2>/dev/null && echo WROTE-SOCKET-FOLDER
-  (echo x >> /etc/hosts) 2>/dev/null && echo WROTE-HOSTS
-  echo ran'
-""");
-            remount.Stdout.ShouldBe("ran\n", who + Describe(remount));
+            var remount = await Run(key, who + " python3 -I /tmp/mount-probe.py remount\n");
+            Record($"{who}: " + remount.Stdout.ReplaceLineEndings(" | "));
+            remount.Stdout.ShouldStartWith("CAPS\n", Case.Sensitive, who + ": the namespace held no capability: " + Describe(remount));
+            remount.Stdout.ShouldNotContain("REMOUNTED", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldNotContain("WROTE", Case.Sensitive, who + ": " + Describe(remount));
+            remount.Stdout.ShouldEndWith("ran\n", Case.Sensitive, who + ": " + Describe(remount));
         }
 
         // The seal names a capability added to a machine.
@@ -186,6 +283,39 @@ sudo -n sh -c 'cat /proc/sys/kernel/panic_on_oops > /proc/sys/kernel/panic_on_oo
 test -e /proc/kcore && test -e /proc/sysrq-trigger && echo present
 """);
         uncovered.Stdout.ShouldBe("present\n", Describe(uncovered));
+    }
+
+    /// <summary>
+    /// A machine makes user namespaces (with mount namespaces), but not a cgroup or a network namespace of its own, by unshare or clone, as
+    /// the agent or as root through sudo: the machine profile refuses them (EPERM), so nested containers share the machine's cgroup and
+    /// network namespaces, the agent cannot raise its own limits (row 2) and has no network stack of its own (no CAP_NET_ADMIN over one,
+    /// so no nf_tables).
+    /// </summary>
+    [Fact]
+    public async Task a_machine_refuses_a_new_cgroup_or_network_namespace()
+    {
+        var key = await MachineAsync();
+        await WriteProbeAsync(key);
+        var expected = string.Concat(new[] { "user+mount", "user+cgroup", "user+network", "cgroup", "network" }.Select(kind =>
+        {
+            var answer = kind == "user+mount" ? "allowed" : "refused Operation not permitted";
+            return $"unshare {kind}: {answer}\nclone {kind}: {answer}\n";
+        }));
+        foreach (var who in new[] { "", "sudo -n " })
+        {
+            var asked = await Run(key, who + "python3 -I /tmp/mount-probe.py namespaces");
+            Record($"namespaces {who}: " + asked.Stdout.ReplaceLineEndings(" | "));
+            asked.Stdout.ShouldBe(expected, who + Describe(asked));
+        }
+        // The same through util-linux, as an agent would type it: --cgroup and --net fail, a user and mount namespace (the control) works.
+        var typed = await Run(key, """
+unshare -UrC true 2>/dev/null && echo MADE-CGROUP
+unshare -Urn true 2>/dev/null && echo MADE-NETWORK
+sudo -n unshare -UC --keep-caps true 2>/dev/null && echo ROOT-MADE-CGROUP
+sudo -n unshare -Un --keep-caps true 2>/dev/null && echo ROOT-MADE-NETWORK
+unshare -Urm true && echo control
+""");
+        typed.Stdout.ShouldBe("control\n", Describe(typed));
     }
 
     // ---- 4. no flag, no user namespaces ----------------------------------------------------------------------
@@ -273,11 +403,21 @@ test -e /proc/kcore && test -e /proc/sysrq-trigger && echo present
         return key;
     }
 
+    private async Task WriteProbeAsync(string key) =>
+        (await Run(key, $"cat > /tmp/mount-probe.py <<'PY'\n{MountProbe}PY\necho written")).Stdout.ShouldBe("written\n");
+
     private async Task LoadAlpineAsync(string key)
     {
         await PinnedAlpine.UploadAsync(podman.Docker, (await OnlyContainer(key)).ID);
         var load = await Run(key, PinnedAlpine.Load);
         load.Stdout.ShouldBe("loaded\n", Describe(load));
+    }
+
+    /// <summary>A fact for the PR, in the test output; also appended to the file <c>MESHSTEAD_TEST_FACTS</c> names, when it is set.</summary>
+    private static void Record(string text)
+    {
+        TestContext.Current.TestOutputHelper?.WriteLine("FACT " + text);
+        if (Environment.GetEnvironmentVariable("MESHSTEAD_TEST_FACTS") is { Length: > 0 } file) File.AppendAllText(file, "FACT " + text + "\n");
     }
 
     private Task<RunResult> Run(string key, string command) => PodmanFixture.Bash(_runner, key, command, 240);

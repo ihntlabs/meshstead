@@ -4,6 +4,9 @@ using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Web.Admin;
+using Meshstead.Web.Lifecycle;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Admin;
 
@@ -35,10 +38,19 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
         return setup.PersonId;
     }
 
+    /// <summary>
+    /// The PUT, and everything it sets going (an untick's stops): waited for, so no stop of this test reaches the fixture's sandbox while a
+    /// later test looks at it.
+    /// </summary>
     private async Task<(int Status, string Body)> PutAsync(Guid person, object body)
     {
-        var result = await f.Host.Scenario(s => { s.AsPerson(person); s.Put.Json(body).ToUrl("/api/agents/jules"); s.IgnoreStatusCode(); });
-        return (result.Context.Response.StatusCode, await result.ReadAsTextAsync());
+        (int, string) answer = default;
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            var result = await f.Host.Scenario(s => { s.AsPerson(person); s.Put.Json(body).ToUrl("/api/agents/jules"); s.IgnoreStatusCode(); });
+            answer = (result.Context.Response.StatusCode, await result.ReadAsTextAsync());
+        }));
+        return answer;
     }
 
     private async Task<bool> StoredAsync()
@@ -119,7 +131,7 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
                 "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."),
             ("no machine settings at all", () => f.Sandbox.Machine = null,
                 "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."),
-            ("a sandbox before protocol 3", () => f.Sandbox.Protocol = SandboxProtocol.Current - 1, "Update the sandbox to turn on containers."),
+            ("a sandbox before protocol 3", () => f.Sandbox.Protocol = UpdateAgentEndpoint.ContainersProtocol - 1, "Update the sandbox to turn on containers."),
             ("a sandbox that does not answer", () => f.Sandbox.Down = true, "The sandbox can't be reached, so containers can't be turned on."),
         })
         {
@@ -132,10 +144,71 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
             (await AuditAsync()).ShouldBeEmpty(case_);
         }
 
-        // Control: a current sandbox takes it.
-        f.Sandbox.Reset();
+        // Control: a sandbox at the protocol that brought the flag (3) takes it, and so does a later one: the check is not tied to the core's
+        // own protocol (while Current is 3 the two are the same; the protocol-3 case goes red the day Current moves on, were it tied).
+        UpdateAgentEndpoint.ContainersProtocol.ShouldBe(3);
+        foreach (var protocol in new[] { UpdateAgentEndpoint.ContainersProtocol, SandboxProtocol.Current + 1 })
+        {
+            f.Sandbox.Reset();
+            f.Sandbox.Protocol = protocol;
+            (await PutAsync(admin, Body(containers: true))).Status.ShouldBe(204, $"protocol {protocol}");
+            (await StoredAsync()).ShouldBeTrue();
+            (await PutAsync(admin, Body(containers: false))).Status.ShouldBe(204);
+        }
+    }
+
+    // ---- an untick ends what runs at once ----------------------------------------------------------------------
+
+    /// <summary>
+    /// Turning containers off stops each person's own workspace with the agent (the stop removes the machine; the next command makes one
+    /// with the normal seal). Turning them on, a repeat and a save that does not say stop nothing; another org's people are not touched.
+    /// </summary>
+    [Fact]
+    public async Task unticking_stops_each_persons_workspace_with_the_agent()
+    {
+        var admin = await AdminWithJulesAsync();
+        var amanda = (await f.AddPersonAsync(admin, "Amanda")).PersonId;
+        var outsider = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var otherOrg = Guid.NewGuid();
+            session.Insert(new Organization { Id = otherOrg, Name = "Other org" });
+            session.Insert(new Person { Id = outsider, OrgId = otherOrg, DisplayName = "Outsider", Role = OrgRole.Admin, HasLogin = true });
+            await session.SaveChangesAsync();
+        }
+        // The stops of this test's people (the fixture's sandbox is shared by every test of the collection).
+        string[] keys = [WorkspaceKey.ForPerson(admin, "jules"), WorkspaceKey.ForPerson(amanda, "jules"), WorkspaceKey.ForPerson(outsider, "jules")];
+        List<string> Stopped() => [.. f.Sandbox.Stopped.Where(keys.Contains)];
+
         (await PutAsync(admin, Body(containers: true))).Status.ShouldBe(204);
-        (await StoredAsync()).ShouldBeTrue();
+        Stopped().ShouldBeEmpty("ticking stopped a workspace");
+
+        (await PutAsync(admin, Body(containers: false))).Status.ShouldBe(204);
+        Stopped().ShouldBe([keys[0], keys[1]], ignoreOrder: true);
+
+        f.Sandbox.Stopped.Clear();
+        (await PutAsync(admin, Body(containers: false))).Status.ShouldBe(204);
+        (await PutAsync(admin, Body(name: "Jules II"))).Status.ShouldBe(204);
+        Stopped().ShouldBeEmpty("a save that changed nothing stopped a workspace");
+    }
+
+    /// <summary>The decision itself, as a pure function: which stops each change returns.</summary>
+    [Fact]
+    public void put_returns_a_stop_per_person_only_when_containers_go_off()
+    {
+        var caller = new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin };
+        var people = new AgentOrgPeople([caller.Id, Guid.NewGuid()]);
+        AgentDefinition Agent(bool on) => new() { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = on };
+        var clock = TimeProvider.System;
+        var off = new UpdateAgent("Jules", "", "echo", "echo-1", Containers: false);
+        var on = new UpdateAgent("Jules", "", "echo", "echo-1", Containers: true);
+        var unsaid = new UpdateAgent("Jules", "", "echo", "echo-1");
+
+        var (_, _, stops) = UpdateAgentEndpoint.Put(off, Agent(true), people, caller, clock);
+        stops.ShouldBe(people.Ids.Select(p => (object)new StopWorkspace(WorkspaceKey.ForPerson(p, "jules"))).ToList());
+        UpdateAgentEndpoint.Put(on, Agent(false), people, caller, clock).Item3.ShouldBeEmpty("ticking returned stops");
+        UpdateAgentEndpoint.Put(off, Agent(false), people, caller, clock).Item3.ShouldBeEmpty("an untick of an unticked agent returned stops");
+        UpdateAgentEndpoint.Put(unsaid, Agent(true), people, caller, clock).Item3.ShouldBeEmpty("a save that did not say returned stops");
     }
 
     [Fact]

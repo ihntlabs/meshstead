@@ -815,17 +815,26 @@ and a change there go together.
 - **Containers in an agent's machine.** Off for every agent until an admin ticks it on that agent (the agent's
   `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
-  service on `network_mode: host`; `-p` publishing is ignored). A shared room's workspace has none. What the box opens: the
-  machine may make user namespaces and mounts (`mount`, `pivot_root`, `setns`) and its `/proc` is not masked, so the wall
-  between the agent and this computer's kernel is thinner: **keep the host kernel patched**. It still has no network of its
-  own (builds and pulls go through the workspace's proxy and the network switch), no `SYS_ADMIN` or `NET_ADMIN`, no device,
-  the same memory, process and CPU limits, and the kernel keyring, `bpf` and `io_uring` stay refused. Nested images live in
-  the machine's writable layer with the `vfs` driver, which stores every layer whole (a 250 MB image can take about 900 MB),
-  so watch the disk warning; an undo keeps them, a replacement of the machine removes them. Files a nested container writes
-  into `/workspace` as a non-root user are owned by a high uid (20000 and up). Unticking replaces the machine with the normal
-  seal at the agent's next command there (only `/workspace` is kept). The box is refused while the sandbox cannot be reached,
-  is older than the core, or runs a runtime image built before containers (`The sandbox's runtime image is from before
-  containers; rebuild it (see the README) to turn them on.`): rebuild the runtime image (step 4 of "The sandbox") and
+  service on `network_mode: host`; `-p` publishing is ignored). A shared room's workspace has none. What the box opens:
+  that machine may make user namespaces (with mount namespaces), and inside one the agent holds every capability over the
+  namespaces it makes, so it can mount file systems and `pivot_root` there (`mount`, `pivot_root`, `setns`); its `/proc`
+  is not masked, so it can read more of the host kernel's own status files, though not kernel memory, and it still cannot
+  change the host's kernel settings. Those are the kernel interfaces most Linux privilege-escalation bugs of recent years
+  went through, so the wall between the agent and this computer is thinner: **keep the host kernel patched**, and tick the
+  box only for an agent whose work needs containers. What stays: a new cgroup or network namespace is refused (nested
+  containers share the machine's), so the agent cannot raise its machine's memory, process or CPU limits and has no network
+  stack of its own to configure; the machine has no network interface (builds and pulls go through the workspace's proxy,
+  the guard and the network switch), no `SYS_ADMIN` or `NET_ADMIN` over the machine itself, no device, and the same
+  memory, process and CPU limits for everything inside it (a nested container's own `--memory` is
+  not enforced; the machine's cap is); the kernel keyring, `bpf`, `io_uring` and the new mount API stay refused. Nested
+  images live in the machine's writable layer with the `vfs` driver, which stores every layer whole (a 250 MB image can take
+  about 900 MB), so watch the disk warning; an undo keeps them, a replacement of the machine removes them. Files a nested
+  container writes into `/workspace` as a non-root user are owned by a high uid (20000 and up). Unticking ends what runs in
+  that agent's machines at once; each is made again with the normal seal at its next command (only `/workspace` is kept).
+  Untick the box before downgrading the core below this version: an older core sends no flag, so a machine with containers
+  would keep them. The box is refused while the sandbox cannot be reached, is older than its protocol 3, or runs a runtime
+  image built before containers (`The sandbox's runtime image is from before containers; rebuild it (see the README) to
+  turn them on.`): rebuild the runtime image (step 4 of "The sandbox") and
   restart the sandbox service. Nothing else is needed: no new setting, account or install step.
 - **Limits.** 2 GB of memory, 2 CPUs, 1024 processes and a 512 MB `/tmp` per container (see "Memory" below). A command
   runs for up to 180 seconds by default. An admin can raise an agent's command time (Agents → Command time, `CommandSeconds`,

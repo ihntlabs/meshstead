@@ -13,10 +13,10 @@ public class SeccompProfileTests
     // Every literal below is written out here on purpose: none is read back from the code or the generator under test.
     const string ReviewedHash = "18d90acc2c03d41c0c4f85573f4c86e5da5011d420547ef2c426e819a8080376";
     const string UpstreamHash = "886ae167646b7e5db381ecf7c31e6de720a8e8da15cf3202fe1f67f424af2b75";
-    const string MachineReviewedHash = "a9e92b1f0be6b9bd4393da908851f23fd3d800cd1a384edc534eb3c359f4e875";
+    const string MachineReviewedHash = "e2a421b5aa5a48965800b26a843ab47b794cc1b1b168ab20268c890886993cd9";
 
-    // What a machine's profile allows on top of the pinned one: the four mount calls a nested container needs.
-    static readonly string[] MachineAllowed = ["mount", "pivot_root", "setns", "umount2"];
+    // What a machine's profile allows on top of the pinned one, whatever the arguments: the three mount calls a nested container needs.
+    static readonly string[] MachineAllowed = ["mount", "pivot_root", "umount2"];
 
     static readonly string[] Refused =
     [
@@ -222,14 +222,14 @@ public class SeccompProfileTests
             "`make-profile.py --machine`, check every machine row in this class, and run MachineProbeTests and the network " +
             "tests (MESHSTEAD_TEST_NETWORK=1) before updating this hash.";
         Convert.ToHexStringLower(SHA256.HashData(bytes)).ShouldBe(MachineReviewedHash, message);
-        bytes.Length.ShouldBe(19079, message);
+        bytes.Length.ShouldBe(20947, message);
         SeccompProfile.Machine.FileName.ShouldBe("seccomp-" + MachineReviewedHash[..16] + ".json");
         SeccompProfile.Machine.FileName.ShouldNotBe(SeccompProfile.Embedded.FileName);
     }
 
-    /// <summary>The same document as the pinned profile in every key and every rule but rules 32 to 34.</summary>
+    /// <summary>The same document as the pinned profile in every key and every rule but rules 32 to 39 (the pinned 32 to 34).</summary>
     [Fact]
-    public void the_machine_profile_is_the_pinned_one_but_for_three_rules()
+    public void the_machine_profile_is_the_pinned_one_but_for_its_own_rules()
     {
         var machine = Machine();
         var pinned = Profile();
@@ -239,9 +239,10 @@ public class SeccompProfileTests
 
         var rules = Rules(machine);
         var pinnedRules = Rules(pinned);
-        rules.Count.ShouldBe(35);
-        foreach (var i in Enumerable.Range(0, 31).Append(34))
+        rules.Count.ShouldBe(40);
+        foreach (var i in Enumerable.Range(0, 31))
             JsonNode.DeepEquals(rules[i], pinnedRules[i]).ShouldBeTrue($"{Describe(i + 1, rules[i])} differs from the pinned profile");
+        JsonNode.DeepEquals(rules[39], pinnedRules[34]).ShouldBeTrue("the last rule (clone3) differs from the pinned profile's");
     }
 
     [Fact]
@@ -254,9 +255,9 @@ public class SeccompProfileTests
              "action": "SCMP_ACT_ERRNO", "errnoRet": 1, "args": [],
              "comment": "meshstead: refused whatever the capabilities"}
             """, "rule 32");
-        foreach (var name in Refused.Except(MachineAllowed))
+        foreach (var name in Refused.Except(MachineAllowed).Except(["setns"]))
             RuleNumbersNaming(machine, name).ShouldBe([32], $"{name} must be named by rule 32 alone");
-        RuleNumbersNaming(machine, "clone3").ShouldBe([35], "clone3 stays not implemented");
+        RuleNumbersNaming(machine, "clone3").ShouldBe([40], "clone3 stays not implemented");
         foreach (var name in new[] { "io_uring_setup", "io_uring_enter", "io_uring_register" })
             RuleNumbersNaming(machine, name).ShouldBeEmpty($"{name} must stay unlisted, so it gets the default answer");
     }
@@ -267,17 +268,45 @@ public class SeccompProfileTests
         var machine = Machine();
         var rules = Rules(machine);
         ShouldBeExactly(rules[32], """
-            {"names": ["mount", "pivot_root", "setns", "umount2"], "action": "SCMP_ACT_ALLOW", "args": [],
+            {"names": ["mount", "pivot_root", "umount2"], "action": "SCMP_ACT_ALLOW", "args": [],
              "comment": "meshstead machine: mounts in namespaces of its own"}
             """, "rule 33");
-        ShouldBeExactly(rules[33], """
-            {"names": ["clone", "unshare"], "action": "SCMP_ACT_ALLOW", "args": [],
-             "comment": "meshstead machine: user namespaces allowed"}
-            """, "rule 34");
         foreach (var name in MachineAllowed)
             RuleNumbersNaming(machine, name).ShouldBe([33], $"{name} must be named by rule 33 alone");
+    }
+
+    /// <summary>
+    /// A new user namespace (and mount, pid, ipc and uts) is allowed, a new cgroup or network namespace is not, by clone, unshare or setns:
+    /// each flag on its own masked rule, so a combined flags word (user and cgroup) is refused too. Agent-machine plan, Task 4 fix round:
+    /// with a cgroup namespace of its own, root in a nested user namespace mounted cgroup2 read-write and raised the machine's memory.max.
+    /// </summary>
+    [Fact]
+    public void the_machine_profile_refuses_a_new_cgroup_or_network_namespace()
+    {
+        var machine = Machine();
+        var rules = Rules(machine);
+        const long cgroup = 0x02000000, network = 0x40000000;
+        foreach (var (first, names, index) in new[] { (34, """["clone", "unshare"]""", 0), (37, """["setns"]""", 1) })
+        {
+            ShouldBeExactly(rules[first - 1], $$"""
+                {"names": {{names}}, "action": "SCMP_ACT_ALLOW",
+                 "args": [{"index": {{index}}, "value": {{cgroup | network}}, "valueTwo": 0, "op": "SCMP_CMP_MASKED_EQ"}],
+                 "comment": "meshstead machine: allowed without a new cgroup or network namespace"}
+                """, $"rule {first}");
+            ShouldBeExactly(rules[first], $$"""
+                {"names": {{names}}, "action": "SCMP_ACT_ERRNO", "errnoRet": 1,
+                 "args": [{"index": {{index}}, "value": {{cgroup}}, "valueTwo": {{cgroup}}, "op": "SCMP_CMP_MASKED_EQ"}],
+                 "comment": "meshstead machine: no cgroup namespace"}
+                """, $"rule {first + 1}");
+            ShouldBeExactly(rules[first + 1], $$"""
+                {"names": {{names}}, "action": "SCMP_ACT_ERRNO", "errnoRet": 1,
+                 "args": [{"index": {{index}}, "value": {{network}}, "valueTwo": {{network}}, "op": "SCMP_CMP_MASKED_EQ"}],
+                 "comment": "meshstead machine: no network namespace"}
+                """, $"rule {first + 2}");
+        }
         foreach (var name in Filtered)
-            RuleNumbersNaming(machine, name).ShouldBe([34], $"{name} must be named by rule 34 alone");
+            RuleNumbersNaming(machine, name).ShouldBe([34, 35, 36], $"{name} must be named by rules 34 to 36 alone");
+        RuleNumbersNaming(machine, "setns").ShouldBe([37, 38, 39], "setns must be named by rules 37 to 39 alone");
     }
 
     /// <summary>Both committed files are the generator's output, and the flag changes nothing of the pinned one.</summary>

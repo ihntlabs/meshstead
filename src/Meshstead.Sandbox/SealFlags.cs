@@ -36,7 +36,8 @@ enum SealProfile
     /// <summary>
     /// A person's own workspace whose agent an admin allowed containers inside its machine (<c>p-</c> with the flag <c>n=1</c>):
     /// <see cref="Private"/>, plus <c>SYS_CHROOT</c> in its bounding set (image unpacking and a build's <c>COPY</c>), the machine
-    /// seccomp profile (<see cref="SeccompProfile.Machine"/>: user namespaces, <c>mount</c>, <c>pivot_root</c>, <c>setns</c>) in place
+    /// seccomp profile (<see cref="SeccompProfile.Machine"/>: user namespaces, <c>mount</c>, <c>pivot_root</c>, <c>setns</c>; never a new
+    /// cgroup or network namespace, so nested containers share the machine's and its limits cannot be raised) in place
     /// of the pinned one, and <c>unmask=/proc/*</c> (a nested container mounts its own <c>/proc</c>). Nothing else: still no network,
     /// no <c>SYS_ADMIN</c> or <c>NET_ADMIN</c>, no device; the keyring, <c>bpf</c>, <c>io_uring</c> and the new mount API stay refused.
     /// </summary>
@@ -313,8 +314,9 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// The first flag the container differs in, by name (never a value), or null when it matches. <paramref name="containers"/> is
     /// the flag it is held to: a container whose <see cref="MachineLabel"/> says another, or says something unreadable, differs; one with
     /// no label reads as <c>n=0</c>. The flag also picks the set (<see cref="ProfileOf(string, bool)"/>): a machine must hold the machine
-    /// seccomp profile and <c>SYS_CHROOT</c>, and a private container neither of them nor <see cref="Unmask"/>. Inspect does not report
-    /// <see cref="Unmask"/>, so on a machine it is allowed, not required.
+    /// seccomp profile and <c>SYS_CHROOT</c>, and a private container neither of them. Inspect does not report <see cref="Unmask"/>
+    /// (Podman 5.7), so it cannot be checked either way: on a machine a reported one is allowed, not required; elsewhere a reported one
+    /// differs, and an unreported one would not be seen (only the sandbox creates these containers).
     /// </summary>
     public string? Difference(ContainerInspectResponse inspect, string key, bool containers)
     {

@@ -959,7 +959,6 @@
       "names": [
         "mount",
         "pivot_root",
-        "setns",
         "umount2"
       ],
       "action": "SCMP_ACT_ALLOW",
@@ -972,8 +971,96 @@
         "unshare"
       ],
       "action": "SCMP_ACT_ALLOW",
-      "args": [],
-      "comment": "meshstead machine: user namespaces allowed"
+      "args": [
+        {
+          "index": 0,
+          "value": 1107296256,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: allowed without a new cgroup or network namespace"
+    },
+    {
+      "names": [
+        "clone",
+        "unshare"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 0,
+          "value": 33554432,
+          "valueTwo": 33554432,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: no cgroup namespace"
+    },
+    {
+      "names": [
+        "clone",
+        "unshare"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 0,
+          "value": 1073741824,
+          "valueTwo": 1073741824,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: no network namespace"
+    },
+    {
+      "names": [
+        "setns"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 1107296256,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: allowed without a new cgroup or network namespace"
+    },
+    {
+      "names": [
+        "setns"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 1,
+          "value": 33554432,
+          "valueTwo": 33554432,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: no cgroup namespace"
+    },
+    {
+      "names": [
+        "setns"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 1,
+      "args": [
+        {
+          "index": 1,
+          "value": 1073741824,
+          "valueTwo": 1073741824,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "meshstead machine: no network namespace"
     },
     {
       "names": [

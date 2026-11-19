@@ -7,6 +7,8 @@ using Meshstead.Providers;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Lifecycle;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -19,6 +21,9 @@ namespace Meshstead.Web.Admin;
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null);
 
+/// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
+public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
+
 public static class UpdateAgentEndpoint
 {
     /// <summary>Turning containers on over a sandbox whose runtime image has no <c>meshstead.containers=1</c> label (its <see cref="MachineInfo"/>).</summary>
@@ -26,21 +31,30 @@ public static class UpdateAgentEndpoint
         "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on.";
     /// <summary>Turning containers on while the sandbox does not answer (or none is set up).</summary>
     public const string SandboxUnreachable = "The sandbox can't be reached, so containers can't be turned on.";
-    /// <summary>Turning containers on over a sandbox from before protocol 3, which ignores the container flag.</summary>
+    /// <summary>Turning containers on over a sandbox from before <see cref="ContainersProtocol"/>, which ignores the container flag.</summary>
     public const string SandboxTooOld = "Update the sandbox to turn on containers.";
+
+    /// <summary>
+    /// The sandbox protocol that brought the container flag (<see cref="MachineHeader"/>): a sandbox at it or later honours it. Fixed, not
+    /// <see cref="SandboxProtocol.Current"/>, so a later protocol does not refuse a sandbox that honours the flag.
+    /// </summary>
+    public const int ContainersProtocol = 3;
 
     /// <summary>
     /// The agent the id names in the caller's org, or the fixed 404 (<see cref="Refusals.NotFound"/>), the same bytes for an id that names
     /// nothing and for another org's agent (not told apart; skill wolverine-http-return-types: a <c>ProblemDetails</c> first in a
     /// <c>LoadAsync</c> tuple). The caller is the caller middleware's (<c>[NotBody] Person caller</c>); the admin policy has already refused
-    /// anyone else, so a member never reaches this.
+    /// anyone else, so a member never reaches this. With it, the ids of the org's people (<see cref="AgentOrgPeople"/>), whose workspaces an
+    /// untick stops.
     /// </summary>
     // Idiom deviation: the agent is not loaded with [Entity] (skill wolverine-handlers-declarative-persistence): another org's agent must be
     // the same 404 as a missing one, which [Entity] alone cannot tell; this is the org check AdminPauseJobEndpoint.LoadAsync makes.
-    public static async Task<(ProblemDetails, AgentDefinition?)> LoadAsync(string id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<(ProblemDetails, AgentDefinition?, AgentOrgPeople?)> LoadAsync(string id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
-        return agent is null || agent.OrgId != caller.OrgId ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, agent);
+        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        var people = await session.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToListAsync(ct);
+        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. people]));
     }
 
     /// <summary>
@@ -67,20 +81,25 @@ public static class UpdateAgentEndpoint
         {
             return Refusals.Conflict(SandboxUnreachable);
         }
-        if (status.Protocol < SandboxProtocol.Current) return Refusals.Conflict(SandboxTooOld);
+        if (status.Protocol < ContainersProtocol) return Refusals.Conflict(SandboxTooOld);
         return status.Machine is { ImageHasContainers: true } ? null : Refusals.Conflict(ImageWithoutContainers);
     }
 
     /// <summary>
     /// Saves an agent of the caller's org (the one <see cref="LoadAsync"/> found), stored in the endpoint's one commit
     /// (<see cref="Storage.Store{T}"/>). When the container flag changes it also leaves one <see cref="AgentAudit"/> row (who and when, ids
-    /// only) in the same commit; a request that leaves it out or sets it to what it is leaves none. The core sends the stored flag to the
-    /// sandbox on every request for the agent's workspaces (<see cref="MartenMachineFlags"/>), so the next one after an untick replaces the
-    /// machine with the normal seal. Admin only. 204.
+    /// only) in the same commit; a request that leaves it out or sets it to what it is leaves none. Turning containers off also sends, in
+    /// that commit (the outbox), one <see cref="StopWorkspace"/> for each person's own workspace with the agent: the sandbox removes each
+    /// machine, which ends what runs in it at once, as turning workspace network off cuts its connections. The stop's request already
+    /// carries the new <c>n=0</c> (the core sends the stored flag on every request, <see cref="MartenMachineFlags"/>), and the next command
+    /// makes a machine with the normal seal. A stop the sandbox does not answer is not retried (<see cref="StopWorkspaceHandler"/>): that
+    /// machine is replaced at its next command, and a restart of the sandbox stops every machine anyway. Turning them on sends nothing.
+    /// Admin only. 204.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/agents/{id}"), EmptyResponse]
-    public static (Store<AgentDefinition>, IStorageAction<AgentAudit>) Put(UpdateAgent cmd, [NotBody] AgentDefinition agent, [NotBody] Person caller, TimeProvider clock)
+    public static (Store<AgentDefinition>, IStorageAction<AgentAudit>, OutgoingMessages) Put(UpdateAgent cmd, [NotBody] AgentDefinition agent,
+        [NotBody] AgentOrgPeople people, [NotBody] Person caller, TimeProvider clock)
     {
         agent.DisplayName = cmd.DisplayName.Trim();
         agent.Soul = cmd.Soul ?? "";
@@ -93,8 +112,9 @@ public static class UpdateAgentEndpoint
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;
+        OutgoingMessages stops = changed && !containers ? [.. people.Ids.Select(person => new StopWorkspace(WorkspaceKey.ForPerson(person, agent.Id)))] : [];
         return (Storage.Store(agent), changed
             ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))
-            : Storage.Nothing<AgentAudit>());
+            : Storage.Nothing<AgentAudit>(), stops);
     }
 }

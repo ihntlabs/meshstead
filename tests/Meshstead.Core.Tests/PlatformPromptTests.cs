@@ -39,7 +39,7 @@ public class PlatformPromptTests
 
     /// <summary>The containers sentences of an agent an admin ticked (the agent-machine plan, Task 4; podman-compose kept, Task 1 row 8 passed).</summary>
     private const string ContainersOnText =
-        "In your own workspace you can build and run containers with podman (and podman-compose, with every service on network_mode: host). They share your machine's network, memory and disk: builds and pulls go through your workspace's network like any command, -p publishing is ignored (a container's server is on your machine's localhost), and the images live in the machine, so an undo or a replacement removes them.";
+        "In your own workspace you can build and run containers with podman (and podman-compose, with every service on network_mode: host). They share your machine's network, memory and disk: builds and pulls go through your workspace's network like any command, -p publishing is ignored (a container's server is on your machine's localhost), and the images live in the machine: an undo keeps them, and they are gone when the machine is replaced.";
 
     private const string WorkspaceText = WorkspaceHead + ContainersOffText + WorkspaceTail;
     private const string WorkspaceWithContainersText = WorkspaceHead + ContainersOnText + WorkspaceTail;
