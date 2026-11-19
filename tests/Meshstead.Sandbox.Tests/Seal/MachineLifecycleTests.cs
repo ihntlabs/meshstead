@@ -233,8 +233,11 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var stopped = await Inspect(id);
         stopped.State.Running.ShouldBeFalse();
         spy.Starts.Clear();
+        // A slow start: a second command that got the key's lock while it is under way would see the machine still stopped.
+        spy.StartDelay = TimeSpan.FromSeconds(2);
 
         var runs = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => PodmanFixture.Bash(runner, key, "echo ok")));
+        spy.StartDelay = TimeSpan.Zero;
         foreach (var r in runs) r.Stdout.ShouldBe("ok\n", r.Stderr);
         (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id);
         spy.Starts.Count(s => s == id).ShouldBe(1, "the machine was started more than once");
@@ -681,16 +684,28 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         public System.Collections.Concurrent.ConcurrentQueue<ContainersListParameters> SizeLists { get; } = new();
         /// <summary>A list that asks for sizes fails, as an engine that cannot walk the layers in time.</summary>
         public volatile bool FailSizes;
+        /// <summary>How long each start waits before the engine is asked.</summary>
+        public TimeSpan StartDelay { get; set; }
 
         private object Record(MethodInfo method, object[] args)
         {
-            if (method.Name == nameof(IContainerOperations.StartContainerAsync) && args?[0] is string id) Starts.Enqueue(id);
+            if (method.Name == nameof(IContainerOperations.StartContainerAsync) && args?[0] is string id)
+            {
+                Starts.Enqueue(id);
+                if (StartDelay > TimeSpan.Zero) return DelayedAsync(StartDelay, () => (Task<bool>)method.Invoke(_inner.Containers, args));
+            }
             if (method.Name == nameof(IContainerOperations.ListContainersAsync) && args?[0] is ContainersListParameters { Size: true } list)
             {
                 SizeLists.Enqueue(list);
                 if (FailSizes) return Task.FromException<IList<ContainerListResponse>>(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
             }
             return null;
+        }
+
+        private static async Task<bool> DelayedAsync(TimeSpan delay, Func<Task<bool>> then)
+        {
+            await Task.Delay(delay);
+            return await then();
         }
 
         public ResolvedClientOptions Options => _inner.Options;
