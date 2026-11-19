@@ -131,7 +131,11 @@ const containersRefusal = (view: SandboxView | undefined, failed: boolean): stri
 const refusal = computed(() => containersRefusal(sandboxQuery.data.value, sandboxQuery.isError.value))
 // Only turning containers ON needs the sandbox (the server never asks it for an untick), so an agent that has them on keeps an enabled box
 // whatever the sandbox says, and one that has them off is locked while the sandbox can't take them (or hasn't answered yet).
-const containersLocked = computed(() => !loadedContainers.value && (sandboxQuery.isPending.value || refusal.value !== null))
+// A box that is ticked is never locked, so a status that turns bad after the tick (a refetch on focus) cannot trap an unsaved tick: unticking
+// goes back to the loaded value, which needs nothing from the sandbox.
+const containersLocked = computed(() => !loadedContainers.value && !form.value.containers && (sandboxQuery.isPending.value || refusal.value !== null))
+// The sentence shows whenever turning containers on would be refused, so a ticked box also says why its save will be.
+const showRefusal = computed(() => !loadedContainers.value && refusal.value !== null)
 
 function toggleTool(name: string) {
   const i = form.value.tools.indexOf(name)
@@ -171,11 +175,13 @@ function suggestRole(summary: string) {
 const saveAgent = useMutation({
   mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
   onSuccess: (_result, { id, input }) => {
-    if (input.containers !== undefined) loadedContainers.value = input.containers
+    // The form may show another agent by now (a save does not block switching): its state is not this save's to change.
+    const showing = form.value.id === id
+    if (showing && input.containers !== undefined) loadedContainers.value = input.containers
     void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
     void chat.loadDirectory()
     toast.success(`${input.displayName} saved.`)
-    editing.value = id
+    if (showing) editing.value = id
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
 })
@@ -332,12 +338,12 @@ function save() {
                   id="agent-containers"
                   v-model="form.containers"
                   :disabled="containersLocked"
-                  :aria-describedby="containersLocked && refusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
+                  :aria-describedby="showRefusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
                 />
                 <span class="font-semibold">Containers in its machine</span>
               </label>
-              <FieldDescription id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated.</FieldDescription>
-              <FieldDescription v-if="containersLocked && refusal" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
+              <FieldDescription id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
+              <FieldDescription v-if="showRefusal" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
             </Field>
             <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @update:role="suggestRole" @turn-on="addSuggestedTools" />
             <Field>
