@@ -51,7 +51,12 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         var path = Path.Join(folder, FileName);
         File.ReadAllBytes(path).ShouldBe(SeccompProfile.Embedded.Bytes.ToArray());
         File.GetUnixFileMode(path).ShouldBe(OwnerOnly);
-        // Beside it, a private workspace's two fixed /etc files, which the agent reads inside the container: 0644.
+        // Beside it, the machine profile (a machine's, Task 4 of the agent-machine plan), as only Podman reads it too.
+        var machine = Path.Join(folder, SeccompProfile.Machine.FileName);
+        runner.Seal.Profile.MachineHostPath.ShouldBe(machine);
+        File.ReadAllBytes(machine).ShouldBe(SeccompProfile.Machine.Bytes.ToArray());
+        File.GetUnixFileMode(machine).ShouldBe(OwnerOnly);
+        // And a private workspace's two fixed /etc files, which the agent reads inside the container: 0644.
         var hosts = runner.Seal.Profile.HostsHostPath;
         var hostname = runner.Seal.Profile.HostnameHostPath;
         var containerenv = runner.Seal.Profile.ContainerenvHostPath;
@@ -62,7 +67,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
             File.GetUnixFileMode(file).ShouldBe(OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead, file);
         // Written to temp files and renamed: nothing else is left in the folder.
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-            .ShouldBe(new[] { FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv) }.Order(StringComparer.Ordinal));
+            .ShouldBe(new[] { FileName, SeccompProfile.Machine.FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv) }.Order(StringComparer.Ordinal));
     }
 
     [Fact]

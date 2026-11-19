@@ -132,12 +132,12 @@ public sealed class PodmanFixture : IAsyncLifetime
     /// <summary>A person's own workspace key (<c>p-</c>): the private profile, with sudo.</summary>
     public static string NewPrivateKey() => WorkspaceKey.ForPerson(Guid.NewGuid(), "agent");
 
-    /// <summary>A key of the kind named: <c>shared</c>, <c>scratch</c> or <c>private</c>.</summary>
+    /// <summary>A key of the kind named: <c>shared</c>, <c>scratch</c>, <c>private</c> or <c>machine</c> (a private key; its container flag is the caller's to set).</summary>
     public static string NewKey(string kind) => kind switch
     {
         "shared" => NewKey(),
         "scratch" => WorkspaceKey.ForScratch(Guid.NewGuid()),
-        "private" => NewPrivateKey(),
+        "private" or "machine" => NewPrivateKey(),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 

@@ -164,9 +164,6 @@ public class AdminAnswerTests
         (typeof(AgentPlatformPromptEndpoint), nameof(AgentPlatformPromptEndpoint.Get), typeof(PlatformPromptView), typeof(Api.AgentPlatformPromptTests),
             nameof(Api.AgentPlatformPromptTests.shows_the_blocks_that_apply_to_this_agent),
             "Answers the product's own prompt sentences with placeholders, built from the agent's definition; no chat, job or person content."),
-        (typeof(UpdateAgentEndpoint), nameof(UpdateAgentEndpoint.Put), null, typeof(Api.AgentTests),
-            nameof(Api.AgentTests.admin_edits_agent),
-            "Answers 204 No Content or 404, never a body."),
     ];
 
     // ---- finding the endpoints ----

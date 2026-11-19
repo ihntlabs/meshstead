@@ -35,7 +35,8 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The host's flags read the store, not the tools module's default that sends nothing; and each stored flag, for a person's key, is the
-    /// header on the wire: on and off. A key of an agent that is not stored, and a room's key, send none.
+    /// header on the wire: on and off. A key of an agent that is not stored sends off (the agent-machine plan, Task 4, ruling F5), and a
+    /// room's key sends none.
     /// </summary>
     [Fact]
     public async Task the_stored_flag_of_the_agent_is_the_header_on_the_wire()
@@ -57,7 +58,7 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
         await client.StopAsync(WorkspaceKey.ForPerson(person, "ghost"), default);
         await client.StopAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default);
 
-        sandbox.Seen.Select(s => s.Machine).ShouldBe(["n=1", "n=0", null, null]);
+        sandbox.Seen.Select(s => s.Machine).ShouldBe(["n=1", "n=0", "n=0", null]);
         sandbox.Seen.ShouldAllBe(s => s.Path.EndsWith("/stop", StringComparison.Ordinal));
 
         // The flag is read each time, not once: an admin's change (here, straight in the store) is the next request's header.
@@ -72,9 +73,12 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
         sandbox.Seen.Last().Machine.ShouldBe("n=0");
     }
 
-    /// <summary>The agent's id is the key's part after the person's digits, and only a person's key has one; the flag defaults to off for an agent stored without it.</summary>
+    /// <summary>
+    /// The agent's id is the key's part after the person's digits, and only a person's key has one; the flag defaults to off for an agent
+    /// stored without it, and an agent the store answers it does not have reads as off too (ruling F5: the safer machine, never no header).
+    /// </summary>
     [Fact]
-    public async Task only_a_persons_key_names_an_agent_and_a_missing_agent_has_no_flag()
+    public async Task only_a_persons_key_names_an_agent_and_a_missing_agent_reads_off()
     {
         var store = f.Host.DocumentStore();
         await using (var session = store.LightweightSession())
@@ -86,7 +90,7 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
         var person = Guid.NewGuid();
 
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "boxy"), default)).ShouldBe(true);
-        (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "ghost"), default)).ShouldBeNull();
+        (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "ghost"), default)).ShouldBe(false);
         (await flags.ForKeyAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default)).ShouldBeNull();
         (await flags.ForKeyAsync(WorkspaceKey.ForScratch(Guid.NewGuid()), default)).ShouldBeNull();
         (await flags.ForKeyAsync("not-a-key", default)).ShouldBeNull();

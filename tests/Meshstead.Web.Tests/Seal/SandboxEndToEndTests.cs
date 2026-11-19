@@ -41,6 +41,13 @@ public sealed class RealSandbox : IAsyncLifetime
 
     public string Prefix { get; } = "mstest-" + Guid.NewGuid().ToString("N")[..8];
     public ISandboxClient Client { get; private set; } = null!;
+    /// <summary>The engine the sandbox runs on (a row copies a nested image into a machine with it).</summary>
+    public IDockerClient Docker => _docker ?? throw new InvalidOperationException("The real sandbox has not started.");
+    /// <summary>
+    /// The agents' container flags the client sends (<see cref="MachineHeaderHandler"/>, as the host's own sandbox client does); unset, none
+    /// is sent and every machine is made with the flag off. A row that needs the host's sets it to the host's <see cref="IMachineFlags"/>.
+    /// </summary>
+    public IMachineFlags? Flags { get; set; }
     /// <summary>The core's egress listener, <c>host:port</c>; unset, an address nothing listens on (every connection is a 502).</summary>
     public string? EgressCore { get; init; }
 
@@ -63,7 +70,10 @@ public sealed class RealSandbox : IAsyncLifetime
         builder.Logging.ClearProviders();
         _host = await AlbaHost.For(builder, SandboxHost.Configure);
 
-        var http = _host.Server.CreateClient();
+        var http = new HttpClient(new MachineHeaderHandler(new FlagsOf(this)) { InnerHandler = _host.Server.CreateHandler() })
+        {
+            BaseAddress = _host.Server.BaseAddress,
+        };
         // The client's own deadlines are the only ones (SandboxClient's contract); its base address ends in a slash.
         http.Timeout = Timeout.InfiniteTimeSpan;
         Client = new SandboxClient(http, Options.Create(new SandboxOptions { Url = http.BaseAddress!.ToString(), Token = Token }), TimeProvider.System);
@@ -104,6 +114,12 @@ public sealed class RealSandbox : IAsyncLifetime
             catch (Exception e) { failures.Add($"volume {v.Name}: {e.GetType().Name}"); }
         if (failures.Count > 0)
             throw new InvalidOperationException($"Left on Podman after the end-to-end tests ({prefix}): {string.Join("; ", failures)}");
+    }
+
+    /// <summary>Whatever <see cref="Flags"/> is at the time of each request.</summary>
+    private sealed class FlagsOf(RealSandbox sandbox) : IMachineFlags
+    {
+        public Task<bool?> ForKeyAsync(string key, CancellationToken ct) => sandbox.Flags?.ForKeyAsync(key, ct) ?? Task.FromResult<bool?>(null);
     }
 
     /// <summary>As the seal suite finds it: <c>MESHSTEAD_TEST_PODMAN</c>, else the user's own Podman socket.</summary>

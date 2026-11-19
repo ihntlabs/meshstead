@@ -278,8 +278,8 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Task 1.3, Admin (every endpoint file in Meshstead.Web/Admin that takes a caller): the files' routes by intent. The six that
         // read no caller (the provider list, provider settings, a provider's models and its delete, the usage and the
-        // soul templates) take none, so the middleware is on none of them. UpdateAgent, AgentPlatformPrompt and ReissueInvite
-        // get only the caller here (their loads are Task 2.4).
+        // soul templates) take none, so the middleware is on none of them. AgentPlatformPrompt and ReissueInvite get only the
+        // caller here (their loads are Task 2.4); UpdateAgent's loader takes it (agent-machine plan, Task 4).
         "DELETE /api/admin/network/{destinationId}",       // RemoveNetworkDestinationEndpoint
         "DELETE /api/admin/standing-approvals/{handle}",   // AdminRevokeStandingApprovalEndpoint
         "GET /api/admin/jobs",                             // AdminJobsEndpoint

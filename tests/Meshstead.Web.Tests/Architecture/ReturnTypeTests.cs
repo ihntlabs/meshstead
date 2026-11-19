@@ -39,9 +39,8 @@ public class ReturnTypeTests
     /// </summary>
     private static readonly (string File, Type Endpoint, string Method)[] Allowed =
     [
-        // Task 2.4 converts these two: a hand load with an empty 404.
+        // Task 2.4 converts this one: a hand load with an empty 404.
         ("Admin/AgentPlatformPrompt.cs", typeof(AgentPlatformPromptEndpoint), nameof(AgentPlatformPromptEndpoint.Get)),
-        ("Admin/UpdateAgent.cs", typeof(UpdateAgentEndpoint), nameof(UpdateAgentEndpoint.Put)),
         // Raw WebAuthn JSON from Identity; the registration's titled 500s, which only Identity's writes reach.
         ("Auth/PasskeyRegister.cs", typeof(PasskeyRegisterEndpoint), nameof(PasskeyRegisterEndpoint.Post)),
         ("Auth/PasskeyRegisterOptions.cs", typeof(PasskeyRegisterOptionsEndpoint), nameof(PasskeyRegisterOptionsEndpoint.Post)),

@@ -31,6 +31,22 @@ public class PromptBuilderTests
     /// <summary>The listening note, which follows the "This turn" note in the one tail message.</summary>
     private static string ListeningPart(IList<ChatMessage> prompt) => prompt[^1].Text[prompt[^1].Text.IndexOf("## Listening", StringComparison.Ordinal)..];
 
+    /// <summary>The head carries the containers sentence of the agent's own flag (the agent-machine plan, Task 4): off unless an admin ticked it.</summary>
+    [Fact]
+    public void the_head_says_containers_run_only_for_an_agent_with_the_flag()
+    {
+        var plain = new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = "fake", Model = "m", Tools = ["terminal"] };
+        var boxy = new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = "fake", Model = "m", Tools = ["terminal"], MachineContainers = true };
+        var off = PromptBuilder.Build(Ctx(Jeff, Jeff), plain, Names, [], toolsOffered: true)[0].Text;
+        var on = PromptBuilder.Build(Ctx(Jeff, Jeff), boxy, Names, [], toolsOffered: true)[0].Text;
+
+        off.ShouldContain(PlatformPrompt.ContainersOff);
+        off.ShouldNotContain("you can build and run containers with podman");
+        on.ShouldContain("In your own workspace you can build and run containers with podman");
+        on.ShouldNotContain(PlatformPrompt.ContainersOff);
+        on.Replace(PlatformPrompt.ContainersOn, PlatformPrompt.ContainersOff).ShouldBe(off, "only the containers sentence differs");
+    }
+
     [Fact]
     public void optional_turn_adds_a_trailing_note_and_keeps_the_head()
     {

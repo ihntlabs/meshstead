@@ -85,6 +85,12 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>The warnings <see cref="StatusAsync"/> reports, as the sandbox service's own /status does.</summary>
     public IReadOnlyList<string> Warnings { get; set; } = [];
 
+    /// <summary>The machine settings <see cref="StatusAsync"/> reports: a current sandbox's, whose image can run containers (<see cref="CurrentMachine"/>); null as an older one.</summary>
+    public MachineInfo? Machine { get; set; } = CurrentMachine;
+
+    /// <summary>What a current sandbox with the defaults and a runtime image built for containers reports.</summary>
+    public static readonly MachineInfo CurrentMachine = new(2048, 0, 10240L * 1024 * 1024, ImageHasContainers: true);
+
     /// <summary>The zip of a workspace with no files: only the end-of-central-directory record, as the sandbox answers it.</summary>
     public static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
@@ -182,6 +188,7 @@ public sealed class FakeSandbox : ISandboxClient
         _real = null;
         Protocol = SandboxProtocol.Current;
         Warnings = [];
+        Machine = CurrentMachine;
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
@@ -356,7 +363,7 @@ public sealed class FakeSandbox : ISandboxClient
     {
         if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
-        return new SandboxStatus("test", true, Warnings, Protocol);
+        return new SandboxStatus("test", true, Warnings, Protocol, Machine);
     }
 
     /// <summary>As the route: the regular files' count and bytes; a workspace that is not there is zeros, and nothing is created.</summary>

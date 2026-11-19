@@ -81,9 +81,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         var first = await OnlyContainer(key);
         LabelOf(first).ShouldBe("n=1");
 
-        // A request that said n=0 and ran nothing (a usage, a fingerprint), then one that said nothing: the second clears what the first
-        // stored, so the next command is held to the machine's own label, not to the n=0 nobody asked a command to act on.
-        _runner.SetMachineFlag(key, false);
+        // A request that says nothing: the machine is held to its own label.
         _runner.SetMachineFlag(key, null);
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var after = await OnlyContainer(key);
@@ -115,6 +113,20 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         var fresh = PodmanFixture.NewPrivateKey();
         (await Run(fresh, "true")).ExitCode.ShouldBe(0);
         LabelOf(await OnlyContainer(fresh)).ShouldBe("n=0");
+
+        // A request that said n=1 and ran nothing (a usage, a fingerprint), then one that said nothing: the second clears what the first
+        // stored, so the next command is held to the machine's own label (n=0), not to the n=1 nobody asked a command to act on. (A stored
+        // n=0 is an untick, which a request without the header never clears: MachineProfileTests.unticking_recreates_with_the_normal_seal.)
+        var ticked = PodmanFixture.NewPrivateKey();
+        _runner.SetMachineFlag(ticked, false);
+        (await Run(ticked, "true")).ExitCode.ShouldBe(0);
+        var plain = await OnlyContainer(ticked);
+        _runner.SetMachineFlag(ticked, true);
+        _runner.SetMachineFlag(ticked, null);
+        (await Run(ticked, "true")).ExitCode.ShouldBe(0);
+        var still = await OnlyContainer(ticked);
+        still.ID.ShouldBe(plain.ID, "a request without the header left a stored n=1 standing");
+        LabelOf(still).ShouldBe("n=0");
     }
 
     // ---- the label is new: a machine from before it reads as n=0 ---------------------------------------------

@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
+using Marten;
+using Meshstead.Agents;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
@@ -432,6 +434,48 @@ python3 -m venv /workspace/v && /workspace/v/bin/pip install --no-index ./probem
         var answered = await RunAsync(fam.Jeff, fam.PJThread, "curl -s localhost:8000");
 
         answered.Content.ShouldBe("exit 0\nNetwork: no connections.\nhello from the dev server");
+    }
+
+    /// <summary>
+    /// Row 3 of the agent-machine plan's Task 4: with the agent's container flag on (stored, and sent by the host's own flags), a
+    /// <c>podman build</c> in the person's machine whose <c>RUN</c> step fetches from the index goes out through the workspace's proxy like
+    /// any command: the command's Network line names the index's host. The nested image is the pinned alpine, copied into the machine.
+    /// </summary>
+    [Fact]
+    public async Task a_nested_build_is_on_the_network_line()
+    {
+        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var jules = (await session.LoadAsync<AgentDefinition>("jules"))!;
+            jules.MachineContainers = true;
+            session.Store(jules);
+            await session.SaveChangesAsync();
+        }
+        net.Sandbox.Flags = f.Host.Services.GetRequiredService<IMachineFlags>();
+        try
+        {
+            var made = await RunAsync(fam.Jeff, fam.PJThread, "podman info --format '{{.Store.GraphDriverName}}'");
+            made.Content.ShouldBe("exit 0\nNetwork: no connections.\nvfs", "the machine was not made with containers");
+            await PinnedAlpine.UploadAsync(net.Sandbox.Docker, SandboxNames.Container(net.Sandbox.Prefix, WorkspaceKey.ForPerson(fam.Jeff, "jules")));
+            (await RunAsync(fam.Jeff, fam.PJThread, PinnedAlpine.Load)).Content.ShouldEndWith("loaded");
+
+            var built = await RunAsync(fam.Jeff, fam.PJThread, """
+mkdir -p /workspace/nb && cd /workspace/nb
+printf 'FROM alpine\nRUN wget -q -T 20 -O /dev/null http://pypi.test/ ; wget -q -T 20 --no-check-certificate -O /dev/null https://pypi.test/simple/ ; echo ran | tr a-z A-Z\n' > Dockerfile
+podman build --no-cache -t nested-build . 2>&1 | grep -cx RAN
+""");
+
+            var (exit, network, output) = Parts(built);
+            exit.ShouldBe("exit 0", built.Content);
+            output.Trim().ShouldBe("1", built.Content);
+            network.ShouldStartWith("Network: ", Case.Sensitive, built.Content);
+            network.ShouldContain("pypi.test:", Case.Sensitive, "the nested build's fetch is not on the Network line: " + built.Content);
+        }
+        finally
+        {
+            net.Sandbox.Flags = null;
+        }
     }
 
     /// <summary>

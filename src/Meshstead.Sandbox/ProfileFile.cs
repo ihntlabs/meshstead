@@ -16,6 +16,10 @@ namespace Meshstead.Sandbox;
 /// <see cref="Hosts"/>, <see cref="Hostname"/> and an empty <c>/run/.containerenv</c>, each named by its hash too, so a
 /// container bound to other bytes differs from the seal.
 /// </para>
+/// <para>
+/// And the machine profile (<see cref="SeccompProfile.Machine"/>), the one a <see cref="SealProfile.Machine"/> container is created
+/// under, written beside the pinned one the same way: <see cref="MachineSecurityOption"/>.
+/// </para>
 /// </summary>
 sealed class ProfileFile(SeccompProfile profile, string directory, string directoryOnHost, ILogger log)
 {
@@ -37,6 +41,10 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     public string LocalPath { get; } = Path.Join(directory, profile.FileName);
     public string HostPath { get; } = Path.Join(directoryOnHost, profile.FileName);
     public string SecurityOption => "seccomp=" + HostPath;
+    /// <summary>Where Podman reads the machine profile (<see cref="SeccompProfile.Machine"/>).</summary>
+    public string MachineHostPath { get; } = Path.Join(directoryOnHost, SeccompProfile.Machine.FileName);
+    /// <summary>The seccomp option of a <see cref="SealProfile.Machine"/> container: the machine profile, by its whole host path.</summary>
+    public string MachineSecurityOption => "seccomp=" + MachineHostPath;
     /// <summary>Where Podman reads the fixed <c>hosts</c> file a private container binds read-only at <c>/etc/hosts</c>.</summary>
     public string HostsHostPath { get; } = Path.Join(directoryOnHost, HostsFileName);
     /// <summary>Where Podman reads the fixed <c>hostname</c> file a private container binds read-only at <c>/etc/hostname</c>.</summary>
@@ -51,13 +59,14 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         $"The seccomp profile at {hostPath} was missing, and the sandbox can't write it again into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
-    /// Writes the profile (mode 0600: only Podman reads it) and the three fixed files (mode 0644: the agent reads them
+    /// Writes the profile and the machine profile (mode 0600: only Podman reads them) and the three fixed files (mode 0644: the agent reads them
     /// inside the container, where they belong to container root), each to a temp file of its own in the folder, then
     /// renamed over its name: a concurrent writer or a create reading a file never sees half of it.
     /// </summary>
     public void Write()
     {
         WriteOne(profile.FileName, profile.Bytes.Span, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        WriteOne(SeccompProfile.Machine.FileName, SeccompProfile.Machine.Bytes.Span, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         const UnixFileMode readable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.OtherRead;
         WriteOne(HostsFileName, HostsBytes, readable);
         WriteOne(HostnameFileName, HostnameBytes, readable);
@@ -87,11 +96,14 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         }
     }
 
-    /// <summary>True when the options hold exactly one seccomp entry and it is <see cref="SecurityOption"/>: its whole host path.</summary>
-    public bool IsTheOnlyProfileIn(IEnumerable<string> securityOptions)
+    /// <summary>
+    /// True when the options hold exactly one seccomp entry and it is <see cref="SecurityOption"/> (or, for a machine,
+    /// <see cref="MachineSecurityOption"/>): its whole host path.
+    /// </summary>
+    public bool IsTheOnlyProfileIn(IEnumerable<string> securityOptions, bool machine = false)
     {
         var profiles = securityOptions.Where(o => o.StartsWith("seccomp", StringComparison.Ordinal)).ToList();
-        return profiles is [var only] && only == SecurityOption;
+        return profiles is [var only] && only == (machine ? MachineSecurityOption : SecurityOption);
     }
 
     /// <summary>
@@ -102,7 +114,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     /// </summary>
     public async Task<CreateContainerResponse> CreateContainerAsync(IDockerClient docker, CreateContainerParameters parameters, CancellationToken ct)
     {
-        if (new[] { profile.FileName, HostsFileName, HostnameFileName, ContainerenvFileName }.Any(name => !File.Exists(Path.Join(directory, name))))
+        if (new[] { profile.FileName, SeccompProfile.Machine.FileName, HostsFileName, HostnameFileName, ContainerenvFileName }.Any(name => !File.Exists(Path.Join(directory, name))))
         {
             try
             {
@@ -119,7 +131,8 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         }
         catch (DockerApiException e) when (e.ResponseBody?.Contains(EngineRefusal, StringComparison.Ordinal) == true)
         {
-            throw Logged(ProfileNotReadable(HostPath), e);
+            var machine = parameters.HostConfig?.SecurityOpt?.Contains(MachineSecurityOption) == true;
+            throw Logged(ProfileNotReadable(machine ? MachineHostPath : HostPath), e);
         }
     }
 

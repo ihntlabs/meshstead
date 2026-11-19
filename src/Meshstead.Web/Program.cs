@@ -192,6 +192,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<RoomAudit>().Index(a => a.RoomId).Index(a => a.OrgId);
         // An admin's acts on the org's jobs: ids only, never a name (see OrgAudit). Read by org.
         opts.Schema.For<OrgAudit>().Index(a => a.OrgId);
+        // An admin's acts on one agent's settings (containers in its machine): ids only, never a name (see AgentAudit). Read by org.
+        opts.Schema.For<AgentAudit>().Index(a => a.OrgId);
         // The addresses on an org's network Meshstead may reach: one per org, host and port, so of two admins listing one new address at
         // the same moment one loses (a 409), under a fixed index name so the writer can tell this violation from any other. Read by org
         // and by (org, host, port), both on this index, which leads with the org (IndexUsageTests).

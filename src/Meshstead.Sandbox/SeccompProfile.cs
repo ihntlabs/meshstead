@@ -25,7 +25,7 @@ sealed class SeccompProfile
     /// The profile of a machine that may run containers inside it (<c>make-profile.py --machine</c>, the resource
     /// <c>Meshstead.Sandbox.seccomp-machine.json</c>): the pinned profile with <c>mount</c>, <c>umount2</c>,
     /// <c>pivot_root</c> and <c>setns</c> allowed, and <c>clone</c> and <c>unshare</c> allowed with a new user namespace.
-    /// Everything else is refused as in <see cref="Embedded"/>. Not used by the service yet.
+    /// Everything else is refused as in <see cref="Embedded"/>. A <see cref="SealProfile.Machine"/> container runs under it.
     /// </summary>
     public static SeccompProfile Machine => MachineProfile.Value;
 

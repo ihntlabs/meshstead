@@ -322,6 +322,11 @@ makes new ones with the setting off, and an older sandbox ignores the header, wh
 cannot read an agent's settings sends nothing and fails the request with `The agent's settings could not be read; nothing
 was run.`
 
+**Upgrading to the version with the containers checkbox.** Nothing to do, and nothing changes until an admin ticks an agent's
+box: every agent has it off, and no machine is replaced by this upgrade. To be able to tick it, the runtime image must be
+one built from this version's `deploy/sandbox-runtime.Dockerfile` (it carries the label `meshstead.containers=1`); an older
+one is refused with a sentence that says so. See "Containers in an agent's machine" below.
+
 **Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
 until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,
 from the repo root (the commands write the token without printing it; run them as the account that owns `deploy/.env`). The
@@ -781,7 +786,7 @@ and a change there go together.
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
   package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
   `/workspace` is the way: it works through the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
-  A workspace has no Docker or Podman. A shared room can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
+  A workspace runs no containers unless an admin turns them on for its agent (see "Containers in an agent's machine" below). A shared room can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
   `redislite`); a database on another machine cannot be reached, because a workspace has no network interface and no DNS.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
@@ -807,6 +812,21 @@ and a change there go together.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
   refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
   (10240 MB) each, measured when they go to sleep. Deleting a chat deletes its machine.
+- **Containers in an agent's machine.** Off for every agent until an admin ticks it on that agent (the agent's
+  `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
+  agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
+  service on `network_mode: host`; `-p` publishing is ignored). A shared room's workspace has none. What the box opens: the
+  machine may make user namespaces and mounts (`mount`, `pivot_root`, `setns`) and its `/proc` is not masked, so the wall
+  between the agent and this computer's kernel is thinner: **keep the host kernel patched**. It still has no network of its
+  own (builds and pulls go through the workspace's proxy and the network switch), no `SYS_ADMIN` or `NET_ADMIN`, no device,
+  the same memory, process and CPU limits, and the kernel keyring, `bpf` and `io_uring` stay refused. Nested images live in
+  the machine's writable layer with the `vfs` driver, which stores every layer whole (a 250 MB image can take about 900 MB),
+  so watch the disk warning; an undo keeps them, a replacement of the machine removes them. Files a nested container writes
+  into `/workspace` as a non-root user are owned by a high uid (20000 and up). Unticking replaces the machine with the normal
+  seal at the agent's next command there (only `/workspace` is kept). The box is refused while the sandbox cannot be reached,
+  is older than the core, or runs a runtime image built before containers (`The sandbox's runtime image is from before
+  containers; rebuild it (see the README) to turn them on.`): rebuild the runtime image (step 4 of "The sandbox") and
+  restart the sandbox service. Nothing else is needed: no new setting, account or install step.
 - **Limits.** 2 GB of memory, 2 CPUs, 1024 processes and a 512 MB `/tmp` per container (see "Memory" below). A command
   runs for up to 180 seconds by default. An admin can raise an agent's command time (Agents → Command time, `CommandSeconds`,
   30 to 600 seconds) for a first `dotnet restore` or a large `apt install`; the call itself is given 30 seconds more, 630 at most.

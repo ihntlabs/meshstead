@@ -36,9 +36,9 @@ public sealed class AgentDefinition
     public bool SkillReviewOff { get; set; }
 
     /// <summary>
-    /// Whether this agent may run containers inside its machine (its own workspace). Off unless an admin ticks it (there is no way to
-    /// yet); agents stored before it existed load with it off. The core sends it to the sandbox on every request for the agent's
-    /// workspace, from this field alone: nothing the agent says changes it.
+    /// Whether this agent may run containers inside its machine (its own workspace). Off unless an admin ticks it (<c>PUT /api/agents/{id}</c>,
+    /// with an <see cref="AgentAudit"/> row per change); agents stored before it existed load with it off. The core sends it to the sandbox
+    /// on every request for the agent's workspace, from this field alone: nothing the agent says changes it.
     /// </summary>
     public bool MachineContainers { get; set; }
 
