@@ -137,7 +137,7 @@ public static class ToolsServices
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
             services.AddSingleton<ISandboxClient>(sp => new SandboxClient(
-                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>()),
+                NewSandboxHttpClient(sp.GetRequiredService<IOptions<SandboxOptions>>().Value, sp.GetRequiredService<IMachineFlags>(), sp.GetService<ILogger<MachineHeaderHandler>>()),
                 sp.GetRequiredService<IOptions<SandboxOptions>>(),
                 sp.GetRequiredService<TimeProvider>()));
             // The sandbox tools are added here, and only here (Tasks 10 and 11).
@@ -197,11 +197,11 @@ public static class ToolsServices
     /// The sandbox's own connection pool. Its timeout is infinite because every request carries its own deadline; redirects
     /// are not followed (the sandbox never redirects); pooled connections are renewed so a moved sandbox is found again.
     /// </summary>
-    private static HttpClient NewSandboxHttpClient(SandboxOptions options, IMachineFlags flags)
+    private static HttpClient NewSandboxHttpClient(SandboxOptions options, IMachineFlags flags, ILogger<MachineHeaderHandler>? log)
     {
         var url = options.Url!.Trim();
         // The machine header goes on every request for a workspace, whichever route the client takes.
-        return new HttpClient(new MachineHeaderHandler(flags)
+        return new HttpClient(new MachineHeaderHandler(flags, log)
         {
             InnerHandler = new SocketsHttpHandler
             {

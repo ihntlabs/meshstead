@@ -36,7 +36,7 @@ enum SealProfile
 
 /// <summary>
 /// The flags every workspace container is created with, per <see cref="SealProfile"/>, and the one check
-/// (<see cref="Matches"/>) that a container found by name still carries exactly its key's set. For every profile: no
+/// (<see cref="Difference"/>) that a container found by name still carries exactly its key's set. For every profile: no
 /// network, every capability dropped but the profile's own, the pinned seccomp profile (<see cref="ProfileFile"/>,
 /// compared by its whole host path), an init process, a size-limited /tmp, memory without swap, a pids limit, a CPU
 /// limit where the engine can apply one, and an environment of exactly the profile's variables (<see cref="Environment"/>).
@@ -249,20 +249,21 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
             : [volume, socket];
     }
 
-    /// <summary>True only when the inspected container is this workspace's and carries exactly its key's flags.</summary>
-    public bool Matches(ContainerInspectResponse inspect, string key, bool containers) => Difference(inspect, key, containers) is null;
-
     /// <summary>
-    /// The flag for containers the container was made with (its <see cref="MachineLabel"/>), or null when it has none or not one
-    /// <see cref="MachineHeader.TryParse"/> accepts: a container made before the label, which is always replaced once.
+    /// The flag for containers the container was made with (its <see cref="MachineLabel"/>). A container with no label was made
+    /// before it, as a <see cref="SealProfile.Private"/> or other container with no containers inside, which is what <c>n=0</c> means:
+    /// it reads as <c>false</c>, so the label's arrival replaces no machine. A label that is there and is not exactly <c>n=0</c> or
+    /// <c>n=1</c> is null: nothing the sandbox wrote, so it matches no flag.
     /// </summary>
     public static bool? ContainersOf(ContainerInspectResponse inspect) =>
-        inspect.Config?.Labels is { } labels && labels.TryGetValue(MachineLabel, out var value) && MachineHeader.TryParse(value, out var containers)
-            ? containers : null;
+        inspect.Config?.Labels is not { } labels || !labels.TryGetValue(MachineLabel, out var value) ? false
+        : MachineHeader.TryParse(value, out var containers) ? containers
+        : null;
 
     /// <summary>
     /// The first flag the container differs in, by name (never a value), or null when it matches. <paramref name="containers"/> is
-    /// the flag it is held to: a container whose <see cref="MachineLabel"/> says another, or says nothing, differs.
+    /// the flag it is held to: a container whose <see cref="MachineLabel"/> says another, or says something unreadable, differs; one with
+    /// no label reads as <c>n=0</c>.
     /// </summary>
     public string? Difference(ContainerInspectResponse inspect, string key, bool containers)
     {

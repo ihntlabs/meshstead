@@ -7,6 +7,7 @@ using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -1365,6 +1366,49 @@ public class SandboxApiTests
                 using var response = await host.Server.CreateClient().SendAsync(request);
                 response.StatusCode.ShouldBe(HttpStatusCode.OK, $"{good} on {goodKey}");
             }
+    }
+
+    /// <summary>
+    /// A header with an empty value, which the in-memory test server drops before the service sees it, on a real Kestrel and over a raw
+    /// socket: a 400, and the runner hears nothing. The control: <c>n=1</c> on the same socket is answered.
+    /// </summary>
+    [Fact]
+    public async Task an_empty_header_value_is_400_on_a_real_server()
+    {
+        var runner = new FakeRunner();
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", .. SandboxEgressArgs.For()], b =>
+        {
+            b.Services.AddSingleton<ISandboxRunner>(runner);
+            b.Logging.ClearProviders();
+        });
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        await using var app = builder.Build();
+        SandboxHost.Configure(app);
+        await app.StartAsync();
+        try
+        {
+            var port = new Uri(app.Urls.First()).Port;
+            async Task<string> StatusLine(string headerLine)
+            {
+                using var tcp = new System.Net.Sockets.TcpClient();
+                await tcp.ConnectAsync("127.0.0.1", port);
+                var stream = tcp.GetStream();
+                await stream.WriteAsync(Encoding.ASCII.GetBytes(
+                    $"GET /v1/workspaces/{PersonKey}/usage HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {Token}\r\n{headerLine}\r\nConnection: close\r\n\r\n"));
+                using var reader = new StreamReader(stream, Encoding.ASCII);
+                return (await reader.ReadLineAsync())!;
+            }
+
+            (await StatusLine(MachineHeader.Name + ":")).ShouldContain(" 400 ");
+            runner.MachineFlags.ShouldBeEmpty();
+            runner.Usages.ShouldBeEmpty();
+            (await StatusLine(MachineHeader.Name + ": n=1")).ShouldContain(" 200 ");
+            runner.MachineFlags.ShouldHaveSingleItem().ShouldBe((PersonKey, true));
+        }
+        finally
+        {
+            await app.StopAsync();
+        }
     }
 
     /// <summary>

@@ -2,7 +2,9 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
+using Meshstead.Core.Tests.Egress;
 using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Meshstead.Tools;
 
@@ -463,8 +465,8 @@ public class SandboxClientTests
     }
 
     /// <summary>The client as the host builds it: the handler in front of the stub, under the client's own base address.</summary>
-    private static SandboxClient FlaggedClient(Stub stub, IMachineFlags flags, string baseAddress = "http://sandbox.test/") =>
-        new(new HttpClient(new MachineHeaderHandler(flags) { InnerHandler = stub }) { BaseAddress = new Uri(baseAddress), Timeout = Timeout.InfiniteTimeSpan },
+    private static SandboxClient FlaggedClient(Stub stub, IMachineFlags flags, string baseAddress = "http://sandbox.test/", ILogger<MachineHeaderHandler>? log = null) =>
+        new(new HttpClient(new MachineHeaderHandler(flags, log) { InnerHandler = stub }) { BaseAddress = new Uri(baseAddress), Timeout = Timeout.InfiniteTimeSpan },
             Options.Create(new SandboxOptions { Url = baseAddress, Token = Token }),
             TimeProvider.System);
 
@@ -491,7 +493,8 @@ public class SandboxClientTests
     {
         var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));
         var flags = new Flags((_, _) => throw new InvalidOperationException("the database said: password=hunter2"));
-        var client = FlaggedClient(stub, flags);
+        var log = new RecordingLogger<MachineHeaderHandler>();
+        var client = FlaggedClient(stub, flags, log: log);
 
         foreach (var (name, call) in EveryCall())
         {
@@ -502,6 +505,11 @@ public class SandboxClientTests
         }
         stub.Requests.ShouldBeEmpty();
         flags.Asked.Count.ShouldBe(EveryCall().Count, "the lookup was tried for every call");
+        // Logged by the key and the exception's type; the store's own words are in no line.
+        var lines = log.Lines.ToList();
+        lines.Count.ShouldBe(flags.Asked.Count);
+        lines.ShouldAllBe(l => l.Level == LogLevel.Warning && l.Message == $"Could not read the machine flag for {PersonWorkspace}: InvalidOperationException");
+        log.Texts().ShouldNotContain(t => t.Contains("hunter2", StringComparison.Ordinal));
 
         // Control: with the lookup answering, the same calls are sent.
         var working = Answering(_ => new HttpResponseMessage(HttpStatusCode.NoContent));

@@ -1,4 +1,5 @@
 using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Tools;
 
@@ -7,9 +8,10 @@ namespace Meshstead.Tools;
 /// flag (<see cref="IMachineFlags"/>), so no route of <see cref="ISandboxClient"/> can leave it out. A request that names no workspace
 /// (the status) goes as it is. When the flag cannot be read the request is not sent at all: it fails with
 /// <see cref="CouldNotRead"/>, because a request sent without the header would leave the machine as it was, and one sent with a guess
-/// would replace it. A cancellation is passed on as one.
+/// would replace it. A cancellation is passed on as one. A failed lookup is logged by the workspace key and the exception's type, never
+/// its message.
 /// </summary>
-public sealed class MachineHeaderHandler(IMachineFlags flags) : DelegatingHandler
+public sealed class MachineHeaderHandler(IMachineFlags flags, ILogger<MachineHeaderHandler>? log = null) : DelegatingHandler
 {
     public const string CouldNotRead = "The agent's settings could not be read; nothing was run.";
 
@@ -26,9 +28,10 @@ public sealed class MachineHeaderHandler(IMachineFlags flags) : DelegatingHandle
             {
                 throw;
             }
-            catch (Exception)
+            catch (Exception e)
             {
-                // Whatever the store said is dropped, not copied. Nothing is chained.
+                // Whatever the store said is dropped, not copied or logged: the key and the type tell an operator where to look.
+                log?.LogWarning("Could not read the machine flag for {Workspace}: {ExceptionType}", key, e.GetType().Name);
                 throw new SandboxUnavailableException(CouldNotRead);
             }
             request.Headers.Remove(MachineHeader.Name);

@@ -261,7 +261,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
 
         // Control: an unconfined option beside the profile is still refused.
         var inspect = await podman.Docker.Containers.InspectContainerAsync(first);
-        runner.Seal.Matches(inspect, key, false).ShouldBeTrue();
+        runner.Seal.Difference(inspect, key, false).ShouldBeNull();
         inspect.HostConfig.SecurityOpt = [.. inspect.HostConfig.SecurityOpt, "apparmor=unconfined"];
         runner.Seal.Difference(inspect, key, false).ShouldBe("security options");
     }

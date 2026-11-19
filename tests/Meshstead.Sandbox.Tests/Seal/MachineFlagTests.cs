@@ -1,6 +1,9 @@
 // Docker.DotNet's models mark every field nullable; these tests assert on what the engine returned.
 #nullable disable warnings
+using System.Reflection;
 using System.Runtime.Versioning;
+using Docker.DotNet;
+using Docker.DotNet.Handler.Abstractions;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Protocol;
 
@@ -78,7 +81,9 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         var first = await OnlyContainer(key);
         LabelOf(first).ShouldBe("n=1");
 
-        // A request that said nothing: running, the same machine, the same label.
+        // A request that said n=0 and ran nothing (a usage, a fingerprint), then one that said nothing: the second clears what the first
+        // stored, so the next command is held to the machine's own label, not to the n=0 nobody asked a command to act on.
+        _runner.SetMachineFlag(key, false);
         _runner.SetMachineFlag(key, null);
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var after = await OnlyContainer(key);
@@ -112,10 +117,10 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         LabelOf(await OnlyContainer(fresh)).ShouldBe("n=0");
     }
 
-    // ---- the label is new: a machine from before it is replaced once -----------------------------------------
+    // ---- the label is new: a machine from before it reads as n=0 ---------------------------------------------
 
     [Fact]
-    public async Task a_machine_made_before_the_label_is_replaced_once()
+    public async Task a_machine_made_before_the_label_is_kept_as_n_0()
     {
         var key = PodmanFixture.NewPrivateKey();
         var path = (await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image)).Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
@@ -124,21 +129,69 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         parameters.Labels.Remove(SealFlags.MachineLabel);
         var oldId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, parameters, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(oldId, new ContainerStartParameters());
+        (await Run(key, "sudo touch /usr/local/kept")).ExitCode.ShouldBe(0);
+        (await Inspect(oldId)).Config.Labels.ShouldNotContainKey(SealFlags.MachineLabel);
 
-        _runner.SetMachineFlag(key, null);
+        // No header, then n=0: the same machine, with what was installed in it.
+        foreach (bool? flag in new bool?[] { null, false })
+        {
+            _runner.SetMachineFlag(key, flag);
+            var run = await Run(key, "test -e /usr/local/kept && echo kept");
+            run.Stdout.ShouldBe("kept\n", run.Stderr);
+            (await OnlyContainer(key)).ID.ShouldBe(oldId, $"a machine with no flag label was replaced for {flag?.ToString() ?? "no header"}");
+        }
+
+        // n=1 is not what it has: a new machine, with the label.
+        _runner.SetMachineFlag(key, true);
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var replacement = await OnlyContainer(key);
-        replacement.ID.ShouldNotBe(oldId, "a machine with no flag label was kept");
-        LabelOf(replacement).ShouldBe("n=0");
+        replacement.ID.ShouldNotBe(oldId, "n=1 against a machine with no label kept the machine");
+        LabelOf(replacement).ShouldBe("n=1");
 
-        (await Run(key, "true")).ExitCode.ShouldBe(0);
-        (await OnlyContainer(key)).ID.ShouldBe(replacement.ID, "control: the replacement was replaced again");
+        // A label that is there and is not n=0 or n=1 is not read as n=0: that machine is replaced.
+        var other = PodmanFixture.NewPrivateKey();
+        await _runner.Egress.EnsureAsync(other, CancellationToken.None);
+        var odd = _runner.Seal.For(other, path, false);
+        odd.Labels[SealFlags.MachineLabel] = "n=2";
+        var oddId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, odd, CancellationToken.None)).ID;
+        await podman.Docker.Containers.StartContainerAsync(oddId, new ContainerStartParameters());
+        _runner.SetMachineFlag(other, null);
+        (await Run(other, "true")).ExitCode.ShouldBe(0);
+        var fixedUp = await OnlyContainer(other);
+        fixedUp.ID.ShouldNotBe(oddId, "an unreadable flag label was read as n=0");
+        LabelOf(fixedUp).ShouldBe("n=0");
+    }
+
+    // ---- the flag is read once per decision ------------------------------------------------------------------
+
+    /// <summary>
+    /// A request that says nothing lands while a machine is being replaced for another flag: the new machine is made with the flag the
+    /// replacement was decided for, not with a second read of what is stored by then.
+    /// </summary>
+    [Fact]
+    public async Task the_flag_is_read_once_per_decision()
+    {
+        var hook = new HookDocker(podman.Docker);
+        var runner = await RunnerAsync(docker: hook);
+        var key = PodmanFixture.NewPrivateKey();
+        runner.SetMachineFlag(key, false);
+        (await PodmanFixture.Bash(runner, key, "true", 60)).ExitCode.ShouldBe(0);
+        var first = await OnlyContainer(key);
+        LabelOf(first).ShouldBe("n=0");
+
+        runner.SetMachineFlag(key, true);
+        hook.OnRemove = () => runner.SetMachineFlag(key, null);
+        (await PodmanFixture.Bash(runner, key, "true", 60)).ExitCode.ShouldBe(0);
+        hook.OnRemove = null;
+        var second = await OnlyContainer(key);
+        second.ID.ShouldNotBe(first.ID, "control: the machine was replaced");
+        LabelOf(second).ShouldBe("n=1", "the replacement was made with a second read of the stored flag");
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
-    private Task<PodmanSandboxRunner> RunnerAsync(string folder = null) =>
-        podman.StartRunnerAsync(_prefix, time: _clock, configure: s =>
+    private Task<PodmanSandboxRunner> RunnerAsync(string folder = null, IDockerClient docker = null) =>
+        podman.StartRunnerAsync(_prefix, docker: docker, time: _clock, configure: s =>
         {
             if (folder is not null) s.EgressDirectory = folder;
         });
@@ -157,4 +210,41 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<ContainerListResponse> OnlyContainer(string key) => (await ContainersOf(key)).ShouldHaveSingleItem();
 
     private Task<ContainerInspectResponse> Inspect(string id) => podman.Docker.Containers.InspectContainerAsync(id);
+
+    /// <summary>The real engine, with a call made just before each container removal.</summary>
+    private sealed class HookDocker : IDockerClient
+    {
+        private readonly IDockerClient _inner;
+        private readonly IContainerOperations _containers;
+
+        public HookDocker(IDockerClient inner)
+        {
+            _inner = inner;
+            _containers = StalledEngineTests.Stalling<IContainerOperations>.Wrap(inner.Containers, () => [], Intercept);
+        }
+
+        /// <summary>Called as the engine is asked to remove a container, before it is.</summary>
+        public Action OnRemove { get; set; }
+
+        private object Intercept(MethodInfo method, object[] args)
+        {
+            if (method.Name == nameof(IContainerOperations.RemoveContainerAsync)) OnRemove?.Invoke();
+            return null;
+        }
+
+        public ResolvedClientOptions Options => _inner.Options;
+        public IContainerOperations Containers => _containers;
+        public IExecOperations Exec => _inner.Exec;
+        public IImageOperations Images => _inner.Images;
+        public INetworkOperations Networks => _inner.Networks;
+        public IVolumeOperations Volumes => _inner.Volumes;
+        public ISecretsOperations Secrets => _inner.Secrets;
+        public ISwarmOperations Swarm => _inner.Swarm;
+        public ITasksOperations Tasks => _inner.Tasks;
+        public ISystemOperations System => _inner.System;
+        public IPluginOperations Plugin => _inner.Plugin;
+        public IConfigOperations Configs => _inner.Configs;
+        public IDistributionOperations Distribution => _inner.Distribution;
+        public void Dispose() { }
+    }
 }

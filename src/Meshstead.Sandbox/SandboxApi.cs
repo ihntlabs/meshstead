@@ -92,7 +92,8 @@ static class SandboxApi
             if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoMachineHeader);
             containers = flag;
         }
-        if (containers is not null || !WorkspaceKey.IsScratch(key))
+        // A scratch key with a header was answered above; one with none has nothing to say.
+        if (!WorkspaceKey.IsScratch(key))
             http.RequestServices.GetRequiredService<ISandboxRunner>().SetMachineFlag(key, containers);
         return await next(context);
     }
