@@ -160,7 +160,7 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
 
         var container = await OnlyContainer(key);
         container.Labels[SealFlags.MachineLabel].ShouldBe("n=1");
-        _runner.Seal.Difference(await Inspect(container.ID), key, true).ShouldBeNull();
+        _runner.Seal.Difference(await Inspect(container.ID), key, true, true).ShouldBeNull();
     }
 
     /// <summary>
@@ -282,7 +282,7 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
         var inspect = await Inspect(id);
         var added = Copy(inspect);
         added.HostConfig.CapAdd = ["SYS_ADMIN"];
-        _runner.Seal.Difference(added, key, true).ShouldBe("capabilities");
+        _runner.Seal.Difference(added, key, true, true).ShouldBe("capabilities");
 
         // The unmask: /proc/kcore is visible inside a machine and masked in a private container; inspect shows no unmask either way.
         (await Run(key, "grep -c ' /proc/kcore ' /proc/self/mounts")).Stdout.ShouldBe("0\n", "/proc/kcore is masked in a machine: the unmask did not apply");
@@ -402,14 +402,14 @@ unshare -Urm true && echo control
     {
         var inspect = await Inspect(id);
         inspect.Config.Labels[SealFlags.MachineLabel].ShouldBe("n=0");
-        _runner.Seal.Difference(inspect, key, false).ShouldBeNull();
+        _runner.Seal.Difference(inspect, key, false, true).ShouldBeNull();
         inspect.HostConfig.SecurityOpt.ShouldBe([_runner.Seal.Profile.SecurityOption]);
         inspect.HostConfig.CapDrop.ShouldContain("SYS_CHROOT");
         (await Run(key, "unshare -U true 2>/dev/null && echo MADE || echo refused")).Stdout.ShouldBe("refused\n");
         // The normal seal is held to the pinned profile: the machine's, alone, is a difference of its own.
         var machineProfile = Copy(inspect);
         machineProfile.HostConfig.SecurityOpt = [_runner.Seal.Profile.MachineSecurityOption];
-        _runner.Seal.Difference(machineProfile, key, false).ShouldBe("seccomp profile");
+        _runner.Seal.Difference(machineProfile, key, false, true).ShouldBe("seccomp profile");
     }
 
     // ---- helpers ---------------------------------------------------------------------------------------------

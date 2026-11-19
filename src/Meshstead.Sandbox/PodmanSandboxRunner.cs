@@ -54,7 +54,7 @@ sealed class PodmanSandboxRunner(
     /// </summary>
     internal const string Wrapper =
         "o=; [ -r " + MemoryEvents + " ] && while read -r k v; do [ \"$k\" = oom_kill ] && o=$v; done <" + MemoryEvents + "; " +
-        "echo \"$$ $o\"; exec timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
+        "echo \"$$ $o\"; exec /usr/bin/timeout --signal=TERM --kill-after=2 \"$0\" \"$@\"";
     /// <summary>
     /// The container's own cgroup v2 memory events, as a process inside it sees them (the engine gives each container its
     /// own cgroup namespace). Its <c>oom_kill</c> line counts the processes the memory limit has killed in the container.
@@ -407,7 +407,7 @@ sealed class PodmanSandboxRunner(
     private async Task<Ended> ExecAsync(RunSpec spec, string id, TimeSpan left, CancellationToken ct,
         CancellationToken untilBudget, CancellationToken untilDeadline, StdoutSink? sink = null)
     {
-        List<string> argv = ["sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
+        List<string> argv = ["/bin/sh", "-c", Wrapper, Seconds(left), .. spec.Argv];
         // No Env here: an exec gets the container's environment, which the seal fixes to exactly the profile's variables.
         ContainerExecCreateResponse exec;
         for (var attempt = 0; ; attempt++)
@@ -576,7 +576,7 @@ sealed class PodmanSandboxRunner(
             AttachStderr = true,
             User = SealFlags.User,
             TTY = false,
-            Cmd = ["cat", MemoryEvents],
+            Cmd = ["/bin/cat", MemoryEvents],
         }, bound);
         using var stream = await docker.Exec.StartContainerExecAsync(read.ID, new ContainerExecStartParameters(), bound);
         var (stdout, _) = await stream.ReadOutputToEndAsync(bound);

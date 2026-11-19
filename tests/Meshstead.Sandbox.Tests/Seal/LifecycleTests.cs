@@ -181,7 +181,8 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Theory]
     [InlineData("shared", "network")]
     [InlineData("shared", "privileged")]
-    [InlineData("shared", "writable root")]
+    [InlineData("shared", "read-only root")]   // a room's root is writable on this image, whose system paths are root's
+    [InlineData("scratch", "writable root")]
     [InlineData("shared", "user 0")]
     [InlineData("shared", "a second mount")]
     [InlineData("shared", "stopped")]
@@ -207,12 +208,12 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
 
         // Control: the same container recreated by hand with exactly the seal flags is reused.
         await RemoveByHand(name);
-        var sealedByHand = await StartByHand(_runner.Seal.For(key, imagePath, false));
+        var sealedByHand = await StartByHand(_runner.Seal.For(key, imagePath, false, true));
         (await Run(key, "cat kept.txt")).Stdout.ShouldBe("kept\n");
         (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(sealedByHand);
 
         await RemoveByHand(name);
-        var parameters = _runner.Seal.For(key, imagePath, false);
+        var parameters = _runner.Seal.For(key, imagePath, false, true);
         Tamper(parameters, change);
         var tampered = await StartByHand(parameters);
         if (change == "stopped")
@@ -220,11 +221,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             // Every flag still matches; only its state differs.
             await podman.Docker.Containers.KillContainerAsync(tampered, new ContainerKillParameters { Signal = "KILL" });
             await WaitUntilAsync(async () => !(await Inspect(tampered)).State.Running);
-            _runner.Seal.Difference(await Inspect(tampered), key, false).ShouldBeNull();
+            _runner.Seal.Difference(await Inspect(tampered), key, false, true).ShouldBeNull();
         }
         else
         {
-            _runner.Seal.Difference(await Inspect(tampered), key, false).ShouldNotBeNull("the hand-made change is not one the seal sees");
+            _runner.Seal.Difference(await Inspect(tampered), key, false, true).ShouldNotBeNull("the hand-made change is not one the seal sees");
         }
 
         var run = await Run(key, "id -u; ls /sys/class/net; cat kept.txt");
@@ -233,7 +234,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Exists(tampered)).ShouldBeFalse();
         var replacement = (await ContainersOf(key)).ShouldHaveSingleItem();
         replacement.ID.ShouldNotBe(tampered);
-        _runner.Seal.Difference(await Inspect(replacement.ID), key, false).ShouldBeNull();
+        _runner.Seal.Difference(await Inspect(replacement.ID), key, false, true).ShouldBeNull();
     }
 
     private void Tamper(CreateContainerParameters p, string change)

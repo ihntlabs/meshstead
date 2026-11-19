@@ -3,10 +3,11 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// <c>PIP_REQUIRE_VIRTUALENV=1</c> is in the environment of every profile whose root is read-only and nowhere else. There, with
+/// <c>PIP_REQUIRE_VIRTUALENV=1</c> is in the environment of every profile whose system folders the agent cannot write (scratch, whose root
+/// is read-only, and rooms, whose system paths are root's) and nowhere else. There, with
 /// <c>PYTHONNOUSERSITE=1</c> also set, <c>pip install --user</c> prints "Successfully installed" and exits 0 for a package Python
 /// can never import; with the variable pip stops both that and a plain install with "Could not find an activated virtualenv". A
-/// person's own workspace (writable root, sudo, the image's <c>pip.conf</c>) installs with plain pip as documented and must not have it.
+/// person's own workspace (writable root, sudo, pip's two folders given to it at start, the image's <c>pip.conf</c>) installs with plain pip as documented and must not have it.
 /// The profile is chosen from the key, as the sandbox chooses it.
 /// </summary>
 public class PipRequiresVenvTests

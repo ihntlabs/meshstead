@@ -179,9 +179,10 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         {
             var run = await PodmanFixture.Bash(_runner, key, $"touch {path}");
             run.ExitCode.ShouldNotBe(0, path);
-            // Shared and scratch: refused by the read-only root, not only by file ownership. Private: the root is writable
-            // by design (sudo, apt), so what refuses the agent is ownership, until it asks for sudo.
-            run.Stderr.ShouldContain(kind == "private" ? "Permission denied" : "Read-only file system", customMessage: path);
+            // Scratch: refused by the read-only root, not only by file ownership. Private: the root is writable by design (sudo,
+            // apt), so what refuses the agent is ownership, until it asks for sudo. Shared, on an image whose system paths are all
+            // root's (this one: SystemPathsTests): the root is writable too, and ownership refuses it.
+            run.Stderr.ShouldContain(kind == "scratch" ? "Read-only file system" : "Permission denied", customMessage: path);
         }
         // Control: the two places a run may write.
         foreach (var path in new[] { "/workspace/x", "/tmp/x" })
@@ -223,11 +224,12 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>
-    /// What the engine itself mounts in every container. Under a read-only root Podman adds /run and /var/tmp as tmpfs; a
-    /// private container's root is writable, so it has neither, and its /etc/hosts and /etc/hostname are the seal's own
-    /// read-only binds, not the engine's. --init bind-mounts the init binary.
+    /// What the engine itself mounts in every container. Under a read-only root (scratch) Podman adds /run and /var/tmp as tmpfs;
+    /// a private or shared container's root is writable (a shared one's on this image, whose system paths are root's), so it has
+    /// neither. A private container's /etc/hosts and /etc/hostname are the seal's own read-only binds, not the engine's. --init
+    /// bind-mounts the init binary.
     /// </summary>
-    private static string[] EngineMounts(string kind) => kind == "private"
+    private static string[] EngineMounts(string kind) => kind != "scratch"
         ? ["/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/run/.containerenv", "/run/secrets", "/run/podman-init"]
         : ["/", "/etc/hosts", "/etc/hostname", "/etc/resolv.conf", "/run/.containerenv", "/run/secrets", "/run", "/var/tmp", "/run/podman-init"];
 
@@ -392,7 +394,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
-        host.ReadonlyRootfs.ShouldBe(!isPrivate);
+        // Read-only for scratch only: a room's root is writable on an image whose system paths are root's, as this one says.
+        host.ReadonlyRootfs.ShouldBe(isScratch);
         (host.CapAdd ?? []).ShouldBeEmpty();
         string[] kept = isMachine ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SYS_CHROOT"]
             : isPrivate ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"] : [];
@@ -456,8 +459,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         var imagePath = image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
-        // Seven; the proxy variables where there is a socket (fourteen); PIP_REQUIRE_VIRTUALENV where the root is read-only, so not in a
-        // private container: eight in a scratch container, fifteen in a shared one, fourteen in a private one.
+        // Seven; the proxy variables where there is a socket (fourteen); PIP_REQUIRE_VIRTUALENV where the agent cannot write the system
+        // folders, so not in a private container: eight in a scratch container, fifteen in a shared one, fourteen in a private one.
         string[] env = ["HOME=/workspace", imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
         if (!isPrivate) env = [.. env, "PIP_REQUIRE_VIRTUALENV=1"];
         if (!isScratch)
@@ -470,9 +473,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // The one function the reuse check calls agrees, and refuses each of these differences.
         var seal = _runner.Seal;
-        seal.Difference(inspect, key, isMachine).ShouldBeNull();
-        seal.Difference(inspect, PodmanFixture.NewKey(kind), isMachine).ShouldNotBeNull("another workspace's key");
-        seal.Difference(inspect, key, !isMachine).ShouldBe("container flag", "the flag the core asks for now is not the one it was made with");
+        seal.Difference(inspect, key, isMachine, true).ShouldBeNull();
+        seal.Difference(inspect, PodmanFixture.NewKey(kind), isMachine, true).ShouldNotBeNull("another workspace's key");
+        seal.Difference(inspect, key, !isMachine, true).ShouldBe("container flag", "the flag the core asks for now is not the one it was made with");
         // A container with no flag label was made before it: it reads as n=0, so the label's arrival replaces no machine, and it still
         // differs from n=1. (A label that is there and unreadable is a tamper row below.)
         var unlabelled = Copy(inspect);
@@ -480,22 +483,26 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         if (isMachine)
         {
             // A machine whose label is gone is still not a private container: its own flags differ from the normal seal.
-            seal.Difference(unlabelled, key, false).ShouldBe("capabilities");
+            seal.Difference(unlabelled, key, false, true).ShouldBe("capabilities");
             // Inspect may one day report the unmask: a machine is not replaced for it.
             var reported = Copy(inspect);
             reported.HostConfig.SecurityOpt = [seccomp, SealFlags.Unmask];
-            seal.Difference(reported, key, true).ShouldBeNull("a machine that reports its unmask differed");
+            seal.Difference(reported, key, true, true).ShouldBeNull("a machine that reports its unmask differed");
         }
-        else seal.Difference(unlabelled, key, false).ShouldBeNull("a container made before the label differed from n=0");
-        seal.Difference(unlabelled, key, true).ShouldBe("container flag");
+        else seal.Difference(unlabelled, key, false, true).ShouldBeNull("a container made before the label differed from n=0");
+        seal.Difference(unlabelled, key, true, true).ShouldBe("container flag");
         // Every row is tried, so a failure names each difference the seal let through.
         var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Egress.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);
-            return seal.Difference(copy, key, isMachine) is null;
+            return seal.Difference(copy, key, isMachine, true) is null;
         }).Select(row => row.Item1).ToList();
         letThrough.ShouldBeEmpty("the seal let these differences through");
+
+        // On an image that does not say its system paths are root's, a room's root must be read-only: a writable one made from the
+        // labelled image differs (and a scratch or private container does not, whatever the label).
+        seal.Difference(inspect, key, isMachine, false).ShouldBe(kind == "shared" ? "read-only root" : null);
     }
 
     /// <summary>The flags of the other sets: a container of one key's set is never another key's.</summary>
@@ -681,8 +688,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         {
             rows.AddRange(
             [
-                // Each of the private set's flags on a shared or scratch key.
-                ("writable root", i => i.HostConfig.ReadonlyRootfs = false),
+                // Each of the private set's flags on a shared or scratch key. A room's root is writable on this image (its system
+                // paths are root's), so for it the difference is the other way round.
+                kind == "shared" ? ("a read-only root", i => i.HostConfig.ReadonlyRootfs = true) : ("writable root", i => i.HostConfig.ReadonlyRootfs = false),
                 ("no no-new-privileges", i => i.HostConfig.SecurityOpt = [seccomp]),
                 ("root user", i => i.Config.User = "0:0"),
                 ("the seven capabilities", i => i.HostConfig.CapDrop = ["NET_BIND_SERVICE", "SETFCAP", "SETPCAP", "SYS_CHROOT"]),

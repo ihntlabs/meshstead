@@ -303,6 +303,18 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
 neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
 
+**Upgrading to the version where the system belongs to root.** Deploy the sandbox with the core (`docker compose up -d
+--build`) first, then rebuild the runtime image (step 4 of "The sandbox"), then run `docker compose restart sandbox`. The new
+image no longer lets the agent change `/usr/local/bin` or Python's system package folder: every system path in it belongs to
+root, and it says so with the label `meshstead.system-paths=root`. The sandbox gives those two folders to the agent each time it
+starts a person's own workspace, so `pip install` there still works as typed. On the new image a shared room's workspace gets
+a writable root whose system belongs to root (see "The workspace"); until the image is rebuilt, rooms keep their read-only
+root. The rebuild replaces every person's machine once, at its next command (its image id changed), and every room's
+container at its next command: files in `/workspace` stay; what was installed outside it (pip packages, apt packages not in the
+package list, a machine's nested container images) is gone and must be installed again. If you rebuild the image before updating the sandbox, `pip install` in a
+person's own workspace fails with "Permission denied" until the sandbox is updated; `sudo pip install` still works, but the
+agent then needs `sudo` to upgrade what it installed that way.
+
 **Upgrading to the version where a person's machine sleeps.** Nothing to do. A person's own workspace machine is now
 stopped when idle, and started again at its next command with what was installed in it, instead of being removed; a
 restart of the sandbox service and an undo keep it too. `Sandbox:KeepStopped=false` brings back the old behaviour, but
@@ -679,9 +691,10 @@ in use and removed after five idle minutes ("The workspace" below says what each
    about 1.6 GB. Its bases and the SDK are pinned by digest, and the build needs network on the host.
    Its apt sources are `https://`, and it ships the settings a workspace needs as files under `deploy/workspace/`
    (sudoers, apt, npm, pip, the package list's scripts). `npm install -g` works as typed (its global
-   folder is under `/workspace`, which is kept), and so does `pip install` for ordinary packages: pip installs into the
-   container's own layer, which only a workspace with a writable root (a person's own) can do; those packages last while the
-   container exists and are not in the package list. A package that installs data files (Jupyter's) needs a venv under
+   folder is under `/workspace`, which is kept), and so does `pip install` for ordinary packages in a person's own workspace: pip installs
+   into two system folders (`/usr/local/bin` and Python's package folder) that are root's in the image and that the sandbox gives
+   the agent only there, each time it starts that workspace; those packages last while the machine exists and are not in the
+   package list. A package that installs data files (Jupyter's) needs a venv under
    `/workspace` or `sudo pip install`. The user can't read `deploy/` (below), and its Podman can't read a
    pipe from your shell, so copy the Dockerfile, the forwarder script it copies and that folder into a temporary folder the user owns and build from
    there. From the repository folder:
@@ -781,8 +794,9 @@ and a change there go together.
   refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
 - **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
   it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
-  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo, a
-  read-only system and no new privileges. In a room's workspace pip refuses to install outside a venv (both a plain
+  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo and no new
+  privileges; a scheduled check's system is read-only, and a room's belongs to root (its root is writable on an image built from
+  this version, which says so, and read-only on an older one). In a room's workspace pip refuses to install outside a venv (both a plain
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
   package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
   `/workspace` is the way: it works through the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
@@ -791,6 +805,15 @@ and a change there go together.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
   `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
+- **A room's workspace is shared by its members**, and every member's agent runs there as the same user. What one member's
+  agent leaves in the room's places, the others' commands see and can run. Those places are `/workspace` (which is also every
+  command's home folder, with its settings, caches and `~/.local/bin`), `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm`, the empty
+  folder for nested containers' images (`/var/lib/meshstead-containers`), and any program it leaves running, which can watch the
+  others' commands while they run. Treat it like a computer you share with the
+  people in the room. The system itself is everything else: the installed programs, Python's and Node's own packages, and
+  `/etc`. It belongs to root (on an image from before this version, the room's root is read-only instead), and no member's
+  agent can change it, so a system command and the sandbox's own commands are always the image's. An undo restores `/workspace` only; outside it, nothing of a room's lasts past the few idle minutes after
+  which its container is removed.
 - **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
   mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
   `npm install -g` work as typed in a person's own workspace (in a room's, use a venv for pip); a package that installs data files outside `/workspace`
@@ -847,8 +870,9 @@ and a change there go together.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
-workspaces and scheduled checks' scratch workspaces have no `sudo`: their root filesystem is read-only, every capability
-is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
+workspaces and scheduled checks' scratch workspaces have no `sudo`: their agent can write no system path (a scratch
+workspace's root filesystem is read-only; a room's system paths belong to root, and its root filesystem is read-only on an
+image from before the system-paths label), every capability is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
 reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`
@@ -865,7 +889,7 @@ port, 80 included (the agent is told to use 1024 and up, which works in every wo
   command timeout, the kill of what is left of a command, the file listings, the undo check of whether a turn changed files,
   and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
   turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
-  because the workspace has one person; a shared room's workspace has no `sudo` and no writable root.
+  because the workspace has one person; a shared room's workspace has no `sudo`, and its system belongs to root.
 - **The machine is kept, `/workspace` is what is safe.** What `sudo` changes outside `/workspace` (installed packages,
   `/etc`) lasts while the machine exists: it sleeps and wakes with it, and an undo or a restart of the sandbox service keeps
   it, but a new runtime image, a change to the sandbox's container settings, a machine that cannot start, or deleting the

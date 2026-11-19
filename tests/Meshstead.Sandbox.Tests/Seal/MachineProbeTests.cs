@@ -313,7 +313,7 @@ timeout 120 podman-compose -p probe up -d
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         await _runner.Egress.EnsureAsync(key, CancellationToken.None);
-        var parameters = _runner.Seal.For(key, image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), machine);
+        var parameters = _runner.Seal.For(key, image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), machine, true);
         var created = await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, parameters, CancellationToken.None);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
         await WaitUntilListeningAsync(created.ID);

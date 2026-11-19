@@ -266,9 +266,9 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
 
         // Control: an unconfined option beside the profile is still refused.
         var inspect = await podman.Docker.Containers.InspectContainerAsync(first);
-        runner.Seal.Difference(inspect, key, false).ShouldBeNull();
+        runner.Seal.Difference(inspect, key, false, true).ShouldBeNull();
         inspect.HostConfig.SecurityOpt = [.. inspect.HostConfig.SecurityOpt, "apparmor=unconfined"];
-        runner.Seal.Difference(inspect, key, false).ShouldBe("security options");
+        runner.Seal.Difference(inspect, key, false, true).ShouldBe("security options");
     }
 
     [Fact]
@@ -467,7 +467,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<IReadOnlyDictionary<string, string>> ProbeWithoutProfileAsync(PodmanSandboxRunner runner)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
-        var parameters = runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false);
+        var parameters = runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false, true);
         parameters.Name = $"{_prefix}-control-{Guid.NewGuid():N}";
         parameters.HostConfig.Mounts = [];
         parameters.HostConfig.SecurityOpt = WithoutProfile(parameters.HostConfig.SecurityOpt);

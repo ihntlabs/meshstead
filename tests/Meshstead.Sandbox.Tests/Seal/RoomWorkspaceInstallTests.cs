@@ -3,12 +3,12 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// A shared room's workspace (<c>r-</c>) on real rootless Podman, through the runner: with no sudo, no new privileges and a read-only
-/// system, a project's own packages still install into the room's volume, a Python venv under <c>/workspace</c> and a package in
+/// A shared room's workspace (<c>r-</c>) on real rootless Podman, through the runner: with no sudo, no new privileges and a system that
+/// belongs to root (its root is writable on this image, whose system paths are root's), a project's own packages still install into the room's volume, a Python venv under <c>/workspace</c> and a package in
 /// <c>/workspace/…/node_modules</c>. Local files only (a wheel built here, a tarball packed here), so the row needs no network; it sits
 /// behind the profile workload's switch, MESHSTEAD_TEST_NETWORK=1, with the rows it belongs beside. <c>PYTHONNOUSERSITE=1</c> is set
-/// as every workspace profile sets it. The row first checks its premises, so it cannot pass in a workspace that has sudo or a writable
-/// system.
+/// as every workspace profile sets it. The row first checks its premises, so it cannot pass in a workspace that has sudo or whose
+/// system paths the agent can write.
 /// </summary>
 [Collection("podman")]
 public sealed class RoomWorkspaceInstallTests(PodmanFixture podman) : IAsyncLifetime
@@ -29,14 +29,16 @@ public sealed class RoomWorkspaceInstallTests(PodmanFixture podman) : IAsyncLife
     {
         Assert.SkipUnless(Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1", SkipReason);
 
-        // The premises: no sudo, no new privileges, a read-only system.
+        // The premises: no sudo, no new privileges, a writable root whose system folders (pip's two among them) the agent cannot write.
         var premises = await Run("""
 sudo -n true 2>/dev/null && echo sudo-works || echo no-sudo
 grep '^NoNewPrivs:' /proc/self/status | tr -d '\t'
 awk '$2 == "/" { split($4, o, ","); print "root " o[1] }' /proc/mounts
 id -u
+for d in /usr/local/bin "$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"; do test -w "$d" && echo "writable $d"; done
+true
 """);
-        premises.Stdout.ShouldBe("no-sudo\nNoNewPrivs:1\nroot ro\n10001\n", Describe(premises));
+        premises.Stdout.ShouldBe("no-sudo\nNoNewPrivs:1\nroot rw\n10001\n", Describe(premises));
 
         // A venv under /workspace, and its pip installs a wheel built here into it.
         var venv = await Run("""

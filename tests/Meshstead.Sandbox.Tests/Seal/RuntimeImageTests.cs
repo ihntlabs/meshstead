@@ -97,12 +97,12 @@ stat -c '%a %U:%G %n' /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy
         var writable = await ExecAsync(id, "10001:10001", "find /etc/apt /etc/sudoers.d /etc/sudoers /usr/local/libexec/meshstead -writable");
         writable.Stdout.Trim().ShouldBeEmpty(writable.Describe("what 10001 can write under /etc/apt, sudoers and the scripts"));
 
-        // The agent owns exactly three folders outside /workspace: pip's system folders (R6), and the empty folder its nested
-        // containers' store goes in (a machine's, in the writable layer); widening that is a reviewed change.
+        // The agent owns exactly one folder outside /workspace in the image: the empty folder its nested containers' store goes in (a
+        // machine's, in the writable layer); widening that is a reviewed change. pip's two system folders are root's in the image; a
+        // person's own workspace is given them at start (SystemPathsTests), never a room's.
         var owned = await ExecAsync(id, "10001:10001",
             "find / -xdev \\( -user 10001 -o -group 10001 \\) -not -path /workspace -not -path '/workspace/*' 2>/dev/null | LC_ALL=C sort");
-        owned.Lines.ShouldBe(["/usr/local/bin", "/usr/local/lib/python3.13/dist-packages", "/var/lib/meshstead-containers"],
-            owned.Describe("what 10001 owns outside /workspace"));
+        owned.Lines.ShouldBe(["/var/lib/meshstead-containers"], owned.Describe("what 10001 owns outside /workspace"));
 
         var syntax = await ExecAsync(id, "0:0", "visudo -c");
         syntax.Exit.ShouldBe(0, syntax.Describe("visudo -c"));
@@ -178,14 +178,15 @@ for i in $(seq 50); do (echo > /dev/tcp/127.0.0.1/3128) 2>/dev/null && break; sl
     }
 
     /// <summary>
-    /// <c>pip install</c> and <c>npm install -g</c>, typed plainly, work: for the agent and under sudo. The stock image refuses
-    /// both (PEP 668; <c>EACCES</c>), and the container's environment sets <c>PYTHONNOUSERSITE=1</c>, which takes away pip's
-    /// way out (a user install). Local files only: a wheel built here and a tarball packed here.
+    /// <c>pip install</c> and <c>npm install -g</c> under sudo work in a container of a person's own workspace's shape. The stock image
+    /// refuses pip (PEP 668), and the container's environment sets <c>PYTHONNOUSERSITE=1</c>, which takes away pip's way out (a user
+    /// install). The same typed by the agent, without sudo, needs the two folders the sandbox gives a person's own workspace at start,
+    /// so it is tested through the sandbox's own path (<c>SystemPathsTests</c>), not in a container made by hand here. Local files only:
+    /// a wheel built here and a tarball packed here.
     /// </summary>
     [Theory]
-    [InlineData("", "plain")]
     [InlineData("sudo -n ", "sudo")]
-    public async Task pip_install_and_npm_global_work_as_typed(string asUser, string name)
+    public async Task pip_install_and_npm_global_work_as_typed_under_sudo(string asUser, string name)
     {
         var id = await StartAsync();
         var make = await ExecAsync(id, "10001:10001", """
@@ -215,39 +216,6 @@ npm pack --silent && mv *.tgz ..
         npm.Exit.ShouldBe(0, npm.Describe("npm install -g"));
         var tool = await ExecAsync(id, "10001:10001", $"ow{name}tool; ls -d /workspace/.npm-global/lib/node_modules/ow{name}tool");
         tool.Lines.ShouldBe(["tool ran", $"/workspace/.npm-global/lib/node_modules/ow{name}tool"], tool.Describe("run the installed tool, find it under /workspace"));
-    }
-
-    /// <summary>
-    /// A package that is alone in the agent's pip folder can be reinstalled (and so upgraded or removed). Without a file of the
-    /// image's own beside it, pip's uninstall sees a folder that holds nothing but this package's files and moves the whole
-    /// folder aside, which is a rename inside root's <c>python3.13</c> folder: <c>[Errno 13] Permission denied</c>. A
-    /// single-module wheel with no dependencies is the shape that reaches it. Local files only.
-    /// </summary>
-    [Fact]
-    public async Task a_package_alone_in_the_pip_folder_can_be_reinstalled()
-    {
-        var id = await StartAsync();
-        var make = await ExecAsync(id, "10001:10001", """
-mkdir -p /tmp/w && cd /tmp/w
-python3 - <<'PY'
-import zipfile
-with zipfile.ZipFile('owsolo-1.0-py3-none-any.whl', 'w') as z:
-    z.writestr('owsolo.py', 'answer = 42\n')
-    z.writestr('owsolo-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\nName: owsolo\nVersion: 1.0\n')
-    z.writestr('owsolo-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
-    z.writestr('owsolo-1.0.dist-info/RECORD', '')
-PY
-""");
-        make.Exit.ShouldBe(0, make.Describe("make a single-module wheel"));
-
-        // A fresh container: this is the only package in the pip folder.
-        var first = await ExecAsync(id, "10001:10001", "cd /tmp/w && pip install --no-index --find-links /tmp/w owsolo");
-        first.Exit.ShouldBe(0, first.Describe("pip install owsolo"));
-
-        var again = await ExecAsync(id, "10001:10001", "cd /tmp/w && pip install --force-reinstall --no-index --find-links /tmp/w owsolo");
-        again.Exit.ShouldBe(0, again.Describe("pip install --force-reinstall owsolo"));
-        var imported = await ExecAsync(id, "10001:10001", "python3 -c 'import owsolo; print(owsolo.answer)'");
-        imported.Lines.ShouldBe(["42"], imported.Describe("import the reinstalled wheel"));
     }
 
     /// <summary>
@@ -367,6 +335,40 @@ ls -A /var/lib/meshstead-containers | wc -l
         var caps = await ExecAsync(id, "10001:10001",
             "find / -xdev -type f -print0 2>/dev/null | xargs -0 getcap 2>/dev/null | LC_ALL=C sort");
         caps.Lines.ShouldBe(["/usr/bin/newgidmap cap_setgid=ep", "/usr/bin/newuidmap cap_setuid=ep"], caps.Describe("the files with capabilities"));
+    }
+
+    /// <summary>
+    /// Every system path of the image belongs to root (agent-machine plan, Task 6a): the label the sandbox reads before it gives a room a
+    /// writable root or a person's own workspace its two pip folders; <c>/usr/local/bin</c>, <c>/usr/local/sbin</c>, Python's
+    /// <c>/usr/local</c> folder and its purelib (= platlib) folder root's and 0755; the agent in no group but its own (the folders
+    /// may be <c>staff</c>'s on another Debian); and the root-owned script the sandbox runs to give the two folders.
+    /// </summary>
+    [Fact]
+    public async Task the_images_system_paths_belong_to_root()
+    {
+        var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
+        image.Config.Labels.ShouldContainKeyAndValue(SealFlags.SystemPathsLabel, SealFlags.SystemPathsRoot);
+
+        var id = await StartAsync();
+        var paths = await ExecAsync(id, "10001:10001", """
+purelib=$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+platlib=$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+stat -c '%u:%g %a %n' /usr/local/bin /usr/local/sbin /usr/local/lib/python3.13 "$purelib" "$platlib" /usr/local/libexec/meshstead/agent-dirs
+stat -c '%u %n' "$purelib/.meshstead-keep"
+id -G agent
+""");
+        paths.Exit.ShouldBe(0, paths.Describe("the system paths"));
+        paths.Lines.ShouldBe(
+        [
+            "0:0 755 /usr/local/bin",
+            "0:0 755 /usr/local/sbin",
+            "0:0 755 /usr/local/lib/python3.13",
+            "0:0 755 /usr/local/lib/python3.13/dist-packages",
+            "0:0 755 /usr/local/lib/python3.13/dist-packages",
+            "0:0 755 /usr/local/libexec/meshstead/agent-dirs",
+            "0 /usr/local/lib/python3.13/dist-packages/.meshstead-keep",
+            "10001",
+        ], paths.Describe("the system paths"));
     }
 
     /// <summary>

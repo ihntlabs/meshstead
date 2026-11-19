@@ -49,7 +49,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         var second = await OnlyContainer(key);
         second.ID.ShouldNotBe(first.ID, "n=1 against a label of n=0 kept the machine");
         LabelOf(second).ShouldBe("n=1");
-        _runner.Seal.Difference(await Inspect(second.ID), key, true).ShouldBeNull();
+        _runner.Seal.Difference(await Inspect(second.ID), key, true, true).ShouldBeNull();
 
         // Asleep: it is replaced when it wakes, and an idle pass of a host that now asks for the other flag removes it.
         _clock.Advance(PastIdle);
@@ -137,7 +137,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         var key = PodmanFixture.NewPrivateKey();
         var path = (await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image)).Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal));
         await _runner.Egress.EnsureAsync(key, CancellationToken.None);
-        var parameters = _runner.Seal.For(key, path, false);
+        var parameters = _runner.Seal.For(key, path, false, true);
         parameters.Labels.Remove(SealFlags.MachineLabel);
         var oldId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, parameters, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(oldId, new ContainerStartParameters());
@@ -163,7 +163,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
         // A label that is there and is not n=0 or n=1 is not read as n=0: that machine is replaced.
         var other = PodmanFixture.NewPrivateKey();
         await _runner.Egress.EnsureAsync(other, CancellationToken.None);
-        var odd = _runner.Seal.For(other, path, false);
+        var odd = _runner.Seal.For(other, path, false, true);
         odd.Labels[SealFlags.MachineLabel] = "n=2";
         var oddId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, odd, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(oddId, new ContainerStartParameters());
