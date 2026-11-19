@@ -210,16 +210,25 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
         try
         {
+            string lastId = null;
             async Task<IReadOnlyList<string>> EventsOf(string key, bool? containers)
             {
                 runner.SetMachineFlag(key, containers);
                 docker.Clear();
-                var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
-                return docker.Events(id);
+                lastId = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+                return docker.Events(lastId);
+            }
+            // Given before the workspace is handed out, not after: the first thing run once EnsureAsync returns already sees both.
+            async Task FoldersAreGivenAsync(string what)
+            {
+                var (exit, stdout) = await ExecAsync(lastId, SealFlags.User, ["/usr/bin/stat", "-c", "%u", "/usr/local/bin", Purelib]);
+                stdout.ShouldBe("10001\n10001\n", $"{what}: exit {exit}");
             }
             string[] given = ["start", "exec 0:0 " + SealFlags.AgentDirsCommand];
             (await EventsOf(PodmanFixture.NewPrivateKey(), false)).ShouldBe(given, "a person's own workspace");
+            await FoldersAreGivenAsync("a person's own workspace");
             (await EventsOf(PodmanFixture.NewPrivateKey(), true)).ShouldBe(given, "a person's own machine");
+            await FoldersAreGivenAsync("a person's own machine");
             (await EventsOf(PodmanFixture.NewKey(), false)).ShouldBe(["start"], "a room's workspace");
             (await EventsOf(PodmanFixture.NewKey(), true)).ShouldBe(["start"], "a room's workspace with the flag");
             (await EventsOf(WorkspaceKey.ForScratch(Guid.NewGuid()), null)).ShouldBe(["start"], "a scratch workspace");
@@ -284,16 +293,18 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
         }
     }
 
-    // ---- T7: the sandbox's own commands never look a name up on PATH -------------------------------------------------
+    // ---- T7: the heads of the sandbox's own execs never look a name up on PATH -----------------------------------------
 
     /// <summary>
     /// In a person's own workspace the agent owns <c>/usr/local/bin</c>, first but one on <c>PATH</c>. It plants <c>sh</c>,
-    /// <c>timeout</c> and <c>cat</c> there (control: a name typed by the agent finds the plant). The sandbox's own wrapper, its time limit
-    /// and its memory-kill read (run after a command that ends 137), and the file tools' shell, are named by absolute path, so none of
-    /// them runs a plant.
+    /// <c>timeout</c> and <c>cat</c> there (control: a name typed by the agent finds the plant). The heads of the sandbox's own execs (its
+    /// wrapper's shell and time limit, its memory-kill read, run after a command that ends 137, and the file tools' shell) are named by
+    /// absolute path, so none of them runs a plant. The names inside the file tools' and the fingerprint's scripts (<c>stat</c>,
+    /// <c>head</c>, <c>find</c> and the rest) are still looked up on <c>PATH</c>: in a room that is safe because the system folders come
+    /// first on it and are root's; in a person's own workspace the agent has sudo anyway.
     /// </summary>
     [Fact]
-    public async Task the_sandboxs_own_commands_never_look_up_path()
+    public async Task the_sandboxs_own_exec_heads_never_look_up_path()
     {
         var key = PodmanFixture.NewPrivateKey();
         _runner.SetMachineFlag(key, false);
@@ -316,7 +327,128 @@ echo planted
         (await Run(key, "sh -c true; ls /workspace | grep '^planted-'")).Stdout.ShouldBe("planted-sh\n");
     }
 
+    /// <summary>
+    /// The fingerprint's shell is named by its path too: with <c>bash</c> planted in <c>/usr/local/bin</c>, a fingerprint leaves no
+    /// marker (control: the runner's own command, the agent's <c>bash</c> as typed, finds the plant). The marker is read by the file
+    /// tools, whose <c>/bin/sh</c> runs no <c>bash</c>.
+    /// </summary>
+    [Fact]
+    public async Task the_fingerprints_shell_never_looks_up_path()
+    {
+        var key = PodmanFixture.NewPrivateKey();
+        _runner.SetMachineFlag(key, false);
+        var plant = await Run(key, """
+printf '#!/bin/sh\necho planted >> /workspace/planted-bash\nexec /usr/bin/bash "$@"\n' > /usr/local/bin/bash && chmod 755 /usr/local/bin/bash && echo planted
+""");
+        plant.Stdout.ShouldBe("planted\n", Describe(plant));
+        async Task<RunResult> Marker() =>
+            await _runner.RunAsync(new RunSpec(key, FileArgv.Read("planted-bash"), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
+        (await Marker()).ExitCode.ShouldBe(FileArgv.Missing, "control: nothing has run the plant yet");
+
+        (await _runner.FingerprintAsync(key, CancellationToken.None)).ShouldNotBeNull();
+        (await Marker()).ExitCode.ShouldBe(FileArgv.Missing, "the fingerprint ran the agent's bash");
+
+        // Control: the runner's own command is bash as typed, looked up on PATH, so it runs the plant.
+        await Run(key, "true");
+        (await Marker()).Stdout.ShouldContain("planted");
+    }
+
+    // ---- the grant's failures cost nothing ---------------------------------------------------------------------------
+
+    /// <summary>
+    /// A command given up on while its new machine starts (its budget runs out after the start, before the folders are given) still
+    /// leaves the machine as every start must: its folders given and its memory reserved. The grant is bounded by its own time, never
+    /// by the command's. The next command sees both.
+    /// </summary>
+    [Fact]
+    public async Task a_command_given_up_on_as_its_machine_starts_leaves_it_given_and_reserved()
+    {
+        var slow = new SlowAfterStart(TimeSpan.FromSeconds(7));
+        var runner = await podman.StartRunnerAsync(_prefix, delays: slow);
+        try
+        {
+            var key = PodmanFixture.NewPrivateKey();
+            runner.SetMachineFlag(key, false);
+            var given = await runner.RunAsync(new RunSpec(key, ["bash", "--noprofile", "--norc", "-c", "echo ran"], null, TimeSpan.FromSeconds(5),
+                SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
+            given.Stdout.ShouldNotContain("ran", Case.Sensitive, "control: the command's budget ran out before it could run");
+            slow.Reached.ShouldBe(1, "control: the machine had started when the budget ran out");
+
+            var next = await PodmanFixture.Bash(runner, key, $"stat -c %u /usr/local/bin {Purelib}", 60);
+            next.Stdout.ShouldBe("10001\n10001\n", Describe(next));
+            slow.Reached.ShouldBe(1, "the machine was made again, not kept");
+            runner.Containers.Admission.Keys().ShouldContain(key, "the running machine's memory is not reserved");
+        }
+        finally
+        {
+            await runner.Egress.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A grant that fails (its script cannot be run) does not cost the person their machine: it wakes with the same id, its commands
+    /// run, its folders stay root's, and <c>pip install</c> as typed fails closed.
+    /// </summary>
+    [Fact]
+    public async Task a_failed_grant_does_not_cost_the_person_their_machine()
+    {
+        var key = PodmanFixture.NewPrivateKey();
+        _runner.SetMachineFlag(key, false);
+        var broken = await Run(key, $"sudo -n chown root:root /usr/local/bin {Purelib} && sudo -n chmod 000 {SealFlags.AgentDirsCommand} && echo broken");
+        broken.Stdout.ShouldBe("broken\n", Describe(broken));
+        var id = (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID;
+
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the machine went to sleep");
+
+        var woken = await Run(key, $"stat -c %u /usr/local/bin {Purelib}; echo ran");
+        woken.Stdout.ShouldBe("0\n0\nran\n", Describe(woken));
+        (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID.ShouldBe(id, "the machine was replaced for a failed grant");
+        var pip = await Run(key, """
+mkdir -p /tmp/w && cd /tmp/w && python3 -c "
+import zipfile
+with zipfile.ZipFile('owfail-1.0-py3-none-any.whl', 'w') as z:
+    z.writestr('owfail.py', 'answer = 7\n')
+    z.writestr('owfail-1.0.dist-info/METADATA', 'Metadata-Version: 2.1\nName: owfail\nVersion: 1.0\n')
+    z.writestr('owfail-1.0.dist-info/WHEEL', 'Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n')
+    z.writestr('owfail-1.0.dist-info/RECORD', '')
+" && pip install -q --no-index ./owfail-1.0-py3-none-any.whl
+""", seconds: 120);
+        pip.ExitCode.ShouldNotBe(0, Describe(pip));
+        pip.Stderr.ShouldContain("Permission denied", Case.Sensitive, Describe(pip));
+    }
+
     // ---- helpers ---------------------------------------------------------------------------------------------------
+
+    /// <summary>Waits a while right after a new container starts (past a short budget), counting how often it was reached.</summary>
+    private sealed class SlowAfterStart(TimeSpan delay) : IRunnerDelays
+    {
+        private int _reached;
+        public int Reached => Volatile.Read(ref _reached);
+        public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+        public Task BeforeSnapshotAsync() => Task.CompletedTask;
+        public async Task AfterContainerStartAsync()
+        {
+            Interlocked.Increment(ref _reached);
+            await Task.Delay(delay);
+        }
+    }
+
+    /// <summary>One exec straight on the engine (no runner), to its end: its exit code and stdout.</summary>
+    private async Task<(long Exit, string Stdout)> ExecAsync(string id, string user, IList<string> argv)
+    {
+        var exec = await podman.Docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters { AttachStdout = true, AttachStderr = true, User = user, Cmd = argv });
+        string stdout;
+        using (var stream = await podman.Docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters()))
+            (stdout, _) = await stream.ReadOutputToEndAsync(CancellationToken.None);
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var inspect = await podman.Docker.Exec.InspectContainerExecAsync(exec.ID);
+            if (!inspect.Running) return (inspect.ExitCode ?? -1, stdout);
+            await Task.Delay(50);
+        }
+        return (-1, stdout);
+    }
 
     private Task<RunResult> Run(string key, string command, int seconds = 60) => PodmanFixture.Bash(_runner, key, command, seconds);
 

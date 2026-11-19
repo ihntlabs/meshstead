@@ -311,7 +311,7 @@ starts a person's own workspace, so `pip install` there still works as typed. On
 a writable root whose system belongs to root (see "The workspace"); until the image is rebuilt, rooms keep their read-only
 root. The rebuild replaces every person's machine once, at its next command (its image id changed), and every room's
 container at its next command: files in `/workspace` stay; what was installed outside it (pip packages, apt packages not in the
-package list) is gone and must be installed again. If you rebuild the image before updating the sandbox, `pip install` in a
+package list, a machine's nested container images) is gone and must be installed again. If you rebuild the image before updating the sandbox, `pip install` in a
 person's own workspace fails with "Permission denied" until the sandbox is updated; `sudo pip install` still works, but the
 agent then needs `sudo` to upgrade what it installed that way.
 
@@ -807,11 +807,12 @@ and a change there go together.
   `.npmrc`, `pip.conf`, `.curlrc`) applies to the next person's commands.
 - **A room's workspace is shared by its members**, and every member's agent runs there as the same user. What one member's
   agent leaves in the room's places, the others' commands see and can run. Those places are `/workspace` (which is also every
-  command's home folder, with its settings, caches and `~/.local/bin`), `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm`, and any
-  program it leaves running, which can watch the others' commands while they run. Treat it like a computer you share with the
+  command's home folder, with its settings, caches and `~/.local/bin`), `/tmp`, `/var/tmp`, `/run/lock`, `/dev/shm`, the empty
+  folder for nested containers' images (`/var/lib/meshstead-containers`), and any program it leaves running, which can watch the
+  others' commands while they run. Treat it like a computer you share with the
   people in the room. The system itself is everything else: the installed programs, Python's and Node's own packages, and
-  `/etc`. It belongs to root, and no member's agent can change it, so a system command and the sandbox's own commands are
-  always the image's. An undo restores `/workspace` only; outside it, nothing of a room's lasts past the few idle minutes after
+  `/etc`. It belongs to root (on an image from before this version, the room's root is read-only instead), and no member's
+  agent can change it, so a system command and the sandbox's own commands are always the image's. An undo restores `/workspace` only; outside it, nothing of a room's lasts past the few idle minutes after
   which its container is removed.
 - **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
   mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
@@ -869,9 +870,9 @@ and a change there go together.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
-workspaces and scheduled checks' scratch workspaces have no `sudo`: every system path in them belongs to root (a scratch
-workspace's root filesystem is read-only, and so is a room's on an image from before the system-paths label), every
-capability is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
+workspaces and scheduled checks' scratch workspaces have no `sudo`: their agent can write no system path (a scratch
+workspace's root filesystem is read-only; a room's system paths belong to root, and its root filesystem is read-only on an
+image from before the system-paths label), every capability is dropped and no process in them can gain privileges. Root in a person's workspace holds seven capabilities (owning,
 reading and writing any file, changing users, and signalling processes) and nothing more. It still cannot make a user
 namespace or a mount, add a network interface or address (there is none but loopback, so unsetting a proxy setting
 reaches nothing), raise its own memory or process limit, write `/etc/hosts`, `/etc/hostname` or `/run/.containerenv`

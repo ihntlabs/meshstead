@@ -32,7 +32,7 @@ static partial class Fingerprints
         """;
 
     public static IReadOnlyList<string> Argv(int maxEntries) =>
-        ["bash", "-c", Script, "bash", maxEntries.ToString(CultureInfo.InvariantCulture)];
+        ["/bin/bash", "-c", Script, "bash", maxEntries.ToString(CultureInfo.InvariantCulture)];
 
     [GeneratedRegex(@"\A([0-9a-f]{64})  -\n\z")]
     private static partial Regex Hash();

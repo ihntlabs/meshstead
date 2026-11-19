@@ -531,6 +531,26 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, _key, "cat f")).Stdout.ShouldBe("a\n");
     }
 
+    /// <summary>
+    /// The grant of a person's own workspace's folders holds the key's lock, and the agent there (who has sudo) can make it hang. An
+    /// engine whose answer never comes, whatever the token says, holds the key only for the grant's own bound: the machine is handed out
+    /// about <see cref="WorkspaceContainers.RemoveTimeout"/> later, and the next command runs.
+    /// </summary>
+    [Fact]
+    public async Task a_grant_that_never_answers_holds_the_key_for_its_bound_only()
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var key = PodmanFixture.NewPrivateKey();
+        runner.SetMachineFlag(key, false);
+        docker.StallGrant();
+        var clock = Stopwatch.StartNew();
+        await runner.Containers.EnsureAsync(key, CancellationToken.None).WaitAsync(Hung);
+        clock.Elapsed.ShouldBeLessThan(WorkspaceContainers.RemoveTimeout + TimeSpan.FromSeconds(10));
+        clock.Elapsed.ShouldBeGreaterThanOrEqualTo(WorkspaceContainers.RemoveTimeout - TimeSpan.FromSeconds(1), "control: the grant was stalled");
+        (await PodmanFixture.Bash(runner, key, "echo ok").WaitAsync(Hung)).Stdout.ShouldBe("ok\n");
+    }
+
     /// <summary>A runner whose engine never answers the named calls; it is armed only after the container exists.</summary>
     private async Task<PodmanSandboxRunner> Runner(params string[] stalled)
     {
@@ -551,7 +571,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         public StallingDocker(IDockerClient inner)
         {
             this.inner = inner;
-            _exec = Stalling<IExecOperations>.Wrap(inner.Exec, Stalled);
+            _exec = Stalling<IExecOperations>.Wrap(inner.Exec, Stalled, GrantFault);
             _containers = Stalling<IContainerOperations>.Wrap(inner.Containers, Stalled, RemoveFault);
         }
 
@@ -604,6 +624,34 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         /// <summary>Inspecting this container (by id) fails with an engine error, as Podman's 500 for one mid-removal.</summary>
         public void FaultInspect(string id) { lock (_stalled) _faultInspect.Add(id); }
+
+        private bool _stallGrant;
+        private readonly HashSet<string> _grantExecs = [];
+
+        /// <summary>
+        /// The start of the exec that gives a person's own workspace its folders (<see cref="SealFlags.AgentDirsCommand"/>) never answers, and
+        /// does not honour its token either: an engine client that does not end a hijacked stream when asked.
+        /// </summary>
+        public void StallGrant() { lock (_stalled) _stallGrant = true; }
+
+        private object? GrantFault(MethodInfo method, object?[]? args)
+        {
+            lock (_stalled)
+                if (!_stallGrant) return null;
+            if (method.Name == nameof(IExecOperations.CreateContainerExecAsync) && args?[1] is ContainerExecCreateParameters { Cmd: [SealFlags.AgentDirsCommand] })
+                return RecordGrant((Task<ContainerExecCreateResponse>)method.Invoke(inner.Exec, args)!);
+            if (method.Name == nameof(IExecOperations.StartContainerExecAsync) && args?[0] is string exec)
+                lock (_stalled)
+                    if (_grantExecs.Contains(exec)) return new TaskCompletionSource<MultiplexedStream>().Task;
+            return null;
+        }
+
+        private async Task<ContainerExecCreateResponse> RecordGrant(Task<ContainerExecCreateResponse> created)
+        {
+            var response = await created;
+            lock (_stalled) _grantExecs.Add(response.ID);
+            return response;
+        }
 
         /// <summary>Stalls nothing any more.</summary>
         public void Unstall() { lock (_stalled) _stalled.Clear(); }

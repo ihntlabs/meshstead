@@ -854,13 +854,16 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                     throw new InvalidOperationException(ImageChanged);
                 }
                 await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);
+                await delays.AfterContainerStartAsync();
             }
             catch
             {
                 await RemoveAsync(created.ID);
                 throw;
             }
-            await GrantAgentDirsAsync(workspace, created.ID, containers, systemPathsRoot, ct);
+            // Never throws (its own bound, every failure logged), so nothing after the start can leave a running container whose
+            // memory is released: a command given up on during it still leaves the machine reserved and its folders given.
+            await GrantAgentDirsAsync(workspace, created.ID, containers, systemPathsRoot);
             log.LogInformation("Started the container for {Workspace}", workspace);
             return created.ID;
         }
@@ -891,13 +894,15 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             _admission.Release(workspace);
             throw;
         }
+        // Its image id is the current one (it matched), so the current image's label is its own. Read before the start, so nothing
+        // that reads it can be taken for a machine that cannot start.
+        var systemPathsRoot = SealFlags.SystemPathsAreRoots((await image.RequiredAsync(ct)).Config?.Labels);
         try
         {
             await docker.Containers.StartContainerAsync(id, new ContainerStartParameters(), ct);
             if (await InspectAsync(id, ct) is { State.Running: true })
             {
-                // Its image id is the current one (it matched), so the current image's label is its own.
-                await GrantAgentDirsAsync(workspace, id, containers, SealFlags.SystemPathsAreRoots((await image.RequiredAsync(ct)).Config?.Labels), ct);
+                await GrantAgentDirsAsync(workspace, id, containers, systemPathsRoot);
                 log.LogInformation("Woke the machine for {Workspace}", workspace);
                 return id;
             }
@@ -925,41 +930,52 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// too) and only on an image whose system paths are root's (an older image gave them to the agent already). A failure is logged
     /// and the start goes on: nothing about the workspace's walls depends on it; without it the agent's own installs are refused.
     /// </summary>
-    private async Task GrantAgentDirsAsync(string workspace, string id, bool containers, bool systemPathsRoot, CancellationToken ct)
+    /// <remarks>
+    /// It is bounded by its own <see cref="RemoveTimeout"/>, never by the command's token, as a removal or a stop is: it must happen
+    /// whether or not the command that started the machine is still wanted. It holds the key's lock, and in a person's own workspace
+    /// the agent (who has sudo) can make the script hang, so the whole exec is awaited as <c>WaitAsync(bound)</c>, as the killer and
+    /// the memory read are: an engine call that does not honour its token cannot hold the lock past the bound. It never throws.
+    /// </remarks>
+    /// <returns>True when the folders were given or there were none to give; false when the grant failed (logged). The callers go on either way.</returns>
+    private async Task<bool> GrantAgentDirsAsync(string workspace, string id, bool containers, bool systemPathsRoot)
     {
-        if (!systemPathsRoot || !SealFlags.IsPrivate(SealFlags.ProfileOf(workspace, containers))) return;
+        if (!systemPathsRoot || !SealFlags.IsPrivate(SealFlags.ProfileOf(workspace, containers))) return true;
         using var bound = new CancellationTokenSource(RemoveTimeout, time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
         try
         {
-            var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
-            {
-                AttachStdout = true,
-                AttachStderr = true,
-                User = SealFlags.PrivateContainerUser,
-                TTY = false,
-                Cmd = [SealFlags.AgentDirsCommand],
-            }, linked.Token);
-            using (var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), linked.Token))
-                await stream.ReadOutputToEndAsync(linked.Token);
-            // The engine records the exit code just after the stream ends.
-            for (var attempt = 0; ; attempt++)
-            {
-                var ended = await docker.Exec.InspectContainerExecAsync(exec.ID, linked.Token);
-                if (!ended.Running)
-                {
-                    if (ended.ExitCode != 0) log.LogWarning("The agent's pip folders could not be given in {Workspace} (exit {ExitCode}); its installs there are refused", workspace, ended.ExitCode);
-                    return;
-                }
-                if (attempt == 40) break;
-                await Task.Delay(TimeSpan.FromMilliseconds(25), linked.Token);
-            }
-            log.LogWarning("The agent's pip folders were not seen given in {Workspace}", workspace);
+            var exit = await GrantExitCodeAsync(id, bound.Token).WaitAsync(bound.Token);
+            if (exit == 0) return true;
+            if (exit is null) log.LogWarning("The agent's pip folders were not seen given in {Workspace}", workspace);
+            else log.LogWarning("The agent's pip folders could not be given in {Workspace} (exit {ExitCode}); its installs there are refused", workspace, exit);
         }
-        catch (Exception e) when (!ct.IsCancellationRequested)
+        catch (Exception e)
         {
             log.LogWarning("The agent's pip folders could not be given in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
         }
+        return false;
+    }
+
+    /// <summary>The grant's exec, run to its end: its exit code, or null when the engine still calls it running after a second.</summary>
+    private async Task<long?> GrantExitCodeAsync(string id, CancellationToken bound)
+    {
+        var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+        {
+            AttachStdout = true,
+            AttachStderr = true,
+            User = SealFlags.PrivateContainerUser,
+            TTY = false,
+            Cmd = [SealFlags.AgentDirsCommand],
+        }, bound);
+        using (var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), bound))
+            await stream.ReadOutputToEndAsync(bound);
+        // The engine records the exit code just after the stream ends.
+        for (var attempt = 0; attempt < 40; attempt++)
+        {
+            var ended = await docker.Exec.InspectContainerExecAsync(exec.ID, bound);
+            if (!ended.Running) return ended.ExitCode;
+            await Task.Delay(TimeSpan.FromMilliseconds(25), bound);
+        }
+        return null;
     }
 
     /// <summary>

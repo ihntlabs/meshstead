@@ -338,11 +338,6 @@ ls -A /var/lib/meshstead-containers | wc -l
     }
 
     /// <summary>
-    /// The seal compares a container's whole environment and reads only <c>PATH=</c> from the image, so the image sets nothing
-    /// else, and its PATH keeps the system folders first (a file in /workspace cannot shadow a system command) and then names
-    /// the workspace's tool folders.
-    /// </summary>
-    /// <summary>
     /// Every system path of the image belongs to root (agent-machine plan, Task 6a): the label the sandbox reads before it gives a room a
     /// writable root or a person's own workspace its two pip folders; <c>/usr/local/bin</c>, <c>/usr/local/sbin</c>, Python's
     /// <c>/usr/local</c> folder and its purelib (= platlib) folder root's and 0755; the agent in no group but its own (the folders
@@ -376,6 +371,11 @@ id -G agent
         ], paths.Describe("the system paths"));
     }
 
+    /// <summary>
+    /// The seal compares a container's whole environment and reads only <c>PATH=</c> from the image, so the image sets nothing
+    /// else, and its PATH keeps the system folders first (a file in /workspace cannot shadow a system command) and then names
+    /// the workspace's tool folders.
+    /// </summary>
     [Fact]
     public async Task the_image_sets_only_PATH_and_the_workspace_tool_folders_follow_the_system_ones()
     {
