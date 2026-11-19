@@ -89,12 +89,13 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         At("bounding").ShouldBe(containers ? "00000000000400c0" : "0000000000000000");
         At("nnp").ShouldBe(containers ? "0" : "1");
         foreach (var call in new[] { "setgroups", "setgid", "setuid", "setresuid" }) At("py " + call).ShouldBe("refused EPERM", call);
+        // sudo finds no rule: the image's real one (passwordless root) is hidden in a room machine by the empty file.
+        At("sudo -n true").ShouldNotBe("rc=0", "sudo gave root");
+        At("sudo -n -u agent true").ShouldNotBe("rc=0");
         foreach (var path in new[] { "/usr/local/x", "/usr/local/bin/x", "/etc/x", "/usr/lib/x", "/root/x" }) At("write " + path).ShouldBe("refused", path);
         foreach (var path in new[] { "/etc/shadow", "/etc/gshadow", "/etc/sudoers", "/etc/sudoers.d/README" }) At("read " + path).ShouldBe("refused", path);
         // The real rule is hidden: in a room machine the empty file is bound over it; without containers it is root's, 0440.
         At("read /etc/sudoers.d/agent").ShouldBe(containers ? "0 bytes" : "refused");
-        At("sudo -n true").ShouldNotBe("rc=0");
-        At("sudo -n -u agent true").ShouldNotBe("rc=0");
 
         // Every setuid binary asked to change something fails; the few that only report the agent's own entry may succeed.
         foreach (var line in seen.Where(l => l.Key.StartsWith("bin ", StringComparison.Ordinal)))
