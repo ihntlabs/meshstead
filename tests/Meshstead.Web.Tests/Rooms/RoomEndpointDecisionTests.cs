@@ -6,6 +6,7 @@ using Meshstead.Web.Admin;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Lifecycle;
 using Meshstead.Web.Setup;
+using Wolverine;
 using Wolverine.Http;
 using static Meshstead.Web.Tests.Rooms.DecisionTestData;
 
@@ -243,7 +244,8 @@ public class RoomEndpointDecisionTests
         var room = SharedRoom(owner, member);
         room.Agents = ["old"];
 
-        var (change, notice) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, admin, new FixedClock());
+        var (change, notice, stops) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, new OrgTickedAgents(new HashSet<string>()), admin, new FixedClock());
+        stops.ShouldBeEmpty();
 
         room.Agents.ShouldBe(["b", "a"]);
         change.Room.ShouldBeSameAs(room);
@@ -253,6 +255,36 @@ public class RoomEndpointDecisionTests
         notice.Event.ShouldBe("roomChanged");
         notice.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         notice.People.ShouldBe([member, owner.Id], ignoreOrder: true);
+    }
+
+    /// <summary>
+    /// The room's machine is stopped when a change takes out the room's last agent with containers (Task 6 review, finding 5): its flag
+    /// turns off with it, as an untick would. Taking out one of two ticked agents, adding one, or a change among unticked agents sends
+    /// nothing; the stop names this room's machine only.
+    /// </summary>
+    [Fact]
+    public void taking_out_the_rooms_last_ticked_agent_stops_its_machine()
+    {
+        var owner = Owner();
+        var admin = AdminOf(owner);
+        var ticked = new OrgTickedAgents(new HashSet<string> { "boxy", "crate" });
+        (Room Room, OutgoingMessages Stops) StopsOf(string[] before, params string[] after)
+        {
+            var room = SharedRoom(owner);
+            room.Agents = [.. before];
+            var (_, _, stops) = SetRoomAgentsEndpoint.Put([.. after], room, ticked, admin, new FixedClock());
+            return (room, stops);
+        }
+
+        foreach (var (before, after, why) in new (string[], string[], string)[] { (["boxy", "plain"], ["plain"], "the ticked agent taken out"), (["boxy"], [], "a room emptied") })
+        {
+            var (room, stops) = StopsOf(before, after);
+            stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(room.Id)) }, why);
+        }
+        StopsOf(["boxy", "crate"], "crate").Stops.ShouldBeEmpty("another ticked agent is left");
+        StopsOf(["plain"], "plain", "boxy").Stops.ShouldBeEmpty("adding a ticked agent");
+        StopsOf(["plain"], "other").Stops.ShouldBeEmpty("a change among unticked agents");
+        StopsOf(["boxy"], "boxy").Stops.ShouldBeEmpty("nothing changed");
     }
 
     // ---- SetRoomPeople, LeaveRoom, CreateSharedRoom ----

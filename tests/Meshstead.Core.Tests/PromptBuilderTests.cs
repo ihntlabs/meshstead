@@ -42,7 +42,7 @@ public class PromptBuilderTests
 
         off.ShouldContain(PlatformPrompt.ContainersOff);
         off.ShouldNotContain("you can build and run containers with podman");
-        on.ShouldContain("In your own workspace you can build and run containers with podman");
+        on.ShouldContain("In your workspace you can build and run containers with podman");
         on.ShouldNotContain(PlatformPrompt.ContainersOff);
         on.Replace(PlatformPrompt.ContainersOn, PlatformPrompt.ContainersOff).ShouldBe(off, "only the containers sentence differs");
     }

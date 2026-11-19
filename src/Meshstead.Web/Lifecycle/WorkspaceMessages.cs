@@ -21,7 +21,11 @@ public sealed record RemoveCheckpointFiles(string Workspace, List<string> Ids);
 [MessageIdentity("meshstead.workspace.remove.v1")]
 public sealed record RemoveWorkspace(string Workspace);
 
-/// <summary>Stop the workspace's container (its files stay). Tried once: the idle reaper removes the container anyway.</summary>
+/// <summary>
+/// Stop the workspace's container (its files stay): the sandbox removes it. Tried once. When the sandbox does not answer, a container
+/// that is not kept is removed by the idle reaper anyway; a kept machine (a person's, a room's) is put to sleep and keeps its layer
+/// until its next command (made again under the flag then) or until its workspace is deleted. A machine asleep runs nothing.
+/// </summary>
 [MessageIdentity("meshstead.workspace.stop.v1")]
 public sealed record StopWorkspace(string Workspace);
 

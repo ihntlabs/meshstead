@@ -195,7 +195,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         await podman.Docker.Containers.StartContainerAsync(mismatchedId, new ContainerStartParameters());
         await podman.Docker.Containers.StopContainerAsync(mismatchedId, new ContainerStopParameters { WaitBeforeKillSeconds = 1 });
         _runner.Seal.Difference(await Inspect(mismatchedId), mismatched, false, true).ShouldBe("tmpfs", "control: its seal is old");
-        // A shared room's: not kept.
+        // A shared room's machine is kept too (Task 6): it is stopped and stays, like a person's.
         var room = PodmanFixture.NewKey();
         (await Run(room, "true")).ExitCode.ShouldBe(0);
         var roomId = (await ContainersOf(room)).ShouldHaveSingleItem().ID;
@@ -205,13 +205,13 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
 
         var left = await OwnedAsync();
-        left.Select(c => c.ID).OrderBy(i => i).ShouldBe(new[] { sleepingId, runningId }.OrderBy(i => i),
+        left.Select(c => c.ID).OrderBy(i => i).ShouldBe(new[] { sleepingId, runningId, roomId }.OrderBy(i => i),
             "left: " + string.Join(", ", left.Select(c => c.Names.FirstOrDefault() + " " + c.State)));
         foreach (var c in left) c.State.ShouldBe("exited", c.Names.FirstOrDefault());
-        foreach (var gone in new[] { createdId, unlabelledId, mismatchedId, roomId }) (await Exists(gone)).ShouldBeFalse(gone);
+        foreach (var gone in new[] { createdId, unlabelledId, mismatchedId }) (await Exists(gone)).ShouldBeFalse(gone);
 
-        // Both wake under the new start, with its socket.
-        foreach (var (key, id) in new[] { (running, runningId), (sleeping, sleepingId) })
+        // All three wake under the new start, with its socket.
+        foreach (var (key, id) in new[] { (running, runningId), (sleeping, sleepingId), (room, roomId) })
         {
             (await Tunnel(key, restarted)).ShouldBe(Established, key);
             (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id);
@@ -297,10 +297,9 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         Reserved().ShouldBe(0, "a deleted machine still holds its memory");
     }
 
-    /// <summary>A key that is not kept (a scratch or a room's) is still removed by a restore's preempt.</summary>
+    /// <summary>A key that is not kept (a scratch one) is still removed by a restore's preempt; a room's machine is kept now (the row below).</summary>
     [Theory]
     [InlineData("scratch")]
-    [InlineData("shared")]
     public async Task a_restore_of_a_key_that_is_not_kept_removes_its_container(string kind)
     {
         var key = PodmanFixture.NewKey(kind);
@@ -313,6 +312,30 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         }, CancellationToken.None, keepMachine: true);
         during.ShouldBeEmpty();
         (await Exists(id)).ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// A restore's preempt stops a room's machine and keeps it (Task 6), as it does a person's: while the restore works the machine is there
+    /// and not running, and the next command starts the same one again, with what was left in it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task a_restore_stops_and_keeps_a_room_machine(bool containers)
+    {
+        var key = PodmanFixture.NewKey();
+        _runner.SetMachineFlag(key, containers);
+        (await Run(key, "echo kept > /var/tmp/kept")).ExitCode.ShouldBe(0);
+        var id = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
+        bool? runningDuring = null;
+        await _runner.Containers.PreemptAsync(key, async () =>
+        {
+            runningDuring = (await Inspect(id)).State.Running;
+            return 0;
+        }, CancellationToken.None, keepMachine: true);
+        runningDuring.ShouldBe(false, "the restore worked beside a running machine");
+        (await Run(key, "cat /var/tmp/kept")).Stdout.ShouldBe("kept\n");
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id, "the restore removed the room's machine");
     }
 
     // ---- 7. a machine that cannot start ---------------------------------------------------------------------

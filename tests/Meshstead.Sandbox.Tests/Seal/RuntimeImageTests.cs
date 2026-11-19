@@ -318,18 +318,16 @@ ls -A /var/lib/meshstead-containers | wc -l
     /// <summary>
     /// Every setuid or setgid file and every file with capabilities in the image, by name: a package that adds one (passt, fuse3)
     /// must show here as a reviewed change, never arrive silently. The two file-capability helpers are the machine's
-    /// (<see cref="the_image_carries_rootless_podman_for_machines"/>); the setuid ones are Debian's own, sudo among them.
+    /// (<see cref="the_image_carries_rootless_podman_for_machines"/>); the one setuid program is sudo (the others are stripped at build).
     /// </summary>
     [Fact]
     public async Task the_privileged_files_are_exactly_these()
     {
         var id = await StartAsync();
-        var setid = await ExecAsync(id, "10001:10001", "find / -xdev -perm /6000 -type f 2>/dev/null | LC_ALL=C sort");
-        setid.Lines.ShouldBe(
-        [
-            "/usr/bin/chage", "/usr/bin/chfn", "/usr/bin/chsh", "/usr/bin/expiry", "/usr/bin/gpasswd", "/usr/bin/mount",
-            "/usr/bin/newgrp", "/usr/bin/passwd", "/usr/bin/su", "/usr/bin/sudo", "/usr/bin/umount", "/usr/sbin/unix_chkpwd",
-        ], setid.Describe("the setuid and setgid files"));
+        // sudo alone, setuid root (Task 6 review, finding 1): Debian's other setuid and setgid programs are stripped, and a room machine
+        // covers sudo itself. No setgid file at all.
+        var setid = await ExecAsync(id, "10001:10001", "find / -xdev -perm /4000 -type f 2>/dev/null | LC_ALL=C sort; echo --; find / -xdev -perm /2000 -type f 2>/dev/null | LC_ALL=C sort; stat -c '%a %U %n' /usr/bin/sudo");
+        setid.Lines.ShouldBe(["/usr/bin/sudo", "--", "4755 root /usr/bin/sudo"], setid.Describe("the setuid and setgid files"));
 
         // Every file of the image's own file system (-xdev leaves out /proc, /sys, /dev, /tmp and /workspace), as for the setuid scan.
         var caps = await ExecAsync(id, "10001:10001",

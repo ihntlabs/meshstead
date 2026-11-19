@@ -27,6 +27,18 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix, time: _clock);
+
+    /// <summary>
+    /// The rows about a container that is not kept (removed when idle, replaced when stopped) were written on a room's key, which was such a
+    /// container until Task 6. A room's machine is kept now, so these rows run on a runner with keeping off
+    /// (<see cref="SandboxSettings.KeepStopped"/>), the one setting under which a room's container still takes that path. A room's kept
+    /// machine has its own rows (RoomMachineTests).
+    /// </summary>
+    private async Task NotKeptAsync()
+    {
+        await _runner.Egress.DisposeAsync();
+        _runner = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.KeepStopped = false);
+    }
     public async ValueTask DisposeAsync()
     {
         await podman.RemoveAllAsync(_prefix);
@@ -96,6 +108,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_process_left_running_cannot_outlive_the_idle_reaper()
     {
+        await NotKeptAsync();
         (await Run(_key, "echo kept > /workspace/f.txt; nohup sleep 3022 >/dev/null 2>&1 &")).ExitCode.ShouldBe(0);
         (await Run(_key, "pgrep -f '^sleep 3022$'")).ExitCode.ShouldBe(0);   // control: it outlived its call
 
@@ -157,6 +170,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_running_helper_is_not_reaped_as_idle()
     {
+        await NotKeptAsync();
         // A helper works for a workspace and carries its key: only its role keeps the idle reaper off it.
         var helper = await StartByHand(Labelled($"{_prefix}-helper-test",
             SealFlags.OwnerLabel, _prefix, SealFlags.RoleLabel, "helper", SealFlags.WorkspaceLabel, _key));
@@ -185,7 +199,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("scratch", "writable root")]
     [InlineData("shared", "user 0")]
     [InlineData("shared", "a second mount")]
-    [InlineData("shared", "stopped")]
+    [InlineData("scratch", "stopped")]   // a room's machine is kept now (Task 6): a stopped one is woken, not replaced
     [InlineData("shared", "no seccomp profile")]
     [InlineData("shared", "an older profile")]
     [InlineData("shared", "the same file name in another folder")]
@@ -285,6 +299,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_busy_container_is_not_replaced_under_a_running_command()
     {
+        await NotKeptAsync();
         // More than half the pids limit in use is what makes an idle container be replaced (the fork-bomb rule), but
         // here a command is in flight and owns those processes: a second command joins it and both finish.
         var limit = podman.Settings(_prefix).PidsLimit;
@@ -455,6 +470,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task the_idle_reaper_reaps_an_idle_workspace_every_thirty_seconds()
     {
+        await NotKeptAsync();
         // The reaper's own clock fires its timer; the runner's clock says how long the workspace has been idle.
         var ticks = new Api.ManualTime();
         var reaper = new IdleReaper(_runner, ticks, NullLogger<IdleReaper>.Instance);
@@ -539,6 +555,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_killed_forwarder_ends_the_container_and_the_next_command_gets_a_new_one()
     {
+        await NotKeptAsync();
         (await Run(_key, "echo kept > kept.txt")).ExitCode.ShouldBe(0);
         var before = (await ContainersOf(_key)).ShouldHaveSingleItem().ID;
         // In a shared workspace the forwarder is the agent's own uid's: a command can end it, and ends its own container.

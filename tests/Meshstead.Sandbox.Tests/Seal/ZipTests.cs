@@ -165,6 +165,8 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
         await using var host = await podman.StartHostAsync(_prefix, b => b.Configuration.AddInMemoryCollection(new Dictionary<string, string>
         {
             ["Sandbox:IdleSeconds"] = "0",
+            // Not kept, so a reap removes the room's container (a kept machine would only sleep): the check below is that it was idle.
+            ["Sandbox:KeepStopped"] = "false",
         }));
         using var client = PodmanFixture.Client(host);
         var made = await Run("head -c 67108864 /dev/urandom > big.bin");

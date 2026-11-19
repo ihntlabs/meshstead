@@ -57,12 +57,13 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     internal MachineAdmission Admission => _admission;
 
     /// <summary>
-    /// Whether the key's container is a kept machine (<see cref="SandboxSettings.KeepStopped"/>, a person's own workspace): idle, it
+    /// Whether the key's container is a kept machine (<see cref="SandboxSettings.KeepStopped"/>, a person's own workspace or a room's, never a
+    /// scratch one): idle, it
     /// is stopped, not removed, and its next command starts it again with its writable layer; a restart of the service stops it
     /// and keeps it; a restore stops it. It is still replaced when its flags or its image differ, and removed when its workspace
     /// is deleted.
     /// </summary>
-    public bool Persists(string key) => settings.KeepStopped && SealFlags.ProfileOf(key) == SealProfile.Private;
+    public bool Persists(string key) => settings.KeepStopped && SealFlags.ProfileOf(key) != SealProfile.Sealed;
 
     /// <summary>
     /// The disk warning for <c>/status</c>: how many kept machines' writable layers, as measured when each last went to sleep
@@ -466,14 +467,15 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// id other than the one the configured image name names now (a rebuild or a retag). Null when it may be started.
     /// </summary>
     /// <remarks>
-    /// The seal is held to what the image says now about its system paths (<see cref="SealFlags.SystemPathsLabel"/>); when the image
-    /// cannot be read (a pass's), to what the container's own image said (Podman lists an image's labels among its container's), so a
-    /// pass never removes a machine for a label it could not read.
+    /// The seal is held to what the container's OWN image says about its system paths (<see cref="SealFlags.SystemPathsLabel"/>; Podman
+    /// lists an image's labels among its container's, which a row pins): that is what decides whether its writable root is safe, since
+    /// a container keeps its own image's layers whatever the tag names now. The image id check then replaces a machine whose image is
+    /// no longer the current one. So a pass that cannot read the image never removes a machine for a label it could not read.
     /// </remarks>
     private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, bool containers, CurrentImage image, CancellationToken ct)
     {
         var current = await image.GetAsync(ct);
-        var systemPathsRoot = SealFlags.SystemPathsAreRoots(current is null ? inspect.Config?.Labels : current.Config?.Labels);
+        var systemPathsRoot = SealFlags.SystemPathsAreRoots(inspect.Config?.Labels);
         return seal.Difference(inspect, key, containers, systemPathsRoot) ?? (current is null ? null : SealFlags.ImageIdDifference(inspect, current.ID));
     }
 
@@ -794,7 +796,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         var existing = await InspectAsync(name, ct);
         // Read once, here: what is compared and what is then made (or started, or replaced) is the same flag, whoever calls SetContainers meanwhile.
         var containers = FlagFor(workspace, existing);
-        // And the image, asked once: what the container is held to, and what a new one is made from (its id, PATH and labels).
+        // And the image, asked at most once: a kept machine's image id is compared with it, and a new container is made from it (its
+        // id, PATH and labels). A running container is held to its own image's label (KeptDifferenceAsync).
         var image = ImageOfThisCommand();
         if (existing is not null)
         {
@@ -802,7 +805,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             var difference = kept
                 ? await KeptDifferenceAsync(existing, workspace, containers, image, ct)
                 : !running ? "not running"
-                : seal.Difference(existing, workspace, containers, SealFlags.SystemPathsAreRoots((await image.RequiredAsync(ct)).Config?.Labels));
+                : seal.Difference(existing, workspace, containers, SealFlags.SystemPathsAreRoots(existing.Config?.Labels));
             if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {

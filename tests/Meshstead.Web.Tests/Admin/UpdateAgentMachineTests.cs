@@ -2,6 +2,7 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Lifecycle;
@@ -198,17 +199,69 @@ public class UpdateAgentMachineTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var caller = new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin };
         var people = new AgentOrgPeople([caller.Id, Guid.NewGuid()]);
+        var rooms = new AgentRooms([], new HashSet<string>());
         AgentDefinition Agent(bool on) => new() { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = on };
         var clock = TimeProvider.System;
         var off = new UpdateAgent("Jules", "", "echo", "echo-1", Containers: false);
         var on = new UpdateAgent("Jules", "", "echo", "echo-1", Containers: true);
         var unsaid = new UpdateAgent("Jules", "", "echo", "echo-1");
 
-        var (_, _, stops) = UpdateAgentEndpoint.Put(off, Agent(true), people, caller, clock);
+        var (_, _, stops) = UpdateAgentEndpoint.Put(off, Agent(true), people, rooms, caller, clock);
         stops.ShouldBe(people.Ids.Select(p => (object)new StopWorkspace(WorkspaceKey.ForPerson(p, "jules"))).ToList());
-        UpdateAgentEndpoint.Put(on, Agent(false), people, caller, clock).Item3.ShouldBeEmpty("ticking returned stops");
-        UpdateAgentEndpoint.Put(off, Agent(false), people, caller, clock).Item3.ShouldBeEmpty("an untick of an unticked agent returned stops");
-        UpdateAgentEndpoint.Put(unsaid, Agent(true), people, caller, clock).Item3.ShouldBeEmpty("a save that did not say returned stops");
+        UpdateAgentEndpoint.Put(on, Agent(false), people, rooms, caller, clock).Item3.ShouldBeEmpty("ticking returned stops");
+        UpdateAgentEndpoint.Put(off, Agent(false), people, rooms, caller, clock).Item3.ShouldBeEmpty("an untick of an unticked agent returned stops");
+        UpdateAgentEndpoint.Put(unsaid, Agent(true), people, rooms, caller, clock).Item3.ShouldBeEmpty("a save that did not say returned stops");
+    }
+
+    /// <summary>
+    /// Turning an agent's containers off stops the machine of each shared room that lists it and whose flag turns off with it: no other
+    /// agent of the room has containers (Task 6). A room that still has another ticked agent keeps its machine, as does a room that does not
+    /// list the agent, and another org's room that lists an agent of the same id is not touched. Ticking stops nothing.
+    /// </summary>
+    [Fact]
+    public async Task unticking_stops_the_machines_of_the_rooms_it_was_the_last_ticked_agent_of()
+    {
+        var admin = await AdminWithJulesAsync();
+        Guid org;
+        await using (var q = f.Query()) org = (await q.LoadAsync<Person>(admin))!.OrgId;
+        Room NewRoom(Guid inOrg, params string[] agents) => new() { Id = Guid.NewGuid(), OrgId = inOrg, Kind = RoomKind.Shared, Name = "r", Agents = [.. agents] };
+        var alone = NewRoom(org, "jules");
+        var withPlain = NewRoom(org, "jules", "plain");
+        var withBoxy = NewRoom(org, "jules", "boxy");
+        var without = NewRoom(org, "boxy");
+        var outsiders = NewRoom(Guid.NewGuid(), "jules");
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new AgentDefinition { Id = "boxy", OrgId = org, DisplayName = "Boxy", Provider = "echo", Model = "echo-1", MachineContainers = true });
+            session.Store(new AgentDefinition { Id = "plain", OrgId = org, DisplayName = "Plain", Provider = "echo", Model = "echo-1" });
+            session.Store(alone, withPlain, withBoxy, without, outsiders);
+            await session.SaveChangesAsync();
+        }
+        string[] keys = [.. new[] { alone, withPlain, withBoxy, without, outsiders }.Select(r => WorkspaceKey.ForRoom(r.Id))];
+        List<string> Stopped() => [.. f.Sandbox.Stopped.Where(keys.Contains)];
+
+        (await PutAsync(admin, Body(containers: true))).Status.ShouldBe(204);
+        Stopped().ShouldBeEmpty("ticking stopped a room's machine");
+
+        (await PutAsync(admin, Body(containers: false))).Status.ShouldBe(204);
+        Stopped().ShouldBe([WorkspaceKey.ForRoom(alone.Id), WorkspaceKey.ForRoom(withPlain.Id)], ignoreOrder: true);
+    }
+
+    /// <summary>The rooms' part of the decision, as a pure function: a stop for each room whose flag turns off with the agent's.</summary>
+    [Fact]
+    public void put_stops_a_room_only_when_no_other_agent_of_it_has_containers()
+    {
+        var caller = new Person { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Role = OrgRole.Admin };
+        var people = new AgentOrgPeople([]);
+        AgentRoom alone = new(Guid.NewGuid(), ["jules"]), withPlain = new(Guid.NewGuid(), ["plain", "jules"]), withBoxy = new(Guid.NewGuid(), ["boxy", "jules"]);
+        var rooms = new AgentRooms([alone, withPlain, withBoxy], new HashSet<string> { "jules", "boxy" });
+        var agent = new AgentDefinition { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = true };
+
+        var (_, _, stops) = UpdateAgentEndpoint.Put(new UpdateAgent("Jules", "", "echo", "echo-1", Containers: false), agent, people, rooms, caller, TimeProvider.System);
+        stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(alone.Id)), new StopWorkspace(WorkspaceKey.ForRoom(withPlain.Id)) });
+        var unchanged = new AgentDefinition { Id = "jules", OrgId = caller.OrgId, DisplayName = "Jules", Provider = "echo", Model = "echo-1", MachineContainers = false };
+        UpdateAgentEndpoint.Put(new UpdateAgent("Jules", "", "echo", "echo-1", Containers: true), unchanged, people, rooms, caller, TimeProvider.System).Item3
+            .ShouldBeEmpty("ticking returned stops");
     }
 
     [Fact]

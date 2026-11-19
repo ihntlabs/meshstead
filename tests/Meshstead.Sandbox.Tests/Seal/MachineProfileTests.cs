@@ -30,7 +30,7 @@ public sealed class MachineProfileTests(PodmanFixture podman) : IAsyncLifetime
     /// (<c>CAPS</c>), then each read-only bind remounted read-write, and written. <c>namespaces</c>: each namespace kind asked for in a child
     /// process, by unshare and by clone. Every step prints its result or its errno.
     /// </summary>
-    private const string MountProbe = """
+    internal const string MountProbe = """
 import ctypes, os, sys
 libc = ctypes.CDLL(None, use_errno=True)
 MS_RDONLY, MS_REMOUNT, MS_BIND = 1, 32, 4096

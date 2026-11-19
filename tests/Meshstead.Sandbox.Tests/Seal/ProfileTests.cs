@@ -60,14 +60,18 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         var hosts = runner.Seal.Profile.HostsHostPath;
         var hostname = runner.Seal.Profile.HostnameHostPath;
         var containerenv = runner.Seal.Profile.ContainerenvHostPath;
+        // And the empty sudoers file a room machine binds over the image's rule (Task 6).
+        var sudoers = runner.Seal.Profile.SudoersHostPath;
         File.ReadAllText(hosts).ShouldBe("127.0.0.1 localhost\n::1 localhost\n");
         File.ReadAllText(hostname).ShouldBe("localhost\n");
         File.ReadAllText(containerenv).ShouldBe("");
-        foreach (var file in new[] { hosts, hostname, containerenv })
+        File.ReadAllText(sudoers).ShouldBe("");
+        foreach (var file in new[] { hosts, hostname, containerenv, sudoers })
             File.GetUnixFileMode(file).ShouldBe(OwnerOnly | UnixFileMode.GroupRead | UnixFileMode.OtherRead, file);
         // Written to temp files and renamed: nothing else is left in the folder.
         Directory.GetFileSystemEntries(folder).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-            .ShouldBe(new[] { FileName, SeccompProfile.Machine.FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv) }.Order(StringComparer.Ordinal));
+            .ShouldBe(new[] { FileName, SeccompProfile.Machine.FileName, Path.GetFileName(hosts), Path.GetFileName(hostname), Path.GetFileName(containerenv),
+                Path.GetFileName(sudoers) }.Order(StringComparer.Ordinal));
     }
 
     [Fact]

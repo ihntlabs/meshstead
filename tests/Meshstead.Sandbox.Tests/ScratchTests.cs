@@ -84,8 +84,8 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
         (await ContainersOf(scratch)).ShouldBeEmpty();
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("the scratch workspace's files outlived the reaper");
         (await VolumeExists(SandboxNames.CheckpointVolume(_prefix, scratch))).ShouldBeFalse();
-        // Control: an ordinary workspace loses its idle container and keeps its files.
-        (await ContainersOf(kept)).ShouldBeEmpty();
+        // Control: an ordinary workspace keeps its files; a room's machine is kept too (Task 6), asleep.
+        (await podman.Docker.Containers.InspectContainerAsync((await ContainersOf(kept)).ShouldHaveSingleItem())).State.Running.ShouldBeFalse();
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue();
     }
 

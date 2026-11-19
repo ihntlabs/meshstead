@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Sockets;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
@@ -35,8 +36,8 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The host's flags read the store, not the tools module's default that sends nothing; and each stored flag, for a person's key, is the
-    /// header on the wire: on and off. A key of an agent that is not stored sends off (the agent-machine plan, Task 4, ruling F5), and a
-    /// room's key sends none.
+    /// header on the wire: on and off. A key of an agent that is not stored sends off (the agent-machine plan, Task 4, ruling F5), and so
+    /// does the key of a room that is not stored (Task 6); a room whose agent has the flag sends on.
     /// </summary>
     [Fact]
     public async Task the_stored_flag_of_the_agent_is_the_header_on_the_wire()
@@ -57,8 +58,16 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
         await client.StopAsync(WorkspaceKey.ForPerson(person, "plain"), default);
         await client.StopAsync(WorkspaceKey.ForPerson(person, "ghost"), default);
         await client.StopAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default);
+        var room = new Room { Id = Guid.NewGuid(), Kind = RoomKind.Shared, Agents = ["plain", "boxy"] };
+        await using (var session = host.DocumentStore().LightweightSession())
+        {
+            room.OrgId = (await session.LoadAsync<AgentDefinition>("boxy"))!.OrgId;
+            session.Store(room);
+            await session.SaveChangesAsync();
+        }
+        await client.StopAsync(WorkspaceKey.ForRoom(room.Id), default);
 
-        sandbox.Seen.Select(s => s.Machine).ShouldBe(["n=1", "n=0", "n=0", null]);
+        sandbox.Seen.Select(s => s.Machine).ShouldBe(["n=1", "n=0", "n=0", "n=0", "n=1"]);
         sandbox.Seen.ShouldAllBe(s => s.Path.EndsWith("/stop", StringComparison.Ordinal));
 
         // The flag is read each time, not once: an admin's change (here, straight in the store) is the next request's header.
@@ -76,6 +85,7 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>
     /// The agent's id is the key's part after the person's digits, and only a person's key has one; the flag defaults to off for an agent
     /// stored without it, and an agent the store answers it does not have reads as off too (ruling F5: the safer machine, never no header).
+    /// A room that is not stored reads as off (Task 6); a scratch key and what is not a key have no flag.
     /// </summary>
     [Fact]
     public async Task only_a_persons_key_names_an_agent_and_a_missing_agent_reads_off()
@@ -91,11 +101,54 @@ public class MachineFlagWiringTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "boxy"), default)).ShouldBe(true);
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(person, "ghost"), default)).ShouldBe(false);
-        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default)).ShouldBeNull();
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default)).ShouldBe(false);
         (await flags.ForKeyAsync(WorkspaceKey.ForScratch(Guid.NewGuid()), default)).ShouldBeNull();
         (await flags.ForKeyAsync("not-a-key", default)).ShouldBeNull();
         // Control: another person's key for the same agent reads the agent's flag (it is the agent's, not the person's).
         (await flags.ForKeyAsync(WorkspaceKey.ForPerson(Guid.NewGuid(), "boxy"), default)).ShouldBe(true);
+    }
+
+    /// <summary>
+    /// A room's key is on when any agent the room lists, of the room's own org, has the flag (Task 6): one with a ticked agent among others
+    /// is on; one with none ticked, one with no agents and one that is not stored are off; one listing an agent of another org that has the
+    /// flag is off (an agent id does not reach across orgs). The flag is read at each request: unticking the room's one ticked agent turns
+    /// it off.
+    /// </summary>
+    [Fact]
+    public async Task a_room_key_is_on_when_any_agent_of_the_room_has_the_flag()
+    {
+        var store = f.Host.DocumentStore();
+        var org = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        Room NewRoom(params string[] agents) => new() { Id = Guid.NewGuid(), OrgId = org, Kind = RoomKind.Shared, Agents = [.. agents] };
+        var ticked = NewRoom("plain", "boxy");
+        var none = NewRoom("plain");
+        var empty = NewRoom();
+        var outsider = NewRoom("plain", "foreign");
+        await using (var session = store.LightweightSession())
+        {
+            session.Store(new AgentDefinition { Id = "boxy", OrgId = org, DisplayName = "Boxy", Provider = "echo", Model = "m", MachineContainers = true });
+            session.Store(new AgentDefinition { Id = "plain", OrgId = org, DisplayName = "Plain", Provider = "echo", Model = "m" });
+            session.Store(new AgentDefinition { Id = "foreign", OrgId = other, DisplayName = "Foreign", Provider = "echo", Model = "m", MachineContainers = true });
+            session.Store(ticked, none, empty, outsider);
+            await session.SaveChangesAsync();
+        }
+        var flags = new MartenMachineFlags(store);
+
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(ticked.Id), default)).ShouldBe(true);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(none.Id), default)).ShouldBe(false);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(empty.Id), default)).ShouldBe(false);
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(outsider.Id), default)).ShouldBe(false, "an agent of another org turned the room's containers on");
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(Guid.NewGuid()), default)).ShouldBe(false);
+
+        await using (var session = store.LightweightSession())
+        {
+            var boxy = (await session.LoadAsync<AgentDefinition>("boxy"))!;
+            boxy.MachineContainers = false;
+            session.Store(boxy);
+            await session.SaveChangesAsync();
+        }
+        (await flags.ForKeyAsync(WorkspaceKey.ForRoom(ticked.Id), default)).ShouldBe(false);
     }
 
     /// <summary>A sandbox that answers every request 204 and keeps the path and the machine header of each. A bare TCP listener: no port to race for.</summary>

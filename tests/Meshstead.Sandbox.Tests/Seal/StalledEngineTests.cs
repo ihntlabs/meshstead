@@ -20,6 +20,13 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
 
+    /// <summary>
+    /// Most rows on <see cref="_key"/> (a room's) are about a container that is not kept: removed, not stopped. Until Task 6 a room's was
+    /// such a container; now a room's machine is kept, so those rows' runners turn keeping off (<see cref="SandboxSettings.KeepStopped"/>),
+    /// the one setting under which that removal path still serves a room. The kept machine's own rows use a person's key and keep it on.
+    /// </summary>
+    private static void NotKept(SandboxSettings s) => s.KeepStopped = false;
+
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
 
@@ -122,7 +129,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<(PodmanSandboxRunner, StallingDocker, string)> UnarmedRunner()
     {
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
         return (runner, docker, await runner.Containers.EnsureAsync(_key, CancellationToken.None));
     }
 
@@ -149,7 +156,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     {
         var clock = new ManualTimeProvider();
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock, configure: NotKept);
         var (faultedKey, stalledKey, removableKey) = (PodmanFixture.NewKey(), PodmanFixture.NewKey(), PodmanFixture.NewKey());
         var faulted = await runner.Containers.EnsureAsync(faultedKey, CancellationToken.None);
         var stalled = await runner.Containers.EnsureAsync(stalledKey, CancellationToken.None);
@@ -356,7 +363,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     {
         var clock = new ManualTimeProvider();
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock, configure: NotKept);
 
         // Replacing a container that is not reused (here: stopped).
         var stopped = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
@@ -480,7 +487,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_restore_whose_container_cannot_be_removed_fails_plainly_and_changes_nothing(string removal)
     {
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
         var x = CheckpointId.ForTurn(Guid.NewGuid());
         (await PodmanFixture.Bash(runner, _key, "echo a > f")).ExitCode.ShouldBe(0);
         var change = await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
@@ -509,7 +516,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         // The core gives up while the preempt is removing the container. The removal goes on (it is cleanup, with its
         // own bound), and the restore must still stop before its first step.
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
         var x = CheckpointId.ForTurn(Guid.NewGuid());
         (await PodmanFixture.Bash(runner, _key, "echo a > f")).ExitCode.ShouldBe(0);
         (await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
@@ -555,7 +562,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<PodmanSandboxRunner> Runner(params string[] stalled)
     {
         var docker = new StallingDocker(podman.Docker);
-        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
         await runner.Containers.EnsureAsync(_key, CancellationToken.None);
         docker.Stall(stalled);
         return runner;
