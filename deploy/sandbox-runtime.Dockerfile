@@ -98,8 +98,8 @@ RUN mkdir -p /etc/meshstead && apt-mark showmanual | LC_ALL=C sort -u > /etc/mes
 
 # Settings as files, never image ENV: the sandbox service's seal compares the whole environment of a container, and an image
 # ENV would appear in it. The one exception is PATH, which the seal reads from the image. The workspace folders come after the
-# system ones, so nothing under /workspace can shadow a system command. (In a person's own workspace /usr/local/bin belongs to the
-# agent, see the pip step below; that adds nothing, because it has sudo there.)
+# system ones, so nothing under /workspace can shadow a system command. (/usr/local/bin is root's in the image; a person's own
+# workspace is given it at start, see the pip step below, which adds nothing there because it has sudo.)
 COPY workspace/sudoers-agent /etc/sudoers.d/agent
 COPY workspace/apt-proxy.conf /etc/apt/apt.conf.d/95meshstead-proxy
 COPY workspace/apt-record.conf /etc/apt/apt.conf.d/96meshstead-record
@@ -118,26 +118,31 @@ RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /
       /usr/local/libexec/meshstead/replay-packages \
  && visudo -c
 
-# `pip install` as typed, as the agent. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the agent plants under
-# /workspace may run when Python starts), so pip has no user site to fall back on and installs into the system folders: these
-# two belong to the agent. They matter only where the root is writable (a person's own workspace); elsewhere the root is
-# read-only and an install fails, as it does today. Packages installed this way last while the container exists and are not in
-# the package list. A package that installs data files (Jupyter's) still fails as the agent: /usr/local/share and /usr/local/etc
-# are not the agent's, and are not to become so; use a venv under /workspace or `sudo pip install`.
+# `pip install` as typed, as the agent, in a person's own workspace. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the
+# agent plants under /workspace may run when Python starts), so pip has no user site to fall back on and installs into the
+# system folders: /usr/local/bin (its scripts) and Python's purelib folder (= platlib, asserted below, so a Python or scheme
+# change breaks this build and not the grant). Both are root's here, 0755, explicitly: in the image every system path belongs
+# to root, so a room's agent, whose root may be writable (the label below), can plant nothing in a path another member's
+# command runs (/usr/local/bin is on PATH before /usr/bin; a .pth in purelib runs in every python3).
 #
-# This ownership is safe ONLY while every workspace with a writable root gives 10001 passwordless sudo (the person's own
-# workspace, and no other). Root's Python loads .pth files from the purelib folder, and sudo's secure_path searches
-# /usr/local/bin first, so a file the agent puts in either runs as root under sudo. A change that withdraws sudo from a
-# workspace with a writable root must withdraw this ownership with it. The read-only profiles (shared rooms, scratch) never get it
-# to use: their root cannot be written.
+# The sandbox gives the two folders (the folders only, not what is in them) to 10001 each time it starts a PERSON'S OWN
+# workspace, as container root, by running /usr/local/libexec/meshstead/agent-dirs (root's, by its absolute path), and never in
+# a room's or a scratch workspace. That is safe there because the agent has passwordless sudo anyway. Packages installed as
+# typed last while the machine is kept and are not in the package list. A package that installs data files (Jupyter's) still
+# fails as the agent: /usr/local/share and /usr/local/etc stay root's; use a venv under /workspace or `sudo pip install`.
 #
 # The root-owned file in the site is deliberate (empty, never imported, and not a .pth). When a single-module package is the
 # only thing in the site, pip's uninstall (reinstall, upgrade, remove) moves the whole site folder aside: a rename inside root's
 # python3.13 folder, which the agent cannot write ("[Errno 13] Permission denied"). /usr/local/bin already holds other files.
-RUN site="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
- && install -d -o 10001 -g 10001 "$site" \
- && touch "$site/.meshstead-keep" \
- && chown 10001:10001 /usr/local/bin
+COPY --chown=0:0 --chmod=0755 workspace/agent-dirs /usr/local/libexec/meshstead/agent-dirs
+RUN site="$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+ && test "$site" = "$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("platlib"))')" \
+ && test "$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("scripts"))')" = /usr/local/bin \
+ && install -d -o 0 -g 0 -m 0755 "$site" \
+ && chown 0:0 "$site" /usr/local/bin && chmod 0755 "$site" /usr/local/bin \
+ && touch "$site/.meshstead-keep"
+# The image's system paths are root's: the sandbox may give a room a writable root only on an image that says so.
+LABEL meshstead.system-paths="root"
 
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/workspace/.local/bin:/workspace/.npm-global/bin:/workspace/.local/share/mise/shims:/workspace/.dotnet/tools
 

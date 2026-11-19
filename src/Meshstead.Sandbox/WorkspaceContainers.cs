@@ -37,6 +37,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     public const string PreemptFailed = "The workspace's container could not be removed, so nothing was done in its place.";
     public const string PreemptStopFailed = "The workspace's machine could not be stopped, so nothing was done in its place.";
     public const string RestartFailed = "The workspace's machine is out of process ids and could not be stopped to start it again.";
+    public const string ImageChanged = "The sandbox's runtime image changed while the workspace's container was being made, so nothing was run.";
 
     /// <summary>How long a stopped machine's processes get to end on TERM before the engine KILLs them.</summary>
     private const int StopWaitSeconds = 5;
@@ -464,29 +465,43 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// What makes a kept machine unfit to start again: the seal's first difference (<see cref="SealFlags.Difference"/>), or an image
     /// id other than the one the configured image name names now (a rebuild or a retag). Null when it may be started.
     /// </summary>
-    private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, bool containers, CurrentImage image, CancellationToken ct) =>
-        seal.Difference(inspect, key, containers) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
+    /// <remarks>
+    /// The seal is held to what the image says now about its system paths (<see cref="SealFlags.SystemPathsLabel"/>); when the image
+    /// cannot be read (a pass's), to what the container's own image said (Podman lists an image's labels among its container's), so a
+    /// pass never removes a machine for a label it could not read.
+    /// </remarks>
+    private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, bool containers, CurrentImage image, CancellationToken ct)
+    {
+        var current = await image.GetAsync(ct);
+        var systemPathsRoot = SealFlags.SystemPathsAreRoots(current is null ? inspect.Config?.Labels : current.Config?.Labels);
+        return seal.Difference(inspect, key, containers, systemPathsRoot) ?? (current is null ? null : SealFlags.ImageIdDifference(inspect, current.ID));
+    }
 
     /// <summary>
-    /// The configured image's id, asked of the engine once per pass. Null when the engine cannot say: a pass then removes no
-    /// machine for its image (a command's own check, which asks again, still replaces one).
+    /// The configured image as the engine reports it now (its id, its <c>PATH</c>, its labels), asked once per decision or pass. Null
+    /// (a pass's only) when the engine cannot say: a pass then removes no machine for its image (a command's own check, which asks
+    /// again, still replaces one).
     /// </summary>
-    private sealed class CurrentImage(Func<CancellationToken, Task<string?>> ask)
+    private sealed class CurrentImage(Func<CancellationToken, Task<ImageInspectResponse?>> ask)
     {
-        private Task<string?>? _id;
+        private Task<ImageInspectResponse?>? _image;
 
-        public Task<string?> IdAsync(CancellationToken ct) => _id ??= ask(ct);
+        public Task<ImageInspectResponse?> GetAsync(CancellationToken ct) => _image ??= ask(ct);
+
+        /// <summary>For a command: the image, which <see cref="ImageOfThisCommand"/> never answers as null (a failure to ask throws).</summary>
+        public async Task<ImageInspectResponse> RequiredAsync(CancellationToken ct) =>
+            await GetAsync(ct) ?? throw new InvalidOperationException("The sandbox's runtime image could not be read.");
     }
 
     /// <summary>For a command: the image is asked of the engine now, and a failure to ask is the command's error.</summary>
-    private CurrentImage ImageOfThisCommand() => new(async ct => (await docker.Images.InspectImageAsync(settings.Image, ct)).ID);
+    private CurrentImage ImageOfThisCommand() => new(async ct => await docker.Images.InspectImageAsync(settings.Image, ct));
 
     /// <summary>A new <see cref="CurrentImage"/> for one pass.</summary>
     private CurrentImage ImageOfThisPass() => new(async ct =>
     {
         try
         {
-            return (await docker.Images.InspectImageAsync(settings.Image, ct)).ID;
+            return await docker.Images.InspectImageAsync(settings.Image, ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
@@ -779,12 +794,15 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         var existing = await InspectAsync(name, ct);
         // Read once, here: what is compared and what is then made (or started, or replaced) is the same flag, whoever calls SetContainers meanwhile.
         var containers = FlagFor(workspace, existing);
+        // And the image, asked once: what the container is held to, and what a new one is made from (its id, PATH and labels).
+        var image = ImageOfThisCommand();
         if (existing is not null)
         {
             var running = existing.State?.Running == true;
             var difference = kept
-                ? await KeptDifferenceAsync(existing, workspace, containers, ImageOfThisCommand(), ct)
-                : !running ? "not running" : seal.Difference(existing, workspace, containers);
+                ? await KeptDifferenceAsync(existing, workspace, containers, image, ct)
+                : !running ? "not running"
+                : seal.Difference(existing, workspace, containers, SealFlags.SystemPathsAreRoots((await image.RequiredAsync(ct)).Config?.Labels));
             if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {
@@ -793,13 +811,13 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             }
             if (difference is null && kept)
             {
-                if (!running) return await WakeAsync(workspace, existing.ID, containers, ct);
+                if (!running) return await WakeAsync(workspace, existing.ID, containers, image, ct);
                 // With a command in flight, its processes count: a busy machine is not a fork bomb's leftovers.
                 if (busy || !await OutOfProcessIdsAsync(existing.ID, settings.PidsLimit - PidsHeadroom, ct)) return existing.ID;
                 log.LogWarning("Restarting the machine for {Workspace}: out of process ids", workspace);
                 if (!await StopConfirmedAsync(existing.ID, workspace)) throw new InvalidOperationException(RestartFailed);
                 _admission.Release(workspace);
-                return await WakeAsync(workspace, existing.ID, containers, ct);
+                return await WakeAsync(workspace, existing.ID, containers, image, ct);
             }
             // With a command in flight, its processes count: a busy container is not a fork bomb's leftovers.
             if (difference is null && !busy && await OutOfProcessIdsAsync(existing.ID, settings.PidsLimit / 2, ct)) difference = "out of process ids";
@@ -807,25 +825,34 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
             if (await RemoveAsync(existing.ID)) Gone(workspace, For(workspace));
         }
-        return await CreateAsync(workspace, containers, ct);
+        return await CreateAsync(workspace, containers, image, ct);
     }
 
     /// <summary>
     /// Makes and starts the key's container, under its lock: its memory reserved first (<see cref="MachineAdmission.Reserve"/>,
-    /// which refuses before anything is made), its volume, its socket, then the container. A failure releases the memory and
-    /// removes what was made.
+    /// which refuses before anything is made), its volume, its socket, then the container, from the image <paramref name="image"/>
+    /// says (one that the engine then reports made from another image id, retagged in between, is removed and the command fails:
+    /// its flags followed the labels of the image it was asked about). Started, a person's own is given its two folders
+    /// (<see cref="GrantAgentDirsAsync"/>) before any command can run. A failure releases the memory and removes what was made.
     /// </summary>
-    private async Task<string> CreateAsync(string workspace, bool containers, CancellationToken ct)
+    private async Task<string> CreateAsync(string workspace, bool containers, CurrentImage image, CancellationToken ct)
     {
         _admission.Reserve(workspace, seal.MemoryBytes);
         try
         {
+            var current = await image.RequiredAsync(ct);
+            var systemPathsRoot = SealFlags.SystemPathsAreRoots(current.Config?.Labels);
             await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
             // The socket first: the container binds its folder, which must be the one the service listens in.
             if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
-            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, await ImagePathAsync(ct), containers), ct);
+            var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, PathOf(current), containers, systemPathsRoot), ct);
             try
             {
+                if (await InspectAsync(created.ID, ct) is not { } made || SealFlags.ImageIdDifference(made, current.ID) is not null)
+                {
+                    log.LogWarning("The container for {Workspace} was made from another image than the one asked about; removing it", workspace);
+                    throw new InvalidOperationException(ImageChanged);
+                }
                 await docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters(), ct);
             }
             catch
@@ -833,6 +860,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 await RemoveAsync(created.ID);
                 throw;
             }
+            await GrantAgentDirsAsync(workspace, created.ID, containers, systemPathsRoot, ct);
             log.LogInformation("Started the container for {Workspace}", workspace);
             return created.ID;
         }
@@ -849,7 +877,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// once it has) is replaced once (<see cref="ReplaceAsync"/>); a failure of the replacement is the error. A socket that
     /// cannot be made is the command's error, and the machine is left as it is.
     /// </summary>
-    private async Task<string> WakeAsync(string workspace, string id, bool containers, CancellationToken ct)
+    private async Task<string> WakeAsync(string workspace, string id, bool containers, CurrentImage image, CancellationToken ct)
     {
         _admission.Reserve(workspace, seal.MemoryBytes);
         // Before the try: a socket that cannot be made (a full disk, the folder's permissions) is not a machine that cannot
@@ -868,6 +896,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             await docker.Containers.StartContainerAsync(id, new ContainerStartParameters(), ct);
             if (await InspectAsync(id, ct) is { State.Running: true })
             {
+                // Its image id is the current one (it matched), so the current image's label is its own.
+                await GrantAgentDirsAsync(workspace, id, containers, SealFlags.SystemPathsAreRoots((await image.RequiredAsync(ct)).Config?.Labels), ct);
                 log.LogInformation("Woke the machine for {Workspace}", workspace);
                 return id;
             }
@@ -877,15 +907,59 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             log.LogWarning("The machine for {Workspace} could not start ({ExceptionType}); replacing it", workspace, e.GetType().Name);
         }
-        return await ReplaceAsync(workspace, id, containers, ct);
+        return await ReplaceAsync(workspace, id, containers, image, ct);
     }
 
     /// <summary>Removes a kept machine that cannot run and makes a new one, under the key's lock. The workspace's files stay; its layer goes.</summary>
-    private async Task<string> ReplaceAsync(string workspace, string id, bool containers, CancellationToken ct)
+    private async Task<string> ReplaceAsync(string workspace, string id, bool containers, CurrentImage image, CancellationToken ct)
     {
         if (!await RemoveAsync(id)) throw new InvalidOperationException(PreemptFailed);
         Gone(workspace, For(workspace));
-        return await CreateAsync(workspace, containers, ct);
+        return await CreateAsync(workspace, containers, image, ct);
+    }
+
+    /// <summary>
+    /// Gives a person's own agent the two folders <c>pip install</c> writes as typed (<see cref="SealFlags.AgentDirsCommand"/>, run as
+    /// container root by its absolute path), right after its container starts (made or woken), under the key's lock, so no command
+    /// runs before it. Only for a person's own workspace (by its profile, never by the container's user: a room may be made as root
+    /// too) and only on an image whose system paths are root's (an older image gave them to the agent already). A failure is logged
+    /// and the start goes on: nothing about the workspace's walls depends on it; without it the agent's own installs are refused.
+    /// </summary>
+    private async Task GrantAgentDirsAsync(string workspace, string id, bool containers, bool systemPathsRoot, CancellationToken ct)
+    {
+        if (!systemPathsRoot || !SealFlags.IsPrivate(SealFlags.ProfileOf(workspace, containers))) return;
+        using var bound = new CancellationTokenSource(RemoveTimeout, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+        try
+        {
+            var exec = await docker.Exec.CreateContainerExecAsync(id, new ContainerExecCreateParameters
+            {
+                AttachStdout = true,
+                AttachStderr = true,
+                User = SealFlags.PrivateContainerUser,
+                TTY = false,
+                Cmd = [SealFlags.AgentDirsCommand],
+            }, linked.Token);
+            using (var stream = await docker.Exec.StartContainerExecAsync(exec.ID, new ContainerExecStartParameters(), linked.Token))
+                await stream.ReadOutputToEndAsync(linked.Token);
+            // The engine records the exit code just after the stream ends.
+            for (var attempt = 0; ; attempt++)
+            {
+                var ended = await docker.Exec.InspectContainerExecAsync(exec.ID, linked.Token);
+                if (!ended.Running)
+                {
+                    if (ended.ExitCode != 0) log.LogWarning("The agent's pip folders could not be given in {Workspace} (exit {ExitCode}); its installs there are refused", workspace, ended.ExitCode);
+                    return;
+                }
+                if (attempt == 40) break;
+                await Task.Delay(TimeSpan.FromMilliseconds(25), linked.Token);
+            }
+            log.LogWarning("The agent's pip folders were not seen given in {Workspace}", workspace);
+        }
+        catch (Exception e) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("The agent's pip folders could not be given in {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
+        }
     }
 
     /// <summary>
@@ -909,7 +983,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             if (existing.State?.Running == true) return existing.ID == id ? null : existing.ID;
             if (existing.ID != id) return null;
             log.LogWarning("The machine for {Workspace} is not running under a command; replacing it", workspace);
-            return await ReplaceAsync(workspace, id, FlagFor(workspace, existing), ct);
+            return await ReplaceAsync(workspace, id, FlagFor(workspace, existing), ImageOfThisCommand(), ct);
         }
         finally
         {
@@ -1201,10 +1275,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     }
 
     /// <summary>The image's own <c>PATH=</c> entry, which the container's environment carries unchanged.</summary>
-    private async Task<string> ImagePathAsync(CancellationToken ct)
-    {
-        var image = await docker.Images.InspectImageAsync(settings.Image, ct);
-        return image.Config?.Env?.FirstOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))
+    private static string PathOf(ImageInspectResponse image) =>
+        image.Config?.Env?.FirstOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal))
             ?? throw new InvalidOperationException("The sandbox image sets no PATH.");
-    }
 }

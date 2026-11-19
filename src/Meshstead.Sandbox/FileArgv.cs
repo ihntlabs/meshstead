@@ -6,7 +6,8 @@ namespace Meshstead.Sandbox;
 /// <summary>
 /// The only place a workspace path becomes argv. Each script is fixed text; the path is passed as its own argument
 /// (<c>$1</c>), always as <c>./&lt;path&gt;</c> (<c>.</c> stays <c>.</c>), so it is never part of a shell string and can
-/// never be read as an option by <c>find</c>, <c>head</c>, <c>stat</c>, <c>dirname</c> or <c>cat</c>. The path given
+/// never be read as an option by <c>find</c>, <c>head</c>, <c>stat</c>, <c>dirname</c> or <c>cat</c>. The shell is named by its
+/// absolute path, so the head of what the service runs never depends on <c>PATH</c>. The path given
 /// here must already be normalized by <see cref="SandboxPath.TryNormalize"/>; its rule against a leading dash is the
 /// second layer, not the first.
 /// </summary>
@@ -33,13 +34,13 @@ static class FileArgv
 
     /// <summary>Stdout is the size line, then the first <see cref="SandboxLimits.MaxFileBytes"/> + 1 bytes.</summary>
     public static IReadOnlyList<string> Read(string path) =>
-        ["sh", "-c", ReadScript.TrimEnd(), "sh", Element(path), (SandboxLimits.MaxFileBytes + 1).ToString(CultureInfo.InvariantCulture)];
+        ["/bin/sh", "-c", ReadScript.TrimEnd(), "sh", Element(path), (SandboxLimits.MaxFileBytes + 1).ToString(CultureInfo.InvariantCulture)];
 
     /// <summary>Writes stdin to the file, creating parent folders.</summary>
-    public static IReadOnlyList<string> Write(string path) => ["sh", "-c", WriteScript.TrimEnd(), "sh", Element(path)];
+    public static IReadOnlyList<string> Write(string path) => ["/bin/sh", "-c", WriteScript.TrimEnd(), "sh", Element(path)];
 
     /// <summary>Stdout is one NUL-terminated record per entry, in directory order.</summary>
-    public static IReadOnlyList<string> List(string path) => ["sh", "-c", ListScript.TrimEnd(), "sh", Element(path)];
+    public static IReadOnlyList<string> List(string path) => ["/bin/sh", "-c", ListScript.TrimEnd(), "sh", Element(path)];
 
     private static string Element(string path)
     {

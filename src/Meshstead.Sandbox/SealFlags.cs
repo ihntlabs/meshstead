@@ -18,9 +18,11 @@ enum SealProfile
     Sealed,
     /// <summary>
     /// A shared room's workspace (<c>r-</c>): the flags of <see cref="Sealed"/>, plus its own network socket's folder,
-    /// read-only, the proxy variables and the forwarder (the core decides whether its connections go anywhere). No root
-    /// here keeps one person's agent from planting code in the system paths that the next person's command runs. It
-    /// covers system paths only: the room's files and settings, <c>$HOME</c> (<c>/workspace</c>) included, are shared by
+    /// read-only, the proxy variables and the forwarder (the core decides whether its connections go anywhere). Its root is
+    /// writable only on an image whose system paths are all root's (<see cref="SystemPathsLabel"/>), and read-only on any
+    /// other. No root here, and system paths that belong to root, keep one person's agent from planting code in the system
+    /// paths that the next person's command runs (on an older image, the read-only root keeps it). It covers system paths
+    /// only: the room's own places, <c>$HOME</c> (<c>/workspace</c>), <c>/tmp</c> and <c>/var/tmp</c> included, are shared by
     /// everyone in the room, so a setting one person's agent leaves there (a <c>~/.gitconfig</c> hook, an <c>.npmrc</c>
     /// <c>script-shell</c>, a <c>pip.conf</c> index, a <c>~/.curlrc</c>) is honoured by the next person's command. That is
     /// accepted under the owner's rooms ruling (2026-11-18).
@@ -90,14 +92,34 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// </summary>
     public const string MachineLabel = "meshstead.machine";
 
+    /// <summary>
+    /// The runtime image's label that says every system path in it belongs to root (<see cref="SystemPathsRoot"/>): no folder outside
+    /// the workspace's own places is the agent's. Only then may a room's root be writable (<see cref="ReadOnlyRoot"/>), and only then is
+    /// a person's own workspace given its two pip folders at start (<see cref="AgentDirsCommand"/>): an older image already gave them to
+    /// the agent, in every workspace.
+    /// </summary>
+    public const string SystemPathsLabel = "meshstead.system-paths";
+    public const string SystemPathsRoot = "root";
+
+    /// <summary>
+    /// The image's root-owned script that gives the agent the two folders <c>pip install</c> writes as typed (<c>/usr/local/bin</c>
+    /// and Python's purelib folder; the folders, not what is in them). Run by its absolute path, as container root, in a person's
+    /// own workspace only, each time it starts (<see cref="WorkspaceContainers"/>).
+    /// </summary>
+    public const string AgentDirsCommand = "/usr/local/libexec/meshstead/agent-dirs";
+
+    /// <summary>Whether the image's labels say its system paths are all root's (<see cref="SystemPathsLabel"/>).</summary>
+    public static bool SystemPathsAreRoots(IDictionary<string, string>? labels) =>
+        labels is not null && labels.TryGetValue(SystemPathsLabel, out var value) && value == SystemPathsRoot;
+
     /// <summary>A sealed container's command. Not <c>sleep</c>, so a test that looks for a leftover <c>sleep</c> cannot find the container's own.</summary>
     public static readonly IReadOnlyList<string> Command = ["tail", "-f", "/dev/null"];
 
     /// <summary>
     /// A shared or private container's command: the image's forwarder, from <c>127.0.0.1:3128</c> to <see cref="EgressPath"/>'s
     /// socket. <c>-I</c> leaves out the environment, the user site and the working folder; <c>-S</c> leaves out <c>site</c>
-    /// too, so no <c>.pth</c> file of the system site-packages (which the agent owns in a private workspace, where the
-    /// forwarder runs as container root) runs in it. It needs only <c>selectors</c>, <c>socket</c> and <c>sys</c>. When it
+    /// too, so no <c>.pth</c> file of the system site-packages (which a person's own agent is given in its workspace, where
+    /// the forwarder runs as container root) runs in it. It needs only <c>selectors</c>, <c>socket</c> and <c>sys</c>. When it
     /// ends, so does the container (<c>--init</c> exits with it), and the next command gets a new one.
     /// </summary>
     public static readonly IReadOnlyList<string> ForwarderCommand =
@@ -169,6 +191,13 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>A person's own workspace, with or without containers: made as root, with a writable root, the fixed files and sudo.</summary>
     public static bool IsPrivate(SealProfile p) => p is SealProfile.Private or SealProfile.Machine;
 
+    /// <summary>
+    /// Whether the profile's root is read-only: a scratch workspace's always; a room's unless the image's system paths are all root's
+    /// (<paramref name="systemPathsRoot"/>, <see cref="SystemPathsLabel"/>), so that its agent, which is no root, can write only the room's own
+    /// places; a person's own never (sudo, apt).
+    /// </summary>
+    public static bool ReadOnlyRoot(SealProfile p, bool systemPathsRoot) => p == SealProfile.Sealed || (p == SealProfile.Shared && !systemPathsRoot);
+
     /// <summary>Whether the key's container has a network socket: every profile but <see cref="SealProfile.Sealed"/>.</summary>
     public static bool HasNetworkSocket(string key) => ProfileOf(key) != SealProfile.Sealed;
 
@@ -206,16 +235,17 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
     /// <summary>
     /// Exactly these, nothing from the service: eight for a sealed container, fifteen for a shared one, fourteen for a private
-    /// one (the seven, the proxy variables where there is a socket, and <c>PIP_REQUIRE_VIRTUALENV=1</c> where the root is
-    /// read-only). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
+    /// one (the seven, the proxy variables where there is a socket, and <c>PIP_REQUIRE_VIRTUALENV=1</c> where the system
+    /// folders cannot be written: scratch and rooms). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry.
     /// <c>PYTHONNOUSERSITE</c> keeps one planted file, a <c>usercustomize</c> under <c>$HOME</c> (<c>/workspace</c>, shared
     /// between the people of a room), from running in the next person's Python; it is not an integrity guarantee, since
     /// other settings under <c>$HOME</c> (git, npm, pip, curl) still carry over between the people of a room. Telemetry is off here, not in the image: an
     /// image <c>ENV</c> would be part of every container's environment too, and is not allowed.
-    /// <c>PIP_REQUIRE_VIRTUALENV</c> is for the read-only root: there, with <c>PYTHONNOUSERSITE</c> set, <c>pip install --user</c>
-    /// reports success for a package Python never finds, so pip stops, a plain install too, until it runs in a venv under
-    /// <c>/workspace</c> (a venv's own pip works). A private container's root is writable and its <c>pip.conf</c> lets plain pip
-    /// install as typed, so it does not have it.
+    /// <c>PIP_REQUIRE_VIRTUALENV</c> is for a workspace whose system folders the agent cannot write (a read-only root, or root's
+    /// folders in a room's writable one): there, with <c>PYTHONNOUSERSITE</c> set, <c>pip install --user</c> reports success for a
+    /// package Python never finds, so pip stops, a plain install too, until it runs in a venv under <c>/workspace</c> (a venv's
+    /// own pip works). A private container is given pip's two folders at start and its <c>pip.conf</c> lets plain pip install as
+    /// typed, so it does not have it.
     /// </summary>
     public static IList<string> Environment(SealProfile p, string imagePath)
     {
@@ -233,9 +263,10 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
     /// <summary>
     /// <paramref name="containers"/>: the agent's flag for containers inside its machine, kept in the container's <see cref="MachineLabel"/>,
-    /// which makes a person's own container a <see cref="SealProfile.Machine"/>.
+    /// which makes a person's own container a <see cref="SealProfile.Machine"/>. <paramref name="systemPathsRoot"/>: whether the image it is
+    /// made from says its system paths are all root's (<see cref="SystemPathsLabel"/>), which decides a room's read-only root.
     /// </summary>
-    public CreateContainerParameters For(string key, string imagePath, bool containers)
+    public CreateContainerParameters For(string key, string imagePath, bool containers, bool systemPathsRoot)
     {
         var p = ProfileOf(key, containers);
         var isPrivate = IsPrivate(p);
@@ -258,7 +289,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
             {
                 NetworkMode = "none",
                 Privileged = false,
-                ReadonlyRootfs = !isPrivate,
+                ReadonlyRootfs = ReadOnlyRoot(p, systemPathsRoot),
                 CapDrop = ["ALL"],
                 SecurityOpt = SecurityOptions(p),
                 Init = true,
@@ -316,9 +347,11 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// no label reads as <c>n=0</c>. The flag also picks the set (<see cref="ProfileOf(string, bool)"/>): a machine must hold the machine
     /// seccomp profile and <c>SYS_CHROOT</c>, and a private container neither of them. Inspect does not report <see cref="Unmask"/>
     /// (Podman 5.7), so it cannot be checked either way: on a machine a reported one is allowed, not required; elsewhere a reported one
-    /// differs, and an unreported one would not be seen (only the sandbox creates these containers).
+    /// differs, and an unreported one would not be seen (only the sandbox creates these containers). <paramref name="systemPathsRoot"/> is
+    /// what the image the key's container is made from now says (<see cref="SystemPathsLabel"/>): a room's container whose root does not
+    /// follow it differs (<c>read-only root</c>), so a room made before the image was rebuilt is replaced once.
     /// </summary>
-    public string? Difference(ContainerInspectResponse inspect, string key, bool containers)
+    public string? Difference(ContainerInspectResponse inspect, string key, bool containers, bool systemPathsRoot)
     {
         var config = inspect.Config;
         var host = inspect.HostConfig;
@@ -335,7 +368,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
         if (host.NetworkMode != "none") return "network";
         if (host.Privileged) return "privileged";
-        if (host.ReadonlyRootfs == isPrivate) return "read-only root";
+        if (host.ReadonlyRootfs != ReadOnlyRoot(p, systemPathsRoot)) return "read-only root";
         if (!EffectiveCapabilities(host).SetEquals(Capabilities(p))) return "capabilities";
         var securityOpt = host.SecurityOpt ?? [];
         // Absent on a private key (sudo needs it off), present on every other.

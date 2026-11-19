@@ -447,7 +447,7 @@ public class SandboxApiTests
         var spec = runner.OnlyRun;
         spec.Argv.ShouldContain("./$(touch pwned).txt");
         spec.Argv.Where(a => a.Contains("pwned")).ShouldHaveSingleItem().ShouldBe("./$(touch pwned).txt");
-        spec.Argv[0].ShouldBe("sh");
+        spec.Argv[0].ShouldBe("/bin/sh");
         spec.Stdin.ShouldBe("hello");
         spec.Timeout.ShouldBe(TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15));
     }
@@ -475,11 +475,11 @@ public class SandboxApiTests
     [Fact]
     public void the_file_scripts_are_fixed_and_take_the_path_as_an_argument()
     {
-        FileArgv.Read("a.txt").ShouldBe(["sh", "-c",
+        FileArgv.Read("a.txt").ShouldBe(["/bin/sh", "-c",
             """test -e "$1" || exit 44; test -f "$1" || exit 45; test -r "$1" || exit 46; stat -L -c %s -- "$1"; exec head -c "$2" -- "$1" """.TrimEnd(),
             "sh", "./a.txt", "1000001"]);
-        FileArgv.Write("a/b.txt").ShouldBe(["sh", "-c", """mkdir -p -- "$(dirname -- "$1")" && cat > "$1" """.TrimEnd(), "sh", "./a/b.txt"]);
-        FileArgv.List("src").ShouldBe(["sh", "-c",
+        FileArgv.Write("a/b.txt").ShouldBe(["/bin/sh", "-c", """mkdir -p -- "$(dirname -- "$1")" && cat > "$1" """.TrimEnd(), "sh", "./a/b.txt"]);
+        FileArgv.List("src").ShouldBe(["/bin/sh", "-c",
             """test -e "$1" || exit 44; test -d "$1" || exit 45; exec find "$1" -mindepth 1 -maxdepth 1 -printf "%y\t%s\t%f\0" """.TrimEnd(),
             "sh", "./src"]);
     }

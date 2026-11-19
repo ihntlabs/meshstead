@@ -1,0 +1,7 @@
+#!/bin/sh
+# A person's own workspace only: the sandbox runs this as container root each time it starts one (made or woken), never in a
+# room's or a scratch workspace. It gives the agent the two folders `pip install` writes as typed: the folders, not what is in
+# them (-h: a link is not followed). Every name is absolute and Python runs isolated, without site.
+set -eu
+site=$(/usr/bin/python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+exec /usr/bin/chown -h 10001:10001 /usr/local/bin "$site"

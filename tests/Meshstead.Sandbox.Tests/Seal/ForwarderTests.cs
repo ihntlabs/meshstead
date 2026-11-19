@@ -325,7 +325,7 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
     private async Task<string> StartForwarderAsync()
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
-        var parameters = _runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false);
+        var parameters = _runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false, true);
         parameters.Name = $"{_prefix}-fwd-{Guid.NewGuid():N}";
         // No owner label: the runner's own clean-up would take this for one of its containers.
         parameters.Labels = new Dictionary<string, string>();
