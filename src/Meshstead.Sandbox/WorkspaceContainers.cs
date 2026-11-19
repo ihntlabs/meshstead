@@ -36,6 +36,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     public const string PreemptFailed = "The workspace's container could not be removed, so nothing was done in its place.";
     public const string PreemptStopFailed = "The workspace's machine could not be stopped, so nothing was done in its place.";
+    public const string RestartFailed = "The workspace's machine is out of process ids and could not be stopped to start it again.";
 
     /// <summary>How long a stopped machine's processes get to end on TERM before the engine KILLs them.</summary>
     private const int StopWaitSeconds = 5;
@@ -229,7 +230,8 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         var awake = TimeSpan.FromHours(settings.AwakeHours);
         var reaped = 0;
         var image = ImageOfThisPass();
-        foreach (var container in await OwnedAsync(ct))
+        var owned = await OwnedAsync(ct);
+        foreach (var container in owned)
         {
             if (!Label(container, SealFlags.RoleLabel, SealFlags.WorkspaceRole)) continue;
             if (container.Labels.TryGetValue(SealFlags.WorkspaceLabel, out var key) is false || !WorkspaceKey.IsValid(key)) continue;
@@ -262,12 +264,19 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                     await CloseSocketAsync(key);
                 }
             }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                // One container the engine fails on (Podman answers 500 for one in the middle of its removal) is left for the
+                // next pass; it never stops the others' sleep or reap, or the sweep after them.
+                log.LogWarning("The idle pass skipped the container for {Workspace}: {ExceptionType}", key, e.GetType().Name);
+            }
             finally
             {
                 w.Container.Release();
             }
         }
         if (reaped > 0) log.LogInformation("Reaped {Count} idle workspace containers", reaped);
+        await ReconcileAdmissionAsync(owned, ct);
         // A scratch workspace is meant to be gone with its run. When the run never came, its container has just gone idle; its
         // files (and those of any scratch key left without a container) go in this pass too.
         await SweepScratchVolumesAsync(ct, onlyStray: true);
@@ -275,17 +284,56 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     }
 
     /// <summary>
-    /// The idle pass for one kept machine that is due, under its key's lock. Asleep already (stopped, or never started): removed
-    /// when it differs from the seal or the image (it would never be started again), and otherwise left; nothing it holds is
-    /// reserved. Running: put to sleep when it runs only its own processes, or when <paramref name="pastAwake"/>.
+    /// Releases the memory of every key the admission holds whose container is not running, as the engine says now: one whose
+    /// removal timed out and that the engine finished later, one removed or stopped behind the service's back. Releases are
+    /// otherwise made only by the paths that see a container go, so without this such a key would hold its memory until the
+    /// service restarts. Each key is looked at under its lock, and only with nothing in flight and nothing holding it; one
+    /// listed as running is left, and one the engine cannot be asked about is left for the next pass.
+    /// </summary>
+    private async Task ReconcileAdmissionAsync(IList<ContainerListResponse> owned, CancellationToken ct)
+    {
+        var running = owned.Where(c => c.State == "running").SelectMany(c => c.Names ?? []).Select(n => n.TrimStart('/')).ToHashSet(StringComparer.Ordinal);
+        foreach (var key in _admission.Keys())
+        {
+            var name = SandboxNames.Container(settings.Prefix, key);
+            if (running.Contains(name) || !WorkspaceKey.IsValid(key)) continue;
+            var w = For(key);
+            if (!await w.Container.WaitAsync(TimeSpan.Zero, ct)) continue;
+            try
+            {
+                bool busy;
+                lock (w) busy = w.InFlight > 0 || w.HoldingOut > 0;
+                if (busy || await InspectAsync(name, ct) is { State.Running: true }) continue;
+                _admission.Release(key);
+                log.LogInformation("Released the memory of {Workspace}, whose container is not running", key);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning("Could not look at the container for {Workspace}: {ExceptionType}", key, e.GetType().Name);
+            }
+            finally
+            {
+                w.Container.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// The idle pass for one kept machine that is due, under its key's lock. Asleep already (stopped, or never started, as the
+    /// engine says now, not the list read before the lock): removed when it differs from the seal or the image (it would never
+    /// be started again), and otherwise left; nothing it holds is reserved. Running: put to sleep when it runs only its own
+    /// processes, or when <paramref name="pastAwake"/>.
     /// </summary>
     /// <returns>True when it went to sleep, or was removed.</returns>
     private async Task<bool> IdleMachineAsync(ContainerListResponse container, string key, Workspace w, bool pastAwake, CurrentImage image, CancellationToken ct)
     {
         if (container.State != "running")
         {
+            // The list was read before this key's lock: decide on what the engine says now.
+            if (await InspectAsync(container.ID, ct) is not { } asleep) return false;
+            if (asleep.State?.Running == true) return pastAwake || await OnlyItsOwnProcessesAsync(container.ID, key, ct) ? await SleepAsync(container.ID, key, w) : false;
             _admission.Release(key);
-            if (await InspectAsync(container.ID, ct) is not { } asleep || await KeptDifferenceAsync(asleep, key, image, ct) is not { } difference) return false;
+            if (await KeptDifferenceAsync(asleep, key, image, ct) is not { } difference) return false;
             log.LogInformation("Removing the sleeping machine for {Workspace}: {Difference}", key, difference);
             if (!await TryRemoveAsync(container.ID, key)) return false;
             Gone(key, w);
@@ -307,8 +355,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         // Stopped, and the key's lock is held: nothing binds the folder until the next start, which makes the socket again first.
         await CloseSocketAsync(key);
         _admission.Release(key);
-        var layer = await LayerBytesAsync([SandboxNames.Container(settings.Prefix, key)]);
-        lock (w) w.LayerBytes = layer.GetValueOrDefault(SandboxNames.Container(settings.Prefix, key));
+        var name = SandboxNames.Container(settings.Prefix, key);
+        // A measurement that fails keeps the last good one: the warning must not vanish when the engine is busiest.
+        if ((await LayerBytesAsync([name])).TryGetValue(name, out var layer)) lock (w) w.LayerBytes = layer;
         log.LogInformation("The machine for {Workspace} went to sleep", key);
         return true;
     }
@@ -379,7 +428,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
     /// <summary>
     /// The writable layer's size of each named container, from the engine (<c>ListContainers</c> with sizes, about 80 ms for a
-    /// 2 GB layer on Podman 5.7). A name the engine does not list, or a list that fails within <see cref="RemoveTimeout"/>, is left out.
+    /// 2 GB layer on Podman 5.7), filtered to those names so the engine sizes no other container. A name the engine does not
+    /// list, or a list that fails within <see cref="RemoveTimeout"/>, is left out. Podman's name filter matches a part of a name,
+    /// so the names are matched exactly here too.
     /// </summary>
     private async Task<Dictionary<string, long?>> LayerBytesAsync(IReadOnlyCollection<string> names)
     {
@@ -395,6 +446,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 Filters = new Dictionary<string, IDictionary<string, bool>>
                 {
                     ["label"] = new Dictionary<string, bool> { [$"{SealFlags.OwnerLabel}={settings.Prefix}"] = true },
+                    ["name"] = names.ToDictionary(n => n, _ => true, StringComparer.Ordinal),
                 },
             }, bound.Token);
             foreach (var c in listed)
@@ -415,10 +467,6 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, CurrentImage image, CancellationToken ct) =>
         seal.Difference(inspect, key) ?? (await image.IdAsync(ct) is { } current ? SealFlags.ImageIdDifference(inspect, current) : null);
 
-    /// <summary>As above, for a command: the image is asked of the engine now, and a failure to ask is the command's error.</summary>
-    private async Task<string?> KeptDifferenceAsync(ContainerInspectResponse inspect, string key, CancellationToken ct) =>
-        seal.Difference(inspect, key) ?? SealFlags.ImageIdDifference(inspect, (await docker.Images.InspectImageAsync(settings.Image, ct)).ID);
-
     /// <summary>
     /// The configured image's id, asked of the engine once per pass. Null when the engine cannot say: a pass then removes no
     /// machine for its image (a command's own check, which asks again, still replaces one).
@@ -429,6 +477,9 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
 
         public Task<string?> IdAsync(CancellationToken ct) => _id ??= ask(ct);
     }
+
+    /// <summary>For a command: the image is asked of the engine now, and a failure to ask is the command's error.</summary>
+    private CurrentImage ImageOfThisCommand() => new(async ct => (await docker.Images.InspectImageAsync(settings.Image, ct)).ID);
 
     /// <summary>A new <see cref="CurrentImage"/> for one pass.</summary>
     private CurrentImage ImageOfThisPass() => new(async ct =>
@@ -479,7 +530,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 lock (w)
                 {
                     w.LastUse = time.GetUtcNow();
-                    w.LayerBytes = sizes.GetValueOrDefault(SandboxNames.Container(settings.Prefix, key));
+                    if (sizes.TryGetValue(SandboxNames.Container(settings.Prefix, key), out var layer)) w.LayerBytes = layer;
                 }
             }
             log.LogInformation("Kept {Count} machines from an earlier start", kept.Count);
@@ -699,7 +750,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
         {
             var running = existing.State?.Running == true;
             var difference = kept
-                ? await KeptDifferenceAsync(existing, workspace, ct)
+                ? await KeptDifferenceAsync(existing, workspace, ImageOfThisCommand(), ct)
                 : !running ? "not running" : seal.Matches(existing, workspace) ? null : seal.Difference(existing, workspace);
             if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
@@ -713,7 +764,7 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
                 // With a command in flight, its processes count: a busy machine is not a fork bomb's leftovers.
                 if (busy || !await OutOfProcessIdsAsync(existing.ID, settings.PidsLimit - PidsHeadroom, ct)) return existing.ID;
                 log.LogWarning("Restarting the machine for {Workspace}: out of process ids", workspace);
-                if (!await StopConfirmedAsync(existing.ID, workspace)) throw new InvalidOperationException(PreemptStopFailed);
+                if (!await StopConfirmedAsync(existing.ID, workspace)) throw new InvalidOperationException(RestartFailed);
                 _admission.Release(workspace);
                 return await WakeAsync(workspace, existing.ID, ct);
             }
@@ -762,14 +813,25 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// <summary>
     /// Starts a kept machine that matches, under the key's lock: its memory reserved, a socket of this start made (the machine
     /// binds its folder when it starts), then the start. A machine that cannot start (the start throws, or it is not running
-    /// once it has) is replaced once (<see cref="ReplaceAsync"/>); a failure of the replacement is the error.
+    /// once it has) is replaced once (<see cref="ReplaceAsync"/>); a failure of the replacement is the error. A socket that
+    /// cannot be made is the command's error, and the machine is left as it is.
     /// </summary>
     private async Task<string> WakeAsync(string workspace, string id, CancellationToken ct)
     {
         _admission.Reserve(workspace, seal.MemoryBytes);
+        // Before the try: a socket that cannot be made (a full disk, the folder's permissions) is not a machine that cannot
+        // boot, and must not cost the person what is installed in it. The command fails with it.
         try
         {
             if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
+        }
+        catch
+        {
+            _admission.Release(workspace);
+            throw;
+        }
+        try
+        {
             await docker.Containers.StartContainerAsync(id, new ContainerStartParameters(), ct);
             if (await InspectAsync(id, ct) is { State.Running: true })
             {
@@ -976,9 +1038,10 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
     /// it, decided under the key's lock so no command can join in the meantime. With other commands in flight the
     /// container stays; a leftover runaway is caught by the pids check or the idle reap once the workspace is quiet.
     /// Waiting for the lock is bounded by <see cref="RemoveTimeout"/> (a lock held that long means a command is getting
-    /// ready, so the workspace is not quiet).
+    /// ready, so the workspace is not quiet). A kept machine (<see cref="Persists"/>) is stopped instead, once inspect confirms
+    /// it, which keeps its layer.
     /// </summary>
-    /// <returns>True when the container was removed.</returns>
+    /// <returns>True when the container was removed (or the kept machine stopped).</returns>
     public async Task<bool> RemoveIfAloneAsync(string workspace, string id)
     {
         var w = For(workspace);
@@ -995,6 +1058,14 @@ sealed class WorkspaceContainers(IDockerClient docker, SandboxSettings settings,
             {
                 log.LogWarning("Leaving the container for {Workspace}: {Others} other commands run in it", workspace, inFlight - 1);
                 return false;
+            }
+            if (Persists(workspace))
+            {
+                // A kept machine is stopped, which ends the command as surely, and keeps what is installed in it (an undo, too,
+                // promises that). It starts again at the next command.
+                if (!await StopConfirmedAsync(id, workspace)) return false;
+                _admission.Release(workspace);
+                return true;
             }
             if (!await RemoveAsync(id)) return false;
             Gone(workspace, w);

@@ -4,6 +4,7 @@ using System.Formats.Tar;
 using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Runtime.Versioning;
 using System.Text;
 using Docker.DotNet;
 using Docker.DotNet.Handler.Abstractions;
@@ -12,6 +13,7 @@ using Meshstead.Sandbox.Protocol;
 using Meshstead.Sandbox.Tests.Egress;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
@@ -23,6 +25,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 /// accepts tunnels, so a CONNECT through a machine's forwarder reaching it is a working socket.
 /// </summary>
 [Collection("podman")]
+[UnsupportedOSPlatform("windows")]
 public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
 {
     private const long MiB = 1024 * 1024;
@@ -66,11 +69,13 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         asleep.State.Running.ShouldBeFalse("the idle machine was not stopped");
         asleep.State.Status.ShouldBe("exited");
         Directory.Exists(_runner.Egress.HostFolder(key)).ShouldBeFalse("a sleeping machine kept its network socket");
+        Reserved().ShouldBe(0, "a sleeping machine still holds its memory");
 
         var run = await Run(key, "dpkg -s kept >/dev/null && kept && echo ok");
         run.ExitCode.ShouldBe(0, run.Stderr);
         run.Stdout.ShouldBe("kept-ran\nok\n");
         (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id);
+        Reserved().ShouldBe(_runner.Seal.MemoryBytes);
 
         // Control: with KeepStopped off, the same idle machine is removed, as before.
         var oldPrefix = podman.NewPrefix();
@@ -181,6 +186,15 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         unlabelledParameters.Labels.Remove(SealFlags.WorkspaceLabel);
         var unlabelledId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, unlabelledParameters, CancellationToken.None)).ID;
         await podman.Docker.Containers.StartContainerAsync(unlabelledId, new ContainerStartParameters());
+        // A kept key's machine, asleep, made under another /tmp size: an old seal.
+        var mismatched = PodmanFixture.NewPrivateKey();
+        await _runner.Egress.EnsureAsync(mismatched, CancellationToken.None);
+        var mismatchedParameters = _runner.Seal.For(mismatched, path);
+        mismatchedParameters.HostConfig.Tmpfs["/tmp"] = "size=" + (300 * MiB);
+        var mismatchedId = (await _runner.Seal.Profile.CreateContainerAsync(podman.Docker, mismatchedParameters, CancellationToken.None)).ID;
+        await podman.Docker.Containers.StartContainerAsync(mismatchedId, new ContainerStartParameters());
+        await podman.Docker.Containers.StopContainerAsync(mismatchedId, new ContainerStopParameters { WaitBeforeKillSeconds = 1 });
+        _runner.Seal.Difference(await Inspect(mismatchedId), mismatched).ShouldBe("tmpfs", "control: its seal is old");
         // A shared room's: not kept.
         var room = PodmanFixture.NewKey();
         (await Run(room, "true")).ExitCode.ShouldBe(0);
@@ -194,7 +208,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         left.Select(c => c.ID).OrderBy(i => i).ShouldBe(new[] { sleepingId, runningId }.OrderBy(i => i),
             "left: " + string.Join(", ", left.Select(c => c.Names.FirstOrDefault() + " " + c.State)));
         foreach (var c in left) c.State.ShouldBe("exited", c.Names.FirstOrDefault());
-        foreach (var gone in new[] { createdId, unlabelledId, roomId }) (await Exists(gone)).ShouldBeFalse(gone);
+        foreach (var gone in new[] { createdId, unlabelledId, mismatchedId, roomId }) (await Exists(gone)).ShouldBeFalse(gone);
 
         // Both wake under the new start, with its socket.
         foreach (var (key, id) in new[] { (running, runningId), (sleeping, sleepingId) })
@@ -261,12 +275,14 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await _runner.RestoreAsync(key, x, CancellationToken.None)).ShouldBeTrue();
         var restored = await Inspect(id);
         restored.State.Running.ShouldBeFalse("the restore left the machine running");
+        Reserved().ShouldBe(0, "the stopped machine still holds its memory");
 
         var after = await Run(key, "cat /workspace/a; dpkg -s kept >/dev/null && echo installed; pgrep -f '^sleep 3061$' >/dev/null || echo ended");
         after.ExitCode.ShouldBe(0, after.Stderr);
         after.Stdout.ShouldBe("one\ninstalled\nended\n");
         (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id, "the restore replaced the machine");
         (await Inspect(id)).State.Running.ShouldBeTrue("the next command did not start the machine again");
+        Reserved().ShouldBe(_runner.Seal.MemoryBytes);
 
         // A delete removes the container and its writable layer.
         var layer = (await Inspect(id)).GraphDriver?.Data?.TryGetValue("UpperDir", out var upper) == true ? upper : null;
@@ -275,6 +291,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         await _runner.DeleteWorkspaceAsync(key, CancellationToken.None);
         (await Exists(id)).ShouldBeFalse();
         Directory.Exists(layer).ShouldBeFalse("the machine's layer outlived the delete");
+        Reserved().ShouldBe(0, "a deleted machine still holds its memory");
     }
 
     /// <summary>A key that is not kept (a scratch or a room's) is still removed by a restore's preempt.</summary>
@@ -313,6 +330,7 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var healed = (await ContainersOf(key)).ShouldHaveSingleItem();
         healed.ID.ShouldNotBe(broken);
         (await Tunnel(key)).ShouldBe(Established);
+        Reserved().ShouldBe(_runner.Seal.MemoryBytes, "the replaced machine is counted once");
     }
 
     // ---- 8. a server left running ---------------------------------------------------------------------------
@@ -341,6 +359,18 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         next.Stdout.ShouldBe("threads\n", $"the machine was restarted at the next command (pids limit {limit}): " + next.Stderr);
         (await Inspect(id)).State.StartedAt.ShouldBe(started);
         (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id);
+
+        // Control: a fork bomb's leftovers, more than the limit less 64 with nothing in flight, restart the machine (the same
+        // one, with its layer) at the next command.
+        (await Run(key, "pkill -f 'range\\(600\\)'; true")).ExitCode.ShouldBe(0);
+        var left = limit - 40;
+        (await Run(key, $"for i in $(seq {left}); do nohup sleep 3071 >/dev/null 2>&1 & done; echo left", seconds: 120)).Stdout.ShouldBe("left\n");
+        await WaitForPidsAsync(id, limit - 64);
+        var bombed = (await Inspect(id)).State.StartedAt;
+        var after = await Run(key, "pgrep -c -f '^sleep 3071$' || true");
+        after.Stdout.ShouldBe("0\n", "the leftovers outlived the next command: " + after.Stderr);
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id, "the machine was replaced, not restarted");
+        (await Inspect(id)).State.StartedAt.ShouldNotBe(bombed);
     }
 
     // ---- 9. the memory sum ----------------------------------------------------------------------------------
@@ -348,8 +378,12 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task the_memory_sum_refuses_with_the_sentence()
     {
-        await using var host = await podman.StartHostAsync(_prefix, b => b.Configuration.AddInMemoryCollection(
-            new Dictionary<string, string> { ["Sandbox:TotalMemoryMb"] = "5000", ["Sandbox:MemoryMb"] = "2048" }));
+        await using var host = await podman.StartHostAsync(_prefix, b =>
+        {
+            b.Configuration.AddInMemoryCollection(new Dictionary<string, string> { ["Sandbox:TotalMemoryMb"] = "5000", ["Sandbox:MemoryMb"] = "2048" });
+            b.Services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+        });
+        var runner = host.Services.GetRequiredService<PodmanSandboxRunner>();
         var client = PodmanFixture.Client(host);
         const string Refused =
             "This machine can't start now: running machines already use 4096 MB of the 5000 MB the sandbox has, and it needs 2048 MB. It can start once another machine goes to sleep.";
@@ -369,6 +403,103 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
         (await refused.Content.ReadFromJsonAsync<ProblemDetails>()).Title.ShouldBe(Refused);
         (await ContainersOf(third)).ShouldBeEmpty("a refused machine was made");
+        runner.Containers.Admission.ReservedBytes.ShouldBe(2 * 2048 * MiB);
+
+        // "It can start once another machine goes to sleep."
+        _clock.Advance(PastIdle);
+        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        runner.Containers.Admission.ReservedBytes.ShouldBe(0, "the sleeping machines still hold their memory");
+        (await RunOver(client, third)).StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Containers.Admission.ReservedBytes.ShouldBe(2048 * MiB);
+    }
+
+    /// <summary>
+    /// A reservation whose container went without the service seeing it go (removed behind its back, or a removal that timed out
+    /// and that the engine finished later) is released by the next idle pass, so the memory it held can be used again.
+    /// </summary>
+    [Fact]
+    public async Task a_reservation_whose_container_went_unseen_is_released_by_the_next_pass()
+    {
+        var runner = await RunnerAsync(s => s.TotalMemoryMb = 2 * 2048);
+        var (a, b, c) = (PodmanFixture.NewPrivateKey(), PodmanFixture.NewPrivateKey(), PodmanFixture.NewPrivateKey());
+        (await PodmanFixture.Bash(runner, a, "true")).ExitCode.ShouldBe(0);
+        (await PodmanFixture.Bash(runner, b, "true")).ExitCode.ShouldBe(0);
+        await Should.ThrowAsync<MachineRefusedException>(() => PodmanFixture.Bash(runner, c, "true"));
+
+        await podman.Docker.Containers.RemoveContainerAsync((await ContainersOf(a)).ShouldHaveSingleItem().ID, new ContainerRemoveParameters { Force = true });
+        await Should.ThrowAsync<MachineRefusedException>(() => PodmanFixture.Bash(runner, c, "true"));   // control: still held
+        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        runner.Containers.Admission.ReservedBytes.ShouldBe(2048 * MiB, "only the machine that runs is counted");
+        (await PodmanFixture.Bash(runner, c, "echo ok")).Stdout.ShouldBe("ok\n");
+    }
+
+    /// <summary>A socket that cannot be made when a machine wakes is the command's error: the machine and what is installed in it stay.</summary>
+    [Fact]
+    public async Task a_socket_that_cannot_be_made_keeps_the_machine()
+    {
+        var key = PodmanFixture.NewPrivateKey();
+        await InstallKeptAsync(key);
+        var id = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
+        _clock.Advance(PastIdle);
+        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+
+        var folder = Path.GetDirectoryName(_runner.Egress.HostFolder(key));
+        var mode = File.GetUnixFileMode(folder);
+        File.SetUnixFileMode(folder, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        Exception failed = null;
+        try
+        {
+            await Run(key, "echo never");
+        }
+        catch (Exception e)
+        {
+            failed = e;
+        }
+        finally
+        {
+            File.SetUnixFileMode(folder, mode);
+        }
+        failed.ShouldNotBeNull("the command ran without its socket");
+        failed.ShouldBeAssignableTo<UnauthorizedAccessException>(failed.ToString());
+        (await Exists(id)).ShouldBeTrue("a socket error replaced the machine");
+        Reserved().ShouldBe(0);
+
+        var run = await Run(key, "dpkg -s kept >/dev/null && kept");
+        run.Stdout.ShouldBe("kept-ran\n", run.Stderr);
+        (await ContainersOf(key)).ShouldHaveSingleItem().ID.ShouldBe(id);
+    }
+
+    /// <summary>A sleep sizes its own machine only, and a size the engine cannot give keeps the last one (the disk warning stays).</summary>
+    [Fact]
+    public async Task a_sleeping_machine_is_measured_alone_and_keeps_its_last_size()
+    {
+        var spy = new SpyDocker(podman.Docker);
+        var runner = await RunnerAsync(s => s.DiskWarnMb = 5, docker: spy);
+        var key = PodmanFixture.NewPrivateKey();
+        (await PodmanFixture.Bash(runner, key, "sudo -n dd if=/dev/urandom of=/opt/ten bs=1M count=10 status=none && echo done")).Stdout.ShouldBe("done\n");
+        var other = PodmanFixture.NewPrivateKey();
+        (await PodmanFixture.Bash(runner, other, "true")).ExitCode.ShouldBe(0);   // another machine, also put to sleep
+        _clock.Advance(PastIdle);
+        spy.SizeLists.Clear();
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(2);
+        // Each sleep asks for its own machine's size only.
+        var sized = spy.SizeLists.ToArray();
+        sized.Length.ShouldBe(2);
+        foreach (var list in sized)
+        {
+            list.Filters.ShouldContainKey("name");
+            list.Filters["name"].Keys.Count.ShouldBe(1);
+        }
+        sized.Select(l => l.Filters["name"].Keys.Single()).ShouldBe([SandboxNames.Container(_prefix, key), SandboxNames.Container(_prefix, other)], ignoreOrder: true);
+        DiskWarnings(await runner.StatusAsync(CancellationToken.None)).ShouldHaveSingleItem().ShouldStartWith("1 machines");
+
+        // Woken and asleep again, with the engine failing to size it: the last size stands.
+        (await PodmanFixture.Bash(runner, key, "true")).ExitCode.ShouldBe(0);
+        spy.FailSizes = true;
+        _clock.Advance(PastIdle);
+        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        (await Inspect((await ContainersOf(key)).ShouldHaveSingleItem().ID)).State.Running.ShouldBeFalse();
+        DiskWarnings(await runner.StatusAsync(CancellationToken.None)).ShouldHaveSingleItem("a failed measurement erased the last one").ShouldStartWith("1 machines");
     }
 
     /// <summary>The check and the reservation are one step: many keys racing for a few slots never get more than those.</summary>
@@ -430,6 +561,10 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         });
 
     private Task<RunResult> Run(string key, string command, int seconds = 60) => PodmanFixture.Bash(_runner, key, command, seconds);
+
+    private long Reserved() => _runner.Containers.Admission.ReservedBytes;
+
+    private static List<string> DiskWarnings(SandboxStatus status) => [.. status.Warnings.Where(w => w.Contains("of disk each", StringComparison.Ordinal))];
 
     /// <summary>Builds a one-file package <c>kept</c> (its <c>/usr/bin/kept</c> prints <c>kept-ran</c>) and installs it with <c>sudo dpkg -i</c>.</summary>
     private async Task InstallKeptAsync(string key)
@@ -542,10 +677,19 @@ public sealed class MachineLifecycleTests(PodmanFixture podman) : IAsyncLifetime
         }
 
         public System.Collections.Concurrent.ConcurrentQueue<string> Starts { get; } = new();
+        /// <summary>Every list that asks for sizes.</summary>
+        public System.Collections.Concurrent.ConcurrentQueue<ContainersListParameters> SizeLists { get; } = new();
+        /// <summary>A list that asks for sizes fails, as an engine that cannot walk the layers in time.</summary>
+        public volatile bool FailSizes;
 
         private object Record(MethodInfo method, object[] args)
         {
             if (method.Name == nameof(IContainerOperations.StartContainerAsync) && args?[0] is string id) Starts.Enqueue(id);
+            if (method.Name == nameof(IContainerOperations.ListContainersAsync) && args?[0] is ContainersListParameters { Size: true } list)
+            {
+                SizeLists.Enqueue(list);
+                if (FailSizes) return Task.FromException<IList<ContainerListResponse>>(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
+            }
             return null;
         }
 

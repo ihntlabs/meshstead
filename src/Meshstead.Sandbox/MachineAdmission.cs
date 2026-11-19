@@ -47,6 +47,12 @@ sealed class MachineAdmission(SandboxSettings settings)
         lock (_gate) _reserved.Remove(key);
     }
 
+    /// <summary>The keys that hold a reservation now (a snapshot), for the idle pass's reconcile.</summary>
+    public IReadOnlyList<string> Keys()
+    {
+        lock (_gate) return [.. _reserved.Keys];
+    }
+
     /// <summary>The bytes reserved now (tests look at it).</summary>
     internal long ReservedBytes
     {

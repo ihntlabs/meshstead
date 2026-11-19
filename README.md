@@ -305,8 +305,12 @@ neither is a person's machine around `/workspace` (what was installed in it): ba
 
 **Upgrading to the version where a person's machine sleeps.** Nothing to do. A person's own workspace machine is now
 stopped when idle, and started again at its next command with what was installed in it, instead of being removed; a
-restart of the sandbox service and an undo keep it too. `Sandbox:KeepStopped=false` brings back the old behaviour.
-Optionally set `MESHSTEAD_SANDBOX_MEMORY_MB` in `deploy/.env` (see "Memory" below).
+restart of the sandbox service and an undo keep it too. `Sandbox:KeepStopped=false` brings back the old behaviour, but
+the agent's prompt still says the machine is kept (it assumes the default). Optionally set `MESHSTEAD_SANDBOX_MEMORY_MB` in
+`deploy/.env` (see "Memory" below). Compose now sets `Sandbox:MemoryMb` from `MESHSTEAD_SANDBOX_MACHINE_MB` (2048 when unset),
+which overrides a `MemoryMb` set in a mounted appsettings file: if you changed it there, set the variable instead. A
+rebuild of the runtime image that changes its id (any change to its files, or a `--no-cache` or `--pull` build) replaces
+every person's machine at its next command, and then only `/workspace` is kept.
 
 **Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
 until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,

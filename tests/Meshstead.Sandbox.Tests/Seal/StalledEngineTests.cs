@@ -194,6 +194,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
         File.Exists(runner.Egress.SocketPath(key)).ShouldBeTrue("the socket was closed while its machine still ran");
         runner.Egress.IsListening(key).ShouldBeTrue();
+        runner.Containers.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes, "the memory was released while its machine still ran");
         // It still answers through its socket.
         (await PodmanFixture.Bash(runner, key, "exec 3<>/dev/tcp/127.0.0.1/3128 && printf 'CONNECT a.test:443 HTTP/1.1\\r\\n\\r\\n' >&3 && head -n 1 <&3"))
             .Stdout.ShouldBe("HTTP/1.1 502 Bad Gateway\r\n");
@@ -205,6 +206,101 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeFalse();
         Directory.Exists(runner.Egress.HostFolder(key)).ShouldBeFalse();
         runner.Egress.IsListening(key).ShouldBeFalse();
+        runner.Containers.Admission.ReservedBytes.ShouldBe(0);
+    }
+
+    /// <summary>
+    /// A restore of a kept machine runs only once inspect confirms the machine stopped: nothing may write the volume while it does.
+    /// A stop the engine does not answer, or answers without stopping, fails the restore plainly and changes nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("unanswered")]
+    [InlineData("answered, not done")]
+    public async Task a_restore_whose_machine_does_not_confirm_its_stop_changes_nothing(string stop)
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var key = PodmanFixture.NewPrivateKey();
+        var x = CheckpointId.ForTurn(Guid.NewGuid());
+        (await PodmanFixture.Bash(runner, key, "echo a > f")).ExitCode.ShouldBe(0);
+        (await runner.RunAsync(new RunSpec(key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
+            CancellationToken.None)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        if (stop == "unanswered") docker.StallStop(id);
+        else docker.IgnoreStop(id);
+
+        var ex = await Should.ThrowAsync<CheckpointFailedException>(() => runner.RestoreAsync(key, x, CancellationToken.None).WaitAsync(Hung));
+        ex.Message.ShouldBe(Checkpoints.NothingRestored);
+        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
+        runner.Containers.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes);
+        docker.ClearStopFaults();
+        (await PodmanFixture.Bash(runner, key, "cat f")).Stdout.ShouldBe("b\n", "the restore ran beside a machine that still ran");
+
+        // Control: with the stop let through, the same restore puts the file back, in the same machine.
+        (await runner.RestoreAsync(key, x, CancellationToken.None)).ShouldBeTrue();
+        (await PodmanFixture.Bash(runner, key, "cat f")).Stdout.ShouldBe("a\n");
+        (await runner.Containers.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
+    }
+
+    /// <summary>A kept machine the start pass could not confirm stopped still runs, so its memory is counted.</summary>
+    [Fact]
+    public async Task a_kept_machine_the_start_could_not_stop_is_counted()
+    {
+        var first = await podman.StartRunnerAsync(_prefix);
+        var key = PodmanFixture.NewPrivateKey();
+        var id = await first.Containers.EnsureAsync(key, CancellationToken.None);
+        var docker = new StallingDocker(podman.Docker);
+        docker.IgnoreStop(id);
+        // A restart of the same service: the same network folder, so the machine's bind still matches the seal.
+        var restarted = await podman.StartRunnerAsync(_prefix, docker: docker,
+            configure: s => s.EgressDirectory = Path.GetDirectoryName(first.Egress.HostFolder(key))!);
+        restarted.Containers.Admission.ReservedBytes.ShouldBe(0, "control: nothing counted before the start pass");
+
+        await restarted.Containers.ReapOrphansAsync(CancellationToken.None).WaitAsync(Hung);
+        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
+        restarted.Containers.Admission.ReservedBytes.ShouldBe(restarted.Seal.MemoryBytes, "a running machine was not counted");
+        (await podman.Docker.Containers.InspectContainerAsync(id)).ID.ShouldBe(id, "control: the start kept it");
+    }
+
+    /// <summary>One container the engine fails to inspect (Podman answers 500 in the middle of a removal) does not stop the pass.</summary>
+    [Fact]
+    public async Task a_failed_inspect_skips_one_machine_and_not_the_pass()
+    {
+        var clock = new ManualTimeProvider();
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
+        var idle = TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
+        var asleep = PodmanFixture.NewPrivateKey();
+        var asleepId = await runner.Containers.EnsureAsync(asleep, CancellationToken.None);
+        clock.Advance(idle);
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        var awake = PodmanFixture.NewPrivateKey();
+        var awakeId = await runner.Containers.EnsureAsync(awake, CancellationToken.None);
+        docker.FaultInspect(asleepId);
+
+        clock.Advance(idle);
+        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await podman.Docker.Containers.InspectContainerAsync(awakeId)).State!.Running.ShouldBeFalse("the other machine was not put to sleep");
+    }
+
+    /// <summary>The last resort for a stuck command, alone in a person's kept machine, stops the machine: what is installed stays.</summary>
+    [Fact]
+    public async Task a_stuck_command_alone_in_a_kept_machine_stops_it_and_keeps_its_layer()
+    {
+        var docker = new StallingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
+        var key = PodmanFixture.NewPrivateKey();
+        (await PodmanFixture.Bash(runner, key, "sudo -n touch /usr/local/kept && echo done")).Stdout.ShouldBe("done\n");
+        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+
+        docker.Stall([nameof(IExecOperations.StartContainerExecAsync)]);
+        (await PodmanFixture.Bash(runner, key, "sleep 3045", seconds: 2).WaitAsync(Hung)).TimedOut.ShouldBeTrue();
+        docker.Unstall();
+        var after = await podman.Docker.Containers.InspectContainerAsync(id);
+        after.State!.Running.ShouldBeFalse("the stuck command's machine still runs");
+
+        (await PodmanFixture.Bash(runner, key, "test -f /usr/local/kept && echo kept")).Stdout.ShouldBe("kept\n");
+        (await runner.Containers.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
     }
 
     [Fact]
@@ -504,6 +600,14 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         public void ClearStopFaults() { lock (_stalled) { _stallStop.Clear(); _ignoreStop.Clear(); } }
 
+        private readonly HashSet<string> _faultInspect = [];
+
+        /// <summary>Inspecting this container (by id) fails with an engine error, as Podman's 500 for one mid-removal.</summary>
+        public void FaultInspect(string id) { lock (_stalled) _faultInspect.Add(id); }
+
+        /// <summary>Stalls nothing any more.</summary>
+        public void Unstall() { lock (_stalled) _stalled.Clear(); }
+
         /// <summary>Called with every create's parameters before the engine sees them.</summary>
         public Action<CreateContainerParameters>? BeforeCreate { get; set; }
 
@@ -512,6 +616,13 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             if (method.Name == nameof(IContainerOperations.CreateContainerAsync) && args?[0] is CreateContainerParameters create)
             {
                 BeforeCreate?.Invoke(create);
+                return null;
+            }
+            if (method.Name == nameof(IContainerOperations.InspectContainerAsync) && args?[0] is string inspected)
+            {
+                lock (_stalled)
+                    if (_faultInspect.Contains(inspected))
+                        return Task.FromException<ContainerInspectResponse>(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
                 return null;
             }
             if (method.Name == nameof(IContainerOperations.StopContainerAsync) && args?[0] is string stopped)
