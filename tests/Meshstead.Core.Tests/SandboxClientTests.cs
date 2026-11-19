@@ -185,6 +185,17 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request. The command is too long.");
     }
 
+    /// <summary>A machine that can't start for memory: the sandbox's 409 title reaches the agent as it is.</summary>
+    [Fact]
+    public async Task a_409_carries_the_sandboxes_own_title()
+    {
+        const string Title =
+            "This machine can't start now: running machines already use 4096 MB of the 5000 MB the sandbox has, and it needs 2048 MB. It can start once another machine goes to sleep.";
+        var client = Client(Answering(_ => Problem(HttpStatusCode.Conflict, Title)));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe("The sandbox refused the request. " + Title);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.Unauthorized)]

@@ -300,7 +300,17 @@ sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-work
 ```
 
 Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the user has `nologin`) and point the
-line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up.
+line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
+neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
+
+**Upgrading to the version where a person's machine sleeps.** Nothing to do. A person's own workspace machine is now
+stopped when idle, and started again at its next command with what was installed in it, instead of being removed; a
+restart of the sandbox service and an undo keep it too. `Sandbox:KeepStopped=false` brings back the old behaviour, but
+the agent's prompt still says the machine is kept (it assumes the default). Optionally set `MESHSTEAD_SANDBOX_MEMORY_MB` in
+`deploy/.env` (see "Memory" below). Compose now sets `Sandbox:MemoryMb` from `MESHSTEAD_SANDBOX_MACHINE_MB` (2048 when unset),
+which overrides a `MemoryMb` set in a mounted appsettings file: if you changed it there, set the variable instead. A
+rebuild of the runtime image that changes its id (any change to its files, or a `--no-cache` or `--pull` build) replaces
+every person's machine at its next command, and then only `/workspace` is kept.
 
 **Upgrading to the version with workspace network sockets.** Compose now refuses to start, and names the missing one,
 until `deploy/.env` has `MESHSTEAD_EGRESS_TOKEN` and `MESHSTEAD_EGRESS_DIR`, and the folder exists. Before the deploy,
@@ -735,8 +745,8 @@ and keep nothing readable by "other" that you would not hand to an agent.
 
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an
-agent (Agents → Command time). Nothing is meant to keep running afterwards, and anything that does ends with
-the container, which is removed after five idle minutes. A workspace has no network interface: a command reaches the internet only
+agent (Agents → Command time). In a shared room, anything left running ends with the container, which is removed after
+five idle minutes; a person's own machine goes to sleep instead (see "What persists"). A workspace has no network interface: a command reaches the internet only
 through its proxy (`127.0.0.1:3128`, the image's forwarder), which hands each connection to the sandbox service on the
 workspace's own socket, and the core decides it. Every private chat and shared room gets through while
 **Workspace network** is on; a scheduled check's workspace gets nothing (it has no socket at all). Sharing a file out of a workspace (the `share_file` tool's export) runs inside the workspace container
@@ -772,13 +782,21 @@ and a change there go together.
   (Jupyter, ipykernel) needs a venv under `/workspace` or `sudo pip install`, and a venv is the better habit for any project.
   `execute_code` runs Python with `-P`, so the current directory is not on the import path and a planted `struct.py` cannot
   stand in for the standard library.
-- **What persists.** `/workspace` persists, across conversations and across the container being recreated. Everything else
-  (apt packages, pip installs outside a venv, files outside `/workspace`, a dev server left running) lasts only while the
-  container exists. Every container is removed when the sandbox service restarts, after 300 idle seconds (`Sandbox:IdleSeconds`),
-  on an undo, and when the workspace is deleted; a restart is also how a new runtime image or new container settings reach a
-  workspace (the seal compares the image by name only). The apt hook records what was installed by hand in
-  `/workspace/.meshstead/packages.txt`, but nothing installs those packages again yet, so the agent is told to keep its
-  install commands in a setup script under `/workspace`.
+- **What persists.** `/workspace` persists, across conversations and across the container being recreated. In a person's
+  own workspace the whole machine is kept too: after 300 idle seconds (`Sandbox:IdleSeconds`) it is stopped, not removed
+  ("asleep"), and its next command starts it again with its writable layer (apt packages, files outside `/workspace`); `/tmp`
+  is emptied, and what was running ends. A machine still running a process of its own (a dev server, a `nohup` job) stays
+  up for up to `Sandbox:AwakeHours` (24) after its last use. A restart of the sandbox service stops the running machines and
+  keeps them. An undo ends what is running in the machine, keeps what was installed, and restores `/workspace`. The machine
+  is replaced (removed and made again, so only `/workspace` is kept) when its image changes (a rebuilt or retagged runtime
+  image: the seal compares the image's id) or the sandbox's container settings change, when it cannot start (once), and it
+  is removed with its workspace. A shared room's container keeps today's rule: it is removed after the idle time, on an undo
+  and at a restart, and only `/workspace` is kept. Undo and backups restore or cover `/workspace` only, so the agent is told
+  to keep its install commands in a setup script there; the apt hook records what was installed by hand in
+  `/workspace/.meshstead/packages.txt`. `Sandbox:KeepStopped=false` removes every idle container, as before.
+- **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
+  refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
+  (10240 MB) each, measured when they go to sleep. Deleting a chat deletes its machine.
 - **Limits.** 2 GB of memory, 2 CPUs, 1024 processes and a 512 MB `/tmp` per container (see "Memory" below). A command
   runs for up to 180 seconds by default. An admin can raise an agent's command time (Agents → Command time, `CommandSeconds`,
   30 to 600 seconds) for a first `dotnet restore` or a large `apt install`; the call itself is given 30 seconds more, 630 at most.
@@ -804,15 +822,19 @@ port, 80 included (the agent is told to use 1024 and up, which works in every wo
   and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
   turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
   because the workspace has one person; a shared room's workspace has no `sudo` and no writable root.
-- **Only `/workspace` is kept.** What `sudo` changes outside it (installed packages, `/etc`) lasts while the container
-  exists: removing the container (deleting the workspace, an undo, a restart of the sandbox service, which a new runtime
-  image or a change to the sandbox's container settings needs) discards it. Prefer installs under `/workspace`.
+- **The machine is kept, `/workspace` is what is safe.** What `sudo` changes outside `/workspace` (installed packages,
+  `/etc`) lasts while the machine exists: it sleeps and wakes with it, and an undo or a restart of the sandbox service keeps
+  it, but a new runtime image, a change to the sandbox's container settings, a machine that cannot start, or deleting the
+  workspace replaces or removes the machine and discards it. Backups do not cover it. Prefer installs under `/workspace`.
 - **Files root makes in `/workspace`** belong to root and may be setuid; a `podman volume export` backup holds them as
   they are. Extract such a backup without restoring owners (`tar --no-same-owner`).
 
-**Memory:** each workspace container may use up to 2 GB (`Sandbox:MemoryMb`, a ceiling, not a reservation), 2 CPUs and
-1024 processes, with a 512 MB `/tmp`; checkpoint helpers keep 1 GB and 256 processes. Nothing limits how many workspaces
-run at once (one per person per agent). On a 28 GB host, after Postgres, the core, the sandbox service and the system, about
+**Memory:** each workspace container may use up to 2 GB (`Sandbox:MemoryMb`, `MESHSTEAD_SANDBOX_MACHINE_MB` in
+`deploy/.env`; a ceiling, not a reservation), 2 CPUs and 1024 processes, with a 512 MB `/tmp`; checkpoint helpers keep 1 GB
+and 256 processes. By default nothing limits how many workspaces run at once (one per person per agent). Set
+`MESHSTEAD_SANDBOX_MEMORY_MB` (`Sandbox:TotalMemoryMb`) to the sandbox account's systemd memory cap below, less 1 GB, and
+the sandbox refuses to start a machine that would take the running ones past it: the agent is told `This machine can't start
+now: ...` and the machine can start once another goes to sleep. A sleeping machine holds no memory. On a 28 GB host, after Postgres, the core, the sandbox service and the system, about
 20 GB is left for workspaces: ten at 2 GB. So that an overrun is stopped inside the sandbox account and never reaches
 Postgres, cap the account's total with a drop-in for its user manager (`sudo systemctl edit user@<uid>.service`):
 

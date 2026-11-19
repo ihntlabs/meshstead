@@ -159,8 +159,9 @@ sealed class Checkpoints(
     /// Puts the workspace back as it was at checkpoint <paramref name="id"/>. False when there is no such checkpoint:
     /// having touched nothing when that is seen before the restore starts, which is the usual case. When it is gone only
     /// once the restore has started (deleted outside this process in the moment between), the container has already been
-    /// removed, but the workspace's files are as they were (and the "before undo" copy it wrote is dropped). Removes the
-    /// workspace's container first (ending whatever runs in it, without waiting).
+    /// removed (or stopped), but the workspace's files are as they were (and the "before undo" copy it wrote is dropped). Removes
+    /// the workspace's container first (ending whatever runs in it, without waiting); a person's kept machine is stopped
+    /// instead, and starts again at the next command with what was installed in it (<see cref="WorkspaceContainers.PreemptAsync"/>).
     /// <paramref name="ct"/> is honoured up to then; from there the restore runs to its end, so a caller that gave up
     /// cannot leave the files half restored. Unless <paramref name="id"/> is itself an undo point, the present state is
     /// first saved as <see cref="CheckpointId.BeforeUndoOf"/>, which a redo restores; when that fails nothing is
@@ -218,7 +219,7 @@ sealed class Checkpoints(
                 // of the state that undo should save.
                 if (id.StartsWith("undo-", StringComparison.Ordinal)) await DropAsync(workspace, id);
                 return true;
-            }, ct);
+            }, ct, keepMachine: true);
         }
         catch (CheckpointFailedException)
         {

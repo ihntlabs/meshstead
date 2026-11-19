@@ -10,7 +10,7 @@ namespace Meshstead.Tools;
 
 /// <summary>
 /// The core's side of the sandbox API. Every call carries the bearer token and its own deadline; every failure becomes a
-/// <see cref="SandboxUnavailableException"/> with one of three fixed messages, plus the sandbox's own title for a 400. A
+/// <see cref="SandboxUnavailableException"/> with one of three fixed messages, plus the sandbox's own title for a 400 or a 409. A
 /// failed restore instead carries the sandbox's own fixed words for what became of the files (its problem's detail).
 /// Those two are read only when they are one line, short, and free of the token; nothing else from a response body, and
 /// nothing from a transport exception, is copied into an exception. The client logs nothing.
@@ -275,10 +275,13 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     private async Task<T?> ReadOrNull<T>(HttpResponseMessage response, CancellationToken ct) where T : class =>
         response.StatusCode == HttpStatusCode.NotFound ? null : await ReadBody<T>(response, ct);
 
-    /// <summary>The fixed refusal; for a 400 only, the sandbox's own validation title follows it.</summary>
+    /// <summary>
+    /// The fixed refusal; for a 400 (the sandbox's own validation title) and a 409 (its machine could not start for memory, a fixed
+    /// sentence of sizes), the sandbox's title follows it.
+    /// </summary>
     private async Task<SandboxUnavailableException> Refusal(HttpResponseMessage response, CancellationToken ct)
     {
-        if (response.StatusCode != HttpStatusCode.BadRequest) return new SandboxUnavailableException(Refused);
+        if (response.StatusCode is not (HttpStatusCode.BadRequest or HttpStatusCode.Conflict)) return new SandboxUnavailableException(Refused);
         var title = await ReadProblem(response, ct) is { } problem ? Text(problem, "title", MaxTitleLength, cut: true) : null;
         var message = title is null ? Refused : $"{Refused} {title}";
         return title == LifecycleProblems.ZipTooLarge ? new WorkspaceTooLargeException(message) : new SandboxUnavailableException(message);

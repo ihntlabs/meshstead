@@ -135,6 +135,10 @@ static class SandboxApi
             log.LogInformation("Run in {Workspace} was abandoned by the caller", key);
             return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
         }
+        catch (MachineRefusedException ex)
+        {
+            return Refused("Run", key, ex, log);
+        }
         catch (Exception ex)
         {
             log.LogError("Run in {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
@@ -279,6 +283,10 @@ static class SandboxApi
             {
                 log.LogWarning("Export in {Workspace} ran out of time", key);
                 return Problem(StatusCodes.Status500InternalServerError, TookTooLong);
+            }
+            catch (MachineRefusedException ex)
+            {
+                return Refused("Export", key, ex, log);
             }
             catch (Exception ex)
             {
@@ -490,6 +498,7 @@ static class SandboxApi
     /// <summary>A failed lifecycle call: logged by the workspace and the exception's type alone, answered with the fixed 500.</summary>
     private static IResult Failed(string operation, string key, Exception ex, ILogger log, CancellationToken aborted)
     {
+        if (ex is MachineRefusedException refused) return Refused(operation, key, refused, log);
         if (ex is OperationCanceledException && aborted.IsCancellationRequested)
             log.LogInformation("{Operation} of {Workspace} was abandoned by the caller", operation, key);
         else
@@ -555,6 +564,10 @@ static class SandboxApi
             log.LogWarning("{Operation} in {Workspace} ran out of time", operation, spec.Workspace);
             return (null, Problem(StatusCodes.Status500InternalServerError, TookTooLong));
         }
+        catch (MachineRefusedException ex)
+        {
+            return (null, Refused(operation, spec.Workspace, ex, log));
+        }
         catch (Exception ex)
         {
             log.LogError("{Operation} in {Workspace} failed: {ExceptionType}", operation, spec.Workspace, ex.GetType().Name);
@@ -580,6 +593,16 @@ static class SandboxApi
         var n = max;
         while (n > 0 && (bytes[n] & 0xC0) == 0x80) n--;   // bytes[n] is the first byte left out; never split a character
         return Encoding.UTF8.GetString(bytes, 0, n);
+    }
+
+    /// <summary>
+    /// A machine that cannot start for memory (<see cref="SandboxSettings.TotalMemoryMb"/>): a 409 whose title is the refusal's own
+    /// fixed sentence, which names only sizes.
+    /// </summary>
+    private static IResult Refused(string operation, string key, MachineRefusedException ex, ILogger log)
+    {
+        log.LogWarning("{Operation} in {Workspace} refused: the machines' memory is used up", operation, key);
+        return Problem(StatusCodes.Status409Conflict, ex.Message);
     }
 
     private static IResult BadKey() => BadRequest("That is not a workspace key.");

@@ -1,9 +1,10 @@
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// Removes the containers a previous start left behind before the service serves its first request, then every
-/// <see cref="Interval"/> stops and removes the workspace containers that have been idle for longer than
-/// <see cref="SandboxSettings.IdleSeconds"/>. Registered only with the Podman runner, and after it, so the engine
+/// Removes the containers a previous start left behind before the service serves its first request (a person's kept machines
+/// are stopped and kept instead), then every <see cref="Interval"/> puts to sleep, or stops and removes, the workspace
+/// containers that have been idle for longer than <see cref="SandboxSettings.IdleSeconds"/>
+/// (<see cref="WorkspaceContainers.ReapIdleAsync"/>). Registered only with the Podman runner, and after it, so the engine
 /// checks have passed when it starts.
 /// </summary>
 sealed class IdleReaper(PodmanSandboxRunner runner, TimeProvider time, ILogger<IdleReaper> log) : BackgroundService
