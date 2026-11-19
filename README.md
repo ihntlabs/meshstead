@@ -303,6 +303,12 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
 neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
 
+**Upgrading to the version where a room's machine is kept.** Nothing to do. A shared room's machine now sleeps and wakes like
+a person's, with what was left in it; a restart of the sandbox service and an undo keep it too, and archiving or deleting the
+room removes it. The core now sends the room's container flag with every request for a room's workspace (on when any agent of
+the room has the containers box ticked). No machine is replaced by this upgrade. With an older core, rooms' machines are kept
+and never get containers; with an older sandbox, rooms keep today's rule.
+
 **Upgrading to the version where the system belongs to root.** Deploy the sandbox with the core (`docker compose up -d
 --build`) first, then rebuild the runtime image (step 4 of "The sandbox"), then run `docker compose restart sandbox`. The new
 image no longer lets the agent change `/usr/local/bin` or Python's system package folder: every system path in it belongs to
@@ -812,8 +818,9 @@ and a change there go together.
   others' commands while they run. Treat it like a computer you share with the
   people in the room. The system itself is everything else: the installed programs, Python's and Node's own packages, and
   `/etc`. It belongs to root (on an image from before this version, the room's root is read-only instead), and no member's
-  agent can change it, so a system command and the sandbox's own commands are always the image's. An undo restores `/workspace` only; outside it, nothing of a room's lasts past the few idle minutes after
-  which its container is removed.
+  agent can change it, so a system command and the sandbox's own commands are always the image's. A room's machine is shared by its members: what one member's agent installs or leaves running
+  there, the others' commands see and use. It is kept like a person's (see "What persists"): what is in `/var/tmp`, a
+  machine's nested images and the rest of its layer stay until the machine is replaced, and an undo restores `/workspace` only.
 - **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
   mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
   `npm install -g` work as typed in a person's own workspace (in a room's, use a venv for pip); a package that installs data files outside `/workspace`
@@ -828,17 +835,24 @@ and a change there go together.
   keeps them. An undo ends what is running in the machine, keeps what was installed, and restores `/workspace`. The machine
   is replaced (removed and made again, so only `/workspace` is kept) when its image changes (a rebuilt or retagged runtime
   image: the seal compares the image's id) or the sandbox's container settings change, when it cannot start (once), and it
-  is removed with its workspace. A shared room's container keeps today's rule: it is removed after the idle time, on an undo
-  and at a restart, and only `/workspace` is kept. Undo and backups restore or cover `/workspace` only, so the agent is told
+  is removed with its workspace. A shared room's machine is kept the same way (sleep and wake, a restart, an undo); it has
+  no sudo, so what lasts there is what its agents can write as themselves (`/var/tmp`, nested images, the room's `/workspace`).
+  Archiving a room removes its machine and keeps its files; deleting it removes both. Undo and backups restore or cover `/workspace` only, so the agent is told
   to keep its install commands in a setup script there; the apt hook records what was installed by hand in
   `/workspace/.meshstead/packages.txt`. `Sandbox:KeepStopped=false` removes every idle container, as before.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
   refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
-  (10240 MB) each, measured when they go to sleep. Deleting a chat deletes its machine.
+  (10240 MB) each, measured when they go to sleep. Deleting a chat or a room deletes its machine.
 - **Containers in an agent's machine.** Off for every agent until an admin ticks it on that agent (the agent's
   `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
-  service on `network_mode: host`; `-p` publishing is ignored). A shared room's workspace has none. What the box opens:
+  service on `network_mode: host`; `-p` publishing is ignored), and so can every command in a shared room whose agents include
+  one with the box ticked: the room's machine has containers when any of its agents has them, for everyone in the room. A
+  room's machine still has no sudo and gives no one root: it is made as root with only `SETUID`, `SETGID` and `SYS_CHROOT`
+  (what `newuidmap` and a build's `COPY` need) and no no-new-privileges, while every command runs as the agent's own user with
+  no capability; `sudo` finds no rule there (an empty file is bound over the image's), and the system's files stay root's. Its
+  root is writable only on a runtime image whose system paths belong to root (on an older one it stays read-only, and nested
+  containers cannot store images). What the box opens:
   that machine may make user namespaces (with mount namespaces), and inside one the agent holds every capability over the
   namespaces it makes, so it can mount file systems and `pivot_root` there (`mount`, `pivot_root`, `setns`); its `/proc`
   is not masked, so it can read more of the host kernel's own status files, though not kernel memory, and it still cannot
@@ -852,8 +866,9 @@ and a change there go together.
   not enforced; the machine's cap is); the kernel keyring, `bpf`, `io_uring` and the new mount API stay refused. Nested
   images live in the machine's writable layer with the `vfs` driver, which stores every layer whole (a 250 MB image can take
   about 900 MB), so watch the disk warning; an undo keeps them, a replacement of the machine removes them. Files a nested
-  container writes into `/workspace` as a non-root user are owned by a high uid (20000 and up). Unticking ends what runs in
-  that agent's machines at once; each is made again with the normal seal at its next command (only `/workspace` is kept). If
+  container writes into `/workspace` as a non-root user are owned by a high uid (20000 and up); a folder of such files can be
+  removed only with `podman unshare rm -r`, also in a room. Unticking ends what runs in that agent's machines at once (in a
+  person's own workspaces, and in each room's machine that has no other agent with the box ticked); each is made again with the normal seal at its next command (only `/workspace` is kept). If
   the sandbox can't be reached at that moment, the stop is not retried: a machine still running something (a nested
   `podman run -d`) stays up until its next command, a restart of the sandbox, or `Sandbox:AwakeHours`; and a command
   already on its way when the box is unticked can make a machine with containers that keeps them until that person's next

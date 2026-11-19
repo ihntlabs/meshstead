@@ -19,7 +19,10 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        _runner = await podman.StartRunnerAsync(_prefix);
+        // These rows are about a container that is not kept (removed when its stuck command is alone, replaced when bombed), which a
+        // room's was until Task 6; a room's machine is kept now (stopped, and restarted for its pids: MachineLifecycleTests), so this
+        // runner turns keeping off, the setting under which a room's container still takes this path.
+        _runner = await podman.StartRunnerAsync(_prefix, configure: s => s.KeepStopped = false);
         (await Run("true")).ExitCode.ShouldBe(0);   // the container exists before any timed command starts
     }
 

@@ -35,7 +35,8 @@ public sealed class StreamedRunTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_receiver_that_fails_ends_the_command_at_once()
     {
-        var runner = await podman.StartRunnerAsync(_prefix, configure: s => s.IdleSeconds = 0);
+        // Not kept, so a reap removes the room's container (a kept machine would only sleep): the check below is that it was idle.
+        var runner = await podman.StartRunnerAsync(_prefix, configure: s => { s.IdleSeconds = 0; s.KeepStopped = false; });
         // yes writes for ever: only ending it stops it, and the run's own limit is far off.
         var spec = new RunSpec(_key, ["/usr/bin/yes"], null, TimeSpan.FromSeconds(120), 0, null);
         var pieces = 0;

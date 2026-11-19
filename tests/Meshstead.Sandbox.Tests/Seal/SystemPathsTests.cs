@@ -42,12 +42,16 @@ public sealed class SystemPathsTests(PodmanFixture podman) : IAsyncLifetime
     /// In a room's workspace, whose root is writable on this image (control first: it is), the agent can write exactly the room's own
     /// places: a scan of every folder and file it may write (no <c>-xdev</c>, so the engine's own file binds, <c>/etc/hosts</c> and the
     /// rest, are looked at too), outside <c>/proc</c>, <c>/sys</c>, <c>/dev</c> (<c>/dev/shm</c> is the room's), <c>/workspace</c> and
-    /// <c>/tmp</c>, is the measured list below. Nothing of the system's is on it.
+    /// <c>/tmp</c>, is the measured list below. Nothing of the system's is on it. The same in a room machine (Task 6), made as root with
+    /// three capabilities and the fixed binds: its commands are still 10001's.
     /// </summary>
-    [Fact]
-    public async Task a_room_agent_writes_only_the_rooms_places()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task a_room_agent_writes_only_the_rooms_places(bool containers)
     {
         var key = PodmanFixture.NewKey();
+        _runner.SetMachineFlag(key, containers);
         var root = await Run(key, "awk '$2 == \"/\" { split($4, o, \",\"); print o[1] }' /proc/mounts; id -u");
         root.Stdout.ShouldBe("rw\n10001\n", "control: the room's root is writable on this image, and the agent is 10001: " + Describe(root));
 
@@ -72,12 +76,16 @@ find / \( -path /proc -o -path /sys -o -path /dev -o -path /workspace -o -path /
     /// <c>timeout</c> and <c>cat</c> in <c>/usr/local/bin</c> (before <c>/usr/bin</c> on <c>PATH</c>, where the runner's <c>bash</c>
     /// and anything typed by name are looked up), <c>bash</c> in <c>/usr/local/sbin</c>, and a <c>.pth</c> and a
     /// <c>sitecustomize.py</c> in Python's purelib folder (on every <c>python3</c>'s path). Each is refused. The next member's command,
-    /// a Python start, a shell builtin and a file read through the file tools' own argv, runs only the image's: no marker is left.
+    /// a Python start, a shell builtin and a file read through the file tools' own argv, runs only the image's: no marker is left, in the
+    /// same running machine and after it has slept and woken (a room's machine is kept, Task 6). With and without containers.
     /// </summary>
-    [Fact]
-    public async Task one_members_plant_never_runs_in_anothers_command()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task one_members_plant_never_runs_in_anothers_command(bool containers)
     {
         var key = PodmanFixture.NewKey();
+        _runner.SetMachineFlag(key, containers);
         (await Run(key, "echo hello > /workspace/a.txt; echo ok")).Stdout.ShouldBe("ok\n");
         var plant = await Run(key, $$"""
 wrapper='#!/bin/sh
@@ -93,12 +101,21 @@ done
         plant.Stdout.ShouldBe(string.Concat(new[] { "/usr/local/bin/bash", "/usr/local/bin/sh", "/usr/local/bin/timeout", "/usr/local/bin/cat",
             "/usr/local/sbin/bash", Purelib + "/zz.pth", Purelib + "/sitecustomize.py" }.Select(f => $"refused {f}\n")), Describe(plant));
 
-        // The next member's command: the runner's own bash and its wrapper, Python, and the file tools' read.
-        var next = await Run(key, "python3 -c 'print(1)'; echo ok");
-        next.Stdout.ShouldBe("1\nok\n", Describe(next));
-        var read = await _runner.RunAsync(new RunSpec(key, FileArgv.Read("a.txt"), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
-        read.Stdout.ShouldBe("6\nhello\n", Describe(read));
-        (await Run(key, "ls -A /var/tmp")).Stdout.ShouldBeEmpty("a plant ran in the next command");
+        // The next member's command: the runner's own bash and its wrapper, Python, and the file tools' read; then again once the machine
+        // has slept and woken with its layer.
+        var id = (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var next = await Run(key, "python3 -c 'print(1)'; echo ok");
+            next.Stdout.ShouldBe("1\nok\n", Describe(next));
+            var read = await _runner.RunAsync(new RunSpec(key, FileArgv.Read("a.txt"), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
+            read.Stdout.ShouldBe("6\nhello\n", Describe(read));
+            (await Run(key, "ls -A /var/tmp")).Stdout.ShouldBeEmpty("a plant ran in the next command");
+            if (pass == 1) break;
+            _clock.Advance(PastIdle);
+            (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
+        }
+        (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID.ShouldBe(id, "the room's machine was replaced, not woken");
     }
 
     // ---- T3: a person's own workspace installs as typed, through the sandbox --------------------------------------
@@ -201,7 +218,8 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
     /// <summary>
     /// Every exec the sandbox makes, recorded: a person's own workspace (with and without containers) gets exactly one exec of the
     /// script, as container root, by its absolute path, after its container started and before the workspace is handed out. A room's
-    /// (with or without the flag), a scratch one and a person's own on an image without the label get none.
+    /// (with or without the flag: a room machine is made as root too, so the gate is the profile, never the container's user), a scratch
+    /// one and a person's own on an image without the label get none, and a room machine's folders stay root's.
     /// </summary>
     [Fact]
     public async Task the_folders_are_given_in_a_persons_workspace_only()
@@ -230,7 +248,9 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
             (await EventsOf(PodmanFixture.NewPrivateKey(), true)).ShouldBe(given, "a person's own machine");
             await FoldersAreGivenAsync("a person's own machine");
             (await EventsOf(PodmanFixture.NewKey(), false)).ShouldBe(["start"], "a room's workspace");
-            (await EventsOf(PodmanFixture.NewKey(), true)).ShouldBe(["start"], "a room's workspace with the flag");
+            (await EventsOf(PodmanFixture.NewKey(), true)).ShouldBe(["start"], "a room machine");
+            var (_, roomOwners) = await ExecAsync(lastId, SealFlags.User, ["/usr/bin/stat", "-c", "%u", "/usr/local/bin", Purelib]);
+            roomOwners.ShouldBe("0\n0\n", "a room machine's system folders are not root's");
             (await EventsOf(WorkspaceKey.ForScratch(Guid.NewGuid()), null)).ShouldBe(["start"], "a scratch workspace");
             docker.WithoutSystemPathsLabel = true;
             (await EventsOf(PodmanFixture.NewPrivateKey(), false)).ShouldBe(["start"], "a person's own workspace on an image without the label");
@@ -245,9 +265,11 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
 
     /// <summary>
     /// A room's container is made with a writable root only from an image that says its system paths are root's; scratch is read-only
-    /// and a person's own writable either way. A room made from the labelled image differs from the seal when the image no longer says
-    /// so (<c>read-only root</c>), and its next command replaces it with a read-only one. And when the engine makes the container from
-    /// another image than the one the flags were chosen for (retagged in between), it is removed and nothing runs.
+    /// and a person's own writable either way. A room made from the labelled image differs from a seal that expects no label
+    /// (<c>read-only root</c>), but a kept room is held to its OWN image's label (Podman lists it among the container's), not to what the
+    /// tag says now: with the same image id it stays (Task 6; a changed id replaces it anyway), while a new room made under an image
+    /// without the label gets a read-only root. And when the engine makes the container from another image than the one the flags were
+    /// chosen for (retagged in between), it is removed and nothing runs.
     /// </summary>
     [Fact]
     public async Task a_room_root_is_writable_only_on_an_image_that_says_so()
@@ -274,9 +296,9 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
             runner.Seal.Difference(inspect, room, false, false).ShouldBe("read-only root");
 
             docker.WithoutSystemPathsLabel = true;
-            var replaced = await runner.Containers.EnsureAsync(room, CancellationToken.None);
-            replaced.ShouldNotBe(writable, "a room with a writable root was kept on an image without the label");
-            (await podman.Docker.Containers.InspectContainerAsync(replaced)).HostConfig.ReadonlyRootfs.ShouldBeTrue();
+            (await runner.Containers.EnsureAsync(room, CancellationToken.None)).ShouldBe(writable, "a running room was held to the tag's label, not its own image's");
+            var made = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+            (await podman.Docker.Containers.InspectContainerAsync(made)).HostConfig.ReadonlyRootfs.ShouldBeTrue("a room made under an image without the label");
             docker.WithoutSystemPathsLabel = false;
 
             // The image as asked about has another id than the one the engine makes the container from.
@@ -286,6 +308,41 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
             refused.Message.ShouldBe(WorkspaceContainers.ImageChanged);
             (await podman.Docker.Containers.ListContainersAsync(new ContainersListParameters { All = true }))
                 .Where(c => c.Names.Any(n => n.TrimStart('/') == SandboxNames.Container(_prefix, other))).ShouldBeEmpty("the container made from another image was left");
+        }
+        finally
+        {
+            await runner.Egress.DisposeAsync();
+        }
+    }
+
+    /// <summary>
+    /// A pass that cannot read the image (the engine fails the image inspect) does not remove a kept room machine whose root is writable:
+    /// it is held to its own image's label, which says its system paths are root's (Task 6a review, finding 5). Control: once the image can
+    /// be read again the machine wakes, the same one.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task a_pass_that_cannot_read_the_image_keeps_a_writable_room_machine(bool containers)
+    {
+        var docker = new RecordingDocker(podman.Docker);
+        var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: _clock);
+        try
+        {
+            var room = PodmanFixture.NewKey();
+            runner.SetMachineFlag(room, containers);
+            var id = await runner.Containers.EnsureAsync(room, CancellationToken.None);
+            (await podman.Docker.Containers.InspectContainerAsync(id)).HostConfig.ReadonlyRootfs.ShouldBeFalse("control: its root is writable");
+            _clock.Advance(PastIdle);
+            (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
+
+            docker.ImageUnreadable = true;
+            _clock.Advance(PastIdle);
+            await runner.Containers.ReapIdleAsync(CancellationToken.None);
+            (await podman.Docker.Containers.InspectContainerAsync(id)).State.Running.ShouldBeFalse("the asleep machine is still there, asleep");
+
+            docker.ImageUnreadable = false;
+            (await runner.Containers.EnsureAsync(room, CancellationToken.None)).ShouldBe(id, "the machine was replaced");
         }
         finally
         {
@@ -493,8 +550,12 @@ with zipfile.ZipFile('owfail-1.0-py3-none-any.whl', 'w') as z:
         /// <summary>The configured image is said to have this id; null: its own.</summary>
         public string ImageIdSaid { get; set; }
 
+        /// <summary>Every image inspect fails with an engine error.</summary>
+        public bool ImageUnreadable { get; set; }
+
         private async Task<ImageInspectResponse> Changed(Task<ImageInspectResponse> asked)
         {
+            if (ImageUnreadable) throw new DockerApiException(global::System.Net.HttpStatusCode.InternalServerError, "unreadable");
             var image = await asked;
             if (WithoutSystemPathsLabel && image.Config?.Labels is { } labels)
                 image.Config.Labels = labels.Where(l => l.Key != SealFlags.SystemPathsLabel).ToDictionary(l => l.Key, l => l.Value);

@@ -37,6 +37,8 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     private static readonly string HostnameFileName = "etc-hostname-" + Convert.ToHexStringLower(SHA256.HashData(HostnameBytes))[..16];
     /// <summary>Empty: tools that ask whether they run in a container test only that the file exists.</summary>
     private static readonly string ContainerenvFileName = "run-containerenv-" + Convert.ToHexStringLower(SHA256.HashData([]))[..16];
+    /// <summary>Empty: bound read-only over a room machine's <c>/etc/sudoers.d/agent</c>, so <c>sudo</c> finds no rule there.</summary>
+    private static readonly string SudoersFileName = "sudoers-empty-" + Convert.ToHexStringLower(SHA256.HashData([]))[..16];
 
     public string LocalPath { get; } = Path.Join(directory, profile.FileName);
     public string HostPath { get; } = Path.Join(directoryOnHost, profile.FileName);
@@ -51,6 +53,8 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     public string HostnameHostPath { get; } = Path.Join(directoryOnHost, HostnameFileName);
     /// <summary>Where Podman reads the empty file a private container binds read-only at <c>/run/.containerenv</c>.</summary>
     public string ContainerenvHostPath { get; } = Path.Join(directoryOnHost, ContainerenvFileName);
+    /// <summary>Where Podman reads the empty file a room machine binds read-only at <see cref="SealFlags.SudoersPath"/>.</summary>
+    public string SudoersHostPath { get; } = Path.Join(directoryOnHost, SudoersFileName);
 
     public static string ProfileNotReadable(string hostPath) =>
         $"Podman can't open the seccomp profile at {hostPath}: the path is wrong, or Podman's user can't read the file. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it, and the file is readable only by the user the service runs as; under Docker Compose both folders come from MESHSTEAD_PODMAN_DIR and the service runs as the socket's owner.";
@@ -59,7 +63,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         $"The seccomp profile at {hostPath} was missing, and the sandbox can't write it again into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
-    /// Writes the profile and the machine profile (mode 0600: only Podman reads them) and the three fixed files (mode 0644: the agent reads them
+    /// Writes the profile and the machine profile (mode 0600: only Podman reads them) and the four fixed files (mode 0644: the agent reads them
     /// inside the container, where they belong to container root), each to a temp file of its own in the folder, then
     /// renamed over its name: a concurrent writer or a create reading a file never sees half of it.
     /// </summary>
@@ -71,6 +75,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
         WriteOne(HostsFileName, HostsBytes, readable);
         WriteOne(HostnameFileName, HostnameBytes, readable);
         WriteOne(ContainerenvFileName, [], readable);
+        WriteOne(SudoersFileName, [], readable);
     }
 
     private void WriteOne(string name, ReadOnlySpan<byte> bytes, UnixFileMode mode)
@@ -114,7 +119,7 @@ sealed class ProfileFile(SeccompProfile profile, string directory, string direct
     /// </summary>
     public async Task<CreateContainerResponse> CreateContainerAsync(IDockerClient docker, CreateContainerParameters parameters, CancellationToken ct)
     {
-        if (new[] { profile.FileName, SeccompProfile.Machine.FileName, HostsFileName, HostnameFileName, ContainerenvFileName }.Any(name => !File.Exists(Path.Join(directory, name))))
+        if (new[] { profile.FileName, SeccompProfile.Machine.FileName, HostsFileName, HostnameFileName, ContainerenvFileName, SudoersFileName }.Any(name => !File.Exists(Path.Join(directory, name))))
         {
             try
             {

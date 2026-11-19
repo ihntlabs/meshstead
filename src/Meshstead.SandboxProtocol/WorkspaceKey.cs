@@ -21,6 +21,9 @@ public static partial class WorkspaceKey
     /// <summary>The agent's id in a key made by <see cref="ForPerson"/> (the part after <c>p-&lt;32 hex&gt;-</c>); null for any other key.</summary>
     public static string? AgentOf(string? key) => IsValid(key) && key![0] == 'p' ? key[PersonPrefixLength..] : null;
 
+    /// <summary>The room's id in a key made by <see cref="ForRoom"/>; null for any other key.</summary>
+    public static Guid? RoomOf(string? key) => IsValid(key) && key![0] == 'r' ? Guid.ParseExact(key[2..], "N") : null;
+
     /// <summary><c>p-</c>, the person's 32 hex digits and the dash that follows them.</summary>
     private const int PersonPrefixLength = 2 + 32 + 1;
 

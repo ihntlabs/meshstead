@@ -589,6 +589,27 @@ public class SandboxClientTests
         flags.Asked.ShouldBe([PersonWorkspace]);
     }
 
+    /// <summary>
+    /// Task 6 row 4: a shared room's key carries the room's flag on every route, as a person's does: on when the flags say any agent of the
+    /// room has containers, off when none does; the lookup is asked for exactly the room's key.
+    /// </summary>
+    [Theory]
+    [InlineData(true, "n=1")]
+    [InlineData(false, "n=0")]
+    public async Task a_room_key_carries_the_flag_if_any_agent_has_it(bool flag, string header)
+    {
+        const string room = "r-0123456789abcdef0123456789abcdef";
+        foreach (var (name, call) in EveryCall())
+        {
+            var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));
+            var flags = new Flags((key, _) => Task.FromResult<bool?>(key == room ? flag : null));
+            try { await call(FlaggedClient(stub, flags), room); } catch (SandboxUnavailableException) { }
+            stub.Requests.Count.ShouldBeGreaterThan(0, name);
+            stub.MachineHeaders.ShouldAllBe(h => h == header, $"{name} did not carry the room's flag");
+            flags.Asked.ShouldAllBe(k => k == room, name);
+        }
+    }
+
     // ---------- Cancellation ----------
 
     [Fact]

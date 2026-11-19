@@ -366,13 +366,16 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("scratch")]
     [InlineData("private")]
     [InlineData("machine")]
+    [InlineData("roommachine")]
     public async Task the_container_is_created_with_the_seal_flags(string kind)
     {
         var key = PodmanFixture.NewKey(kind);
-        var isMachine = kind == "machine";
+        // A machine, a person's or a room's, has containers inside: the core's flag n=1.
+        var isMachine = kind is "machine" or "roommachine";
+        var isRoomMachine = kind == "roommachine";
         var isPrivate = kind is "private" or "machine";
+        var madeAsRoot = isPrivate || isRoomMachine;
         var isScratch = kind == "scratch";
-        // A machine is a private key whose agent has containers: the core's flag n=1.
         if (isMachine) _runner.SetMachineFlag(key, true);
         var id = await _runner.Containers.EnsureAsync(key, CancellationToken.None);
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
@@ -391,20 +394,23 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         config.Labels["meshstead.workspace"].ShouldBe(key);
         // A container made with no request's flag says n=0, a machine n=1: the label's name and its two values are pinned (the wire's own text).
         config.Labels["meshstead.machine"].ShouldBe(isMachine ? "n=1" : "n=0");
+        // Podman 5.7 lists the image's labels among the container's: what the seal holds a running container's root to (Task 6).
+        config.Labels[SealFlags.SystemPathsLabel].ShouldBe(SealFlags.SystemPathsRoot);
 
         host.NetworkMode.ShouldBe("none");
         host.Privileged.ShouldBeFalse();
         // Read-only for scratch only: a room's root is writable on an image whose system paths are root's, as this one says.
         host.ReadonlyRootfs.ShouldBe(isScratch);
         (host.CapAdd ?? []).ShouldBeEmpty();
-        string[] kept = isMachine ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SYS_CHROOT"]
+        string[] kept = isRoomMachine ? ["SETGID", "SETUID", "SYS_CHROOT"]
+            : isMachine ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "SYS_CHROOT"]
             : isPrivate ? ["CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID"] : [];
         host.CapDrop.Order(StringComparer.Ordinal).ShouldBe(SealFlags.PodmanDefaultCapabilities.Except(kept).Order(StringComparer.Ordinal));
         string seccomp = "seccomp=" + Path.Join(folder, (isMachine ? SeccompProfile.Machine : SeccompProfile.Embedded).FileName);
         // A machine is also made with unmask=/proc/*, which Podman 5.7 reports in no field (MachineProfileTests reads /proc/kcore for it).
-        host.SecurityOpt.ShouldBe(isPrivate ? [seccomp] : ["no-new-privileges", seccomp]);
-        config.User.ShouldBe(isPrivate ? "0:0" : "10001:10001");
-        if (isPrivate) config.Hostname.ShouldBe("localhost");
+        host.SecurityOpt.ShouldBe(madeAsRoot ? [seccomp] : ["no-new-privileges", seccomp]);
+        config.User.ShouldBe(madeAsRoot ? "0:0" : "10001:10001");
+        if (madeAsRoot) config.Hostname.ShouldBe("localhost");
         host.Init.ShouldBe(true);
         // The forwarder where there is a socket, run isolated and without site; nothing in a scratch container.
         config.Cmd.ShouldBe(isScratch ? ["tail", "-f", "/dev/null"]
@@ -413,7 +419,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // The workspace's own volume, read-write at /workspace; a shared or private container also its own key's network socket
         // folder, read-only at /run/meshstead; a private one also the three fixed files, read-only.
-        inspect.Mounts.Count.ShouldBe(isPrivate ? 5 : isScratch ? 1 : 2);
+        // A room machine also the empty sudoers file, read-only over /etc/sudoers.d/agent.
+        inspect.Mounts.Count.ShouldBe(isRoomMachine ? 6 : isPrivate ? 5 : isScratch ? 1 : 2);
         var mount = inspect.Mounts.Single(m => m.Destination == "/workspace");
         mount.Type.ShouldBe("volume");
         mount.Name.ShouldBe(volume);
@@ -429,10 +436,11 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
             File.Exists(Path.Join(network, "egress.sock")).ShouldBeTrue("the socket exists once its container does");
             binds = [.. binds, network + ":/run/meshstead:ro,"];
         }
-        if (isPrivate)
+        if (madeAsRoot)
         {
-            foreach (var (source, target) in new[] { (profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
-                (profile.ContainerenvHostPath, "/run/.containerenv") })
+            (string Source, string Target)[] files = [(profile.HostsHostPath, "/etc/hosts"), (profile.HostnameHostPath, "/etc/hostname"),
+                (profile.ContainerenvHostPath, "/run/.containerenv"), .. isRoomMachine ? [(profile.SudoersHostPath, SealFlags.SudoersPath)] : Array.Empty<(string, string)>()];
+            foreach (var (source, target) in files)
             {
                 var file = inspect.Mounts.Single(m => m.Destination == target);
                 file.Type.ShouldBe("bind");
@@ -441,8 +449,9 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 Path.GetDirectoryName(source).ShouldBe(folder);
             }
             binds = [.. binds, profile.HostsHostPath + ":/etc/hosts:ro,", profile.HostnameHostPath + ":/etc/hostname:ro,",
-                profile.ContainerenvHostPath + ":/run/.containerenv:ro,"];
+                profile.ContainerenvHostPath + ":/run/.containerenv:ro,", profile.SudoersHostPath + ":/etc/sudoers.d/agent:ro,"];
         }
+        if (!isRoomMachine) binds = [.. binds.Where(b => !b.Contains(":/etc/sudoers.d/agent:", StringComparison.Ordinal))];
         (host.Binds ?? []).ShouldAllBe(b => binds.Any(prefix => b.StartsWith(prefix, StringComparison.Ordinal)));
         (host.Mounts ?? []).ShouldBeEmpty();
         (host.VolumesFrom ?? []).ShouldBeEmpty();
@@ -502,15 +511,17 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 
         // On an image that does not say its system paths are root's, a room's root must be read-only: a writable one made from the
         // labelled image differs (and a scratch or private container does not, whatever the label).
-        seal.Difference(inspect, key, isMachine, false).ShouldBe(kind == "shared" ? "read-only root" : null);
+        seal.Difference(inspect, key, isMachine, false).ShouldBe(kind is "shared" or "roommachine" ? "read-only root" : null);
     }
 
     /// <summary>The flags of the other sets: a container of one key's set is never another key's.</summary>
     private static IEnumerable<(string, Action<ContainerInspectResponse>)> Tampered(string kind, string volume, string folder, ProfileFile profile,
         string network, string othersNetwork)
     {
-        var isMachine = kind == "machine";
+        var isMachine = kind is "machine" or "roommachine";
+        var isRoomMachine = kind == "roommachine";
         var isPrivate = kind is "private" or "machine";
+        var madeAsRoot = isPrivate || isRoomMachine;
         const string forwarder = "/usr/local/libexec/meshstead/meshstead-egress";
         const string script = "/usr/local/libexec/meshstead/egress.py";
         // The network folder's mount, as the engine reports it in both places, given another source, destination or mode.
@@ -523,8 +534,8 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 $"{source}:{destination}:{(rw ? "rw" : "ro")},rprivate,nosuid,nodev,rbind"];
         }
         string seccomp = isMachine ? profile.MachineSecurityOption : profile.SecurityOption;
-        // A private container's options have no no-new-privileges; every other's have it first.
-        string[] Opts(params string[] rest) => isPrivate ? rest : ["no-new-privileges", .. rest];
+        // A private container's and a room machine's options have no no-new-privileges; every other's have it first.
+        string[] Opts(params string[] rest) => madeAsRoot ? rest : ["no-new-privileges", .. rest];
         List<(string, Action<ContainerInspectResponse>)> rows =
         [
             ("image", i => i.Config.Image = "docker.io/library/debian:bookworm-slim"),
@@ -642,7 +653,35 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
                 ("the machine's options", i => i.HostConfig.SecurityOpt = Opts(profile.MachineSecurityOption, SealFlags.Unmask)),
             ]);
         }
-        if (isPrivate)
+        if (isRoomMachine)
+        {
+            rows.AddRange(
+            [
+                // A room machine: the room's own flags, and the private set's, are each a difference.
+                ("a read-only root", i => i.HostConfig.ReadonlyRootfs = true),
+                ("no-new-privileges present", i => i.HostConfig.SecurityOpt = ["no-new-privileges", seccomp]),
+                ("the container user 10001", i => i.Config.User = "10001:10001"),
+                ("no capability", i => i.HostConfig.CapDrop = [.. SealFlags.PodmanDefaultCapabilities]),
+                ("a missing capability (SETUID)", i => i.HostConfig.CapDrop = [.. i.HostConfig.CapDrop, "SETUID"]),
+                ("the private seven", i => i.HostConfig.CapDrop = ["NET_BIND_SERVICE", "SETFCAP", "SETPCAP"]),
+                ("CHOWN kept", i => i.HostConfig.CapDrop = i.HostConfig.CapDrop.Where(c => c != "CHOWN").ToList()),
+                ("a hostname other than localhost", i => i.Config.Hostname = "workspace"),
+                ("the /etc/hosts bind read-write", i => i.Mounts.Single(m => m.Destination == "/etc/hosts").RW = true),
+                ("no sudoers bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != SealFlags.SudoersPath).ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/etc/sudoers.d/agent:", StringComparison.Ordinal)).ToList();
+                }),
+                ("the sudoers bind read-write", i => i.Mounts.Single(m => m.Destination == SealFlags.SudoersPath).RW = true),
+                ("the sudoers bind from another file", i => i.Mounts.Single(m => m.Destination == SealFlags.SudoersPath).Source = folder + "/sudoers"),
+                ("no /etc/hosts bind", i =>
+                {
+                    i.Mounts = i.Mounts.Where(m => m.Destination != "/etc/hosts").ToList();
+                    i.HostConfig.Binds = i.HostConfig.Binds.Where(b => !b.Contains(":/etc/hosts:", StringComparison.Ordinal)).ToList();
+                }),
+            ]);
+        }
+        else if (isPrivate)
         {
             rows.AddRange(
             [

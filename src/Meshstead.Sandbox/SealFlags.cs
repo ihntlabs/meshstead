@@ -44,6 +44,20 @@ enum SealProfile
     /// no <c>SYS_ADMIN</c> or <c>NET_ADMIN</c>, no device; the keyring, <c>bpf</c>, <c>io_uring</c> and the new mount API stay refused.
     /// </summary>
     Machine,
+    /// <summary>
+    /// A shared room's workspace with containers inside its machine (<c>r-</c> with the flag <c>n=1</c>: any agent of the room has it):
+    /// <see cref="Shared"/> with what a nested rootless Podman with more than one id needs, and nothing that gives the agent root. The
+    /// container is made as <c>0:0</c> with exactly <c>SETUID</c>, <c>SETGID</c> and <c>SYS_CHROOT</c> in its bounding set and no
+    /// <c>no-new-privileges</c>, so the file capabilities of <c>newuidmap</c>/<c>newgidmap</c> apply; every command still runs as
+    /// <c>10001:10001</c>, another user than the container's, so it holds no capability at all (Podman gives a container's added
+    /// capabilities to an exec only as the container's own user: made as 10001, every command could <c>setuid(0)</c>). Init and the
+    /// forwarder are root with those three. The machine seccomp profile and <c>unmask=/proc/*</c>, as <see cref="Machine"/>. An empty
+    /// file is bound read-only over <c>/etc/sudoers.d/agent</c>, so <c>sudo</c> finds no rule (the image's real rule would give
+    /// root), and the three fixed files of <see cref="Private"/> over the engine's writable ones (a root process here, a setuid
+    /// binary's, must not fill the sandbox account's runtime tmpfs). Its root is writable as a room's is: only on an image whose
+    /// system paths are root's. Not <see cref="IsPrivate"/>: no sudo, no grant of pip's folders.
+    /// </summary>
+    RoomMachine,
 }
 
 /// <summary>
@@ -145,6 +159,16 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static readonly IReadOnlyList<string> MachineCapabilities = [.. PrivateCapabilities, "SYS_CHROOT"];
 
     /// <summary>
+    /// A room machine's bounding set: what the file-capability <c>newuidmap</c>/<c>newgidmap</c> need (<c>SETUID</c>, <c>SETGID</c>) and
+    /// <c>SYS_CHROOT</c> (a build's <c>COPY</c>). No <c>CHOWN</c>, <c>DAC_OVERRIDE</c> or <c>FOWNER</c>: even a root process there cannot
+    /// hand a system folder to the agent.
+    /// </summary>
+    public static readonly IReadOnlyList<string> RoomMachineCapabilities = ["SETUID", "SETGID", "SYS_CHROOT"];
+
+    /// <summary>Where a room machine binds the fixed empty sudoers file (<see cref="ProfileFile.SudoersHostPath"/>).</summary>
+    public const string SudoersPath = "/etc/sudoers.d/agent";
+
+    /// <summary>
     /// A machine's one security option besides its seccomp profile: <c>/proc</c> unmasked, so a nested container can mount its own.
     /// Podman 5.7 reports it in no field of inspect (the agent-machine plan, Task 1), so <see cref="Difference"/> accepts it on a machine
     /// and refuses it elsewhere, and does not require it; a row that reads <c>/proc/kcore</c> inside pins that it applies.
@@ -182,11 +206,25 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
 
     /// <summary>
     /// The flags the key's container is made with and held to: <see cref="SealProfile.Machine"/> for a person's own key whose agent has
-    /// containers (<paramref name="containers"/>, the flag as <see cref="WorkspaceContainers"/> decided it), else the key's own
-    /// (<see cref="ProfileOf(string)"/>). The flag changes nothing for a room's or a scratch key.
+    /// containers, <see cref="SealProfile.RoomMachine"/> for a room's key whose room has (<paramref name="containers"/>, the flag as
+    /// <see cref="WorkspaceContainers"/> decided it), else the key's own (<see cref="ProfileOf(string)"/>). The flag changes nothing for a
+    /// scratch key.
     /// </summary>
-    public static SealProfile ProfileOf(string key, bool containers) =>
-        ProfileOf(key) is SealProfile.Private && containers ? SealProfile.Machine : ProfileOf(key);
+    public static SealProfile ProfileOf(string key, bool containers) => (ProfileOf(key), containers) switch
+    {
+        (SealProfile.Private, true) => SealProfile.Machine,
+        (SealProfile.Shared, true) => SealProfile.RoomMachine,
+        var (kind, _) => kind,
+    };
+
+    /// <summary>A machine with containers inside, a person's or a room's: the machine seccomp profile and the unmask.</summary>
+    public static bool IsMachine(SealProfile p) => p is SealProfile.Machine or SealProfile.RoomMachine;
+
+    /// <summary>A container made as root (<see cref="PrivateContainerUser"/>), its commands still as 10001: a person's own, and a room machine.</summary>
+    public static bool MadeAsRoot(SealProfile p) => IsPrivate(p) || p == SealProfile.RoomMachine;
+
+    /// <summary>Whether the profile has <c>no-new-privileges</c>: a scratch workspace's and a room's without containers.</summary>
+    public static bool NoNewPrivileges(SealProfile p) => p is SealProfile.Sealed or SealProfile.Shared;
 
     /// <summary>A person's own workspace, with or without containers: made as root, with a writable root, the fixed files and sudo.</summary>
     public static bool IsPrivate(SealProfile p) => p is SealProfile.Private or SealProfile.Machine;
@@ -196,7 +234,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// (<paramref name="systemPathsRoot"/>, <see cref="SystemPathsLabel"/>), so that its agent, which is no root, can write only the room's own
     /// places; a person's own never (sudo, apt).
     /// </summary>
-    public static bool ReadOnlyRoot(SealProfile p, bool systemPathsRoot) => p == SealProfile.Sealed || (p == SealProfile.Shared && !systemPathsRoot);
+    public static bool ReadOnlyRoot(SealProfile p, bool systemPathsRoot) =>
+        p == SealProfile.Sealed || (p is SealProfile.Shared or SealProfile.RoomMachine && !systemPathsRoot);
 
     /// <summary>Whether the key's container has a network socket: every profile but <see cref="SealProfile.Sealed"/>.</summary>
     public static bool HasNetworkSocket(string key) => ProfileOf(key) != SealProfile.Sealed;
@@ -205,7 +244,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public static IReadOnlyList<string> CommandOf(SealProfile p) => p == SealProfile.Sealed ? Command : ForwarderCommand;
 
     /// <summary>The container's own user: <see cref="PrivateContainerUser"/> for a private key, else <see cref="User"/>.</summary>
-    public static string ContainerUser(SealProfile p) => IsPrivate(p) ? PrivateContainerUser : User;
+    public static string ContainerUser(SealProfile p) => MadeAsRoot(p) ? PrivateContainerUser : User;
 
     /// <summary>
     /// Who ends a command's process group. In a private container, root with <c>KILL</c>: a command's group may hold root
@@ -219,6 +258,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     {
         SealProfile.Machine => MachineCapabilities,
         SealProfile.Private => PrivateCapabilities,
+        SealProfile.RoomMachine => RoomMachineCapabilities,
         _ => [],
     };
 
@@ -228,7 +268,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// </summary>
     public IList<string> SecurityOptions(SealProfile p) => p switch
     {
-        SealProfile.Machine => [profile.MachineSecurityOption, Unmask],
+        SealProfile.Machine or SealProfile.RoomMachine => [profile.MachineSecurityOption, Unmask],
         SealProfile.Private => [profile.SecurityOption],
         _ => ["no-new-privileges", profile.SecurityOption],
     };
@@ -283,7 +323,8 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
                 [OwnerLabel] = settings.Prefix,
                 [RoleLabel] = WorkspaceRole,
                 [WorkspaceLabel] = key,
-                [MachineLabel] = MachineHeader.Format(containers),
+                // What it really got: n=1 only for a profile with containers inside (a scratch key never has them).
+                [MachineLabel] = MachineHeader.Format(IsMachine(p)),
             },
             HostConfig = new HostConfig
             {
@@ -301,12 +342,12 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
                 NanoCPUs = NanoCpus,
             },
         };
-        if (isPrivate)
+        if (MadeAsRoot(p))
         {
             parameters.Hostname = PrivateHostname;
             parameters.HostConfig.CapAdd = [.. Capabilities(p)];
-            parameters.HostConfig.Sysctls = new Dictionary<string, string>(PrivateSysctls);
         }
+        if (isPrivate) parameters.HostConfig.Sysctls = new Dictionary<string, string>(PrivateSysctls);
         return parameters;
     }
 
@@ -324,10 +365,11 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var volume = new Expected("volume", SandboxNames.WorkspaceVolume(settings.Prefix, key), WorkspacePath, ReadOnly: false);
         if (p == SealProfile.Sealed) return [volume];
         var socket = new Expected("bind", egress.HostFolder(key), EgressPath, ReadOnly: true);
-        return IsPrivate(p)
-            ? [volume, socket, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
-                new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)]
-            : [volume, socket];
+        if (!MadeAsRoot(p)) return [volume, socket];
+        List<Expected> mounts = [volume, socket, new("bind", profile.HostsHostPath, HostsPath, ReadOnly: true), new("bind", profile.HostnameHostPath, HostnamePath, ReadOnly: true),
+            new("bind", profile.ContainerenvHostPath, ContainerenvPath, ReadOnly: true)];
+        if (p == SealProfile.RoomMachine) mounts.Add(new("bind", profile.SudoersHostPath, SudoersPath, ReadOnly: true));
+        return mounts;
     }
 
     /// <summary>
@@ -357,8 +399,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         var host = inspect.HostConfig;
         if (config is null || host is null) return "configuration";
         var p = ProfileOf(key, containers);
-        var isPrivate = IsPrivate(p);
-        var isMachine = p == SealProfile.Machine;
+        var isMachine = IsMachine(p);
 
         if (inspect.Name?.TrimStart('/') != SandboxNames.Container(settings.Prefix, key)) return "name";
         if (config.Image != settings.Image) return "image";
@@ -371,13 +412,14 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         if (host.ReadonlyRootfs != ReadOnlyRoot(p, systemPathsRoot)) return "read-only root";
         if (!EffectiveCapabilities(host).SetEquals(Capabilities(p))) return "capabilities";
         var securityOpt = host.SecurityOpt ?? [];
-        // Absent on a private key (sudo needs it off), present on every other.
-        if (securityOpt.Any(IsNoNewPrivileges) == isPrivate) return "no-new-privileges";
+        // Present on a scratch key and a room's without containers; absent on a private key (sudo needs it off) and a room machine
+        // (the file capabilities of newuidmap need it off).
+        if (securityOpt.Any(IsNoNewPrivileges) != NoNewPrivileges(p)) return "no-new-privileges";
         if (!profile.IsTheOnlyProfileIn(securityOpt, isMachine)) return "seccomp profile";
         var seccomp = isMachine ? profile.MachineSecurityOption : profile.SecurityOption;
         if (securityOpt.Any(o => !IsNoNewPrivileges(o) && o != seccomp && !(isMachine && o == Unmask))) return "security options";
         if (config.User != ContainerUser(p)) return "user";
-        if (isPrivate && config.Hostname != PrivateHostname) return "hostname";
+        if (MadeAsRoot(p) && config.Hostname != PrivateHostname) return "hostname";
         if (host.Init != true) return "init";
         if (!(config.Cmd ?? []).SequenceEqual(CommandOf(p))) return "command";
         if (config.Entrypoint is { Count: > 0 } entrypoint && !(entrypoint.Count == 1 && entrypoint[0].Length == 0)) return "entrypoint";
