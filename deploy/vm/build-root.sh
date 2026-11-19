@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Builds the microVMs' shared read-only root image from the runtime image, rootless:
-#   deploy/vm/build-root.sh <image> <vm-dir>      e.g. deploy/vm/build-root.sh localhost/meshstead-sandbox-runtime:local /srv/…/vm
+# Builds the microVMs' shared read-only root image from the guest image (deploy/vm/guest-root.Dockerfile: the runtime image plus
+# the guest agent and catatonit), rootless:
+#   deploy/vm/build-root.sh <image> <vm-dir>      e.g. deploy/vm/build-root.sh localhost/meshstead-guest-root:local /srv/…/vm
 # Run as the sandbox account, whose rootless Podman holds <image>. Writes <vm-dir>/shared/root.img.partial and root.json.partial,
 # then renames both over root.img and root.json (a running VM keeps the old file open). One build at a time ($vm/.build-root.lock).
 #
@@ -32,11 +33,14 @@ id=$("$podman" image inspect --format '{{.Id}}' -- "$image") || die "no image $i
 [[ $id =~ ^[0-9a-f]{64}$ ]] || die "unexpected image id: $id"
 [ "$(label meshstead.guest)" = 1 ] || die "$image is not a runtime image with the guest kit (no label meshstead.guest=1); rebuild it"
 [ "$(label meshstead.system-paths)" = root ] || die "$image does not say its system paths are root's (meshstead.system-paths=root)"
+[ "$(label meshstead.guest-root)" = 1 ] || die "$image has no guest agent (no label meshstead.guest-root=1); build deploy/vm/guest-root.Dockerfile on it"
 labels=$("$podman" image inspect --format '{{json .Labels}}' -- "$image")
 
 mnt=$("$podman" image mount -- "$image")
 trap '"$podman" image unmount -- "$image" >/dev/null 2>&1 || true' EXIT
-[ -x "$mnt/usr/local/libexec/meshstead/guest-init" ] || die "$image has no /usr/local/libexec/meshstead/guest-init"
+for f in guest-init guest-agent catatonit; do
+  [ -x "$mnt/usr/local/libexec/meshstead/$f" ] || die "$image has no /usr/local/libexec/meshstead/$f"
+done
 
 # Size: the image's bytes plus a fifth and 256 MiB of room; inodes: its entries plus a quarter. No journal (the root is never
 # written) and no reserved blocks.

@@ -9,7 +9,8 @@ namespace Meshstead.Sandbox.Tests;
 /// <item>Abstractions (the seam) references only the protocol project, and no container engine package;</item>
 /// <item>the microVM backend reaches only Abstractions and the protocol projects: no container engine package, not the host,
 /// not the container backend;</item>
-/// <item>no backend references the host.</item>
+/// <item>no backend references the host;</item>
+/// <item>the guest agent, which runs inside every microVM, references only the guest protocol, and the protocol nothing.</item>
 /// </list>
 /// (The host's own types are held to the seam by a later row, once the container code has moved behind it.)
 /// </summary>
@@ -38,6 +39,16 @@ public sealed class BackendLayoutTests
         projects.ShouldNotContain(Host);
         projects.ShouldNotContain(Containers);
         packages.ShouldNotContain(p => p.StartsWith("Docker.DotNet", StringComparison.Ordinal), "the microVM backend must not use a container engine");
+    }
+
+    [Fact]
+    public void the_guest_agent_references_only_the_guest_protocol()
+    {
+        var (projects, packages) = Closure("Meshstead.GuestAgent");
+        projects.ShouldBe(["Meshstead.GuestProtocol"]);
+        packages.ShouldBeEmpty();
+        Closure("Meshstead.GuestProtocol").Projects.ShouldBeEmpty();
+        Closure("Meshstead.GuestProtocol").Packages.ShouldBeEmpty();
     }
 
     [Fact]

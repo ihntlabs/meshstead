@@ -3,18 +3,16 @@ using Meshstead.Sandbox.MicroVm;
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
-/// The VMM's argv, its unit and its folders, with no KVM (plan T1, row 11; these run everywhere). The fixture's service and host
-/// folders differ, as in Compose (the service sees the VM folder under its own mount), so a service path in the argv is caught.
+/// The VMM's argv and its folders, with no KVM (plan T1, row 11; these run everywhere). Under D3 (option B) the VMM runs in the
+/// service's own container, so the service's VM folder is the VMM's: one path map (T2), and every path in the argv is in it.
 /// </summary>
 public sealed class VmmArgvTests : IDisposable
 {
-    private const string Service = "/run/meshstead-egress/vm";
-    private const string Host = "/srv/meshstead/egress/vm";
+    private const string Vm = "/run/meshstead-egress/vm";
     private const string Prefix = "meshstead-ws";
     private const string Key = "p-0123456789abcdef0123456789abcdef-alice";
 
-    private static readonly PathMap Paths = new(Service, Host);
-    private static readonly MachineFolders Folders = MachineFolders.For(Service, Prefix, Key);
+    private static readonly MachineFolders Folders = MachineFolders.For(Vm, Prefix, Key);
     private readonly List<string> _temp = [];
 
     private static VmmSpec Machine(GuestProfile profile = GuestProfile.Person) =>
@@ -24,22 +22,24 @@ public sealed class VmmArgvTests : IDisposable
     public void the_vmm_argv_is_pinned()
     {
         var id = Folders.Id16;
-        VmmArgv.For(Machine(), Paths).ShouldBe(
+        VmmArgv.For(Machine()).ShouldBe(
         [
-            $"{Host}/shared/bin/cloud-hypervisor",
-            "--kernel", $"{Host}/shared/bin/vmlinux",
+            $"{Vm}/shared/bin/cloud-hypervisor",
+            "--kernel", $"{Vm}/shared/bin/vmlinux",
             "--cmdline", "root=/dev/vda ro rootfstype=ext4 init=/usr/local/libexec/meshstead/guest-init quiet panic=-1 meshstead.profile=person meshstead.memory=2048 meshstead.pids=1024 meshstead.tmp=512",
             "--cpus", "boot=2",
             "--memory", "size=2048M",
             "--balloon", "size=0,free_page_reporting=on",
             "--rng", "src=/dev/urandom",
             "--disk",
-            $"path={Host}/shared/root.img,readonly=on,direct=on,image_type=raw",
-            $"path={Host}/k/{id}/disks/workspace.img,direct=on,image_type=raw",
-            $"path={Host}/k/{id}/disks/layer.img,direct=on,image_type=raw",
-            "--vsock", $"cid=3,socket={Host}/k/{id}/sock/v",
+            $"path={Vm}/shared/root.img,readonly=on,direct=on,image_type=raw",
+            $"path={Vm}/k/{id}/disks/workspace.img,direct=on,image_type=raw",
+            $"path={Vm}/k/{id}/disks/layer.img,direct=on,image_type=raw",
+            $"path={Vm}/k/{id}/host/boot-secret,readonly=on,image_type=raw,serial=meshstead-boot",
+            "--vsock", $"cid=3,socket={Vm}/k/{id}/sock/v",
             "--seccomp", "true",
             "--landlock",
+            "--event-monitor", "fd=1",
             "--serial", "off",
             "--console", "off",
         ]);
@@ -51,20 +51,21 @@ public sealed class VmmArgvTests : IDisposable
     [InlineData(GuestProfile.Room)]
     [InlineData(GuestProfile.Scratch)]
     [InlineData(GuestProfile.Probe)]
-    public void a_machine_has_no_network_no_api_socket_and_only_host_paths(GuestProfile profile)
+    public void a_machine_has_no_network_no_api_socket_and_only_vm_folder_paths(GuestProfile profile)
     {
-        var argv = VmmArgv.For(Machine(profile) with { Layer = profile is GuestProfile.Person or GuestProfile.Room }, Paths).ToList();
-        argv.ShouldNotContain(a => a.Contains(Service, StringComparison.Ordinal), "a service path reached the VMM's argv");
+        var argv = VmmArgv.For(Machine(profile) with { Layer = profile is GuestProfile.Person or GuestProfile.Room }).ToList();
         argv.Where(a => a.Contains('/', StringComparison.Ordinal) && !a.StartsWith("src=/dev/", StringComparison.Ordinal)
                         && !a.StartsWith("root=", StringComparison.Ordinal))
-            .ShouldAllBe(a => a.Contains(Host, StringComparison.Ordinal));
+            .ShouldAllBe(a => a.Contains(Vm + "/", StringComparison.Ordinal));
         foreach (var flag in new[] { "--net", "--api-socket", "--fs", "--device", "--pmem", "--user-device", "--vdpa", "--debug-console" })
             argv.ShouldNotContain(flag);
         argv.ShouldContain("--landlock");
         argv[argv.IndexOf("--seccomp") + 1].ShouldBe("true");
         argv[argv.IndexOf("--console") + 1].ShouldBe("off");
         argv[argv.IndexOf("--serial") + 1].ShouldBe(profile == GuestProfile.Probe ? "tty" : "off");
-        argv.Count(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe(profile is GuestProfile.Person or GuestProfile.Room ? 3 : 2);
+        // The root, the workspace, the layer for a kept machine, and last the boot secret's read-only disk.
+        argv.Count(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe(profile is GuestProfile.Person or GuestProfile.Room ? 4 : 3);
+        argv.Last(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe($"path={Folders.BootSecretImage},readonly=on,image_type=raw,serial=meshstead-boot");
     }
 
     /// <summary>
@@ -76,17 +77,17 @@ public sealed class VmmArgvTests : IDisposable
     [Fact]
     public void the_shared_files_sit_in_the_shared_folder()
     {
-        var argv = VmmArgv.For(Machine(), Paths).ToList();
-        var shared = Host + "/shared/";
+        var argv = VmmArgv.For(Machine()).ToList();
+        var shared = Vm + "/shared/";
         argv[0].ShouldStartWith(shared);
         argv[argv.IndexOf("--kernel") + 1].ShouldStartWith(shared);
         var disks = argv.Where(a => a.StartsWith("path=", StringComparison.Ordinal)).ToList();
         disks[0].ShouldStartWith("path=" + shared);
         disks[0].ShouldContain("readonly=on");
-        disks.Skip(1).ShouldAllBe(d => d.StartsWith($"path={Host}/k/", StringComparison.Ordinal) && !d.Contains("/shared/", StringComparison.Ordinal));
+        disks.Skip(1).ShouldAllBe(d => d.StartsWith($"path={Vm}/k/", StringComparison.Ordinal) && !d.Contains("/shared/", StringComparison.Ordinal));
         argv[argv.IndexOf("--vsock") + 1].ShouldNotContain("/shared/");
-        MachineFolders.Shared(Service).ShouldBe(Service + "/shared");
-        Folders.Root.ShouldNotStartWith(MachineFolders.Shared(Service));
+        MachineFolders.Shared(Vm).ShouldBe(Vm + "/shared");
+        Folders.Root.ShouldNotStartWith(MachineFolders.Shared(Vm));
     }
 
     /// <summary>A program the backend runs gets none of the service's environment (its tokens live there).</summary>
@@ -111,44 +112,14 @@ public sealed class VmmArgvTests : IDisposable
         }
     }
 
-    /// <summary>D3-ONLY, TO BE DELETED IN T6 with VmmUnit: the transient unit's properties (option B has no unit).</summary>
-    [Fact]
-    public void the_unit_properties_are_pinned()
-    {
-        VmmUnit.Properties(Machine()).ShouldBe(
-        [
-            "MemoryMax=2304M",
-            "MemorySwapMax=0",
-            "TasksMax=64",
-            "CPUQuota=200%",
-            "NoNewPrivileges=yes",
-            "UMask=0077",
-            "KillMode=mixed",
-            "TimeoutStopSec=5",
-        ]);
-        VmmUnit.Properties(Machine() with { Cpus = 1.5, MemoryMb = 1024, RuntimeMaxSeconds = 10 })
-            .ShouldBe(["MemoryMax=1280M", "MemorySwapMax=0", "TasksMax=64", "CPUQuota=150%", "NoNewPrivileges=yes", "UMask=0077",
-                "KillMode=mixed", "TimeoutStopSec=5", "RuntimeMaxSec=10"]);
-
-        var unit = VmmUnit.Name(Prefix, Folders.Id16);
-        unit.ShouldBe($"meshstead-vm-meshstead-ws-{Folders.Id16}.service");
-        VmmUnit.RunArguments(unit, VmmUnit.Properties(Machine()), VmmArgv.For(Machine(), Paths)).Take(13).ShouldBe(
-        [
-            "--user", "--quiet", "--collect", "--service-type=exec", "--unit=" + unit,
-            "--property=MemoryMax=2304M", "--property=MemorySwapMax=0", "--property=TasksMax=64", "--property=CPUQuota=200%",
-            "--property=NoNewPrivileges=yes", "--property=UMask=0077", "--property=KillMode=mixed", "--property=TimeoutStopSec=5",
-        ]);
-    }
-
-    /// <summary>No key text in a unit name, a folder, the VMM's argv, the kernel command line or systemd-run's argv.</summary>
+    /// <summary>No key text in a folder, the VMM's argv, its kernel command line or the launcher's whole spawn argv.</summary>
     [Fact]
     public void no_key_text_in_names_or_argv()
     {
-        var unit = VmmUnit.Name(Prefix, Folders.Id16);
-        var spec = Machine() with { TestDisk = true, RuntimeMaxSeconds = 30 };
-        Should.Throw<ArgumentException>(() => MachineFolders.For(Service, Prefix, "not-a-key"));
-        var everything = new List<string> { unit, Folders.Root, Folders.Disks, Folders.Sock, Folders.Host, VmmArgv.KernelCommandLine(spec) };
-        everything.AddRange(VmmUnit.RunArguments(unit, VmmUnit.Properties(spec), VmmArgv.For(spec, Paths)));
+        var spec = Machine() with { TestDisk = true };
+        Should.Throw<ArgumentException>(() => MachineFolders.For(Vm, Prefix, "not-a-key"));
+        var everything = new List<string> { Folders.Root, Folders.Disks, Folders.Sock, Folders.Host, VmmArgv.KernelCommandLine(spec) };
+        everything.AddRange(VmmProcess.SpawnArgv(spec));
         foreach (var piece in new[] { Key, "alice", "private-key" })
             everything.ShouldNotContain(s => s.Contains(piece, StringComparison.Ordinal), $"'{piece}' appeared");
 
@@ -156,18 +127,27 @@ public sealed class VmmArgvTests : IDisposable
         MachineFolders.Id16Of(Prefix, Key).ShouldBe(Folders.Id16);
         MachineFolders.Id16Of(Prefix, Key + "x").ShouldNotBe(Folders.Id16);
         MachineFolders.Id16Of("other", Key).ShouldNotBe(Folders.Id16);
-        Should.Throw<ArgumentException>(() => VmmUnit.Name("bad prefix;", Folders.Id16));
-        Should.Throw<ArgumentException>(() => VmmUnit.Name(Prefix, Key));
+        Should.Throw<ArgumentException>(() => MachineFolders.Id16Of("bad prefix;", Key));
     }
 
     [Fact]
-    public void a_path_outside_the_vm_folder_is_refused_and_a_test_disk_needs_the_layer()
+    public void a_test_disk_needs_the_layer() =>
+        Should.Throw<ArgumentException>(() => VmmArgv.For(Machine() with { Layer = false, TestDisk = true }));
+
+    /// <summary>
+    /// A person's or a room's machine has its layer: its guest mounts /dev/vdc as the layer, and without one the disk there would be
+    /// the boot secret's. Scratch and the probe go without (their upper is a tmpfs).
+    /// </summary>
+    [Theory]
+    [InlineData(GuestProfile.Person, true)]
+    [InlineData(GuestProfile.Room, true)]
+    [InlineData(GuestProfile.Scratch, false)]
+    [InlineData(GuestProfile.Probe, false)]
+    public void a_kept_machine_needs_its_layer(GuestProfile profile, bool refused)
     {
-        Should.Throw<ArgumentException>(() => Paths.ToHost("/run/meshstead-egress/other/x"));
-        Should.Throw<ArgumentException>(() => Paths.ToHost("/run/meshstead-egress/vm/../vm2/x"));
-        Paths.ToHost(Service + "/k/x").ShouldBe(Host + "/k/x");
-        Should.Throw<ArgumentException>(() => VmmArgv.For(Machine() with { Layer = false, TestDisk = true }, Paths));
-        Should.Throw<ArgumentException>(() => VmmArgv.For(new VmmSpec(MachineFolders.For("/elsewhere", Prefix, Key), GuestProfile.Person, 2, 2048, 1024, 512), Paths));
+        var without = Machine(profile) with { Layer = false };
+        if (refused) Should.Throw<ArgumentException>(() => VmmArgv.For(without));
+        else VmmArgv.For(without).Count(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe(3);
     }
 
     [Fact]

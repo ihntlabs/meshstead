@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The agent inside every workspace microVM: listens on vsock port 600 for the sandbox service, runs its commands, keeps the
+       egress forwarder running. NativeAOT (linux-x64, linux-arm64), linked against the guest's glibc; built in the guest image's
+       guest-agent stage (deploy/vm/guest-root.Dockerfile) and installed as /usr/local/libexec/meshstead/guest-agent.
+       It references only the guest protocol (tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Meshstead.GuestAgent</RootNamespace>
+    <!-- NativeAOT when published for a runtime (the image's stage: dotnet publish -r linux-x64|linux-arm64); a plain build (the tests
+         reference this project) gets the same AOT and trim analyzers without the compiler package. -->
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <StripSymbols>true</StripSymbols>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.GuestProtocol\Meshstead.GuestProtocol.csproj" />
+  </ItemGroup>
+  <!-- The agent runs as root from the read-only lower, but its loader's default folders are the machine's writable root. So
+       libc's functions are bound when the binary is linked: no dlopen of "libc" at run time, which would try libc.so (the lower's
+       is a linker script and fails), then liblibc.so, ... and find a planted one in the merged root's /usr/lib (measured: it
+       did, as root, at every boot). This is the protection. nodeflib is kept for the binary's own dependencies; it is not
+       relied on for dlopen (with nodeflib alone, the planted liblibc.so was still loaded). -->
+  <ItemGroup>
+    <DirectPInvoke Include="libc" />
+    <LinkerArg Include="-Wl,-z,nodeflib" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Sandbox.MicroVm.Tests" />
+  </ItemGroup>
+</Project>

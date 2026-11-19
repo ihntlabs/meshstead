@@ -6,8 +6,9 @@ using Meshstead.TestSupport;
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
-/// The guest kit on a real KVM host (plan T1, rows 1-9): the root image as built, then machines booted the product's way, each
-/// running a script as root through <c>meshstead.test=1</c>. Every number a row measures goes to the test output and to
+/// The guest kit on a real KVM host (plan T1, rows 1-4 and 6-9; row 5, the transient unit's MemoryMax, went with the unit in T2):
+/// the root image as built, then machines booted the product's way (the VMM a direct child of this process, by
+/// <see cref="VmmProcess"/>), each running a script as root through <c>meshstead.test=1</c>. Every number a row measures goes to the test output and to
 /// <c>facts.log</c> beside the kits. Without KVM every row skips with the doctor's sentence (fails under MESHSTEAD_REQUIRE_KVM=1).
 /// </summary>
 [Collection("kvm")]
@@ -65,7 +66,7 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
     // ------------------------------------------------------------------------------------------------- 2. boot, lo and clock
 
     /// <summary>
-    /// A cold boot (a fresh layer and workspace) reaches the script in under a second, from the unit's start to the guest's first
+    /// A cold boot (a fresh layer and workspace) reaches the script in under a second, from the VMM's spawn to the guest's first
     /// line over vsock; lo is up; the guest's wall clock is within 2 s of the host's (the guest sends its clock, the host compares
     /// at arrival). Three boots; the median is held to the bound, every time is recorded.
     /// </summary>
@@ -90,7 +91,7 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
             var skewMs = guestNs / 1e6 - ready.At.ToUnixTimeMilliseconds();
             var bootMs = ready.SinceStart.TotalMilliseconds;
             boots.Add(bootMs);
-            Fact($"row2 boot {i + 1}: unit start to the script's first line {bootMs:0} ms; guest clock minus host clock {skewMs:0.0} ms; total to power-off {vm.Clock.ElapsedMilliseconds} ms");
+            Fact($"row2 boot {i + 1}: VMM spawn to the script's first line {bootMs:0} ms; guest clock minus host clock {skewMs:0.0} ms; total to power-off {vm.Clock.ElapsedMilliseconds} ms");
 
             output.ShouldContain("meshstead-test-exit 0", Case.Sensitive, output);
             var flags = Convert.ToInt32(Parse.After(output, "lo"), 16);
@@ -161,60 +162,6 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
         Parse.After(outputs[0], "marker").ShouldBe("marker-a");
         Parse.After(outputs[1], "marker").ShouldBe("marker-b");
         Fact("row4 two guests at once: each read its own workspace marker");
-    }
-
-    // ------------------------------------------------------------------------------------------------- 5. MemoryMax
-
-    /// <summary>
-    /// A guest that touches all of its RAM (a root hog outside the commands' cgroup, which the guest's own OOM killer ends) never
-    /// takes the VMM past its unit's MemoryMax: the unit is alive when the hog is gone, its memory.peak is at most memory.max
-    /// (the guest's RAM plus 256 MiB, pinned), and the host's OOM killer never ran in it.
-    /// <para>
-    /// D3-ONLY, TO BE DELETED IN T6: it measures the transient unit's MemoryMax, which option B (the VMM a direct child of the
-    /// service, no systemd) does not have. Under option B the container's own memory limit bounds the sum of the VMs.
-    /// </para>
-    /// <para>
-    /// Measured (2026-11-19): the peak is about 990 MiB for a 1024 MiB guest, because the guest's OOM killer acts before every
-    /// guest page is touched. So the VMM does not need the 256 MiB under this load, and a MemoryMax without it also held; what
-    /// catches a dropped overhead is the pinned memory.max (and VmmArgvTests.the_unit_properties_are_pinned).
-    /// </para>
-    /// </summary>
-    [Fact]
-    public async Task memory_max_holds_when_the_guest_touches_all_ram()
-    {
-        kvm.RequireOrSkip();
-        await using var vm = await TestMachine.CreateAsync(kvm, memoryMb: 1024);
-        string? host = null;
-        vm.Listen(TestMachine.SayPort, async line =>
-        {
-            if (line != "HOG_DONE") return "ok";
-            var cg = await vm.CgroupAsync();
-            var max = Parse.Long(File.ReadAllText(Path.Combine(cg, "memory.max")));
-            var peak = Parse.Long(File.ReadAllText(Path.Combine(cg, "memory.peak")));
-            var oom = File.ReadLines(Path.Combine(cg, "memory.events")).Single(l => l.StartsWith("oom_kill ", StringComparison.Ordinal))[9..];
-            host = $"max={max} peak={peak} oom_kill={oom}";
-            return "ok";
-        });
-        var output = await vm.RunAsync("""
-            say HOG_START
-            ( echo 1000 > /proc/self/oom_score_adj
-              exec /usr/bin/python3 -c 'chunks = []
-            while True: chunks.append(b"\x01" * (32 << 20))' ) > /dev/null 2>&1
-            echo "hog-exit $?"
-            echo "guest-oom $(dmesg | grep -c 'Out of memory: Killed process')"
-            echo "host $(say HOG_DONE)"
-            """, limit: TimeSpan.FromSeconds(180));
-        Fact($"row5 MemoryMax: hog-exit {Parse.After(output, "hog-exit")}, guest OOM kills {Parse.After(output, "guest-oom")}; host at HOG_DONE: {host ?? "(never asked: the guest did not get there)"}");
-        host.ShouldNotBeNull($"the guest never reported its hog done (the VMM died?):\n{output}");
-        Parse.After(output, "hog-exit").ShouldBe("137");
-        var values = host.Split(' ').ToDictionary(p => p.Split('=')[0], p => Parse.Long(p.Split('=')[1]));
-        // Pinned, not computed from the constant: the unit's limit is the guest's 1024 MiB plus the 256 MiB overhead.
-        values["max"].ShouldBe(1280L << 20);
-        // The precondition: the guest really touched (nearly) all of its RAM, so the VMM's peak is close to the guest's size.
-        values["peak"].ShouldBeGreaterThan(900L << 20, "the hog did not touch the guest's RAM, so the row proves nothing");
-        values["peak"].ShouldBeLessThanOrEqualTo(values["max"]);
-        values["oom_kill"].ShouldBe(0);
-        output.ShouldContain("meshstead-test-exit 0", Case.Sensitive, output);
     }
 
     // ------------------------------------------------------------------------------------------------- 6. nested Podman
@@ -293,7 +240,7 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
 
     // ------------------------------------------------------------------------------------------------- 7. idle CPU
 
-    /// <summary>An idle guest (bash init, no agent yet) uses under 1 % of one core over 60 s, read from its unit's cpu.stat.</summary>
+    /// <summary>An idle guest (bash init, a test boot: no agent) uses under 1 % of one core over 60 s, read from the VMM's /proc stat.</summary>
     [Fact]
     public async Task idle_cpu_is_near_zero()
     {
@@ -306,14 +253,12 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
             """);
         await channel.WaitForAsync("IDLE", TimeSpan.FromSeconds(10));
         await Task.Delay(2000); // let the boot settle
-        var cg = await vm.CgroupAsync();
-        long Usage() => Parse.Long(File.ReadLines(Path.Combine(cg, "cpu.stat")).Single(l => l.StartsWith("usage_usec ", StringComparison.Ordinal))[11..]);
-        var u0 = Usage();
+        var u0 = vm.CpuMicroseconds();
         var t0 = System.Diagnostics.Stopwatch.StartNew();
         await Task.Delay(TimeSpan.FromSeconds(60));
-        var u1 = Usage();
+        var u1 = vm.CpuMicroseconds();
         var percent = (u1 - u0) / (t0.Elapsed.TotalMilliseconds * 1000) * 100;
-        await kvm.Units.StopAsync(vm.Unit, CancellationToken.None);
+        await vm.Vmm!.StopAsync(TimeSpan.FromSeconds(5));
         Fact($"row7 idle CPU over {t0.Elapsed.TotalSeconds:0.0} s: {(u1 - u0) / 1000} ms of CPU = {percent:0.000} % of one core");
         percent.ShouldBeLessThan(1.0);
     }
@@ -336,7 +281,7 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
         kvm.RequireOrSkip();
         File.ReadAllText("/sys/kernel/security/lsm").Split(',').ShouldContain("landlock", "this kernel has no landlock, so the row proves nothing");
         await using var vm = await TestMachine.CreateAsync(kvm);
-        VmmArgv.For(vm.Spec, kvm.Paths).ShouldContain("--landlock");
+        VmmArgv.For(vm.Spec).ShouldContain("--landlock");
         vm.Listen(vm.Folders.EgressSocket, line => Task.FromResult(line == "ping" ? "pong" : "what?"));
         var output = await vm.RunAsync("""
             echo "egress-reply $(printf 'ping\n' | "$RO"/usr/bin/socat -t 10 - VSOCK-CONNECT:2:3128,shut-none)"
@@ -416,8 +361,7 @@ public sealed class BootHarnessTests(KvmFixture kvm, ITestOutputHelper output)
         }
         finally
         {
-            var state = await kvm.Units.StateAsync(vm.Unit, CancellationToken.None);
-            if (state.IsRunning) await kvm.Units.KillAsync(vm.Unit, CancellationToken.None);
+            if (vm.Vmm is not null) await vm.Vmm.KillAsync();
             await Task.Delay(500);
             await Run.Async(Fusermount, ["-u", vm.Folders.Disks], TimeSpan.FromSeconds(30));
         }

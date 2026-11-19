@@ -3,41 +3,77 @@
 # has it; the host gives the guest only its kernel command line: the profile (meshstead.profile=person|room|scratch|probe) and
 # sizes (meshstead.memory, meshstead.pids, meshstead.tmp, in MiB and processes), nothing else.
 #
-# It sets up the guest and never exits: every way out powers the VM off, so the VMM, and with it the machine's unit, ends.
+# It sets up the guest, then hands PID 1 to catatonit (which reaps every orphan) and runs the guest agent under it; it never
+# exits: every way out, the agent's end among them, powers the VM off, so the VMM ends.
 # - The read-only root stays visible, read-only and nosuid, at /run/meshstead/ro (the lower).
 # - The machine's layer (/dev/vdc; a tmpfs for scratch and the probe) is the overlay upper over / ; the pivot makes that merged
 #   root the guest's /. The layer's own mount is then detached, so nothing reaches the upper but through the overlay.
 # - /dev/vdb is /workspace (noatime, nosuid, nodev). One that cannot be mounted is reported (/run/meshstead/workspace) and never repaired.
 # - cgroup2 with two groups: work (the commands, with memory.max = memory less 128 MiB and pids.max) and infra.
 # - lo is up; the host name, the hosts file and four sysctls come from the read-only root.
-# Every command is named by its absolute path in the read-only root; nothing resolves through PATH.
+# Every command is named by its absolute path in the read-only root; nothing resolves through PATH. After the pivot a binary
+# of the lower would still take its loader (PT_INTERP, an absolute path) from the merged root, which a person's root can change:
+# so from then on every command runs through the lower's own loader, with the lower's libraries and no ld.so.cache (`run`).
 # mount and umount run with -n: there is no userspace mount table to keep (/run moves under the new root).
 # With meshstead.test=1 (the tests only) it runs the script on /dev/vdd and powers off; see run_test below.
+#
+# `guest-init --agent` is the second part, run by catatonit as its child once the guest is set up: it runs the agent and
+# powers the VM off when the agent ends, however it ends.
 set -u
 umask 022
 
 RO=/run/meshstead/ro
+AGENT=/usr/local/libexec/meshstead/guest-agent
+CATATONIT=/usr/local/libexec/meshstead/catatonit
+
+# The lower's loader and library folders (the root is the lower until the pivot).
+if [ "${1:-}" = --agent ]; then root=$RO; else root=; fi
+if [ -e "$root"/lib64/ld-linux-x86-64.so.2 ]; then ld=/lib64/ld-linux-x86-64.so.2 triplet=x86_64-linux-gnu
+else ld=/lib/ld-linux-aarch64.so.1 triplet=aarch64-linux-gnu; fi
+# `run /usr/bin/x …`: before the pivot the lower is / and its binaries run as they are; after it (use_lower) they run from
+# $RO through the lower's loader.
+lower=() at=
+use_lower() { lower=("$RO$ld" --inhibit-cache --library-path "$RO/lib/$triplet:$RO/usr/lib/$triplet") at=$RO; }
+run() { "${lower[@]}" "$at$1" "${@:2}"; }
 
 # Everything that ends the guest comes here: stop every other process, write everything out, detach the workspace, remount
 # what is left read-only (the layer's journal is then clean), and power off. Bash builtins and the read-only root only.
 off() {
   kill -TERM -1 2>/dev/null
-  "$RO"/usr/bin/sleep 0.2 2>/dev/null || /usr/bin/sleep 0.2
+  run /usr/bin/sleep 0.2 2>/dev/null
   kill -KILL -1 2>/dev/null
-  "$RO"/usr/bin/sync 2>/dev/null || /usr/bin/sync
-  "$RO"/usr/bin/umount -n /workspace 2>/dev/null
+  run /usr/bin/sync 2>/dev/null
+  run /usr/bin/umount -n /workspace 2>/dev/null
   echo u > /proc/sysrq-trigger
   # The emergency remount runs in the kernel's own time: wait for its line (at most a second) before the power goes.
-  ( "$RO"/usr/bin/timeout 1 "$RO"/usr/bin/grep -q -m1 'Emergency Remount complete' /dev/kmsg ) 2>/dev/null
+  ( run /usr/bin/timeout 1 "${lower[@]}" "$at"/usr/bin/grep -q -m1 'Emergency Remount complete' /dev/kmsg ) 2>/dev/null
   echo o > /proc/sysrq-trigger
-  while :; do "$RO"/usr/bin/sleep 60 2>/dev/null || /usr/bin/sleep 60; done
+  while :; do run /usr/bin/sleep 60 2>/dev/null; done
 }
 trap off EXIT
 
+# The second part: the agent, a child of catatonit (PID 1). When it ends, the trap powers the VM off.
+# The boot's secret comes on a disk of its own (serial meshstead-boot, read-only; written per boot by the host in this machine's
+# own folder, which no other VMM can open). Its node (root's, from devtmpfs) becomes 0600 before anything else may run, and only the agent
+# reads it (and then removes the node); its name, not its content, is the agent's argument.
+if [ "${1:-}" = --agent ]; then
+  use_lower
+  secret=
+  for s in /sys/block/vd*/serial; do
+    [ "$(< "$s")" = meshstead-boot ] && { d=${s%/serial}; secret=/dev/${d##*/}; }
+  done
+  [ -b "$secret" ] || exit
+  # Only the mode: devtmpfs makes the node root's already, and chown would ask the name service (a module of the merged root's
+  # choosing) what "0" is.
+  run /usr/bin/chmod 0600 "$secret" || exit
+  run "$AGENT" --secret-device "$secret"
+  exit
+fi
+
 # 1. The kernel's file systems, from the read-only root (devtmpfs is already on /dev: the kernel mounts it).
-/usr/bin/mount -n -t proc -o nosuid,nodev,noexec proc /proc || off
-/usr/bin/mount -n -t sysfs -o nosuid,nodev,noexec sysfs /sys || off
-[ -c /dev/null ] || /usr/bin/mount -n -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev || off
+run /usr/bin/mount -n -t proc -o nosuid,nodev,noexec proc /proc || off
+run /usr/bin/mount -n -t sysfs -o nosuid,nodev,noexec sysfs /sys || off
+[ -c /dev/null ] || run /usr/bin/mount -n -t devtmpfs -o nosuid,mode=0755 devtmpfs /dev || off
 
 profile= memory=0 pids=0 tmp=512 test=0
 for arg in $(</proc/cmdline); do
@@ -59,55 +95,86 @@ echo 2 > /proc/sys/kernel/io_uring_disabled || off
 echo 1 > /proc/sys/kernel/unprivileged_bpf_disabled || off
 echo 1 > /proc/sys/kernel/dmesg_restrict || off
 echo 3 > /proc/sys/kernel/perf_event_paranoid || off
-/usr/bin/ip link set lo up || off
+run /usr/bin/ip link set lo up || off
 read -r name < /etc/hostname && echo "$name" > /proc/sys/kernel/hostname
 
 # 3. /run, and the read-only root at /run/meshstead/ro: read-only and nosuid, so nothing run by that path gains privileges.
-/usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=0755,size=64m tmpfs /run || off
-/usr/bin/mkdir -p "$RO" /run/meshstead/upper || off
-/usr/bin/mount -n --bind / "$RO" || off
-/usr/bin/mount -n -o remount,bind,ro,nosuid,nodev "$RO" || off
+run /usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=0755,size=64m tmpfs /run || off
+run /usr/bin/mkdir -p "$RO" /run/meshstead/upper || off
+run /usr/bin/mount -n --bind / "$RO" || off
+run /usr/bin/mount -n -o remount,bind,ro,nosuid,nodev "$RO" || off
 
 # 4. The upper: the layer for a kept machine, a tmpfs otherwise. Root's alone (0700).
 case $profile in
-  person|room) /usr/bin/mount -n -o noatime,nosuid,nodev /dev/vdc /run/meshstead/upper || off ;;
-  *) /usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=0700 tmpfs /run/meshstead/upper || off ;;
+  person|room) run /usr/bin/mount -n -o noatime,nosuid,nodev /dev/vdc /run/meshstead/upper || off ;;
+  *) run /usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=0700 tmpfs /run/meshstead/upper || off ;;
 esac
-/usr/bin/chmod 0700 /run/meshstead/upper
-/usr/bin/mkdir -p /run/meshstead/upper/upper /run/meshstead/upper/work || off
-/usr/bin/mount -n -t overlay overlay \
+run /usr/bin/chmod 0700 /run/meshstead/upper
+run /usr/bin/mkdir -p /run/meshstead/upper/upper /run/meshstead/upper/work || off
+run /usr/bin/mount -n -t overlay overlay \
   -o lowerdir="$RO",upperdir=/run/meshstead/upper/upper,workdir=/run/meshstead/upper/work /mnt || off
 # The overlay holds the layer on its own; the layer's mount point is no way in.
-/usr/bin/umount -n /run/meshstead/upper || off
+run /usr/bin/umount -n /run/meshstead/upper || off
+
+# 4b. Every folder of the merged root this script mounts on, masks in or pivots into must be a real folder of the merged root, not
+#     a symlink the layer planted: an absolute symlink resolves against the root at the moment it is followed, so before the
+#     pivot (/mnt/etc -> /mnt/x is the overlay's /x) and after it (the merged root's /mnt/x) it names two different places, and
+#     the masks below would land in one while every command reads the other; a /workspace symlink would mount the agent's own
+#     disk over /etc, a /proc or /sys one would give the agent a fake command line and fake disk serials. Nothing else runs yet,
+#     so nothing can change them between this check and the mounts. A guest that fails it powers off.
+for d in etc workspace proc sys dev run tmp mnt; do
+  [ -d "/mnt/$d" ] && [ ! -L "/mnt/$d" ] || off
+done
 
 # 5. /workspace, into the new root. A disk that does not mount is said, and left as it is.
-if /usr/bin/mount -n -o noatime,nosuid,nodev /dev/vdb /mnt/workspace; then
+if run /usr/bin/mount -n -o noatime,nosuid,nodev /dev/vdb /mnt/workspace; then
   echo ok > /run/meshstead/workspace
 else
   echo unmountable > /run/meshstead/workspace
 fi
 
+# 5b. /etc/ld.so.preload of the merged root is /dev/null: glibc's loader reads that file for every dynamic program, also one
+#     started through the lower's own loader, so a planted one would run its library in every command from here on, guest-init's
+#     own among them. Done while / is still the lower (so no dynamic program of the merged root has run yet): whatever is there
+#     (a file, a symlink) is removed from the layer, an empty file is made, and /dev/null is bound over it.
+run /usr/bin/rm -f /mnt/etc/ld.so.preload || off
+: > /mnt/etc/ld.so.preload || off
+[ -f /mnt/etc/ld.so.preload ] && [ ! -L /mnt/etc/ld.so.preload ] || off
+run /usr/bin/mount -n --bind /dev/null /mnt/etc/ld.so.preload || off
+# 5c. /etc/nsswitch.conf of the merged root is the lower's, read-only. The heads ask the name service before they drop to 10001
+#     (setpriv looks up --reuid and --regid by name first, numbers or not; bash looks up the user's shell), and a configuration of
+#     the layer's choosing would make them load a module of its choosing (libnss_*.so from the merged root's library folders) as
+#     root. The image's configuration (deploy/vm/guest-root.Dockerfile writes it) names only `files` and `dns`, which glibc has
+#     built in, so no module is ever loaded. It does not keep `files` from reading the layer's /etc/passwd and /etc/group (T12).
+#     A file of the layer's own is kept under the bind; a symlink there is removed.
+[ -f /mnt/etc/nsswitch.conf ] && [ ! -L /mnt/etc/nsswitch.conf ] || { run /usr/bin/rm -f /mnt/etc/nsswitch.conf; : > /mnt/etc/nsswitch.conf; } || off
+[ -f /mnt/etc/nsswitch.conf ] && [ ! -L /mnt/etc/nsswitch.conf ] || off
+run /usr/bin/mount -n --bind /etc/nsswitch.conf /mnt/etc/nsswitch.conf || off
+run /usr/bin/mount -n -o remount,bind,ro /mnt/etc/nsswitch.conf || off
+
 # 6. Move the kernel's file systems and /run under the new root and pivot. The old root is detached; it stays at $RO.
-/usr/bin/mount -n --make-rprivate / || off
-for m in proc sys dev run; do /usr/bin/mount -n --move "/$m" "/mnt/$m" || off; done
+run /usr/bin/mount -n --make-rprivate / || off
+for m in proc sys dev run; do run /usr/bin/mount -n --move "/$m" "/mnt/$m" || off; done
 cd /mnt || off
-/usr/sbin/pivot_root . mnt || off
+run /usr/sbin/pivot_root . mnt || off
 cd / || off
-"$RO"/usr/bin/umount -n -l /mnt || off
+# From here the lower is at $RO and runs through its own loader.
+use_lower
+run /usr/bin/umount -n -l /mnt || off
 
 # 7. What the merged root needs, from the lower: /tmp, ptys, /dev/shm, cgroup2 with work and infra.
-"$RO"/usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=1777,size="${tmp}m" tmpfs /tmp || off
-"$RO"/usr/bin/mkdir -p /dev/pts /dev/shm
+run /usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=1777,size="${tmp}m" tmpfs /tmp || off
+run /usr/bin/mkdir -p /dev/pts /dev/shm
 # The links a /dev is expected to have (devtmpfs makes none of them; bash's process substitution needs /dev/fd).
-"$RO"/usr/bin/ln -sfn /proc/self/fd /dev/fd
-"$RO"/usr/bin/ln -sfn /proc/self/fd/0 /dev/stdin
-"$RO"/usr/bin/ln -sfn /proc/self/fd/1 /dev/stdout
-"$RO"/usr/bin/ln -sfn /proc/self/fd/2 /dev/stderr
-"$RO"/usr/bin/mount -n -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts || off
-"$RO"/usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm || off
-"$RO"/usr/bin/mount -n -t cgroup2 -o nosuid,nodev,noexec,nsdelegate cgroup2 /sys/fs/cgroup || off
+run /usr/bin/ln -sfn /proc/self/fd /dev/fd
+run /usr/bin/ln -sfn /proc/self/fd/0 /dev/stdin
+run /usr/bin/ln -sfn /proc/self/fd/1 /dev/stdout
+run /usr/bin/ln -sfn /proc/self/fd/2 /dev/stderr
+run /usr/bin/mount -n -t devpts -o nosuid,noexec,gid=5,mode=0620,ptmxmode=0666 devpts /dev/pts || off
+run /usr/bin/mount -n -t tmpfs -o nosuid,nodev,mode=1777 tmpfs /dev/shm || off
+run /usr/bin/mount -n -t cgroup2 -o nosuid,nodev,noexec,nsdelegate cgroup2 /sys/fs/cgroup || off
 echo '+memory +pids +cpu' > /sys/fs/cgroup/cgroup.subtree_control || off
-"$RO"/usr/bin/mkdir /sys/fs/cgroup/work /sys/fs/cgroup/infra || off
+run /usr/bin/mkdir /sys/fs/cgroup/work /sys/fs/cgroup/infra || off
 if [ "$memory" -gt 256 ]; then echo "$(( (memory - 128) * 1048576 ))" > /sys/fs/cgroup/work/memory.max || off; fi
 echo 0 > /sys/fs/cgroup/work/memory.swap.max 2>/dev/null
 if [ "$pids" -gt 0 ]; then echo "$pids" > /sys/fs/cgroup/work/pids.max || off; fi
@@ -117,20 +184,24 @@ if [ "$pids" -gt 0 ]; then echo "$pids" > /sys/fs/cgroup/work/pids.max || off; f
 #    disk and meshstead.test=1 only in the tests.
 run_test() {
   local dir=/run/meshstead/test rc
-  "$RO"/usr/bin/mkdir -m 0700 "$dir" || return
-  "$RO"/usr/bin/dd if=/dev/vdd bs=1M skip=4 status=none 2>/dev/null | "$RO"/usr/bin/tar -x -C "$dir" -f - 2>/dev/null
+  run /usr/bin/mkdir -m 0700 "$dir" || return
+  run /usr/bin/dd if=/dev/vdd bs=1M skip=4 status=none 2>/dev/null | run /usr/bin/tar -x -C "$dir" -f - 2>/dev/null
   ( cd "$dir" && PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin HOME=/root RO="$RO" \
-      "$RO"/usr/bin/bash ./run ) > "$dir/out" 2>&1 < /dev/null
+      run /usr/bin/bash ./run ) > "$dir/out" 2>&1 < /dev/null
   rc=$?
   echo "meshstead-test-exit $rc" >> "$dir/out"
-  "$RO"/usr/bin/head -c 4194000 "$dir/out" > "$dir/out.head"
-  "$RO"/usr/bin/dd if="$dir/out.head" of=/dev/vdd bs=1M conv=notrunc,fsync status=none
+  run /usr/bin/head -c 4194000 "$dir/out" > "$dir/out.head"
+  run /usr/bin/dd if="$dir/out.head" of=/dev/vdd bs=1M conv=notrunc,fsync status=none
 }
 
 if [ "$test" = 1 ]; then
   run_test
+  off
 elif [ "$profile" = probe ]; then
   echo meshstead-probe-ok
+  off
 fi
-# No guest agent yet (it comes with the agent's own change): every other boot ends here.
-off
+
+# 9. The agent. catatonit (static, from the lower) becomes PID 1 and reaps every orphan; its child is the second part of this
+#    script, which runs the agent and powers off when it ends. Should the exec fail, the trap powers off.
+exec "$RO$CATATONIT" -- "${lower[@]}" "$RO"/usr/bin/bash "$RO"/usr/local/libexec/meshstead/guest-init --agent

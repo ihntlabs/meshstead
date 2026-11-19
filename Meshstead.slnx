@@ -3,6 +3,8 @@
     <Project Path="src/Meshstead.Abstractions/Meshstead.Abstractions.csproj" />
     <Project Path="src/Meshstead.Agent/Meshstead.Agent.csproj" />
     <Project Path="src/Meshstead.Core/Meshstead.Core.csproj" />
+    <Project Path="src/Meshstead.GuestAgent/Meshstead.GuestAgent.csproj" />
+    <Project Path="src/Meshstead.GuestProtocol/Meshstead.GuestProtocol.csproj" />
     <Project Path="src/Meshstead.Identity/Meshstead.Identity.csproj" />
     <Project Path="src/Meshstead.Messages/Meshstead.Messages.csproj" />
     <Project Path="src/Meshstead.Plugins.HomeAssistant/Meshstead.Plugins.HomeAssistant.csproj" />

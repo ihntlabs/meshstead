@@ -1,0 +1,59 @@
+# The microVM guest's image: the runtime image (deploy/sandbox-runtime.Dockerfile) plus what only a microVM runs, the guest agent
+# and catatonit. deploy/vm/build-root.sh turns it into the VMs' read-only root image. A container-only install never builds it,
+# so its runtime image and its build stay exactly what they are without microVMs.
+#
+#   podman build -f deploy/vm/guest-root.Dockerfile --build-arg RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local \
+#     -t localhost/meshstead-guest-root:local .
+#
+# The build context is the repository's root, of which it reads only Directory.Build.props, nuget.config and the sources of
+# src/Meshstead.GuestProtocol/ and src/Meshstead.GuestAgent/ (never their bin/ or obj/). Rebuild it after the runtime image, and
+# after every upgrade that changes this file or src/Meshstead.Guest*.
+ARG RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local
+
+# The guest agent (src/Meshstead.GuestAgent), NativeAOT for this architecture, in the SDK image that carries the native toolchain:
+# mcr.microsoft.com/dotnet/sdk:10.0.404-noble-aot (= the tag 10.0-noble-aot on 2026-11-19). It links against Ubuntu 24.04's glibc
+# (2.39), so it runs on the runtime image's (Debian 13, 2.41). Only the one binary is copied out. Restoring the NativeAOT compiler
+# package needs network. NuGet's audit is off for this publish only: an advisory published after the pin must not break the
+# guest's build (development builds keep the audit).
+FROM mcr.microsoft.com/dotnet/sdk@sha256:e96336b35b4d989e13fa701b84dbf7b1a751368352714ed2c869327130f09770 AS guest-agent
+WORKDIR /src
+COPY Directory.Build.props nuget.config ./
+COPY src/Meshstead.GuestProtocol/ src/Meshstead.GuestProtocol/
+COPY src/Meshstead.GuestAgent/ src/Meshstead.GuestAgent/
+RUN set -eu; \
+    case "$(uname -m)" in \
+      x86_64) rid=linux-x64 ;; \
+      aarch64) rid=linux-arm64 ;; \
+      *) echo "no guest agent for $(uname -m)" >&2; exit 1 ;; \
+    esac; \
+    DOTNET_NOLOGO=1 DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet publish src/Meshstead.GuestAgent/Meshstead.GuestAgent.csproj \
+      -c Release -r "$rid" -p:NuGetAudit=false -o /out; \
+    test -x /out/Meshstead.GuestAgent
+
+# catatonit, the guest's PID 1 (deploy/vm/guest-init), from Debian's package in a stage of its own: only the binary is copied
+# out, to /usr/local/libexec/meshstead/, where rootless Podman does not look for one (found, it would name the pause process
+# `catatonit -P`, which guest-busy and the idle pass do not count as idle). It must be static: guest-init runs it from the
+# read-only lower, where a dynamic binary would take its loader from the machine's writable root.
+FROM docker.io/library/debian@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS catatonit
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends catatonit file \
+ && file -L /usr/bin/catatonit \
+ && file -L /usr/bin/catatonit | grep -Eq 'statically linked|static-pie linked'
+
+FROM ${RUNTIME_IMAGE}
+COPY --from=guest-agent --chown=0:0 --chmod=0755 /out/Meshstead.GuestAgent /usr/local/libexec/meshstead/guest-agent
+COPY --from=catatonit --chown=0:0 --chmod=0755 /usr/bin/catatonit /usr/local/libexec/meshstead/catatonit
+# The guest's name service configuration: only `files` and `dns`, which glibc has built in, so no lookup ever loads a module
+# (guest-init binds this file over the layer's at every boot). Debian's default also names `db` and `nis`, which would load
+# libnss_db or libnss_nis from the machine's writable root. Checked here, so a base image that changes it fails the build.
+USER 0:0
+RUN printf '%s\n' 'passwd: files' 'group: files' 'shadow: files' 'gshadow: files' 'hosts: files dns' 'networks: files' \
+      'protocols: files' 'services: files' 'ethers: files' 'rpc: files' 'netgroup: files' > /etc/nsswitch.conf \
+ && chmod 0644 /etc/nsswitch.conf \
+ && ! grep -Ev '^[a-z]+:( (files|dns))+$' /etc/nsswitch.conf
+# Neither the agent nor catatonit adds a setuid bit or a file capability: the runtime image's check, again over the result.
+RUN test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo \
+ && test "$(find / -xdev -type f -exec getcap {} + | LC_ALL=C sort)" \
+       = "$(printf '%s\n' '/usr/bin/newgidmap cap_setgid=ep' '/usr/bin/newuidmap cap_setuid=ep')"
+USER 10001:10001
+LABEL meshstead.guest-root="1"
