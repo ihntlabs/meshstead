@@ -97,7 +97,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var result = await sibling.WaitAsync(Hung);
         result.ExitCode.ShouldBe(0, result.Stderr);
         result.Stdout.ShouldBe("done\n");
-        (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
+        (await InspectAsync(id)).State!.Running.ShouldBeTrue();
     }
 
     [Theory]
@@ -107,7 +107,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         // Control for the test above: alone, the fallback removal happens where Task 3 put it.
         var (runner, docker, id) = await UnarmedRunner();
         await RunStuck(runner, docker, stuck);
-        await Should.ThrowAsync<DockerContainerNotFoundException>(() => podman.Docker.Containers.InspectContainerAsync(id));
+        await GoneAsync(id);
     }
 
     private async Task RunStuck(ContainerSandboxRunner runner, StallingDocker docker, string stuck)
@@ -441,11 +441,43 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     {
         for (var attempt = 0; attempt < 100; attempt++)
         {
-            if ((await podman.Docker.Containers.InspectContainerAsync(id)).State?.Running != true) return;
+            if ((await InspectAsync(id)).State?.Running != true) return;
             await Task.Delay(100);
         }
         throw new TimeoutException("The container did not stop.");
     }
+
+    /// <summary>
+    /// The test's own inspect, retried only on a transport error (<see cref="HttpRequestException"/>, 3 tries, 250 ms apart). The
+    /// socket-activated Podman service exits after 5 s idle; a request that arrives as it exits is dropped with no response (Docker.DotNet
+    /// opens a new socket per request, so this is not a reused connection). It lands on the "stream hangs" rows, whose probe comes about
+    /// 5 s after the runner's remove. Such an error says nothing about the container. Each one is written to the test output with its
+    /// inner exception, which the assertion's message leaves out. An answer from the engine (the container, or not found) is never retried.
+    /// </summary>
+    private async Task<ContainerInspectResponse> InspectAsync(string id)
+    {
+        const int tries = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await podman.Docker.Containers.InspectContainerAsync(id);
+            }
+            catch (HttpRequestException e)
+            {
+                TestContext.Current.TestOutputHelper?.WriteLine(
+                    $"inspect {id}: transport error, try {attempt} of {tries}: {e.GetType().Name}: {e.Message}; inner: {e.InnerException}");
+                if (attempt == tries) throw;
+                await Task.Delay(250);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The container is gone: the engine answers not found. A container that is still there is an answer too (the inspect succeeds), so
+    /// it fails the assertion; a transport error on every try fails it as well.
+    /// </summary>
+    private async Task GoneAsync(string id) => await Should.ThrowAsync<DockerContainerNotFoundException>(() => InspectAsync(id));
 
     [Fact]
     public async Task a_preempt_whose_remove_stalls_does_not_run_its_work()

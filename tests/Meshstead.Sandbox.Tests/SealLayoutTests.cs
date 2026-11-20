@@ -33,8 +33,21 @@ public class SealLayoutTests
 
     /// <summary>
     /// Every container is created through <c>ProfileFile.CreateContainerAsync</c>, with the seal's or a helper's own flags: a
-    /// scan of <c>src/</c> finds exactly its definition and its engine call, and the two callers. A call split over lines or
-    /// made through a local variable adds a match, and fails.
+    /// text scan of <c>src/</c> finds exactly its definition and its engine call, and the two callers. What it covers:
+    /// <list type="bullet">
+    /// <item>Every call, <c>CreateContainerAsync</c> followed by <c>(</c>, on any receiver (an alias of the engine's
+    /// <c>Containers</c> included) and split over lines or not, adds a match. Where the call has the shape <c>(first, second</c>,
+    /// the match also takes the head of the second argument, so the seal's create must build <c>seal.For(...)</c> inside the call:
+    /// parameters hoisted into a local (and changed there), wrapped, or built by hand change the match, and fail. The helper's
+    /// create passes the local it builds with <c>helper.For</c> two lines up (it reads the name from it), and is pinned as that.</item>
+    /// <item>Every other mention of the name, not followed by <c>(</c>: a method group (<c>Func&lt;...&gt; f = x.CreateContainerAsync</c>),
+    /// a <c>nameof</c>, a reflection string. Only the two crefs that name it today are allowed.</item>
+    /// <item>A raw HTTP create: the literal <c>containers/create</c> (the Docker and libpod paths), in any case, appears nowhere.</item>
+    /// </list>
+    /// It cannot see a change inside <c>seal.For(...)</c>'s arguments, a chained call on its result, the helper's local between
+    /// the two lines, a path built from pieces, or a create run as a process; the client-call goldens record every create's
+    /// flags and a hash of its parameters. Files are keyed by name alone, so a call moved to a same-named file elsewhere in
+    /// <c>src/</c> is not seen as a move.
     /// </summary>
     [Fact]
     public void only_the_profile_file_creates_containers()
@@ -47,13 +60,22 @@ public class SealLayoutTests
             .SelectMany(s => System.Text.RegularExpressions.Regex.Matches(s.Text, pattern).Select(m => $"{s.File}: {m.Value}"))
             .Order(StringComparer.Ordinal).ToArray();
 
-        Matches(@"[\w.]*CreateContainerAsync\s*\(").ShouldBe([
-            "HelperContainers.cs: helper.Profile.CreateContainerAsync(",
-            "PodmanBackend.cs: seal.Profile.CreateContainerAsync(",
+        // The optional group keeps every call the bare "CreateContainerAsync(" found (a first argument that is not one word, such as
+        // a hand-built "new CreateContainerParameters { ... }", still matches up to its "("), and adds the second argument's head.
+        Matches(@"[\w.]*CreateContainerAsync\s*\((?:\s*\w+\s*,\s*[\w.]*)?").ShouldBe([
+            "HelperContainers.cs: helper.Profile.CreateContainerAsync(docker, parameters",
+            "PodmanBackend.cs: seal.Profile.CreateContainerAsync(docker, seal.For",
             "ProfileFile.cs: CreateContainerAsync(",
-            "ProfileFile.cs: docker.Containers.CreateContainerAsync(",
+            "ProfileFile.cs: docker.Containers.CreateContainerAsync(parameters, ct",
         ]);
         Matches(@"Containers\s*\.\s*CreateContainerAsync").ShouldBe(["ProfileFile.cs: Containers.CreateContainerAsync"]);
+        // Every mention that is not a call: a method group, a nameof or a string would add a row here.
+        Matches(@"[\w.""]*CreateContainerAsync\b(?!\s*\()").ShouldBe([
+            "HelperContainers.cs: \"ProfileFile.CreateContainerAsync",
+            "ProfileFile.cs: \"CreateContainerAsync",
+        ]);
+        // A create sent as raw HTTP to the engine's socket (the engine-info probe already speaks raw HTTP for libpod's info).
+        Matches(@"(?i)containers/create").ShouldBeEmpty();
     }
 
     // A "Name/Version" library id: the name is everything before the first '/'.
