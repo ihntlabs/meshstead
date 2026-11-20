@@ -64,7 +64,7 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
-    private Task<RunResult> WriteInput(PodmanSandboxRunner runner, string key) =>
+    private Task<RunResult> WriteInput(ContainerSandboxRunner runner, string key) =>
         PodmanFixture.Bash(runner, key, "mkdir -p input && printf 'page text' > input/1.txt");
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeTrue("the inputs were not written");
 
         clock.Advance(PastIdle);
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(2);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(2);
 
         (await ContainersOf(scratch)).ShouldBeEmpty();
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("the scratch workspace's files outlived the reaper");
@@ -103,7 +103,7 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
             (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, key))).ShouldBeTrue();
         }
 
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
 
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, scratch))).ShouldBeFalse("a scratch volume with no container stayed for ever");
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, kept))).ShouldBeTrue("control: an ordinary workspace's files are never swept");
@@ -120,7 +120,7 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
         await podman.Docker.Containers.RemoveContainerAsync((await ContainersOf(volumeOnly)).Single(), new ContainerRemoveParameters { Force = true });
 
         var restarted = await podman.StartRunnerAsync(_prefix);
-        await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
+        await restarted.Machines.ReapOrphansAsync(CancellationToken.None);
 
         foreach (var key in new[] { withContainer, volumeOnly })
         {
@@ -135,17 +135,17 @@ public sealed class ScratchTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_deleted_scratch_workspace_leaves_no_entry_behind_but_an_ordinary_one_keeps_its_lock()
     {
         var runner = await podman.StartRunnerAsync(_prefix);
-        var before = runner.Containers.TrackedWorkspaces;
+        var before = runner.Machines.TrackedWorkspaces;
         var scratch = WorkspaceKey.ForScratch(Guid.NewGuid());
         var room = WorkspaceKey.ForRoom(Guid.NewGuid());
         (await WriteInput(runner, scratch)).ExitCode.ShouldBe(0);
         (await WriteInput(runner, room)).ExitCode.ShouldBe(0);
-        runner.Containers.TrackedWorkspaces.ShouldBe(before + 2);
+        runner.Machines.TrackedWorkspaces.ShouldBe(before + 2);
 
         await runner.DeleteWorkspaceAsync(scratch, CancellationToken.None);
         await runner.DeleteWorkspaceAsync(room, CancellationToken.None);
 
-        runner.Containers.TrackedWorkspaces.ShouldBe(before + 1);
+        runner.Machines.TrackedWorkspaces.ShouldBe(before + 1);
     }
 
     private static Task<HttpResponseMessage> Write(HttpClient client, string key, string text) =>

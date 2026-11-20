@@ -52,7 +52,7 @@ public sealed class StreamedRunTests(PodmanFixture podman) : IAsyncLifetime
 
         (await PodmanFixture.Bash(runner, _key, "pgrep -x yes")).ExitCode.ShouldBe(1, "yes is still running");
         // Back out of flight: the reaper takes the container as idle.
-        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        await runner.Machines.ReapIdleAsync(CancellationToken.None);
         (await ContainersOf(_key)).ShouldBeEmpty("the failed run still counts as in flight");
 
         // Control: a receiver that takes everything gets it all, and the run ends well.

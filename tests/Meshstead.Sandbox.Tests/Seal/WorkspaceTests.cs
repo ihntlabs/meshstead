@@ -11,7 +11,7 @@ public sealed class WorkspaceTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
@@ -33,10 +33,10 @@ public sealed class WorkspaceTests(PodmanFixture podman) : IAsyncLifetime
         (await Run("cat kept.txt")).Stdout.ShouldBe("kept\n");
 
         // The files live in the volume, not the container: they outlast it.
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         await podman.Docker.Containers.RemoveContainerAsync(id, new Docker.DotNet.Models.ContainerRemoveParameters { Force = true });
         (await Run("cat kept.txt")).Stdout.ShouldBe("kept\n");
-        (await _runner.Containers.EnsureAsync(_key, CancellationToken.None)).ShouldNotBe(id);
+        (await _runner.Machines.EnsureAsync(_key, CancellationToken.None)).ShouldNotBe(id);
     }
 
     [Fact]

@@ -18,7 +18,7 @@ public sealed class ExportTests(PodmanFixture podman) : IAsyncLifetime
 
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
     private IAlbaHost _host = null!;
     private HttpClient _client = null!;
 

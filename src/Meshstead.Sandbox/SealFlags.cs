@@ -124,7 +124,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>
     /// The image's root-owned script that gives the agent the two folders <c>pip install</c> writes as typed (<c>/usr/local/bin</c>
     /// and Python's purelib folder; the folders, not what is in them). Run by its absolute path, as container root, in a person's
-    /// own workspace only, each time it starts (<see cref="WorkspaceContainers"/>).
+    /// own workspace only, each time it starts (<see cref="WorkspaceMachines"/>).
     /// </summary>
     public const string AgentDirsCommand = MachineProfile.AgentDirsCommand;
 
@@ -230,7 +230,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// <summary>
     /// The flags the key's container is made with and held to: <see cref="SealProfile.Machine"/> for a person's own key whose agent has
     /// containers, <see cref="SealProfile.RoomMachine"/> for a room's key whose room has (<paramref name="containers"/>, the flag as
-    /// <see cref="WorkspaceContainers"/> decided it), else the key's own (<see cref="ProfileOf(string)"/>). The flag changes nothing for a
+    /// <see cref="WorkspaceMachines"/> decided it), else the key's own (<see cref="ProfileOf(string)"/>). The flag changes nothing for a
     /// scratch key.
     /// </summary>
     public static SealProfile ProfileOf(string key, bool containers) => (ProfileOf(key), containers) switch
@@ -275,7 +275,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// processes are 10001's, so 10001 is the one that can (its killer holds no capability). In a room machine init and the forwarder
     /// are root with three capabilities, but they are never in a command's group. A nested container's process (a sub-uid) that is in
     /// the group cannot be signalled by 10001; the backstop, which stops a kept machine when its command is alone
-    /// (<see cref="WorkspaceContainers.RemoveIfAloneAsync"/>), ends it. That is liveness, not a wall.
+    /// (<see cref="WorkspaceMachines.RemoveIfAloneAsync"/>), ends it. That is liveness, not a wall.
     /// </summary>
     public static string KillerUser(string key) => MachineProfile.KillerOf(key) == ExecUser.Root ? PrivateContainerUser : User;
 

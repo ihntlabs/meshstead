@@ -11,6 +11,8 @@
     <Using Include="Shouldly" />
     <Using Include="Alba" />
     <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <!-- The container runner, its egress placement and the backend's constants, which the Podman-backed tests name. -->
+    <Using Include="Meshstead.Sandbox.Containers" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />

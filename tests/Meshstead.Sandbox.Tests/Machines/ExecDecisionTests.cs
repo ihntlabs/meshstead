@@ -348,7 +348,7 @@ public sealed class ExecDecisionTests
                 EgressToken = SandboxEgressArgs.Token,
                 EgressCore = "127.0.0.1:9",
             };
-            var egress = new EgressSockets(Options.Create(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+            var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
             await egress.StartAsync(CancellationToken.None);
             return new Rig(settings, egress);
         }

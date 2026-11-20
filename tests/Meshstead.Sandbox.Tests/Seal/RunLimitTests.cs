@@ -15,7 +15,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -115,7 +115,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_timed_out_command_that_fills_the_pids_limit_with_term_ignoring_children_does_not_outlive_it()
     {
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var limit = podman.Settings(_prefix).PidsLimit;
         // The command's own sleep starts first; then a child that ignores TERM forks until the limit stops it, and takes
         // back every slot that comes free within a millisecond. A killer that forks to check on the group fails there; this
@@ -137,7 +137,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_group_killer_that_is_killed_leaves_the_container_removed_when_it_is_alone()
     {
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         // A TERM-ignoring child keeps the killer waiting; a watcher in its own session (so the group kill cannot reach it)
         // kills the killer, which then exits non-zero.
         var watcher = "setsid bash -c 'while :; do pkill -KILL -f \"[k]ill -0 --\"; sleep 0.02; done' >/dev/null 2>&1 &";
@@ -224,7 +224,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_fork_bomb_is_stopped_by_the_pid_limit()
     {
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var clock = Stopwatch.StartNew();
         // setsid: the bomb leaves the command's process group, so the runner's group kill cannot end it first and the
         // pid limit is what has to hold it. (Left in the group, a bomb sometimes dies with its command, which is safe but
@@ -242,7 +242,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var after = await Run("echo ok");
         after.ExitCode.ShouldBe(0, after.Stderr);
         after.Stdout.ShouldBe("ok\n");
-        var replaced = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var replaced = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         replaced.ShouldNotBe(id, "the bombed container was reused");
         (await Pids(replaced)).ShouldBeLessThan(16);   // the bomb did not come along
     }
@@ -344,7 +344,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
     [Fact]
     public async Task a_command_whose_container_is_removed_while_it_runs_has_no_exit_code()
     {
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var running = Run("sleep 3033", seconds: 30);
         await Task.Delay(TimeSpan.FromSeconds(1));
         (await Count("sleep 3033")).ShouldBe(1);   // control: it was running
@@ -366,7 +366,7 @@ public sealed class RunLimitTests(PodmanFixture podman) : IAsyncLifetime
         var key = PodmanFixture.NewKey();
         var end = new EndContainerAfterKilledExit(podman, ends);
         var runner = await podman.StartRunnerAsync(_prefix, end, docker: end);
-        end.Container = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        end.Container = await runner.Machines.EnsureAsync(key, CancellationToken.None);
 
         var result = await PodmanFixture.Bash(runner, key, "kill -9 $$");
 

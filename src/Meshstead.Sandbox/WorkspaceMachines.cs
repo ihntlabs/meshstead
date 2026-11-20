@@ -21,7 +21,7 @@ namespace Meshstead.Sandbox;
 /// <see cref="PreemptAsync"/>.
 /// </para>
 /// </summary>
-class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, EgressSockets egress, IRunnerDelays delays,
+sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, EgressSockets egress, IRunnerDelays delays,
     TimeProvider time, ILogger log)
 {
     /// <summary>

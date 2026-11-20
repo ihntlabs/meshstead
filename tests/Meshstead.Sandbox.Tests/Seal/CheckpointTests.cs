@@ -21,7 +21,7 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
     private readonly string _x = NewId();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
     private string _inspector;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
@@ -679,10 +679,10 @@ public sealed class CheckpointTests(PodmanFixture podman) : IAsyncLifetime
 
     private Task<RunResult> RunIn(string key, string command, string checkpoint = null) => Run(_runner, key, command, checkpoint);
 
-    private Task<RunResult> Run(PodmanSandboxRunner runner, string command, string checkpoint = null, int seconds = 30) =>
+    private Task<RunResult> Run(ContainerSandboxRunner runner, string command, string checkpoint = null, int seconds = 30) =>
         Run(runner, _key, command, checkpoint, seconds);
 
-    private static Task<RunResult> Run(PodmanSandboxRunner runner, string key, string command, string checkpoint, int seconds = 30, CancellationToken ct = default) =>
+    private static Task<RunResult> Run(ContainerSandboxRunner runner, string key, string command, string checkpoint, int seconds = 30, CancellationToken ct = default) =>
         runner.RunAsync(new RunSpec(key, ["bash", "-lc", command], null, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, checkpoint), ct);
 
     /// <summary>The checkpoint volume's files, by name.</summary>

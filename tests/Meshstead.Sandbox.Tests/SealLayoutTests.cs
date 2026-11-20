@@ -48,10 +48,10 @@ public class SealLayoutTests
             .Order(StringComparer.Ordinal).ToArray();
 
         Matches(@"[\w.]*CreateContainerAsync\s*\(").ShouldBe([
-            "Checkpoints.cs: helper.Profile.CreateContainerAsync(",
+            "HelperContainers.cs: helper.Profile.CreateContainerAsync(",
+            "PodmanBackend.cs: seal.Profile.CreateContainerAsync(",
             "ProfileFile.cs: CreateContainerAsync(",
             "ProfileFile.cs: docker.Containers.CreateContainerAsync(",
-            "WorkspaceContainers.cs: seal.Profile.CreateContainerAsync(",
         ]);
         Matches(@"Containers\s*\.\s*CreateContainerAsync").ShouldBe(["ProfileFile.cs: Containers.CreateContainerAsync"]);
     }

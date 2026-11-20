@@ -48,7 +48,7 @@ public interface ISandboxRunner
     Task StopAsync(string workspace, CancellationToken ct);
     /// <summary>
     /// Removes the workspace's container, its workspace volume and its checkpoint volume, for good. Waits for commands in flight
-    /// no longer than <see cref="WorkspaceContainers.RemoveTimeout"/>, then ends them. Any of the three missing is not an error.
+    /// no longer than <see cref="WorkspaceMachines.RemoveTimeout"/>, then ends them. Any of the three missing is not an error.
     /// </summary>
     Task DeleteWorkspaceAsync(string workspace, CancellationToken ct);
     /// <summary>Removes the named checkpoints from the workspace's checkpoint volume. A checkpoint or volume that is not there is not an error.</summary>

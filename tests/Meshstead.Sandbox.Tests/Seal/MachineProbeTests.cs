@@ -35,7 +35,7 @@ public sealed class MachineProbeTests(PodmanFixture podman) : IAsyncLifetime
 
     private readonly string _prefix = podman.NewPrefix();
     private FakeCore _core;
-    private PodmanSandboxRunner _runner;
+    private ContainerSandboxRunner _runner;
 
     public async ValueTask InitializeAsync()
     {
@@ -116,16 +116,16 @@ podman build --no-cache -t probe-b2 .
         var id = await StartAsync(key, machine: true);
         await LoadAlpineAsync(id);
 
-        var before = PodmanSandboxRunner.OomKills((await ExecAsync(id, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout);
+        var before = SandboxRunner.OomKills((await ExecAsync(id, "cat " + PodmanBackend.MemoryEvents)).Stdout);
         before.ShouldNotBeNull();
         var hog = await ExecAsync(id, "python3 -c \"b = b'x' * (2500 << 20); print('allocated')\"");
         hog.Exit.ShouldBe(137, hog.Describe("a 2.5 GB allocation"));
         hog.Stdout.ShouldNotContain("allocated");
 
         (await podman.Docker.Containers.InspectContainerAsync(id)).State.Running.ShouldBe(true, "the machine went down with its process");
-        var after = await ExecAsync(id, "echo alive; cat " + PodmanSandboxRunner.MemoryEvents);
+        var after = await ExecAsync(id, "echo alive; cat " + PodmanBackend.MemoryEvents);
         after.Lines[0].ShouldBe("alive", after.Describe("the next command"));
-        PodmanSandboxRunner.OomKills(after.Stdout).ShouldBe(before + 1, after.Describe("memory.events"));
+        SandboxRunner.OomKills(after.Stdout).ShouldBe(before + 1, after.Describe("memory.events"));
 
         // Recorded only, not asserted: whether a nested container's own limit is applied (on this host it is not: there is no
         // cgroup delegation inside). Enforcing it would be a good change, so it must not turn this row red.
@@ -182,7 +182,7 @@ podman build --no-cache -t probe-b2 .
         await podman.Docker.Containers.StopContainerAsync(id, new ContainerStopParameters { WaitBeforeKillSeconds = 5 });
         (await podman.Docker.Containers.InspectContainerAsync(id)).State.Running.ShouldBe(false);
         await _runner.Egress.CloseAsync(key);
-        Directory.Exists(_runner.Egress.HostFolder(key)).ShouldBeFalse("control: the socket folder is gone while it sleeps");
+        Directory.Exists(_runner.Placement.HostFolder(key)).ShouldBeFalse("control: the socket folder is gone while it sleeps");
         await _runner.Egress.EnsureAsync(key, CancellationToken.None);
         await podman.Docker.Containers.StartContainerAsync(id, new ContainerStartParameters());
         await WaitUntilListeningAsync(id);

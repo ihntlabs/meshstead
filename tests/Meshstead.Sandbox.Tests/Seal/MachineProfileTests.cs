@@ -15,7 +15,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 /// a person's key with the container flag <c>n=1</c> (what the core sends for an agent an admin ticked) gets a machine that runs nested
 /// containers, keeps its floors, and goes back to the normal seal when the flag is turned off. Every command runs as the agent, through
 /// the runner (<see cref="PodmanFixture.Bash"/>). Nested images are the pinned alpine (<see cref="PinnedAlpine"/>). The idle time passes
-/// on <see cref="ManualTimeProvider"/>, and <see cref="WorkspaceContainers.ReapIdleAsync"/> is called directly.
+/// on <see cref="ManualTimeProvider"/>, and <see cref="WorkspaceMachines.ReapIdleAsync"/> is called directly.
 /// </summary>
 [Collection("podman")]
 [UnsupportedOSPlatform("windows")]
@@ -117,7 +117,7 @@ elif mode == "namespaces":
     private readonly string _prefix = podman.NewPrefix();
     private readonly ManualTimeProvider _clock = new();
     private FakeCore _core;
-    private PodmanSandboxRunner _runner;
+    private ContainerSandboxRunner _runner;
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
@@ -138,7 +138,7 @@ elif mode == "namespaces":
 
     // ---- 1. nested containers --------------------------------------------------------------------------------
 
-    /// <summary>Task 1 row 1 through <see cref="WorkspaceContainers.EnsureAsync"/> with <c>n=1</c>: the store's driver, a load, a run and a build that makes a user and chowns to it.</summary>
+    /// <summary>Task 1 row 1 through <see cref="WorkspaceMachines.EnsureAsync"/> with <c>n=1</c>: the store's driver, a load, a run and a build that makes a user and chowns to it.</summary>
     [Fact]
     public async Task a_machine_runs_nested_containers()
     {
@@ -181,7 +181,7 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
         for (var attempt = 0; attempt < 50 && !slept; attempt++)
         {
             _clock.Advance(PastIdle);
-            slept = await _runner.Containers.ReapIdleAsync(CancellationToken.None) == 1;
+            slept = await _runner.Machines.ReapIdleAsync(CancellationToken.None) == 1;
             if (!slept) await Task.Delay(200);
         }
         slept.ShouldBeTrue("a machine with only the rootless pause process left never went to sleep");
@@ -194,7 +194,7 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
         // A nested container still running is the machine's work: it stays up.
         (await Run(key, "podman run -d --name stays alpine sleep 600 >/dev/null && echo started")).Stdout.ShouldBe("started\n");
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0, "a machine with a nested container running went to sleep");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(0, "a machine with a nested container running went to sleep");
         (await Inspect(id)).State.Running.ShouldBeTrue();
     }
 
@@ -254,11 +254,11 @@ podman build -q -t probe-b1 . >/dev/null && podman run --rm probe-b1 sh -c 'cat 
             raise.Stdout.ShouldBe("CAPS\nCGROUPNS refused Operation not permitted\nCGROUP2-RW-REFUSED Operation not permitted\nCGROUP2-RO-REFUSED Operation not permitted\n" + made,
                 who + ": " + Describe(raise));
         }
-        var before = PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout);
+        var before = SandboxRunner.OomKills((await Run(key, "cat " + PodmanBackend.MemoryEvents)).Stdout);
         var hog = await Run(key, "python3 -c \"b = b'x' * (2500 << 20); print('allocated')\"");
         hog.ExitCode.ShouldNotBe(0, Describe(hog));
         hog.Stdout.ShouldNotContain("allocated");
-        PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout).ShouldBe(before + 1, "the 2.5 GB allocation was not killed by the machine's cap");
+        SandboxRunner.OomKills((await Run(key, "cat " + PodmanBackend.MemoryEvents)).Stdout).ShouldBe(before + 1, "the 2.5 GB allocation was not killed by the machine's cap");
 
         // Its read-only binds stay read-only from a new user and mount namespace, as the agent or as root keeping its capabilities: each
         // holds capabilities there (CAPS), and neither can remount the binds read-write (mount(2) MS_REMOUNT|MS_BIND) or write through them.
@@ -382,7 +382,7 @@ unshare -Urm true && echo control
         var sleeper = await MachineAsync();
         var asleep = await OnlyContainer(sleeper);
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBeGreaterThan(0);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBeGreaterThan(0);
         (await Inspect(asleep.ID)).State.Running.ShouldBeFalse("control: it sleeps");
         _runner.SetMachineFlag(sleeper, false);
         _runner.SetMachineFlag(sleeper, null);

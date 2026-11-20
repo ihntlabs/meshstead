@@ -116,9 +116,9 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
             settings.Endpoint = "tcp://127.0.0.1:1";
             settings.EgressDirectory = Meshstead.TestSupport.SandboxEgressArgs.NewFolder();
             if (sharedDirectory is not null) settings.SharedDirectory = sharedDirectory;
-            var runner = new PodmanSandboxRunner(podman.Docker, Options.Create(settings), new StubEngine(),
-                new EgressSockets(Options.Create(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
-                TimeProvider.System, NullLogger<PodmanSandboxRunner>.Instance);
+            var runner = new ContainerSandboxRunner(podman.Docker, Options.Create(settings), new StubEngine(),
+                new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
+                TimeProvider.System, NullLogger<ContainerSandboxRunner>.Instance);
             await runner.StartAsync(CancellationToken.None);
         }
     }
@@ -451,7 +451,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         return folder;
     }
 
-    private Task<PodmanSandboxRunner> Start(string folder, Action<SandboxSettings> configure = null, ILogger<PodmanSandboxRunner> log = null) =>
+    private Task<ContainerSandboxRunner> Start(string folder, Action<SandboxSettings> configure = null, ILogger<ContainerSandboxRunner> log = null) =>
         podman.StartRunnerAsync(_prefix, configure: s =>
         {
             s.SharedDirectory = folder;
@@ -459,7 +459,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         }, log: log);
 
     /// <summary>The probe through the runner, as a command in the workspace: the script on stdin.</summary>
-    private static async Task<IReadOnlyDictionary<string, string>> ProbeAsync(PodmanSandboxRunner runner, string key)
+    private static async Task<IReadOnlyDictionary<string, string>> ProbeAsync(ContainerSandboxRunner runner, string key)
     {
         var run = await runner.RunAsync(new RunSpec(key, ["python3", "-I", "-"], SyscallProbe.Python, TimeSpan.FromSeconds(60),
             SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
@@ -468,7 +468,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>The probe in a container made by hand from the seal's flags with the seccomp entry removed.</summary>
-    private async Task<IReadOnlyDictionary<string, string>> ProbeWithoutProfileAsync(PodmanSandboxRunner runner)
+    private async Task<IReadOnlyDictionary<string, string>> ProbeWithoutProfileAsync(ContainerSandboxRunner runner)
     {
         var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
         var parameters = runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false, true);
@@ -568,7 +568,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>What the runner logs, by level. An entry that carries an exception carries its text too, so none slips past.</summary>
-    private sealed class CapturedLog : ILogger<PodmanSandboxRunner>
+    private sealed class CapturedLog : ILogger<ContainerSandboxRunner>
     {
         private readonly ConcurrentQueue<(LogLevel Level, string Text)> _entries = new();
 

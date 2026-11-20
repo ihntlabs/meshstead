@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Net.Sockets;
 using System.Text;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Options;
 
@@ -46,15 +45,6 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Listening> _listening = new(StringComparer.Ordinal);
 
-    /// <summary>
-    /// The container placement's sockets, under the constructor they had before the backend seam (the tests make them so). Temporary:
-    /// the renames give the tests the placement to pass, and this goes with the two shims.
-    /// </summary>
-    public EgressSockets(IOptions<SandboxSettings> options, TimeProvider time, ILogger<EgressSockets> log)
-        : this(options, new ContainerEgressPlacement(options.Value), time, log)
-    {
-    }
-
     public EgressSockets(IOptions<SandboxSettings> options, IEgressPlacement placement, TimeProvider time, ILogger<EgressSockets> log)
     {
         var settings = options.Value;
@@ -76,13 +66,6 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
 
     /// <summary>Where the backend's machines find their sockets.</summary>
     public IEgressPlacement Placement => _placement;
-
-    /// <summary>
-    /// The container placement's folder of the key's socket as the host sees it (<see cref="ContainerEgressPlacement.HostFolder"/>), under
-    /// the name it had here before the backend seam (the tests ask for it so). Temporary: it goes with the two shims.
-    /// </summary>
-    public string HostFolder(string key) =>
-        (_placement as ContainerEgressPlacement ?? throw new InvalidOperationException("These sockets are not placed for containers.")).HostFolder(key);
 
     /// <summary>Connections the key's socket has accepted (for the tests of the attempt cap); 0 for a key with no socket.</summary>
     internal int AcceptedOn(string key)
@@ -183,7 +166,7 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     /// <para>
     /// A key's whole folder goes, not only its socket. A container of an earlier run that is still running binds that folder, and would lose
     /// its socket for good; it is never used so: the start removes every container of the prefix but the kept machines
-    /// (<see cref="WorkspaceContainers.ReapOrphansAsync"/>), and stops those, which bind the folder again only when they are started, after
+    /// (<see cref="WorkspaceMachines.ReapOrphansAsync"/>), and stops those, which bind the folder again only when they are started, after
     /// <see cref="EnsureAsync"/> has made it anew. One whose removal or stop failed is replaced at its next use, since this process has made
     /// no socket for its key (<see cref="IsListening"/>).
     /// </para>

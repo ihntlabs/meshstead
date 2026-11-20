@@ -25,7 +25,7 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _folder = Path.Join(Path.GetTempPath(), "mstest-" + Guid.NewGuid().ToString("N")[..8]);
     private readonly List<Stub> _stubs = [];
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     private string SocketPath => Path.Join(_folder, "egress.sock");
 

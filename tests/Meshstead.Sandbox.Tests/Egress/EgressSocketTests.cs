@@ -293,7 +293,7 @@ public class EgressSocketTests
         await rig.Sockets.EnsureAsync(EgressRig.KeyA, default);
         var socket = Path.Join(folder, EgressRig.KeyA, "egress.sock");
         rig.Sockets.SocketPath(EgressRig.KeyA).ShouldBe(socket);
-        rig.Sockets.HostFolder(EgressRig.KeyA).ShouldBe($"/srv/egress/{EgressRig.KeyA}");
+        ((ContainerEgressPlacement)rig.Sockets.Placement).HostFolder(EgressRig.KeyA).ShouldBe($"/srv/egress/{EgressRig.KeyA}");
         File.GetUnixFileMode(Path.Join(folder, EgressRig.KeyA)).ShouldBe(Mode("755"));
         File.GetUnixFileMode(socket).ShouldBe(Mode("666"));
         Directory.GetFileSystemEntries(Path.Join(folder, EgressRig.KeyA)).ShouldBe([socket]);
@@ -328,7 +328,7 @@ public class EgressSocketTests
 
         await Should.ThrowAsync<ArgumentException>(() => rig.Sockets.EnsureAsync(name, default));
         await Should.ThrowAsync<ArgumentException>(() => rig.Sockets.CloseAsync(name));
-        Should.Throw<ArgumentException>(() => rig.Sockets.HostFolder(name));
+        Should.Throw<ArgumentException>(() => ((ContainerEgressPlacement)rig.Sockets.Placement).HostFolder(name));
         Should.Throw<ArgumentException>(() => rig.Sockets.SocketPath(name));
 
         Directory.GetFileSystemEntries(rig.Folder).ShouldBeEmpty();

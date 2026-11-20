@@ -17,7 +17,7 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
@@ -213,8 +213,8 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
         clock.Stop();
 
         // It waited the whole timeout for it, then ended it.
-        clock.Elapsed.ShouldBeGreaterThan(WorkspaceContainers.RemoveTimeout - TimeSpan.FromSeconds(1));
-        clock.Elapsed.ShouldBeLessThan(WorkspaceContainers.RemoveTimeout + TimeSpan.FromSeconds(20));
+        clock.Elapsed.ShouldBeGreaterThan(WorkspaceMachines.RemoveTimeout - TimeSpan.FromSeconds(1));
+        clock.Elapsed.ShouldBeLessThan(WorkspaceMachines.RemoveTimeout + TimeSpan.FromSeconds(20));
         var ended = await running.WaitAsync(TimeSpan.FromSeconds(30));
         (ended.End != RunEnd.Exited || ended.ExitCode != 0).ShouldBeTrue("the command ran to its end");
         (await ContainersOf(_key)).ShouldBeEmpty();
@@ -326,7 +326,7 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     }
 
     private Task<RunResult> Bash(string command, string key = null, string checkpoint = null, int seconds = 30, CancellationToken ct = default,
-        PodmanSandboxRunner runner = null) =>
+        ContainerSandboxRunner runner = null) =>
         (runner ?? _runner).RunAsync(new RunSpec(key ?? _key, ["bash", "-lc", command], null, TimeSpan.FromSeconds(seconds), SandboxLimits.MaxOutputBytes, checkpoint), ct);
 
     private async Task<RunResult> RunThroughApi(HttpClient client, string command, string checkpoint = null)

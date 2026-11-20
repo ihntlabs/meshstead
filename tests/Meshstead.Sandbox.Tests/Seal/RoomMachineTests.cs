@@ -23,7 +23,7 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
     private const long MiB = 1024 * 1024;
     private readonly string _prefix = podman.NewPrefix();
     private readonly ManualTimeProvider _clock = new();
-    private PodmanSandboxRunner _runner;
+    private ContainerSandboxRunner _runner;
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
@@ -48,7 +48,7 @@ public sealed class RoomMachineTests(PodmanFixture podman) : IAsyncLifetime
         var id = await IdOf(key);
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "the room's machine did not go to sleep");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "the room's machine did not go to sleep");
         (await Inspect(id)).State.Running.ShouldBeFalse("asleep");
 
         (await Run(key, "cat /var/tmp/kept")).Stdout.ShouldBe("kept\n");
@@ -223,10 +223,10 @@ podman unshare rm -rf /workspace/open/d && test ! -e /workspace/open/d && echo r
         var raise = await Run(key, "unshare -Urm python3 -I /tmp/mount-probe.py memory\n" + limits);
         Record("room machine memory: " + raise.Stdout.ReplaceLineEndings(" | "));
         raise.Stdout.ShouldBe("CAPS\nCGROUPNS refused Operation not permitted\nCGROUP2-RW-REFUSED Operation not permitted\nCGROUP2-RO-REFUSED Operation not permitted\n" + made, Describe(raise));
-        var before = PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout);
+        var before = SandboxRunner.OomKills((await Run(key, "cat " + PodmanBackend.MemoryEvents)).Stdout);
         var hog = await Run(key, "python3 -c \"b = b'x' * (2500 << 20); print('allocated')\"");
         hog.Stdout.ShouldNotContain("allocated");
-        PodmanSandboxRunner.OomKills((await Run(key, "cat " + PodmanSandboxRunner.MemoryEvents)).Stdout).ShouldBe(before + 1, "the 2.5 GB allocation was not killed by the machine's cap");
+        SandboxRunner.OomKills((await Run(key, "cat " + PodmanBackend.MemoryEvents)).Stdout).ShouldBe(before + 1, "the 2.5 GB allocation was not killed by the machine's cap");
 
         var remount = await Run(key, "unshare -Urm python3 -I /tmp/mount-probe.py remount\n" + limits);
         Record("room machine remount: " + remount.Stdout.ReplaceLineEndings(" | "));
@@ -311,7 +311,7 @@ print(len(open("/etc/sudoers.d/agent").read()), "bytes")
         foreach (var other in new[] { b, person })
             (await Run(other, "cat /var/tmp/m /var/lib/meshstead-containers/m /workspace/m 2>/dev/null; echo end")).Stdout.ShouldBe("end\n", other);
         new[] { await IdOf(a), await IdOf(b), await IdOf(person) }.Distinct().Count().ShouldBe(3);
-        var folders = new[] { a, b, person }.Select(k => _runner.Egress.HostFolder(k)).ToList();
+        var folders = new[] { a, b, person }.Select(k => _runner.Placement.HostFolder(k)).ToList();
         folders.Distinct().Count().ShouldBe(3);
         foreach (var (k, folder) in new[] { a, b, person }.Zip(folders))
             (await Inspect(await IdOf(k))).Mounts.Single(m => m.Destination == SealFlags.EgressPath).Source.ShouldBe(folder, k);

@@ -110,7 +110,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         await Should.ThrowAsync<DockerContainerNotFoundException>(() => podman.Docker.Containers.InspectContainerAsync(id));
     }
 
-    private async Task RunStuck(PodmanSandboxRunner runner, StallingDocker docker, string stuck)
+    private async Task RunStuck(ContainerSandboxRunner runner, StallingDocker docker, string stuck)
     {
         docker.Stall([stuck.StartsWith("start", StringComparison.Ordinal) ? nameof(IExecOperations.StartContainerExecAsync) : HangStream]);
         if (stuck.EndsWith("abandoned", StringComparison.Ordinal))
@@ -126,11 +126,11 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     }
 
     /// <summary>A runner whose container exists and whose engine stalls nothing until the test arms it.</summary>
-    private async Task<(PodmanSandboxRunner, StallingDocker, string)> UnarmedRunner()
+    private async Task<(ContainerSandboxRunner, StallingDocker, string)> UnarmedRunner()
     {
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
-        return (runner, docker, await runner.Containers.EnsureAsync(_key, CancellationToken.None));
+        return (runner, docker, await runner.Machines.EnsureAsync(_key, CancellationToken.None));
     }
 
     private async Task WaitForAsync(string id, string pattern)
@@ -158,17 +158,17 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock, configure: NotKept);
         var (faultedKey, stalledKey, removableKey) = (PodmanFixture.NewKey(), PodmanFixture.NewKey(), PodmanFixture.NewKey());
-        var faulted = await runner.Containers.EnsureAsync(faultedKey, CancellationToken.None);
-        var stalled = await runner.Containers.EnsureAsync(stalledKey, CancellationToken.None);
-        var removable = await runner.Containers.EnsureAsync(removableKey, CancellationToken.None);
+        var faulted = await runner.Machines.EnsureAsync(faultedKey, CancellationToken.None);
+        var stalled = await runner.Machines.EnsureAsync(stalledKey, CancellationToken.None);
+        var removable = await runner.Machines.EnsureAsync(removableKey, CancellationToken.None);
         docker.FaultRemove(faulted);
         docker.StallRemove(stalled);
 
         clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
-        var reaped = await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung);
+        var reaped = await runner.Machines.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung);
         reaped.ShouldBe(1, "only the confirmed removal counts");
         (await Exists(removable)).ShouldBeFalse();   // control: the one the engine removes goes, and its socket with it
-        Directory.Exists(runner.Egress.HostFolder(removableKey)).ShouldBeFalse();
+        Directory.Exists(runner.Placement.HostFolder(removableKey)).ShouldBeFalse();
         (await Exists(faulted)).ShouldBeTrue();
         (await Exists(stalled)).ShouldBeTrue();
         // A container that may still run keeps its socket.
@@ -192,16 +192,16 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
         var key = PodmanFixture.NewPrivateKey();
-        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(key, CancellationToken.None);
         if (stop == "unanswered") docker.StallStop(id);
         else docker.IgnoreStop(id);
 
         clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(0);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(0);
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
         File.Exists(runner.Egress.SocketPath(key)).ShouldBeTrue("the socket was closed while its machine still ran");
         runner.Egress.IsListening(key).ShouldBeTrue();
-        runner.Containers.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes, "the memory was released while its machine still ran");
+        runner.Machines.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes, "the memory was released while its machine still ran");
         // It still answers through its socket.
         (await PodmanFixture.Bash(runner, key, "exec 3<>/dev/tcp/127.0.0.1/3128 && printf 'CONNECT a.test:443 HTTP/1.1\\r\\n\\r\\n' >&3 && head -n 1 <&3"))
             .Stdout.ShouldBe("HTTP/1.1 502 Bad Gateway\r\n");
@@ -209,11 +209,11 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         // Control: with the stop let through, the next pass puts it to sleep and closes the socket.
         docker.ClearStopFaults();
         clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeFalse();
-        Directory.Exists(runner.Egress.HostFolder(key)).ShouldBeFalse();
+        Directory.Exists(runner.Placement.HostFolder(key)).ShouldBeFalse();
         runner.Egress.IsListening(key).ShouldBeFalse();
-        runner.Containers.Admission.ReservedBytes.ShouldBe(0);
+        runner.Machines.Admission.ReservedBytes.ShouldBe(0);
     }
 
     /// <summary>
@@ -232,21 +232,21 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, key, "echo a > f")).ExitCode.ShouldBe(0);
         (await runner.RunAsync(new RunSpec(key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
             CancellationToken.None)).Checkpoint.ShouldBe(CheckpointState.Created);
-        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(key, CancellationToken.None);
         if (stop == "unanswered") docker.StallStop(id);
         else docker.IgnoreStop(id);
 
         var ex = await Should.ThrowAsync<CheckpointFailedException>(() => runner.RestoreAsync(key, x, CancellationToken.None).WaitAsync(Hung));
         ex.Message.ShouldBe(Checkpoints.NothingRestored);
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
-        runner.Containers.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes);
+        runner.Machines.Admission.ReservedBytes.ShouldBe(runner.Seal.MemoryBytes);
         docker.ClearStopFaults();
         (await PodmanFixture.Bash(runner, key, "cat f")).Stdout.ShouldBe("b\n", "the restore ran beside a machine that still ran");
 
         // Control: with the stop let through, the same restore puts the file back, in the same machine.
         (await runner.RestoreAsync(key, x, CancellationToken.None)).ShouldBeTrue();
         (await PodmanFixture.Bash(runner, key, "cat f")).Stdout.ShouldBe("a\n");
-        (await runner.Containers.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
+        (await runner.Machines.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
     }
 
     /// <summary>A kept machine the start pass could not confirm stopped still runs, so its memory is counted.</summary>
@@ -255,17 +255,17 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     {
         var first = await podman.StartRunnerAsync(_prefix);
         var key = PodmanFixture.NewPrivateKey();
-        var id = await first.Containers.EnsureAsync(key, CancellationToken.None);
+        var id = await first.Machines.EnsureAsync(key, CancellationToken.None);
         var docker = new StallingDocker(podman.Docker);
         docker.IgnoreStop(id);
         // A restart of the same service: the same network folder, so the machine's bind still matches the seal.
         var restarted = await podman.StartRunnerAsync(_prefix, docker: docker,
-            configure: s => s.EgressDirectory = Path.GetDirectoryName(first.Egress.HostFolder(key))!);
-        restarted.Containers.Admission.ReservedBytes.ShouldBe(0, "control: nothing counted before the start pass");
+            configure: s => s.EgressDirectory = Path.GetDirectoryName(first.Placement.HostFolder(key))!);
+        restarted.Machines.Admission.ReservedBytes.ShouldBe(0, "control: nothing counted before the start pass");
 
-        await restarted.Containers.ReapOrphansAsync(CancellationToken.None).WaitAsync(Hung);
+        await restarted.Machines.ReapOrphansAsync(CancellationToken.None).WaitAsync(Hung);
         (await podman.Docker.Containers.InspectContainerAsync(id)).State!.Running.ShouldBeTrue();
-        restarted.Containers.Admission.ReservedBytes.ShouldBe(restarted.Seal.MemoryBytes, "a running machine was not counted");
+        restarted.Machines.Admission.ReservedBytes.ShouldBe(restarted.Seal.MemoryBytes, "a running machine was not counted");
         (await podman.Docker.Containers.InspectContainerAsync(id)).ID.ShouldBe(id, "control: the start kept it");
     }
 
@@ -278,15 +278,15 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock);
         var idle = TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
         var asleep = PodmanFixture.NewPrivateKey();
-        var asleepId = await runner.Containers.EnsureAsync(asleep, CancellationToken.None);
+        var asleepId = await runner.Machines.EnsureAsync(asleep, CancellationToken.None);
         clock.Advance(idle);
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         var awake = PodmanFixture.NewPrivateKey();
-        var awakeId = await runner.Containers.EnsureAsync(awake, CancellationToken.None);
+        var awakeId = await runner.Machines.EnsureAsync(awake, CancellationToken.None);
         docker.FaultInspect(asleepId);
 
         clock.Advance(idle);
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
         (await podman.Docker.Containers.InspectContainerAsync(awakeId)).State!.Running.ShouldBeFalse("the other machine was not put to sleep");
     }
 
@@ -298,7 +298,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
         var key = PodmanFixture.NewPrivateKey();
         (await PodmanFixture.Bash(runner, key, "sudo -n touch /usr/local/kept && echo done")).Stdout.ShouldBe("done\n");
-        var id = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(key, CancellationToken.None);
 
         docker.Stall([nameof(IExecOperations.StartContainerExecAsync)]);
         (await PodmanFixture.Bash(runner, key, "sleep 3045", seconds: 2).WaitAsync(Hung)).TimedOut.ShouldBeTrue();
@@ -307,7 +307,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         after.State!.Running.ShouldBeFalse("the stuck command's machine still runs");
 
         (await PodmanFixture.Bash(runner, key, "test -f /usr/local/kept && echo kept")).Stdout.ShouldBe("kept\n");
-        (await runner.Containers.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
+        (await runner.Machines.EnsureAsync(key, CancellationToken.None)).ShouldBe(id);
     }
 
     [Fact]
@@ -366,7 +366,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, time: clock, configure: NotKept);
 
         // Replacing a container that is not reused (here: stopped).
-        var stopped = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var stopped = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         docker.ErrorAfterRemove(stopped);
         await podman.Docker.Containers.KillContainerAsync(stopped, new ContainerKillParameters { Signal = "KILL" });
         await WaitUntilStoppedAsync(stopped);
@@ -376,18 +376,18 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await Exists(stopped)).ShouldBeFalse();
 
         // A preempt runs its work: the container is confirmed gone.
-        var preempted = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var preempted = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         docker.ErrorAfterRemove(preempted);
         var ran = false;
-        await runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
+        await runner.Machines.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
         ran.ShouldBeTrue();
         (await Exists(preempted)).ShouldBeFalse();
 
         // An idle reap counts it.
-        var idle = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var idle = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         docker.ErrorAfterRemove(idle);
         clock.Advance(TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1));
-        (await runner.Containers.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
+        (await runner.Machines.ReapIdleAsync(CancellationToken.None).WaitAsync(Hung)).ShouldBe(1);
         (await Exists(idle)).ShouldBeFalse();
     }
 
@@ -418,11 +418,11 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         // Control for the test above: an error from a container that is still there is not taken as done.
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker);
-        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         docker.FaultRemove(id);
         var ran = false;
         await Should.ThrowAsync<DockerApiException>(() =>
-            runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
+            runner.Machines.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
         ran.ShouldBeFalse();
         (await Exists(id)).ShouldBeTrue();
 
@@ -433,7 +433,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         docker.ClearRemoveFaults();
         await runner.DeleteWorkspaceAsync(_key, CancellationToken.None).WaitAsync(Hung);
         (await Exists(id)).ShouldBeFalse();
-        Directory.Exists(runner.Egress.HostFolder(_key)).ShouldBeFalse();
+        Directory.Exists(runner.Placement.HostFolder(_key)).ShouldBeFalse();
         runner.Egress.IsListening(_key).ShouldBeFalse();
     }
 
@@ -455,10 +455,10 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var ran = false;
         var clock = Stopwatch.StartNew();
         var ex = await Should.ThrowAsync<InvalidOperationException>(() =>
-            runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
+            runner.Machines.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung));
         ran.ShouldBeFalse();
         ex.Message.ShouldContain("could not be removed");
-        clock.Elapsed.ShouldBeLessThan(WorkspaceContainers.RemoveTimeout + TimeSpan.FromSeconds(5));
+        clock.Elapsed.ShouldBeLessThan(PodmanBackend.RemoveTimeout + TimeSpan.FromSeconds(5));
         // The failed preempt holds nothing out afterwards.
         (await PodmanFixture.Bash(runner, _key, "echo ran", seconds: 10).WaitAsync(Hung)).Stdout.ShouldBe("ran\n");
     }
@@ -469,7 +469,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         // Control: the stalling wrapper, with nothing stalled, removes the container and runs the work.
         var runner = await Runner();
         var ran = false;
-        await runner.Containers.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
+        await runner.Machines.PreemptAsync(_key, () => { ran = true; return Task.FromResult(0); }, CancellationToken.None).WaitAsync(Hung);
         ran.ShouldBeTrue();
     }
 
@@ -493,7 +493,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         var change = await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
             CancellationToken.None);
         change.Checkpoint.ShouldBe(CheckpointState.Created);
-        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         if (removal == "refused") docker.FaultRemove(id);
         else docker.StallRemove(id);
 
@@ -521,7 +521,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         (await PodmanFixture.Bash(runner, _key, "echo a > f")).ExitCode.ShouldBe(0);
         (await runner.RunAsync(new RunSpec(_key, ["bash", "-lc", "echo b > f"], null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, x),
             CancellationToken.None)).Checkpoint.ShouldBe(CheckpointState.Created);
-        var id = await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         using var gaveUp = new CancellationTokenSource();
         docker.SlowRemove(id, TimeSpan.FromSeconds(3), gaveUp.Cancel);
 
@@ -541,7 +541,7 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
     /// <summary>
     /// The grant of a person's own workspace's folders holds the key's lock, and the agent there (who has sudo) can make it hang. An
     /// engine whose answer never comes, whatever the token says, holds the key only for the grant's own bound: the machine is handed out
-    /// about <see cref="WorkspaceContainers.RemoveTimeout"/> later, and the next command runs.
+    /// about <see cref="PodmanBackend.RemoveTimeout"/> later, and the next command runs.
     /// </summary>
     [Fact]
     public async Task a_grant_that_never_answers_holds_the_key_for_its_bound_only()
@@ -552,18 +552,18 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         runner.SetMachineFlag(key, false);
         docker.StallGrant();
         var clock = Stopwatch.StartNew();
-        await runner.Containers.EnsureAsync(key, CancellationToken.None).WaitAsync(Hung);
-        clock.Elapsed.ShouldBeLessThan(WorkspaceContainers.RemoveTimeout + TimeSpan.FromSeconds(10));
-        clock.Elapsed.ShouldBeGreaterThanOrEqualTo(WorkspaceContainers.RemoveTimeout - TimeSpan.FromSeconds(1), "control: the grant was stalled");
+        await runner.Machines.EnsureAsync(key, CancellationToken.None).WaitAsync(Hung);
+        clock.Elapsed.ShouldBeLessThan(PodmanBackend.RemoveTimeout + TimeSpan.FromSeconds(10));
+        clock.Elapsed.ShouldBeGreaterThanOrEqualTo(PodmanBackend.RemoveTimeout - TimeSpan.FromSeconds(1), "control: the grant was stalled");
         (await PodmanFixture.Bash(runner, key, "echo ok").WaitAsync(Hung)).Stdout.ShouldBe("ok\n");
     }
 
     /// <summary>A runner whose engine never answers the named calls; it is armed only after the container exists.</summary>
-    private async Task<PodmanSandboxRunner> Runner(params string[] stalled)
+    private async Task<ContainerSandboxRunner> Runner(params string[] stalled)
     {
         var docker = new StallingDocker(podman.Docker);
         var runner = await podman.StartRunnerAsync(_prefix, docker: docker, configure: NotKept);
-        await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         docker.Stall(stalled);
         return runner;
     }
