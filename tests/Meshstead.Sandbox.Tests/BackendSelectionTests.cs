@@ -54,7 +54,8 @@ public sealed class BackendSelectionTests
         var kata = await BackendSelection.ChooseAsync(new SandboxSettings { Backend = "kata" }, Doctor(Sentence, () => asked++), default);
 
         asked.ShouldBe(0);
-        containers.IsMicroVm.ShouldBeFalse();
+        // Chosen by the setting, not as an unknown name: its reason is its own.
+        (containers.IsMicroVm, containers.Reason).ShouldBe((false, BackendSelection.ContainersChosen));
         // The settings' own validation stops the start with this sentence.
         (kata.IsMicroVm, kata.Reason).ShouldBe((false, BackendSelection.UnknownBackend));
     }
