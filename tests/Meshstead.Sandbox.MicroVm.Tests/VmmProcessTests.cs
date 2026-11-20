@@ -159,16 +159,17 @@ public sealed class VmmProcessTests : IDisposable
         (await vmm.KillAsync()).Cause.ShouldBe(VmmEnd.Killed);
     }
 
-    /// <summary>A VMM that exits before its guest answers the first Hello: the start throws with its exit, and nothing is left.</summary>
+    /// <summary>A VMM that exits by itself (before any guest could answer): its reap says so, with its status, and its boot secret is gone from the host.</summary>
     [Fact]
-    public async Task a_vmm_that_exits_before_hello_fails_the_start()
+    public async Task a_vmm_that_exits_by_itself_is_reaped_with_its_status()
     {
         var vm = StandIn("""
             #!/bin/sh
             exit 3
             """);
-        var thrown = await Should.ThrowAsync<VmmExitedException>(() => VmmProcess.StartAsync(Spec(vm), new CancellationTokenSource(TimeSpan.FromSeconds(10)).Token));
-        thrown.Exit.ShouldBe(new VmmExit(3, VmmEnd.ByItself));
+        await using var vmm = VmmProcess.Spawn(Spec(vm));
+        (await vmm.Exited.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken)).ShouldBe(new VmmExit(3, VmmEnd.ByItself));
+        File.Exists(Spec(vm).Folders.BootSecretImage).ShouldBeFalse("the boot's secret was left on the host's disk after its VMM ended");
     }
 
     /// <summary>A VM folder of the test's own whose VMM is <paramref name="script"/>, with the machine's folders made.</summary>

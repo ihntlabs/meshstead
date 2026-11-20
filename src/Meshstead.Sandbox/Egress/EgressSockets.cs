@@ -126,8 +126,9 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
             try
             {
                 socket.Bind(new UnixDomainSocketEndPoint(path));
-                // Before it listens: until then nothing can connect, whatever the umask made of it.
-                SetMode(path, _placement.SocketMode);
+                // Before it listens: until then nothing can connect, whatever the umask made of it. Never through a link: the folder can
+                // be written from the machine's side, which could swap the socket for one by now.
+                SocketMode.Set(path, _placement.SocketMode);
                 socket.Listen(128);
             }
             catch

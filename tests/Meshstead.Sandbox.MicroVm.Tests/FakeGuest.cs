@@ -87,6 +87,9 @@ internal sealed class FakeVmm : IVmm
 
     public bool Killed { get; private set; }
 
+    /// <summary>How many connections the stand-in has accepted on its <c>sock/v</c>.</summary>
+    public int Connections => Volatile.Read(ref _connects);
+
     public static async Task DefaultAnswer(FakeExec exec)
     {
         if (exec.IsGuestSleep)

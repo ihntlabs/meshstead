@@ -11,10 +11,8 @@ public enum VmmEnd
 {
     /// <summary>It exited by itself (the guest powered off, or the VMM failed).</summary>
     ByItself,
-    /// <summary>This process killed it (<see cref="VmmProcess.KillAsync"/>, a failed start, or a stop past its grace).</summary>
+    /// <summary>This process killed it (<see cref="VmmProcess.Kill"/> or <see cref="VmmProcess.KillAsync"/>).</summary>
     Killed,
-    /// <summary>This process asked it to stop (<see cref="VmmProcess.StopAsync"/>) and it did, within the grace.</summary>
-    Stopped,
     /// <summary>The guest rebooted (a reboot or a panic), and this process killed the VMM before the new guest could be driven.</summary>
     GuestRebooted,
 }
@@ -22,16 +20,10 @@ public enum VmmEnd
 /// <summary>
 /// A VMM whose guest agent answered the launcher's Hello with AlreadyBound: something else sent a Hello with this boot's secret
 /// first. Only this process and this VM's own VMM have the secret (its disk is in the machine's own host folder), so this is a
-/// COMPROMISE outcome, not a retryable failure: the VMM has been killed, and the backend (T6) must log it loudly, discard the
-/// machine's layer.img, and not boot that key again by itself.
+/// COMPROMISE outcome, not a retryable failure: the backend quarantines the machine (its VMM ended, its layer discarded,
+/// <c>host/compromised</c> written, one loud line), and never boots that key again by itself.
 /// </summary>
 public sealed class GuestAlreadyBoundException() : Exception("Something other than the sandbox knew this machine's boot secret and bound its guest first; the machine was stopped.");
-
-/// <summary>A VMM that exited before its guest agent answered the first Hello.</summary>
-public sealed class VmmExitedException(VmmExit exit) : Exception($"The machine's VMM exited before its guest answered (exit status {exit.ExitCode}).")
-{
-    public VmmExit Exit { get; } = exit;
-}
 
 /// <summary>
 /// One machine's cloud-hypervisor, as a direct child of this process (D3, option B: no systemd, no API socket). The spawn is
@@ -52,12 +44,11 @@ public sealed class VmmExitedException(VmmExit exit) : Exception($"The machine's
 /// <para>
 /// The boot's <see cref="BootSecret"/> is drawn per spawn and handed to the guest on a channel only this VM's VMM has: a small
 /// read-only disk (<see cref="MachineFolders.BootSecretImage"/>, 0600, in the machine's host folder, which landlock gives no other
-/// VMM), removed once the guest has answered (<see cref="StartAsync"/>) or the VMM has ended. The agent accepts only a Hello
-/// that carries it. <see cref="StartAsync"/> sends the first Hello and kills the VMM when the agent answers AlreadyBound
-/// (<see cref="GuestAlreadyBoundException"/>: a compromise).
+/// VMM), removed once the guest has answered or the VMM has ended. The agent accepts only a Hello that carries it. The first Hello,
+/// and every bound on the VMM's life, are the backend's (<see cref="MicroVmBackend"/>): this class only spawns, kills and reaps.
 /// </para>
 /// </summary>
-public sealed partial class VmmProcess : IVmm
+public sealed class VmmProcess : IVmm
 {
     public const string Shell = "/bin/sh";
     public const string Nice = "/usr/bin/nice";
@@ -88,9 +79,6 @@ public sealed partial class VmmProcess : IVmm
     /// <summary>This boot's secret: in this process's memory only.</summary>
     public BootSecret Secret { get; }
 
-    /// <summary>What the guest agent said to the first Hello (<see cref="StartAsync"/>); null for a VMM only spawned.</summary>
-    public GuestHello? Hello { get; private set; }
-
     /// <summary>Completes once the VMM has been reaped: the only confirmation that it stopped.</summary>
     public Task<VmmExit> Exited => _exited.Task;
 
@@ -116,50 +104,7 @@ public sealed partial class VmmProcess : IVmm
         return start;
     }
 
-    /// <summary>Spawns the VMM and binds its guest (the first Hello, with a fresh secret), or kills it and throws.</summary>
-    public static Task<VmmProcess> StartAsync(VmmSpec spec, CancellationToken ct) => StartAsync(spec, ct, beforeHello: null);
-
-    /// <summary><paramref name="beforeHello"/>: the tests' hook, run between the spawn and the first Hello.</summary>
-    internal static async Task<VmmProcess> StartAsync(VmmSpec spec, CancellationToken ct, Func<VmmProcess, Task>? beforeHello)
-    {
-        var vmm = Spawn(spec);
-        try
-        {
-            using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            _ = vmm.Exited.ContinueWith(_ =>
-            {
-                try { bound.Cancel(); } catch (ObjectDisposedException) { }
-            }, TaskScheduler.Default);
-            if (beforeHello is not null) await beforeHello(vmm);
-            HelloResult result;
-            try
-            {
-                result = await GuestClient.HelloAsync(spec.Folders.VsockSocket, vmm.Secret, bound.Token);
-            }
-            catch (OperationCanceledException) when (vmm.Exited.IsCompleted && !ct.IsCancellationRequested)
-            {
-                throw new VmmExitedException(await vmm.Exited);
-            }
-            switch (result)
-            {
-                case HelloResult.Bound { Hello: var hello } when hello.Protocol == GuestWire.Version:
-                    vmm.Hello = hello;
-                    vmm.RemoveSecretDisk();
-                    return vmm;
-                case HelloResult.Bound { Hello: var hello }:
-                    throw new GuestProtocolException($"The guest speaks protocol {hello.Protocol}; this sandbox speaks {GuestWire.Version}.");
-                default:
-                    throw new GuestAlreadyBoundException();
-            }
-        }
-        catch
-        {
-            await vmm.KillAsync();
-            throw;
-        }
-    }
-
-    /// <summary>Spawns the VMM only (no Hello): the start of <see cref="StartAsync"/>, and the tests' boots that run no agent.</summary>
+    /// <summary>Spawns the VMM (no Hello: the backend sends it, under its own bound).</summary>
     internal static VmmProcess Spawn(VmmSpec spec)
     {
         var secret = BootSecret.Create();
@@ -180,27 +125,6 @@ public sealed partial class VmmProcess : IVmm
         _ = DrainAsync(process.StandardError.BaseStream);
         _ = vmm.ReapAsync();
         return vmm;
-    }
-
-    /// <summary>
-    /// SIGTERM (cloud-hypervisor then shuts the VM down and exits; the exit is <see cref="VmmEnd.Stopped"/>), SIGKILL after
-    /// <paramref name="grace"/>; returns after the reap.
-    /// </summary>
-    public async Task<VmmExit> StopAsync(TimeSpan grace)
-    {
-        if (IsRunning && !_process.HasExited)
-        {
-            Interlocked.CompareExchange(ref _cause, (int)VmmEnd.Stopped, (int)VmmEnd.ByItself);
-            // Not reaped yet (HasExited was false a moment ago), so the pid is very likely still this child's; a reap between the
-            // check and the signal could let it be reused. A pidfd (pidfd_send_signal) would close that; T6's.
-            _ = Native.kill(Pid, Native.SIGTERM);
-            if (await Task.WhenAny(Exited, Task.Delay(grace)) != Exited)
-            {
-                Interlocked.Exchange(ref _cause, (int)VmmEnd.Killed);
-                try { _process.Kill(); } catch (InvalidOperationException) { }
-            }
-        }
-        return await Exited;
     }
 
     /// <summary>SIGKILL; returns after the reap.</summary>
@@ -249,7 +173,7 @@ public sealed partial class VmmProcess : IVmm
         Array.Clear(image);
     }
 
-    /// <summary>Removes the secret's disk from the host: the VMM has had it open since it started, and the guest has read it.</summary>
+    /// <summary>Removes the secret's disk from the host once the VMM has ended (the backend removes it as soon as the guest has answered).</summary>
     private void RemoveSecretDisk()
     {
         try { File.Delete(Spec.Folders.BootSecretImage); } catch (IOException) { }
@@ -293,12 +217,6 @@ public sealed partial class VmmProcess : IVmm
     {
         await KillAsync();
         _process.Dispose();
-    }
-
-    private static partial class Native
-    {
-        public const int SIGTERM = 15;
-        [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true)] public static partial int kill(int pid, int signal);
     }
 }
 

@@ -1,4 +1,6 @@
+using System.Runtime.InteropServices;
 using System.Text;
+using Meshstead.GuestProtocol;
 using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.MicroVm;
 
@@ -10,9 +12,79 @@ internal sealed record GuestRun(int? Exit, string Stdout, string Stderr)
     public override string ToString() => $"exit {Exit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "lost"}\nstdout:\n{Stdout}\nstderr:\n{Stderr}";
 }
 
+/// <summary>A VMM that exited before its guest agent answered the first Hello (<see cref="VmmBoot.StartAsync"/>).</summary>
+internal sealed class VmmExitedException(VmmExit exit) : Exception($"The machine's VMM exited before its guest answered (exit status {exit.ExitCode}).")
+{
+    public VmmExit Exit { get; } = exit;
+}
+
+/// <summary>
+/// The agent rows' own boot of a VMM, outside the backend (the product boots only through <see cref="MicroVmBackend"/>): the
+/// product's spawn (<see cref="VmmProcess.Spawn"/>), then the first Hello with the boot's secret; and a stop that lets
+/// cloud-hypervisor shut its guest down (SIGTERM) before it kills it. Every wait is bounded, so a row fails instead of hanging.
+/// </summary>
+internal static class VmmBoot
+{
+    private static readonly TimeSpan ReapBound = TimeSpan.FromSeconds(30);
+
+    /// <summary>Spawns the VMM and binds its guest, or kills it and throws (<see cref="VmmExitedException"/> when it exited first).</summary>
+    public static async Task<(VmmProcess Vmm, GuestHello Hello)> StartAsync(VmmSpec spec, CancellationToken ct, Func<VmmProcess, Task>? beforeHello = null)
+    {
+        var vmm = VmmProcess.Spawn(spec);
+        try
+        {
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            _ = vmm.Exited.ContinueWith(_ =>
+            {
+                try { bound.Cancel(); } catch (ObjectDisposedException) { }
+            }, TaskScheduler.Default);
+            if (beforeHello is not null) await beforeHello(vmm);
+            HelloResult result;
+            try
+            {
+                result = await GuestClient.HelloAsync(spec.Folders.VsockSocket, vmm.Secret, bound.Token);
+            }
+            catch (OperationCanceledException) when (vmm.Exited.IsCompleted && !ct.IsCancellationRequested)
+            {
+                throw new VmmExitedException(await vmm.Exited);
+            }
+            switch (result)
+            {
+                case HelloResult.Bound { Hello: var hello } when hello.Protocol == GuestWire.Version:
+                    File.Delete(spec.Folders.BootSecretImage);
+                    return (vmm, hello);
+                case HelloResult.Bound { Hello: var hello }:
+                    throw new GuestProtocolException($"The guest speaks protocol {hello.Protocol}; this sandbox speaks {GuestWire.Version}.");
+                default:
+                    throw new GuestAlreadyBoundException();
+            }
+        }
+        catch
+        {
+            vmm.Kill();
+            await vmm.Exited.WaitAsync(ReapBound, CancellationToken.None);
+            throw;
+        }
+    }
+
+    /// <summary>SIGTERM (cloud-hypervisor then shuts the VM down and exits), SIGKILL after <paramref name="grace"/>; returns after the reap.</summary>
+    public static async Task<VmmExit> StopAsync(this VmmProcess vmm, TimeSpan grace)
+    {
+        if (!vmm.Exited.IsCompleted)
+        {
+            _ = kill(vmm.Pid, 15);
+            if (await Task.WhenAny(vmm.Exited, Task.Delay(grace)) != vmm.Exited) vmm.Kill();
+        }
+        return await vmm.Exited.WaitAsync(ReapBound, CancellationToken.None);
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int kill(int pid, int signal);
+}
+
 /// <summary>
 /// One machine of the agent rows, made and booted the product's way: its folders and disks as in the product, its VMM by
-/// <see cref="VmmProcess.StartAsync(VmmSpec, CancellationToken)"/> (a direct child of this process, bound with this boot's
+/// <see cref="VmmBoot.StartAsync"/> (the product's spawn, a direct child of this process, bound with this boot's
 /// secret), and every command through <see cref="GuestClient"/>. A normal boot (no test disk): guest-init sets the guest up and
 /// runs the agent under catatonit.
 /// </summary>
@@ -23,6 +95,8 @@ internal sealed class AgentMachine : IAsyncDisposable
     public VmmSpec Spec { get; }
     public MachineFolders Folders => Spec.Folders;
     public VmmProcess? Vmm { get; private set; }
+    /// <summary>What the guest agent said to the last boot's first Hello.</summary>
+    public GuestHello? Hello { get; private set; }
 
     /// <summary>The first exec's environment and folder.</summary>
     public static readonly IReadOnlyList<string> Env = KvmFixture.GuestEnv;
@@ -46,7 +120,7 @@ internal sealed class AgentMachine : IAsyncDisposable
         Vmm = null;
         File.Delete(Folders.VsockSocket);
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        Vmm = await VmmProcess.StartAsync(Spec, limit.Token, beforeHello);
+        (Vmm, Hello) = await VmmBoot.StartAsync(Spec, limit.Token, beforeHello);
         return Vmm;
     }
 

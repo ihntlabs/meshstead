@@ -200,7 +200,7 @@ public sealed partial class KvmFixture : IAsyncLifetime
         [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true)] public static partial int ioctl(int fd, nuint request, nint arg);
     }
 
-    private static string RepoRoot()
+    internal static string RepoRoot()
     {
         var dir = AppContext.BaseDirectory;
         while (dir is not null && !File.Exists(Path.Combine(dir, "Meshstead.slnx"))) dir = Path.GetDirectoryName(dir);

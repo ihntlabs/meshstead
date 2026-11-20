@@ -19,8 +19,8 @@ namespace Meshstead.Sandbox.MicroVm;
 /// VMM's scope: the stored key, the machine record, the undo points).</item>
 /// </list>
 /// cloud-hypervisor's landlock also grants it "w" on the vsock socket's parent folder, <see cref="Sock"/>: an escaped VMM can make,
-/// rename and replace entries there, a symlink among them. Every open the service makes in <see cref="Sock"/> must therefore refuse
-/// to follow a symlink (T6's job).
+/// rename and replace entries there, a symlink among them. Every operation the service makes in <see cref="Sock"/> therefore
+/// refuses to follow a symlink (<see cref="VmSockets"/>), and a symlink found there quarantines the machine.
 /// <para>Folders are named by <see cref="Id16"/>, a hash, so no key text is ever part of a path, a process name or an argv.</para>
 /// </summary>
 public sealed class MachineFolders
@@ -49,6 +49,12 @@ public sealed class MachineFolders
     public string RecordFile => Path.Combine(Host, "machine.json");
     /// <summary>The workspace's undo points (<c>host/checkpoints/</c>): kept with the workspace, never with the machine.</summary>
     public string Checkpoints => Path.Combine(Host, "checkpoints");
+    /// <summary>
+    /// The key's quarantine (<c>host/compromised</c>): written when its guest agent was taken over or its socket folder held a link,
+    /// and kept with the workspace. While it is there nothing is booted for the key; removing it lets the key start again, with a
+    /// fresh layer.
+    /// </summary>
+    public string CompromisedFile => Path.Combine(Host, "compromised");
 
     public string WorkspaceImage => Path.Combine(Disks, "workspace.img");
     public string LayerImage => Path.Combine(Disks, "layer.img");
