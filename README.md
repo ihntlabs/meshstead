@@ -793,7 +793,7 @@ What changes under microVMs, and what does not: the service itself still runs as
 container engine's socket is hidden from it. **Every machine shares the sandbox service's memory and CPU caps** (the override sets them
 from `MESHSTEAD_SANDBOX_LIMIT_MB` and `MESHSTEAD_SANDBOX_CPUS`; `Sandbox:TotalMemoryMb` is kept 512 MB under that cap), not a cap of its
 own. **A restart or recreate of the sandbox service ends every running machine** (their processes are the service's children; the
-workspaces' files stay). The guest kernel is part of room integrity: it changes only by a bump of `deploy/vm/versions.env`.
+workspaces' files stay). The guest kernel is part of room integrity: it changes only by a bump of `deploy/vm/versions.env`. After such a bump (or any upgrade that changes the guest kit) run `deploy/build-runtime.sh` again: the doctor checks the shared files against the versions recorded beside them, so it does not notice a stale kit.
 
 The doctor's checks run when the sandbox starts, in this order (the first failure is the reason shown; the machine boot comes last),
 each with its sentence:
@@ -804,8 +804,9 @@ each with its sentence:
 - the kvm group and `/dev/kvm`: `/dev/kvm belongs to group <gid>, which the sandbox service was not given. Run deploy/vm/setup.sh
   again.` or `The sandbox can't use /dev/kvm. Run deploy/vm/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.`;
 - the memory cap: `The sandbox service's memory cap leaves no room for its machines. Run deploy/vm/setup.sh, which sets it.`;
-- the shared files: `<cloud-hypervisor or vmlinux> in the microVMs' shared folder is not the version deploy/vm/versions.env pins. Run
-  deploy/build-runtime.sh, which fetches it again.`, `The microVMs' root image is missing. Run deploy/build-runtime.sh, which builds
+- the shared files: `<cloud-hypervisor or vmlinux> in the microVMs' shared folder is not the version recorded in the shared folder's own
+  bin/versions.env. Run deploy/build-runtime.sh, which fetches it again.`, `The microVMs' shared folder has no bin/versions.env, which
+  records the versions it was built from. Run deploy/build-runtime.sh, which fetches them again.`, `The microVMs' root image is missing. Run deploy/build-runtime.sh, which builds
   it.`, `The microVMs' root image has guest protocol <n>, and this sandbox needs <m>. Run deploy/build-runtime.sh, which builds it
   again.`, or `The container engine's socket is reachable from the sandbox; compose.microvm.yaml must hide it. Run docker compose
   --project-directory deploy up -d --force-recreate sandbox.`;
