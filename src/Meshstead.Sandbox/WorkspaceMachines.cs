@@ -57,7 +57,7 @@ class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, Egres
     /// and keeps it; a restore stops it. It is still replaced when its flags or its image differ, and removed when its workspace
     /// is deleted.
     /// </summary>
-    public bool Persists(string key) => settings.KeepStopped && SealFlags.ProfileOf(key) != SealProfile.Sealed;
+    public bool Persists(string key) => settings.KeepStopped && MachineProfile.KindOf(key) != MachineKind.Scratch;
 
     /// <summary>
     /// The disk warning for <c>/status</c>: how many kept machines' writable layers, as measured when each last went to sleep
@@ -566,14 +566,7 @@ class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, Egres
     }
 
     /// <summary>What the key's machine is to be for this decision: its kind, the flag read once (<see cref="FlagFor"/>), and whether it is kept.</summary>
-    private MachineWant Want(string key, bool containers) => new(key, KindOf(key), containers, Persists(key));
-
-    private static MachineKind KindOf(string key) => key[0] switch
-    {
-        'p' => MachineKind.Person,
-        'r' => MachineKind.Room,
-        _ => MachineKind.Scratch,
-    };
+    private MachineWant Want(string key, bool containers) => new(key, MachineProfile.KindOf(key), containers, Persists(key));
 
     private Workspace For(string workspace)
     {
@@ -656,7 +649,7 @@ class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, Egres
                 ? await backend.DifferenceAsync(existing, want, decision, ct)
                 : !running ? "not running"
                 : await backend.DifferenceAsync(existing, want, decision, ct);
-            if (difference is null && running && SealFlags.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
+            if (difference is null && running && MachineProfile.HasNetworkSocket(workspace) && !egress.IsListening(workspace)) difference = "no network socket of this start";
             if (difference is not null && running && busy)
             {
                 log.LogWarning("The container for {Workspace} differs from the seal ({Difference}) while commands run in it; starting nothing in it", workspace, difference);
@@ -703,7 +696,7 @@ class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, Egres
     /// <summary>The key's network socket, made before its machine is (but for a scratch key, which has none): the machine binds its folder.</summary>
     private async Task EnsureSocketAsync(string workspace, CancellationToken ct)
     {
-        if (SealFlags.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
+        if (MachineProfile.HasNetworkSocket(workspace)) await egress.EnsureAsync(workspace, ct);
     }
 
     /// <summary>
@@ -790,7 +783,7 @@ class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings, Egres
     /// </summary>
     public async Task CloseSocketAsync(string workspace)
     {
-        if (!SealFlags.HasNetworkSocket(workspace)) return;
+        if (!MachineProfile.HasNetworkSocket(workspace)) return;
         try
         {
             await egress.CloseAsync(workspace);

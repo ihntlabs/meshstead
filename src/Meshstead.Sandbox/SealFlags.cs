@@ -1,5 +1,7 @@
 using System.Globalization;
 using Docker.DotNet.Models;
+using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.Protocol;
 
 namespace Meshstead.Sandbox;
@@ -69,14 +71,18 @@ enum SealProfile
 /// Commands always run as <see cref="User"/>; only a private container and a room machine are themselves made as root
 /// (<see cref="MadeAsRoot"/>), and only a private container's killers run as root (<see cref="KillerUser"/>).
 /// <para>
-/// A shared or private container also binds its own key's network socket folder (<see cref="EgressSockets.HostFolder"/>)
+/// A shared or private container also binds its own key's network socket folder (<see cref="ContainerEgressPlacement.HostFolder"/>)
 /// at <see cref="EgressPath"/>, read-only, and runs the forwarder as its command. Read-only is the floor: in rootless
 /// Podman container root is the sandbox user on the host and owns that folder, so through a writable bind it could swap
 /// the socket for a link while the service makes it, and the service would then make any file of the sandbox user's
 /// 0666. The seal compares the bind exactly: that source, that destination, read-only.
 /// </para>
+/// <para>
+/// What follows from the key alone and holds for every backend (its kind, the workspace path, the variables, who ends a command, the
+/// network socket, the agent-dirs grant) is <see cref="MachineProfile"/>'s; the members here that name it are the container half of it.
+/// </para>
 /// </summary>
-sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile, EgressSockets egress)
+sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile profile, ContainerEgressPlacement egress)
 {
     /// <summary>The user every command runs as, in every profile. A private container's own user is <see cref="PrivateContainerUser"/>.</summary>
     public const string User = "10001:10001";
@@ -87,15 +93,15 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     public const string PrivateContainerUser = "0:0";
     /// <summary>A private container's host name: the fixed <c>hosts</c> file names it, so <c>sudo</c> does not warn that it can't resolve it.</summary>
     public const string PrivateHostname = "localhost";
-    public const string WorkspacePath = "/workspace";
+    public const string WorkspacePath = MachineProfile.WorkspacePath;
     public const string HostsPath = "/etc/hosts";
     public const string HostnamePath = "/etc/hostname";
     public const string ContainerenvPath = "/run/.containerenv";
     /// <summary>Where a shared or private container sees its own key's network socket folder (the forwarder's <c>/run/meshstead/egress.sock</c>).</summary>
     public const string EgressPath = "/run/meshstead";
     /// <summary>The forwarder's address inside a container, which the proxy variables name.</summary>
-    public const string Proxy = "http://127.0.0.1:3128";
-    public const string NoProxy = "localhost,127.0.0.1";
+    public const string Proxy = MachineProfile.Proxy;
+    public const string NoProxy = MachineProfile.NoProxy;
     public const string OwnerLabel = "meshstead.sandbox.owner";
     public const string RoleLabel = "meshstead.role";
     public const string WorkspaceLabel = "meshstead.workspace";
@@ -120,7 +126,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// and Python's purelib folder; the folders, not what is in them). Run by its absolute path, as container root, in a person's
     /// own workspace only, each time it starts (<see cref="WorkspaceContainers"/>).
     /// </summary>
-    public const string AgentDirsCommand = "/usr/local/libexec/meshstead/agent-dirs";
+    public const string AgentDirsCommand = MachineProfile.AgentDirsCommand;
 
     /// <summary>Whether the image's labels say its system paths are all root's (<see cref="SystemPathsLabel"/>).</summary>
     public static bool SystemPathsAreRoots(IDictionary<string, string>? labels) =>
@@ -206,10 +212,20 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// kind of private one (<see cref="ProfileOf(string, bool)"/> says which), so what follows from the key alone (a kept machine, a
     /// network socket, who ends a command) is the same for both.
     /// </summary>
-    public static SealProfile ProfileOf(string key) =>
-        !WorkspaceKey.IsValid(key) || WorkspaceKey.IsScratch(key) ? SealProfile.Sealed
-        : key[0] == 'p' ? SealProfile.Private
-        : SealProfile.Shared;
+    public static SealProfile ProfileOf(string key) => MachineProfile.KindOf(key) switch
+    {
+        MachineKind.Scratch => SealProfile.Sealed,
+        MachineKind.Person => SealProfile.Private,
+        _ => SealProfile.Shared,
+    };
+
+    /// <summary>The key's kind (<see cref="MachineProfile.KindOf"/>) a profile is made for.</summary>
+    private static MachineKind KindOf(SealProfile p) => p switch
+    {
+        SealProfile.Sealed => MachineKind.Scratch,
+        SealProfile.Private or SealProfile.Machine => MachineKind.Person,
+        _ => MachineKind.Room,
+    };
 
     /// <summary>
     /// The flags the key's container is made with and held to: <see cref="SealProfile.Machine"/> for a person's own key whose agent has
@@ -245,7 +261,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
         p == SealProfile.Sealed || (p is SealProfile.Shared or SealProfile.RoomMachine && !systemPathsRoot);
 
     /// <summary>Whether the key's container has a network socket: every profile but <see cref="SealProfile.Sealed"/>.</summary>
-    public static bool HasNetworkSocket(string key) => ProfileOf(key) != SealProfile.Sealed;
+    public static bool HasNetworkSocket(string key) => MachineProfile.HasNetworkSocket(key);
 
     /// <summary>The container's command: <see cref="ForwarderCommand"/> where it has a network socket, else <see cref="Command"/>.</summary>
     public static IReadOnlyList<string> CommandOf(SealProfile p) => p == SealProfile.Sealed ? Command : ForwarderCommand;
@@ -261,7 +277,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// the group cannot be signalled by 10001; the backstop, which stops a kept machine when its command is alone
     /// (<see cref="WorkspaceContainers.RemoveIfAloneAsync"/>), ends it. That is liveness, not a wall.
     /// </summary>
-    public static string KillerUser(string key) => ProfileOf(key) == SealProfile.Private ? PrivateContainerUser : User;
+    public static string KillerUser(string key) => MachineProfile.KillerOf(key) == ExecUser.Root ? PrivateContainerUser : User;
 
     /// <summary>The capabilities a container of the profile holds: the seven for a private one, those and <c>SYS_CHROOT</c> for a machine, SETUID, SETGID and SYS_CHROOT for a room machine, none otherwise.</summary>
     public static IReadOnlyList<string> Capabilities(SealProfile p) => p switch
@@ -298,15 +314,7 @@ sealed class SealFlags(SandboxSettings settings, bool cpuLimit, ProfileFile prof
     /// own pip works). A private container is given pip's two folders at start and its <c>pip.conf</c> lets plain pip install as
     /// typed, so it does not have it.
     /// </summary>
-    public static IList<string> Environment(SealProfile p, string imagePath)
-    {
-        List<string> env = ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
-        if (!IsPrivate(p)) env.Add("PIP_REQUIRE_VIRTUALENV=1");
-        if (p != SealProfile.Sealed)
-            env.AddRange(["HTTP_PROXY=" + Proxy, "HTTPS_PROXY=" + Proxy, "http_proxy=" + Proxy, "https_proxy=" + Proxy,
-                "NO_PROXY=" + NoProxy, "no_proxy=" + NoProxy, "NODE_USE_ENV_PROXY=1"]);
-        return env;
-    }
+    public static IList<string> Environment(SealProfile p, string imagePath) => MachineProfile.Variables(KindOf(p), imagePath);
 
     /// <summary>The variables the engine itself puts in every container (Podman: <c>container</c> and <c>HOSTNAME</c>).</summary>
     public static bool IsEngineVariable(string entry) =>

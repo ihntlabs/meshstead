@@ -1,19 +1,21 @@
 namespace Meshstead.Sandbox.Abstractions;
 
 // The machine backend seam. It is compiled into the host for now, in the seam's namespace, so the host's project references stay
-// as they are; it moves into the Meshstead.Sandbox.Abstractions project, beside the exec types, with the project split.
+// as they are; it moves into the Meshstead.Sandbox.Abstractions project, beside the exec types, with the project split. Until then
+// it is internal: the host's own copies of the exec types (Exec.cs) are, so that a project that sees both the host and the
+// Abstractions project (the microVM tests) finds each type once.
 
 /// <summary>Whose machine a workspace key names: a person's own (<c>p-</c>), a room's (<c>r-</c>) or a scratch run's (<c>s-</c>).</summary>
-public enum MachineKind { Person, Room, Scratch }
+internal enum MachineKind { Person, Room, Scratch }
 
 /// <summary>A machine as its backend last saw it: made and never started (or in any state that is neither of the others), running, or stopped.</summary>
-public enum MachineState { Created, Running, Stopped }
+internal enum MachineState { Created, Running, Stopped }
 
 /// <summary>
 /// What the host wants a key's machine to be, decided once per command or pass: its key and kind, the flag for containers inside it,
 /// and whether it is kept (stopped when idle, not removed).
 /// </summary>
-public sealed record MachineWant(string Key, MachineKind Kind, bool Containers, bool Kept);
+internal sealed record MachineWant(string Key, MachineKind Kind, bool Containers, bool Kept);
 
 /// <summary>
 /// One machine as its backend reports it. <see cref="Key"/> is the workspace key the machine is labelled with, or null for an
@@ -22,45 +24,159 @@ public sealed record MachineWant(string Key, MachineKind Kind, bool Containers, 
 /// unreadable, or not read). <see cref="ReservedBytes"/> is the memory it holds while it runs. A backend may derive its own look from
 /// this one to carry what it needs to compare the machine later (<see cref="IMachineBackend.DifferenceAsync"/>).
 /// </summary>
-public record MachineLook(string Id, string? Key, MachineState State, bool? Containers, long ReservedBytes, bool IsMachine = true);
+internal record MachineLook(string Id, string? Key, MachineState State, bool? Containers, long ReservedBytes, bool IsMachine = true);
 
 /// <summary>
 /// One command's or one pass's decision, from <see cref="IMachineBackend.Begin"/>: whatever the backend needs to ask once and compare
 /// against (the runtime image, for containers) is asked at most once within it. A pass's decision that cannot read it removes nothing;
 /// a command's throws.
 /// </summary>
-public interface IDecision { }
+internal interface IDecision { }
 
 /// <summary>A kept machine that could not start, or stopped as it started: the host replaces it once. The machine is confirmed not running.</summary>
-public sealed class MachineCannotStartException(string message, Exception? inner = null) : Exception(message, inner);
+internal sealed class MachineCannotStartException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>
+/// The machine refused to take an exec (<see cref="IMachineBackend.PrepareExecAsync"/>): it is not running, or no longer there. The
+/// command never ran. For a kept key the host replaces the machine once and prepares again; otherwise, and on a second refusal, the
+/// error it was is the command's: <see cref="Exception.InnerException"/> when the backend has one (the host rethrows that, so what
+/// is logged and answered is what it was before the seam), else this.
+/// </summary>
+internal sealed class MachineExecRefusedException(string message, Exception? inner = null) : Exception(message, inner);
+
+/// <summary>What an exec is for, which decides what it is given besides its user and its argv.</summary>
+internal enum ExecKind
+{
+    /// <summary>The request's own command: its stdin attached, run in the workspace folder (<see cref="MachineProfile.WorkspacePath"/>).</summary>
+    Command,
+    /// <summary>One of the service's own short execs in the machine (a process-group kill, a read of the memory events): no stdin, the machine's own folder.</summary>
+    Service,
+}
+
+/// <summary>What <c>/status</c> says about the backend: whether its machines can be made now, whether they can have containers inside, and its warnings.</summary>
+internal sealed record BackendStatus(bool Present, bool Containers, IReadOnlyList<string> Warnings);
+
+/// <summary>How a snapshot of a workspace ended (<see cref="IWorkspaceStore.SnapshotAsync"/>).</summary>
+internal enum SnapshotOutcome
+{
+    /// <summary>Made (and, with a keep count, the older ones pruned).</summary>
+    Made,
+    /// <summary>A new snapshot was asked for and one of that name is there already: nothing was done.</summary>
+    AlreadyThere,
+    /// <summary>It ran out of its time; its partial copy was cleared (or that was tried).</summary>
+    TimedOut,
+    /// <summary>It failed (<see cref="SnapshotResult.ExitCode"/> says how); no copy of that name was made.</summary>
+    Failed,
+}
+
+/// <summary>A snapshot's outcome, and the exit code of what made it (for the logs; null when it ran out of time).</summary>
+internal readonly record struct SnapshotResult(SnapshotOutcome Outcome, int? ExitCode);
+
+/// <summary>How putting a workspace back from an undo point ended (<see cref="IWorkspaceStore.RestoreAsync"/>).</summary>
+internal enum RestoreOutcome
+{
+    /// <summary>The workspace is as it was at the undo point.</summary>
+    Restored,
+    /// <summary>The undo point is not there: the workspace's files were not touched.</summary>
+    NotThere,
+    /// <summary>Putting it back started and did not finish: the workspace's files were changed.</summary>
+    HalfRestored,
+}
+
+/// <summary>A restore's outcome, and the exit code of what ran it (for the logs).</summary>
+internal readonly record struct RestoreResult(RestoreOutcome Outcome, int ExitCode);
 
 /// <summary>
 /// The workspaces' own storage, apart from their machines: a machine is removed and made again, a workspace stays until it is
-/// deleted.
+/// deleted. It holds each key's files and its undo points; nothing a machine runs can read, change or delete an undo point. Every
+/// bound is the caller's (<paramref name="limit"/> where there is one, else the token).
 /// </summary>
-public interface IWorkspaceStore
+internal interface IWorkspaceStore
 {
     /// <summary>Every workspace key that has storage of this service's, each once.</summary>
     Task<IReadOnlyList<string>> KeysAsync(CancellationToken ct);
 
+    /// <summary>Whether the key's workspace is there. Nothing is made for it.</summary>
+    Task<bool> ExistsAsync(string key, CancellationToken ct);
+
+    /// <summary>Makes the key's workspace and its undo points' storage, each unless it is there.</summary>
+    Task EnsureAsync(string key, CancellationToken ct);
+
     /// <summary>Deletes the key's workspace and its undo points. One that is not there is not an error.</summary>
     Task DeleteAsync(string key, CancellationToken ct);
+
+    /// <summary>
+    /// Copies the workspace as it is now to undo point <paramref name="name"/>: kept when it is there already unless
+    /// <paramref name="replace"/>; then, with <paramref name="keep"/> above 0, drops the undo points older than
+    /// <paramref name="maxAgeMinutes"/> and all but the newest <paramref name="keep"/>. Within <paramref name="limit"/>; one that runs out
+    /// of it is <see cref="SnapshotOutcome.TimedOut"/> (unless <paramref name="ct"/> was cancelled, which throws).
+    /// </summary>
+    Task<SnapshotResult> SnapshotAsync(string key, string name, bool replace, int keep, int maxAgeMinutes, TimeSpan limit, CancellationToken ct);
+
+    /// <summary>
+    /// Empties the workspace and puts undo point <paramref name="id"/> back in it, owners and modes as they were, within
+    /// <paramref name="limit"/>. Its machine must not be running. Throws when it cannot say how it ended.
+    /// </summary>
+    Task<RestoreResult> RestoreAsync(string key, string id, TimeSpan limit);
+
+    /// <summary>Whether undo point <paramref name="id"/> is there, looked at without making anything. Throws when it cannot look.</summary>
+    Task<bool> HasAsync(string key, string id, TimeSpan limit, CancellationToken ct);
+
+    /// <summary>Whether the key has both its workspace and its undo points' storage; nothing is made for either.</summary>
+    Task<bool> HasStorageAsync(string key, CancellationToken ct);
+
+    /// <summary>
+    /// Removes the named undo points (names, not paths); one that is not there is not an error. The key's storage must be there
+    /// (<see cref="HasStorageAsync"/>). Returns 0 when done, else the exit code of what failed.
+    /// </summary>
+    Task<int> DeleteCheckpointsAsync(string key, IReadOnlyList<string> names, TimeSpan limit, CancellationToken ct);
+}
+
+/// <summary>
+/// Where the host makes each key's network socket for the backend's machines: a folder of sockets only, which the placement owns
+/// and the key's machine alone reaches, and the modes it is made with. The host makes, listens on and deletes them (<see cref="EgressSockets"/>).
+/// </summary>
+internal interface IEgressPlacement
+{
+    /// <summary>The key's socket folder, as the service sees it. The key is a checked workspace key.</summary>
+    string FolderPath(string key);
+
+    /// <summary>The socket's file name in its folder.</summary>
+    string SocketName { get; }
+
+    /// <summary>The folder's mode: what the machine's side needs to pass through it.</summary>
+    UnixFileMode FolderMode { get; }
+
+    /// <summary>The socket's mode, set before it listens: what the machine's side needs to connect.</summary>
+    UnixFileMode SocketMode { get; }
 }
 
 /// <summary>
 /// The machine lifecycle of one backend (containers, microVMs). The host owns every decision (the per-key locks, admission, idle
-/// policy, the start pass, the socket rules); a backend only looks, compares, makes, starts, stops and removes, each call in the order
-/// the host makes it.
+/// policy, the start pass, the socket rules, the exec flow and its clocks); a backend only looks, compares, makes, starts, stops,
+/// removes and runs, each call in the order the host makes it.
 /// </summary>
-public interface IMachineBackend
+internal interface IMachineBackend
 {
     /// <summary>The backend's name, for logs and status.</summary>
     string Name { get; }
+
+    /// <summary>
+    /// The machine's own cgroup v2 memory events file, as a process inside it sees it: its <c>oom_kill</c> line counts what the memory
+    /// limit killed in the machine. The host's wrapper and its memory read name it.
+    /// </summary>
+    string MemoryEventsPath { get; }
 
     /// <summary>The memory a running machine of this backend holds, reserved against the total before it is made or started.</summary>
     long ReserveBytes { get; }
 
     IWorkspaceStore Workspaces { get; }
+
+    /// <summary>Where the host makes each key's network socket for this backend's machines.</summary>
+    IEgressPlacement Egress { get; }
+
+    /// <summary>What <c>/status</c> says about the backend now. Throws when it cannot say.</summary>
+    Task<BackendStatus> StatusAsync(CancellationToken ct);
 
     /// <summary>A new decision for one command (<paramref name="pass"/> false) or one pass. Asks nothing until a call needs it.</summary>
     IDecision Begin(bool pass);
@@ -102,6 +218,14 @@ public interface IMachineBackend
 
     /// <summary>Removes the machine and its writable layer, never the workspace, within the backend's own bound; true when it is gone.</summary>
     Task<bool> RemoveAsync(string id, string? key);
+
+    /// <summary>
+    /// Phase one of an exec, under <paramref name="budget"/>: the machine takes the command as <paramref name="user"/> and starts
+    /// nothing. Its environment is the machine's (<see cref="MachineProfile"/>'s variables). A machine that refuses it (not running,
+    /// gone) is <see cref="MachineExecRefusedException"/>; the budget running out is <see cref="OperationCanceledException"/>; anything
+    /// else is the error it was. Phase two is <see cref="IPendingExec.StartAsync"/>, under the request's deadline.
+    /// </summary>
+    Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget);
 
     /// <summary>Whether the machine is gone or no longer running. Throws when the backend cannot say within its bound.</summary>
     Task<bool> IsGoneAsync(string id, CancellationToken ct);

@@ -41,9 +41,30 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
 
     public string Name => "recording";
 
+    /// <summary>The memory events file the host's wrapper and its memory read name: the backend's, not the container one.</summary>
+    public string MemoryEventsPath { get; init; } = "/run/recording/memory.events";
+
     public long ReserveBytes => 1024 * 1024;
 
     public IWorkspaceStore Workspaces => this;
+
+    /// <summary>The decision rows make their sockets with the host's own placement; this backend places none.</summary>
+    public IEgressPlacement Egress => throw new NotSupportedException("The recording backend places no sockets.");
+
+    /// <summary>
+    /// What an exec does, by the call (see <see cref="PrepareExecAsync"/>); null: no exec is expected, and one is a failure of the row.
+    /// </summary>
+    public Func<ExecCall, Task<IPendingExec>>? Exec { get; set; }
+
+    public Task<BackendStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BackendStatus(true, false, []));
+
+    /// <summary>Records <c>prepare &lt;id&gt; &lt;user&gt; &lt;kind&gt; &lt;argv&gt;</c>, then does what <see cref="Exec"/> says.</summary>
+    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    {
+        Record($"prepare {id} {user.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} {string.Join(' ', argv)}");
+        var exec = Exec ?? throw new InvalidOperationException("The row expected no exec.");
+        return exec(new ExecCall(id, user, argv, kind, budget));
+    }
 
     /// <summary>The calls since the last <see cref="Clear"/>.</summary>
     public string[] Calls
@@ -194,9 +215,28 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
 
     Task IWorkspaceStore.DeleteAsync(string key, CancellationToken ct) => Task.CompletedTask;
 
+    Task<bool> IWorkspaceStore.ExistsAsync(string key, CancellationToken ct) => Task.FromResult(true);
+
+    Task IWorkspaceStore.EnsureAsync(string key, CancellationToken ct) => Task.CompletedTask;
+
+    Task<SnapshotResult> IWorkspaceStore.SnapshotAsync(string key, string name, bool replace, int keep, int maxAgeMinutes, TimeSpan limit, CancellationToken ct) =>
+        throw new NotSupportedException("The decision rows make no undo points.");
+
+    Task<RestoreResult> IWorkspaceStore.RestoreAsync(string key, string id, TimeSpan limit) => throw new NotSupportedException("The decision rows make no undo points.");
+
+    Task<bool> IWorkspaceStore.HasAsync(string key, string id, TimeSpan limit, CancellationToken ct) => throw new NotSupportedException("The decision rows make no undo points.");
+
+    Task<bool> IWorkspaceStore.HasStorageAsync(string key, CancellationToken ct) => throw new NotSupportedException("The decision rows make no undo points.");
+
+    Task<int> IWorkspaceStore.DeleteCheckpointsAsync(string key, IReadOnlyList<string> names, TimeSpan limit, CancellationToken ct) =>
+        throw new NotSupportedException("The decision rows make no undo points.");
+
     private static string YesNo(bool value) => value ? "yes" : "no";
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private sealed class Decision : IDecision;
 }
+
+/// <summary>One exec the host asked the recording backend for: its machine, user, argv, kind, and the token phase one runs under.</summary>
+internal sealed record ExecCall(string Id, ExecUser User, IReadOnlyList<string> Argv, ExecKind Kind, CancellationToken Budget);

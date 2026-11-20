@@ -19,7 +19,10 @@ public interface IPendingExec : IAsyncDisposable
     Task<IExecSession> StartAsync(CancellationToken deadline);
 }
 
-/// <summary>A running command: its output as it comes, its stdin, and its exit code.</summary>
+/// <summary>
+/// A running command: its output as it comes, its stdin, and its exit code. The exit code can still be asked once the output has
+/// ended and the session is disposed (the host reads a process-group killer's that way).
+/// </summary>
 public interface IExecSession : IAsyncDisposable
 {
     /// <summary>Copies the next piece of output into <paramref name="into"/>; <see cref="ExecStream.End"/> once there is no more.</summary>
