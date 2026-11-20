@@ -14,6 +14,8 @@
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Shouldly" />
+    <!-- The contract rows' host (the sandbox's HTTP API, in process). -->
+    <PackageReference Include="Alba" />
   </ItemGroup>
   <ItemGroup>
     <!-- The runtime image's content-addressed tag and the pinned alpine the nested-container row loads (both shared with the
@@ -22,6 +24,12 @@
     <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
     <!-- What NuGet restored for a project (the engine-package row). -->
     <Compile Include="..\Shared\RestoredPackages.cs" Link="Shared\RestoredPackages.cs" />
+    <!-- The egress settings a test's sandbox host starts with (the microVM backend's rows run the host's own pieces). -->
+    <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
+    <!-- The contract rows, as far as this step wires them (exec and files; VmContract.cs): the rest is the plan's T7. -->
+    <Compile Include="..\Shared\SandboxContract\ContractFixture.cs" Link="Shared\SandboxContract\ContractFixture.cs" />
+    <Compile Include="..\Shared\SandboxContract\ExecContract.cs" Link="Shared\SandboxContract\ExecContract.cs" />
+    <Compile Include="..\Shared\SandboxContract\FileContract.cs" Link="Shared\SandboxContract\FileContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />

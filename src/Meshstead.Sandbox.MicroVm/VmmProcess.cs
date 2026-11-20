@@ -57,7 +57,7 @@ public sealed class VmmExitedException(VmmExit exit) : Exception($"The machine's
 /// (<see cref="GuestAlreadyBoundException"/>: a compromise).
 /// </para>
 /// </summary>
-public sealed partial class VmmProcess : IAsyncDisposable
+public sealed partial class VmmProcess : IVmm
 {
     public const string Shell = "/bin/sh";
     public const string Nice = "/usr/bin/nice";
@@ -206,6 +206,14 @@ public sealed partial class VmmProcess : IAsyncDisposable
     /// <summary>SIGKILL; returns after the reap.</summary>
     public async Task<VmmExit> KillAsync() => await KillAsync(VmmEnd.Killed);
 
+    /// <summary>SIGKILL, without waiting for the reap (<see cref="Exited"/> says when it came): the caller bounds its own wait.</summary>
+    public void Kill()
+    {
+        if (!IsRunning) return;
+        Interlocked.CompareExchange(ref _cause, (int)VmmEnd.Killed, (int)VmmEnd.ByItself);
+        try { _process.Kill(); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+    }
+
     private async Task<VmmExit> KillAsync(VmmEnd cause)
     {
         if (IsRunning)
@@ -292,4 +300,30 @@ public sealed partial class VmmProcess : IAsyncDisposable
         public const int SIGTERM = 15;
         [System.Runtime.InteropServices.LibraryImport("libc", SetLastError = true)] public static partial int kill(int pid, int signal);
     }
+}
+
+/// <summary>
+/// One spawned VMM as the backend holds it: its pid, its boot's secret, its reap, and a kill that does not wait. The backend bounds
+/// every wait for <see cref="Exited"/> itself, so a VMM that is never reaped (a process stuck in the kernel) cannot hold it.
+/// </summary>
+internal interface IVmm : IAsyncDisposable
+{
+    int Pid { get; }
+    BootSecret Secret { get; }
+    /// <summary>Completes once the VMM has been reaped: the only confirmation that it stopped.</summary>
+    Task<VmmExit> Exited { get; }
+    /// <summary>SIGKILL, returning at once.</summary>
+    void Kill();
+}
+
+/// <summary>Spawns a machine's VMM (<see cref="VmmProcess.Spawn"/> in the product; a stand-in in the tests).</summary>
+internal interface IVmmLauncher
+{
+    IVmm Spawn(VmmSpec spec);
+}
+
+/// <summary>The product's launcher: <see cref="VmmProcess.Spawn"/>, a direct child of this process.</summary>
+internal sealed class VmmLauncher : IVmmLauncher
+{
+    public IVmm Spawn(VmmSpec spec) => VmmProcess.Spawn(spec);
 }

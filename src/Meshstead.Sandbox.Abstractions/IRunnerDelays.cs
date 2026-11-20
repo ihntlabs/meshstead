@@ -20,6 +20,10 @@ public interface IRunnerDelays
     Task AfterKilledExitAsync() => Task.CompletedTask;
     /// <summary>Right after a new workspace container has started, under its key's lock, before a person's own is given its folders.</summary>
     Task AfterContainerStartAsync() => Task.CompletedTask;
+    /// <summary>Between a microVM's spawn and its first Hello, under its key's lock. Counts against the Hello's own bound.</summary>
+    Task BeforeHelloAsync() => Task.CompletedTask;
+    /// <summary>After a microVM's VMM has been reaped, before its end is logged by cause. Tests hold it while the machine gets a new VMM.</summary>
+    Task BeforeEndLoggedAsync() => Task.CompletedTask;
 }
 
 public sealed class NoRunnerDelays : IRunnerDelays

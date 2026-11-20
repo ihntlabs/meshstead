@@ -3,15 +3,19 @@
 # subtree, but rootless Podman's pause process, which only holds Podman's namespaces: a fork of podman whose whole argv is
 # `podman` (the image has no catatonit, which Podman would otherwise use). The same rule as the container machines' idle pass
 # (IdleProcesses.Pause): a process the agent names `podman` itself only lets its machine sleep sooner. Run by the host as root in
-# the guest (cgroup infra); 0 means the machine may sleep. Bash builtins and the read-only root only.
+# the guest (cgroup infra), as `<the lower's loader> <the lower's bash> <this script in the lower>`; 0 means the machine may
+# sleep. Bash builtins, and the read-only root's programs through the lower's own loader (`run`) only.
 set -u
 RO=/run/meshstead/ro
+if [ -e "$RO"/lib64/ld-linux-x86-64.so.2 ]; then ld=/lib64/ld-linux-x86-64.so.2 triplet=x86_64-linux-gnu
+else ld=/lib/ld-linux-aarch64.so.1 triplet=aarch64-linux-gnu; fi
+run() { "$RO$ld" --inhibit-cache --library-path "$RO/lib/$triplet:$RO/usr/lib/$triplet" "$RO$1" "${@:2}"; }
 n=0
 # (No process substitution: it needs /dev/fd. The cgroup folders' names have no spaces.)
-for procs in $("$RO"/usr/bin/find /sys/fs/cgroup/work -name cgroup.procs); do
+for procs in $(run /usr/bin/find /sys/fs/cgroup/work -name cgroup.procs); do
   while IFS= read -r pid; do
     cmd=
-    [ -r "/proc/$pid/cmdline" ] && cmd=$("$RO"/usr/bin/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+    [ -r "/proc/$pid/cmdline" ] && cmd=$(run /usr/bin/tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
     [ "$cmd" = "podman " ] && continue
     n=$((n + 1))
   done < "$procs"

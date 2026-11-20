@@ -43,7 +43,7 @@ public partial class LayoutTests
     [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Plugins.HomeAssistant,Meshstead.Tools")]
     [InlineData("Meshstead.Plugins.HomeAssistant", "Meshstead.Abstractions")]
     [InlineData("Meshstead.SandboxProtocol", "")]
-    [InlineData("Meshstead.Sandbox", "Meshstead.Sandbox.Abstractions,Meshstead.Sandbox.Containers,Meshstead.SandboxProtocol")]
+    [InlineData("Meshstead.Sandbox", "Meshstead.Sandbox.Abstractions,Meshstead.Sandbox.Containers,Meshstead.Sandbox.MicroVm,Meshstead.SandboxProtocol")]
     public void modules_reference_only_what_they_may(string project, string allowed)
     {
         var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", project, project + ".csproj"));
@@ -56,6 +56,8 @@ public partial class LayoutTests
     [InlineData("Meshstead.Sandbox")]
     [InlineData("Meshstead.Sandbox.Abstractions")]
     [InlineData("Meshstead.Sandbox.Containers")]
+    [InlineData("Meshstead.Sandbox.MicroVm")]
+    [InlineData("Meshstead.GuestProtocol")]
     [InlineData("Meshstead.SandboxProtocol")]
     public void the_sandbox_has_no_way_to_the_database(string project)
     {

@@ -39,6 +39,36 @@ public sealed class SandboxSettings
     /// </summary>
     public string EgressToken { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
+    /// <summary>
+    /// What makes the workspaces' machines: <c>containers</c> (rootless Podman), <c>microvm</c> (a cloud-hypervisor microVM per
+    /// machine, each with its own kernel) or <c>auto</c>. Until the doctor picks one (a later step of the microVM plan), <c>auto</c> is
+    /// containers. Compose sets it from <c>MESHSTEAD_SANDBOX_BACKEND</c>.
+    /// </summary>
+    public string Backend { get; set; } = BackendAuto;
+    public const string BackendAuto = "auto";
+    public const string BackendContainers = "containers";
+    public const string BackendMicroVm = "microvm";
+
+    /// <summary>Whether <see cref="Backend"/> names the microVM backend (case aside).</summary>
+    public bool IsMicroVm => string.Equals(Backend, BackendMicroVm, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The microVMs' folder, as the service (and every VMM, its child) sees it: <c>shared/</c> (the root image, the kernel, the VMM;
+    /// read-only in the service's container) and one folder per machine under <c>k/</c>. A full path inside
+    /// <see cref="EgressDirectory"/>. Empty: <c>&lt;EgressDirectory&gt;/vm</c>.
+    /// </summary>
+    public string VmDirectory { get; set; } = "";
+    /// <summary>The <see cref="VmDirectory"/> in use: the setting, or <c>&lt;EgressDirectory&gt;/vm</c> when it is empty.</summary>
+    public string VmFolder => string.IsNullOrEmpty(VmDirectory) ? Path.Join(EgressDirectory, "vm") : VmDirectory;
+    /// <summary>A microVM's workspace disk, in GB: a sparse image, so it takes only what is written to it.</summary>
+    public int WorkspaceDiskGb { get; set; } = 64;
+    /// <summary>A kept microVM's writable layer (what is installed in it), in GB: a sparse image, like the workspace's.</summary>
+    public int LayerDiskGb { get; set; } = 32;
+    /// <summary>
+    /// The group that owns <c>/dev/kvm</c> on the host, which the service is given in its container (Compose sets it from
+    /// <c>MESHSTEAD_KVM_GID</c>, in the microVM override only). 0: not given, and the microVM backend does not start.
+    /// </summary>
+    public int KvmGid { get; set; }
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;
     /// <summary>

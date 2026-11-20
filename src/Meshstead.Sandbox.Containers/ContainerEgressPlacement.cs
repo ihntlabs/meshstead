@@ -28,7 +28,7 @@ internal sealed class ContainerEgressPlacement : IEgressPlacement
     public string FolderPath(string key) => Path.Join(_directory, Checked(key));
 
     /// <summary>The socket's name in its key's folder: the name the service's egress settings measure the longest socket path with.</summary>
-    public string SocketName => "egress.sock";
+    public string SocketName => EgressSocketNames.Container;
 
     public UnixFileMode FolderMode => Mode0755;
 
