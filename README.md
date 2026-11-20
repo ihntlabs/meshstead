@@ -707,20 +707,17 @@ in use and removed after five idle minutes ("The workspace" below says what each
    the agent only there, each time it starts that workspace; those packages last while the machine exists and are not in the
    package list. A package that installs data files (Jupyter's) needs a venv under
    `/workspace` or `sudo pip install`. The user can't read `deploy/` (below), and its Podman can't read a
-   pipe from your shell, so copy the Dockerfile, the forwarder script it copies, that folder and the three guest scripts of `deploy/vm/`
-   (for microVMs; a container machine does not run them) into a temporary folder the user owns and build from there. From the repository folder:
+   pipe from your shell, so `deploy/build-runtime.sh` copies the Dockerfile, the forwarder script it copies, that folder and the three
+   guest scripts of `deploy/vm/` (a container machine does not run them) into a temporary folder the user owns, builds from there and
+   removes it. Run it from the repository folder, as a user that may `sudo -u meshstead-sandbox` (it reads `MESHSTEAD_SANDBOX_UID` from
+   `deploy/.env`, so write step 6's values first, or build once the file exists):
 
    ```bash
-   cd /tmp
-   ctx=$(sudo -u meshstead-sandbox mktemp -d)
-   tar -C /srv/meshstead/deploy -cf - sandbox-runtime.Dockerfile egress-forwarder.py workspace vm/guest-init vm/guest-sleep vm/guest-busy | sudo -u meshstead-sandbox tar -C "$ctx" -xf -
-   sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/$(id -u meshstead-sandbox) \
-     podman build -t meshstead-sandbox-runtime:local -f "$ctx/sandbox-runtime.Dockerfile" "$ctx"
-   sudo -u meshstead-sandbox rm -rf "$ctx"
+   deploy/build-runtime.sh
    ```
 
-   Replace `/srv/meshstead` with where you installed Meshstead. Run it again after every upgrade that changes the
-   Dockerfile.
+   Run it again after every upgrade that changes the Dockerfile. On an install that has not set up microVMs (below) that is all it
+   does; where the microVM folder exists it also fetches and builds what microVMs boot from.
 
 5. Memory and process limits need cgroup v2 with the `memory` and `pids` controllers delegated to users (the default
    on current Debian and Ubuntu). For the CPU limit, also delegate `cpu`: if it is missing (check
@@ -769,6 +766,52 @@ in use and removed after five idle minutes ("The workspace" below says what each
    WantedBy=multi-user.target
    ```
 
+**microVMs (optional).** Each workspace machine can be a microVM with a kernel of its own instead of a container that shares the
+computer's kernel. It needs a Linux x86_64 computer with KVM (`/dev/kvm`, owned by a group that is not root's: a distribution's KVM
+setup does that) and one command, run with sudo from the repository folder:
+
+```bash
+sudo deploy/vm/setup.sh
+```
+
+It writes `MESHSTEAD_KVM_GID` (the group that owns `/dev/kvm`), the machines' memory and CPUs (half this computer's memory in whole GB,
+and its CPUs less one: `MESHSTEAD_SANDBOX_MEMORY_MB`, `MESHSTEAD_SANDBOX_CPUS`, `MESHSTEAD_SANDBOX_LIMIT_MB`, which you may edit; it
+does not overwrite one that is set) and `COMPOSE_FILE` (which adds `deploy/compose.microvm.yaml`) to `deploy/.env`, makes the microVM
+folder `<MESHSTEAD_EGRESS_DIR>/vm` (the sandbox user's, mode 0700), and runs `deploy/build-runtime.sh`. It changes no account or group,
+stops and starts nothing, and a second run leaves `.env` as the first left it unless `/dev/kvm`'s group changed. Then recreate the
+sandbox service, which takes the new settings: `docker compose --project-directory deploy up -d --force-recreate sandbox` (from here on,
+run compose with `--project-directory deploy`, not `-f deploy/compose.yaml`, which ignores `COMPOSE_FILE`).
+
+`MESHSTEAD_SANDBOX_BACKEND` in `deploy/.env` is one value for the whole installation (never per room or chat; the two backends store
+workspaces differently, so switching is not a setting you flip back and forth): `auto` (the default) uses microVMs where every check
+below passes and otherwise containers, `microvm` uses microVMs and **refuses to start** while a check fails (it never falls back), and
+`containers` uses containers (take `compose.microvm.yaml` out of `COMPOSE_FILE` too: it hides the container engine). **Admin, then Sandbox,**
+shows `Isolation: containers (shared kernel)` or `Isolation: microVM`, the reason, and the machines running now.
+
+What changes under microVMs, and what does not: the service itself still runs as the same compose service with `cap_drop: ALL`,
+`no-new-privileges`, a read-only root and Docker's seccomp and AppArmor; the only additions are `/dev/kvm` and its group, and the
+container engine's socket is hidden from it. **Every machine shares the sandbox service's memory and CPU caps** (the override sets them
+from `MESHSTEAD_SANDBOX_LIMIT_MB` and `MESHSTEAD_SANDBOX_CPUS`; `Sandbox:TotalMemoryMb` is kept 512 MB under that cap), not a cap of its
+own. **A restart or recreate of the sandbox service ends every running machine** (their processes are the service's children; the
+workspaces' files stay). The guest kernel is part of room integrity: it changes only by a bump of `deploy/vm/versions.env`.
+
+The doctor's checks run when the sandbox starts, in this order (the first failure is the reason shown; the machine boot comes last),
+each with its sentence:
+
+- the microVM folder and its settings: `microVMs are not set up on this computer. Run deploy/vm/setup.sh, which sets them up where this
+  computer supports KVM.`, `The microVM folder <path> must belong to the sandbox account and be mode 0700. Run deploy/vm/setup.sh,
+  which sets it.`, or a too-long folder name (`Sandbox:VmDirectory is too long: ...`);
+- the kvm group and `/dev/kvm`: `/dev/kvm belongs to group <gid>, which the sandbox service was not given. Run deploy/vm/setup.sh
+  again.` or `The sandbox can't use /dev/kvm. Run deploy/vm/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.`;
+- the memory cap: `The sandbox service's memory cap leaves no room for its machines. Run deploy/vm/setup.sh, which sets it.`;
+- the shared files: `<cloud-hypervisor or vmlinux> in the microVMs' shared folder is not the version deploy/vm/versions.env pins. Run
+  deploy/build-runtime.sh, which fetches it again.`, `The microVMs' root image is missing. Run deploy/build-runtime.sh, which builds
+  it.`, `The microVMs' root image has guest protocol <n>, and this sandbox needs <m>. Run deploy/build-runtime.sh, which builds it
+  again.`, or `The container engine's socket is reachable from the sandbox; compose.microvm.yaml must hide it. Run docker compose
+  --project-directory deploy up -d --force-recreate sandbox.`;
+- a probe machine, booted for at most 10 seconds with no serial and no console, whose guest agent must answer and speak the root
+  image's protocol (`A microVM could not be started here (...). Run deploy/vm/setup.sh again, and read the sandbox's log.`).
+
 **Workspace network:** it is on for every org, new or upgraded, until an admin turns it off, and that default leaves no
 audit row. Each change after it, on or off, leaves one audit row naming the admin and the time. Turning it off closes
 every connection the org's workspaces have open at once.
@@ -782,7 +825,7 @@ host's network or mounting any file that user can read. So keep that user poor: 
 `meshstead-sandbox` cannot read the Postgres password, give `meshstead-sandbox` no group memberships and no sudo,
 and keep nothing readable by "other" that you would not hand to an agent.
 
-**A quarantined microVM** (the microVM backend is a preview, not to be turned on yet): a machine whose guest agent was taken
+**A quarantined microVM** (the microVM backend is a preview): a machine whose guest agent was taken
 over, or whose socket folder held a link, is stopped, its installs are discarded, and it is not started again by itself, a
 restart of the sandbox included. The admin Sandbox page names the workspace and the file that keeps it stopped, as the sandbox
 service sees it (`/run/meshstead-egress/vm/k/<folder>/host/compromised`; on the host the same file is under
