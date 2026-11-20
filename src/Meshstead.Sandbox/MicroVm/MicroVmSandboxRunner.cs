@@ -32,7 +32,9 @@ sealed class MicroVmSandboxRunner(
         var bounds = vmHost.Bounds(Settings);
         if (bounds.Refusal is { } refusal) throw new InvalidOperationException(refusal);
         foreach (var warning in bounds.Warnings) log.LogWarning("{Warning}", warning);
-        var backend = new MicroVmBackend(Settings, vmHost.Launcher, Delays, Time, log);
+        var backend = new MicroVmBackend(Settings, vmHost.Launcher, Delays, Time, log, vmHost.FreeBytes);
+        // Nothing runs yet: a copy a crash cut short (an undo point's, a restore's) goes, and every finished one stays.
+        backend.SweepUnfinishedCopies();
         var machines = new WorkspaceMachines(backend, Settings, egress, Delays, Time, log);
         Started(backend, machines, new Checkpoints(Settings, backend.Workspaces, machines, Delays, Time, log), bounds.Warnings);
         _backend = backend;

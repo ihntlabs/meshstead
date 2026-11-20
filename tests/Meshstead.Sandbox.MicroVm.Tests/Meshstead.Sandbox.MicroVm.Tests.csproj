@@ -33,6 +33,7 @@
     <Compile Include="..\Shared\SandboxContract\ExecContract.cs" Link="Shared\SandboxContract\ExecContract.cs" />
     <Compile Include="..\Shared\SandboxContract\FileContract.cs" Link="Shared\SandboxContract\FileContract.cs" />
     <Compile Include="..\Shared\SandboxContract\ManifestContract.cs" Link="Shared\SandboxContract\ManifestContract.cs" />
+    <Compile Include="..\Shared\SandboxContract\CheckpointContract.cs" Link="Shared\SandboxContract\CheckpointContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />

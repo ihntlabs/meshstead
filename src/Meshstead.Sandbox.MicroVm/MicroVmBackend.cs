@@ -29,7 +29,7 @@ namespace Meshstead.Sandbox.MicroVm;
 /// and the stop or removal that asked says it could not confirm it.
 /// </para>
 /// </summary>
-internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
+internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisposable
 {
     /// <summary>
     /// How long a stop or a removal waits for the machine's gate (a boot or another stop that holds it), as the container backend's
@@ -44,11 +44,17 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     public static readonly TimeSpan ReapWait = TimeSpan.FromSeconds(5);
     /// <summary>How long a booting guest has to answer the first Hello (a boot takes well under a second).</summary>
     public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>How long a guest has to freeze its workspace for a copy (<c>sync -f</c>, then <c>fsfreeze -f</c>), and again to thaw it.</summary>
+    public static readonly TimeSpan FreezeTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>The guest's freeze program (util-linux), run as root from the lower.</summary>
+    public const string Fsfreeze = "/usr/sbin/fsfreeze";
+    /// <summary>The guest's sync (coreutils), run as root from the lower.</summary>
+    public const string Sync = "/usr/bin/sync";
 
     /// <summary>The commands' cgroup's memory events, as a process in the guest sees them (guest-init makes <c>work</c>).</summary>
     public const string MemoryEvents = "/sys/fs/cgroup/work/memory.events";
 
-    public const string PreviewWarning = "microVM preview: no undo yet.";
     public const string TakenOver = "This machine was stopped because its guest agent was taken over; an administrator must look at the log.";
     public const string Unmountable = "This workspace's disk could not be mounted; restore an undo point or delete the workspace.";
     public const string NoAnswer = "The workspace's machine did not answer as it started, so nothing was run in it.";
@@ -84,7 +90,8 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     private readonly Lock _spawning = new();
     private bool _closed;
 
-    public MicroVmBackend(SandboxSettings settings, IVmmLauncher launcher, IRunnerDelays delays, TimeProvider time, ILogger log)
+    /// <param name="freeBytes">The bytes free on the file system that holds a path (<see cref="IMicroVmHost.FreeBytes"/>): the undo points' floor.</param>
+    public MicroVmBackend(SandboxSettings settings, IVmmLauncher launcher, IRunnerDelays delays, TimeProvider time, ILogger log, Func<string, long> freeBytes)
     {
         _settings = settings;
         _vm = Path.GetFullPath(settings.VmFolder);
@@ -92,7 +99,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
         _delays = delays;
         _time = time;
         _log = log;
-        _store = new VmWorkspaceStore(settings, _vm);
+        _store = new VmWorkspaceStore(settings, _vm, this, delays, time, freeBytes, log);
         _egress = new VmEgressPlacement(settings);
     }
 
@@ -111,12 +118,13 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     public IEgressPlacement Egress => _egress;
 
     /// <summary>
-    /// The root image's presence and whether its machines can have containers inside; that this backend is a preview; and one warning
-    /// per quarantined key (<see cref="QuarantinedWarning"/>).
+    /// The root image's presence and whether its machines can have containers inside; one warning per quarantined key
+    /// (<see cref="QuarantinedWarning"/>); and, below the free-space floor, that no undo point is taken.
     /// </summary>
     public Task<BackendStatus> StatusAsync(CancellationToken ct)
     {
-        List<string> warnings = [PreviewWarning, .. QuarantineWarnings()];
+        List<string> warnings = [.. QuarantineWarnings()];
+        if (_store.BelowFloor(out var free)) warnings.Add(VmWorkspaceStore.FloorWarning(free));
         try
         {
             var root = RootImage.Read(_vm);
@@ -148,6 +156,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     private bool IsQuarantined(MachineFolders folders) => _unsaved.ContainsKey(folders.Id16) || MachineQuarantine.IsThere(folders);
 
     public IDecision Begin(bool pass) => new RootOfThisDecision(pass, () => RootImage.Read(_vm), _log);
+
+    /// <summary>The service's start, before anything runs: every workspace copy a crash cut short goes (<see cref="VmWorkspaceStore.SweepUnfinishedCopies"/>).</summary>
+    internal void SweepUnfinishedCopies() => _store.SweepUnfinishedCopies();
 
     private MachineFolders For(string key) => MachineFolders.For(_vm, _settings.Prefix, key);
 
@@ -290,6 +301,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             if (vm.Vmm is { Exited.IsCompleted: false }) throw new InvalidOperationException(AlreadyRunning);
             if (MachineRecord.Read(folders) is null) throw new MachineCannotStartException("The machine has no record.");
             if (HasLayer(want.Kind) && !File.Exists(folders.LayerImage)) throw new MachineCannotStartException("The machine's layer is missing.");
+            // The command's error, never a heal: a new machine would get an empty disk in place of the files (only a key with no
+            // workspace state at all is given one).
+            if (!File.Exists(folders.WorkspaceImage)) throw new InvalidOperationException(VmWorkspaceStore.DiskMissing);
             await BootAsync(vm, Spec(folders, want.Kind), root, wake: true, ct);
         }
         finally
@@ -566,6 +580,89 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     }
 
     public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(!IsRunning(id));
+
+    /// <summary>
+    /// Runs <paramref name="work"/> under the key's machine gate (the one every boot, stop and removal of the machine takes), with its guest
+    /// when its VMM runs: a workspace copy (<see cref="VmWorkspaceStore.FrozenCopyAsync"/>) or a restore, with nothing changing the machine meanwhile.
+    /// </summary>
+    public async Task<T> HoldAsync<T>(string key, Func<IGuestFreeze?, Task<T>> work, CancellationToken ct)
+    {
+        var folders = For(key);
+        var vm = Entry(folders, key);
+        await vm.Gate.WaitAsync(ct);
+        try
+        {
+            return await work(vm.Current is { Vmm.Exited.IsCompleted: false } boot ? new GuestFreeze(this, vm, boot) : null);
+        }
+        finally
+        {
+            vm.Gate.Release();
+        }
+    }
+
+    /// <summary>A service exec as root from the lower, to its end within <paramref name="ct"/>: its exit code (null: the guest gave none).</summary>
+    private async Task<int?> RunRootAsync(Vm vm, IVmm vmm, IReadOnlyList<string> argv, CancellationToken ct)
+    {
+        await using var pending = await PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.ForRoot(argv), [], "/", ExecKind.Service, ct);
+        await using var session = await pending.StartAsync(ct);
+        await DrainAsync(session, ct);
+        return await session.ExitCodeAsync(ct);
+    }
+
+    /// <summary>What a service exec may end with that is not an exit code: the guest gone, a broken stream, a refusal, its bound.</summary>
+    private static bool IsExecFailure(Exception e) =>
+        e is IOException or SocketException or OperationCanceledException or GuestProtocolException or MachineExecRefusedException or TimeoutException;
+
+    /// <summary>
+    /// One running machine's workspace, frozen for a copy and thawed after it, under the machine's gate (<see cref="HoldAsync{T}"/>). A
+    /// thaw that does not answer that it thawed kills the VMM: a frozen guest is never left running.
+    /// </summary>
+    private sealed class GuestFreeze(MicroVmBackend backend, Vm vm, Boot boot) : IGuestFreeze
+    {
+        public async Task<FreezeOutcome> FreezeAsync()
+        {
+            using var bound = new CancellationTokenSource(FreezeTimeout, backend._time);
+            try
+            {
+                if (await backend.RunRootAsync(vm, boot.Vmm, [Sync, "-f", MachineProfile.WorkspacePath], bound.Token) is not 0) return FreezeOutcome.NotFrozen;
+            }
+            catch (Exception e) when (IsExecFailure(e))
+            {
+                // No freeze was asked for.
+                return FreezeOutcome.NotFrozen;
+            }
+            try
+            {
+                return await backend.RunRootAsync(vm, boot.Vmm, [Fsfreeze, "-f", MachineProfile.WorkspacePath], bound.Token) switch
+                {
+                    0 => FreezeOutcome.Frozen,
+                    null => FreezeOutcome.Unknown,
+                    _ => FreezeOutcome.NotFrozen,
+                };
+            }
+            catch (Exception e) when (IsExecFailure(e))
+            {
+                return FreezeOutcome.Unknown;
+            }
+        }
+
+        public async Task<bool> ThawAsync()
+        {
+            using (var bound = new CancellationTokenSource(FreezeTimeout, backend._time))
+            {
+                try
+                {
+                    if (await backend.RunRootAsync(vm, boot.Vmm, [Fsfreeze, "-u", MachineProfile.WorkspacePath], bound.Token) is 0) return true;
+                }
+                catch (Exception e) when (IsExecFailure(e))
+                {
+                }
+            }
+            backend._log.LogWarning("The workspace of the machine for {Workspace} could not be thawed after a copy, so its VMM is killed", vm.Key);
+            if (!boot.Vmm.Exited.IsCompleted) await backend.EndAsync(vm, boot);
+            return false;
+        }
+    }
 
     /// <summary>guest-busy, as root from the lower: 0 left running in the commands' cgroup (Podman's pause process aside). Throws when it cannot say.</summary>
     public async Task<bool> OnlyInfrastructureAsync(string id, CancellationToken ct)

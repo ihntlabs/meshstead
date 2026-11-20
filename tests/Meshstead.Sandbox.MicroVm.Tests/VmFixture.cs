@@ -25,12 +25,17 @@ internal sealed class RecordingLauncher(IVmmLauncher inner) : IVmmLauncher
     }
 }
 
-/// <summary>The test's own computer checks: KVM as given (the real probe in the KVM rows), and bounds that fit (a test host has no container cap).</summary>
-internal sealed class TestMicroVmHost(IVmmLauncher launcher, Func<SandboxSettings, string?>? kvm = null, BoundsReport? bounds = null) : IMicroVmHost
+/// <summary>
+/// The test's own computer checks: KVM as given (the real probe in the KVM rows), bounds that fit (a test host has no container cap), and
+/// the free space a row gives (the real one otherwise).
+/// </summary>
+internal sealed class TestMicroVmHost(IVmmLauncher launcher, Func<SandboxSettings, string?>? kvm = null, BoundsReport? bounds = null,
+    Func<string, long>? freeBytes = null) : IMicroVmHost
 {
     public string? KvmProblem(SandboxSettings settings) => kvm?.Invoke(settings);
     public BoundsReport Bounds(SandboxSettings settings) => bounds ?? new BoundsReport(null, []);
     public IVmmLauncher Launcher { get; } = launcher;
+    public long FreeBytes(string path) => freeBytes?.Invoke(path) ?? new DriveInfo(path).AvailableFreeSpace;
 }
 
 /// <summary>Every line the service logged, formatted (the rows read what a log says, and that it says nothing a guest wrote).</summary>
@@ -92,13 +97,13 @@ internal sealed class VmRig : IAsyncDisposable
     /// root.json (the image id and PATH are a test's), and small disks.
     /// </summary>
     public static async Task<VmRig> FakeAsync(FakeLauncher fake, TimeProvider time, IRunnerDelays? delays = null, string? egressFolder = null,
-        string? prefix = null, Action<SandboxSettings>? change = null, BackendChoice? choice = null)
+        string? prefix = null, Action<SandboxSettings>? change = null, BackendChoice? choice = null, Func<string, long>? freeBytes = null)
     {
         var egress = egressFolder ?? SandboxEgressArgs.NewFolder();
         var settings = NewSettings(egress, Path.Join(egress, "vm"), prefix ?? NewPrefix());
         change?.Invoke(settings);
         WriteRootJson(settings.VmFolder, FakeImageId);
-        return await StartAsync(settings, new RecordingLauncher(fake), time, delays, kvm: null, ownFolder: egressFolder is null, choice);
+        return await StartAsync(settings, new RecordingLauncher(fake), time, delays, kvm: null, ownFolder: egressFolder is null, choice, freeBytes);
     }
 
     /// <summary>
@@ -154,14 +159,14 @@ internal sealed class VmRig : IAsyncDisposable
     }
 
     private static async Task<VmRig> StartAsync(SandboxSettings settings, RecordingLauncher launcher, TimeProvider time, IRunnerDelays? delays,
-        Func<SandboxSettings, string?>? kvm, bool ownFolder, BackendChoice? choice = null)
+        Func<SandboxSettings, string?>? kvm, bool ownFolder, BackendChoice? choice = null, Func<string, long>? freeBytes = null)
     {
         MicroVmSettings.Problems(settings).ShouldBeEmpty("the rig's settings");
         var options = Options.Create(settings);
         var egress = new EgressSockets(options, new VmEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var log = new LogLines();
-        var runner = new MicroVmSandboxRunner(options, egress, delays ?? new NoRunnerDelays(), time, new TestMicroVmHost(launcher, kvm), log, choice);
+        var runner = new MicroVmSandboxRunner(options, egress, delays ?? new NoRunnerDelays(), time, new TestMicroVmHost(launcher, kvm, freeBytes: freeBytes), log, choice);
         await runner.StartAsync(CancellationToken.None);
         return new VmRig(settings, runner, egress, launcher, log, ownFolder);
     }

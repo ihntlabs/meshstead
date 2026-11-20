@@ -371,7 +371,7 @@ public sealed class VmDecisionTests
     [InlineData("a stuck VMM is bounded, keeps its memory and gets no second child; a requested stop is not a crash")]
     [InlineData("a create that fails with its VMM stuck keeps its memory, and its key gets no second child")]
     [InlineData("a requested stop is not logged as an unasked end, even when its machine has a new VMM by then")]
-    [InlineData("the status says the backend is a preview; a checkpoint fails and its command still runs")]
+    [InlineData("the status says the backend is a preview with no network; a checkpoint is made, and its command runs")]
     public async Task the_host_decides_for_a_microvm(string row)
     {
         switch (row)
@@ -387,7 +387,7 @@ public sealed class VmDecisionTests
             case "a stuck VMM is bounded, keeps its memory and gets no second child; a requested stop is not a crash": await Stuck(); break;
             case "a create that fails with its VMM stuck keeps its memory, and its key gets no second child": await FailedCreateStuck(); break;
             case "a requested stop is not logged as an unasked end, even when its machine has a new VMM by then": await RequestedStopAfterReplacement(); break;
-            case "the status says the backend is a preview; a checkpoint fails and its command still runs": await Preview(); break;
+            case "the status says the backend is a preview with no network; a checkpoint is made, and its command runs": await Preview(); break;
             default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
         }
     }
@@ -830,18 +830,19 @@ public sealed class VmDecisionTests
     private static async Task Preview()
     {
         var fake = new FakeLauncher();
-        await using var rig = await VmRig.FakeAsync(fake, new SteppedClock());
+        await using var rig = await VmRig.FakeAsync(fake, new SteppedClock(), freeBytes: _ => 100L << 30);
         var key = VmRig.NewKey(MachineKind.Person);
 
-        var result = await rig.Runner.RunAsync(Spec(key) with { Checkpoint = CheckpointId.ForTurn(Guid.NewGuid()) }, Ct).WaitAsync(Bound, Ct);
+        var checkpoint = CheckpointId.ForTurn(Guid.NewGuid());
+        var result = await rig.Runner.RunAsync(Spec(key) with { Checkpoint = checkpoint }, Ct).WaitAsync(Bound, Ct);
 
-        result.End.ShouldBe(RunEnd.Exited, "a command whose checkpoint could not be made did not run");
-        result.Checkpoint.ShouldBe(CheckpointState.Failed, "a microVM's checkpoint was said to be made (it has no undo points yet)");
+        result.End.ShouldBe(RunEnd.Exited, "a command with a checkpoint did not run");
+        result.Checkpoint.ShouldBe(CheckpointState.Created, "a microVM's checkpoint was not made");
+        (await rig.Backend.Workspaces.HasAsync(key, checkpoint, Timeout, Ct)).ShouldBeTrue("the undo point is not there");
         (await rig.Backend.Workspaces.HasAsync(key, CheckpointId.ForTurn(Guid.NewGuid()), Timeout, Ct)).ShouldBeFalse();
-        Directory.Exists(rig.Folders(key).Checkpoints).ShouldBeFalse("an undo point's folder was made");
         var status = await rig.Runner.StatusAsync(Ct);
-        status.Warnings.ShouldContain(MicroVmBackend.PreviewWarning);
-        MicroVmBackend.PreviewWarning.ShouldBe("microVM preview: no undo yet.");
+        status.Warnings.ShouldNotContain(w => w.Contains("undo", StringComparison.OrdinalIgnoreCase), "the status still says there is no undo");
+        status.Warnings.ShouldNotContain(w => w.Contains("network", StringComparison.OrdinalIgnoreCase), "the status still says there is no network");
         status.ImagePresent.ShouldBeTrue("control: the root image is there");
         rig.Audit().ShouldBeEmpty();
     }

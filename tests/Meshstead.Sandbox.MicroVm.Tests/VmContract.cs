@@ -9,8 +9,8 @@ using Microsoft.Extensions.Logging;
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
-/// The contract rows (<c>tests/Shared/SandboxContract/</c>) on the microVM backend, as far as this step wires them (the exec and the
-/// file rows; the rest, and the suite in the service's own container, are the plan's T7): the sandbox service as it is deployed (the
+/// The contract rows (<c>tests/Shared/SandboxContract/</c>) on the microVM backend, as far as the steps so far wire them (the exec,
+/// file and checkpoint rows; the rest, and the suite in the service's own container, are the plan's T7): the sandbox service as it is deployed (the
 /// public host builder with <c>Sandbox:Backend=microvm</c>), on this computer's KVM with the kit's root image, with its own prefix. The one
 /// thing replaced is the doctor (a test host has no container cap); the KVM probe and the launcher are the product's.
 /// Every machine folder it made is removed when it is disposed.
@@ -86,4 +86,10 @@ public sealed class VmManifestContract(KvmFixture kvm) : ManifestContract
 {
     protected override Task<ContractFixture> StartAsync() => VmContractFixture.StartAsync(kvm);
     protected override Task<ContractFixture> StartOutOfTimeAsync() => VmContractFixture.StartAsync(kvm, manifestMilliseconds: 1);
+}
+
+[Collection("kvm")]
+public sealed class VmCheckpointContract(KvmFixture kvm) : CheckpointContract
+{
+    protected override Task<ContractFixture> StartAsync() => VmContractFixture.StartAsync(kvm);
 }
