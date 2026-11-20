@@ -2,11 +2,18 @@
 # Puts a workspace microVM to sleep: run by the host as root in the guest (cgroup infra). Gives the freed blocks of every disk
 # back to the host (the images are sparse), writes everything out, remounts read-only (clean journals, so the next boot does
 # not replay them) and powers off. The host gives it 5 s, then kills the VMM (a frozen file system hangs fstrim and sync).
-# Commands from the read-only root only. (The image has no poweroff program: it has no init system; the kernel powers off.)
+# The host runs it as `<the lower's loader> <the lower's bash> <this script in the lower>`, never by its #! line, and every
+# command here comes from the read-only root through the lower's own loader (`run`): a lower binary started by its path would
+# still take its loader from the merged root, which the layer can change. (The image has no poweroff program: it has no init
+# system; the kernel powers off.)
 set -u
 RO=/run/meshstead/ro
-"$RO"/usr/sbin/fstrim -a
-"$RO"/usr/bin/sync
+if [ -e "$RO"/lib64/ld-linux-x86-64.so.2 ]; then ld=/lib64/ld-linux-x86-64.so.2 triplet=x86_64-linux-gnu
+else ld=/lib/ld-linux-aarch64.so.1 triplet=aarch64-linux-gnu; fi
+lower=("$RO$ld" --inhibit-cache --library-path "$RO/lib/$triplet:$RO/usr/lib/$triplet")
+run() { "${lower[@]}" "$RO$1" "${@:2}"; }
+run /usr/sbin/fstrim -a
+run /usr/bin/sync
 echo u > /proc/sysrq-trigger
-( "$RO"/usr/bin/timeout 1 "$RO"/usr/bin/grep -q -m1 'Emergency Remount complete' /dev/kmsg ) 2>/dev/null
+( run /usr/bin/timeout 1 "${lower[@]}" "$RO"/usr/bin/grep -q -m1 'Emergency Remount complete' /dev/kmsg ) 2>/dev/null
 echo o > /proc/sysrq-trigger

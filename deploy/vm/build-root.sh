@@ -35,6 +35,9 @@ id=$("$podman" image inspect --format '{{.Id}}' -- "$image") || die "no image $i
 [ "$(label meshstead.system-paths)" = root ] || die "$image does not say its system paths are root's (meshstead.system-paths=root)"
 [ "$(label meshstead.guest-root)" = 1 ] || die "$image has no guest agent (no label meshstead.guest-root=1); build deploy/vm/guest-root.Dockerfile on it"
 labels=$("$podman" image inspect --format '{{json .Labels}}' -- "$image")
+# The image's environment: the service gives every command the image's PATH from it, as a container gets its image's.
+env=$("$podman" image inspect --format '{{json .Config.Env}}' -- "$image")
+[[ $env == \[*\] ]] || die "unexpected image environment: $env"
 
 mnt=$("$podman" image mount -- "$image")
 trap '"$podman" image unmount -- "$image" >/dev/null 2>&1 || true' EXIT
@@ -64,7 +67,7 @@ cap_of() { /usr/sbin/debugfs -R "ea_get -x $1 security.capability" -- "$out" 2>/
 [ "$(cap_of /usr/bin/newgidmap)" = 0100000240000000000000000000000000000000 ] \
   || die "newgidmap lost its file capability (cap_setgid=ep) in the image: got '$(cap_of /usr/bin/newgidmap)'"
 
-printf '{"imageId":"%s","labels":%s}\n' "$id" "$labels" > "$shared/root.json.partial"
+printf '{"imageId":"%s","labels":%s,"env":%s}\n' "$id" "$labels" "$env" > "$shared/root.json.partial"
 /usr/bin/sync -f -- "$out"
 /usr/bin/mv -f -- "$out" "$shared/root.img"
 /usr/bin/mv -f -- "$shared/root.json.partial" "$shared/root.json"

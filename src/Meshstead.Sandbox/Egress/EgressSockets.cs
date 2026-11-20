@@ -82,7 +82,20 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         lock (_gate) return _listening.ContainsKey(key);
     }
 
-    private string Folder(string key) => _placement.FolderPath(Checked(key));
+    /// <summary>
+    /// The key's folder as the placement gives it, which must be inside the egress folder: the service deletes and makes that folder,
+    /// so a placement must never name one elsewhere.
+    /// </summary>
+    private string Folder(string key)
+    {
+        var folder = Path.GetFullPath(_placement.FolderPath(Checked(key)));
+        return folder.StartsWith(_directory.TrimEnd('/') + "/", StringComparison.Ordinal)
+            ? folder
+            : throw new InvalidOperationException("A workspace's network socket folder must be inside the egress folder.");
+    }
+
+    /// <summary>The microVMs' folder in the egress folder by default (<see cref="SandboxSettings.VmDirectory"/>): not a stray entry.</summary>
+    internal const string VmFolderName = "vm";
 
     /// <summary>The key, when it is a workspace key: its folder's name, so no other name (<c>..</c>, a slash) can reach another path.</summary>
     private static string Checked(string key) =>
@@ -185,7 +198,7 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
             {
                 if (!WorkspaceKey.IsValid(entry.Name))
                 {
-                    others++;
+                    if (entry.Name != VmFolderName) others++;
                     continue;
                 }
                 // A link to a folder is a DirectoryInfo, and deleting it deletes the link, never what it points at.

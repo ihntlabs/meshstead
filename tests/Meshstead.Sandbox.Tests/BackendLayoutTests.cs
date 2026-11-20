@@ -160,6 +160,36 @@ public sealed class BackendLayoutTests
     }
 
     /// <summary>
+    /// The host's types that may name the microVM backend, by full name: the registration, and the microVM runner, which keeps the
+    /// backend's namespace (and its log category with it) in the host's assembly. Each must still name it.
+    /// </summary>
+    private static readonly Dictionary<string, string> VmRegistration = new(StringComparer.Ordinal)
+    {
+        ["Meshstead.Sandbox.SandboxHost"] = "the registration: it makes the microVM placement, the computer's checks and the microVM runner",
+        ["Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner"] =
+            "the microVM runner: a SandboxRunner that checks KVM and the bounds, and makes the microVM backend, the workspace machines and the checkpoints",
+    };
+
+    /// <summary>
+    /// No type of the host's assembly but <see cref="VmRegistration"/> names a type of the microVM backend: one of its assembly, or one of
+    /// the host's own in its namespace (the microVM runner). The same scan as the container backend's: the neutral host reaches a
+    /// backend only through the seam, and the container runner never reaches the microVM one. Control: the registration does name it.
+    /// </summary>
+    [Fact]
+    public void no_neutral_host_type_names_the_microvm_backend()
+    {
+        var backend = typeof(Meshstead.Sandbox.MicroVm.VmEgressPlacement).Assembly;
+        var host = typeof(SandboxHost).Assembly;
+        backend.GetName().Name.ShouldBe(MicroVm);
+        typeof(Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner).Assembly.ShouldBe(host, "control: the microVM runner is the host's");
+        var names = Users(host, t => t.Assembly == backend || (t.Assembly == host && t.Namespace == MicroVm));
+        names.Keys.Where(t => !VmRegistration.ContainsKey(t))
+            .Select(t => $"{t}: {string.Join(", ", names[t].Order(StringComparer.Ordinal).Take(3))}")
+            .Order(StringComparer.Ordinal).ShouldBeEmpty("a neutral host type names the microVM backend");
+        VmRegistration.Keys.Where(t => !names.ContainsKey(t)).ShouldBeEmpty("an exception that no longer names the backend: drop it from the list");
+    }
+
+    /// <summary>
     /// <c>deploy/sandbox.Dockerfile</c> copies each project the sandbox references (and the sandbox), no other: its project file before
     /// the restore, its sources between the restore and the publish. A reference added without its two lines fails the image's restore.
     /// </summary>

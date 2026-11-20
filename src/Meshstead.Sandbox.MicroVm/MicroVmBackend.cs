@@ -1,0 +1,621 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net.Sockets;
+using System.Text;
+using Meshstead.GuestProtocol;
+using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Protocol;
+using Microsoft.Extensions.Logging;
+
+namespace Meshstead.Sandbox.MicroVm;
+
+/// <summary>
+/// The machine lifecycle on microVMs (the plan's sections 3 and 5): one cloud-hypervisor per running machine, a direct child of the sandbox service
+/// (<see cref="IVmmLauncher"/>, <see cref="VmmProcess"/> in the product), booted from the shared read-only root with the key's own
+/// workspace image and (for a person's or a room's machine) its own writable layer, and driven only through its guest agent with the
+/// boot's secret. It decides nothing: the host holds the key locks, admission, the idle policy and the start pass, and calls this in
+/// the order it needs.
+/// <para>
+/// A machine is its folder (<see cref="MachineFolders"/>, named by a hash of the prefix and the key) with a record
+/// (<see cref="MachineRecord"/>, written once its first boot answered) and, while it runs, its VMM in this backend's table. Running
+/// means a VMM spawned here that is not yet reaped; a machine with a record and no such VMM is stopped (after the service's own
+/// restart every kept machine is). The id the host holds is the folder's name, so an exec maps it to the key's machine here.
+/// </para>
+/// <para>
+/// Every VMM's end has a cause: asked for by the backend (a stop, a removal, a failed start, the service's end), or not (it exited by
+/// itself, or something killed it), which is logged in one line with its exit status or signal and never anything the guest wrote. A
+/// command in flight then ends lost, and the key's next command boots the machine again. A kill whose reap does not come within its
+/// bound leaves the machine stuck: it still counts as running (its memory stays reserved), no second VMM is ever spawned for its key,
+/// and the stop or removal that asked says it could not confirm it.
+/// </para>
+/// </summary>
+internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
+{
+    /// <summary>A stop's and a removal's whole bound, as the container backend's: guest-sleep and the exit, then a kill and the reap.</summary>
+    public static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>How long a VMM has from guest-sleep's start to its exit before it is killed.</summary>
+    public static readonly TimeSpan SleepGrace = TimeSpan.FromSeconds(5);
+    /// <summary>How long a killed VMM has to be reaped before its machine is called stuck.</summary>
+    public static readonly TimeSpan ReapWait = TimeSpan.FromSeconds(5);
+    /// <summary>How long a booting guest has to answer the first Hello (a boot takes well under a second).</summary>
+    public static readonly TimeSpan HelloTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>The commands' cgroup's memory events, as a process in the guest sees them (guest-init makes <c>work</c>).</summary>
+    public const string MemoryEvents = "/sys/fs/cgroup/work/memory.events";
+
+    public const string PreviewWarning = "microVM preview: no network and no undo yet.";
+    public const string TakenOver = "This machine was stopped because its guest agent was taken over; an administrator must look at the log.";
+    public const string Unmountable = "This workspace's disk could not be mounted; restore an undo point or delete the workspace.";
+    public const string NoAnswer = "The workspace's machine did not answer as it started, so nothing was run in it.";
+    public const string EndedAsItStarted = "The workspace's machine ended as it started.";
+    public const string AlreadyRunning = "The workspace's machine is running already; no second one is started for it.";
+
+    private const long MiB = 1024 * 1024;
+
+    private readonly SandboxSettings _settings;
+    private readonly string _vm;
+    private readonly IVmmLauncher _launcher;
+    private readonly IRunnerDelays _delays;
+    private readonly TimeProvider _time;
+    private readonly ILogger _log;
+    private readonly VmWorkspaceStore _store;
+    private readonly VmEgressPlacement _egress;
+    /// <summary>One entry per machine folder this backend has touched, by its name (the host's machine id).</summary>
+    private readonly ConcurrentDictionary<string, Vm> _machines = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Keys whose guest agent was taken over (a stub of the plan's quarantine: in memory, so it lasts until the service restarts; the
+    /// next step keeps it on disk). Nothing is booted for them.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, byte> _taken = new(StringComparer.Ordinal);
+
+    public MicroVmBackend(SandboxSettings settings, IVmmLauncher launcher, IRunnerDelays delays, TimeProvider time, ILogger log)
+    {
+        _settings = settings;
+        _vm = Path.GetFullPath(settings.VmFolder);
+        _launcher = launcher;
+        _delays = delays;
+        _time = time;
+        _log = log;
+        _store = new VmWorkspaceStore(settings, _vm);
+        _egress = new VmEgressPlacement(settings);
+    }
+
+    public string Name => "microvm";
+
+    public string MemoryEventsPath => MemoryEvents;
+
+    /// <summary>A machine's guest RAM and the VMM's own overhead.</summary>
+    public long ReserveBytes => (_settings.MemoryMb + (long)VmmArgv.VmmOverheadMb) * MiB;
+
+    public IWorkspaceStore Workspaces => _store;
+
+    public IEgressPlacement Egress => _egress;
+
+    /// <summary>The root image's presence and whether its machines can have containers inside; and that this backend is a preview.</summary>
+    public Task<BackendStatus> StatusAsync(CancellationToken ct)
+    {
+        try
+        {
+            var root = RootImage.Read(_vm);
+            return Task.FromResult(new BackendStatus(true, root.Containers, [PreviewWarning]));
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(new BackendStatus(false, false, [PreviewWarning]));
+        }
+    }
+
+    public IDecision Begin(bool pass) => new RootOfThisDecision(pass, () => RootImage.Read(_vm), _log);
+
+    private MachineFolders For(string key) => MachineFolders.For(_vm, _settings.Prefix, key);
+
+    private Vm Entry(MachineFolders folders, string key) => _machines.GetOrAdd(folders.Id16, _ => new Vm(folders, key));
+
+    /// <summary>A machine as this backend looked at it, with its record, for a later comparison.</summary>
+    private sealed record VmLook(string Id, string? Key, MachineState State, long ReservedBytes, MachineRecord Record)
+        : MachineLook(Id, Key, State, null, ReservedBytes);
+
+    /// <summary>
+    /// Every machine of this install's: a folder whose stored key hashes to its name under this prefix, with a record or a running VMM.
+    /// A folder that is not this install's, or holds a workspace only, is not a machine and is not listed (nothing of it is touched).
+    /// </summary>
+    public Task<IReadOnlyList<MachineLook>> ListAsync(CancellationToken ct)
+    {
+        var looks = new List<MachineLook>();
+        var k = Path.Combine(_vm, "k");
+        if (!Directory.Exists(k)) return Task.FromResult<IReadOnlyList<MachineLook>>(looks);
+        foreach (var folder in Directory.EnumerateDirectories(k))
+        {
+            var name = Path.GetFileName(folder);
+            if (!MachineFolders.IsId16(name)) continue;
+            var folders = MachineFolders.ForId(_vm, name);
+            if (_store.OwnKey(folders) is not { } key) continue;
+            var running = IsRunning(name);
+            if (!running && !File.Exists(folders.RecordFile)) continue;
+            looks.Add(new MachineLook(name, key, running ? MachineState.Running : MachineState.Stopped, null, ReserveBytes));
+        }
+        return Task.FromResult<IReadOnlyList<MachineLook>>(looks);
+    }
+
+    /// <summary>
+    /// The key's machine: null when its folder holds no machine. A folder whose stored key is another's is refused
+    /// (<see cref="ForeignMachineFolderException"/>). Running while its VMM is (stuck included); otherwise stopped.
+    /// </summary>
+    public Task<MachineLook?> LookAsync(string key, CancellationToken ct)
+    {
+        var folders = For(key);
+        MachineKeyFile.Check(folders, key);
+        var running = IsRunning(folders.Id16);
+        var record = MachineRecord.Read(folders) ?? (running ? MachineRecord.Invalid : null);
+        if (record is null) return Task.FromResult<MachineLook?>(null);
+        return Task.FromResult<MachineLook?>(new VmLook(folders.Id16, key, running ? MachineState.Running : MachineState.Stopped, ReserveBytes, record));
+    }
+
+    public Task<MachineLook?> LookAgainAsync(MachineLook listed, CancellationToken ct)
+    {
+        if (!MachineFolders.IsId16(listed.Id) || _store.OwnKey(MachineFolders.ForId(_vm, listed.Id)) is not { } key) return Task.FromResult<MachineLook?>(null);
+        return LookAsync(key, ct);
+    }
+
+    /// <summary>
+    /// <c>machine record</c> for a record that cannot be read, <c>profile</c> for another kind, and for a kept machine
+    /// <c>root image</c> when it was made from another root image than the current one (never <c>containers</c>: a microVM has no such
+    /// flag). A pass that cannot read the root image compares the rest only.
+    /// </summary>
+    public async Task<string?> DifferenceAsync(MachineLook machine, MachineWant want, IDecision decision, CancellationToken ct)
+    {
+        var record = (machine as VmLook)?.Record ?? throw new ArgumentException("Only a machine this backend looked at can be compared.", nameof(machine));
+        if (ReferenceEquals(record, MachineRecord.Invalid)) return "machine record";
+        if (record.Kind != MachineRecord.KindName(want.Kind)) return "profile";
+        if (!want.Kept) return null;
+        return await Root(decision).GetAsync(ct) is { } root && root.ImageId != record.ImageId ? "root image" : null;
+    }
+
+    /// <summary>
+    /// Makes and boots the key's machine: the workspace (its image made when the key has none), a fresh layer for a person's or a
+    /// room's, the host's socket (<paramref name="beforeMachine"/>), then the VMM and its first Hello; the record once it answered. A
+    /// failure ends the VMM (and waits for its reap) and removes the layer it made before it throws.
+    /// </summary>
+    public async Task<string> CreateAsync(MachineWant want, IDecision decision, Func<Task> beforeMachine, CancellationToken ct)
+    {
+        if (_taken.ContainsKey(want.Key)) throw new InvalidOperationException(TakenOver);
+        var root = await Root(decision).RequiredAsync(ct);
+        var folders = For(want.Key);
+        var vm = Entry(folders, want.Key);
+        await vm.Gate.WaitAsync(ct);
+        try
+        {
+            if (vm.Vmm is { Exited.IsCompleted: false }) throw new InvalidOperationException(AlreadyRunning);
+            await _store.EnsureAsync(want.Key, ct);
+            if (File.Exists(folders.RecordFile)) throw new InvalidOperationException("The workspace's machine is there already.");
+            var layer = HasLayer(want.Kind);
+            if (layer)
+            {
+                // No record, so any layer here is a leftover of a make that never booted: never a machine's.
+                File.Delete(folders.LayerImage);
+                await MachineFolders.CreateSparseExt4(folders.LayerImage, _settings.LayerDiskGb, 0, ct);
+            }
+            await beforeMachine();
+            try
+            {
+                var vmm = await BootAsync(vm, Spec(folders, want.Kind), root, wake: false, ct);
+                try
+                {
+                    new MachineRecord(root.ImageId, MachineRecord.KindName(want.Kind), _time.GetUtcNow()).Write(folders);
+                }
+                catch
+                {
+                    await EndAsync(vm, vmm);
+                    throw;
+                }
+            }
+            catch
+            {
+                if (layer) DeleteQuietly(folders.LayerImage);
+                throw;
+            }
+            _log.LogInformation("Started the machine for {Workspace}", want.Key);
+            return folders.Id16;
+        }
+        finally
+        {
+            vm.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Boots a kept machine that matches. <see cref="MachineCannotStartException"/> (the host replaces it once) when it has no record or
+    /// layer, when its VMM exits before its guest answers, or on a second boot in a row whose guest does not answer in time; any other
+    /// failure (a first such time-out, a workspace that cannot be mounted, an older guest) is the command's error, the layer kept.
+    /// </summary>
+    public async Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct)
+    {
+        var folders = For(want.Key);
+        if (folders.Id16 != id) throw new ArgumentException("That machine is not the key's.", nameof(id));
+        if (_taken.ContainsKey(want.Key)) throw new MachineCannotStartException(TakenOver);
+        var root = await Root(decision).RequiredAsync(ct);
+        var vm = Entry(folders, want.Key);
+        await vm.Gate.WaitAsync(ct);
+        try
+        {
+            if (vm.Vmm is { Exited.IsCompleted: false }) throw new InvalidOperationException(AlreadyRunning);
+            if (MachineRecord.Read(folders) is null) throw new MachineCannotStartException("The machine has no record.");
+            if (HasLayer(want.Kind) && !File.Exists(folders.LayerImage)) throw new MachineCannotStartException("The machine's layer is missing.");
+            await BootAsync(vm, Spec(folders, want.Kind), root, wake: true, ct);
+        }
+        finally
+        {
+            vm.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Spawns the machine's VMM (its stale socket removed first) and binds its guest with the first Hello, within
+    /// <see cref="HelloTimeout"/>. Every failure ends the VMM first (a kill, and its reap waited for within <see cref="ReapWait"/>),
+    /// and then throws what it was for the host (see <see cref="StartAsync"/>). Under the machine's gate.
+    /// </summary>
+    private async Task<IVmm> BootAsync(Vm vm, VmmSpec spec, RootImage root, bool wake, CancellationToken ct)
+    {
+        VmSockets.RemoveStale(spec.Folders.VsockSocket);
+        var vmm = _launcher.Spawn(spec);
+        vm.Started(vmm, root.PathVariable);
+        _ = WatchAsync(vm, vmm);
+        Exception failure;
+        using (var hello = new CancellationTokenSource(HelloTimeout, _time))
+        using (var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, hello.Token))
+        {
+            // A VMM that exits ends the wait for its Hello at once.
+            _ = vmm.Exited.ContinueWith(_ =>
+            {
+                try { bound.Cancel(); } catch (ObjectDisposedException) { }
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            try
+            {
+                await _delays.BeforeHelloAsync().WaitAsync(bound.Token);
+                var answer = await GuestClient.HelloAsync(VmSockets.AgentPath(spec.Folders), vmm.Secret, bound.Token);
+                // The guest has read its secret (its agent answered with it): the disk it came on goes from the host now, not at the
+                // VMM's end. The VMM keeps the file open; nothing can open it by name again.
+                if (answer is HelloResult.Bound) File.Delete(spec.Folders.BootSecretImage);
+                if (answer is HelloResult.Bound { Hello: var said } && said.Protocol == GuestWire.Version && said.Workspace == WorkspaceState.Ok)
+                {
+                    vm.HelloFailures = 0;
+                    return vmm;
+                }
+                failure = answer switch
+                {
+                    // Never a heal: a new layer would not change what the guest speaks, or make its workspace disk mountable.
+                    HelloResult.Bound { Hello.Protocol: not GuestWire.Version } => new InvalidOperationException(RootImage.Outdated),
+                    HelloResult.Bound => new InvalidOperationException(Unmountable),
+                    _ => TakeOver(vm, spec.Folders),
+                };
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                await EndAsync(vm, vmm);
+                throw;
+            }
+            catch (Exception e)
+            {
+                // A VMM that just died may not be reaped yet when its connection breaks: a moment for the reap.
+                if (e is not OperationCanceledException) await Task.WhenAny(vmm.Exited, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None));
+                if (vmm.Exited.IsCompleted && !vm.Requested)
+                {
+                    // It exited by itself before its guest answered (the watch logs how): a guest that cannot boot. Replaced once.
+                    vm.HelloFailures = 0;
+                    failure = new MachineCannotStartException(EndedAsItStarted, e);
+                }
+                else if (e is OperationCanceledException)
+                {
+                    // Alive, and no answer in time: the layer stays. Only a second time in a row is a machine that cannot start (F16).
+                    vm.HelloFailures++;
+                    _log.LogWarning("The machine for {Workspace} did not answer within {Seconds} s as it started", vm.Key, HelloTimeout.TotalSeconds);
+                    if (wake && vm.HelloFailures >= 2)
+                    {
+                        vm.HelloFailures = 0;
+                        failure = new MachineCannotStartException(NoAnswer);
+                    }
+                    else failure = new TimeoutException(NoAnswer);
+                }
+                else failure = e;
+            }
+        }
+        await EndAsync(vm, vmm);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+        throw failure;
+    }
+
+    /// <summary>
+    /// The guest's agent answered the launcher's Hello as bound already: something other than this service had the boot's secret, so
+    /// the machine or its folder was compromised. Its layer goes, its record with it, and the key is not booted again by itself (here:
+    /// until the service restarts). One loud line. The VMM is ended by the caller.
+    /// </summary>
+    private Exception TakeOver(Vm vm, MachineFolders folders)
+    {
+        _taken[vm.Key] = 0;
+        DeleteQuietly(folders.LayerImage);
+        DeleteQuietly(folders.RecordFile);
+        _log.LogError("The guest agent of the machine for {Workspace} was taken over: something else had its boot secret. The machine was stopped, its layer discarded, and it is not started again until the sandbox restarts", vm.Key);
+        return new MachineCannotStartException(TakenOver, new GuestAlreadyBoundException());
+    }
+
+    /// <summary>
+    /// Stops the machine: guest-sleep as root from the lower (trim, sync, a clean remount, power off), the VMM's exit within
+    /// <see cref="SleepGrace"/>, else a kill; true once the reap confirms it, within the backend's own bound. A machine with no VMM
+    /// running is stopped already.
+    /// </summary>
+    public async Task<bool> StopConfirmedAsync(string id, string key)
+    {
+        if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm) return true;
+        if (!await vm.Gate.WaitAsync(RemoveTimeout)) return false;
+        try
+        {
+            if (!ReferenceEquals(vm.Vmm, vmm) || vmm.Exited.IsCompleted) return true;
+            vm.Requested = true;
+            var start = _time.GetTimestamp();
+            using (var grace = new CancellationTokenSource(SleepGrace, _time))
+            {
+                try
+                {
+                    await using var pending = await PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.Script(LowerHeads.GuestSleep), [], "/", ExecKind.Service, grace.Token);
+                    await using var session = await pending.StartAsync(grace.Token);
+                    await DrainAsync(session, grace.Token);
+                }
+                catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or GuestProtocolException or MachineExecRefusedException)
+                {
+                    // The power-off ends the connection under it; a guest that never answers is killed below.
+                }
+            }
+            var left = SleepGrace - _time.GetElapsedTime(start);
+            if (await ExitedWithinAsync(vmm, left > TimeSpan.Zero ? left : TimeSpan.Zero)) return Reaped(vmm);
+            return await EndAsync(vm, vmm);
+        }
+        finally
+        {
+            vm.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Removes the machine and its layer, never its workspace: a running VMM is killed (and its reap waited for within
+    /// <see cref="ReapWait"/>), then its layer and its record are deleted. False when its VMM is not reaped in time (stuck).
+    /// </summary>
+    public async Task<bool> RemoveAsync(string id, string? key)
+    {
+        if (!MachineFolders.IsId16(id)) return true;
+        var folders = MachineFolders.ForId(_vm, id);
+        if (key is not null && MachineFolders.Id16Of(_settings.Prefix, key) != id) throw new ArgumentException("That machine is not the key's.", nameof(id));
+        var vm = _machines.GetValueOrDefault(id);
+        if (vm is not null)
+        {
+            if (!await vm.Gate.WaitAsync(RemoveTimeout)) return false;
+            try
+            {
+                if (vm.Vmm is { Exited.IsCompleted: false } vmm && !await EndAsync(vm, vmm)) return false;
+                DeleteMachine(folders);
+            }
+            finally
+            {
+                vm.Gate.Release();
+            }
+        }
+        else DeleteMachine(folders);
+        return true;
+    }
+
+    /// <summary>What makes the machine, beside its workspace: its layer and its record (and a boot secret a crash may have left).</summary>
+    private static void DeleteMachine(MachineFolders folders)
+    {
+        File.Delete(folders.LayerImage + ".partial");
+        File.Delete(folders.LayerImage);
+        File.Delete(folders.RecordFile);
+        File.Delete(folders.BootSecretImage);
+    }
+
+    /// <summary>
+    /// Phase one of an exec: a connection to the machine's agent, its <c>CONNECT</c> and the boot's secret, under the budget. The agent's
+    /// commands get the profile's variables with the root image's <c>PATH</c>, in the workspace; a root exec runs its program from the
+    /// guest's read-only lower through the lower's loader (<see cref="LowerHeads"/>), in <c>/</c>, with nothing in its environment. A
+    /// machine with no VMM running, or one whose VMM is gone by the time the connection fails, refuses it
+    /// (<see cref="MachineExecRefusedException"/>, with the cause).
+    /// </summary>
+    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    {
+        if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm)
+            throw new MachineExecRefusedException("The machine is not running.", new IOException("The workspace's machine is not running."));
+        if (_taken.ContainsKey(vm.Key))
+            throw new MachineExecRefusedException("The machine was taken over.", new InvalidOperationException(TakenOver));
+        return user == ExecUser.Root
+            ? PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.ForRoot(argv), [], "/", kind, budget)
+            : PrepareAsync(vm, vmm, ExecUser.Agent, argv, MachineProfile.Variables(MachineProfile.KindOf(vm.Key), vm.PathVariable).ToList(),
+                MachineProfile.WorkspacePath, kind, budget);
+    }
+
+    private static async Task<IPendingExec> PrepareAsync(Vm vm, IVmm vmm, ExecUser user, IReadOnlyList<string> argv, IReadOnlyList<string> env,
+        string cwd, ExecKind kind, CancellationToken budget)
+    {
+        try
+        {
+            return new VmPendingExec(await GuestClient.PrepareExecAsync(VmSockets.AgentPath(vm.Folders), vmm.Secret, user, argv, env, budget, cwd), kind);
+        }
+        catch (Exception e) when (e is IOException or SocketException && !budget.IsCancellationRequested)
+        {
+            // A machine whose VMM just ended may not have been reaped yet: a moment for the reap, then the refusal says so.
+            await Task.WhenAny(vmm.Exited, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None));
+            if (vmm.Exited.IsCompleted) throw new MachineExecRefusedException("The machine is not running.", e);
+            throw;
+        }
+    }
+
+    public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(!IsRunning(id));
+
+    /// <summary>guest-busy, as root from the lower: 0 left running in the commands' cgroup (Podman's pause process aside). Throws when it cannot say.</summary>
+    public async Task<bool> OnlyInfrastructureAsync(string id, CancellationToken ct)
+    {
+        if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm)
+            throw new InvalidOperationException("The machine is not running.");
+        using var bound = new CancellationTokenSource(RemoveTimeout, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+        await using var pending = await PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.Script(LowerHeads.GuestBusy), [], "/", ExecKind.Service, linked.Token);
+        await using var session = await pending.StartAsync(linked.Token);
+        var stdout = await DrainAsync(session, linked.Token);
+        if (await session.ExitCodeAsync(linked.Token) is not 0
+            || !int.TryParse(Encoding.ASCII.GetString(stdout).Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out var busy))
+            throw new InvalidOperationException("The machine could not say what runs in it.");
+        return busy == 0;
+    }
+
+    /// <summary>Not measured on microVMs yet (the plan's T11): false, as for a machine the backend cannot say about.</summary>
+    public Task<bool> OutOfProcessIdsAsync(string id, long over, CancellationToken ct) => Task.FromResult(false);
+
+    /// <summary>Not measured on microVMs yet (the plan's T11): every key is left out.</summary>
+    public Task<IReadOnlyDictionary<string, long?>> DiskBytesAsync(IReadOnlyCollection<string> keys) =>
+        Task.FromResult<IReadOnlyDictionary<string, long?>>(new Dictionary<string, long?>(StringComparer.Ordinal));
+
+    /// <summary>The service's end: every VMM is killed and its reap waited for, all within <see cref="ReapWait"/>; a stuck one is logged.</summary>
+    public async ValueTask DisposeAsync()
+    {
+        var running = _machines.Values.Select(vm => (vm, vmm: vm.Vmm)).Where(p => p.vmm is { Exited.IsCompleted: false }).ToList();
+        foreach (var (vm, vmm) in running)
+        {
+            vm.Requested = true;
+            vmm!.Kill();
+        }
+        var all = Task.WhenAll(running.Select(p => p.vmm!.Exited));
+        await Task.WhenAny(all, Task.Delay(ReapWait, _time));
+        foreach (var (vm, vmm) in running)
+            if (vmm!.Exited.IsCompleted) Reaped(vmm);
+            else _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck", vm.Key, vmm.Pid);
+    }
+
+    private bool IsRunning(string id) => _machines.TryGetValue(id, out var vm) && vm.Vmm is { Exited.IsCompleted: false };
+
+    /// <summary>
+    /// Kills the VMM (asked for: its end is not logged as unasked) and waits for its reap within <see cref="ReapWait"/>. True once it
+    /// is reaped; false when it is not (logged once: the machine is stuck, still counted as running, and its key gets no other VMM).
+    /// </summary>
+    private async Task<bool> EndAsync(Vm vm, IVmm vmm)
+    {
+        vm.Requested = true;
+        vmm.Kill();
+        if (await ExitedWithinAsync(vmm, ReapWait)) return Reaped(vmm);
+        _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck and keeps its memory", vm.Key, vmm.Pid);
+        return false;
+    }
+
+    private async Task<bool> ExitedWithinAsync(IVmm vmm, TimeSpan wait)
+    {
+        if (vmm.Exited.IsCompleted) return true;
+        if (wait <= TimeSpan.Zero) return false;
+        using var stop = new CancellationTokenSource();
+        var delay = Task.Delay(wait, _time, stop.Token);
+        var first = await Task.WhenAny(vmm.Exited, delay);
+        await stop.CancelAsync();
+        return first == vmm.Exited;
+    }
+
+    private static bool Reaped(IVmm vmm)
+    {
+        _ = vmm.DisposeAsync().AsTask();
+        return true;
+    }
+
+    /// <summary>
+    /// One line when the VMM ends, by its cause: <c>Requested</c> (the backend asked: a stop, a removal, a failed start, the service's
+    /// end), <c>Exited</c> (it exited by itself, its guest's own reboot included) or <c>Killed</c> (a signal this backend did not send).
+    /// Never anything the guest wrote.
+    /// </summary>
+    private async Task WatchAsync(Vm vm, IVmm vmm)
+    {
+        var exit = await vmm.Exited;
+        if (vm.Requested && ReferenceEquals(vm.Vmm, vmm))
+            _log.LogInformation("The machine for {Workspace} ended: {Cause}, exit status {Status}", vm.Key, VmEnd.Requested, exit.ExitCode);
+        else if (exit.Cause == VmmEnd.GuestRebooted)
+            _log.LogWarning("The machine for {Workspace} ended: {Cause}, its guest rebooted", vm.Key, VmEnd.Exited);
+        else if (exit.ExitCode > 128)
+            _log.LogWarning("The machine for {Workspace} ended: {Cause}, signal {Signal}", vm.Key, VmEnd.Killed, exit.ExitCode - 128);
+        else
+            _log.LogWarning("The machine for {Workspace} ended: {Cause}, exit status {Status}", vm.Key, VmEnd.Exited, exit.ExitCode);
+    }
+
+    /// <summary>A service exec's output to its end (stdout kept, at most 64 KiB; stderr dropped).</summary>
+    private static async Task<byte[]> DrainAsync(IExecSession session, CancellationToken ct)
+    {
+        var buffer = new byte[GuestLimits.OutputBytes];
+        using var stdout = new MemoryStream();
+        while (true)
+        {
+            var read = await session.ReadAsync(buffer, ct);
+            if (read.Stream == ExecStream.End) return stdout.ToArray();
+            if (read.Stream == ExecStream.Stdout && stdout.Length < GuestLimits.OutputBytes) stdout.Write(buffer, 0, read.Count);
+        }
+    }
+
+    private VmmSpec Spec(MachineFolders folders, MachineKind kind) => new(folders, kind switch
+    {
+        MachineKind.Person => GuestProfile.Person,
+        MachineKind.Room => GuestProfile.Room,
+        _ => GuestProfile.Scratch,
+    }, _settings.Cpus, _settings.MemoryMb, _settings.PidsLimit, _settings.TmpfsMb, Layer: HasLayer(kind));
+
+    /// <summary>A person's and a room's machine keep a layer (the overlay upper of <c>/</c>); a scratch machine's is a tmpfs.</summary>
+    private static bool HasLayer(MachineKind kind) => kind != MachineKind.Scratch;
+
+    private static void DeleteQuietly(string path)
+    {
+        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private static RootOfThisDecision Root(IDecision decision) =>
+        decision as RootOfThisDecision ?? throw new ArgumentException("Not a decision of this backend's.", nameof(decision));
+
+    /// <summary>Why a machine's VMM ended, as the log says it.</summary>
+    internal enum VmEnd { Requested, Exited, Killed }
+
+    /// <summary>One machine folder's entry: its gate (one lifecycle call at a time), its VMM, and what its boots have shown.</summary>
+    private sealed class Vm(MachineFolders folders, string key)
+    {
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public MachineFolders Folders { get; } = folders;
+        public string Key { get; } = key;
+        /// <summary>The last VMM spawned for the machine (reaped or not).</summary>
+        public IVmm? Vmm { get; private set; }
+        /// <summary>The <c>PATH</c> of the root image its VMM booted.</summary>
+        public string PathVariable { get; private set; } = "";
+        /// <summary>Whether this backend asked the current VMM to end.</summary>
+        public volatile bool Requested;
+        /// <summary>Boots in a row whose guest did not answer in time, the VMM alive.</summary>
+        public int HelloFailures;
+
+        public void Started(IVmm vmm, string path)
+        {
+            Requested = false;
+            Vmm = vmm;
+            PathVariable = path;
+        }
+    }
+
+    /// <summary>
+    /// The root image as <c>root.json</c> says now, read at most once per decision. A command's that cannot be read throws; a pass's is
+    /// null (logged), and the pass then removes no machine for its image.
+    /// </summary>
+    private sealed class RootOfThisDecision(bool pass, Func<RootImage> read, ILogger log) : IDecision
+    {
+        private readonly Lazy<RootImage?> _root = new(() =>
+        {
+            try
+            {
+                return read();
+            }
+            catch (Exception e) when (pass && e is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                log.LogWarning("Could not read the microVMs' root image: {ExceptionType}", e.GetType().Name);
+                return null;
+            }
+        });
+
+        public Task<RootImage?> GetAsync(CancellationToken ct) => Task.FromResult(_root.Value);
+
+        public async Task<RootImage> RequiredAsync(CancellationToken ct) =>
+            await GetAsync(ct) ?? throw new InvalidOperationException("The microVMs' root image could not be read.");
+    }
+}

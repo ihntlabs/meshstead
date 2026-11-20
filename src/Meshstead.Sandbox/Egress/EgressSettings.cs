@@ -16,7 +16,7 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
     /// <summary>The longest workspace key: <c>p-</c>, 32 hex digits, <c>-</c>, and an agent name of 32.</summary>
     internal const int LongestKey = 67;
     /// <summary>The container placement's socket name (<c>ContainerEgressPlacement.SocketName</c>), which the longest path is measured with.</summary>
-    internal const string SocketName = "egress.sock";
+    internal const string SocketName = EgressSocketNames.Container;
 
     public const string NoDirectory = "Sandbox:EgressDirectory must be set to a full path: the folder for the workspaces' network sockets.";
     public const string NestsWithPodman = "Sandbox:EgressDirectory must not be the Podman socket's folder, inside it, or hold it.";
@@ -47,8 +47,9 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
             yield break;
         }
         var directory = Normal(s.EgressDirectory);
+        // The container placement's socket path; the microVM backend's sockets are elsewhere, and measured by its own settings check.
         var bytes = Encoding.UTF8.GetByteCount(Path.Join(directory, new string('k', LongestKey), SocketName));
-        if (bytes > MaxSocketPathBytes) yield return TooLong(bytes);
+        if (bytes > MaxSocketPathBytes && !s.IsMicroVm) yield return TooLong(bytes);
 
         var onHost = string.IsNullOrEmpty(s.EgressDirectoryOnHost) ? directory : s.EgressDirectoryOnHost;
         if (!Path.IsPathFullyQualified(onHost))

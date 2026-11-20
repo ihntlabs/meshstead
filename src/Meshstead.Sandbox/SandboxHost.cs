@@ -1,6 +1,7 @@
 using Docker.DotNet;
 using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Containers;
+using Meshstead.Sandbox.MicroVm;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -11,7 +12,17 @@ public static class SandboxHost
     /// <summary>Kestrel's body limit: above the worst JSON escaping (<c>\u00XX</c>, 6 characters a byte) of the largest text.</summary>
     internal const long MaxRequestBodyBytes = 8 * 1024 * 1024;
 
-    public static WebApplicationBuilder CreateBuilder(string[] args) => CreateBuilder(args, AddEngineRunner);
+    public static WebApplicationBuilder CreateBuilder(string[] args) => CreateBuilder(args, AddRunner);
+
+    /// <summary>The backend's runner, as <c>Sandbox:Backend</c> names it: the microVM one for <c>microvm</c>, else the container one.</summary>
+    private static void AddRunner(WebApplicationBuilder builder)
+    {
+        if (IsMicroVm(builder)) AddMicroVmRunner(builder);
+        else AddEngineRunner(builder);
+    }
+
+    private static bool IsMicroVm(WebApplicationBuilder builder) =>
+        new SandboxSettings { Backend = builder.Configuration[$"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)}"] ?? SandboxSettings.BackendAuto }.IsMicroVm;
 
     /// <summary>A test host passes its own runner; nothing that needs the engine is registered then.</summary>
     internal static WebApplicationBuilder CreateBuilder(string[] args, Action<WebApplicationBuilder> addRunner)
@@ -21,7 +32,11 @@ public static class SandboxHost
             .Bind(builder.Configuration.GetSection(SandboxSettings.Section))
             .Validate(s => s.Token is { Length: >= SandboxSettings.MinTokenLength },
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Token)} is required and must be at least {SandboxSettings.MinTokenLength} characters.")
-            .Validate(s => !string.IsNullOrWhiteSpace(s.Endpoint),
+            .Validate(s => s.Backend is not null && (s.IsMicroVm || string.Equals(s.Backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(s.Backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase)),
+                $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.")
+            // The microVM backend runs no engine, so it needs none.
+            .Validate(s => s.IsMicroVm || !string.IsNullOrWhiteSpace(s.Endpoint),
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Endpoint)} is required: the engine's API socket, e.g. unix:///run/podman/podman.sock.")
             .Validate(s => s.ZipBytes >= 1,
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.ZipBytes)} must be at least 1 (it defaults to {Protocol.SandboxLimits.MaxZipBytes}).")
@@ -29,8 +44,13 @@ public static class SandboxHost
         // The egress settings (EgressSettings) stop the start too, each with a sentence naming it; then each workspace's network socket.
         builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
-        // Where the sockets are made is the backend's (containers, today the only one).
-        builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+        // Where the sockets are made is the backend's: in each microVM's own folder, or in a folder per key that Podman binds.
+        if (IsMicroVm(builder))
+        {
+            builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
+            builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+        }
+        else builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
         builder.Services.AddSingleton(sp => new EgressSockets(sp.GetRequiredService<IOptions<SandboxSettings>>(), sp.GetRequiredService<IEgressPlacement>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EgressSockets>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());
@@ -72,5 +92,32 @@ public static class SandboxHost
         services.AddHostedService(sp => sp.GetRequiredService<ContainerSandboxRunner>());
         // After the runner: hosted services start in order, so the engine has been checked when this reaps orphans.
         services.AddHostedService<IdleReaper>();
+    }
+
+    /// <summary>
+    /// The microVM runner, its startup checks and the idle reaper; no engine is made or asked. A test may replace
+    /// <see cref="IMicroVmHost"/> (the KVM and bounds checks, and the VMM launcher) or <see cref="IRunnerDelays"/> after this has run.
+    /// </summary>
+    private static void AddMicroVmRunner(WebApplicationBuilder builder)
+    {
+        var services = builder.Services;
+        services.TryAddSingleton<IMicroVmHost, MicroVmHost>();
+        services.TryAddSingleton<IRunnerDelays, NoRunnerDelays>();
+        services.AddSingleton<MicroVmSandboxRunner>();
+        services.AddSingleton<SandboxRunner>(sp => sp.GetRequiredService<MicroVmSandboxRunner>());
+        services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<MicroVmSandboxRunner>());
+        // The runner's StartAsync is the KVM and bounds check: the host does not start where a machine could run unbounded.
+        services.AddHostedService(sp => sp.GetRequiredService<MicroVmSandboxRunner>());
+        services.AddHostedService<IdleReaper>();
+    }
+
+    /// <summary>The microVM backend's settings (<see cref="MicroVmSettings"/>), each a sentence that stops the start.</summary>
+    private sealed class MicroVmSettingsCheck : IValidateOptions<SandboxSettings>
+    {
+        public ValidateOptionsResult Validate(string? name, SandboxSettings settings)
+        {
+            var wrong = MicroVmSettings.Problems(settings).ToList();
+            return wrong.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(wrong);
+        }
     }
 }

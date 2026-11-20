@@ -148,6 +148,16 @@ public interface IEgressPlacement
     UnixFileMode SocketMode { get; }
 }
 
+/// <summary>The socket names the placements use, where more than one project needs them.</summary>
+public static class EgressSocketNames
+{
+    /// <summary>
+    /// A workspace container's socket in its key's folder (<c>ContainerEgressPlacement.SocketName</c>), which the service's egress
+    /// settings also measure the longest socket path with.
+    /// </summary>
+    public const string Container = "egress.sock";
+}
+
 /// <summary>
 /// The machine lifecycle of one backend (containers, microVMs). The host owns every decision (the per-key locks, admission, idle
 /// policy, the start pass, the socket rules, the exec flow and its clocks); a backend only looks, compares, makes, starts, stops,

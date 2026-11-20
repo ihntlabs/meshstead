@@ -43,6 +43,13 @@ public sealed class MachineFolders
     public string Sock => Path.Combine(Root, "sock");
     public string Host => Path.Combine(Root, "host");
 
+    /// <summary>The workspace key this folder is for (<c>host/key</c>): compared on every open, since the folder's name is a hash.</summary>
+    public string KeyFile => Path.Combine(Host, "key");
+    /// <summary>The machine's record (<c>host/machine.json</c>, <see cref="MachineRecord"/>): there while the machine is, from its first boot.</summary>
+    public string RecordFile => Path.Combine(Host, "machine.json");
+    /// <summary>The workspace's undo points (<c>host/checkpoints/</c>): kept with the workspace, never with the machine.</summary>
+    public string Checkpoints => Path.Combine(Host, "checkpoints");
+
     public string WorkspaceImage => Path.Combine(Disks, "workspace.img");
     public string LayerImage => Path.Combine(Disks, "layer.img");
     /// <summary>
@@ -67,6 +74,18 @@ public sealed class MachineFolders
         if (!Path.IsPathFullyQualified(vmDirectory)) throw new ArgumentException("The VM folder must be a full path.", nameof(vmDirectory));
         return new MachineFolders(Path.TrimEndingDirectorySeparator(vmDirectory), Id16Of(prefix, key));
     }
+
+    /// <summary>The folders of an existing machine folder named <paramref name="id16"/> (<see cref="IsId16"/>), in <paramref name="vmDirectory"/>.</summary>
+    public static MachineFolders ForId(string vmDirectory, string id16)
+    {
+        if (!Path.IsPathFullyQualified(vmDirectory)) throw new ArgumentException("The VM folder must be a full path.", nameof(vmDirectory));
+        if (!IsId16(id16)) throw new ArgumentException("Not a machine folder's name.", nameof(id16));
+        return new MachineFolders(Path.TrimEndingDirectorySeparator(vmDirectory), id16);
+    }
+
+    /// <summary>Whether <paramref name="name"/> is a machine folder's name: 16 lower-case hex digits, nothing else.</summary>
+    public static bool IsId16(string? name) =>
+        name is { Length: 16 } && name.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f'));
 
     /// <summary>
     /// The first 16 hex digits of SHA-256 over the prefix, a NUL and the key: the name of a key's folder. The NUL keeps
@@ -103,12 +122,15 @@ public sealed class MachineFolders
     /// <summary>The program that makes a new ext4 image. Absolute: nothing the service runs resolves through PATH.</summary>
     public const string MkfsExt4 = "/usr/sbin/mkfs.ext4";
 
+    /// <summary>The program that edits a new image before any guest has seen it (its one edit: no <c>lost+found</c>).</summary>
+    public const string Debugfs = "/usr/sbin/debugfs";
+
     /// <summary>
     /// Makes a new sparse ext4 image of <paramref name="gb"/> GiB at <paramref name="path"/>, whose root folder belongs to
     /// <paramref name="ownerUid"/> (and the group of the same number). Written as <c>&lt;path&gt;.partial</c>, 0600, then renamed, so a
     /// half-made image never has the final name; an existing image is never replaced. The storage is a new sparse file, so it is
-    /// zeroed: mkfs neither writes the inode tables nor leaves them for the guest kernel to zero (which would allocate them). The folder
-    /// is fsynced after the rename. It relies on the caller holding the key's lock: two calls for one path at once are not safe.
+    /// zeroed: mkfs neither writes the inode tables nor leaves them for the guest kernel to zero (which would allocate them). Its root
+    /// folder holds nothing (no <c>lost+found</c>). The folder is fsynced after the rename. It relies on the caller holding the key's lock: two calls for one path at once are not safe.
     /// </summary>
     public static async Task CreateSparseExt4(string path, int gb, int ownerUid = 0, CancellationToken ct = default)
     {
@@ -133,12 +155,22 @@ public sealed class MachineFolders
             File.Delete(partial);
             throw new IOException($"mkfs.ext4 failed ({run.ExitCode}): {run.Stderr.Trim()}");
         }
+        // No lost+found: mkfs makes it root's and 0700 at the root of the file system, so the workspace's agent could not read its own
+        // workspace whole (a fingerprint, a usage, a zip), and a container's workspace has none. e2fsck makes one when it needs it.
+        // The image is the host's own and no guest has had it, so the host may edit it (and read it to check).
+        await HostCommand.RunAsync(Debugfs, ["-w", "-R", "rmdir lost+found", "--", partial], TimeSpan.FromSeconds(30), ct);
+        var listing = await HostCommand.RunAsync(Debugfs, ["-R", "ls -p /", "--", partial], TimeSpan.FromSeconds(30), ct);
+        if (listing.ExitCode != 0 || listing.Stdout.Contains("/lost+found/", StringComparison.Ordinal))
+        {
+            File.Delete(partial);
+            throw new IOException("The new image's lost+found could not be removed.");
+        }
         File.Move(partial, path, overwrite: false);
         FsyncFolder(Path.GetDirectoryName(path)!);
     }
 
     /// <summary>Makes a folder's entries (a rename into it) durable.</summary>
-    private static void FsyncFolder(string folder)
+    internal static void FsyncFolder(string folder)
     {
         var fd = Native.open(folder, 0); // O_RDONLY: a folder opens read-only on every Linux architecture
         if (fd < 0) throw new IOException($"Could not open {folder} to sync it (errno {Marshal.GetLastPInvokeError()}).");

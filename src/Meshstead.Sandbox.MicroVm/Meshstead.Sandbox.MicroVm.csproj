@@ -6,11 +6,17 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Logging, as the host has it. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Meshstead.Sandbox.Abstractions\Meshstead.Sandbox.Abstractions.csproj" />
     <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
     <ProjectReference Include="..\Meshstead.GuestProtocol\Meshstead.GuestProtocol.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Sandbox.MicroVm.Tests" />
+    <!-- The host: its registration and its microVM runner make this backend (tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs). -->
+    <InternalsVisibleTo Include="Meshstead.Sandbox" />
   </ItemGroup>
 </Project>
