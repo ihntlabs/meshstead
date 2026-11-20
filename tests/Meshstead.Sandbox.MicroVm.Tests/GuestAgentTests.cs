@@ -682,7 +682,7 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
         Fact($"row M1a: the intruder's Hello got {intruder?.Count.ToString(CultureInfo.InvariantCulture) ?? "no connection"} frames; the launcher bound the guest");
         intruder.ShouldNotBeNull("the precondition: the intruder reached the agent");
         intruder.ShouldBeEmpty("a Hello with another secret was answered");
-        vm.Vmm!.Hello.ShouldNotBeNull();
+        vm.Hello.ShouldNotBeNull();
         (await vm.ShAsync(ExecUser.Agent, "echo bound")).Stdout.ShouldBe("bound\n");
     }
 
