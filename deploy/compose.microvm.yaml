@@ -1,0 +1,43 @@
+# The sandbox service under microVMs: an override of compose.yaml, used only where deploy/vm/setup.sh enabled it
+# (COMPOSE_FILE=compose.yaml:compose.microvm.yaml in deploy/.env; run compose as `docker compose --project-directory deploy ...`,
+# since `-f deploy/compose.yaml` ignores COMPOSE_FILE). It holds these and nothing else:
+# - /dev/kvm and its group, which the service's VMMs (its own children, with its uid) need;
+# - the caps every machine lives inside: the service's memory (with no swap) and CPUs, in place of the base file's, which fit the
+#   service alone. Admission keeps the machines' reservations below this cap (Sandbox:TotalMemoryMb, 512 MiB under it);
+# - the shared VM folder (root image, kernel, cloud-hypervisor) read-only over the read-write egress bind: a VMM may write every
+#   --disk path it is given (its landlock rules), the root image included, and only this mount stops an escaped VMM from rewriting
+#   what every machine boots from;
+# - the engine socket's folder shadowed by an empty read-only folder, so nothing in the container can reach Podman (a security
+#   requirement: with that socket an escaped VMM would control every container of the sandbox account);
+# - the service as PID 1 (init: false), so /proc/1 is the service itself, which makes itself non-dumpable first thing, and not
+#   docker-init, whose /proc/1/environ shows the service's tokens to any process with its uid. The service exits with a code on a
+#   failed start instead of aborting (dotnet as PID 1 spins on its own abort, which is why the base file has init: true).
+services:
+  sandbox:
+    devices:
+      - /dev/kvm:/dev/kvm
+    group_add:
+      - "${MESHSTEAD_KVM_GID:?run deploy/vm/setup.sh, which sets MESHSTEAD_KVM_GID in .env}"
+    mem_limit: "${MESHSTEAD_SANDBOX_LIMIT_MB:?run deploy/vm/setup.sh, which sets MESHSTEAD_SANDBOX_LIMIT_MB in .env}m"
+    memswap_limit: "${MESHSTEAD_SANDBOX_LIMIT_MB:?run deploy/vm/setup.sh, which sets MESHSTEAD_SANDBOX_LIMIT_MB in .env}m"
+    cpus: "${MESHSTEAD_SANDBOX_CPUS:?run deploy/vm/setup.sh, which sets MESHSTEAD_SANDBOX_CPUS in .env}"
+    init: false
+    volumes:
+      # Long form, so a missing folder fails the start instead of becoming a root-owned one. The target is the service's
+      # Sandbox:VmDirectory (by default <EgressDirectory>/vm) plus shared/.
+      - type: bind
+        source: "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}/vm/shared"
+        target: /run/meshstead-egress/vm/shared
+        read_only: true
+        bind:
+          create_host_path: false
+      # Same target as the base file's engine bind, so compose's merge (by target) replaces it.
+      - type: bind
+        source: "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}/vm/shared/empty"
+        target: /run/podman
+        read_only: true
+        bind:
+          create_host_path: false
+    environment:
+      # The doctor's check 2: the group that owns /dev/kvm must be this one, which the service was given above.
+      Sandbox__KvmGid: "${MESHSTEAD_KVM_GID:?run deploy/vm/setup.sh, which sets MESHSTEAD_KVM_GID in .env}"

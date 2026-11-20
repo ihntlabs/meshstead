@@ -230,7 +230,7 @@ backup first:
 
 ```bash
 ./deploy/backup.sh                     # pg_dump and the key ring to backups/ in the checkout, keeps MESHSTEAD_BACKUP_DAYS days (14 unless set)
-docker compose -f deploy/compose.yaml up -d --build
+docker compose --project-directory deploy up -d --build
 ```
 
 `backup.sh` writes three files a day: `meshstead-<date>.dump` (the database),
@@ -270,8 +270,8 @@ core reads it, read-only, at `/run/meshstead-keys`. Make it once, as root, from 
 
 ```bash
 sudo deploy/keys.sh init               # makes the key and prints its recovery key, once
-docker compose -f deploy/compose.yaml restart core
-docker compose -f deploy/compose.yaml exec core test -r /run/meshstead-keys/kek && echo readable
+docker compose --project-directory deploy restart core
+docker compose --project-directory deploy exec core test -r /run/meshstead-keys/kek && echo readable
 ```
 
 Keep the printed recovery key (14 groups of four characters; the last group checks the other 13) in a password manager,
@@ -362,7 +362,7 @@ sudo -u meshstead-sandbox stat -c '%U %a' /home/meshstead-sandbox/.local/share/m
 printf 'MESHSTEAD_EGRESS_TOKEN=%s\n' "$(openssl rand -hex 32)" >> deploy/.env
 printf 'MESHSTEAD_EGRESS_DIR=%s\n' /home/meshstead-sandbox/.local/share/meshstead/egress >> deploy/.env
 stat -c %a deploy/.env                                    # must print 600; if not: chmod 600 deploy/.env
-docker compose -f deploy/compose.yaml config -q && echo ok
+docker compose --project-directory deploy config -q && echo ok
 ```
 
 Then deploy as usual (`docker compose up -d --build`). Nothing is opened by this alone: no workspace mounts its socket
@@ -408,7 +408,7 @@ what is in it first, and leave a room. Once, from the repo root, in this order:
    It must be a whole number from 1 to 365; the app refuses to start on anything else.
 3. **If you copy backups off the box, set `MESHSTEAD_BACKUP_OFFBOX` in `deploy/.env`** (an rsync destination), not
    only in cron's environment: the app reads it there to add "Copies you keep elsewhere are yours to remove." to the
-   delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it. Compose reads `deploy/.env` when it creates the container, so do this before the deploy in the next item (or finish it with `docker compose -f deploy/compose.yaml up -d core`).
+   delete dialogs. Without it the dialogs claim the data is out of backups within N days while your copies keep it. Compose reads `deploy/.env` when it creates the container, so do this before the deploy in the next item (or finish it with `docker compose --project-directory deploy up -d core`).
 4. **Deploy the sandbox with the core, or before it** (the sandbox protocol is now 2). Against an older sandbox,
    deleting a chat or room cannot remove its workspace: the removal is retried for a day and then goes to the error
    queue (each failed try is logged as a warning, and only the last, as it goes to the error queue, as an error), and the delete dialogs' workspace sizes and the zip download show as unavailable. Once the sandbox is updated,
@@ -438,7 +438,7 @@ from before the public address"); then steps 3 to 5 here.
    `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID` and `MESHSTEAD_PODMAN_DIR` (step 6 of
    "The sandbox" says what each holds). Without them Compose refuses to start and says which one is missing, and that
    includes `deploy/backup.sh`, which runs `docker compose`: so write them first, and back up after. Check with
-   `docker compose -f deploy/compose.yaml config -q`. Then `chmod 600 deploy/.env` and `chmod 700 deploy`, so the
+   `docker compose --project-directory deploy config -q`. Then `chmod 600 deploy/.env` and `chmod 700 deploy`, so the
    sandbox's host user cannot read the database password.
 
 3. Back up: `./deploy/backup.sh`.
@@ -450,14 +450,14 @@ from before the public address"); then steps 3 to 5 here.
    a narrower audience only by their calls' results, not by what the step read, until they are rebuilt.
 
    ```bash
-   docker compose -f deploy/compose.yaml build core
-   docker compose -f deploy/compose.yaml stop core
-   docker compose -f deploy/compose.yaml run --rm core projections rebuild -p TurnStepRecord
+   docker compose --project-directory deploy build core
+   docker compose --project-directory deploy stop core
+   docker compose --project-directory deploy run --rm core projections rebuild -p TurnStepRecord
    ```
 
    Then start `core` again, with the sandbox, as step 5 says.
 
-5. **Start the sandbox with the core, or before it.** `docker compose -f deploy/compose.yaml up -d --build` starts
+5. **Start the sandbox with the core, or before it.** `docker compose --project-directory deploy up -d --build` starts
    both. If you start services one at a time, start `sandbox` first: the core's sandbox tools fail until it answers.
    Then open Admin → Sandbox, and tick `terminal`, `execute_code`, `read_file`, `write_file`, `list_files` and
    `artifact_read` for the agents that should have them.
@@ -763,7 +763,7 @@ in use and removed after five idle minutes ("The workspace" below says what each
    [Service]
    Type=oneshot
    ExecStartPre=+timeout 60 bash -c 'until test -S /run/user/<uid>/podman/podman.sock; do sleep 1; done'
-   ExecStart=docker compose -p <project> -f <deploy>/compose.yaml up -d --no-deps sandbox
+   ExecStart=docker compose -p <project> --project-directory <deploy> up -d --no-deps sandbox
 
    [Install]
    WantedBy=multi-user.target
@@ -781,6 +781,14 @@ host's network or mounting any file that user can read. So keep that user poor: 
 `chmod 700 deploy`, run as the service user that owns the deploy files (not your login user), so
 `meshstead-sandbox` cannot read the Postgres password, give `meshstead-sandbox` no group memberships and no sudo,
 and keep nothing readable by "other" that you would not hand to an agent.
+
+**A quarantined microVM** (the microVM backend is a preview, not to be turned on yet): a machine whose guest agent was taken
+over, or whose socket folder held a link, is stopped, its installs are discarded, and it is not started again by itself, a
+restart of the sandbox included. The admin Sandbox page names the workspace and the file that keeps it stopped, as the sandbox
+service sees it (`/run/meshstead-egress/vm/k/<folder>/host/compromised`; on the host the same file is under
+`MESHSTEAD_EGRESS_DIR`). Look at the sandbox's log (`docker compose --project-directory deploy logs sandbox`), then remove
+that file as the sandbox user (`sudo -u meshstead-sandbox rm <MESHSTEAD_EGRESS_DIR>/vm/k/<folder>/host/compromised`): its next
+command starts it again with a fresh machine and the same workspace files. Deleting the workspace removes the file too.
 
 **Workspaces:** one per person per agent, and one per shared room, as Podman volumes named `meshstead-ws-…` in the
 sandbox user's storage. A command runs for up to three minutes by default; an admin can raise that to ten for an

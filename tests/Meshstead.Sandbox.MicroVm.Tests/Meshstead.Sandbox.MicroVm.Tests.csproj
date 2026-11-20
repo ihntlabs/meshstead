@@ -16,6 +16,8 @@
     <PackageReference Include="Shouldly" />
     <!-- The contract rows' host (the sandbox's HTTP API, in process). -->
     <PackageReference Include="Alba" />
+    <!-- The compose override's shape (ComposeOverrideTests). -->
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
     <!-- The runtime image's content-addressed tag and the pinned alpine the nested-container row loads (both shared with the
