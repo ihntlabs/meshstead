@@ -11,23 +11,24 @@
     <Using Include="Shouldly" />
     <Using Include="Alba" />
     <Using Include="Microsoft.Extensions.DependencyInjection" />
-    <!-- The container runner, its egress placement and the backend's constants, which the Podman-backed tests name. -->
+    <!-- The seam's types and the service's settings. -->
+    <Using Include="Meshstead.Sandbox.Abstractions" />
+    <!-- The container types a few neutral rows still name: the egress rows and the machine decision rows build the sockets over the
+         container placement (ContainerEgressPlacement), and the key and header rows read the seal's constants (SealFlags). The
+         container backend reaches this project through the host's reference to it. -->
     <Using Include="Meshstead.Sandbox.Containers" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="Shouldly" />
     <PackageReference Include="Alba" />
-    <PackageReference Include="Testcontainers.PostgreSql" />
-    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
     <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
-    <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
-    <Compile Include="..\Shared\SandboxContract\*.cs" Link="Shared\SandboxContract\%(Filename)%(Extension)" />
+    <Compile Include="..\Shared\RestoredPackages.cs" Link="Shared\RestoredPackages.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Sandbox.Abstractions\Meshstead.Sandbox.Abstractions.csproj" />
   </ItemGroup>
 </Project>

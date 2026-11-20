@@ -1,10 +1,9 @@
 using System.Globalization;
 using Docker.DotNet.Models;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.Protocol;
 
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Containers;
 
 /// <summary>
 /// The five flag sets a workspace container is made with, chosen by its key and, for a person's own workspace or a room's, the container

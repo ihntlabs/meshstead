@@ -36,11 +36,11 @@ public class SeccompProfileTests
 
     static JsonObject Machine() => (JsonObject)JsonNode.Parse(SeccompProfile.Machine.Bytes.Span)!;
 
-    static string SeccompFolder() => Path.Combine(PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox", "Seccomp");
+    static string SeccompFolder() => Path.Combine(PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox.Containers", "Seccomp");
 
     static byte[] UpstreamBytes() =>
         File.ReadAllBytes(Path.Combine(
-            PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox", "Seccomp", "podman-default.json"));
+            PodmanFixture.RepoRoot(), "src", "Meshstead.Sandbox.Containers", "Seccomp", "podman-default.json"));
 
     static JsonObject Upstream() => (JsonObject)JsonNode.Parse(UpstreamBytes())!;
 

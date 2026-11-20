@@ -1,4 +1,5 @@
 using System.Text;
+using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Options;
 
@@ -14,6 +15,7 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
     internal const int MaxSocketPathBytes = 107;
     /// <summary>The longest workspace key: <c>p-</c>, 32 hex digits, <c>-</c>, and an agent name of 32.</summary>
     internal const int LongestKey = 67;
+    /// <summary>The container placement's socket name (<c>ContainerEgressPlacement.SocketName</c>), which the longest path is measured with.</summary>
     internal const string SocketName = "egress.sock";
 
     public const string NoDirectory = "Sandbox:EgressDirectory must be set to a full path: the folder for the workspaces' network sockets.";

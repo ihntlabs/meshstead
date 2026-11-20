@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Security.Cryptography;
 
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Containers;
 
 /// <summary>
 /// The seccomp profile every container the sandbox starts runs under: Podman's default (containers-common v0.66.0)

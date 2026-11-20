@@ -7,7 +7,7 @@ namespace Meshstead.Sandbox.Abstractions;
 /// sees, who ends a command's process group, whether it has a network socket, and the image's one start-time grant. The container
 /// backend's seal and a microVM's guest are both made to this.
 /// </summary>
-internal static class MachineProfile
+public static class MachineProfile
 {
     /// <summary>The workspace folder in every machine, and every command's <c>HOME</c>.</summary>
     public const string WorkspacePath = "/workspace";

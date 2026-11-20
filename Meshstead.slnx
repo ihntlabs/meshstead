@@ -10,6 +10,7 @@
     <Project Path="src/Meshstead.Plugins.HomeAssistant/Meshstead.Plugins.HomeAssistant.csproj" />
     <Project Path="src/Meshstead.Sandbox/Meshstead.Sandbox.csproj" />
     <Project Path="src/Meshstead.Sandbox.Abstractions/Meshstead.Sandbox.Abstractions.csproj" />
+    <Project Path="src/Meshstead.Sandbox.Containers/Meshstead.Sandbox.Containers.csproj" />
     <Project Path="src/Meshstead.Sandbox.MicroVm/Meshstead.Sandbox.MicroVm.csproj" />
     <Project Path="src/Meshstead.SandboxProtocol/Meshstead.SandboxProtocol.csproj" />
     <Project Path="src/Meshstead.Tools/Meshstead.Tools.csproj" />
@@ -17,6 +18,7 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Meshstead.Core.Tests/Meshstead.Core.Tests.csproj" />
+    <Project Path="tests/Meshstead.Sandbox.Containers.Tests/Meshstead.Sandbox.Containers.Tests.csproj" />
     <Project Path="tests/Meshstead.Sandbox.MicroVm.Tests/Meshstead.Sandbox.MicroVm.Tests.csproj" />
     <Project Path="tests/Meshstead.Sandbox.Tests/Meshstead.Sandbox.Tests.csproj" />
     <Project Path="tests/Meshstead.Web.Tests/Meshstead.Web.Tests.csproj" />

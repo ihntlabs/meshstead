@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Meshstead.Sandbox.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Sandbox;
