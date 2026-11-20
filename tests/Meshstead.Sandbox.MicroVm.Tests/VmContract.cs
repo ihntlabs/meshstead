@@ -12,7 +12,7 @@ namespace Meshstead.Sandbox.MicroVm.Tests;
 /// The contract rows (<c>tests/Shared/SandboxContract/</c>) on the microVM backend, as far as this step wires them (the exec and the
 /// file rows; the rest, and the suite in the service's own container, are the plan's T7): the sandbox service as it is deployed (the
 /// public host builder with <c>Sandbox:Backend=microvm</c>), on this computer's KVM with the kit's root image, with its own prefix. The one
-/// thing replaced is the container bounds check (a test host has no container cap); the KVM probe and the launcher are the product's.
+/// thing replaced is the doctor (a test host has no container cap); the KVM probe and the launcher are the product's.
 /// Every machine folder it made is removed when it is disposed.
 /// </summary>
 internal sealed class VmContractFixture : ContractFixture
@@ -44,7 +44,9 @@ internal sealed class VmContractFixture : ContractFixture
             $"--Sandbox:EgressToken={SandboxEgressArgs.Token}", "--Sandbox:EgressCore=127.0.0.1:9",
             $"--Sandbox:KvmGid={VmRig.KvmGid()}", "--Sandbox:WorkspaceDiskGb=2", "--Sandbox:LayerDiskGb=2",
             $"--Sandbox:MemoryMb={MemoryMb}", $"--Sandbox:KeepCheckpoints={KeepCheckpoints}",
-        ]);
+        ],
+        // The doctor is the product's in MicroVmDoctorTests and MicroVmDoctorKvmTests; here it is stood in for (a test host has no container cap).
+        (_, _) => Task.FromResult<string?>(null));
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IMicroVmHost>(new TestMicroVmHost(new VmmLauncher(), s => KvmProbe.Check(s.KvmGid)));
         var host = await AlbaHost.For(builder, SandboxHost.Configure);

@@ -12,22 +12,39 @@ public static class SandboxHost
     /// <summary>Kestrel's body limit: above the worst JSON escaping (<c>\u00XX</c>, 6 characters a byte) of the largest text.</summary>
     internal const long MaxRequestBodyBytes = 8 * 1024 * 1024;
 
-    public static WebApplicationBuilder CreateBuilder(string[] args) => CreateBuilder(args, AddRunner);
+    public static WebApplicationBuilder CreateBuilder(string[] args) => CreateBuilder(args, new MicroVmDoctor(new MicroVmHost()).CheckAsync);
 
-    /// <summary>The backend's runner, as <c>Sandbox:Backend</c> names it: the microVM one for <c>microvm</c>, else the container one.</summary>
-    private static void AddRunner(WebApplicationBuilder builder)
+    /// <summary>
+    /// The service as deployed, with <paramref name="doctor"/> deciding whether microVMs can run here (<see cref="BackendSelection"/>):
+    /// asked once, here, before anything is built, and only when <c>Sandbox:Backend</c> wants microVMs. <c>microvm</c> with a failing
+    /// check throws its sentence, which ends the start.
+    /// </summary>
+    internal static WebApplicationBuilder CreateBuilder(string[] args, Func<SandboxSettings, CancellationToken, Task<string?>> doctor)
     {
-        if (IsMicroVm(builder)) AddMicroVmRunner(builder);
+        BackendChoice? chosen = null;
+        return CreateBuilder(args, builder => AddRunner(builder, chosen!), settings =>
+            chosen = BackendSelection.ChooseAsync(settings, doctor, CancellationToken.None).GetAwaiter().GetResult());
+    }
+
+    /// <summary>The backend's runner, as the choice names it: the microVM one or the container one.</summary>
+    private static void AddRunner(WebApplicationBuilder builder, BackendChoice choice)
+    {
+        builder.Services.AddSingleton(choice);
+        if (choice.IsMicroVm) AddMicroVmRunner(builder);
         else AddEngineRunner(builder);
     }
 
-    private static bool IsMicroVm(WebApplicationBuilder builder) =>
-        new SandboxSettings { Backend = builder.Configuration[$"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)}"] ?? SandboxSettings.BackendAuto }.IsMicroVm;
-
     /// <summary>A test host passes its own runner; nothing that needs the engine is registered then.</summary>
-    internal static WebApplicationBuilder CreateBuilder(string[] args, Action<WebApplicationBuilder> addRunner)
+    internal static WebApplicationBuilder CreateBuilder(string[] args, Action<WebApplicationBuilder> addRunner) =>
+        CreateBuilder(args, addRunner, choose: null);
+
+    private static WebApplicationBuilder CreateBuilder(string[] args, Action<WebApplicationBuilder> addRunner, Func<SandboxSettings, BackendChoice>? choose)
     {
         var builder = WebApplication.CreateBuilder(args);
+        // The backend: the choice when there is one (the doctor's), else what the setting says (a test host with its own runner).
+        var configured = new SandboxSettings();
+        builder.Configuration.GetSection(SandboxSettings.Section).Bind(configured);
+        var microVm = choose?.Invoke(configured).IsMicroVm ?? configured.IsMicroVm;
         builder.Services.AddOptions<SandboxSettings>()
             .Bind(builder.Configuration.GetSection(SandboxSettings.Section))
             .Validate(s => s.Token is { Length: >= SandboxSettings.MinTokenLength },
@@ -36,7 +53,7 @@ public static class SandboxHost
                     || string.Equals(s.Backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase)),
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.")
             // The microVM backend runs no engine, so it needs none.
-            .Validate(s => s.IsMicroVm || !string.IsNullOrWhiteSpace(s.Endpoint),
+            .Validate(s => microVm || !string.IsNullOrWhiteSpace(s.Endpoint),
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Endpoint)} is required: the engine's API socket, e.g. unix:///run/podman/podman.sock.")
             .Validate(s => s.ZipBytes >= 1,
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.ZipBytes)} must be at least 1 (it defaults to {Protocol.SandboxLimits.MaxZipBytes}).")
@@ -45,7 +62,7 @@ public static class SandboxHost
         builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
         // Where the sockets are made is the backend's: in each microVM's own folder, or in a folder per key that Podman binds.
-        if (IsMicroVm(builder))
+        if (microVm)
         {
             builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
             builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));

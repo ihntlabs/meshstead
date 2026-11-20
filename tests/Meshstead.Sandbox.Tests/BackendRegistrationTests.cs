@@ -17,7 +17,7 @@ public sealed class BackendRegistrationTests
     [Fact]
     public void microvm_builds_the_microvm_runner_and_no_engine()
     {
-        using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=microvm", "--Sandbox:KvmGid=991")).Build();
+        using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=microvm", "--Sandbox:KvmGid=991"), (_, _) => Task.FromResult<string?>(null)).Build();
 
         app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner>();
         app.Services.GetRequiredService<SandboxRunner>().ShouldBeSameAs(app.Services.GetRequiredService<ISandboxRunner>(), "the idle reaper's runner is another one");
@@ -41,7 +41,6 @@ public sealed class BackendRegistrationTests
     [Theory]
     [InlineData("--Sandbox:Backend=containers", "Sandbox:Endpoint is required")]
     [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto, containers or microvm.")]
-    [InlineData("--Sandbox:Backend=microvm|--Sandbox:VmDirectory=/elsewhere/vm", "Sandbox:VmDirectory must be a full path inside Sandbox:EgressDirectory")]
     public void a_setting_the_backend_cannot_use_stops_the_start(string settings, string sentence)
     {
         using var app = SandboxHost.CreateBuilder(Args(settings.Split('|'))).Build();

@@ -16,7 +16,8 @@ sealed class MicroVmSandboxRunner(
     IRunnerDelays delays,
     TimeProvider time,
     IMicroVmHost vmHost,
-    ILogger<MicroVmSandboxRunner> log) : SandboxRunner(options, delays, time, log), IHostedService
+    ILogger<MicroVmSandboxRunner> log,
+    BackendChoice? choice = null) : SandboxRunner(options, delays, time, log, choice), IHostedService
 {
     private MicroVmBackend? _backend;
 

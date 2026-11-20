@@ -15,7 +15,7 @@ namespace Meshstead.Sandbox;
 /// nothing it prints, is logged. A backend's runner makes its machine backend and hands it over once its checks have passed
 /// (<see cref="Started"/>).
 /// </summary>
-abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays delays, TimeProvider time, ILogger log) : ISandboxRunner
+abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays delays, TimeProvider time, ILogger log, BackendChoice? choice = null) : ISandboxRunner
 {
     /// <summary>
     /// Prints the process group id as seen inside the machine and, after a space, the machine's count of memory kills so far
@@ -101,7 +101,10 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
         IReadOnlyList<string> warnings = [.. _warnings, .. backend.Warnings];
         if (_machines?.DiskWarning() is { } disk) warnings = [.. warnings, disk];
         var machine = new MachineInfo(_settings.MemoryMb, _settings.TotalMemoryMb, _settings.DiskWarnMb * 1024L * 1024, backend.Containers);
-        return new SandboxStatus(Version, backend.Present, warnings, SandboxProtocol.Current, machine);
+        // What runs now: the machines the admission holds (both backends reserve through it), and, when the service was built with a
+        // backend choice (the product's start always is), what the machines are and why.
+        var running = _machines is { } held ? new RunningMachines(held.Admission.Keys().Count, (int)(held.Admission.ReservedBytes / (1024 * 1024))) : null;
+        return new SandboxStatus(Version, backend.Present, warnings, SandboxProtocol.Current, machine, choice?.Isolation, choice?.Reason, running);
     }
 
     /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>

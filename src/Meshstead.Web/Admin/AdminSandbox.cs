@@ -26,13 +26,18 @@ public sealed record WorkspaceNetworkView(bool On, DateTimeOffset? Since, string
 /// </summary>
 public sealed record MachineView(int MemoryMb, int TotalMemoryMb, bool ImageHasContainers, bool ContainersSupported);
 
+/// <summary>The machines running now: how many, and the memory in MB the sandbox has reserved for them together.</summary>
+public sealed record RunningMachinesView(int Count, int ReservedMemoryMb);
+
 /// <summary>
 /// The sandbox's state for an admin: set up, reachable, image present, and whatever it warns about. Never its address or its token. And the
 /// org's workspace network, which is the org's and not the sandbox's, so it is answered when the sandbox is not. <paramref name="Machine"/> is
 /// null when the sandbox is not set up, cannot be reached, or is from before it sent machine settings.
+/// <paramref name="Isolation"/> (<see cref="SandboxIsolation"/>: <c>containers</c> or <c>microvm</c>), <paramref name="IsolationReason"/> (the one
+/// sentence behind it) and <paramref name="Machines"/> are null in the same cases, and for a sandbox from before protocol 4.
 /// </summary>
 public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
-    WorkspaceNetworkView Network, MachineView? Machine = null);
+    WorkspaceNetworkView Network, MachineView? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningMachinesView? Machines = null);
 
 public static class AdminSandboxEndpoint
 {
@@ -57,7 +62,10 @@ public static class AdminSandboxEndpoint
             var machine = status.Machine is { } m
                 ? new MachineView(m.MemoryMb, m.TotalMemoryMb, m.ImageHasContainers, status.Protocol >= UpdateAgentEndpoint.ContainersProtocol)
                 : null;
-            return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine);
+            // Said only in the two words the page knows; anything else (a newer sandbox's) is not said.
+            var isolation = status.Isolation is SandboxIsolation.Containers or SandboxIsolation.MicroVm ? status.Isolation : null;
+            var running = status.Machines is { } r ? new RunningMachinesView(r.Count, r.ReservedMemoryMb) : null;
+            return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine, isolation, isolation is null ? null : status.IsolationReason, running);
         }
         catch (SandboxUnavailableException e)
         {

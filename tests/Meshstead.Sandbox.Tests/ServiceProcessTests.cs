@@ -13,17 +13,21 @@ namespace Meshstead.Sandbox.Tests;
 public sealed class ServiceProcessTests
 {
     [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task a_failed_start_ends_with_a_code_and_the_service_is_not_dumpable()
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "The service runs on Linux.");
         var dotnet = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", "..", "dotnet"));
         File.Exists(dotnet).ShouldBeTrue($"control: the runtime's dotnet is at {dotnet}");
         var start = new ProcessStartInfo(dotnet) { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false };
+        // The doctor's first check is the VM folder (the account's own, 0700); this computer's /dev/kvm is what has to fail the start.
+        var egress = SandboxEgressArgs.NewFolder();
+        Directory.CreateDirectory(Path.Combine(egress, "vm"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         string[] args =
         [
             Path.Combine(AppContext.BaseDirectory, "Meshstead.Sandbox.dll"),
             $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", "--Sandbox:Backend=microvm", "--Sandbox:KvmGid=0",
-            .. SandboxEgressArgs.For(), "--urls=http://127.0.0.1:0",
+            .. SandboxEgressArgs.For(folder: egress), "--urls=http://127.0.0.1:0",
         ];
         foreach (var arg in args) start.ArgumentList.Add(arg);
         foreach (var name in start.Environment.Keys.Where(k => k.StartsWith("Sandbox__", StringComparison.OrdinalIgnoreCase) || k.StartsWith("ASPNETCORE_", StringComparison.Ordinal)).ToList())

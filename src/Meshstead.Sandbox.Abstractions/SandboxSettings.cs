@@ -41,8 +41,9 @@ public sealed class SandboxSettings
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     /// <summary>
     /// What makes the workspaces' machines: <c>containers</c> (rootless Podman), <c>microvm</c> (a cloud-hypervisor microVM per
-    /// machine, each with its own kernel) or <c>auto</c>. Until the doctor picks one (a later step of the microVM plan), <c>auto</c> is
-    /// containers. Compose sets it from <c>MESHSTEAD_SANDBOX_BACKEND</c>.
+    /// machine, each with its own kernel) or <c>auto</c>: microVMs when the doctor finds every check passing, else containers. One value for
+    /// the whole installation. <c>microvm</c> never falls back: the service does not start while a check fails. Compose sets it from
+    /// <c>MESHSTEAD_SANDBOX_BACKEND</c>.
     /// </summary>
     public string Backend { get; set; } = BackendAuto;
     public const string BackendAuto = "auto";
