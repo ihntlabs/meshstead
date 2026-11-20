@@ -1,0 +1,90 @@
+# Roadmap
+
+Written 2026-11-20. Order matters: take the first item that is not done. Sizes are rough token costs for the whole item
+(implementation, review, one fix round), because the owner's budget is tight; "strong" means the strongest model you have.
+
+## State
+
+- origin/dev: `6d5eaca` (microVM backend T1-T9 merged; the container backend is unchanged behind the seam).
+- Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
+- Test accounts and hosts: see `deployment-reference.md`.
+
+### What exists in the microVM backend (merged, behind `Sandbox:Backend`)
+
+Seam (`IMachineBackend`, `IWorkspaceStore`, `IEgressPlacement`, neutral `SandboxRunner`), `MicroVmBackend` (cloud-hypervisor
+children of the service, block-device root plus a per-workspace sparse ext4 image, own guest agent over vsock), `MicroVmDoctor`
+and `BackendSelection`, `deploy/vm/setup.sh` + `deploy/build-runtime.sh` + `deploy/compose.microvm.yaml`, takeover and
+quarantine of a compromised guest, and egress over hybrid vsock with a forwarder in the guest. Not built: undo, sleep/wake
+beyond what exists, nested containers in a guest, migration and backups, the `auto` default. Read the plan for the why.
+
+## Work, in order
+
+### 1. First microVM deploy and flip of the owner's installation (NOT done: the new coordinator does it)
+
+Commit `6d5eaca` is staged on the host (`~/deploy-stage`, clean dry run; gate so far Core 2061 and Sandbox 402 green, the
+rest was still running); nothing live was changed. Deploy dev to APPSVR2, run `deploy/vm/setup.sh`, set `MESHSTEAD_SANDBOX_BACKEND=microvm`, recreate the sandbox service, run
+the checks in `deployment-reference.md` ("microVM post-deploy checks"). Rows 12-14 style checks (the service as PID 1,
+`/run/podman` shadowed, no engine socket) and the `SocketMode` change are unproven under Docker's seccomp and AppArmor until
+this deploy; if a check fails, stop and report, do not loosen the hardening.
+
+### 2. What a turn changed, and a files panel (about 1.9M tokens, four small PRs)
+
+Design: `docs/superpowers/specs/2026-11-20-workspace-changes-design.md` (branch `docs/workspace-changes-design`; it may not be
+merged yet: ask for it). Replace the workspace fingerprint hash with a manifest diff taken at a turn's first change and at its
+end; show the changed files on the card; add a read-only files panel; then retire the fingerprint. Order inside:
+(a) manifest route + baseline + diff + card (Sonnet-class implements, reviewed); (b) panel endpoints (reviewed by an agent other than its implementer, security-grade:
+who may read which workspace); (c) panel UI; (d) retire the fingerprint and bump the sandbox
+protocol to 5. Open items are listed at the end of the spec; resolve them in the implementation plan, not by guessing.
+
+### 3. Small product fixes (each under 0.3M)
+
+- P-1: engine calls that arrive as `podman.socket` idle-exits fail with `HttpRequestException` and are not retried
+  (`PodmanBackend.InspectAsync`, `RemoveContainerAsync`, `PodmanExecSession.ExitCodeAsync`). Retry once; fails closed.
+- `DatabaseBlipTests` race: make the test wait for the state it asserts instead of racing it.
+- mise `curl` timeout in the runtime image (a PR was started; check the branch list).
+- README threat-model read-through against what is now built.
+
+### 4. Undo on microVMs: decide after item 2
+
+Branch `feat/microvm-t10-undo` (worktree `/home/jeff/source/porchlight-wt/microvm-t10`, unpushed; commits 803b6a2, 1236b1a,
+based on bbeedfa) holds a finished-but-unreviewed implementation: freeze the guest filesystem, reflink-or-sparse copy of the
+image, crash-safe restore, a 5 GB floor, `.partial` sweep at start. It needs a strong-model review before it can merge and
+conflicts by one line (the preview-warning text) with dev. The owner asked whether undo is worth the machinery, given the
+card shows no content. Do not resume it, merge it or delete it without his say-so. If kept, a per-file content diff can read
+the pre-turn image; if dropped, a shadow repository outside `/workspace` is the other source for content diffs.
+
+### 5. Credentials and git without a direct mount (backlog, after the default flip)
+
+Design exists: connections and secrets spec (`docs/superpowers/specs/2026-11-15-connections-and-secrets-design.md`, section
+C6 "placeholder mode") and the egress spec: the egress proxy outside the sandbox swaps the real secret into headers for that
+secret's allowed hosts, so a machine never holds a token. A git write path rides on it. Not started.
+
+### 6. microVM deferred work (do only when needed or asked)
+
+- T6a: measure discard/io_uring disk growth (optional; the decision to accept growth is already made).
+- T7 remainder: wire the rest of the shared contract suite to microVMs.
+- T11: sleep/wake/memory beyond what exists; T12: rooms and nested containers in a guest (there is no root in a room VM).
+- T13: migration (with the service stopped and verified) and backups (freeze, copy, thaw, compressed); it measures the
+  undo/backup disk cost the owner asked to see before the default flips.
+- T14: `auto` picks microVM where KVM is usable (x86_64 only). One-way door: once workspaces live in microVMs, a failing
+  doctor under `auto` makes the sandbox refuse to run rather than fall back to stale volumes.
+- Doctor check 5 (memory cap) limit: an upgrade must re-run `deploy/build-runtime.sh`.
+
+### 7. Housekeeping
+
+- Remove merged worktrees by exact name only (`git worktree list`; never glob): `microvm-t3` .. `microvm-t9`, `t6-1`, `t6-2`,
+  `t8`, and old remote-test folders under `~/remote-tests` on APPSVR2 and the test account.
+- Push the microVM plan branch (`docs/microvm-plan`, local) through the PR recipe so the plan is in the repository.
+- `loginctl disable-linger meshstead-vmtest` when the test account is no longer needed (host change: needs the owner's yes).
+- Update the architecture artifact (`https://claude.ai/artifact/HvUhreksGh9UuGeJykk3sa`, reflects plan revision 3).
+
+### 8. Before a public release
+
+Hidden-Unicode scan, secret scan of history, strip internal docs (`docs/handoff/` names the homelab), decide on CI (there is
+none), licences, the open design items in `docs/superpowers`, and a review at each milestone.
+
+## Live
+
+Updated at each deploy by whoever deploys.
+
+- 2026-11-20 before this deploy: revision `ec81395` (deploy 13), sandbox on containers.
