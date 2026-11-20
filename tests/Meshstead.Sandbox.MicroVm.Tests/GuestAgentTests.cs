@@ -23,6 +23,15 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
 
     private static int Int(string text) => int.Parse(text.Trim(), CultureInfo.InvariantCulture);
 
+    /// <summary>
+    /// A root shell's lines <c>holder &lt;uid&gt;</c> for each process but root's that has the listener on 127.0.0.1:3128 open: the
+    /// forwarder. The listener is the agent's (it binds it once and hands it to every start of the forwarder), so its own uid in
+    /// /proc/net/tcp is root's whether a forwarder runs or not.
+    /// </summary>
+    private const string ForwarderHolder = "inode=$(awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print $10 }' /proc/net/tcp); "
+        + "for p in /proc/[0-9]*; do u=$(stat -c %u $p 2>/dev/null); [ -n \"$inode\" ] && [ -n \"$u\" ] && [ \"$u\" != 0 ] "
+        + "&& ls -l $p/fd 2>/dev/null | grep -q \"socket:\\[$inode\\]\" && echo \"holder $u\"; done; ";
+
     // ------------------------------------------------------------------------------------------------- 1. streaming
 
     /// <summary>
@@ -224,7 +233,7 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
     {
         kvm.RequireOrSkip();
         await using var vm = await AgentMachine.BootedAsync(kvm);
-        const string Holder = "awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print \"holder\", $8 }' /proc/net/tcp; echo \"agent $(pgrep -x guest-agent)\"";
+        const string Holder = ForwarderHolder + "echo \"agent $(pgrep -x guest-agent)\"";
         GuestRun before = new(null, "", "");
         for (var i = 0; i < 50; i++)
         {
@@ -782,7 +791,7 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
     {
         kvm.RequireOrSkip();
         await using var vm = await AgentMachine.BootedAsync(kvm);
-        const string Holder = "awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print \"holder\", $8 }' /proc/net/tcp; echo end";
+        const string Holder = ForwarderHolder + "echo end";
         string Holds(GuestRun r) => r.Stdout.Split('\n').FirstOrDefault(l => l.StartsWith("holder ", StringComparison.Ordinal)) ?? "";
         var before = "";
         for (var i = 0; i < 50 && before.Length == 0; i++) { before = Holds(await vm.ShAsync(ExecUser.Root, Holder)); if (before.Length == 0) await Task.Delay(100); }

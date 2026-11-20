@@ -17,6 +17,7 @@ var heads = Heads.ForThisMachine();
 var exec = new ExecHost(heads, profile);
 var binding = new BootBinding(secret);
 
+// Before the agent listens, so the forwarder's port is the agent's before any command can run.
 Forwarder.Start(heads);
 
 using var listener = VsockListener.Listen(GuestPorts.Agent);

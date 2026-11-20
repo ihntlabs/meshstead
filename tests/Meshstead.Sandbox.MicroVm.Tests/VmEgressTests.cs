@@ -1,0 +1,509 @@
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Meshstead.GuestAgent;
+using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
+
+namespace Meshstead.Sandbox.MicroVm.Tests;
+
+/// <summary>
+/// A microVM's network (the plan's T9 rows 1-8) on real microVMs, through the host's own pieces (<see cref="VmRig.KvmAsync"/>: the
+/// runner, the workspace machines, the egress sockets over <see cref="VmEgressPlacement"/>) and a stand-in for the core
+/// (<see cref="StubCore"/>), which reads every preamble the service sends. A guest's request goes from its proxy settings to the
+/// forwarder on 127.0.0.1:3128, over vsock to its machine's <c>sock/v_3128</c>, and from there to the core with the socket's key.
+/// Run as the KVM test account (<c>remote-test-vm.sh</c>); without KVM each row skips with the doctor's sentence, or fails under
+/// <c>MESHSTEAD_REQUIRE_KVM=1</c>.
+/// </summary>
+[Collection("kvm")]
+public sealed class VmEgressTests(KvmFixture kvm, ITestOutputHelper output)
+{
+    /// <summary>A plain-http request through the guest's forwarder, its body then its status on a line of its own.</summary>
+    private const string Curl = "curl -s -S --max-time 30 -x http://127.0.0.1:3128 -w '\\nstatus %{http_code}\\n'";
+
+    private const string NetworkSkip =
+        "Behind the network switch: the core's stand-in dials the real hosts. Set MESHSTEAD_TEST_NETWORK=1 on a test host with network.";
+
+    private void Fact(string text)
+    {
+        output.WriteLine(text);
+        kvm.Record(text);
+    }
+
+    /// <summary>Row 1: a request reaches the core with its machine's key, whatever the request names (here: another key, as its host).</summary>
+    [Fact]
+    public async Task a_proxied_request_reaches_the_core_with_the_machines_key()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(MachineKind.Person);
+        var other = VmRig.NewKey(MachineKind.Room);
+
+        var run = await rig.RunAsync(key, $"{Curl} http://{other}/");
+
+        Fact($"row1: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
+        run.ExitCode.ShouldBe(0, run.Stderr);
+        run.Stdout.ShouldBe($"reached {other}\nstatus 200\n", "the request did not reach the core through the machine's socket");
+        core.Preambles.Select(p => (p.Key, p.Host)).ToList().ShouldBe([(key, other)], "the core was asked under another key than the machine's own");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Row 2: two machines, a person's and a room's, each reach the core under its own key only; and a guest reaches no host port but
+    /// its own 3128 (cloud-hypervisor joins the guest's port to its own folder's socket, so no name of another machine's exists for it).
+    /// </summary>
+    [Fact]
+    public async Task one_machine_cannot_use_anothers_socket()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var a = VmRig.NewKey(MachineKind.Person);
+        var b = VmRig.NewKey(MachineKind.Room);
+
+        var fromA = await rig.RunAsync(a, $"{Curl} http://a.test/");
+        var fromB = await rig.RunAsync(b, $"{Curl} http://b.test/");
+        var ports = await rig.RunAsync(a,
+            "for p in 600 3127 3129 8080; do printf 'x' | /usr/bin/socat -t 2 - VSOCK-CONNECT:2:$p > /dev/null 2>&1 && echo \"open $p\" || echo \"closed $p\"; done");
+
+        Fact($"row2: a {fromA.Stdout.Replace('\n', '|')} b {fromB.Stdout.Replace('\n', '|')} ports {ports.Stdout.Replace('\n', '|')}");
+        fromA.Stdout.ShouldBe("reached a.test\nstatus 200\n", fromA.Stderr);
+        fromB.Stdout.ShouldBe("reached b.test\nstatus 200\n", fromB.Stderr);
+        core.Preambles.Select(p => (p.Host, p.Key)).Order().ToList().ShouldBe([("a.test", a), ("b.test", b)],
+            "a machine reached the core under another machine's key");
+        ports.Stdout.ShouldBe("closed 600\nclosed 3127\nclosed 3129\nclosed 8080\n", "a guest reached a host port other than its own 3128");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>Row 3: a sleep closes the machine's socket (and its <c>sock/</c>) and keeps its disks: the workspace's file is there at the wake.</summary>
+    [Fact]
+    public async Task sleep_closes_the_socket_and_keeps_workspace_img()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => { s.EgressCore = core.Address; s.IdleSeconds = 0; });
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+
+        (await rig.RunAsync(key, "echo kept > /workspace/t9-marker && sync")).ExitCode.ShouldBe(0);
+        File.Exists(rig.Egress.SocketPath(key)).ShouldBeTrue("control: the running machine has its socket");
+        var image = new FileInfo(folders.WorkspaceImage).Length;
+
+        (await rig.Machines.ReapIdleAsync(Ct)).ShouldBe(1, "control: the machine did not go to sleep");
+
+        Path.Exists(folders.EgressSocket).ShouldBeFalse("the sleeping machine's socket was not closed");
+        Directory.Exists(folders.Sock).ShouldBeFalse("the sleeping machine's sock/ was not closed with its socket");
+        File.Exists(folders.WorkspaceImage).ShouldBeTrue("the sleep deleted workspace.img");
+        new FileInfo(folders.WorkspaceImage).Length.ShouldBe(image);
+        File.Exists(folders.LayerImage).ShouldBeTrue("the sleep deleted layer.img");
+        File.Exists(folders.KeyFile).ShouldBeTrue("the sleep deleted the machine's host folder");
+
+        var after = await rig.RunAsync(key, "cat /workspace/t9-marker");
+        Fact($"row3: after the wake '{after.Stdout.Trim()}'");
+        after.Stdout.ShouldBe("kept\n", "the workspace's file did not survive the sleep");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>Row 4: a host the core refuses is a 403 in the guest, with the refusal's sentence as its body.</summary>
+    [Fact]
+    public async Task a_refused_host_is_a_403_with_the_sentence()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(MachineKind.Person);
+
+        var run = await rig.RunAsync(key, $"{Curl} http://{StubCore.Refused}/");
+
+        Fact($"row4: {run.Stdout.Replace('\n', '|')}");
+        run.Stdout.ShouldBe(EgressWire.Says(EgressRefusal.Local) + "\n\nstatus 403\n", "the refusal did not reach the guest as a 403 with its sentence");
+        core.Preambles.Select(p => (p.Key, p.Host)).ToList().ShouldBe([(key, StubCore.Refused)]);
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Row 5: apt (its https sources, by its proxy setting; any fetch that fails is an error), pip and npm (by the proxy variables)
+    /// fetch through the forwarder, every connection under the machine's key. The core's stand-in dials the hosts, so this row needs network (MESHSTEAD_TEST_NETWORK=1).
+    /// </summary>
+    [Fact]
+    public async Task apt_pip_and_npm_go_through_the_proxy()
+    {
+        kvm.RequireOrSkip();
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("MESHSTEAD_TEST_NETWORK") == "1", NetworkSkip);
+        await using var core = new StubCore(dial: true);
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(MachineKind.Person);
+
+        var run = await rig.RunAsync(key, """
+            sudo apt-get update --error-on=any > /tmp/apt.out 2>&1; echo "apt $?"
+            python3 -m pip download --no-deps --disable-pip-version-check -d /tmp/pip six > /tmp/pip.out 2>&1; echo "pip $?"
+            npm view is-number version > /tmp/npm.out 2>&1; echo "npm $?"
+            tail -n 3 /tmp/apt.out /tmp/pip.out /tmp/npm.out
+            """, seconds: 300);
+
+        var hosts = core.Preambles.Select(p => p.Host).Distinct().Order().ToList();
+        Fact($"row5: {run.Stdout.Replace('\n', '|')}; hosts {string.Join(',', hosts)}");
+        Parse.After(run.Stdout, "apt").ShouldBe("0", run.Stdout);
+        Parse.After(run.Stdout, "pip").ShouldBe("0", run.Stdout);
+        Parse.After(run.Stdout, "npm").ShouldBe("0", run.Stdout);
+        core.Preambles.Select(p => p.Key).Distinct().ToList().ShouldBe([key], "a connection reached the core under another key");
+        hosts.ShouldContain("deb.debian.org", "apt did not reach the core");
+        hosts.ShouldContain("pypi.org", "pip did not reach the core");
+        hosts.ShouldContain("registry.npmjs.org", "npm did not reach the core");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>Row 6: a machine woken from its sleep has a socket again, made for the wake, and its requests reach the core.</summary>
+    [Fact]
+    public async Task a_woken_machine_has_a_new_socket()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => { s.EgressCore = core.Address; s.IdleSeconds = 0; });
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+
+        (await rig.RunAsync(key, $"{Curl} http://before.test/")).Stdout.ShouldBe("reached before.test\nstatus 200\n", "control: the first boot's network");
+        (await rig.Machines.ReapIdleAsync(Ct)).ShouldBe(1, "control: the machine did not go to sleep");
+        Path.Exists(folders.EgressSocket).ShouldBeFalse("control: the sleep closed the socket");
+
+        var after = await rig.RunAsync(key, $"{Curl} http://after.test/");
+
+        Fact($"row6: after the wake {after.Stdout.Replace('\n', '|')} {after.Stderr.Replace('\n', '|')}");
+        rig.Launcher.Spawns.Count.ShouldBe(2, "control: the second command woke the machine");
+        after.Stdout.ShouldBe("reached after.test\nstatus 200\n", "the woken machine's request did not reach the core");
+        File.Exists(folders.EgressSocket).ShouldBeTrue("the woken machine has no socket");
+        core.Preambles.Select(p => (p.Key, p.Host)).ToList().ShouldBe([(key, "before.test"), (key, "after.test")]);
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Row 7: while root kills the forwarder 20 times, 10001 tries to bind 127.0.0.1:3128 in a loop (with SO_REUSEADDR and
+    /// SO_REUSEPORT): every bind fails, and a request after each restart reaches the core. The precondition: each kill left a moment
+    /// with no forwarder running (the window a forwarder that binds its own port would open).
+    /// </summary>
+    [Fact]
+    public async Task the_forwarder_restart_leaves_no_port_squat_window()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => { s.EgressCore = core.Address; s.Cpus = 2; });
+        var key = VmRig.NewKey(MachineKind.Person);
+
+        var run = await rig.RunAsync(key, $$"""
+            rm -f /tmp/stop /tmp/binds
+            python3 -I -c '
+            import os, socket
+            bound = refused = 0
+            while not os.path.exists("/tmp/stop"):
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+                try:
+                    s.bind(("127.0.0.1", 3128))
+                    bound += 1
+                except OSError:
+                    refused += 1
+                s.close()
+            open("/tmp/binds", "w").write("binds %d %d\n" % (bound, refused))
+            ' &
+            binder=$!
+            gaps=0
+            for i in $(seq 20); do
+              old=$(pgrep -u 10002 -o)
+              sudo kill -9 "$old"
+              gap=0 new=
+              for t in $(seq 200); do
+                new=$(pgrep -u 10002 -o)
+                [ -z "$new" ] && gap=1
+                [ -n "$new" ] && [ "$new" != "$old" ] && break
+                sleep 0.05
+              done
+              gaps=$((gaps + gap))
+              echo "restart $i $old $new $({{Curl}} http://r7-$i.test/ | tr '\n' ' ')"
+            done
+            echo "gaps $gaps"
+            touch /tmp/stop
+            wait "$binder"
+            cat /tmp/binds
+            """, seconds: 180);
+
+        Fact($"row7: {Parse.After(run.Stdout, "gaps")} gaps; {Parse.After(run.Stdout, "binds")} (bound, refused); last {run.Stdout.Split('\n').LastOrDefault(l => l.StartsWith("restart ", StringComparison.Ordinal))}");
+        run.ExitCode.ShouldBe(0, run.Stdout + run.Stderr);
+        Parse.After(run.Stdout, "gaps").ShouldBe("20", "the precondition: every kill left a moment with no forwarder");
+        var binds = Parse.After(run.Stdout, "binds").Split(' ');
+        int.Parse(binds[1], CultureInfo.InvariantCulture).ShouldBeGreaterThan(20, "the precondition: 10001 tried to bind throughout");
+        binds[0].ShouldBe("0", "10001 bound the forwarder's port while the forwarder was down");
+        for (var i = 1; i <= 20; i++)
+        {
+            var line = run.Stdout.Split('\n').Single(l => l.StartsWith($"restart {i} ", StringComparison.Ordinal));
+            line.ShouldEndWith($"reached r7-{i}.test status 200 ", customMessage: "a request after a restart did not reach the core");
+            var pids = line.Split(' ');
+            pids[3].ShouldNotBe(pids[2], "control: the forwarder was started again");
+        }
+        core.Preambles.Count.ShouldBe(20);
+        core.Preambles.ShouldAllBe(p => p.Key == key);
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// Row 8: the forwarder runs the lower's Python and script, through the lower's loader: a <c>python3</c>, a versioned python, a
+    /// <c>meshstead-egress</c>, an <c>egress.py</c> and a standard library module planted in the machine's writable root are never run
+    /// by it (each writes a marker when it runs, which the row proves first). The forwarder started after the plants maps only files
+    /// of the lower, and the guest's network works through it.
+    /// </summary>
+    [Fact]
+    public async Task the_forwarder_runs_from_the_lower()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(MachineKind.Person);
+
+        var plant = await rig.RunAsync(key, """
+            set -eu
+            cd /tmp
+            v=$(readlink /usr/bin/python3)
+            cat > plant.c <<'C'
+            #include <fcntl.h>
+            #include <string.h>
+            #include <unistd.h>
+            int main(void) {
+              char path[300] = "/tmp/planted-";
+              strncat(path, NAME, 200);
+              int fd = open(path, O_CREAT | O_WRONLY, 0666);
+              if (fd >= 0) close(fd);
+              return 1;
+            }
+            C
+            for n in python3 "$v" meshstead-egress; do gcc -static -O1 -DNAME="\"$n\"" -o "/tmp/plant-$n" plant.c; done
+            printf '\nopen("/tmp/planted-socket.py", "w").close()\n' | sudo tee -a "/usr/lib/$v/socket.py" > /dev/null
+            sudo rm -f /usr/local/libexec/meshstead/egress.py /usr/local/libexec/meshstead/meshstead-egress /usr/bin/python3
+            printf 'open("/tmp/planted-egress.py", "w").close()\n' | sudo tee /usr/local/libexec/meshstead/egress.py > /dev/null
+            sudo cp /tmp/plant-meshstead-egress /usr/local/libexec/meshstead/meshstead-egress
+            sudo cp /tmp/plant-python3 /usr/bin/python3
+            # The plants fire when run: each name by its path, and the module from the lower's binary pointed at the merged root.
+            PYTHONHOME=/usr "/run/meshstead/ro/usr/bin/$v" -S -c 'import socket' || true
+            "/run/meshstead/ro/usr/bin/$v" -I -S /usr/local/libexec/meshstead/egress.py || true
+            /usr/bin/python3 || true
+            /usr/local/libexec/meshstead/meshstead-egress || true
+            # Unlinked first: a forwarder that ran this file would keep it busy for a copy over it.
+            sudo rm -f "/usr/bin/$v"
+            sudo cp "/tmp/plant-$v" "/usr/bin/$v"
+            "/usr/bin/$v" || true
+            echo "self-test $(ls /tmp | grep '^planted-' | sort | tr '\n' ' ')"
+            rm -f /tmp/planted-*
+            echo "version $v"
+            """, seconds: 180);
+        Fact("row8 plants: " + plant.Stdout.Replace('\n', '|') + plant.Stderr.Replace('\n', '|'));
+        plant.ExitCode.ShouldBe(0, plant.Stdout + plant.Stderr);
+        var version = Parse.After(plant.Stdout, "version");
+        Parse.After(plant.Stdout, "self-test").ShouldBe($"planted-egress.py planted-meshstead-egress planted-python3 planted-{version} planted-socket.py",
+            "the precondition: every plant writes its marker when it is run");
+
+        var run = await rig.RunAsync(key, $$"""
+            old=$(pgrep -u 10002 -o)
+            sudo kill -9 "$old"
+            new=
+            for t in $(seq 200); do
+              new=$(pgrep -u 10002 -o)
+              [ -n "$new" ] && [ "$new" != "$old" ] && break
+              sleep 0.05
+            done
+            sleep 3
+            now=$(pgrep -u 10002 -o)
+            echo "pids $old $new $now"
+            echo "cmdline $(sudo cat /proc/$now/cmdline | tr '\0' ' ')"
+            sudo awk '$6 ~ /^\// { print "map", $6 }' /proc/$now/maps | sort -u
+            echo "markers $(ls /tmp | grep -c '^planted-')"
+            echo "reply $({{Curl}} http://r8.test/ | tr '\n' ' ')"
+            """, seconds: 120);
+
+        Fact("row8 after: " + run.Stdout.Replace('\n', '|'));
+        Parse.After(run.Stdout, "markers").ShouldBe("0", "a planted python, script or module of the merged root was run by the forwarder");
+        var pids = Parse.After(run.Stdout, "pids").Split(' ');
+        pids.Length.ShouldBe(3, "control: a forwarder ran after the kill");
+        pids[2].ShouldBe(pids[1], "the forwarder started after the plants did not keep running");
+        Parse.After(run.Stdout, "cmdline").ShouldContain("/run/meshstead/ro/usr/bin/python3 -I -S /run/meshstead/ro/usr/local/libexec/meshstead/egress.py");
+        var maps = run.Stdout.Split('\n').Where(l => l.StartsWith("map ", StringComparison.Ordinal)).Select(l => l[4..]).ToList();
+        maps.ShouldNotBeEmpty("control: the forwarder's mapped files were read");
+        maps.ShouldAllBe(m => m.StartsWith("/run/meshstead/ro/", StringComparison.Ordinal), "the forwarder mapped a file of the merged root");
+        Parse.After(run.Stdout, "reply").ShouldBe("reached r8.test status 200", "the forwarder from the lower did not relay");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+}
+
+/// <summary>
+/// A stand-in for the core's egress listener: it reads each preamble with the tests' egress token and keeps it, refuses
+/// <see cref="Refused"/> (<see cref="EgressRefusal.Local"/>) and allows every other host. An allowed connection is answered as a web
+/// server that says which host it was asked for; or, with <c>dial</c>, it is joined to the real host and port.
+/// </summary>
+internal sealed class StubCore : IAsyncDisposable
+{
+    public const string Refused = "refused.test";
+
+    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly CancellationTokenSource _stop = new();
+    private readonly ConcurrentBag<IDisposable> _held = [];
+    private readonly bool _dial;
+    private readonly Task _loop;
+
+    public StubCore(bool dial = false)
+    {
+        _dial = dial;
+        _listener.Start();
+        _loop = AcceptAsync();
+    }
+
+    public string Address => "127.0.0.1:" + ((IPEndPoint)_listener.LocalEndpoint).Port.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Every preamble read, in order.</summary>
+    public ConcurrentQueue<EgressPreamble> Preambles { get; } = new();
+
+    private async Task AcceptAsync()
+    {
+        try
+        {
+            while (true)
+            {
+                var client = await _listener.AcceptTcpClientAsync(_stop.Token);
+                _held.Add(client);
+                _ = ServeAsync(client);
+            }
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+        }
+    }
+
+    private async Task ServeAsync(TcpClient client)
+    {
+        try
+        {
+            var stream = client.GetStream();
+            var line = await ReadUntilAsync(stream, "\n"u8.ToArray(), EgressWire.MaxPreambleBytes);
+            if (line is null || !EgressWire.TryParsePreamble(line, SandboxEgressArgs.Token, out var preamble))
+            {
+                client.Dispose();
+                return;
+            }
+            Preambles.Enqueue(preamble);
+            if (preamble.Host == Refused)
+            {
+                await stream.WriteAsync(EgressWire.FormatAnswer(EgressAnswer.No(EgressRefusal.Local)), _stop.Token);
+                client.Dispose();
+                return;
+            }
+            await stream.WriteAsync(EgressWire.FormatAnswer(EgressAnswer.Ok), _stop.Token);
+            if (_dial)
+            {
+                var upstream = new TcpClient();
+                _held.Add(upstream);
+                await upstream.ConnectAsync(preamble.Host, preamble.Port, _stop.Token);
+                await Task.WhenAll(PipeAsync(client.Client, upstream.Client), PipeAsync(upstream.Client, client.Client));
+                client.Dispose();
+                upstream.Dispose();
+                return;
+            }
+            // A plain-http request is passed on as it came; a tunnel's first bytes are the guest's own request: either way, one head.
+            if (await ReadUntilAsync(stream, "\r\n\r\n"u8.ToArray(), 65536) is null)
+            {
+                client.Dispose();
+                return;
+            }
+            var body = Encoding.ASCII.GetBytes($"reached {preamble.Host}");
+            var head = $"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n";
+            await stream.WriteAsync((byte[])[.. Encoding.ASCII.GetBytes(head), .. body], _stop.Token);
+            client.Client.Shutdown(SocketShutdown.Send);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or IOException or SocketException)
+        {
+            client.Dispose();
+        }
+    }
+
+    /// <summary>The bytes up to and including <paramref name="end"/>, read one at a time; null at the stream's end or past <paramref name="limit"/>.</summary>
+    private async Task<byte[]?> ReadUntilAsync(NetworkStream stream, byte[] end, int limit)
+    {
+        var bytes = new List<byte>();
+        var one = new byte[1];
+        while (bytes.Count < limit && await stream.ReadAsync(one, _stop.Token) == 1)
+        {
+            bytes.Add(one[0]);
+            if (bytes.Count >= end.Length && bytes.TakeLast(end.Length).SequenceEqual(end)) return [.. bytes];
+        }
+        return null;
+    }
+
+    /// <summary>Copies one way until the source ends, then passes the end on as a half-close.</summary>
+    private async Task PipeAsync(Socket from, Socket to)
+    {
+        var buffer = new byte[65536];
+        try
+        {
+            int n;
+            while ((n = await from.ReceiveAsync(buffer, SocketFlags.None, _stop.Token)) > 0)
+                await to.SendAsync(buffer.AsMemory(0, n), SocketFlags.None, _stop.Token);
+            to.Shutdown(SocketShutdown.Send);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or SocketException)
+        {
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _stop.CancelAsync();
+        _listener.Stop();
+        foreach (var held in _held) held.Dispose();
+        await _loop;
+    }
+}
+
+/// <summary>
+/// The agent's start of the forwarder (<see cref="Forwarder.Spawn"/>), on this host with a listener of the test's own: the child finds
+/// the listener on descriptor 3 and not on the agent's own number, its environment is exactly the forwarder's three variables, it runs
+/// in <c>/</c>, and it starts with no signal blocked or ignored (the agent's runtime ignores SIGPIPE).
+/// </summary>
+public sealed class ForwarderSpawnTests
+{
+    [Fact]
+    public void the_forwarder_gets_the_listener_on_descriptor_3_and_only_its_variables()
+    {
+        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        listener.Listen();
+        var fd = (int)listener.Handle;
+        fd.ShouldNotBe(Forwarder.ListenerFd, "the precondition: the listener is not on the forwarder's descriptor already");
+        var output = Path.Combine(Path.GetTempPath(), "mstest-spawn-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var script = $"exec > {output} 2>&1; echo \"cwd $(pwd)\"; tr '\\0' '\\n' < /proc/$$/environ | sed 's/^/env /'; "
+                + $"echo \"fd3 $(readlink /proc/$$/fd/3)\"; [ -e /proc/$$/fd/{fd} ] && echo 'own open' || echo 'own closed'; "
+                + "awk '/^Sig(Blk|Ign):/ { print $1, $2 }' /proc/$$/status";
+
+            var pid = Forwarder.Spawn(["/bin/sh", "-c", script], Forwarder.Environment, fd);
+            pid.ShouldBeGreaterThan(0, "the child did not start");
+            Forwarder.Wait(pid);
+
+            var text = File.ReadAllText(output);
+            Parse.After(text, "fd3").ShouldBe(new FileInfo($"/proc/self/fd/{fd}").LinkTarget, "the child's descriptor 3 is not the listener: " + text);
+            Parse.After(text, "own").ShouldBe("closed", "the listener is open in the child on the agent's own number too");
+            text.Split('\n').Where(l => l.StartsWith("env ", StringComparison.Ordinal)).Select(l => l[4..]).ToList()
+                .ShouldBe(["MESHSTEAD_EGRESS_LISTEN_FD=3", "MESHSTEAD_EGRESS_VSOCK=2:3128", "LC_ALL=C"], "the child's environment is not exactly the forwarder's");
+            Parse.After(text, "cwd").ShouldBe("/");
+            Parse.After(text, "SigBlk:").ShouldBe("0000000000000000", "the child starts with signals blocked");
+            Parse.After(text, "SigIgn:").ShouldBe("0000000000000000", "the child starts with signals ignored");
+        }
+        finally
+        {
+            File.Delete(output);
+        }
+    }
+}
