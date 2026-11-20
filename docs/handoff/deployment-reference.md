@@ -69,12 +69,16 @@ meshstead:local` (and the sandbox, and the runtime image), `docker compose up -d
 if you changed it. Remove `MESHSTEAD_SANDBOX_BACKEND` and the `COMPOSE_FILE` line (or set `containers`) if going back to
 containers.
 
-## First microVM deploy (not yet done at the time of writing)
+## First microVM deploy (done 2026-11-20; kept as the procedure for a new install)
 
-State at 2026-11-20 when this was written: dev `6d5eaca`; gate so far Core 2061/2061 and Sandbox 402/402 green; the
-archive of `6d5eaca` is staged in `~/deploy-stage` on the host and the dry run was clean (only moved sandbox sources and
-`REVISION` deleted). Nothing under `/srv/porchlight` has been changed. The current live revision is `ec81395` on containers.
-Re-run the gate yourself if the staged commit is not the one you deploy.
+This was done on 2026-11-20 (result under "Live" in `roadmap.md`). The order that worked: gate, stage, dry run, safety net, real
+sync and `REVISION`, then `setup.sh` and the compose build both detached (about 15 minutes), then
+`docker compose --project-directory /srv/porchlight/deploy up -d` (it recreated both core and sandbox, so no separate
+`--force-recreate` was needed), then the checks, then the boot unit. To read the sandbox's status without a login, call
+`GET http://<sandbox container ip>:8090/v1/status` from the host with `Authorization: Bearer <MESHSTEAD_SANDBOX_TOKEN>`
+(read the token from `.env` into a shell variable inside the ssh command; never echo it). The same API runs a command:
+`POST /v1/workspaces/r-<32 hex>/runs` with `{"command":"...","stdin":null,"timeoutSeconds":60}`, and
+`DELETE /v1/workspaces/<key>` removes the throwaway workspace.
 
 After steps 0-4 of the routine (the sync happens before `setup.sh`, because the script is part of the tree):
 

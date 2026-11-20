@@ -19,13 +19,20 @@ beyond what exists, nested containers in a guest, migration and backups, the `au
 
 ## Work, in order
 
-### 1. First microVM deploy and flip of the owner's installation (NOT done: the new coordinator does it)
+### 1. First microVM deploy: DONE 2026-11-20; finish the verification
 
-Commit `6d5eaca` is staged on the host (`~/deploy-stage`, clean dry run; gate so far Core 2061 and Sandbox 402 green, the
-rest was still running); nothing live was changed. Deploy dev to APPSVR2, run `deploy/vm/setup.sh`, set `MESHSTEAD_SANDBOX_BACKEND=microvm`, recreate the sandbox service, run
-the checks in `deployment-reference.md` ("microVM post-deploy checks"). Rows 12-14 style checks (the service as PID 1,
-`/run/podman` shadowed, no engine socket) and the `SocketMode` change are unproven under Docker's seccomp and AppArmor until
-this deploy; if a check fails, stop and report, do not loosen the hardening.
+Deployed (details under "Live"). The sandbox reports `Isolation: microVM`, "Every microVM check passed", and the hardening checks
+passed. What is still unproven, in this order, and it is yours to do next:
+
+- A real chat turn in the UI (log in as the test person "Claude" through the Playwright profile, or ask the owner) that runs a
+  command and one that uses the network in an org workspace. A command through the sandbox API reached the egress proxy from
+  inside a guest and got a `403 CONNECT tunnel failed`: that proves the channel (guest, vsock, forwarder, core) works and the
+  core refused a workspace it has no org for, but the allowed path is not seen yet.
+- The refused-checkpoint card: microVM checkpoints are refused (no undo yet); check what the chat UI shows for such a turn.
+- The installation runs on `auto`, which currently resolves to microVM. Whether to pin `MESHSTEAD_SANDBOX_BACKEND=microvm`
+  (refuses to start rather than fall back to containers) is the owner's call; ask him once, with that sentence.
+- The warning text `MicroVmBackend.PreviewWarning` still says "no network and no undo yet" although egress exists: fix the text
+  when you next touch it (item 3).
 
 ### 2. What a turn changed, and a files panel (about 1.9M tokens, four small PRs)
 
@@ -87,4 +94,16 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
-- 2026-11-20 before this deploy: revision `ec81395` (deploy 13), sandbox on containers.
+- 2026-11-20 after deploy 14: revision `6d5eaca` (code of dev `cba68e8`, which adds only docs), sandbox on microVMs under
+  `auto` (shared by the whole installation; machines share a 14 GB / 23 CPU cap chosen by `setup.sh`: `.env` has
+  `MESHSTEAD_SANDBOX_MEMORY_MB=14336`, `MESHSTEAD_SANDBOX_CPUS=23`, `MESHSTEAD_SANDBOX_LIMIT_MB=14848`).
+  Gate: Core 2061/2061, Sandbox 402/402, Sandbox.Containers 458 pass + 6 skipped, MicroVm 227 pass + 3 skipped, Web all pass
+  except `DatabaseBlipTests`, which failed in the full run and passed 23/23 alone (known flake).
+  Rollback: images `meshstead:ec81395`, `meshstead-sandbox:ec81395`, runtime `localhost/meshstead-sandbox-runtime:ec81395` (in
+  the sandbox account's Podman), tree `~/rollback/porchlight-ec81395`, dump `/srv/porchlight/backups/meshstead-pre-6d5eaca.dump`
+  (323 entries), original boot unit `~/rollback/meshstead-sandbox-up.service.pre-microvm`.
+  Checked: smoke list, sandbox status, a real command in a guest (kernel 6.16.9, file persisted across runs, cold boot 0.5 s),
+  PID 1 is the service, `/run/podman` empty and read-only, no engine socket, `/proc/1/environ` unreadable, read-only root, all caps
+  dropped, restarts 0. The boot unit now uses `--project-directory`; a reboot was NOT tested (do not reboot the host to test it).
+  Always run compose with `--project-directory /srv/porchlight/deploy` here.
+- 2026-11-20 before: revision `ec81395` (deploy 13), sandbox on containers.
