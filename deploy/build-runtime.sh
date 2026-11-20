@@ -24,6 +24,10 @@ while [ $# -gt 0 ]; do
 done
 
 deploy=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# The sandbox account runs podman, tar and the kit's scripts from the folder this is run in, which is the repository's and which it cannot
+# read, so they fail from it (the README's old step began with cd /tmp). Every path below is absolute, so the work is done from /.
+case $from in '' | /*) ;; *) from=$PWD/$from ;; esac
+cd /
 env_file=$deploy/.env
 [ -r "$env_file" ] || die "cannot read $env_file (run this as the user that owns the deploy files, or with sudo)"
 # One value of deploy/.env, read as a plain KEY=value line (the file is never executed).

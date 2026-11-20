@@ -219,7 +219,7 @@ public sealed class FakeSandbox : ISandboxClient
     private async Task GuardLifecycle()
     {
         await Guard();
-        if (Protocol < SandboxProtocol.Current) throw new SandboxUnavailableException(SandboxClient.LifecycleUnsupported);
+        if (Protocol < SandboxClient.LifecycleProtocol) throw new SandboxUnavailableException(SandboxClient.LifecycleUnsupported);
     }
 
     private Task Guard() => Down

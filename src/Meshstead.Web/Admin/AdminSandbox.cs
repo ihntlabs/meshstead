@@ -55,8 +55,9 @@ public static class AdminSandboxEndpoint
         try
         {
             var status = await sandbox.StatusAsync(ct);
-            // A sandbox from before protocol 2 has no usage, stop or delete routes: the admin is told to update it.
-            IReadOnlyList<string> warnings = status.Protocol < SandboxProtocol.Current
+            // A sandbox from before protocol 2 has no usage, stop or delete routes: the admin is told to update it. Later protocols
+            // added no route the core needs, so a protocol-3 sandbox is not told that.
+            IReadOnlyList<string> warnings = status.Protocol < SandboxClient.LifecycleProtocol
                 ? [.. status.Warnings, SandboxClient.LifecycleUnsupported, .. own]
                 : [.. status.Warnings, .. own];
             var machine = status.Machine is { } m

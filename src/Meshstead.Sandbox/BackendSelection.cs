@@ -20,8 +20,10 @@ internal sealed record BackendChoice(bool IsMicroVm, string Reason)
 /// </summary>
 internal static class BackendSelection
 {
-    public const string ContainersChosen = "Workspaces run as containers because the sandbox is set to (Sandbox:Backend is containers).";
+    public const string ContainersChosen = "Workspaces run as containers because the sandbox is set to containers (Sandbox:Backend).";
     public const string MicroVmChosen = "Every microVM check passed on this computer.";
+    public static string DoctorFailed(Exception e) =>
+        $"The microVM checks stopped on an unexpected error ({e.GetType().Name}: {e.Message}). Run deploy/vm/setup.sh again, and read the sandbox's log.";
     public const string UnknownBackend = $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.";
 
     /// <summary>
@@ -34,7 +36,18 @@ internal static class BackendSelection
         var backend = settings.Backend ?? "";
         if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return Decide(backend, null);
         if (!string.Equals(backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase) && !settings.IsMicroVm) return new BackendChoice(false, UnknownBackend);
-        return Decide(backend, await doctor(settings, ct));
+        string? problem;
+        try
+        {
+            problem = await doctor(settings, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            // The doctor's own catches name the failures it expects; anything else (a file it may not read) is a failed check too, so
+            // `auto` falls back with a sentence and `microvm` does not start, exactly as for a check that failed in the usual way.
+            problem = DoctorFailed(e);
+        }
+        return Decide(backend, problem);
     }
 
     /// <summary>

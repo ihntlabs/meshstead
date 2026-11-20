@@ -30,6 +30,8 @@ public sealed class DeployScriptTests : IDisposable
         public string Egress => Path.Combine(Root, "egress");
         public string Bin => Path.Combine(Root, "bin");
         public string Calls => Path.Combine(Root, "calls.log");
+        /// <summary>The folder each stand-in <c>podman</c> was run from, one line per call.</summary>
+        public string Cwds => Calls + ".cwd";
         public string Device => Path.Combine(Root, "kvm");
         public IReadOnlyList<string> CallLines => File.Exists(Calls) ? File.ReadAllLines(Calls) : [];
     }
@@ -56,7 +58,7 @@ public sealed class DeployScriptTests : IDisposable
         Put(s.Env, $"MESHSTEAD_SANDBOX_UID={Id("-u")}\nMESHSTEAD_SANDBOX_GID={Id("-g")}\nMESHSTEAD_EGRESS_DIR={s.Egress}\n{env}");
         // Stand-ins: each writes down its command line. sudo runs the command as the caller (after `-u <user>`), with the variables it was given.
         Put(Path.Combine(s.Bin, "sudo"), "#!/bin/bash\necho \"sudo $*\" >> \"$CALLS\"\nshift 2\nexec /usr/bin/env \"$@\"\n", executable: true);
-        Put(Path.Combine(s.Bin, "podman"), "#!/bin/bash\necho \"podman $*\" >> \"$CALLS\"\n", executable: true);
+        Put(Path.Combine(s.Bin, "podman"), "#!/bin/bash\necho \"podman $*\" >> \"$CALLS\"\npwd >> \"$CALLS.cwd\"\n", executable: true);
         Put(Path.Combine(s.Bin, "docker"), "#!/bin/bash\necho \"docker $*\" >> \"$CALLS\"\n", executable: true);
         // The files build-runtime.sh copies into its build contexts, and the two scripts it runs there, written down only.
         foreach (var file in new[] { "sandbox-runtime.Dockerfile", "egress-forwarder.py", "workspace/x", "vm/guest-init", "vm/guest-sleep", "vm/guest-busy", "vm/guest-root.Dockerfile", "vm/versions.env" })
@@ -236,7 +238,106 @@ public sealed class DeployScriptTests : IDisposable
         run.Stdout.ShouldContain("up -d --force-recreate sandbox");
     }
 
+    /// <summary>
+    /// <c>setup.sh</c> runs as root, and the sandbox account owns the egress folder, so that account can plant a link where a folder goes. A link
+    /// (or a file, or a folder of another owner) at any of the three paths is refused with its sentence before anything is changed: <c>.env</c> is
+    /// the bytes it was, nothing is run, no further folder is made, and the link's target keeps its mode and its owner (a root run of
+    /// <c>install -d -m 0700 -o</c> would have changed both). The control: the same layout with real folders succeeds.
+    /// </summary>
+    [Theory]
+    [InlineData("vm", "a link")]
+    [InlineData("vm/shared", "a link")]
+    [InlineData("vm/shared/empty", "a link")]
+    [InlineData("vm/shared/empty", "a dangling link")]
+    [InlineData("vm/shared/empty", "a file")]
+    [InlineData("vm", "a folder of another owner")]
+    public async Task a_link_a_file_or_a_stranger_at_a_vm_folder_path_is_refused_and_nothing_is_changed(string path, string plant)
+    {
+        var s = NewScratch();
+        DeviceGid(s);
+        var target = Path.Combine(s.Root, "victim");
+        Directory.CreateDirectory(target);
+        var worldReadable = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
+        File.SetUnixFileMode(target, worldReadable);
+        var owner = HostStat.Of(target)!.Value;
+        // The folders above the planted one are the account's own, as a first run leaves them.
+        var planted = Path.Combine(s.Egress, path);
+        for (var parent = Path.GetDirectoryName(planted)!; parent != s.Egress; parent = Path.GetDirectoryName(parent)!)
+            Directory.CreateDirectory(parent, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        switch (plant)
+        {
+            case "a link": File.CreateSymbolicLink(planted, target); break;
+            case "a dangling link": File.CreateSymbolicLink(planted, Path.Combine(s.Root, "nowhere")); break;
+            case "a file": File.WriteAllText(planted, ""); break;
+            default:
+                // Another owner: the account the .env names is not the one that owns the folder.
+                Directory.CreateDirectory(planted);
+                Put(s.Env, File.ReadAllText(s.Env).Replace("MESHSTEAD_SANDBOX_UID=" + Id("-u"), "MESHSTEAD_SANDBOX_UID=" + (int.Parse(Id("-u"), CultureInfo.InvariantCulture) + 1).ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+                break;
+        }
+        var before = Sha(s.Env);
+        var made = Directory.EnumerateFileSystemEntries(s.Egress, "*", SearchOption.AllDirectories).Order().ToList();
+
+        var run = await RunAsync(s, "vm/setup.sh");
+
+        run.Exit.ShouldNotBe(0, "setup.sh went on over " + plant + " at " + path);
+        run.Stderr.ShouldContain(Path.Combine(s.Egress, path) + " is a link, is not a folder, or does not belong to the sandbox account");
+        run.Stderr.ShouldContain("nothing was changed");
+        Sha(s.Env).ShouldBe(before, ".env was written");
+        s.CallLines.ShouldBeEmpty("something was run or built before the refusal");
+        Directory.EnumerateFileSystemEntries(s.Egress, "*", SearchOption.AllDirectories).Order().ToList().ShouldBe(made, "a folder was made");
+        var after = HostStat.Of(target)!.Value;
+        (after.Uid, after.Gid, after.Permissions).ShouldBe((owner.Uid, owner.Gid, owner.Permissions), "the link's target was changed");
+        Directory.EnumerateFileSystemEntries(target).ShouldBeEmpty("something was made inside the link's target");
+    }
+
+    /// <summary>The folders are made by the sandbox account itself (the script's <c>sudo -u "#uid"</c>), never as the user that runs the script.</summary>
+    [Fact]
+    public async Task the_vm_folders_are_made_as_the_sandbox_account()
+    {
+        var s = NewScratch();
+        DeviceGid(s);
+
+        (await RunAsync(s, "vm/setup.sh")).ShouldSucceed("run");
+
+        s.CallLines.ShouldContain(l => l.StartsWith("sudo -u #" + Id("-u") + " install -d -m 0700 " + Path.Combine(s.Egress, "vm"), StringComparison.Ordinal),
+            string.Join("\n", s.CallLines));
+    }
+
+    /// <summary>An existing <c>COMPOSE_FILE</c> with an ampersand or a bar in it (legal in a file name) is extended, not mangled by sed.</summary>
+    [Fact]
+    public async Task a_compose_file_with_sed_characters_in_it_is_extended_intact()
+    {
+        var s = NewScratch("COMPOSE_FILE=compose.yaml:a&b|c\\d.yaml\n");
+        DeviceGid(s);
+
+        (await RunAsync(s, "vm/setup.sh")).ShouldSucceed("run");
+
+        Value(s, "COMPOSE_FILE").ShouldBe("compose.yaml:a&b|c\\d.yaml:compose.microvm.yaml");
+    }
+
     // ---- build-runtime.sh ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// The sandbox account cannot read the repository the script is run from, so its podman, tar and kit scripts must not start there: every
+    /// podman call is made from <c>/</c> whatever the caller's folder, and a relative <c>--from</c> is still the folder the caller meant.
+    /// </summary>
+    [Fact]
+    public async Task build_runtime_works_from_the_root_folder_and_keeps_a_relative_from()
+    {
+        var s = NewScratch();
+        Directory.CreateDirectory(Path.Combine(s.Egress, "vm"));
+        Directory.CreateDirectory(Path.Combine(s.Root, "kit"));
+
+        var run = await Run.Async("/bin/bash", ["-c", "cd \"$1\" && shift && exec /bin/bash \"$@\"", "x", s.Root, Path.Combine(s.Deploy, "build-runtime.sh"), "--from", "kit"],
+            TimeSpan.FromSeconds(60), new Dictionary<string, string> { ["PATH"] = s.Bin + ":/usr/bin:/bin", ["CALLS"] = s.Calls });
+
+        run.ShouldSucceed("build-runtime.sh");
+        var cwds = File.ReadAllLines(s.Cwds);
+        cwds.Length.ShouldBe(2, "podman builds");
+        cwds.Where(c => c != "/").ShouldBeEmpty("a podman call did not start in /");
+        s.CallLines.ShouldContain("fetch.sh " + Path.Combine(s.Egress, "vm") + " --from " + Path.Combine(s.Root, "kit"));
+    }
 
     /// <summary>A container-only install (no microVM folder) builds the runtime image and nothing more: no fetch, no guest image, no root image.</summary>
     [Fact]
@@ -281,12 +382,20 @@ public sealed class DeployScriptTests : IDisposable
         File.GetUnixFileMode(path).HasFlag(UnixFileMode.UserExecute).ShouldBeTrue(script + " is not executable");
     }
 
-    /// <summary>Shellcheck-clean, where shellcheck is installed (the path in <c>MESHSTEAD_SHELLCHECK</c>, else <c>/usr/bin/shellcheck</c>); otherwise a recorded skip.</summary>
+    /// <summary>
+    /// Shellcheck-clean. The shellcheck is the path in <c>MESHSTEAD_SHELLCHECK</c>, else <c>/usr/bin/shellcheck</c>. Without one this row is a
+    /// recorded skip, which means it CANNOT FAIL on the test accounts (APPSVR2's has none) and the repository has no CI to run it: with
+    /// <c>MESHSTEAD_REQUIRE_SHELLCHECK=1</c> a missing shellcheck FAILS the row instead. That is how it is enforced, by running it
+    /// locally with the variable set and a shellcheck to hand (for example the <c>shellcheck-py</c> wheel in a virtual environment).
+    /// </summary>
     [Fact]
     public async Task the_scripts_are_shellcheck_clean()
     {
         var shellcheck = Environment.GetEnvironmentVariable("MESHSTEAD_SHELLCHECK") ?? "/usr/bin/shellcheck";
-        Assert.SkipUnless(File.Exists(shellcheck), "shellcheck is not installed here (set MESHSTEAD_SHELLCHECK to its path).");
+        if (Environment.GetEnvironmentVariable("MESHSTEAD_REQUIRE_SHELLCHECK") == "1")
+            File.Exists(shellcheck).ShouldBeTrue("MESHSTEAD_REQUIRE_SHELLCHECK=1 and there is no shellcheck at " + shellcheck + " (set MESHSTEAD_SHELLCHECK to its path).");
+        else
+            Assert.SkipUnless(File.Exists(shellcheck), "shellcheck is not installed here (set MESHSTEAD_SHELLCHECK to its path; MESHSTEAD_REQUIRE_SHELLCHECK=1 makes this a failure).");
 
         var run = await Run.Async(shellcheck, [Path.Combine(Repo, "deploy", "build-runtime.sh"), Path.Combine(Repo, "deploy", "vm", "setup.sh")], TimeSpan.FromSeconds(60));
 

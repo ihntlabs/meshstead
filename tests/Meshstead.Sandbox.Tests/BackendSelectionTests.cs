@@ -38,6 +38,39 @@ public sealed class BackendSelectionTests
         choice.Isolation.ShouldBe(microVm ? SandboxIsolation.MicroVm : SandboxIsolation.Containers);
     }
 
+    /// <summary>The sentence the page shows for an installation set to containers: one clean sentence, with the setting named once.</summary>
+    [Fact]
+    public void the_containers_sentence_reads_as_one_clean_sentence()
+    {
+        BackendSelection.ContainersChosen.ShouldBe("Workspaces run as containers because the sandbox is set to containers (Sandbox:Backend).");
+    }
+
+    /// <summary>
+    /// A doctor that throws something its own catches do not name (a file it may not read) is a failed check, not a crash of the start: under
+    /// <c>auto</c> the installation falls back to containers with a sentence naming the error; under <c>microvm</c> it does not start, with the
+    /// same sentence. A cancelled start is not a failed check.
+    /// </summary>
+    [Fact]
+    public async Task a_doctor_that_throws_fails_closed_to_the_fallback_under_auto_and_refuses_under_microvm()
+    {
+        var boom = new UnauthorizedAccessException("Access to the path 'versions.env' is denied.");
+        Func<SandboxSettings, CancellationToken, Task<string?>> throwing = (_, _) => throw boom;
+        var sentence = BackendSelection.DoctorFailed(boom);
+        sentence.ShouldBe("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: Access to the path 'versions.env' is denied.). Run deploy/vm/setup.sh again, and read the sandbox's log.");
+
+        var auto = await BackendSelection.ChooseAsync(new SandboxSettings { Backend = "auto" }, throwing, default);
+        (auto.IsMicroVm, auto.Reason).ShouldBe((false, sentence));
+        (await Should.ThrowAsync<InvalidOperationException>(() => BackendSelection.ChooseAsync(new SandboxSettings { Backend = "microvm" }, throwing, default)))
+            .Message.ShouldBe(sentence);
+        await Should.ThrowAsync<OperationCanceledException>(() =>
+            BackendSelection.ChooseAsync(new SandboxSettings { Backend = "auto" }, (_, _) => throw new OperationCanceledException(), default));
+
+        using var fallback = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=auto"), throwing).Build();
+        fallback.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.Containers.ContainerSandboxRunner>();
+        fallback.Services.GetRequiredService<BackendChoice>().ShouldBe(new BackendChoice(false, sentence));
+        Should.Throw<InvalidOperationException>(() => SandboxHost.CreateBuilder(Args("--Sandbox:Backend=microvm"), throwing)).Message.ShouldBe(sentence);
+    }
+
     /// <summary>The microvm setting never falls back: a failing check throws its own sentence, so the service does not start.</summary>
     [Fact]
     public void microvm_with_a_failing_check_refuses_with_its_sentence_and_never_falls_back()

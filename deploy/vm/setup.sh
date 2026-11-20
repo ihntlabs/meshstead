@@ -7,7 +7,8 @@
 #      (MESHSTEAD_SANDBOX_MEMORY_MB: half this computer's memory, in whole GB) and CPUs (MESHSTEAD_SANDBOX_CPUS: this computer's CPUs
 #      less one, at least one), MESHSTEAD_SANDBOX_LIMIT_MB (that memory plus 512), and the compose override (COMPOSE_FILE) that gives the
 #      service /dev/kvm and the kvm group, caps its memory and CPUs, and hides the container engine's socket from it;
-#   3. makes the microVM folder <MESHSTEAD_EGRESS_DIR>/vm, its shared/ and the empty shared/empty/ (0700, the sandbox account's);
+#   3. makes the microVM folder <MESHSTEAD_EGRESS_DIR>/vm, its shared/ and the empty shared/empty/ (0700), as the sandbox account itself;
+#      it refuses, changing nothing, if any of the three is a link, not a folder, or not that account's;
 #   4. runs deploy/build-runtime.sh, which fetches the pinned cloud-hypervisor and kernel and builds the guest and root images.
 # A second run changes nothing in .env unless /dev/kvm's group changed. It does not stop, start or recreate anything: the sandbox
 # service takes the new settings when you recreate it (the last line says how), which ends every running machine. It touches no
@@ -37,7 +38,7 @@ get() { sed -n "s/^$1=//p" "$work" | tail -n 1; }
 set_var() {
   local key=$1 value=$2
   if grep -q "^$key=" "$work"; then
-    [ "$(get "$key")" = "$value" ] || sed -i "s|^$key=.*|$key=$value|" "$work"
+    [ "$(get "$key")" = "$value" ] || sed -i "s|^$key=.*|$key=$(printf '%s' "$value" | sed 's/[\\&|]/\\&/g')|" "$work"
   else
     [ -z "$(tail -c 1 "$work")" ] || echo >> "$work"
     printf '%s=%s\n' "$key" "$value" >> "$work"
@@ -49,6 +50,16 @@ sandbox_gid=$(get MESHSTEAD_SANDBOX_GID)
 egress=$(get MESHSTEAD_EGRESS_DIR)
 [[ $sandbox_uid =~ ^[0-9]+$ && $sandbox_gid =~ ^[0-9]+$ ]] || die "MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID must be set in $env_file."
 case $egress in /*) ;; *) die "MESHSTEAD_EGRESS_DIR must be set in $env_file, to a full path." ;; esac
+
+# The egress folder and the folders below it are the sandbox account's, so that account can swap any of them for a link. This script runs as
+# root, so it first refuses a link, a file or another owner at any of the three paths, before it changes anything, and then makes them AS the
+# account (below): a link swapped in after this check can then only lead where the account itself can already write, never to a folder that
+# root would give away.
+for folder in "$egress/vm" "$egress/vm/shared" "$egress/vm/shared/empty"; do
+  if [ -L "$folder" ] || { [ -e "$folder" ] && { [ ! -d "$folder" ] || [ "$(stat -c %u -- "$folder")" != "$sandbox_uid" ]; }; }; then
+    die "$folder is a link, is not a folder, or does not belong to the sandbox account (uid $sandbox_uid); nothing was changed. Look at what it is, remove it if it should not be there, and run this again."
+  fi
+done
 
 set_var MESHSTEAD_KVM_GID "$kvm_gid"
 memory=$(get MESHSTEAD_SANDBOX_MEMORY_MB)
@@ -73,7 +84,9 @@ case $compose in
 esac
 
 # The folders first, then .env: nothing is written to .env if the folders cannot be made.
-install -d -m 0700 -o "$sandbox_uid" -g "$sandbox_gid" "$egress/vm" "$egress/vm/shared" "$egress/vm/shared/empty"
+# As the sandbox account, never as root: `install -d -o` run by root follows a link and gives its target away.
+sudo -u "#$sandbox_uid" install -d -m 0700 "$egress/vm" "$egress/vm/shared" "$egress/vm/shared/empty" \
+  || die "the sandbox account (uid $sandbox_uid) could not make the microVM folders under $egress; nothing in $env_file was changed."
 if cmp -s -- "$work" "$env_file"; then
   echo "setup.sh: $env_file is already as it should be."
 else
