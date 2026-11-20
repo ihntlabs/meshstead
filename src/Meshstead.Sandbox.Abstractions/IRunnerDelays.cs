@@ -22,6 +22,8 @@ public interface IRunnerDelays
     Task AfterContainerStartAsync() => Task.CompletedTask;
     /// <summary>Between a microVM's spawn and its first Hello, under its key's lock. Counts against the Hello's own bound.</summary>
     Task BeforeHelloAsync() => Task.CompletedTask;
+    /// <summary>After a microVM's VMM has been reaped, before its end is logged by cause. Tests hold it while the machine gets a new VMM.</summary>
+    Task BeforeEndLoggedAsync() => Task.CompletedTask;
 }
 
 public sealed class NoRunnerDelays : IRunnerDelays

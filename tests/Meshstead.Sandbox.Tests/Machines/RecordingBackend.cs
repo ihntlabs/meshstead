@@ -34,10 +34,19 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     /// <summary>When false, a stop is not confirmed and the machine keeps running.</summary>
     public bool StopConfirms { get; set; } = true;
 
+    /// <summary>When false, a removal is not confirmed and the machine stays as it is (a removal that timed out).</summary>
+    public bool RemoveConfirms { get; set; } = true;
+
+    /// <summary>What <see cref="IMachineBackend.WakesAHealedMachine"/> answers.</summary>
+    public bool WakesAHealedMachine { get; set; }
+
     /// <summary>When set, <see cref="LookAsync"/> waits for it (holding whatever lock its caller holds); <see cref="LookEntered"/> says it is waiting.</summary>
     public TaskCompletionSource? LookGate { get; set; }
 
     public TaskCompletionSource LookEntered { get; private set; } = NewSignal();
+
+    /// <summary>When true, <see cref="RunsAfterFailedMakeAsync"/> cannot say (the engine stopped answering).</summary>
+    public bool CannotSayIfRunning { get; set; }
 
     public string Name => "recording";
 
@@ -122,6 +131,13 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
 
     public IDecision Begin(bool pass) => new Decision();
 
+    /// <summary>As a backend that keeps its machines' state itself answers: the table's, with no call recorded.</summary>
+    public Task<bool> RunsAfterFailedMakeAsync(string key, CancellationToken ct)
+    {
+        if (CannotSayIfRunning) throw new IOException("The backend did not answer.");
+        lock (_gate) return Task.FromResult(_machines.TryGetValue(key, out var m) && m.State == MachineState.Running);
+    }
+
     public Task<IReadOnlyList<MachineLook>> ListAsync(CancellationToken ct)
     {
         Record("list");
@@ -185,6 +201,7 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     public Task<bool> RemoveAsync(string id, string? key)
     {
         Record($"remove {id}");
+        if (!RemoveConfirms) return Task.FromResult(false);
         lock (_gate)
             foreach (var m in _machines.Values.Where(m => m.Id == id).ToList())
                 _machines.Remove(m.Key!);

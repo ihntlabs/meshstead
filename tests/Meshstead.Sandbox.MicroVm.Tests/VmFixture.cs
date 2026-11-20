@@ -229,3 +229,23 @@ internal sealed class HelloHold : IRunnerDelays
         hold?.TrySetResult();
     }
 }
+
+/// <summary>A delay seam whose end-logging hold, while armed, waits until it is let go: a VMM's end is logged after the machine has a new VMM.</summary>
+internal sealed class EndLoggedHold : IRunnerDelays
+{
+    private volatile TaskCompletionSource? _hold;
+
+    public Task BeforeContainerReadyAsync() => Task.CompletedTask;
+    public Task BeforeSnapshotAsync() => Task.CompletedTask;
+
+    public Task BeforeEndLoggedAsync() => _hold?.Task ?? Task.CompletedTask;
+
+    public void Arm() => _hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public void Release()
+    {
+        var hold = _hold;
+        _hold = null;
+        hold?.TrySetResult();
+    }
+}

@@ -31,7 +31,12 @@ namespace Meshstead.Sandbox.MicroVm;
 /// </summary>
 internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
 {
-    /// <summary>A stop's and a removal's whole bound, as the container backend's: guest-sleep and the exit, then a kill and the reap.</summary>
+    /// <summary>
+    /// How long a stop or a removal waits for the machine's gate (a boot or another stop that holds it), as the container backend's
+    /// bound: past it the call says it could not confirm. A stop that gets the gate then has <see cref="SleepGrace"/> for the guest and
+    /// <see cref="ReapWait"/> for the reap, so one call takes up to 20 s when the gate is contended (the host holds the key's lock
+    /// through every lifecycle call, so it is not, in practice).
+    /// </summary>
     public static readonly TimeSpan RemoveTimeout = TimeSpan.FromSeconds(10);
     /// <summary>How long a VMM has from guest-sleep's start to its exit before it is killed.</summary>
     public static readonly TimeSpan SleepGrace = TimeSpan.FromSeconds(5);
@@ -83,6 +88,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     public string Name => "microvm";
 
     public string MemoryEventsPath => MemoryEvents;
+
+    /// <summary>A machine that booted and whose VMM then ended keeps its layer (the plan's rule: only a VMM that exits before its guest answers, or a second time-out in a row, replaces one); <see cref="StartAsync"/> applies it.</summary>
+    public bool WakesAHealedMachine => true;
 
     /// <summary>A machine's guest RAM and the VMM's own overhead.</summary>
     public long ReserveBytes => (_settings.MemoryMb + (long)VmmArgv.VmmOverheadMb) * MiB;
@@ -198,14 +206,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             await beforeMachine();
             try
             {
-                var vmm = await BootAsync(vm, Spec(folders, want.Kind), root, wake: false, ct);
+                var boot = await BootAsync(vm, Spec(folders, want.Kind), root, wake: false, ct);
                 try
                 {
                     new MachineRecord(root.ImageId, MachineRecord.KindName(want.Kind), _time.GetUtcNow()).Write(folders);
                 }
                 catch
                 {
-                    await EndAsync(vm, vmm);
+                    await EndAsync(vm, boot);
                     throw;
                 }
             }
@@ -222,6 +230,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             vm.Gate.Release();
         }
     }
+
+    /// <summary>
+    /// After a create that threw: whether the key's VMM is not reaped (a stuck one), so the host keeps its memory. Local state only.
+    /// </summary>
+    public Task<bool> RunsAfterFailedMakeAsync(string key, CancellationToken ct) => Task.FromResult(IsRunning(For(key).Id16));
 
     /// <summary>
     /// Boots a kept machine that matches. <see cref="MachineCannotStartException"/> (the host replaces it once) when it has no record or
@@ -254,12 +267,12 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <see cref="HelloTimeout"/>. Every failure ends the VMM first (a kill, and its reap waited for within <see cref="ReapWait"/>),
     /// and then throws what it was for the host (see <see cref="StartAsync"/>). Under the machine's gate.
     /// </summary>
-    private async Task<IVmm> BootAsync(Vm vm, VmmSpec spec, RootImage root, bool wake, CancellationToken ct)
+    private async Task<Boot> BootAsync(Vm vm, VmmSpec spec, RootImage root, bool wake, CancellationToken ct)
     {
         VmSockets.RemoveStale(spec.Folders.VsockSocket);
         var vmm = _launcher.Spawn(spec);
-        vm.Started(vmm, root.PathVariable);
-        _ = WatchAsync(vm, vmm);
+        var boot = vm.Started(vmm, root.PathVariable);
+        _ = WatchAsync(vm, boot);
         Exception failure;
         using (var hello = new CancellationTokenSource(HelloTimeout, _time))
         using (var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, hello.Token))
@@ -279,7 +292,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
                 if (answer is HelloResult.Bound { Hello: var said } && said.Protocol == GuestWire.Version && said.Workspace == WorkspaceState.Ok)
                 {
                     vm.HelloFailures = 0;
-                    return vmm;
+                    return boot;
                 }
                 failure = answer switch
                 {
@@ -291,14 +304,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
-                await EndAsync(vm, vmm);
+                await EndAsync(vm, boot);
                 throw;
             }
             catch (Exception e)
             {
                 // A VMM that just died may not be reaped yet when its connection breaks: a moment for the reap.
                 if (e is not OperationCanceledException) await Task.WhenAny(vmm.Exited, Task.Delay(TimeSpan.FromMilliseconds(200), CancellationToken.None));
-                if (vmm.Exited.IsCompleted && !vm.Requested)
+                if (vmm.Exited.IsCompleted && !boot.Requested)
                 {
                     // It exited by itself before its guest answered (the watch logs how): a guest that cannot boot. Replaced once.
                     vm.HelloFailures = 0;
@@ -319,7 +332,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
                 else failure = e;
             }
         }
-        await EndAsync(vm, vmm);
+        await EndAsync(vm, boot);
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
         throw failure;
     }
@@ -345,12 +358,13 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// </summary>
     public async Task<bool> StopConfirmedAsync(string id, string key)
     {
-        if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm) return true;
+        if (!_machines.TryGetValue(id, out var vm) || vm.Current is not { Vmm.Exited.IsCompleted: false } boot) return true;
         if (!await vm.Gate.WaitAsync(RemoveTimeout)) return false;
         try
         {
-            if (!ReferenceEquals(vm.Vmm, vmm) || vmm.Exited.IsCompleted) return true;
-            vm.Requested = true;
+            if (!ReferenceEquals(vm.Current, boot) || boot.Vmm.Exited.IsCompleted) return true;
+            var vmm = boot.Vmm;
+            boot.Requested = true;
             var start = _time.GetTimestamp();
             using (var grace = new CancellationTokenSource(SleepGrace, _time))
             {
@@ -367,7 +381,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             }
             var left = SleepGrace - _time.GetElapsedTime(start);
             if (await ExitedWithinAsync(vmm, left > TimeSpan.Zero ? left : TimeSpan.Zero)) return Reaped(vmm);
-            return await EndAsync(vm, vmm);
+            return await EndAsync(vm, boot);
         }
         finally
         {
@@ -377,20 +391,23 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
 
     /// <summary>
     /// Removes the machine and its layer, never its workspace: a running VMM is killed (and its reap waited for within
-    /// <see cref="ReapWait"/>), then its layer and its record are deleted. False when its VMM is not reaped in time (stuck).
+    /// <see cref="ReapWait"/>), then its layer and its record are deleted. False when its VMM is not reaped in time (stuck). Asked
+    /// without a key, only a folder that stores a key of this install's is touched.
     /// </summary>
     public async Task<bool> RemoveAsync(string id, string? key)
     {
         if (!MachineFolders.IsId16(id)) return true;
         var folders = MachineFolders.ForId(_vm, id);
         if (key is not null && MachineFolders.Id16Of(_settings.Prefix, key) != id) throw new ArgumentException("That machine is not the key's.", nameof(id));
+        // Without a key the folder's own says whose it is: another install's, or one with no readable key, is nothing of this backend's to delete.
+        if (key is null && _store.OwnKey(folders) is null) return true;
         var vm = _machines.GetValueOrDefault(id);
         if (vm is not null)
         {
             if (!await vm.Gate.WaitAsync(RemoveTimeout)) return false;
             try
             {
-                if (vm.Vmm is { Exited.IsCompleted: false } vmm && !await EndAsync(vm, vmm)) return false;
+                if (vm.Current is { Vmm.Exited.IsCompleted: false } boot && !await EndAsync(vm, boot)) return false;
                 DeleteMachine(folders);
             }
             finally
@@ -474,17 +491,21 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>The service's end: every VMM is killed and its reap waited for, all within <see cref="ReapWait"/>; a stuck one is logged.</summary>
     public async ValueTask DisposeAsync()
     {
-        var running = _machines.Values.Select(vm => (vm, vmm: vm.Vmm)).Where(p => p.vmm is { Exited.IsCompleted: false }).ToList();
-        foreach (var (vm, vmm) in running)
+        var running = _machines.Values.Select(vm => (vm, boot: vm.Current)).Where(p => p.boot is { Vmm.Exited.IsCompleted: false }).ToList();
+        foreach (var (_, boot) in running)
         {
-            vm.Requested = true;
-            vmm!.Kill();
+            boot!.Requested = true;
+            boot.Vmm.Kill();
         }
-        var all = Task.WhenAll(running.Select(p => p.vmm!.Exited));
+        var all = Task.WhenAll(running.Select(p => p.boot!.Vmm.Exited));
         await Task.WhenAny(all, Task.Delay(ReapWait, _time));
-        foreach (var (vm, vmm) in running)
-            if (vmm!.Exited.IsCompleted) Reaped(vmm);
-            else _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck", vm.Key, vmm.Pid);
+        foreach (var (vm, boot) in running)
+            if (boot!.Vmm.Exited.IsCompleted) Reaped(boot.Vmm);
+            else
+            {
+                GiveUp(boot);
+                _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck", vm.Key, boot.Vmm.Pid);
+            }
     }
 
     private bool IsRunning(string id) => _machines.TryGetValue(id, out var vm) && vm.Vmm is { Exited.IsCompleted: false };
@@ -493,13 +514,24 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// Kills the VMM (asked for: its end is not logged as unasked) and waits for its reap within <see cref="ReapWait"/>. True once it
     /// is reaped; false when it is not (logged once: the machine is stuck, still counted as running, and its key gets no other VMM).
     /// </summary>
-    private async Task<bool> EndAsync(Vm vm, IVmm vmm)
+    private async Task<bool> EndAsync(Vm vm, Boot boot)
     {
-        vm.Requested = true;
-        vmm.Kill();
-        if (await ExitedWithinAsync(vmm, ReapWait)) return Reaped(vmm);
-        _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck and keeps its memory", vm.Key, vmm.Pid);
+        boot.Requested = true;
+        boot.Vmm.Kill();
+        if (await ExitedWithinAsync(boot.Vmm, ReapWait)) return Reaped(boot.Vmm);
+        GiveUp(boot);
+        _log.LogError("The machine for {Workspace} did not end when it was killed (VMM {Pid}); it is stuck, still counted as running", vm.Key, boot.Vmm.Pid);
         return false;
+    }
+
+    /// <summary>
+    /// The backend stops waiting for a VMM's reap: its watch disposes of the child when the reap comes at last (and does so now when it
+    /// came in between).
+    /// </summary>
+    private static void GiveUp(Boot boot)
+    {
+        boot.Stuck = true;
+        if (boot.Vmm.Exited.IsCompleted) Reaped(boot.Vmm);
     }
 
     private async Task<bool> ExitedWithinAsync(IVmm vmm, TimeSpan wait)
@@ -524,10 +556,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// end), <c>Exited</c> (it exited by itself, its guest's own reboot included) or <c>Killed</c> (a signal this backend did not send).
     /// Never anything the guest wrote.
     /// </summary>
-    private async Task WatchAsync(Vm vm, IVmm vmm)
+    private async Task WatchAsync(Vm vm, Boot boot)
     {
-        var exit = await vmm.Exited;
-        if (vm.Requested && ReferenceEquals(vm.Vmm, vmm))
+        var exit = await boot.Vmm.Exited;
+        await _delays.BeforeEndLoggedAsync();
+        if (boot.Requested)
             _log.LogInformation("The machine for {Workspace} ended: {Cause}, exit status {Status}", vm.Key, VmEnd.Requested, exit.ExitCode);
         else if (exit.Cause == VmmEnd.GuestRebooted)
             _log.LogWarning("The machine for {Workspace} ended: {Cause}, its guest rebooted", vm.Key, VmEnd.Exited);
@@ -535,6 +568,8 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             _log.LogWarning("The machine for {Workspace} ended: {Cause}, signal {Signal}", vm.Key, VmEnd.Killed, exit.ExitCode - 128);
         else
             _log.LogWarning("The machine for {Workspace} ended: {Cause}, exit status {Status}", vm.Key, VmEnd.Exited, exit.ExitCode);
+        // A VMM given up on as stuck is reaped at last: its process handle goes now.
+        if (boot.Stuck) Reaped(boot.Vmm);
     }
 
     /// <summary>A service exec's output to its end (stdout kept, at most 64 KiB; stderr dropped).</summary>
@@ -577,21 +612,33 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
         public readonly SemaphoreSlim Gate = new(1, 1);
         public MachineFolders Folders { get; } = folders;
         public string Key { get; } = key;
+        /// <summary>The last boot of the machine (its VMM reaped or not).</summary>
+        public Boot? Current { get; private set; }
         /// <summary>The last VMM spawned for the machine (reaped or not).</summary>
-        public IVmm? Vmm { get; private set; }
+        public IVmm? Vmm => Current?.Vmm;
         /// <summary>The <c>PATH</c> of the root image its VMM booted.</summary>
         public string PathVariable { get; private set; } = "";
-        /// <summary>Whether this backend asked the current VMM to end.</summary>
-        public volatile bool Requested;
         /// <summary>Boots in a row whose guest did not answer in time, the VMM alive.</summary>
         public int HelloFailures;
 
-        public void Started(IVmm vmm, string path)
+        public Boot Started(IVmm vmm, string path)
         {
-            Requested = false;
-            Vmm = vmm;
             PathVariable = path;
+            return Current = new Boot(vmm);
         }
+    }
+
+    /// <summary>
+    /// One VMM and what this backend asked of it. The flags belong to the VMM, not to the machine: a stop's watch can run after the
+    /// machine has a new VMM, and must still say its own VMM's end was asked for.
+    /// </summary>
+    private sealed class Boot(IVmm vmm)
+    {
+        public IVmm Vmm { get; } = vmm;
+        /// <summary>This backend asked the VMM to end (a stop, a removal, a failed start, the service's end).</summary>
+        public volatile bool Requested;
+        /// <summary>The backend stopped waiting for this VMM's reap (<see cref="MicroVmBackend.GiveUp"/>).</summary>
+        public volatile bool Stuck;
     }
 
     /// <summary>

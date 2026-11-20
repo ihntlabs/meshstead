@@ -42,6 +42,7 @@ internal sealed class FakeVmm : IVmm
     private readonly ConcurrentBag<Socket> _connections = [];
     private Socket? _listener;
     private int _connects;
+    private int _disposed;
 
     public FakeVmm(VmmSpec spec, int pid)
     {
@@ -131,7 +132,14 @@ internal sealed class FakeVmm : IVmm
         _exited.TrySetResult(exit);
     }
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    /// <summary>The backend let go of the VMM's process handle (it does once the VMM is reaped, however late).</summary>
+    public bool Disposed => Volatile.Read(ref _disposed) != 0;
+
+    public ValueTask DisposeAsync()
+    {
+        Interlocked.Exchange(ref _disposed, 1);
+        return ValueTask.CompletedTask;
+    }
 
     private async Task AcceptAsync(Socket listener)
     {

@@ -669,7 +669,14 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
             if (difference is null && !busy && await backend.OutOfProcessIdsAsync(existing.Id, settings.PidsLimit / 2, ct)) difference = "out of process ids";
             if (difference is null) return HeldRunning(workspace, existing);
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
-            if (await backend.RemoveAsync(existing.Id, workspace)) Gone(workspace, For(workspace));
+            if (!await backend.RemoveAsync(existing.Id, workspace))
+            {
+                // Not confirmed gone: a machine that still runs keeps its memory (nothing else holds it now), and no second one is made
+                // beside it, which would only be refused and then release that memory.
+                if (running) HoldRunning(workspace, existing);
+                throw new InvalidOperationException(PreemptFailed);
+            }
+            Gone(workspace, For(workspace));
         }
         return await CreateAsync(want, decision, ct);
     }
@@ -680,15 +687,21 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
     /// </summary>
     private string HeldRunning(string key, MachineLook existing)
     {
+        HoldRunning(key, existing);
+        return existing.Id;
+    }
+
+    private void HoldRunning(string key, MachineLook existing)
+    {
         if (_admission.HoldIfMissing(key, existing.ReservedBytes > 0 ? existing.ReservedBytes : backend.ReserveBytes))
             log.LogWarning("Holding the memory of the machine for {Workspace}, which runs with none reserved", key);
-        return existing.Id;
     }
 
     /// <summary>
     /// Makes and starts the key's machine, under its lock: its memory reserved first (<see cref="MachineAdmission.Reserve"/>, which
     /// refuses before anything is made), then the backend's create, which makes the key's socket (<see cref="EnsureSocketAsync"/>)
-    /// before the machine. A failure releases the memory; the backend has removed what it made.
+    /// before the machine. A failure releases the memory; the backend has removed what it made, unless it could not confirm its
+    /// machine stopped: one that runs on keeps its memory (<see cref="RunsOnAsync"/>).
     /// </summary>
     private async Task<string> CreateAsync(MachineWant want, IDecision decision, CancellationToken ct)
     {
@@ -699,8 +712,29 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
         }
         catch
         {
-            _admission.Release(want.Key);
+            if (await RunsOnAsync(want.Key)) log.LogWarning("The machine for {Workspace} runs on after its make failed; its memory stays held", want.Key);
+            else _admission.Release(want.Key);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Whether the key's machine runs, or cannot be said not to, as the backend says (within <see cref="RemoveTimeout"/>), after a make
+    /// that threw: a backend that could not confirm the machine stopped (its removal timed out) leaves it running, and releasing its
+    /// memory then would leave it unreserved for good. An answer that fails or times out is taken as running: a memory held for nothing
+    /// is released by the idle pass (<see cref="ReconcileAdmissionAsync"/>), one released for a machine that runs is not.
+    /// </summary>
+    private async Task<bool> RunsOnAsync(string key)
+    {
+        try
+        {
+            using var bound = new CancellationTokenSource(RemoveTimeout, time);
+            return await backend.RunsAfterFailedMakeAsync(key, bound.Token);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not tell whether the machine for {Workspace} runs after its make failed: {ExceptionType}", key, e.GetType().Name);
+            return true;
         }
     }
 
@@ -752,7 +786,8 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
 
     /// <summary>
     /// For a command whose exec could not be made in the kept machine <paramref name="id"/> because it is not running (it stopped
-    /// as it woke, its command unable to start, or since): under the key's lock, replaces it once and returns the new id; or the
+    /// as it woke, its command unable to start, or since): under the key's lock, replaces it once and returns the new id (a backend
+    /// that <see cref="IMachineBackend.WakesAHealedMachine"/> starts a machine that matches again instead, its layer kept); or the
     /// id of the running machine another command already put in its place. Null when there is nothing to do here: not a kept
     /// key, the machine is gone (a delete) or running, or an exclusive or preempt is holding the key (a restore must not run
     /// beside a new machine); the caller's error then stands.
@@ -770,8 +805,16 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
             if (existing is null) return null;
             if (existing.State == MachineState.Running) return existing.Id == id ? null : existing.Id;
             if (existing.Id != id) return null;
+            var want = Want(workspace, FlagFor(workspace, existing));
+            var decision = backend.Begin(pass: false);
+            if (backend.WakesAHealedMachine && await backend.DifferenceAsync(existing, want, decision, ct) is null)
+            {
+                // Its layer is kept (one that differs from what is wanted is replaced as ever): the start replaces the machine only by the backend's own rules.
+                log.LogWarning("The machine for {Workspace} is not running under a command; starting it again", workspace);
+                return await WakeAsync(want, id, decision, ct);
+            }
             log.LogWarning("The machine for {Workspace} is not running under a command; replacing it", workspace);
-            return await ReplaceAsync(Want(workspace, FlagFor(workspace, existing)), id, backend.Begin(pass: false), ct);
+            return await ReplaceAsync(want, id, decision, ct);
         }
         finally
         {

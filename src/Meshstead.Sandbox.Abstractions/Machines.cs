@@ -210,15 +210,32 @@ public interface IMachineBackend
     /// socket), then the machine. Throws only once the machine is confirmed not running (else the host's release leaves it running and
     /// unreserved). Returns its id. The container backend has a known, pre-existing gap here: a failed create whose removal times out
     /// or throws still throws, with the machine possibly running and its socket open (see <c>PodmanBackend.CreateAsync</c>); a new
-    /// backend must meet the contract strictly.
+    /// backend must meet the contract strictly. A backend whose bounded removal can fail after a make that threw (a VMM that is not
+    /// reaped) says so through <see cref="RunsAfterFailedMakeAsync"/>, and the host keeps that machine's memory.
     /// </summary>
     Task<string> CreateAsync(MachineWant want, IDecision decision, Func<Task> beforeMachine, CancellationToken ct);
+
+    /// <summary>
+    /// Asked by the host only after <see cref="CreateAsync"/> threw: whether the key's machine runs on regardless, because its removal
+    /// could not be confirmed. The host then keeps the memory it reserved for it (releasing it would leave a running machine unreserved
+    /// for good); a machine that does not run releases it. Throws when the backend cannot say (taken as running: the idle pass releases
+    /// what no machine runs behind). The default says no, which is the container backend's known gap (asking the engine would change
+    /// its calls).
+    /// </summary>
+    Task<bool> RunsAfterFailedMakeAsync(string key, CancellationToken ct) => Task.FromResult(false);
 
     /// <summary>
     /// Starts a kept machine that matches. <see cref="MachineCannotStartException"/> when it could not start or stopped as it did;
     /// any other failure is the command's error, the machine left as it is.
     /// </summary>
     Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct);
+
+    /// <summary>
+    /// Whether a kept machine that is found not running under a command (it stopped between the host's ensure and the exec) is started
+    /// again, its writable layer kept, rather than replaced. For a backend whose machine that booted has a good layer (a crash leaves
+    /// a journal to replay, not a broken layer): its own <see cref="StartAsync"/> then decides, by its own rules, when a layer is lost.
+    /// </summary>
+    bool WakesAHealedMachine => false;
 
     /// <summary>Stops the machine, within the backend's own bound; true only when it is confirmed not running (or gone).</summary>
     Task<bool> StopConfirmedAsync(string id, string key);

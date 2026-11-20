@@ -7,9 +7,9 @@ using Microsoft.Extensions.Options;
 namespace Meshstead.Sandbox.Tests.Machines;
 
 /// <summary>
-/// The host holds the memory of a running machine it finds with none reserved (one whose make threw while it ran on: the container
-/// backend's known gap, and any backend that could not confirm the stop): the next command that uses it holds it, so admission counts
-/// it again. On the recording backend, whose contract check (<see cref="RecordingBackend.Audit"/>) sees a machine running unreserved.
+/// The host holds the memory of a running machine it finds with none reserved (a defence in depth: a make that throws while its
+/// machine runs on keeps its memory, <c>MachineDecisionTests</c>): the next command that uses it holds it, so admission counts it
+/// again. On the recording backend, whose contract check (<see cref="RecordingBackend.Audit"/>) sees a machine running unreserved.
 /// </summary>
 [UnsupportedOSPlatform("windows")]
 public sealed class UnreservedMachineTests
@@ -37,13 +37,12 @@ public sealed class UnreservedMachineTests
         backend.Reserved = machines.Admission.Keys;
         backend.Listening = egress.IsListening;
 
-        // A make that throws with its machine running: the host released its memory, as the contract has it.
-        backend.CreateFails = new InvalidOperationException("the backend broke after it started the machine");
-        backend.CreateLeavesRunning = true;
-        await Should.ThrowAsync<InvalidOperationException>(() => machines.EnsureAsync(key, Ct));
+        // A machine that runs with none of its memory reserved (as a host that released it on a make that threw while it ran on left it):
+        // the contract check sees it.
+        (await machines.EnsureAsync(key, Ct)).ShouldBe("m1");
+        machines.Admission.Release(key);
         backend.Audit().ShouldBe([$"{key} runs with no memory reserved"], "control: the machine runs unreserved");
 
-        backend.CreateFails = null;
         backend.Clear();
         (await machines.EnsureAsync(key, Ct)).ShouldBe("m1", "the running machine was not the one used");
 

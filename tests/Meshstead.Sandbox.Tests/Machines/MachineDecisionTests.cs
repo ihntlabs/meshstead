@@ -24,7 +24,9 @@ public sealed class MachineDecisionTests
     [InlineData("kept, stopped and matching: started")]
     [InlineData("a failed start: one remove and one create, and a second failure is the error")]
     [InlineData("memory reserved before the create, released on its throw")]
-    [InlineData("a create that throws with its machine running: a breach the fake reports")]
+    [InlineData("a create that throws with its machine running keeps its memory held")]
+    [InlineData("a removal that is not confirmed holds a running machine's memory and makes nothing beside it")]
+    [InlineData("a machine found not running under a command is started again when its backend keeps layers, else replaced")]
     [InlineData("the idle pass skips a held key")]
     [InlineData("a stop that is not confirmed keeps the socket")]
     [InlineData("the socket is made before the machine, on create and on wake")]
@@ -39,7 +41,9 @@ public sealed class MachineDecisionTests
             case "kept, stopped and matching: started": await KeptStoppedMatching(rig); break;
             case "a failed start: one remove and one create, and a second failure is the error": await FailedStart(rig); break;
             case "memory reserved before the create, released on its throw": await ReservedBeforeCreate(rig); break;
-            case "a create that throws with its machine running: a breach the fake reports": await CreateThrowsRunning(rig); break;
+            case "a create that throws with its machine running keeps its memory held": await CreateThrowsRunning(rig); break;
+            case "a removal that is not confirmed holds a running machine's memory and makes nothing beside it": await RemovalNotConfirmed(rig); break;
+            case "a machine found not running under a command is started again when its backend keeps layers, else replaced": await HealedMachine(rig); break;
             case "the idle pass skips a held key": await IdleSkipsHeld(rig); break;
             case "a stop that is not confirmed keeps the socket": await UnconfirmedStop(rig); break;
             case "the socket is made before the machine, on create and on wake": await SocketBeforeMachine(rig); break;
@@ -157,13 +161,96 @@ public sealed class MachineDecisionTests
 
     private static async Task CreateThrowsRunning(Rig rig)
     {
-        rig.Backend.CreateFails = new InvalidOperationException("the engine broke after it started the machine");
+        rig.Backend.CreateFails = new InvalidOperationException("the backend broke after it started the machine");
         rig.Backend.CreateLeavesRunning = true;
 
         await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
 
-        rig.Machines.Admission.Keys().ShouldBeEmpty("the host released on the throw, as the contract has it");
-        rig.Backend.Audit().ShouldBe([$"{Key} runs with no memory reserved"]);
+        // The backend broke its contract (a throw with its machine running): the host looks again and keeps what the machine holds.
+        rig.Backend.StateOf(Key).ShouldBe(MachineState.Running, "control: the machine runs on");
+        rig.Machines.Admission.Keys().ShouldBe([Key], "the host released the memory of a machine that runs on");
+        rig.Machines.Admission.ReservedBytes.ShouldBe(rig.Backend.ReserveBytes);
+        rig.Backend.Audit().ShouldBeEmpty();
+
+        // A make that failed with its machine not running releases: nothing runs behind the memory.
+        rig.Backend.Clear();
+        rig.Backend.CreateFails = new InvalidOperationException("again");
+        rig.Backend.CreateLeavesRunning = false;
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Machines.Admission.Release(Key);
+        rig.Backend.Difference = "image";
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+        rig.Machines.Admission.Keys().ShouldBeEmpty("a create that failed with its machine stopped kept its memory");
+
+        // A backend that cannot say is no reason to release: the memory stays held, and the idle pass lets go of what nothing runs behind.
+        rig.Backend.Clear();
+        rig.Backend.CannotSayIfRunning = true;
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+        rig.Backend.CannotSayIfRunning = false;
+        rig.Machines.Admission.Keys().ShouldBe([Key], "a make whose machine could not be said not to run released its memory");
+        await rig.IdlePassAsync();
+        rig.Machines.Admission.Keys().ShouldBeEmpty("the idle pass kept the memory of a machine that does not run");
+    }
+
+    private static async Task RemovalNotConfirmed(Rig rig)
+    {
+        (await rig.Machines.EnsureAsync(Key, Ct)).ShouldBe("m1");
+        // The memory is held by nothing (the machine's make threw while it ran on, and an older host released it).
+        rig.Machines.Admission.Release(Key);
+        rig.Backend.Difference = "image";
+        rig.Backend.RemoveConfirms = false;
+        rig.Backend.Clear();
+
+        var refused = await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+
+        refused.Message.ShouldBe(WorkspaceMachines.PreemptFailed);
+        rig.Backend.Calls.ShouldNotContain(c => c.StartsWith("create", StringComparison.Ordinal), "a machine was made beside one that could not be removed");
+        rig.Backend.StateOf(Key).ShouldBe(MachineState.Running, "control: the machine runs on");
+        rig.Machines.Admission.Keys().ShouldBe([Key], "a running machine that could not be removed holds no memory");
+        rig.Backend.Audit().ShouldBeEmpty();
+
+        // A machine that is not running holds none.
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Machines.Admission.Release(Key);
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+        rig.Machines.Admission.Keys().ShouldBeEmpty("a stopped machine that could not be removed was held");
+    }
+
+    private static async Task HealedMachine(Rig rig)
+    {
+        // A backend that replaces: the machine is removed and a new one made.
+        (await rig.Machines.EnsureAsync(Key, Ct)).ShouldBe("m1");
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Backend.Clear();
+        (await rig.Machines.HealAsync(Key, "m1", Ct)).ShouldBe("m2");
+        rig.Backend.Calls.ShouldContain("remove m1");
+        rig.Backend.Calls.ShouldNotContain(c => c.StartsWith("start", StringComparison.Ordinal));
+
+        // A backend whose machines keep a good layer once they booted: the same machine is started again.
+        rig.Backend.WakesAHealedMachine = true;
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Backend.Clear();
+        (await rig.Machines.HealAsync(Key, "m2", Ct)).ShouldBe("m2");
+        rig.Backend.Calls.ShouldContain(c => c.StartsWith("start m2", StringComparison.Ordinal), "a healed machine was not started again");
+        rig.Backend.Calls.ShouldNotContain(c => c.StartsWith("remove", StringComparison.Ordinal), "a healed machine lost its layer");
+        rig.Backend.Calls.ShouldNotContain(c => c.StartsWith("create", StringComparison.Ordinal));
+        rig.Machines.Admission.Keys().ShouldBe([Key]);
+
+        // One that differs from what is wanted is replaced, as ever.
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Backend.Difference = "image";
+        rig.Backend.Clear();
+        (await rig.Machines.HealAsync(Key, "m2", Ct)).ShouldBe("m3");
+        rig.Backend.Calls.ShouldContain("remove m2");
+
+        // And one that cannot start is replaced once (the backend's own rule), the host's own replacement.
+        rig.Backend.Difference = null;
+        rig.Backend.StopBehindTheHost(Key);
+        rig.Backend.StartFails = true;
+        rig.Backend.Clear();
+        (await rig.Machines.HealAsync(Key, "m3", Ct)).ShouldBe("m4");
+        rig.Backend.Calls.ShouldContain("remove m3");
+        rig.Backend.Audit().ShouldBeEmpty();
     }
 
     private static async Task IdleSkipsHeld(Rig rig)

@@ -101,10 +101,16 @@ public sealed class VmDecisionTests
     private static async Task RefusedHeals()
     {
         var fake = new FakeLauncher();
+        // A mark on the first machine's layer: it is still there when the command runs, so the heal did not replace a layer that booted.
+        var mark = new DateTime(2001, 2, 3, 4, 5, 6, DateTimeKind.Utc);
         // The first machine's VMM ends as the command's exec arrives: the backend refuses it, as not running.
         fake.Configure = v =>
         {
-            if (fake.Spawned.Count == 0) v.DieOnConnect = n => n == 1;
+            if (fake.Spawned.Count == 0)
+            {
+                v.DieOnConnect = n => n == 1;
+                File.SetLastWriteTimeUtc(v.Spec.Folders.LayerImage, mark);
+            }
             v.Answer = async e =>
             {
                 if (!e.IsCommand) { await FakeVmm.DefaultAnswer(e); return; }
@@ -119,7 +125,8 @@ public sealed class VmDecisionTests
 
         result.End.ShouldBe(RunEnd.Exited);
         result.Stdout.ShouldBe("healed\n");
-        fake.Spawned.Count.ShouldBe(2, "the kept machine was not replaced once, with the command run in the new one");
+        fake.Spawned.Count.ShouldBe(2, "the kept machine was not started again once, with the command run in the new VMM");
+        File.GetLastWriteTimeUtc(rig.Folders(key).LayerImage).ShouldBe(mark, "a machine that booted lost its layer to a heal (only a VMM that exits before its guest answers does)");
         rig.Audit().ShouldBeEmpty();
 
         // A key that is not kept is not healed: the refusal is the error it was (its cause), never the seam's wrapper.
@@ -362,6 +369,8 @@ public sealed class VmDecisionTests
     [InlineData("an older guest or a workspace that cannot be mounted is the command's error, never a heal")]
     [InlineData("a taken-over guest is stopped, its layer discarded, and never booted again by itself")]
     [InlineData("a stuck VMM is bounded, keeps its memory and gets no second child; a requested stop is not a crash")]
+    [InlineData("a create that fails with its VMM stuck keeps its memory, and its key gets no second child")]
+    [InlineData("a requested stop is not logged as an unasked end, even when its machine has a new VMM by then")]
     [InlineData("the status says the backend is a preview; a checkpoint fails and its command still runs")]
     public async Task the_host_decides_for_a_microvm(string row)
     {
@@ -376,6 +385,8 @@ public sealed class VmDecisionTests
             case "an older guest or a workspace that cannot be mounted is the command's error, never a heal": await NeverAHeal(); break;
             case "a taken-over guest is stopped, its layer discarded, and never booted again by itself": await TakenOver(); break;
             case "a stuck VMM is bounded, keeps its memory and gets no second child; a requested stop is not a crash": await Stuck(); break;
+            case "a create that fails with its VMM stuck keeps its memory, and its key gets no second child": await FailedCreateStuck(); break;
+            case "a requested stop is not logged as an unasked end, even when its machine has a new VMM by then": await RequestedStopAfterReplacement(); break;
             case "the status says the backend is a preview; a checkpoint fails and its command still runs": await Preview(); break;
             default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
         }
@@ -469,6 +480,13 @@ public sealed class VmDecisionTests
         File.Exists(folders.WorkspaceImage).ShouldBeFalse("a workspace was made in another key's folder");
         File.ReadAllText(folders.KeyFile).ShouldBe(other);
         (await rig.Backend.ListAsync(Ct)).ShouldBeEmpty("another key's folder was listed as this one's");
+
+        // A removal that names no key is not a licence to delete another's layer and record: the folder's own key says whose it is.
+        File.WriteAllText(folders.LayerImage, "layer");
+        File.WriteAllText(folders.RecordFile, "record");
+        (await rig.Backend.RemoveAsync(folders.Id16, null)).ShouldBeTrue();
+        File.Exists(folders.LayerImage).ShouldBeTrue("a removal with no key deleted the layer of a folder that is not this key's");
+        File.Exists(folders.RecordFile).ShouldBeTrue("a removal with no key deleted the record of a folder that is not this key's");
         (await rig.Backend.Workspaces.KeysAsync(Ct)).ShouldBeEmpty();
         rig.Audit().ShouldBeEmpty();
     }
@@ -645,10 +663,14 @@ public sealed class VmDecisionTests
         }
         finally
         {
-            // Whatever the row found, its reap comes at last, so the rig's own end is not held by it.
-            vmm.ReapNow();
+            // Whatever the row found (a second VMM spawned for the key included), every reap comes at last, so the rig's own end is not held.
+            foreach (var spawned in fake.Spawned) spawned.ReapNow();
         }
         (await rig.Backend.LookAsync(stuck, Ct))!.State.ShouldBe(MachineState.Stopped, "control: once reaped, the key's machine is stopped");
+        // The stuck VMM's reap came at last: its process handle goes then (nothing else would let go of it).
+        var until = Stopwatch.StartNew();
+        while (!vmm.Disposed && until.Elapsed < Bound) await Task.Delay(10, Ct);
+        vmm.Disposed.ShouldBeTrue("a stuck VMM that was reaped at last kept its process handle");
     }
 
     private static async Task StuckVmmAsync(VmRig rig, FakeLauncher fake, SteppedClock clock, string stuck, FakeVmm vmm)
@@ -675,6 +697,92 @@ public sealed class VmDecisionTests
         var dispose = rig.Backend.DisposeAsync().AsTask();
         (await StepUntilAsync(clock, dispose, MicroVmBackend.ReapWait + TimeSpan.FromSeconds(1))).ShouldBeTrue("the service's end waited on a stuck VMM");
         fake.Spawned.Count.ShouldBe(spawned, "a second VMM was spawned for a stuck machine's key");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A create whose guest never answers and whose killed VMM is never reaped (a process stuck in the kernel): the create throws, and
+    /// the VMM, which still runs, keeps its memory. Neither the host's next command nor the backend's own create gives its key a
+    /// second child, or touches the layer under it.
+    /// </summary>
+    private static async Task FailedCreateStuck()
+    {
+        var fake = new FakeLauncher
+        {
+            Configure = v =>
+            {
+                v.Reply = HelloReply.Silent;
+                v.NeverReaps = true;
+                v.Answer = e => e.IsGuestSleep ? Task.FromResult(e.Done.TrySetResult()) : FakeVmm.DefaultAnswer(e);
+            },
+        };
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var key = VmRig.NewKey(MachineKind.Person);
+        try
+        {
+            var first = rig.RunAsync(key, "true");
+            await Spawned(fake, 0).HelloConnected.Task.WaitAsync(Bound, Ct);
+            (await Task.WhenAny(first, Task.Delay(Quiet, Ct))).ShouldNotBe(first, "the boot gave up before its Hello's bound");
+            clock.Advance(MicroVmBackend.HelloTimeout);
+            (await StepUntilAsync(clock, first, MicroVmBackend.ReapWait + TimeSpan.FromSeconds(2))).ShouldBeTrue("the failed create of a stuck VMM was not bounded");
+            (await Should.ThrowAsync<TimeoutException>(() => first)).Message.ShouldBe(MicroVmBackend.NoAnswer);
+            fake.Spawned[0].Killed.ShouldBeTrue("control: the silent guest's VMM was killed");
+            fake.Spawned[0].Exited.IsCompleted.ShouldBeFalse("control: the killed VMM was reaped (it is meant to be stuck)");
+            (await rig.Backend.LookAsync(key, Ct))!.State.ShouldBe(MachineState.Running, "control: the stuck VMM does not count as running");
+            rig.Audit().ShouldBeEmpty("a stuck VMM left by a failed create runs with no memory reserved");
+            rig.Machines.Admission.Keys().ShouldBe([key]);
+
+            // The key's next command finds the machine running and cannot remove it: its memory is held, and nothing is made beside it.
+            var second = rig.RunAsync(key, "true");
+            (await StepUntilAsync(clock, second, MicroVmBackend.ReapWait + TimeSpan.FromSeconds(2))).ShouldBeTrue("the removal of a stuck VMM was not bounded");
+            (await Should.ThrowAsync<InvalidOperationException>(() => second)).Message.ShouldBe(WorkspaceMachines.PreemptFailed);
+            rig.Audit().ShouldBeEmpty("the next command left the stuck VMM running with no memory reserved");
+            fake.Spawned.Count.ShouldBe(1, "a second VMM was spawned for a key whose first is not reaped");
+
+            // The backend itself refuses a create for it, at once and before it touches anything: no layer is made under the live VMM.
+            var want = new MachineWant(key, MachineKind.Person, false, true);
+            var create = rig.Backend.CreateAsync(want, rig.Backend.Begin(false), () => Task.CompletedTask, Ct);
+            (await Task.WhenAny(create, Task.Delay(Quiet, Ct))).ShouldBe(create, "a create for a key whose VMM is not reaped went on to boot another");
+            (await Should.ThrowAsync<InvalidOperationException>(() => create)).Message.ShouldBe(MicroVmBackend.AlreadyRunning);
+            fake.Spawned.Count.ShouldBe(1, "a second VMM was spawned for a key whose first is not reaped");
+            File.Exists(rig.Folders(key).LayerImage).ShouldBeFalse("a layer was made under a VMM that is still alive");
+            rig.Audit().ShouldBeEmpty();
+        }
+        finally
+        {
+            foreach (var v in fake.Spawned) v.ReapNow();
+        }
+    }
+
+    /// <summary>
+    /// A machine is put to sleep (a requested end) and woken at once; the old VMM's end is logged only after the new one has started.
+    /// The line is still <c>Requested</c>: whether a VMM's end was asked for belongs to that VMM, not to its machine's latest one.
+    /// </summary>
+    private static async Task RequestedStopAfterReplacement()
+    {
+        var hold = new EndLoggedHold();
+        var fake = Idle(new FakeLauncher());
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock, hold);
+        var key = VmRig.NewKey(MachineKind.Person);
+        (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+
+        hold.Arm();
+        (await IdlePassAsync(rig, clock)).ShouldBe(1, "control: the idle machine did not go to sleep");
+        (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+        fake.Spawned.Count.ShouldBe(2, "control: the sleeping machine was not woken with a new VMM");
+        rig.Log.Lines.ShouldNotContain(l => l.Text.Contains(key, StringComparison.Ordinal) && l.Text.Contains("ended", StringComparison.Ordinal),
+            "control: the old VMM's end was logged before the hold was let go");
+
+        hold.Release();
+        var line = () => rig.Log.Lines.Where(l => l.Text.Contains(key, StringComparison.Ordinal) && l.Text.Contains("ended", StringComparison.Ordinal)).ToList();
+        var until = Stopwatch.StartNew();
+        while (line().Count == 0 && until.Elapsed < Bound) await Task.Delay(10, Ct);
+        var ends = line();
+        ends.Count.ShouldBe(1, "the old VMM's end was not logged once");
+        ends[0].Text.Contains("ended: Requested", StringComparison.Ordinal).ShouldBeTrue("a requested stop was logged as an end nobody asked for, after a new VMM had started: " + ends[0].Text);
+        ends[0].Level.ShouldBe(Microsoft.Extensions.Logging.LogLevel.Information);
         rig.Audit().ShouldBeEmpty();
     }
 
