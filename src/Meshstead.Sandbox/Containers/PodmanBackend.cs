@@ -10,10 +10,12 @@ namespace Meshstead.Sandbox.Containers;
 /// The machine lifecycle on rootless Podman, through its Docker-compatible API: one container per workspace, named from the key alone
 /// (<see cref="SandboxNames.Container"/>), with the key's own volume (and, but for a scratch key, its own network socket's folder) as
 /// its mounts. It decides nothing: <see cref="WorkspaceMachines"/> holds the locks, admission, idle policy and the start pass, and
-/// calls this in the order it needs. Every engine call is one the host's decision asked for, in that order.
+/// calls this in the order it needs. Every engine call is one the host's decision asked for, in that order. Its workspaces are volumes
+/// (<see cref="ContainerWorkspaceStore"/>), its network sockets are placed for Podman's binds (<see cref="ContainerEgressPlacement"/>),
+/// and an exec is the engine's (<see cref="PodmanPendingExec"/>).
 /// </summary>
-sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealFlags seal, IRunnerDelays delays, TimeProvider time, ILogger log)
-    : IMachineBackend, IWorkspaceStore
+sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealFlags seal, ContainerEgressPlacement egress, IRunnerDelays delays,
+    TimeProvider time, ILogger log) : IMachineBackend
 {
     /// <summary>
     /// A removal's, a stop's and a grant's own bound. Removal is cleanup that must happen even when the request that needed it was
@@ -24,17 +26,115 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     public const string ImageChanged = "The sandbox's runtime image changed while the workspace's container was being made, so nothing was run.";
 
+    /// <summary>The image label the runtime image's forwarder comes with (<c>deploy/sandbox-runtime.Dockerfile</c>).</summary>
+    public const string ForwarderLabel = "meshstead.egress-forwarder";
+
+    public static string NoForwarder(string image) => $"The runtime image {image} has no network forwarder. Rebuild it as the sandbox user (see the README).";
+
+    /// <summary>The image label of a runtime image that can run containers inside a machine (<c>deploy/sandbox-runtime.Dockerfile</c>).</summary>
+    public const string ContainersLabel = "meshstead.containers";
+
+    /// <summary>
+    /// The container's own cgroup v2 memory events, as a process inside it sees them (the engine gives each container its
+    /// own cgroup namespace). Its <c>oom_kill</c> line counts the processes the memory limit has killed in the container.
+    /// </summary>
+    public const string MemoryEvents = "/sys/fs/cgroup/memory.events";
+
     /// <summary>How long a stopped machine's processes get to end on TERM before the engine KILLs them.</summary>
     private const int StopWaitSeconds = 5;
 
     /// <summary>How long the engine has to say whether a container is gone (<see cref="IsGoneAsync"/>).</summary>
     private static readonly TimeSpan GoneWait = TimeSpan.FromSeconds(5);
 
+    private readonly ContainerWorkspaceStore _store = new(docker, settings, new HelperFlags(settings, seal), time, log);
+
     public string Name => "containers";
+
+    public string MemoryEventsPath => MemoryEvents;
 
     public long ReserveBytes => seal.MemoryBytes;
 
-    public IWorkspaceStore Workspaces => this;
+    public IWorkspaceStore Workspaces => _store;
+
+    /// <summary>The workspaces' volumes and undo points, with what only containers have (volumes by name).</summary>
+    internal ContainerWorkspaceStore Store => _store;
+
+    public IEgressPlacement Egress => egress;
+
+    /// <summary>
+    /// The configured image, when it is there: its warnings (<see cref="ImageWarnings"/>), and whether a room's or a person's machine may
+    /// have containers inside, which needs both the image's nested Podman (<see cref="ContainersLabel"/>) and system paths that are all
+    /// root's, without which a room's machine keeps a read-only root and cannot store an image (the relaxed shape must never exist where
+    /// it cannot work). An image the engine does not have is not present; any other failure to ask is thrown.
+    /// </summary>
+    public async Task<BackendStatus> StatusAsync(CancellationToken ct)
+    {
+        try
+        {
+            var image = await docker.Images.InspectImageAsync(settings.Image, ct);
+            var containers = image.Config?.Labels is { } labels && labels.TryGetValue(ContainersLabel, out var value) && value == "1"
+                && SealFlags.SystemPathsAreRoots(labels);
+            return new BackendStatus(true, containers, ImageWarnings(settings.Image, image));
+        }
+        catch (DockerImageNotFoundException)
+        {
+            return new BackendStatus(false, false, []);
+        }
+        catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
+        {
+            return new BackendStatus(false, false, []);
+        }
+    }
+
+    /// <summary>
+    /// What <c>/status</c> says about the configured image, when it is there: that it has no forwarder (an image built before it), in
+    /// which every shared or private workspace's container would end at once, its command missing.
+    /// </summary>
+    internal static IReadOnlyList<string> ImageWarnings(string image, ImageInspectResponse inspect) =>
+        inspect.Config?.Labels is { } labels && labels.TryGetValue(ForwarderLabel, out var value) && value == "1" ? [] : [NoForwarder(image)];
+
+    /// <summary>
+    /// Makes the exec in the container: never a tty, where sudo's use_pty would move the command out of the wrapper's process group
+    /// and the group kill would miss it; no environment of its own, since an exec gets the container's, which the seal fixes to exactly
+    /// the profile's variables. The agent is <see cref="SealFlags.User"/> in every profile, so it holds no capability until it runs sudo;
+    /// root is the container's own (<see cref="SealFlags.PrivateContainerUser"/>). A command has its stdin and the workspace folder; a
+    /// service exec neither. An engine error (the container is not running, or gone: Podman 5.7 answers 500 for a stopped one) is
+    /// <see cref="MachineExecRefusedException"/>, carrying it.
+    /// </summary>
+    public async Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    {
+        var parameters = kind == ExecKind.Command
+            ? new ContainerExecCreateParameters
+            {
+                AttachStdin = true,
+                AttachStdout = true,
+                AttachStderr = true,
+                User = UserOf(user),
+                TTY = false,
+                WorkingDir = SealFlags.WorkspacePath,
+                Cmd = [.. argv],
+            }
+            : new ContainerExecCreateParameters
+            {
+                AttachStdout = true,
+                AttachStderr = true,
+                User = UserOf(user),
+                TTY = false,
+                Cmd = [.. argv],
+            };
+        ContainerExecCreateResponse exec;
+        try
+        {
+            exec = await docker.Exec.CreateContainerExecAsync(id, parameters, budget);
+        }
+        catch (DockerApiException e)
+        {
+            throw new MachineExecRefusedException("The machine refused the command.", e);
+        }
+        return new PodmanPendingExec(docker, exec.ID, time);
+    }
+
+    private static string UserOf(ExecUser user) => user == ExecUser.Root ? SealFlags.PrivateContainerUser : SealFlags.User;
 
     /// <summary>A container as the engine listed or inspected it, with what the engine said, for a later comparison.</summary>
     private sealed record ContainerLook(string Id, string? Key, MachineState State, bool? Containers, long ReservedBytes, bool IsMachine,
@@ -128,7 +228,7 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
         var workspace = want.Key;
         var current = await Image(decision).RequiredAsync(ct);
         var systemPathsRoot = SealFlags.SystemPathsAreRoots(current.Config?.Labels);
-        await EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
+        await _store.EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
         // The socket first: the container binds its folder, which must be the one the service listens in.
         await beforeMachine();
         // The image's PATH is read here, so an image without one throws before anything is made.
@@ -230,7 +330,10 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>
     /// <returns>True when the container is gone (removed, or already not there); false when the engine did not answer in time.</returns>
-    public async Task<bool> RemoveAsync(string id)
+    public Task<bool> RemoveAsync(string id) => RemoveContainerAsync(docker, time, log, id);
+
+    /// <summary>See <see cref="RemoveAsync(string)"/>: a workspace's container or a checkpoint helper (<see cref="ContainerWorkspaceStore"/>).</summary>
+    internal static async Task<bool> RemoveContainerAsync(IDockerClient docker, TimeProvider time, ILogger log, string id)
     {
         using var bound = new CancellationTokenSource(RemoveTimeout, time);
         try
@@ -248,7 +351,7 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
             // answers 500 for the last container on its default network, whose rootless network process AppArmor will
             // not let it signal. What is promised here is that the container is gone, so ask the engine; only a
             // container it no longer has counts. Anything else is the error it was.
-            if (!await GoneAsync(id, bound.Token)) throw;
+            if (!await GoneAsync(docker, id, bound.Token)) throw;
             log.LogWarning("The engine answered {StatusCode} to removing container {ContainerId}, which is gone", (int)e.StatusCode, id[..Math.Min(12, id.Length)]);
             return true;
         }
@@ -260,7 +363,7 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
     }
 
     /// <summary>True only when the engine says it has no such container; false when it has one or cannot say in time.</summary>
-    private async Task<bool> GoneAsync(string id, CancellationToken bound)
+    private static async Task<bool> GoneAsync(IDockerClient docker, string id, CancellationToken bound)
     {
         try
         {
@@ -453,81 +556,6 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     private static bool Label(ContainerListResponse container, string name, string value) =>
         container.Labels is not null && container.Labels.TryGetValue(name, out var actual) && actual == value;
-
-    /// <summary>The scratch and other workspace keys of the volumes this prefix owns (a volume's workspace label names its key), each once.</summary>
-    async Task<IReadOnlyList<string>> IWorkspaceStore.KeysAsync(CancellationToken ct)
-    {
-        var listed = await docker.Volumes.ListAsync(new VolumesListParameters
-        {
-            Filters = new Dictionary<string, IDictionary<string, bool>>
-            {
-                ["label"] = new Dictionary<string, bool> { [$"{SealFlags.OwnerLabel}={settings.Prefix}"] = true },
-            },
-        }, ct);
-        return (listed.Volumes ?? [])
-            .Where(v => v.Labels is not null
-                && v.Labels.TryGetValue(SealFlags.OwnerLabel, out var owner) && owner == settings.Prefix
-                && v.Labels.ContainsKey(SealFlags.WorkspaceLabel))
-            .Select(v => v.Labels[SealFlags.WorkspaceLabel])
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-    }
-
-    /// <summary>Removes the workspace's two volumes, its files' and its undo points', in that order.</summary>
-    async Task IWorkspaceStore.DeleteAsync(string key, CancellationToken ct)
-    {
-        await RemoveVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, key), ct);
-        await RemoveVolumeAsync(SandboxNames.CheckpointVolume(settings.Prefix, key), ct);
-    }
-
-    /// <summary>True when the engine has a volume of that name.</summary>
-    public async Task<bool> VolumeExistsAsync(string name, CancellationToken ct)
-    {
-        try
-        {
-            await docker.Volumes.InspectAsync(name, ct);
-            return true;
-        }
-        catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-            return false;
-        }
-    }
-
-    /// <summary>
-    /// Removes the named volume, whatever still mounts it (a helper left behind by a crash: the volume is going, so it goes
-    /// too). A volume that is not there is not an error; anything else the engine refuses is thrown.
-    /// </summary>
-    public async Task RemoveVolumeAsync(string name, CancellationToken ct)
-    {
-        try
-        {
-            await docker.Volumes.RemoveAsync(name, force: true, ct);
-        }
-        catch (DockerApiException e) when (e.StatusCode == HttpStatusCode.NotFound)
-        {
-        }
-    }
-
-    /// <summary>Makes the named volume, labelled as this prefix's and the workspace's, unless it exists.</summary>
-    public async Task EnsureVolumeAsync(string name, string workspace, CancellationToken ct)
-    {
-        if (await VolumeExistsAsync(name, ct)) return;
-        try
-        {
-            await docker.Volumes.CreateAsync(new VolumesCreateParameters
-            {
-                Name = name,
-                Labels = new Dictionary<string, string> { [SealFlags.OwnerLabel] = settings.Prefix, [SealFlags.WorkspaceLabel] = workspace },
-            }, ct);
-        }
-        catch (DockerApiException)
-        {
-            // Made at the same moment by another call: it exists, which is all that is needed. Podman answers 500, not
-            // 409, to the loser of two creates of one name.
-            if (!await VolumeExistsAsync(name, ct)) throw;
-        }
-    }
 
     /// <summary>The image's own <c>PATH=</c> entry, which the container's environment carries unchanged.</summary>
     private static string PathOf(ImageInspectResponse image) =>

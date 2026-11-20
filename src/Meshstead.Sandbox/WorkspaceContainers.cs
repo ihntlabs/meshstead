@@ -7,7 +7,7 @@ namespace Meshstead.Sandbox;
 /// <summary>
 /// The workspace machines (<see cref="WorkspaceMachines"/>) on the container backend (<see cref="PodmanBackend"/>), under the name
 /// and with the members they had before the backend seam: a shim, so callers and tests are unchanged until the renames. What only
-/// containers have (volumes, a removal by id for a checkpoint's helper) goes to the backend.
+/// containers have (volumes, a removal by id) goes to the backend and its workspace store. Temporary: the renames delete it.
 /// </summary>
 sealed class WorkspaceContainers(PodmanBackend backend, SandboxSettings settings, EgressSockets egress, IRunnerDelays delays,
     TimeProvider time, ILogger log) : WorkspaceMachines(backend, settings, egress, delays, time, log)
@@ -19,14 +19,14 @@ sealed class WorkspaceContainers(PodmanBackend backend, SandboxSettings settings
     /// <summary>See <see cref="PodmanBackend.RemoveAsync(string)"/>.</summary>
     public Task<bool> RemoveAsync(string id) => _backend.RemoveAsync(id);
 
-    /// <summary>See <see cref="PodmanBackend.VolumeExistsAsync"/>.</summary>
-    public Task<bool> VolumeExistsAsync(string name, CancellationToken ct) => _backend.VolumeExistsAsync(name, ct);
+    /// <summary>See <see cref="ContainerWorkspaceStore.VolumeExistsAsync"/>.</summary>
+    public Task<bool> VolumeExistsAsync(string name, CancellationToken ct) => _backend.Store.VolumeExistsAsync(name, ct);
 
-    /// <summary>See <see cref="PodmanBackend.RemoveVolumeAsync"/>.</summary>
-    public Task RemoveVolumeAsync(string name, CancellationToken ct) => _backend.RemoveVolumeAsync(name, ct);
+    /// <summary>See <see cref="ContainerWorkspaceStore.RemoveVolumeAsync"/>.</summary>
+    public Task RemoveVolumeAsync(string name, CancellationToken ct) => _backend.Store.RemoveVolumeAsync(name, ct);
 
-    /// <summary>See <see cref="PodmanBackend.EnsureVolumeAsync"/>.</summary>
-    public Task EnsureVolumeAsync(string name, string workspace, CancellationToken ct) => _backend.EnsureVolumeAsync(name, workspace, ct);
+    /// <summary>See <see cref="ContainerWorkspaceStore.EnsureVolumeAsync"/>.</summary>
+    public Task EnsureVolumeAsync(string name, string workspace, CancellationToken ct) => _backend.Store.EnsureVolumeAsync(name, workspace, ct);
 
     /// <summary>
     /// The one call that makes a workspace's container, through the profile file (<see cref="ProfileFile.CreateContainerAsync"/>), with

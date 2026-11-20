@@ -1,4 +1,6 @@
 using Docker.DotNet;
+using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Containers;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -27,7 +29,10 @@ public static class SandboxHost
         // The egress settings (EgressSettings) stop the start too, each with a sentence naming it; then each workspace's network socket.
         builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
-        builder.Services.AddSingleton<EgressSockets>();
+        // Where the sockets are made is the backend's (containers, today the only one).
+        builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+        builder.Services.AddSingleton(sp => new EgressSockets(sp.GetRequiredService<IOptions<SandboxSettings>>(), sp.GetRequiredService<IEgressPlacement>(),
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EgressSockets>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());
         builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = MaxRequestBodyBytes);
         // The request line carries the file path in its query; the service logs workspace keys, sizes and exit codes only.

@@ -1,16 +1,19 @@
 using System.Buffers;
 using System.Net.Sockets;
 using System.Text;
+using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Sandbox;
 
 /// <summary>
-/// One network socket per workspace, which its container reaches through its forwarder: <c>&lt;EgressDirectory&gt;/&lt;key&gt;/egress.sock</c>,
-/// mode 0666 in a folder of its own, mode 0755, inside the egress folder, which is the sandbox user's own and mode 0700 (so no other account on
-/// the machine gets to any socket). A workspace's container is given only its own key's folder, so the socket a connection arrives on says which
-/// workspace made it: <b>the key in every preamble to the core is the socket's</b>, never one a workspace sent.
+/// One network socket per workspace, which its machine reaches through its forwarder, in the folder and with the modes the backend's
+/// placement gives it (<see cref="IEgressPlacement"/>; for containers <c>&lt;EgressDirectory&gt;/&lt;key&gt;/egress.sock</c>, mode 0666 in a folder of
+/// its own, mode 0755), inside the egress folder, which is the sandbox user's own and mode 0700 (so no other account on the machine gets to any
+/// socket). A workspace's machine is given only its own key's folder, so the socket a connection arrives on says which workspace made it:
+/// <b>the key in every preamble to the core is the socket's</b>, never one a workspace sent.
 /// <para>For each connection on a key's socket:</para>
 /// <list type="number">
 /// <item>one attempt is taken from the key's <see cref="AttemptCap"/> when it is accepted, before any byte is read; over it, a 403 with the
@@ -29,9 +32,6 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     public const int MaxOpenPerWorkspace = 64;
     private const int BufferBytes = 64 * 1024;
     private const UnixFileMode Mode0700 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-    private const UnixFileMode Mode0755 = Mode0700 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute;
-    private const UnixFileMode Mode0666 = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.GroupRead | UnixFileMode.GroupWrite
-        | UnixFileMode.OtherRead | UnixFileMode.OtherWrite;
 
     internal static readonly byte[] Established = "HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray();
     /// <summary>How long a refusal sent before the request was read waits for the workspace's bytes before it closes.</summary>
@@ -39,17 +39,28 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
 
     private readonly string _directory;
     private readonly string _onHost;
+    private readonly IEgressPlacement _placement;
     private readonly CoreLink _core;
     private readonly TimeProvider _time;
     private readonly ILogger<EgressSockets> _log;
     private readonly Lock _gate = new();
     private readonly Dictionary<string, Listening> _listening = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The container placement's sockets, under the constructor they had before the backend seam (the tests make them so). Temporary:
+    /// the renames give the tests the placement to pass, and this goes with the two shims.
+    /// </summary>
     public EgressSockets(IOptions<SandboxSettings> options, TimeProvider time, ILogger<EgressSockets> log)
+        : this(options, new ContainerEgressPlacement(options.Value), time, log)
+    {
+    }
+
+    public EgressSockets(IOptions<SandboxSettings> options, IEgressPlacement placement, TimeProvider time, ILogger<EgressSockets> log)
     {
         var settings = options.Value;
         _directory = Path.GetFullPath(settings.EgressDirectory);
         _onHost = string.IsNullOrEmpty(settings.EgressDirectoryOnHost) ? _directory : Path.GetFullPath(settings.EgressDirectoryOnHost);
+        _placement = placement;
         EgressSettings.TryCore(settings.EgressCore, out var host, out var port);
         _core = new CoreLink(host, port, settings.EgressToken, time);
         _time = time;
@@ -63,8 +74,15 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     public static string FolderUnusable(string path) =>
         $"The workspace network folder {path} (Sandbox:EgressDirectory) can't be made or read by the sandbox user. Make it as that user, mode 0700 (see the README).";
 
-    /// <summary>The folder Podman mounts into <paramref name="key"/>'s container: its own folder, as the host sees it.</summary>
-    public string HostFolder(string key) => Path.Join(_onHost, Checked(key));
+    /// <summary>Where the backend's machines find their sockets.</summary>
+    public IEgressPlacement Placement => _placement;
+
+    /// <summary>
+    /// The container placement's folder of the key's socket as the host sees it (<see cref="ContainerEgressPlacement.HostFolder"/>), under
+    /// the name it had here before the backend seam (the tests ask for it so). Temporary: it goes with the two shims.
+    /// </summary>
+    public string HostFolder(string key) =>
+        (_placement as ContainerEgressPlacement ?? throw new InvalidOperationException("These sockets are not placed for containers.")).HostFolder(key);
 
     /// <summary>Connections the key's socket has accepted (for the tests of the attempt cap); 0 for a key with no socket.</summary>
     internal int AcceptedOn(string key)
@@ -73,7 +91,7 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     }
 
     /// <summary>The key's socket, as the service sees it.</summary>
-    internal string SocketPath(string key) => Path.Join(Folder(key), EgressSettings.SocketName);
+    internal string SocketPath(string key) => Path.Join(Folder(key), _placement.SocketName);
 
     /// <summary>Whether this process has made the key's socket and not closed it since.</summary>
     public bool IsListening(string key)
@@ -81,20 +99,21 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
         lock (_gate) return _listening.ContainsKey(key);
     }
 
-    private string Folder(string key) => Path.Join(_directory, Checked(key));
+    private string Folder(string key) => _placement.FolderPath(Checked(key));
 
     /// <summary>The key, when it is a workspace key: its folder's name, so no other name (<c>..</c>, a slash) can reach another path.</summary>
     private static string Checked(string key) =>
         WorkspaceKey.IsValid(key) ? key : throw new ArgumentException("Not a workspace key.", nameof(key));
 
     /// <summary>
-    /// The key's socket, listening: made when it is not, with a stale file in its place removed; kept when it is (idempotent). Its folder is made
-    /// 0755 (the container's user needs to pass through it) and the socket 0666 (the container's user is not the sandbox user).
+    /// The key's socket, listening: made when it is not, with a stale file in its place removed; kept when it is (idempotent). Its folder and the
+    /// socket are made with the placement's modes (for containers 0755, which the container's user needs to pass through, and 0666, since the
+    /// container's user is not the sandbox user).
     /// </summary>
     public Task EnsureAsync(string key, CancellationToken ct)
     {
         var folder = Folder(key);
-        var path = Path.Join(folder, EgressSettings.SocketName);
+        var path = Path.Join(folder, _placement.SocketName);
         lock (_gate)
         {
             if (_listening.TryGetValue(key, out var current))
@@ -105,14 +124,14 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
             }
             if (IsLink(folder) || File.Exists(folder)) File.Delete(folder);
             Directory.CreateDirectory(folder);
-            SetMode(folder, Mode0755);
+            SetMode(folder, _placement.FolderMode);
             if (Exists(path)) File.Delete(path);
             var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             try
             {
                 socket.Bind(new UnixDomainSocketEndPoint(path));
                 // Before it listens: until then nothing can connect, whatever the umask made of it.
-                SetMode(path, Mode0666);
+                SetMode(path, _placement.SocketMode);
                 socket.Listen(128);
             }
             catch

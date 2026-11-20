@@ -373,7 +373,7 @@ static class SandboxApi
         var whole = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds);
         // The API's own deadline, past the runner's (which ends the command itself): a runner that never answers still ends
         // the request.
-        using var deadline = new CancellationTokenSource(whole + PodmanSandboxRunner.Backstop, time);
+        using var deadline = new CancellationTokenSource(whole + SandboxRunner.Backstop, time);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
 
         WorkspaceUsage usage;
@@ -567,7 +567,7 @@ static class SandboxApi
     /// write's deadline is 35 + 10 + 10 = 55 s, under the core's 58 s wait.
     /// </summary>
     internal static TimeSpan WriteFingerprintTime(SandboxSettings settings) =>
-        TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds) + PodmanSandboxRunner.Backstop;
+        TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds) + SandboxRunner.Backstop;
 
     /// <summary>The file operation itself, plus the wait for a checkpoint a write may ask for.</summary>
     private static TimeSpan FileBudget(SandboxSettings settings) =>
