@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The container backend's tests: the Podman-backed suites (Seal/, with the client-call goldens), the seal's layout pin and the
+       seccomp profile. They keep the namespaces they had in Meshstead.Sandbox.Tests, so every test keeps its name. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+    <RootNamespace>Meshstead.Sandbox.Tests</RootNamespace>
+    <!-- Test-cancellation responsiveness lint; not a correctness rule. -->
+    <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Shouldly" />
+    <Using Include="Alba" />
+    <Using Include="Microsoft.Extensions.DependencyInjection" />
+    <!-- The seam's types and the service's settings. -->
+    <Using Include="Meshstead.Sandbox.Abstractions" />
+    <!-- The container runner, its egress placement, the seal and the backend's constants, which the Podman-backed tests name. -->
+    <Using Include="Meshstead.Sandbox.Containers" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="Alba" />
+    <PackageReference Include="Testcontainers.PostgreSql" />
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
+    <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
+    <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
+    <Compile Include="..\Shared\SandboxContract\*.cs" Link="Shared\SandboxContract\%(Filename)%(Extension)" />
+    <!-- Test helpers that the neutral tests use too (no tests in them): the clocks, the fake runner, the egress rig and fake core. -->
+    <Compile Include="..\Meshstead.Sandbox.Tests\ManualTimeProvider.cs" Link="Shared\Sandbox\ManualTimeProvider.cs" />
+    <Compile Include="..\Meshstead.Sandbox.Tests\Api\ManualTime.cs" Link="Shared\Sandbox\Api\ManualTime.cs" />
+    <Compile Include="..\Meshstead.Sandbox.Tests\Api\FakeRunner.cs" Link="Shared\Sandbox\Api\FakeRunner.cs" />
+    <Compile Include="..\Meshstead.Sandbox.Tests\Egress\EgressRig.cs" Link="Shared\Sandbox\Egress\EgressRig.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Sandbox.Containers\Meshstead.Sandbox.Containers.csproj" />
+  </ItemGroup>
+</Project>

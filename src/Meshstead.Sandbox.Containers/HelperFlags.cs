@@ -1,7 +1,8 @@
 using Docker.DotNet.Models;
+using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
 
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Containers;
 
 /// <summary>What a checkpoint helper may touch: the checkpoint volume alone, or with the workspace read-only or writable.</summary>
 enum HelperAccess

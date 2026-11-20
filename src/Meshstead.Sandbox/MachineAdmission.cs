@@ -1,3 +1,5 @@
+using Meshstead.Sandbox.Abstractions;
+
 namespace Meshstead.Sandbox;
 
 /// <summary>A start refused because the running containers' memory would pass <see cref="SandboxSettings.TotalMemoryMb"/>. Its message is the sentence the agent gets.</summary>

@@ -1,3 +1,5 @@
+using Meshstead.Sandbox.Abstractions;
+
 namespace Meshstead.Sandbox.Containers;
 
 /// <summary>What the container backend's start checks found: whether the CPU limit is enforced, the warnings for <c>/status</c>, and the profile written.</summary>

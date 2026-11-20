@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The container backend: rootless Podman through its Docker-compatible API, the container seal and the seccomp profiles. The only
+       project that references the engine's client: tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs holds it to Abstractions and
+       the sandbox's protocol, and holds every other project to no engine package. -->
+  <PropertyGroup>
+    <RootNamespace>Meshstead.Sandbox.Containers</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Logging and options, as the host has them. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <Using Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.Sandbox.Abstractions\Meshstead.Sandbox.Abstractions.csproj" />
+    <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Docker.DotNet.Enhanced" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The logical names are the ones the profiles had in the host's assembly (SeccompProfile reads them by name). -->
+    <EmbeddedResource Include="Seccomp/seccomp.json" LogicalName="Meshstead.Sandbox.seccomp.json" />
+    <EmbeddedResource Include="Seccomp/seccomp-machine.json" LogicalName="Meshstead.Sandbox.seccomp-machine.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The host's registration and its container runner (ContainerSandboxRunner) build this backend. -->
+    <InternalsVisibleTo Include="Meshstead.Sandbox" />
+    <InternalsVisibleTo Include="Meshstead.Sandbox.Tests" />
+    <InternalsVisibleTo Include="Meshstead.Sandbox.Containers.Tests" />
+  </ItemGroup>
+</Project>

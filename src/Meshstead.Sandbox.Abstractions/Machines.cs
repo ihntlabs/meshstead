@@ -1,21 +1,18 @@
 namespace Meshstead.Sandbox.Abstractions;
 
-// The machine backend seam. It is compiled into the host for now, in the seam's namespace, so the host's project references stay
-// as they are; it moves into the Meshstead.Sandbox.Abstractions project, beside the exec types, with the project split. Until then
-// it is internal: the host's own copies of the exec types (Exec.cs) are, so that a project that sees both the host and the
-// Abstractions project (the microVM tests) finds each type once.
+// The machine backend seam, beside the exec types (Exec.cs). Public: each backend is a project of its own.
 
 /// <summary>Whose machine a workspace key names: a person's own (<c>p-</c>), a room's (<c>r-</c>) or a scratch run's (<c>s-</c>).</summary>
-internal enum MachineKind { Person, Room, Scratch }
+public enum MachineKind { Person, Room, Scratch }
 
 /// <summary>A machine as its backend last saw it: made and never started (or in any state that is neither of the others), running, or stopped.</summary>
-internal enum MachineState { Created, Running, Stopped }
+public enum MachineState { Created, Running, Stopped }
 
 /// <summary>
 /// What the host wants a key's machine to be, decided once per command or pass: its key and kind, the flag for containers inside it,
 /// and whether it is kept (stopped when idle, not removed).
 /// </summary>
-internal sealed record MachineWant(string Key, MachineKind Kind, bool Containers, bool Kept);
+public sealed record MachineWant(string Key, MachineKind Kind, bool Containers, bool Kept);
 
 /// <summary>
 /// One machine as its backend reports it. <see cref="Key"/> is the workspace key the machine is labelled with, or null for an
@@ -24,17 +21,17 @@ internal sealed record MachineWant(string Key, MachineKind Kind, bool Containers
 /// unreadable, or not read). <see cref="ReservedBytes"/> is the memory it holds while it runs. A backend may derive its own look from
 /// this one to carry what it needs to compare the machine later (<see cref="IMachineBackend.DifferenceAsync"/>).
 /// </summary>
-internal record MachineLook(string Id, string? Key, MachineState State, bool? Containers, long ReservedBytes, bool IsMachine = true);
+public record MachineLook(string Id, string? Key, MachineState State, bool? Containers, long ReservedBytes, bool IsMachine = true);
 
 /// <summary>
 /// One command's or one pass's decision, from <see cref="IMachineBackend.Begin"/>: whatever the backend needs to ask once and compare
 /// against (the runtime image, for containers) is asked at most once within it. A pass's decision that cannot read it removes nothing;
 /// a command's throws.
 /// </summary>
-internal interface IDecision { }
+public interface IDecision { }
 
 /// <summary>A kept machine that could not start, or stopped as it started: the host replaces it once. The machine is confirmed not running.</summary>
-internal sealed class MachineCannotStartException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class MachineCannotStartException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>
 /// The machine refused to take an exec (<see cref="IMachineBackend.PrepareExecAsync"/>): it is not running, or no longer there. The
@@ -42,10 +39,10 @@ internal sealed class MachineCannotStartException(string message, Exception? inn
 /// error it was is the command's: <see cref="Exception.InnerException"/> when the backend has one (the host rethrows that, so what
 /// is logged and answered is what it was before the seam), else this.
 /// </summary>
-internal sealed class MachineExecRefusedException(string message, Exception? inner = null) : Exception(message, inner);
+public sealed class MachineExecRefusedException(string message, Exception? inner = null) : Exception(message, inner);
 
 /// <summary>What an exec is for, which decides what it is given besides its user and its argv.</summary>
-internal enum ExecKind
+public enum ExecKind
 {
     /// <summary>The request's own command: its stdin attached, run in the workspace folder (<see cref="MachineProfile.WorkspacePath"/>).</summary>
     Command,
@@ -54,10 +51,10 @@ internal enum ExecKind
 }
 
 /// <summary>What <c>/status</c> says about the backend: whether its machines can be made now, whether they can have containers inside, and its warnings.</summary>
-internal sealed record BackendStatus(bool Present, bool Containers, IReadOnlyList<string> Warnings);
+public sealed record BackendStatus(bool Present, bool Containers, IReadOnlyList<string> Warnings);
 
 /// <summary>How a snapshot of a workspace ended (<see cref="IWorkspaceStore.SnapshotAsync"/>).</summary>
-internal enum SnapshotOutcome
+public enum SnapshotOutcome
 {
     /// <summary>Made (and, with a keep count, the older ones pruned).</summary>
     Made,
@@ -70,10 +67,10 @@ internal enum SnapshotOutcome
 }
 
 /// <summary>A snapshot's outcome, and the exit code of what made it (for the logs; null when it ran out of time).</summary>
-internal readonly record struct SnapshotResult(SnapshotOutcome Outcome, int? ExitCode);
+public readonly record struct SnapshotResult(SnapshotOutcome Outcome, int? ExitCode);
 
 /// <summary>How putting a workspace back from an undo point ended (<see cref="IWorkspaceStore.RestoreAsync"/>).</summary>
-internal enum RestoreOutcome
+public enum RestoreOutcome
 {
     /// <summary>The workspace is as it was at the undo point.</summary>
     Restored,
@@ -84,14 +81,14 @@ internal enum RestoreOutcome
 }
 
 /// <summary>A restore's outcome, and the exit code of what ran it (for the logs).</summary>
-internal readonly record struct RestoreResult(RestoreOutcome Outcome, int ExitCode);
+public readonly record struct RestoreResult(RestoreOutcome Outcome, int ExitCode);
 
 /// <summary>
 /// The workspaces' own storage, apart from their machines: a machine is removed and made again, a workspace stays until it is
 /// deleted. It holds each key's files and its undo points; nothing a machine runs can read, change or delete an undo point. Every
 /// bound is the caller's (<paramref name="limit"/> where there is one, else the token).
 /// </summary>
-internal interface IWorkspaceStore
+public interface IWorkspaceStore
 {
     /// <summary>Every workspace key that has storage of this service's, each once.</summary>
     Task<IReadOnlyList<string>> KeysAsync(CancellationToken ct);
@@ -136,7 +133,7 @@ internal interface IWorkspaceStore
 /// Where the host makes each key's network socket for the backend's machines: a folder of sockets only, which the placement owns
 /// and the key's machine alone reaches, and the modes it is made with. The host makes, listens on and deletes them (<see cref="EgressSockets"/>).
 /// </summary>
-internal interface IEgressPlacement
+public interface IEgressPlacement
 {
     /// <summary>The key's socket folder, as the service sees it. The key is a checked workspace key.</summary>
     string FolderPath(string key);
@@ -156,7 +153,7 @@ internal interface IEgressPlacement
 /// policy, the start pass, the socket rules, the exec flow and its clocks); a backend only looks, compares, makes, starts, stops,
 /// removes and runs, each call in the order the host makes it.
 /// </summary>
-internal interface IMachineBackend
+public interface IMachineBackend
 {
     /// <summary>The backend's name, for logs and status.</summary>
     string Name { get; }

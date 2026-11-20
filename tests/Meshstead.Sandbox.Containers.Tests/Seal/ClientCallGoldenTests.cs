@@ -235,7 +235,7 @@ public sealed class ClientCallGoldenTests(PodmanFixture podman) : IAsyncLifetime
     // ---- the golden ------------------------------------------------------------------------------------------------
 
     private static string GoldenPath(string scenario) =>
-        Path.Combine(PodmanFixture.RepoRoot(), "tests", "Meshstead.Sandbox.Tests", "Seal", "Golden", scenario + ".txt");
+        Path.Combine(PodmanFixture.RepoRoot(), "tests", "Meshstead.Sandbox.Containers.Tests", "Seal", "Golden", scenario + ".txt");
 
     private Task GoldenAsync(string scenario)
     {

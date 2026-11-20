@@ -1,2 +1,2 @@
 # The seccomp profile and its input are hashed and embedded as they are: no line-ending conversion on any platform.
-src/Meshstead.Sandbox/Seccomp/* text eol=lf
+src/Meshstead.Sandbox.Containers/Seccomp/* text eol=lf

@@ -1,9 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
+using Meshstead.Sandbox.Abstractions;
 using Microsoft.Extensions.Options;
 
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Containers;
 
 /// <summary>What the engine behind <see cref="SandboxSettings.Endpoint"/> is, and which limits it can apply.</summary>
 public interface IEngineInfo

@@ -1,4 +1,4 @@
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Containers;
 
 /// <summary>
 /// What an idle machine runs of its own, as the engine's process list (<c>ListProcessesAsync</c>, column <c>CMD</c>, the full argv)

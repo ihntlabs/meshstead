@@ -1,4 +1,4 @@
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.Abstractions;
 
 /// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters and an endpoint.</summary>
 public sealed class SandboxSettings
@@ -78,5 +78,5 @@ public sealed class SandboxSettings
     public long ZipBytes { get; set; } = Protocol.SandboxLimits.MaxZipBytes;
 
     /// <summary><see cref="ZipBytes"/>, no more than <see cref="Protocol.SandboxLimits.MaxZipBytes"/>.</summary>
-    internal long ZipLimit => Math.Min(ZipBytes, Protocol.SandboxLimits.MaxZipBytes);
+    public long ZipLimit => Math.Min(ZipBytes, Protocol.SandboxLimits.MaxZipBytes);
 }
