@@ -24,7 +24,7 @@ public sealed class SystemPathsTests(PodmanFixture podman) : IAsyncLifetime
 
     private readonly string _prefix = podman.NewPrefix();
     private readonly ManualTimeProvider _clock = new();
-    private PodmanSandboxRunner _runner;
+    private ContainerSandboxRunner _runner;
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
@@ -113,7 +113,7 @@ done
             (await Run(key, "ls -A /var/tmp")).Stdout.ShouldBeEmpty("a plant ran in the next command");
             if (pass == 1) break;
             _clock.Advance(PastIdle);
-            (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
+            (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
         }
         (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID.ShouldBe(id, "the room's machine was replaced, not woken");
     }
@@ -195,7 +195,7 @@ cd /tmp/w && pip install -q --no-index --find-links /tmp/w owsolo && pip install
         var id = (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID;
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the machine went to sleep");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the machine went to sleep");
 
         var woken = await Run(key, $"stat -c '%u %n' /usr/local/bin {Purelib} {Purelib}/.meshstead-keep");
         woken.Stdout.ShouldBe($"10001 /usr/local/bin\n10001 {Purelib}\n0 {Purelib}/.meshstead-keep\n", Describe(woken));
@@ -233,7 +233,7 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
             {
                 runner.SetMachineFlag(key, containers);
                 docker.Clear();
-                lastId = await runner.Containers.EnsureAsync(key, CancellationToken.None);
+                lastId = await runner.Machines.EnsureAsync(key, CancellationToken.None);
                 return docker.Events(lastId);
             }
             // Given before the workspace is handed out, not after: the first thing run once EnsureAsync returns already sees both.
@@ -290,22 +290,22 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
         try
         {
             var room = PodmanFixture.NewKey();
-            var writable = await runner.Containers.EnsureAsync(room, CancellationToken.None);
+            var writable = await runner.Machines.EnsureAsync(room, CancellationToken.None);
             var inspect = await podman.Docker.Containers.InspectContainerAsync(writable);
             inspect.HostConfig.ReadonlyRootfs.ShouldBeFalse("control: a room's root is writable on the labelled image");
             runner.Seal.Difference(inspect, room, false, false).ShouldBe("read-only root");
 
             docker.WithoutSystemPathsLabel = true;
-            (await runner.Containers.EnsureAsync(room, CancellationToken.None)).ShouldBe(writable, "a running room was held to the tag's label, not its own image's");
-            var made = await runner.Containers.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
+            (await runner.Machines.EnsureAsync(room, CancellationToken.None)).ShouldBe(writable, "a running room was held to the tag's label, not its own image's");
+            var made = await runner.Machines.EnsureAsync(PodmanFixture.NewKey(), CancellationToken.None);
             (await podman.Docker.Containers.InspectContainerAsync(made)).HostConfig.ReadonlyRootfs.ShouldBeTrue("a room made under an image without the label");
             docker.WithoutSystemPathsLabel = false;
 
             // The image as asked about has another id than the one the engine makes the container from.
             docker.ImageIdSaid = "sha256:" + new string('0', 64);
             var other = PodmanFixture.NewKey();
-            var refused = await Should.ThrowAsync<InvalidOperationException>(() => runner.Containers.EnsureAsync(other, CancellationToken.None));
-            refused.Message.ShouldBe(WorkspaceContainers.ImageChanged);
+            var refused = await Should.ThrowAsync<InvalidOperationException>(() => runner.Machines.EnsureAsync(other, CancellationToken.None));
+            refused.Message.ShouldBe(PodmanBackend.ImageChanged);
             (await podman.Docker.Containers.ListContainersAsync(new ContainersListParameters { All = true }))
                 .Where(c => c.Names.Any(n => n.TrimStart('/') == SandboxNames.Container(_prefix, other))).ShouldBeEmpty("the container made from another image was left");
         }
@@ -331,18 +331,18 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
         {
             var room = PodmanFixture.NewKey();
             runner.SetMachineFlag(room, containers);
-            var id = await runner.Containers.EnsureAsync(room, CancellationToken.None);
+            var id = await runner.Machines.EnsureAsync(room, CancellationToken.None);
             (await podman.Docker.Containers.InspectContainerAsync(id)).HostConfig.ReadonlyRootfs.ShouldBeFalse("control: its root is writable");
             _clock.Advance(PastIdle);
-            (await runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
+            (await runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the room's machine went to sleep");
 
             docker.ImageUnreadable = true;
             _clock.Advance(PastIdle);
-            await runner.Containers.ReapIdleAsync(CancellationToken.None);
+            await runner.Machines.ReapIdleAsync(CancellationToken.None);
             (await podman.Docker.Containers.InspectContainerAsync(id)).State.Running.ShouldBeFalse("the asleep machine is still there, asleep");
 
             docker.ImageUnreadable = false;
-            (await runner.Containers.EnsureAsync(room, CancellationToken.None)).ShouldBe(id, "the machine was replaced");
+            (await runner.Machines.EnsureAsync(room, CancellationToken.None)).ShouldBe(id, "the machine was replaced");
         }
         finally
         {
@@ -456,7 +456,7 @@ printf '#!/bin/sh\necho planted >> /workspace/planted-bash\nexec /usr/bin/bash "
             var next = await PodmanFixture.Bash(runner, key, $"stat -c %u /usr/local/bin {Purelib}", 60);
             next.Stdout.ShouldBe("10001\n10001\n", Describe(next));
             slow.Reached.ShouldBe(1, "the machine was made again, not kept");
-            runner.Containers.Admission.Keys().ShouldContain(key, "the running machine's memory is not reserved");
+            runner.Machines.Admission.Keys().ShouldContain(key, "the running machine's memory is not reserved");
         }
         finally
         {
@@ -478,7 +478,7 @@ printf '#!/bin/sh\necho planted >> /workspace/planted-bash\nexec /usr/bin/bash "
         var id = (await podman.Docker.Containers.InspectContainerAsync(SandboxNames.Container(_prefix, key))).ID;
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the machine went to sleep");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "control: the machine went to sleep");
 
         var woken = await Run(key, $"stat -c %u /usr/local/bin {Purelib}; echo ran");
         woken.Stdout.ShouldBe("0\n0\nran\n", Describe(woken));

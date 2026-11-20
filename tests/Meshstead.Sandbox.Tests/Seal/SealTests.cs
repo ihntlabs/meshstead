@@ -19,7 +19,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);
@@ -377,7 +377,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         var madeAsRoot = isPrivate || isRoomMachine;
         var isScratch = kind == "scratch";
         if (isMachine) _runner.SetMachineFlag(key, true);
-        var id = await _runner.Containers.EnsureAsync(key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(key, CancellationToken.None);
         var inspect = await podman.Docker.Containers.InspectContainerAsync(id);
         var config = inspect.Config;
         var host = inspect.HostConfig;
@@ -426,7 +426,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         mount.Name.ShouldBe(volume);
         mount.RW.ShouldBeTrue();
         string[] binds = [volume + ":/workspace:"];
-        var network = _runner.Egress.HostFolder(key);
+        var network = _runner.Placement.HostFolder(key);
         if (!isScratch)
         {
             var socket = inspect.Mounts.Single(m => m.Destination == "/run/meshstead");
@@ -503,7 +503,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
         else seal.Difference(unlabelled, key, false, true).ShouldBeNull("a container made before the label differed from n=0");
         seal.Difference(unlabelled, key, true, true).ShouldBe("container flag");
         // Every row is tried, so a failure names each difference the seal let through.
-        var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Egress.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
+        var letThrough = Tampered(kind, volume, folder, profile, network, _runner.Placement.HostFolder(PodmanFixture.NewKey(kind))).Where(row =>
         {
             var copy = Copy(inspect);
             row.Item2(copy);

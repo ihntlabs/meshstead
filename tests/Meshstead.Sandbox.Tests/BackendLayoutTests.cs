@@ -69,8 +69,6 @@ public sealed class BackendLayoutTests
     private static readonly Dictionary<string, string> MayUseTheEngine = new(StringComparer.Ordinal)
     {
         ["Meshstead.Sandbox.SandboxHost"] = "the registration: it makes the engine's client (and becomes BackendRegistration)",
-        ["Meshstead.Sandbox.WorkspaceContainers"] = "temporary: the shim the renames (T4c) delete; it keeps the seal's one container create, pinned by file",
-        ["Meshstead.Sandbox.PodmanSandboxRunner"] = "temporary: the shim the renames (T4c) delete",
         ["Meshstead.Sandbox.SealFlags"] = "temporary: the container seal, named by the tests in the host's namespace until it moves with Containers/ (T5)",
         ["Meshstead.Sandbox.HelperFlags"] = "temporary: the checkpoint helper's flags, named by the tests in the host's namespace until they move (T5)",
         ["Meshstead.Sandbox.ProfileFile"] = "temporary: the seccomp profile file, named by the tests in the host's namespace until it moves (T5)",

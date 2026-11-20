@@ -18,7 +18,7 @@ public sealed class RoomWorkspaceInstallTests(PodmanFixture podman) : IAsyncLife
 
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey("shared");
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
 

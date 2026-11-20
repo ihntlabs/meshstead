@@ -74,8 +74,8 @@ public sealed class PodmanFixture : IAsyncLifetime
     /// of their own unless <paramref name="configure"/> names one, swept as the service's start sweeps it, with a core nothing
     /// listens on unless it names one.
     /// </summary>
-    internal async Task<PodmanSandboxRunner> StartRunnerAsync(string prefix, IRunnerDelays? delays = null, IDockerClient? docker = null,
-        TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<PodmanSandboxRunner>? log = null)
+    internal async Task<ContainerSandboxRunner> StartRunnerAsync(string prefix, IRunnerDelays? delays = null, IDockerClient? docker = null,
+        TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<ContainerSandboxRunner>? log = null)
     {
         var configured = Settings(prefix);
         configured.EgressDirectory = SandboxEgressArgs.NewFolder();
@@ -83,10 +83,10 @@ public sealed class PodmanFixture : IAsyncLifetime
         configured.EgressCore = "127.0.0.1:9";
         configure?.Invoke(configured);
         var settings = Options.Create(configured);
-        var egress = new EgressSockets(settings, time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        var egress = new EgressSockets(settings, new ContainerEgressPlacement(settings.Value), time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
-        var runner = new PodmanSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), egress, delays ?? new NoRunnerDelays(),
-            time ?? TimeProvider.System, log ?? NullLogger<PodmanSandboxRunner>.Instance);
+        var runner = new ContainerSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), egress, delays ?? new NoRunnerDelays(),
+            time ?? TimeProvider.System, log ?? NullLogger<ContainerSandboxRunner>.Instance);
         await runner.StartAsync(CancellationToken.None);
         return runner;
     }

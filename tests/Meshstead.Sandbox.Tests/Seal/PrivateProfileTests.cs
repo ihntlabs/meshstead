@@ -17,7 +17,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewPrivateKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync()
     {
@@ -329,7 +329,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
     /// <summary>A second command in the workspace for the length of a test: while it runs, the runner never removes the container.</summary>
     private async Task<Sibling> SiblingAsync()
     {
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var sibling = new Sibling(this, id, Run("sleep 60.41; echo done", seconds: 120));
         await WaitForAsync("sleep 60.41");
         return sibling;
@@ -340,7 +340,7 @@ public sealed class PrivateProfileTests(PodmanFixture podman) : IAsyncLifetime
         /// <summary>The container is the one the test began with, and the sibling still runs in it.</summary>
         public async Task KeptTheContainerAsync()
         {
-            (await test._runner.Containers.EnsureAsync(test._key, CancellationToken.None)).ShouldBe(id, "the container was removed, which ends everything");
+            (await test._runner.Machines.EnsureAsync(test._key, CancellationToken.None)).ShouldBe(id, "the container was removed, which ends everything");
             (await test.Count("sleep 60.41")).ShouldBe(1);
         }
 

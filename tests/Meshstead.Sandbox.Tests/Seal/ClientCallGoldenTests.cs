@@ -87,7 +87,7 @@ public sealed class ClientCallGoldenTests(PodmanFixture podman) : IAsyncLifetime
         await GoldenAsync(nameof(image_missing));
         var runner = Runner(host);
         (await VolumeExists(SandboxNames.WorkspaceVolume(_prefix, key))).ShouldBeFalse("a volume was left behind");
-        Directory.Exists(runner.Egress.HostFolder(key)).ShouldBeFalse("a socket folder was left behind");
+        Directory.Exists(runner.Placement.HostFolder(key)).ShouldBeFalse("a socket folder was left behind");
         runner.Egress.IsListening(key).ShouldBeFalse();
     }
 
@@ -324,13 +324,13 @@ public sealed class ClientCallGoldenTests(PodmanFixture podman) : IAsyncLifetime
             && controllers.EnumerateArray().Any(c => c.GetString() == "cpu");
     }
 
-    private static PodmanSandboxRunner Runner(IAlbaHost host) => host.Services.GetRequiredService<PodmanSandboxRunner>();
+    private static ContainerSandboxRunner Runner(IAlbaHost host) => host.Services.GetRequiredService<ContainerSandboxRunner>();
 
     /// <summary>An idle pass past every workspace's idle time; how many machines it put to sleep or removed.</summary>
     private async Task<int> IdlePassAsync(IAlbaHost host)
     {
         _clock.Advance(TimeSpan.FromSeconds(host.Services.GetRequiredService<IOptions<SandboxSettings>>().Value.IdleSeconds + 1));
-        return await Runner(host).Containers.ReapIdleAsync(CancellationToken.None);
+        return await Runner(host).Machines.ReapIdleAsync(CancellationToken.None);
     }
 
     private static Task<HttpResponseMessage> Post(IAlbaHost host, string key, string command, string checkpoint = null) =>

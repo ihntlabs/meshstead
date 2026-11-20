@@ -11,7 +11,7 @@ public sealed class FingerprintTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
 
     public async ValueTask InitializeAsync() => _runner = await podman.StartRunnerAsync(_prefix);
     public async ValueTask DisposeAsync() => await podman.RemoveAllAsync(_prefix);

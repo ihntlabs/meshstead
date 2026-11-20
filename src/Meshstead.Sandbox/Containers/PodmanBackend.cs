@@ -56,9 +56,6 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     public IWorkspaceStore Workspaces => _store;
 
-    /// <summary>The workspaces' volumes and undo points, with what only containers have (volumes by name).</summary>
-    internal ContainerWorkspaceStore Store => _store;
-
     public IEgressPlacement Egress => egress;
 
     /// <summary>
@@ -231,8 +228,10 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
         await _store.EnsureVolumeAsync(SandboxNames.WorkspaceVolume(settings.Prefix, workspace), workspace, ct);
         // The socket first: the container binds its folder, which must be the one the service listens in.
         await beforeMachine();
-        // The image's PATH is read here, so an image without one throws before anything is made.
-        var created = await WorkspaceContainers.CreateMachineAsync(seal, docker, workspace, PathOf(current), want.Containers, systemPathsRoot, ct);
+        // The one call that makes a workspace's container: through the profile file, with the seal's own flags for the key, built in
+        // the call itself (SealLayoutTests.only_the_profile_file_creates_containers pins it here). The image's PATH is read here, so an
+        // image without one throws before anything is made.
+        var created = await seal.Profile.CreateContainerAsync(docker, seal.For(workspace, PathOf(current), want.Containers, systemPathsRoot), ct);
         try
         {
             if (await InspectAsync(created.ID, ct) is not { } made || SealFlags.ImageIdDifference(made, current.ID) is not null)

@@ -25,7 +25,7 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
 
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
     private IAlbaHost _host = null!;
     private HttpClient _client = null!;
 
@@ -188,8 +188,8 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
         left.ExitCode.ShouldBe(1, $"python3 still running: {left.Stdout}");
 
         // It no longer counts as in flight: the host's runner reaps the container as idle.
-        var runner = host.Services.GetRequiredService<PodmanSandboxRunner>();
-        await runner.Containers.ReapIdleAsync(CancellationToken.None);
+        var runner = host.Services.GetRequiredService<ContainerSandboxRunner>();
+        await runner.Machines.ReapIdleAsync(CancellationToken.None);
         (await ContainersOf(_key)).ShouldBeEmpty("the abandoned zip still counts as in flight");
 
         // Control: the next zip runs to its end.

@@ -11,7 +11,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
 /// The agent's container flag on a workspace machine (the agent-machine plan, Task 3), on real rootless Podman: the flag a request
-/// carries (<see cref="PodmanSandboxRunner.SetMachineFlag"/>, which the API calls from <see cref="MachineHeader"/>) is the machine's
+/// carries (<see cref="SandboxRunner.SetMachineFlag"/>, which the API calls from <see cref="MachineHeader"/>) is the machine's
 /// label <c>meshstead.machine</c>; a different flag replaces the machine, and none leaves it as it is. Until the checkbox (Task 4) no
 /// flag changes anything but the label.
 /// </summary>
@@ -21,7 +21,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 {
     private readonly string _prefix = podman.NewPrefix();
     private readonly ManualTimeProvider _clock = new();
-    private PodmanSandboxRunner _runner;
+    private ContainerSandboxRunner _runner;
 
     private TimeSpan PastIdle => TimeSpan.FromSeconds(podman.Settings(_prefix).IdleSeconds + 1);
 
@@ -53,7 +53,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 
         // Asleep: it is replaced when it wakes, and an idle pass of a host that now asks for the other flag removes it.
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         (await Inspect(second.ID)).State.Running.ShouldBeFalse("control: it sleeps");
         _runner.SetMachineFlag(key, false);
         (await Run(key, "true")).ExitCode.ShouldBe(0);
@@ -63,10 +63,10 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 
         _runner.SetMachineFlag(key, true);
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         (await Inspect(third.ID)).State.Running.ShouldBeFalse("control: it sleeps");
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "the idle pass left a sleeping machine whose flag is not the one asked for");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1, "the idle pass left a sleeping machine whose flag is not the one asked for");
         (await ContainersOf(key)).ShouldBeEmpty();
     }
 
@@ -90,10 +90,10 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 
         // Asleep: the idle pass keeps it, and the next command wakes the same machine.
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         (await Inspect(first.ID)).State.Running.ShouldBeFalse("control: it sleeps");
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0, "the idle pass removed a sleeping machine for a request that said nothing");
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(0, "the idle pass removed a sleeping machine for a request that said nothing");
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var woken = await OnlyContainer(key);
         woken.ID.ShouldBe(first.ID);
@@ -101,9 +101,9 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 
         // A restart of the service (a new host on the same prefix, which has heard nothing yet) keeps it too.
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
-        var restarted = await RunnerAsync(folder: Path.GetDirectoryName(_runner.Egress.HostFolder(key)));
-        await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        var restarted = await RunnerAsync(folder: Path.GetDirectoryName(_runner.Placement.HostFolder(key)));
+        await restarted.Machines.ReapOrphansAsync(CancellationToken.None);
         var kept = await OnlyContainer(key);
         kept.ID.ShouldBe(first.ID, "a restart removed a sleeping machine whose flag it had not been told");
         (await PodmanFixture.Bash(restarted, key, "true", 60)).ExitCode.ShouldBe(0);
@@ -202,7 +202,7 @@ public sealed class MachineFlagTests(PodmanFixture podman) : IAsyncLifetime
 
     // ---- helpers ---------------------------------------------------------------------------------------------
 
-    private Task<PodmanSandboxRunner> RunnerAsync(string folder = null, IDockerClient docker = null) =>
+    private Task<ContainerSandboxRunner> RunnerAsync(string folder = null, IDockerClient docker = null) =>
         podman.StartRunnerAsync(_prefix, docker: docker, time: _clock, configure: s =>
         {
             if (folder is not null) s.EgressDirectory = folder;

@@ -12,7 +12,7 @@ namespace Meshstead.Sandbox.Tests.Seal;
 /// <summary>
 /// One container per workspace on real rootless Podman: reuse (with the seal checked again), the idle reaper, orphans,
 /// and the exclusive and preempt gates. The idle time passes on <see cref="ManualTimeProvider"/>, moved by the test, and
-/// <see cref="WorkspaceContainers.ReapIdleAsync"/> is called directly, so nothing sleeps for minutes.
+/// <see cref="WorkspaceMachines.ReapIdleAsync"/> is called directly, so nothing sleeps for minutes.
 /// </summary>
 [Collection("podman")]
 public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
@@ -20,7 +20,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     private readonly string _prefix = podman.NewPrefix();
     private readonly string _key = PodmanFixture.NewKey();
     private readonly ManualTimeProvider _clock = new();
-    private PodmanSandboxRunner _runner = null!;
+    private ContainerSandboxRunner _runner = null!;
     /// <summary>Folders a test wrote a profile into; deleted at the end.</summary>
     private readonly List<string> _folders = [];
 
@@ -76,16 +76,16 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     public async Task two_workspaces_never_share_a_container_or_a_network_socket()
     {
         var other = PodmanFixture.NewKey();
-        var a = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
-        var b = await _runner.Containers.EnsureAsync(other, CancellationToken.None);
+        var a = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
+        var b = await _runner.Machines.EnsureAsync(other, CancellationToken.None);
         a.ShouldNotBe(b);
         foreach (var (id, key) in new[] { (a, _key), (b, other) })
         {
             var mounts = (await Inspect(id)).Mounts;
             mounts.Single(m => m.Destination == "/workspace").Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, key));
-            mounts.Single(m => m.Destination == "/run/meshstead").Source.ShouldBe(_runner.Egress.HostFolder(key));
+            mounts.Single(m => m.Destination == "/run/meshstead").Source.ShouldBe(_runner.Placement.HostFolder(key));
         }
-        _runner.Egress.HostFolder(_key).ShouldNotBe(_runner.Egress.HostFolder(other));
+        _runner.Placement.HostFolder(_key).ShouldNotBe(_runner.Placement.HostFolder(other));
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Run(_key, "pgrep -f '^sleep 3022$'")).ExitCode.ShouldBe(0);   // control: it outlived its call
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         (await ContainersOf(_key)).ShouldBeEmpty();
 
         (await Run(_key, "pgrep -f '^sleep 3022$'")).ExitCode.ShouldBe(1);
@@ -124,16 +124,16 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_container_reused_after_an_idle_restart_has_only_its_own_volume()
     {
         (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
-        var before = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace").Name;
+        var before = (await Inspect(await _runner.Machines.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace").Name;
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
         // The socket goes with its container, and comes back with the next one.
-        Directory.Exists(_runner.Egress.HostFolder(_key)).ShouldBeFalse("the network socket outlived its reaped container");
+        Directory.Exists(_runner.Placement.HostFolder(_key)).ShouldBeFalse("the network socket outlived its reaped container");
 
         (await Run(_key, "ls -A /tmp")).Stdout.ShouldBeEmpty();
         (await Run(_key, "cat /workspace/w.txt; " + NetworkProbe)).Stdout.ShouldBe("kept\n" + ReachedTheService);
-        var mount = (await Inspect(await _runner.Containers.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace");
+        var mount = (await Inspect(await _runner.Machines.EnsureAsync(_key, CancellationToken.None))).Mounts.Single(m => m.Destination == "/workspace");
         mount.Name.ShouldBe(before);
         mount.Name.ShouldBe(SandboxNames.WorkspaceVolume(_prefix, _key));
     }
@@ -145,14 +145,14 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         await WaitForAsync(_key, "^sleep 4$");
 
         _clock.Advance(PastIdle);   // the command has now been in flight for longer than the idle time
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
         var result = await running;
         result.ExitCode.ShouldBe(0, result.Stderr);
         result.Stdout.ShouldBe("done\n");
 
         // Control: once it has ended and the idle time has passed, the same workspace is reaped.
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
     }
 
     [Fact]
@@ -160,11 +160,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     {
         (await Run(_key, "true")).ExitCode.ShouldBe(0);
         _clock.Advance(PastIdle - TimeSpan.FromSeconds(2));
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(0);
         (await ContainersOf(_key)).ShouldHaveSingleItem();
         // Control: two seconds later it has been idle for longer than the idle time.
         _clock.Advance(TimeSpan.FromSeconds(2));
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);
     }
 
     [Fact]
@@ -177,11 +177,11 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Run(_key, "true")).ExitCode.ShouldBe(0);
 
         _clock.Advance(PastIdle);
-        (await _runner.Containers.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);   // control: the idle workspace went
+        (await _runner.Machines.ReapIdleAsync(CancellationToken.None)).ShouldBe(1);   // control: the idle workspace went
         (await ContainersOf(_key)).ShouldBeEmpty();
         (await Inspect(helper)).State.Running.ShouldBeTrue();
 
-        await _runner.Containers.ReapOrphansAsync(CancellationToken.None);
+        await _runner.Machines.ReapOrphansAsync(CancellationToken.None);
         (await Exists(helper)).ShouldBeFalse();
     }
 
@@ -257,12 +257,12 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         {
             case "the network folder writable": p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").ReadOnly = false; break;
             case "another workspace's network folder":
-                p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").Source = _runner.Egress.HostFolder(PodmanFixture.NewKey());
+                p.HostConfig.Mounts.Single(m => m.Target == "/run/meshstead").Source = _runner.Placement.HostFolder(PodmanFixture.NewKey());
                 break;
             case "no network folder": p.HostConfig.Mounts = p.HostConfig.Mounts.Where(m => m.Target != "/run/meshstead").ToList(); break;
             case "a network folder":
                 p.HostConfig.Mounts = [.. p.HostConfig.Mounts,
-                    new Mount { Type = "bind", Source = _runner.Egress.HostFolder(PodmanFixture.NewKey()), Target = "/run/meshstead", ReadOnly = true }];
+                    new Mount { Type = "bind", Source = _runner.Placement.HostFolder(PodmanFixture.NewKey()), Target = "/run/meshstead", ReadOnly = true }];
                 break;
             case "network": p.HostConfig.NetworkMode = ""; break;   // the engine's default network
             case "privileged": p.HostConfig.Privileged = true; break;
@@ -303,7 +303,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         // More than half the pids limit in use is what makes an idle container be replaced (the fork-bomb rule), but
         // here a command is in flight and owns those processes: a second command joins it and both finish.
         var limit = podman.Settings(_prefix).PidsLimit;
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var busy = Run(_key, $"for i in $(seq {limit / 2 + 20}); do sleep 6 & done; wait; echo all", seconds: 60);
         await WaitForPidsAsync(id, limit / 2);
 
@@ -364,7 +364,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     public async Task a_waiting_exclusive_holds_new_commands_out()
     {
         using var stop = new CancellationTokenSource();
-        var id = await _runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        var id = await _runner.Machines.EnsureAsync(_key, CancellationToken.None);
         var long_ = Run(_key, "sleep 3024", seconds: 60, ct: stop.Token);
         await WaitForAsync(_key, "^sleep 3024$");
 
@@ -372,7 +372,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var clock = Stopwatch.StartNew();
         TimeSpan waited = default;
         long startedDuringWork = -1;
-        var exclusive = _runner.Containers.ExclusiveAsync(_key, TimeSpan.FromSeconds(2), async quiet =>
+        var exclusive = _runner.Machines.ExclusiveAsync(_key, TimeSpan.FromSeconds(2), async quiet =>
         {
             waited = clock.Elapsed;
             await Task.Delay(TimeSpan.FromSeconds(1));
@@ -405,7 +405,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
     {
         (await Run(_key, "true")).ExitCode.ShouldBe(0);
         var clock = Stopwatch.StartNew();
-        var quiet = await _runner.Containers.ExclusiveAsync(_key, TimeSpan.FromSeconds(5), q => Task.FromResult(q), CancellationToken.None);
+        var quiet = await _runner.Machines.ExclusiveAsync(_key, TimeSpan.FromSeconds(5), q => Task.FromResult(q), CancellationToken.None);
         quiet.ShouldBeTrue();
         clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
     }
@@ -419,7 +419,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         var clock = Stopwatch.StartNew();
         TimeSpan reached = default;
         IList<ContainerListResponse> during = null;
-        await _runner.Containers.PreemptAsync(_key, async () =>
+        await _runner.Machines.PreemptAsync(_key, async () =>
         {
             reached = clock.Elapsed;
             during = await ContainersOf(_key);
@@ -448,7 +448,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             Task<RunResult> run;
             if (i % 2 == 0)
             {
-                reap = _runner.Containers.ReapIdleAsync(CancellationToken.None);
+                reap = _runner.Machines.ReapIdleAsync(CancellationToken.None);
                 await Task.Delay(gap);
                 run = Run(_key, "echo ok");
             }
@@ -456,7 +456,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
             {
                 run = Run(_key, "echo ok");
                 await Task.Delay(gap);
-                reap = _runner.Containers.ReapIdleAsync(CancellationToken.None);
+                reap = _runner.Machines.ReapIdleAsync(CancellationToken.None);
             }
             await reap;
             var result = await run;
@@ -500,7 +500,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Run(_key, "echo kept > /workspace/w.txt; echo gone > /tmp/t.txt")).ExitCode.ShouldBe(0);
         (await Run(_key, "cat /tmp/t.txt")).Stdout.ShouldBe("gone\n");   // control: /tmp holds it before the restart
 
-        await using var host = await podman.StartHostAsync(_prefix, egressFolder: Path.GetDirectoryName(_runner.Egress.HostFolder(_key)));
+        await using var host = await podman.StartHostAsync(_prefix, egressFolder: Path.GetDirectoryName(_runner.Placement.HostFolder(_key)));
         var response = await PodmanFixture.Client(host).PostAsJsonAsync($"/v1/workspaces/{_key}/runs",
             new RunRequest("ls -A /tmp; cat /workspace/w.txt; " + NetworkProbe, null, 30));
         var result = await response.Content.ReadFromJsonAsync<RunResult>();
@@ -521,9 +521,9 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Run(key, "true")).ExitCode.ShouldBe(0);
         var before = (await ContainersOf(key)).ShouldHaveSingleItem().ID;
 
-        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(key)));
+        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Placement.HostFolder(key)));
         (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
-        await restarted.Containers.ReapOrphansAsync(CancellationToken.None);
+        await restarted.Machines.ReapOrphansAsync(CancellationToken.None);
         (await Inspect(before)).State.Running.ShouldBeFalse("the start pass left the machine running without its socket");
         // Another key's socket, made by the new start: the check is this key's socket, not any.
         (await PodmanFixture.Bash(restarted, PodmanFixture.NewPrivateKey(), "true")).ExitCode.ShouldBe(0);
@@ -543,7 +543,7 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         (await Run(_key, "true")).ExitCode.ShouldBe(0);
         var before = (await ContainersOf(_key)).ShouldHaveSingleItem().ID;
 
-        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Egress.HostFolder(_key)));
+        var restarted = await podman.StartRunnerAsync(_prefix, time: _clock, configure: s => s.EgressDirectory = Path.GetDirectoryName(_runner.Placement.HostFolder(_key)));
         (await ExecByHand(before, NetworkProbe + " | grep -q ' 503 '")).ShouldBe(0, "control: the old container has lost its socket");
         (await PodmanFixture.Bash(restarted, PodmanFixture.NewKey(), "true")).ExitCode.ShouldBe(0);
 
@@ -582,13 +582,13 @@ public sealed class LifecycleTests(PodmanFixture podman) : IAsyncLifetime
         // preempt has removed the container and let the lock go.
         var pause = new PauseBeforeLock();
         var runner = await podman.StartRunnerAsync(_prefix, pause, time: _clock);
-        await runner.Containers.EnsureAsync(_key, CancellationToken.None);
+        await runner.Machines.EnsureAsync(_key, CancellationToken.None);
         pause.Arm();
         var command = PodmanFixture.Bash(runner, _key, "echo ran");
         await pause.Reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
         IList<ContainerListResponse> during = null;
-        await runner.Containers.PreemptAsync(_key, async () =>
+        await runner.Machines.PreemptAsync(_key, async () =>
         {
             pause.Release();
             await Task.Delay(TimeSpan.FromSeconds(2));

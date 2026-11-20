@@ -65,10 +65,11 @@ public static class SandboxHost
             // A command runs for minutes; each call is bounded by its own token, not by an HTTP timeout.
             .WithTimeout(Timeout.InfiniteTimeSpan)
             .Build());
-        services.AddSingleton<PodmanSandboxRunner>();
-        services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<PodmanSandboxRunner>());
+        services.AddSingleton<ContainerSandboxRunner>();
+        services.AddSingleton<SandboxRunner>(sp => sp.GetRequiredService<ContainerSandboxRunner>());
+        services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<ContainerSandboxRunner>());
         // The runner's StartAsync is the engine check: the host does not start on anything but rootless Podman.
-        services.AddHostedService(sp => sp.GetRequiredService<PodmanSandboxRunner>());
+        services.AddHostedService(sp => sp.GetRequiredService<ContainerSandboxRunner>());
         // After the runner: hosted services start in order, so the engine has been checked when this reaps orphans.
         services.AddHostedService<IdleReaper>();
     }
