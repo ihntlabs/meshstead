@@ -600,36 +600,77 @@ public sealed class VmDecisionTests
         }
     }
 
+    /// <summary>
+    /// The plan's row 17: a guest bound by someone else first is a takeover. The machine is stopped, its layer and record are discarded
+    /// by the backend itself, <c>host/compromised</c> is written, one loud line is logged, and the status names the key; the next
+    /// command, and the first of a host started after a restart, get the sentence and boot nothing. Removing the file lets the key start
+    /// again, with a fresh layer and the same workspace.
+    /// </summary>
     private static async Task TakenOver()
     {
-        var fake = Idle(new FakeLauncher());
-        var clock = new SteppedClock();
-        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var egress = SandboxEgressArgs.NewFolder();
+        var prefix = VmRig.NewPrefix();
         var key = VmRig.NewKey(MachineKind.Person);
-        await AsleepAsync(rig, clock, key);
-        fake.Configure = v =>
+        string workspace;
+        try
         {
-            IdleAnswer(v);
-            v.Reply = HelloReply.AlreadyBound;
-        };
-        var spawned = fake.Spawned.Count;
+            var fake = Idle(new FakeLauncher());
+            var clock = new SteppedClock();
+            await using (var rig = await VmRig.FakeAsync(fake, clock, egressFolder: egress, prefix: prefix))
+            {
+                await AsleepAsync(rig, clock, key);
+                var folders = rig.Folders(key);
+                workspace = await InodeAsync(folders.WorkspaceImage);
+                fake.Configure = v =>
+                {
+                    IdleAnswer(v);
+                    v.Reply = HelloReply.AlreadyBound;
+                };
+                var spawned = fake.Spawned.Count;
 
-        (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+                (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
 
-        fake.Spawned.Count.ShouldBe(spawned + 1, "a taken-over machine was booted again by itself");
-        fake.Spawned[^1].Exited.IsCompleted.ShouldBeTrue("the taken-over machine's VMM was left running");
-        var folders = rig.Folders(key);
-        File.Exists(folders.LayerImage).ShouldBeFalse("the taken-over machine's layer was kept");
-        File.Exists(folders.RecordFile).ShouldBeFalse();
-        File.Exists(folders.WorkspaceImage).ShouldBeTrue("the taken-over machine's workspace was deleted");
-        rig.Log.Lines.Count(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Error && l.Text.Contains("taken over", StringComparison.Ordinal))
-            .ShouldBe(1, "a takeover was not one loud line");
+                fake.Spawned.Count.ShouldBe(spawned + 1, "a taken-over machine was booted again by itself");
+                fake.Spawned[^1].Exited.IsCompleted.ShouldBeTrue("the taken-over machine's VMM was left running");
+                File.Exists(folders.LayerImage).ShouldBeFalse("the taken-over machine's layer was kept");
+                File.Exists(folders.RecordFile).ShouldBeFalse("the taken-over machine's record was kept");
+                File.Exists(folders.WorkspaceImage).ShouldBeTrue("the taken-over machine's workspace was deleted");
+                File.Exists(folders.CompromisedFile).ShouldBeTrue("the quarantine was not written to disk");
+                rig.Log.Lines.Count(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Error && l.Text.Contains("taken over", StringComparison.Ordinal))
+                    .ShouldBe(1, "a takeover was not one loud line");
+                (await rig.Runner.StatusAsync(Ct)).Warnings.ShouldContain(MicroVmBackend.QuarantinedWarning(key, folders.CompromisedFile));
 
-        // Its next command gets the sentence and boots nothing.
-        Idle(fake);
-        (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
-        fake.Spawned.Count.ShouldBe(spawned + 1, "a taken-over machine was booted again by itself");
-        rig.Audit().ShouldBeEmpty();
+                // Its next command gets the sentence and boots nothing.
+                Idle(fake);
+                (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+                fake.Spawned.Count.ShouldBe(spawned + 1, "a taken-over machine was booted again by itself");
+                rig.Audit().ShouldBeEmpty();
+            }
+
+            // A restart: a new host with the same folders boots nothing for the key either.
+            var after = new FakeLauncher();
+            await using (var second = await VmRig.FakeAsync(Idle(after), new SteppedClock(), egressFolder: egress, prefix: prefix))
+            {
+                var folders = second.Folders(key);
+                (await second.Runner.StatusAsync(Ct)).Warnings.ShouldContain(MicroVmBackend.QuarantinedWarning(key, folders.CompromisedFile),
+                    "after a restart the status did not name the quarantined key");
+                (await Should.ThrowAsync<InvalidOperationException>(() => second.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+                after.Spawned.ShouldBeEmpty("a quarantined key was booted again after a restart");
+
+                // The administrator removes the file: the key starts again, with a fresh layer and its own workspace.
+                File.Delete(folders.CompromisedFile);
+                (await second.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited, "a released key did not start again");
+                after.Spawned.ShouldHaveSingleItem();
+                File.Exists(folders.LayerImage).ShouldBeTrue("the released key's machine has no layer");
+                (await InodeAsync(folders.WorkspaceImage)).ShouldBe(workspace, "the released key's workspace is not the one it had");
+                (await second.Runner.StatusAsync(Ct)).Warnings.ShouldNotContain(w => w.Contains(key, StringComparison.Ordinal), "a released key is still named as quarantined");
+                second.Audit().ShouldBeEmpty();
+            }
+        }
+        finally
+        {
+            Directory.Delete(egress, recursive: true);
+        }
     }
 
     private static async Task Stuck()
@@ -803,6 +844,285 @@ public sealed class VmDecisionTests
         MicroVmBackend.PreviewWarning.ShouldBe("microVM preview: no network and no undo yet.");
         status.ImagePresent.ShouldBeTrue("control: the root image is there");
         rig.Audit().ShouldBeEmpty();
+    }
+
+    // ------------------------------------------------------------------------------------------------- quarantine and shutdown
+
+    [Theory]
+    [InlineData("a link in the socket folder is never followed, and quarantines the machine")]
+    [InlineData("nothing is sent to a quarantined machine whose VMM is stuck")]
+    [InlineData("a quarantine that cannot be written is kept until the restart")]
+    [InlineData("deleting a quarantined workspace removes its quarantine with it")]
+    [InlineData("a create whose socket cannot be made leaves no layer")]
+    [InlineData("the service's end ends a VMM a boot spawned meanwhile, and spawns nothing after")]
+    public async Task the_backend_guards_its_machines(string row)
+    {
+        switch (row)
+        {
+            case "a link in the socket folder is never followed, and quarantines the machine": await LinksInSock(); break;
+            case "nothing is sent to a quarantined machine whose VMM is stuck": await NothingToAStuckQuarantine(); break;
+            case "a quarantine that cannot be written is kept until the restart": await UnsavedQuarantine(); break;
+            case "deleting a quarantined workspace removes its quarantine with it": await DeleteQuarantined(); break;
+            case "a create whose socket cannot be made leaves no layer": await SocketFailureLeavesNoLayer(); break;
+            case "the service's end ends a VMM a boot spawned meanwhile, and spawns nothing after": await EndDuringBoot(); break;
+            default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
+        }
+    }
+
+    /// <summary>
+    /// The plan's row 16, on stand-in VMMs that "escape" by planting links in their own <c>sock/</c> (cloud-hypervisor's landlock lets
+    /// a VMM write there): the egress socket swapped for a link to a file outside, a stale <c>v</c> that is a link, a <c>v</c>
+    /// swapped for a link to another listener, and the folder itself swapped for a link to a folder with a listener of its own. In
+    /// each case the service neither follows the link (the file is unchanged, the other listener is never reached) nor boots or
+    /// keeps the machine: it is quarantined.
+    /// </summary>
+    private static async Task LinksInSock()
+    {
+        var outside = Path.Join("/tmp", "mstest-out-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(outside);
+        try
+        {
+            var fake = Idle(new FakeLauncher());
+            var clock = new SteppedClock();
+            await using var rig = await VmRig.FakeAsync(fake, clock);
+            var target = Path.Join(outside, "target");
+            File.WriteAllText(target, "keep");
+            File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            // The running machine's egress socket becomes a link to a file outside: the next command's exec finds it.
+            var running = VmRig.NewKey(MachineKind.Person);
+            (await rig.RunAsync(running, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+            var folders = rig.Folders(running);
+            File.Delete(folders.EgressSocket);
+            File.CreateSymbolicLink(folders.EgressSocket, target);
+            await ShouldBeQuarantinedAsync(rig, fake, running, spawns: 0);
+            fake.Spawned[^1].Exited.IsCompleted.ShouldBeTrue("a machine quarantined under a command kept its VMM");
+
+            // A sleeping machine's stale v is a link: its wake boots nothing.
+            var asleep = VmRig.NewKey(MachineKind.Person);
+            await AsleepAsync(rig, clock, asleep);
+            folders = rig.Folders(asleep);
+            Directory.CreateDirectory(folders.Sock);
+            File.CreateSymbolicLink(folders.VsockSocket, target);
+            await ShouldBeQuarantinedAsync(rig, fake, asleep, spawns: 0);
+
+            // A running machine's v is swapped for a link to another listener, and then (another machine) its whole socket folder for
+            // a link to a folder with a listener named v: the service connects to neither.
+            using var decoy = Decoy(Path.Join(outside, "v"));
+            var swapped = VmRig.NewKey(MachineKind.Person);
+            (await rig.RunAsync(swapped, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+            folders = rig.Folders(swapped);
+            File.Delete(folders.VsockSocket);
+            File.CreateSymbolicLink(folders.VsockSocket, decoy.Path);
+            await ShouldBeQuarantinedAsync(rig, fake, swapped, spawns: 0);
+
+            var moved = VmRig.NewKey(MachineKind.Person);
+            (await rig.RunAsync(moved, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+            folders = rig.Folders(moved);
+            Directory.Move(folders.Sock, folders.Sock + ".gone");
+            Directory.CreateSymbolicLink(folders.Sock, outside);
+            await ShouldBeQuarantinedAsync(rig, fake, moved, spawns: 0);
+            File.Delete(folders.Sock);
+            Directory.Delete(folders.Sock + ".gone", recursive: true);
+
+            decoy.Accepted.ShouldBe(0, "the service connected through a link in a machine's socket folder");
+            File.ReadAllText(target).ShouldBe("keep", "a file a link named was changed");
+            File.GetUnixFileMode(target).ShouldBe(UnixFileMode.UserRead | UnixFileMode.UserWrite, "the mode of a file a link named was changed");
+            rig.Audit().ShouldBeEmpty();
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    /// <summary>The key's next command gets the takeover's sentence; the machine is quarantined (its file, no layer, no record), and nothing more is spawned.</summary>
+    private static async Task ShouldBeQuarantinedAsync(VmRig rig, FakeLauncher fake, string key, int spawns)
+    {
+        var before = fake.Spawned.Count;
+        (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message
+            .ShouldBe(MicroVmBackend.TakenOver, "a link in the machine's socket folder was not taken for a takeover");
+        fake.Spawned.Count.ShouldBe(before + spawns, "a machine with a link in its socket folder was booted");
+        var folders = rig.Folders(key);
+        File.Exists(folders.CompromisedFile).ShouldBeTrue("a link in the machine's socket folder did not quarantine it");
+        File.Exists(folders.LayerImage).ShouldBeFalse("a quarantined machine kept its layer");
+        File.Exists(folders.RecordFile).ShouldBeFalse("a quarantined machine kept its record");
+    }
+
+    /// <summary>
+    /// A takeover whose VMM is never reaped once killed: the machine is quarantined but still counts as running, and its stand-in
+    /// still listens. An exec asked of the backend for it is refused with the sentence, and the guest gets no connection.
+    /// </summary>
+    private static async Task NothingToAStuckQuarantine()
+    {
+        var fake = Idle(new FakeLauncher());
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var key = VmRig.NewKey(MachineKind.Person);
+        await AsleepAsync(rig, clock, key);
+        fake.Configure = v =>
+        {
+            IdleAnswer(v);
+            v.Reply = HelloReply.AlreadyBound;
+            v.NeverReaps = true;
+        };
+        try
+        {
+            var run = rig.RunAsync(key, "true");
+            (await StepUntilAsync(clock, run, MicroVmBackend.ReapWait + TimeSpan.FromSeconds(2))).ShouldBeTrue("a takeover with a stuck VMM was not bounded");
+            (await Should.ThrowAsync<InvalidOperationException>(() => run)).Message.ShouldBe(MicroVmBackend.TakenOver);
+            var vmm = fake.Spawned[^1];
+            (vmm.Killed, vmm.Exited.IsCompleted).ShouldBe((true, false), "control: the taken-over VMM is not stuck");
+            var connects = vmm.Connections;
+
+            var refused = await Should.ThrowAsync<MachineExecRefusedException>(() =>
+                rig.Backend.PrepareExecAsync(rig.Folders(key).Id16, ExecUser.Agent, ["true"], ExecKind.Command, Ct));
+            refused.InnerException.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe(MicroVmBackend.TakenOver);
+            vmm.Connections.ShouldBe(connects, "an exec was sent to a quarantined machine");
+        }
+        finally
+        {
+            foreach (var v in fake.Spawned) v.ReapNow();
+        }
+    }
+
+    /// <summary>
+    /// A takeover whose <c>host/compromised</c> cannot be written (the folder is read-only here): the key is refused all the same until
+    /// the service restarts, and the log says why.
+    /// </summary>
+    private static async Task UnsavedQuarantine()
+    {
+        var fake = Idle(new FakeLauncher());
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var key = VmRig.NewKey(MachineKind.Person);
+        await AsleepAsync(rig, clock, key);
+        var folders = rig.Folders(key);
+        fake.Configure = v =>
+        {
+            IdleAnswer(v);
+            v.Reply = HelloReply.AlreadyBound;
+            // After the spawn wrote its secret there: the quarantine cannot be written.
+            File.SetUnixFileMode(folders.Host, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        };
+        var spawned = fake.Spawned.Count;
+        try
+        {
+            (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+            File.Exists(folders.CompromisedFile).ShouldBeFalse("control: the quarantine was written");
+            rig.Log.Lines.ShouldContain(l => l.Level == Microsoft.Extensions.Logging.LogLevel.Error && l.Text.Contains("until the sandbox restarts", StringComparison.Ordinal));
+
+            Idle(fake);
+            (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+            fake.Spawned.Count.ShouldBe(spawned + 1, "a quarantine that could not be written let the key boot again");
+            (await rig.Runner.StatusAsync(Ct)).Warnings.ShouldContain(MicroVmBackend.QuarantinedWarning(key, folders.CompromisedFile));
+        }
+        finally
+        {
+            File.SetUnixFileMode(folders.Host, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    /// <summary>A quarantine is the workspace's: deleting the workspace removes it, and the key's folder goes whole.</summary>
+    private static async Task DeleteQuarantined()
+    {
+        var fake = Idle(new FakeLauncher());
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var key = VmRig.NewKey(MachineKind.Person);
+        await AsleepAsync(rig, clock, key);
+        fake.Configure = v =>
+        {
+            IdleAnswer(v);
+            v.Reply = HelloReply.AlreadyBound;
+        };
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct));
+        File.Exists(rig.Folders(key).CompromisedFile).ShouldBeTrue("control: the machine was not quarantined");
+
+        await rig.Runner.DeleteWorkspaceAsync(key, Ct).WaitAsync(Bound, Ct);
+
+        Directory.Exists(rig.Folders(key).Root).ShouldBeFalse("a quarantined workspace's folder was left after its delete");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>The host's socket (made just before the VMM) fails: the create throws, and the layer it made is gone with it.</summary>
+    private static async Task SocketFailureLeavesNoLayer()
+    {
+        var fake = new FakeLauncher();
+        await using var rig = await VmRig.FakeAsync(fake, new SteppedClock());
+        var key = VmRig.NewKey(MachineKind.Person);
+        var want = new MachineWant(key, MachineKind.Person, Containers: false, Kept: true);
+
+        await Should.ThrowAsync<IOException>(() => rig.Backend.CreateAsync(want, rig.Backend.Begin(false), () => throw new IOException("no socket"), Ct));
+
+        fake.Spawned.ShouldBeEmpty();
+        File.Exists(rig.Folders(key).LayerImage).ShouldBeFalse("a create whose socket could not be made left its layer");
+        File.Exists(rig.Folders(key).WorkspaceImage).ShouldBeTrue("control: the workspace was made");
+    }
+
+    /// <summary>
+    /// The service's end runs while a boot is spawning its VMM (it starts from inside the stand-in's spawn, on another thread): the
+    /// VMM that boot spawns is ended with the rest, and nothing is spawned once the end has run.
+    /// </summary>
+    private static async Task EndDuringBoot()
+    {
+        var fake = new FakeLauncher();
+        await using var rig = await VmRig.FakeAsync(fake, new SteppedClock());
+        Task? ending = null;
+        fake.Configure = v =>
+        {
+            if (ending is not null) return;
+            ending = Task.Run(() => rig.Backend.DisposeAsync().AsTask());
+            // Long enough for the end to take its snapshot, were it not held until the spawn is entered.
+            Thread.Sleep(Quiet);
+        };
+        var run = rig.RunAsync(VmRig.NewKey(MachineKind.Person), "true");
+        // Whatever the command makes of its machine's end (that is the host's), it ends.
+        (await Task.WhenAny(run, Task.Delay(Bound, Ct))).ShouldBe(run, "the command under the service's end did not end");
+        await ending!.WaitAsync(Bound, Ct);
+
+        fake.Spawned.ShouldHaveSingleItem();
+        fake.Spawned[0].Killed.ShouldBeTrue("the service's end left a VMM running that a boot spawned as it ended");
+
+        var want = new MachineWant(VmRig.NewKey(MachineKind.Person), MachineKind.Person, Containers: false, Kept: true);
+        (await Should.ThrowAsync<InvalidOperationException>(() => rig.Backend.CreateAsync(want, rig.Backend.Begin(false), () => Task.CompletedTask, Ct)))
+            .Message.ShouldBe(MicroVmBackend.Stopping);
+        fake.Spawned.ShouldHaveSingleItem("a VMM was spawned after the service's end");
+    }
+
+    /// <summary>A listener of the test's own, outside any machine folder, that counts what connects to it.</summary>
+    private static DecoyListener Decoy(string path) => new(path);
+
+    private sealed class DecoyListener : IDisposable
+    {
+        private readonly System.Net.Sockets.Socket _socket = new(System.Net.Sockets.AddressFamily.Unix, System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified);
+        private int _accepted;
+
+        public DecoyListener(string path)
+        {
+            Path = path;
+            _socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+            _socket.Listen(8);
+            _ = AcceptAsync();
+        }
+
+        public string Path { get; }
+        public int Accepted => Volatile.Read(ref _accepted);
+
+        private async Task AcceptAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    using var peer = await _socket.AcceptAsync();
+                    Interlocked.Increment(ref _accepted);
+                }
+            }
+            catch (Exception e) when (e is System.Net.Sockets.SocketException or ObjectDisposedException) { }
+        }
+
+        public void Dispose() => _socket.Dispose();
     }
 
     // ------------------------------------------------------------------------------------------------- helpers

@@ -87,7 +87,7 @@ internal sealed class VmWorkspaceStore(SandboxSettings settings, string vmDirect
     }
 
     /// <summary>
-    /// Deletes the key's workspace: its undo points, its image, what is left in its socket folder, its stored key, then its folders. Its
+    /// Deletes the key's workspace: its undo points, its image, its quarantine, what is left in its socket folder, its stored key, then its folders. Its
     /// machine must be gone (its record and its layer removed first: <see cref="MicroVmBackend.RemoveAsync"/>); a folder that still holds
     /// anything else is left, and that is an error. A key with no folder is not an error.
     /// </summary>
@@ -105,6 +105,8 @@ internal sealed class VmWorkspaceStore(SandboxSettings settings, string vmDirect
             File.Delete(folders.WorkspaceImage + ".partial");
             File.Delete(folders.WorkspaceImage);
             File.Delete(folders.BootSecretImage);
+            File.Delete(folders.CompromisedFile + ".partial");
+            File.Delete(folders.CompromisedFile);
             // The socket folder's own entries (the VMM's stale socket, the closed network socket): unlinked, never followed.
             if (Directory.Exists(folders.Sock))
                 foreach (var entry in Directory.EnumerateFileSystemEntries(folders.Sock))

@@ -40,7 +40,11 @@ public static class GuestClient
     /// answer has a different secret (not this boot's guest) and is an error. Throws on a reply outside the protocol, and when
     /// <paramref name="ct"/> ends first.
     /// </summary>
-    public static async Task<HelloResult> HelloAsync(string sockPath, BootSecret secret, CancellationToken ct)
+    public static Task<HelloResult> HelloAsync(string sockPath, BootSecret secret, CancellationToken ct) =>
+        HelloAsync(t => ConnectAsync(sockPath, GuestPorts.Agent, t), secret, ct);
+
+    /// <summary>As <see cref="HelloAsync(string, BootSecret, CancellationToken)"/>, each try's connection (its handshake done) made by <paramref name="connect"/>.</summary>
+    public static async Task<HelloResult> HelloAsync(Func<CancellationToken, Task<Stream>> connect, BootSecret secret, CancellationToken ct)
     {
         while (true)
         {
@@ -48,7 +52,7 @@ public static class GuestClient
             Stream stream;
             try
             {
-                stream = await ConnectAsync(sockPath, GuestPorts.Agent, ct);
+                stream = await connect(ct);
             }
             catch (Exception e) when (e is SocketException or IOException && e is not GuestProtocolException)
             {
@@ -76,15 +80,20 @@ public static class GuestClient
     /// which must happen within 30 s of this call: the agent closes an authenticated connection that sends no Exec by then.
     /// <paramref name="cwd"/>: the command's folder; by default <c>/workspace</c> for the agent and <c>/</c> for root.
     /// </summary>
-    public static async Task<IPendingExec> PrepareExecAsync(string sockPath, BootSecret secret, ExecUser user, IReadOnlyList<string> argv,
-        IReadOnlyList<string> env, CancellationToken ct, string? cwd = null)
+    public static Task<IPendingExec> PrepareExecAsync(string sockPath, BootSecret secret, ExecUser user, IReadOnlyList<string> argv,
+        IReadOnlyList<string> env, CancellationToken ct, string? cwd = null) =>
+        PrepareExecAsync(t => ConnectAsync(sockPath, GuestPorts.Agent, t), secret, user, argv, env, ct, cwd);
+
+    /// <summary>As <see cref="PrepareExecAsync(string, BootSecret, ExecUser, IReadOnlyList{string}, IReadOnlyList{string}, CancellationToken, string?)"/>, the connection (its handshake done) made by <paramref name="connect"/>.</summary>
+    public static async Task<IPendingExec> PrepareExecAsync(Func<CancellationToken, Task<Stream>> connect, BootSecret secret, ExecUser user,
+        IReadOnlyList<string> argv, IReadOnlyList<string> env, CancellationToken ct, string? cwd = null)
     {
         var request = new ExecRequest(argv, user == ExecUser.Root ? ExecRequest.RootUser : ExecRequest.AgentUser, env,
             cwd ?? (user == ExecUser.Root ? "/" : "/workspace"));
         if (!request.IsValid()) throw new ArgumentException("Not a valid command for the guest.");
         var payload = request.Encode();
         if (payload.Length > GuestLimits.ExecBytes) throw new ArgumentException("The command is larger than the guest takes.");
-        var stream = await ConnectAsync(sockPath, GuestPorts.Agent, ct);
+        var stream = await connect(ct);
         try
         {
             await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.Auth, secret.Bytes, ct);

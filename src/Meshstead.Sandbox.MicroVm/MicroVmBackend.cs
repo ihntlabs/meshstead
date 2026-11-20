@@ -54,6 +54,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     public const string NoAnswer = "The workspace's machine did not answer as it started, so nothing was run in it.";
     public const string EndedAsItStarted = "The workspace's machine ended as it started.";
     public const string AlreadyRunning = "The workspace's machine is running already; no second one is started for it.";
+    public const string Stopping = "The sandbox is stopping, so no machine is started.";
+
+    /// <summary>The status's warning for a quarantined key: whose it is, and the file whose removal lets it start again.</summary>
+    public static string QuarantinedWarning(string key, string marker) =>
+        $"The machine for {key} is quarantined because its guest agent was taken over. Look at the sandbox's log, then remove {marker} to let it start again with a fresh layer.";
 
     private const long MiB = 1024 * 1024;
 
@@ -68,10 +73,16 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>One entry per machine folder this backend has touched, by its name (the host's machine id).</summary>
     private readonly ConcurrentDictionary<string, Vm> _machines = new(StringComparer.Ordinal);
     /// <summary>
-    /// Keys whose guest agent was taken over (a stub of the plan's quarantine: in memory, so it lasts until the service restarts; the
-    /// next step keeps it on disk). Nothing is booted for them.
+    /// Machine folders quarantined whose <c>host/compromised</c> could not be written (a full disk, say): refused in memory instead, until
+    /// the service restarts. Every other quarantine is the file alone (<see cref="MachineQuarantine"/>).
     /// </summary>
-    private readonly ConcurrentDictionary<string, byte> _taken = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _unsaved = new(StringComparer.Ordinal);
+    /// <summary>
+    /// Held while a VMM is spawned and entered in its machine's entry, and while the service's end takes its snapshot of them: so
+    /// every VMM is either in that snapshot or never spawned (<see cref="_closed"/>).
+    /// </summary>
+    private readonly Lock _spawning = new();
+    private bool _closed;
 
     public MicroVmBackend(SandboxSettings settings, IVmmLauncher launcher, IRunnerDelays delays, TimeProvider time, ILogger log)
     {
@@ -99,19 +110,39 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
 
     public IEgressPlacement Egress => _egress;
 
-    /// <summary>The root image's presence and whether its machines can have containers inside; and that this backend is a preview.</summary>
+    /// <summary>
+    /// The root image's presence and whether its machines can have containers inside; that this backend is a preview; and one warning
+    /// per quarantined key (<see cref="QuarantinedWarning"/>).
+    /// </summary>
     public Task<BackendStatus> StatusAsync(CancellationToken ct)
     {
+        List<string> warnings = [PreviewWarning, .. QuarantineWarnings()];
         try
         {
             var root = RootImage.Read(_vm);
-            return Task.FromResult(new BackendStatus(true, root.Containers, [PreviewWarning]));
+            return Task.FromResult(new BackendStatus(true, root.Containers, warnings));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            return Task.FromResult(new BackendStatus(false, false, [PreviewWarning]));
+            return Task.FromResult(new BackendStatus(false, false, warnings));
         }
     }
+
+    private IEnumerable<string> QuarantineWarnings()
+    {
+        var k = Path.Combine(_vm, "k");
+        if (!Directory.Exists(k)) yield break;
+        foreach (var folder in Directory.EnumerateDirectories(k))
+        {
+            var name = Path.GetFileName(folder);
+            if (!MachineFolders.IsId16(name)) continue;
+            var folders = MachineFolders.ForId(_vm, name);
+            if (IsQuarantined(folders) && _store.OwnKey(folders) is { } key) yield return QuarantinedWarning(key, folders.CompromisedFile);
+        }
+    }
+
+    /// <summary>Whether nothing may be booted in the folder: its <c>host/compromised</c> is there, or could not be written.</summary>
+    private bool IsQuarantined(MachineFolders folders) => _unsaved.ContainsKey(folders.Id16) || MachineQuarantine.IsThere(folders);
 
     public IDecision Begin(bool pass) => new RootOfThisDecision(pass, () => RootImage.Read(_vm), _log);
 
@@ -182,13 +213,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>
     /// Makes and boots the key's machine: the workspace (its image made when the key has none), a fresh layer for a person's or a
     /// room's, the host's socket (<paramref name="beforeMachine"/>), then the VMM and its first Hello; the record once it answered. A
-    /// failure ends the VMM (and waits for its reap) and removes the layer it made before it throws.
+    /// failure (<paramref name="beforeMachine"/>'s included) ends the VMM (and waits for its reap) and removes the layer it made before
+    /// it throws. A quarantined key is refused before anything is made.
     /// </summary>
     public async Task<string> CreateAsync(MachineWant want, IDecision decision, Func<Task> beforeMachine, CancellationToken ct)
     {
-        if (_taken.ContainsKey(want.Key)) throw new InvalidOperationException(TakenOver);
-        var root = await Root(decision).RequiredAsync(ct);
         var folders = For(want.Key);
+        if (IsQuarantined(folders)) throw new InvalidOperationException(TakenOver);
+        var root = await Root(decision).RequiredAsync(ct);
         var vm = Entry(folders, want.Key);
         await vm.Gate.WaitAsync(ct);
         try
@@ -203,9 +235,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
                 File.Delete(folders.LayerImage);
                 await MachineFolders.CreateSparseExt4(folders.LayerImage, _settings.LayerDiskGb, 0, ct);
             }
-            await beforeMachine();
             try
             {
+                await beforeMachine();
                 var boot = await BootAsync(vm, Spec(folders, want.Kind), root, wake: false, ct);
                 try
                 {
@@ -239,13 +271,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>
     /// Boots a kept machine that matches. <see cref="MachineCannotStartException"/> (the host replaces it once) when it has no record or
     /// layer, when its VMM exits before its guest answers, or on a second boot in a row whose guest does not answer in time; any other
-    /// failure (a first such time-out, a workspace that cannot be mounted, an older guest) is the command's error, the layer kept.
+    /// failure (a first such time-out, a workspace that cannot be mounted, an older guest, a quarantine) is the command's error, never a
+    /// heal.
     /// </summary>
     public async Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct)
     {
         var folders = For(want.Key);
         if (folders.Id16 != id) throw new ArgumentException("That machine is not the key's.", nameof(id));
-        if (_taken.ContainsKey(want.Key)) throw new MachineCannotStartException(TakenOver);
+        if (IsQuarantined(folders)) throw new InvalidOperationException(TakenOver);
         var root = await Root(decision).RequiredAsync(ct);
         var vm = Entry(folders, want.Key);
         await vm.Gate.WaitAsync(ct);
@@ -265,13 +298,28 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>
     /// Spawns the machine's VMM (its stale socket removed first) and binds its guest with the first Hello, within
     /// <see cref="HelloTimeout"/>. Every failure ends the VMM first (a kill, and its reap waited for within <see cref="ReapWait"/>),
-    /// and then throws what it was for the host (see <see cref="StartAsync"/>). Under the machine's gate.
+    /// and then throws what it was for the host (see <see cref="StartAsync"/>). A link in the socket folder, or a guest bound by
+    /// someone else first, quarantines the machine (<see cref="Quarantine"/>). Under the machine's gate.
     /// </summary>
     private async Task<Boot> BootAsync(Vm vm, VmmSpec spec, RootImage root, bool wake, CancellationToken ct)
     {
-        VmSockets.RemoveStale(spec.Folders.VsockSocket);
-        var vmm = _launcher.Spawn(spec);
-        var boot = vm.Started(vmm, root.PathVariable);
+        try
+        {
+            using var sockets = VmSockets.Open(spec.Folders);
+            sockets.RemoveStale();
+        }
+        catch (SockTamperedException e)
+        {
+            throw Quarantine(vm, e.Message, e);
+        }
+        IVmm vmm;
+        Boot boot;
+        lock (_spawning)
+        {
+            if (_closed) throw new InvalidOperationException(Stopping);
+            vmm = _launcher.Spawn(spec);
+            boot = vm.Started(vmm, root.PathVariable);
+        }
         _ = WatchAsync(vm, boot);
         Exception failure;
         using (var hello = new CancellationTokenSource(HelloTimeout, _time))
@@ -285,7 +333,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             try
             {
                 await _delays.BeforeHelloAsync().WaitAsync(bound.Token);
-                var answer = await GuestClient.HelloAsync(VmSockets.AgentPath(spec.Folders), vmm.Secret, bound.Token);
+                var answer = await GuestClient.HelloAsync(t => ConnectAgentAsync(spec.Folders, t), vmm.Secret, bound.Token);
                 // The guest has read its secret (its agent answered with it): the disk it came on goes from the host now, not at the
                 // VMM's end. The VMM keeps the file open; nothing can open it by name again.
                 if (answer is HelloResult.Bound) File.Delete(spec.Folders.BootSecretImage);
@@ -299,8 +347,12 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
                     // Never a heal: a new layer would not change what the guest speaks, or make its workspace disk mountable.
                     HelloResult.Bound { Hello.Protocol: not GuestWire.Version } => new InvalidOperationException(RootImage.Outdated),
                     HelloResult.Bound => new InvalidOperationException(Unmountable),
-                    _ => TakeOver(vm, spec.Folders),
+                    _ => Quarantine(vm, "its guest agent was taken over (something else had its boot secret)", new GuestAlreadyBoundException()),
                 };
+            }
+            catch (SockTamperedException e)
+            {
+                failure = Quarantine(vm, e.Message, e);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -338,17 +390,28 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     }
 
     /// <summary>
-    /// The guest's agent answered the launcher's Hello as bound already: something other than this service had the boot's secret, so
-    /// the machine or its folder was compromised. Its layer goes, its record with it, and the key is not booted again by itself (here:
-    /// until the service restarts). One loud line. The VMM is ended by the caller.
+    /// The machine's VMM or its folder was compromised (the plan's takeover quarantine): its guest agent answered the launcher's Hello as
+    /// bound already (something other than this service had the boot's secret), or its socket folder held a link. <c>host/compromised</c>
+    /// is written first (in memory instead when it cannot be), so nothing is booted for the key from here on, after a restart too; then
+    /// its layer goes (a guest that was taken over wrote it), its record with it, and one loud line says so. The workspace stays. The
+    /// caller ends the VMM. The command gets <see cref="TakenOver"/>, never a heal.
     /// </summary>
-    private Exception TakeOver(Vm vm, MachineFolders folders)
+    private InvalidOperationException Quarantine(Vm vm, string why, Exception cause)
     {
-        _taken[vm.Key] = 0;
+        var folders = vm.Folders;
+        try
+        {
+            MachineQuarantine.Write(folders, _time.GetUtcNow(), why);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            _unsaved[folders.Id16] = 0;
+            _log.LogError("Could not write {Marker} ({ExceptionType}): the machine for {Workspace} is refused only until the sandbox restarts", folders.CompromisedFile, e.GetType().Name, vm.Key);
+        }
         DeleteQuietly(folders.LayerImage);
         DeleteQuietly(folders.RecordFile);
-        _log.LogError("The guest agent of the machine for {Workspace} was taken over: something else had its boot secret. The machine was stopped, its layer discarded, and it is not started again until the sandbox restarts", vm.Key);
-        return new MachineCannotStartException(TakenOver, new GuestAlreadyBoundException());
+        _log.LogError("The machine for {Workspace} was quarantined: {Why}. It was stopped and its layer discarded; it is not started again until {Marker} is removed", vm.Key, why, folders.CompromisedFile);
+        return new InvalidOperationException(TakenOver, cause);
     }
 
     /// <summary>
@@ -370,7 +433,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
             {
                 try
                 {
-                    await using var pending = await PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.Script(LowerHeads.GuestSleep), [], "/", ExecKind.Service, grace.Token);
+                    await using var pending = await PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.Script(LowerHeads.GuestSleep), [], "/", ExecKind.Service, grace.Token, ended: true);
                     await using var session = await pending.StartAsync(grace.Token);
                     await DrainAsync(session, grace.Token);
                 }
@@ -433,13 +496,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// commands get the profile's variables with the root image's <c>PATH</c>, in the workspace; a root exec runs its program from the
     /// guest's read-only lower through the lower's loader (<see cref="LowerHeads"/>), in <c>/</c>, with nothing in its environment. A
     /// machine with no VMM running, or one whose VMM is gone by the time the connection fails, refuses it
-    /// (<see cref="MachineExecRefusedException"/>, with the cause).
+    /// (<see cref="MachineExecRefusedException"/>, with the cause); so does a quarantined one (a VMM stuck after its quarantine still
+    /// runs: nothing is sent to it).
     /// </summary>
     public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
     {
         if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm)
             throw new MachineExecRefusedException("The machine is not running.", new IOException("The workspace's machine is not running."));
-        if (_taken.ContainsKey(vm.Key))
+        if (IsQuarantined(vm.Folders))
             throw new MachineExecRefusedException("The machine was taken over.", new InvalidOperationException(TakenOver));
         return user == ExecUser.Root
             ? PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.ForRoot(argv), [], "/", kind, budget)
@@ -447,12 +511,22 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
                 MachineProfile.WorkspacePath, kind, budget);
     }
 
-    private static async Task<IPendingExec> PrepareAsync(Vm vm, IVmm vmm, ExecUser user, IReadOnlyList<string> argv, IReadOnlyList<string> env,
-        string cwd, ExecKind kind, CancellationToken budget)
+    /// <summary>
+    /// One connection to the machine's agent. A link in its socket folder quarantines it there and then: its VMM is ended (unless the
+    /// caller, a stop, ends it itself: <paramref name="ended"/>) and the exec is refused with <see cref="TakenOver"/> as its cause.
+    /// </summary>
+    private async Task<IPendingExec> PrepareAsync(Vm vm, IVmm vmm, ExecUser user, IReadOnlyList<string> argv, IReadOnlyList<string> env,
+        string cwd, ExecKind kind, CancellationToken budget, bool ended = false)
     {
         try
         {
-            return new VmPendingExec(await GuestClient.PrepareExecAsync(VmSockets.AgentPath(vm.Folders), vmm.Secret, user, argv, env, budget, cwd), kind);
+            return new VmPendingExec(await GuestClient.PrepareExecAsync(t => ConnectAgentAsync(vm.Folders, t), vmm.Secret, user, argv, env, budget, cwd), kind);
+        }
+        catch (SockTamperedException e)
+        {
+            var failure = Quarantine(vm, e.Message, e);
+            if (!ended && vm.Current is { } boot && ReferenceEquals(boot.Vmm, vmm)) await EndAsync(vm, boot);
+            throw new MachineExecRefusedException("The machine was taken over.", failure);
         }
         catch (Exception e) when (e is IOException or SocketException && !budget.IsCancellationRequested)
         {
@@ -491,7 +565,13 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>The service's end: every VMM is killed and its reap waited for, all within <see cref="ReapWait"/>; a stuck one is logged.</summary>
     public async ValueTask DisposeAsync()
     {
-        var running = _machines.Values.Select(vm => (vm, boot: vm.Current)).Where(p => p.boot is { Vmm.Exited.IsCompleted: false }).ToList();
+        List<(Vm vm, Boot? boot)> running;
+        lock (_spawning)
+        {
+            // From here no VMM is spawned (a boot in flight gets Stopping), and every one spawned before is in the snapshot.
+            _closed = true;
+            running = _machines.Values.Select(vm => (vm, boot: vm.Current)).Where(p => p.boot is { Vmm.Exited.IsCompleted: false }).ToList();
+        }
         foreach (var (_, boot) in running)
         {
             boot!.Requested = true;
@@ -543,6 +623,13 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
         var first = await Task.WhenAny(vmm.Exited, delay);
         await stop.CancelAsync();
         return first == vmm.Exited;
+    }
+
+    /// <summary>One connection to the agent through the machine's socket folder, opened without following a link (<see cref="VmSockets"/>).</summary>
+    private static async Task<Stream> ConnectAgentAsync(MachineFolders folders, CancellationToken ct)
+    {
+        using var sockets = VmSockets.Open(folders);
+        return await GuestClient.ConnectAsync(sockets.AgentPath, GuestPorts.Agent, ct);
     }
 
     private static bool Reaped(IVmm vmm)

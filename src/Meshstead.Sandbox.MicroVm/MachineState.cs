@@ -8,8 +8,8 @@ namespace Meshstead.Sandbox.MicroVm;
 
 /// <summary>
 /// What the service keeps about one machine on disk, in the machine's <c>host/</c> folder, which only the service writes (no VMM's
-/// landlock rules reach it): the workspace key the folder is for (<see cref="MachineKeyFile"/>) and the machine's record
-/// (<see cref="MachineRecord"/>). Both are small, written whole (a <c>.partial</c> beside them, synced, then renamed over them), read
+/// landlock rules reach it): the workspace key the folder is for (<see cref="MachineKeyFile"/>), the machine's record
+/// (<see cref="MachineRecord"/>) and a quarantine (<see cref="MachineQuarantine"/>). All are small, written whole (a <c>.partial</c> beside them, synced, then renamed over them), read
 /// with a size bound and checked; nothing a guest writes is ever among them.
 /// </summary>
 internal static class HostFiles
@@ -102,6 +102,20 @@ internal static class MachineKeyFile
         if (!WorkspaceKey.IsValid(key)) throw new ArgumentException("Not a workspace key.", nameof(key));
         HostFiles.WriteWhole(folders.KeyFile, Encoding.ASCII.GetBytes(key));
     }
+}
+
+/// <summary>
+/// A key's quarantine (<c>host/compromised</c>, <see cref="MachineFolders.CompromisedFile"/>): one line, when and why, written whole.
+/// Its presence is what counts: while it is there nothing is booted for the key, after a restart as before; an administrator
+/// removes it once the log has been looked at. It is the workspace's, so only deleting the workspace removes it otherwise.
+/// </summary>
+internal static class MachineQuarantine
+{
+    public static bool IsThere(MachineFolders folders) => File.Exists(folders.CompromisedFile);
+
+    public static void Write(MachineFolders folders, DateTimeOffset at, string why) =>
+        HostFiles.WriteWhole(folders.CompromisedFile, Encoding.ASCII.GetBytes(
+            at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", System.Globalization.CultureInfo.InvariantCulture) + " " + why + "\n"));
 }
 
 /// <summary>
