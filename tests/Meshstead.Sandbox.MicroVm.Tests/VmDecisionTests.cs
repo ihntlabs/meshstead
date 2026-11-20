@@ -942,6 +942,56 @@ public sealed class VmDecisionTests
         }
     }
 
+    [Theory]
+    [InlineData("a takeover at a wake")]
+    [InlineData("a takeover at a create")]
+    [InlineData("a takeover under a command")]
+    public async Task a_quarantined_key_keeps_no_network_socket(string row)
+    {
+        var fake = Idle(new FakeLauncher());
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(fake, clock);
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+        switch (row)
+        {
+            case "a takeover at a wake":
+                await AsleepAsync(rig, clock, key);
+                fake.Configure = v =>
+                {
+                    IdleAnswer(v);
+                    v.Reply = HelloReply.AlreadyBound;
+                };
+                (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+                break;
+            case "a takeover at a create":
+                fake.Configure = v =>
+                {
+                    IdleAnswer(v);
+                    v.Reply = HelloReply.AlreadyBound;
+                };
+                (await Should.ThrowAsync<InvalidOperationException>(() => rig.RunAsync(key, "true").WaitAsync(Bound, Ct))).Message.ShouldBe(MicroVmBackend.TakenOver);
+                break;
+            case "a takeover under a command":
+                (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+                rig.Egress.IsListening(key).ShouldBeTrue("control: the running machine has its socket");
+                File.Delete(folders.EgressSocket);
+                File.CreateSymbolicLink(folders.EgressSocket, "/nonexistent");
+                await ShouldBeQuarantinedAsync(rig, fake, key, spawns: 0);
+                // The exec found the link and ended the machine: nothing lists it any more, and the socket is the pass's to close.
+                clock.Advance(TimeSpan.FromSeconds(rig.Settings.IdleSeconds + 1));
+                await rig.Machines.ReapIdleAsync(Ct);
+                break;
+            default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
+        }
+
+        File.Exists(folders.CompromisedFile).ShouldBeTrue("control: the machine was not quarantined");
+        fake.Spawned[^1].Exited.IsCompleted.ShouldBeTrue("control: the quarantined machine's VMM runs on");
+        rig.Egress.IsListening(key).ShouldBeFalse("a quarantined key's network socket is still listening");
+        Directory.Exists(folders.Sock).ShouldBeFalse("a quarantined key's socket folder was left");
+        rig.Audit().ShouldBeEmpty();
+    }
+
     /// <summary>The key's next command gets the takeover's sentence; the machine is quarantined (its file, no layer, no record), and nothing more is spawned.</summary>
     private static async Task ShouldBeQuarantinedAsync(VmRig rig, FakeLauncher fake, string key, int spawns)
     {

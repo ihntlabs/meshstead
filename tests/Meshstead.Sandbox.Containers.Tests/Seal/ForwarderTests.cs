@@ -292,6 +292,38 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         stderr.ShouldContain("cannot listen on 127.0.0.1:3128");
     }
 
+    /// <summary>
+    /// The two variables a microVM's guest agent starts the forwarder with. Given a listener (<c>MESHSTEAD_EGRESS_LISTEN_FD</c>), it
+    /// serves that one and binds nothing: here the container's command binds 3128 and hands it over, so a forwarder that bound the port
+    /// itself would fail and exit. With <c>MESHSTEAD_EGRESS_VSOCK</c> it relays over vsock and never opens the socket file; a container
+    /// has no vsock host, so that is a 503 and the stub is never reached. Control: the same handed forwarder without the vsock
+    /// variable relays to the stub.
+    /// </summary>
+    [Fact]
+    public async Task a_handed_listener_is_served_and_the_vsock_option_replaces_the_socket_file()
+    {
+        var stub = StartStub(async socket =>
+        {
+            var buffer = new byte[4096];
+            await socket.ReceiveAsync(buffer);
+            await SendAllAsync(socket, "HTTP/1.1 200 Connection established\r\n\r\n"u8.ToArray());
+            socket.Shutdown(SocketShutdown.Send);
+        });
+
+        var overVsock = await StartHandedForwarderAsync(vsock: true);
+        var (exit, stdout, stderr) = await ExecAsync(overVsock, SealFlags.User, ["python3", "-I", "-c", ConnectRequest]);
+        exit.ShouldBe(0, stderr);
+        stdout.ShouldStartWith("HTTP/1.1 503 Service Unavailable\r\n");
+        stdout.ShouldEndWith("\r\n\r\n" + Sentence);
+        stub.Accepted.ShouldBe(0, "the forwarder opened the socket file although it was told to relay over vsock");
+
+        var plain = await StartHandedForwarderAsync(vsock: false);
+        (exit, stdout, stderr) = await ExecAsync(plain, SealFlags.User, ["python3", "-I", "-c", ConnectRequest]);
+        exit.ShouldBe(0, stderr);
+        stdout.ShouldBe("HTTP/1.1 200 Connection established\r\n\r\n", "control: the handed forwarder did not relay to the socket file");
+        stub.Accepted.ShouldBe(1);
+    }
+
     // ---- by hand ------------------------------------------------------------------------------------------------
 
     /// <summary>A client that sends a CONNECT head, as a proxy client does, and prints everything it reads until the end.</summary>
@@ -330,6 +362,36 @@ public sealed class ForwarderTests(PodmanFixture podman) : IAsyncLifetime
         // No owner label: the runner's own clean-up would take this for one of its containers.
         parameters.Labels = new Dictionary<string, string>();
         parameters.Cmd.ShouldBe(SealFlags.ForwarderCommand);
+        parameters.HostConfig.Mounts = [new Mount { Type = "bind", Source = _folder, Target = "/run/meshstead", ReadOnly = true }];
+        var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
+        await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());
+        await WaitUntilListeningAsync(created.ID);
+        return created.ID;
+    }
+
+    /// <summary>
+    /// A forwarder container whose command, as the seal's user, binds 127.0.0.1:3128, hands the listener over as descriptor 3 and
+    /// becomes the forwarder with only the guest agent's variables (the vsock one when <paramref name="vsock"/>).
+    /// </summary>
+    private async Task<string> StartHandedForwarderAsync(bool vsock)
+    {
+        var image = await podman.Docker.Images.InspectImageAsync(PodmanFixture.Image);
+        var parameters = _runner.Seal.For(PodmanFixture.NewKey(), image.Config.Env.Single(e => e.StartsWith("PATH=", StringComparison.Ordinal)), false, true);
+        parameters.Name = $"{_prefix}-fwd-{Guid.NewGuid():N}";
+        parameters.Labels = new Dictionary<string, string>();
+        var env = vsock ? "\"MESHSTEAD_EGRESS_LISTEN_FD\": \"3\", \"MESHSTEAD_EGRESS_VSOCK\": \"2:3128\"" : "\"MESHSTEAD_EGRESS_LISTEN_FD\": \"3\"";
+        parameters.Cmd = ["python3", "-I", "-c", $$"""
+            import os, socket
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.bind(("127.0.0.1", 3128))
+            s.listen(128)
+            fd = s.detach()
+            if fd != 3:
+                os.dup2(fd, 3)
+                os.close(fd)
+            os.set_inheritable(3, True)
+            os.execve("{{SealFlags.ForwarderCommand[0]}}", ["meshstead-egress", *{{"[" + string.Join(", ", SealFlags.ForwarderCommand.Skip(1).Select(a => $"\"{a}\"")) + "]"}}], { {{env}} })
+            """];
         parameters.HostConfig.Mounts = [new Mount { Type = "bind", Source = _folder, Target = "/run/meshstead", ReadOnly = true }];
         var created = await podman.Docker.Containers.CreateContainerAsync(parameters);
         await podman.Docker.Containers.StartContainerAsync(created.ID, new ContainerStartParameters());

@@ -51,6 +51,13 @@ RUN printf '%s\n' 'passwd: files' 'group: files' 'shadow: files' 'gshadow: files
       'protocols: files' 'services: files' 'ethers: files' 'rpc: files' 'netgroup: files' > /etc/nsswitch.conf \
  && chmod 0644 /etc/nsswitch.conf \
  && ! grep -Ev '^[a-z]+:( (files|dns))+$' /etc/nsswitch.conf
+# The agent runs the forwarder as the lower's /usr/bin/python3 and /usr/local/libexec/meshstead/egress.py (Heads.Python and
+# Heads.ForwarderScript in src/Meshstead.GuestAgent/ExecHost.cs). Both names must resolve inside the lower: the script is a file,
+# and python3 a link to a file beside it by a relative name. An absolute link would resolve in the machine's writable root.
+RUN target="$(readlink /usr/bin/python3)" \
+ && case "$target" in ''|*/*) false ;; esac \
+ && test -f "/usr/bin/$target" && ! test -L "/usr/bin/$target" \
+ && test -f /usr/local/libexec/meshstead/egress.py && ! test -L /usr/local/libexec/meshstead/egress.py
 # Neither the agent nor catatonit adds a setuid bit or a file capability: the runtime image's check, again over the result.
 RUN test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo \
  && test "$(find / -xdev -type f -exec getcap {} + | LC_ALL=C sort)" \

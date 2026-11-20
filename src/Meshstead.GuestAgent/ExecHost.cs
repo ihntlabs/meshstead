@@ -62,16 +62,28 @@ public sealed record Heads(string Loader, string LibraryPath)
     }
 
     /// <summary>
+    /// The lower's Python. <c>/usr/bin/python3</c> is a relative link to the versioned binary beside it, so it resolves inside the
+    /// lower (the guest image's build checks that); the image's <c>meshstead-egress</c> name is an absolute link, which would resolve
+    /// in the merged root, so it is not used here.
+    /// </summary>
+    public const string Python = Lower + "/usr/bin/python3";
+
+    /// <summary>The runtime image's forwarder script, from the lower.</summary>
+    public const string ForwarderScript = Lower + "/usr/local/libexec/meshstead/egress.py";
+
+    /// <summary>
     /// The forwarder's argv: into <c>infra</c>, then as <see cref="GuestUsers.Forwarder"/> with no groups, no capabilities and no
-    /// new privileges, the runtime image's forwarder on 127.0.0.1:3128.
+    /// new privileges, the lower's Python through the lower's loader, isolated (<c>-I</c>: no <c>PYTHON*</c> variable, no user
+    /// site, not the script's folder on its path) and without <c>site</c> (<c>-S</c>), running the lower's forwarder script. It finds
+    /// its standard library beside the binary it was started as, in the lower. It is handed the agent's listener on
+    /// 127.0.0.1:3128 (<see cref="GuestAgent.Forwarder"/>).
     /// </summary>
     public IReadOnlyList<string> Forwarder()
     {
         var uid = GuestUsers.Forwarder.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var script = "echo 0 > /sys/fs/cgroup/infra/cgroup.procs && exec " + RunWords(Setpriv)
             + $" --reuid={uid} --regid={uid} --clear-groups --no-new-privs -- \"$@\"";
-        return [.. Run(Shell), "-c", script, "sh",
-            "/usr/local/libexec/meshstead/meshstead-egress", "-I", "-S", "/usr/local/libexec/meshstead/egress.py"];
+        return [.. Run(Shell), "-c", script, "sh", .. Run(Python), "-I", "-S", ForwarderScript];
     }
 }
 

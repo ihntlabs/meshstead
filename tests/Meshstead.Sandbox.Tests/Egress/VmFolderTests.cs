@@ -79,6 +79,30 @@ public sealed class VmFolderTests
         File.ReadAllText(machine.KeyFile).ShouldBe(EgressRig.KeyA, "closing a microVM's socket deleted its host folder");
     }
 
+    /// <summary>
+    /// The microVMs' folder must sit inside the egress folder for now (the service makes and deletes each machine's <c>sock/</c>): a
+    /// VM folder elsewhere gets no socket made or deleted there, and nothing in it is touched.
+    /// </summary>
+    [Fact]
+    public async Task a_microvm_folder_outside_the_egress_folder_gets_no_socket()
+    {
+        var folder = SandboxEgressArgs.NewFolder();
+        var outside = SandboxEgressArgs.NewFolder();
+        var settings = Settings(folder);
+        settings.VmDirectory = outside;
+        var machine = MachineFolders.For(outside, settings.Prefix, EgressRig.KeyA);
+        Directory.CreateDirectory(machine.Sock);
+        await File.WriteAllTextAsync(Path.Join(machine.Sock, "kept"), "kept");
+        await using var sockets = new EgressSockets(Options.Create(settings), new VmEgressPlacement(settings), TimeProvider.System, new RecordingLog());
+        await sockets.StartAsync(CancellationToken.None);
+
+        await Should.ThrowAsync<InvalidOperationException>(() => sockets.EnsureAsync(EgressRig.KeyA, CancellationToken.None));
+        await Should.ThrowAsync<InvalidOperationException>(() => sockets.CloseAsync(EgressRig.KeyA));
+
+        Directory.GetFileSystemEntries(machine.Sock).ShouldBe([Path.Join(machine.Sock, "kept")], "the service made or deleted something in a VM folder outside the egress folder");
+        sockets.IsListening(EgressRig.KeyA).ShouldBeFalse();
+    }
+
     private static SandboxSettings Settings(string folder) => new()
     {
         Token = new string('t', SandboxSettings.MinTokenLength),

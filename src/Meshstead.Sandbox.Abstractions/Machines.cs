@@ -231,6 +231,14 @@ public interface IMachineBackend
     Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct);
 
     /// <summary>
+    /// Whether the backend refuses to start any machine for the key (a takeover quarantine: its machine was compromised and nothing is
+    /// booted for the key until an administrator releases it). The host then gives the key no network socket, and closes the one it
+    /// has once the key's machine is confirmed not running: a socket kept for a key that is refused would stay a working endpoint
+    /// under that key's standing approvals. The default says no (the container backend has no such state).
+    /// </summary>
+    bool Refuses(string key) => false;
+
+    /// <summary>
     /// Whether a kept machine that is found not running under a command (it stopped between the host's ensure and the exec) is started
     /// again, its writable layer kept, rather than replaced. For a backend whose machine that booted has a good layer (a crash leaves
     /// a journal to replay, not a broken layer): its own <see cref="StartAsync"/> then decides, by its own rules, when a layer is lost.

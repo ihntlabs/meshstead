@@ -12,15 +12,27 @@ One thread, one selectors loop, never a thread per connection: the container's p
 are open at once; the 65th is closed. When the socket cannot be opened, the connection is answered 503 with a sentence.
 The process exits 1 when it cannot bind.
 
+In a microVM the guest agent starts it, as a user of its own, and two variables change where it listens and where it relays;
+nothing else changes:
+- MESHSTEAD_EGRESS_LISTEN_FD=<n>: the listener is descriptor n, which the agent bound on 127.0.0.1:3128 once for the guest's
+  life and hands to every start of this process. So a restart never leaves the port free for a command to take. It is used
+  as it is, never bound; a descriptor that is not a listening TCP socket on 127.0.0.1:3128 ends the process (exit 1).
+- MESHSTEAD_EGRESS_VSOCK=<cid>:<port>: each connection is relayed to that vsock address instead of the socket file. There it
+  is the host (CID 2) on port 3128, which the VMM turns into a connection to the sandbox service's socket for this machine.
+
 Python 3 standard library only.
 """
 
+import errno
+import os
 import selectors
 import socket
 import sys
 
 LISTEN_ADDRESS = ("127.0.0.1", 3128)
 UPSTREAM_PATH = "/run/meshstead/egress.sock"
+LISTEN_FD_VARIABLE = "MESHSTEAD_EGRESS_LISTEN_FD"
+VSOCK_VARIABLE = "MESHSTEAD_EGRESS_VSOCK"
 MAX_CONNECTIONS = 64
 CHUNK = 65536
 
@@ -37,9 +49,9 @@ UNAVAILABLE = (
 class Side:
     """One socket of a connection. `peer` is the other socket of the pair."""
 
-    __slots__ = ("sock", "peer", "pending", "eof", "shut", "closed", "events")
+    __slots__ = ("sock", "peer", "pending", "eof", "shut", "closed", "events", "connecting")
 
-    def __init__(self, sock):
+    def __init__(self, sock, connecting=False):
         self.sock = sock
         self.peer = None
         self.pending = b""  # bytes read from the peer, not yet written to this socket
@@ -47,12 +59,14 @@ class Side:
         self.shut = False  # this socket's write side has been closed, after everything for it was written
         self.closed = False
         self.events = 0
+        self.connecting = connecting  # an upstream whose connect has not completed yet (vsock connects in the background)
 
 
 class Relay:
-    def __init__(self):
+    def __init__(self, vsock=None):
         self.selector = selectors.DefaultSelector()
         self.count = 0
+        self.vsock = vsock  # (cid, port) to relay to over vsock, or None for the socket file
 
     def run(self, listener):
         self.selector.register(listener, selectors.EVENT_READ, None)
@@ -72,26 +86,39 @@ class Relay:
             client.close()
             return
         client.setblocking(False)
-        upstream = self.open_upstream()
+        upstream, connecting = self.open_upstream()
         if upstream is None:
             self.refuse(client)
             return
-        a, b = Side(client), Side(upstream)
+        a, b = Side(client), Side(upstream, connecting)
         a.peer, b.peer = b, a
         self.count += 1
         self.refresh(a)
         self.refresh(b)
 
-    @staticmethod
-    def open_upstream():
-        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    def open_upstream(self):
+        """The upstream socket and whether its connect is still under way; (None, False) when it cannot be opened."""
+        if self.vsock is None:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            address = UPSTREAM_PATH
+        else:
+            try:
+                sock = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+            except (OSError, AttributeError):
+                return None, False
+            address = self.vsock
         sock.setblocking(False)
         try:
-            sock.connect(UPSTREAM_PATH)
+            error = sock.connect_ex(address)
         except OSError:
-            sock.close()
-            return None
-        return sock
+            error = errno.EIO
+        # A socket file connects at once or not at all; a vsock connect completes later (its socket turns writable).
+        if error == 0:
+            return sock, False
+        if error == errno.EINPROGRESS and self.vsock is not None:
+            return sock, True
+        sock.close()
+        return None, False
 
     def refuse(self, client):
         try:
@@ -104,6 +131,12 @@ class Relay:
     def serve(self, side, mask):
         if side.closed:
             return
+        if side.connecting:
+            self.connected(side)
+            if not side.closed:
+                self.refresh(side)
+                self.refresh(side.peer)
+            return
         try:
             if mask & selectors.EVENT_WRITE:
                 self.flush(side)
@@ -115,6 +148,23 @@ class Relay:
         if not side.closed:
             self.refresh(side)
             self.refresh(side.peer)
+
+    def connected(self, side):
+        """An upstream's connect has ended: on success the pair relays; otherwise the client is answered 503."""
+        try:
+            error = side.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+        except OSError as failure:
+            error = failure.errno or errno.EIO
+        if error == 0:
+            side.connecting = False
+            return
+        client = side.peer.sock
+        side.peer.closed = True  # the client is answered and closed here, not by drop
+        if side.peer.events:
+            self.selector.unregister(client)
+            side.peer.events = 0
+        self.drop(side)
+        self.refuse(client)
 
     def pull(self, side):
         try:
@@ -148,7 +198,9 @@ class Relay:
 
     def refresh(self, side):
         wanted = 0
-        if not side.eof and not side.peer.pending:
+        if side.connecting:
+            wanted = selectors.EVENT_WRITE
+        elif not side.eof and not side.peer.pending and not side.peer.connecting:
             wanted |= selectors.EVENT_READ
         if side.pending:
             wanted |= selectors.EVENT_WRITE
@@ -179,17 +231,55 @@ class Relay:
         self.count -= 1
 
 
-def main():
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+def handed_listener(text):
+    """The listener the agent handed over as descriptor `text`, or None when it is not a listening TCP socket on LISTEN_ADDRESS."""
     try:
-        listener.bind(LISTEN_ADDRESS)
-        listener.listen(128)
-    except OSError as error:
-        sys.stderr.write("meshstead-egress: cannot listen on %s:%d: %s\n" % (LISTEN_ADDRESS + (error.strerror,)))
-        return 1
+        listener = socket.socket(fileno=int(text))
+    except (OSError, ValueError):
+        return None
+    try:
+        if (listener.family == socket.AF_INET and listener.type == socket.SOCK_STREAM
+                and listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1
+                and listener.getsockname() == LISTEN_ADDRESS):
+            return listener
+    except OSError:
+        pass
+    listener.close()
+    return None
+
+
+def vsock_address(text):
+    """`<cid>:<port>` as (cid, port), or None."""
+    cid, colon, port = text.partition(":")
+    if not colon or not cid.isdigit() or not port.isdigit():
+        return None
+    return int(cid), int(port)
+
+
+def main():
+    vsock = None
+    if VSOCK_VARIABLE in os.environ:
+        vsock = vsock_address(os.environ[VSOCK_VARIABLE])
+        if vsock is None:
+            sys.stderr.write("meshstead-egress: %s is not <cid>:<port>\n" % VSOCK_VARIABLE)
+            return 1
+    if LISTEN_FD_VARIABLE in os.environ:
+        listener = handed_listener(os.environ[LISTEN_FD_VARIABLE])
+        if listener is None:
+            sys.stderr.write("meshstead-egress: descriptor %s is not a listener on %s:%d\n"
+                             % ((os.environ[LISTEN_FD_VARIABLE],) + LISTEN_ADDRESS))
+            return 1
+    else:
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            listener.bind(LISTEN_ADDRESS)
+            listener.listen(128)
+        except OSError as error:
+            sys.stderr.write("meshstead-egress: cannot listen on %s:%d: %s\n" % (LISTEN_ADDRESS + (error.strerror,)))
+            return 1
     listener.setblocking(False)
-    Relay().run(listener)
+    Relay(vsock).run(listener)
     return 0
 
 
