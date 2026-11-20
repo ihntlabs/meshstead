@@ -45,6 +45,12 @@ public sealed class MachineFolders
 
     public string WorkspaceImage => Path.Combine(Disks, "workspace.img");
     public string LayerImage => Path.Combine(Disks, "layer.img");
+    /// <summary>
+    /// The boot's secret as a disk (serial <c>meshstead-boot</c>, read-only): written by the launcher for one boot, 0600, in the
+    /// service's own folder, opened by this machine's VMM only (landlock gives no other VMM this path), and removed once the guest
+    /// has answered or the VMM has ended.
+    /// </summary>
+    public string BootSecretImage => Path.Combine(Host, "boot-secret");
     /// <summary>A test disk (<c>/dev/vdd</c> in a guest booted with <c>meshstead.test=1</c>); never made outside the tests.</summary>
     public string TestImage => Path.Combine(Disks, "test.img");
     /// <summary>cloud-hypervisor's hybrid vsock socket: the host connects here and writes <c>CONNECT &lt;port&gt;\n</c>.</summary>
@@ -63,7 +69,7 @@ public sealed class MachineFolders
     }
 
     /// <summary>
-    /// The first 16 hex digits of SHA-256 over the prefix, a NUL and the key: the name of a key's folder and unit. The NUL keeps
+    /// The first 16 hex digits of SHA-256 over the prefix, a NUL and the key: the name of a key's folder. The NUL keeps
     /// two different (prefix, key) pairs from hashing the same text.
     /// </summary>
     public static string Id16Of(string prefix, string key)

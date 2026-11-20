@@ -5,6 +5,7 @@
     <IsTestProject>true</IsTestProject>
     <!-- Test-cancellation responsiveness lint; not a correctness rule. -->
     <NoWarn>$(NoWarn);xUnit1051</NoWarn>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="Xunit" />
@@ -23,5 +24,6 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Sandbox.MicroVm\Meshstead.Sandbox.MicroVm.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.GuestAgent\Meshstead.GuestAgent.csproj" />
   </ItemGroup>
 </Project>
