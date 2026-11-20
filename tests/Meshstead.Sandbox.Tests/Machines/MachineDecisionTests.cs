@@ -30,6 +30,11 @@ public sealed class MachineDecisionTests
     [InlineData("the idle pass skips a held key")]
     [InlineData("a stop that is not confirmed keeps the socket")]
     [InlineData("the socket is made before the machine, on create and on wake")]
+    [InlineData("a key the backend refuses is given no socket at its wake")]
+    [InlineData("a start that quarantines the machine closes its socket")]
+    [InlineData("a create that quarantines the machine closes its socket and releases its memory")]
+    [InlineData("a quarantined machine that still runs keeps its socket until it is gone")]
+    [InlineData("the idle pass closes the socket of a key quarantined under a command, whose machine is no longer listed")]
     public async Task the_host_decides(string row)
     {
         await using var rig = await Rig.StartAsync();
@@ -47,6 +52,11 @@ public sealed class MachineDecisionTests
             case "the idle pass skips a held key": await IdleSkipsHeld(rig); break;
             case "a stop that is not confirmed keeps the socket": await UnconfirmedStop(rig); break;
             case "the socket is made before the machine, on create and on wake": await SocketBeforeMachine(rig); break;
+            case "a key the backend refuses is given no socket at its wake": await RefusedKeyGetsNoSocket(rig); break;
+            case "a start that quarantines the machine closes its socket": await QuarantiningStartClosesSocket(rig); break;
+            case "a create that quarantines the machine closes its socket and releases its memory": await QuarantiningCreateClosesSocket(rig); break;
+            case "a quarantined machine that still runs keeps its socket until it is gone": await RunningQuarantineKeepsSocket(rig); break;
+            case "the idle pass closes the socket of a key quarantined under a command, whose machine is no longer listed": await IdlePassClosesRefusedSocket(rig); break;
             default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
         }
     }
@@ -335,6 +345,109 @@ public sealed class MachineDecisionTests
         rig.Backend.Clear();
         (await rig.Machines.EnsureAsync(Key, Ct)).ShouldBe("m1");
         rig.Backend.Calls.ShouldBe(["look", "difference m1", "start m1 socket=yes"], "the machine was woken before its socket was made again");
+        rig.Backend.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A key whose machine is quarantined is wakened with no socket made for it: the backend's start sees none and throws at once, and
+    /// nothing is left listening. The memory is as for any failed start (held until the idle pass finds no machine running).
+    /// </summary>
+    private static async Task RefusedKeyGetsNoSocket(Rig rig)
+    {
+        await rig.AsleepAsync();
+        rig.Egress.IsListening(Key).ShouldBeFalse("control: the sleeping machine has no socket");
+        rig.Backend.Refusing = true;
+
+        rig.Backend.Clear();
+        (await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct))).Message.ShouldBe("The machine was taken over.");
+
+        rig.Backend.Calls.ShouldBe(["look", "difference m1", "start m1 socket=no"], "a socket was made for a key the backend refuses");
+        rig.Egress.IsListening(Key).ShouldBeFalse("a refused key was left a socket");
+        rig.Backend.Audit().ShouldBeEmpty();
+        rig.Machines.Admission.Keys().ShouldBe([Key], "control: a failed start leaves its memory for the idle pass, as ever");
+        (await rig.IdlePassAsync()).ShouldBe(0);
+        rig.Machines.Admission.Keys().ShouldBeEmpty("the idle pass kept the memory of a key whose machine does not run");
+    }
+
+    /// <summary>
+    /// A wake whose start quarantines the machine (its VMM ended): the socket the wake made is closed again, and the key's memory is
+    /// left as a failed start leaves it, for the idle pass to release.
+    /// </summary>
+    private static async Task QuarantiningStartClosesSocket(Rig rig)
+    {
+        await rig.AsleepAsync();
+        rig.Backend.Quarantines = true;
+
+        rig.Backend.Clear();
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+
+        rig.Backend.Calls.ShouldBe(["look", "difference m1", "start m1 socket=yes"], "control: the wake made its socket before the start");
+        rig.Egress.IsListening(Key).ShouldBeFalse("a quarantined machine's socket was left listening");
+        rig.Backend.Audit().ShouldBeEmpty();
+        rig.Machines.Admission.Keys().ShouldBe([Key], "control: a failed start leaves its memory for the idle pass, as ever");
+        (await rig.IdlePassAsync()).ShouldBe(0);
+        rig.Machines.Admission.Keys().ShouldBeEmpty("the idle pass kept the memory of a key whose machine does not run");
+    }
+
+    /// <summary>A make that quarantines the machine after the host made its socket: the socket is closed with the memory's release.</summary>
+    private static async Task QuarantiningCreateClosesSocket(Rig rig)
+    {
+        rig.Backend.Quarantines = true;
+
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+
+        rig.Backend.Calls.ShouldBe(["look", "create reserved=True socket=yes"], "control: the make saw its socket");
+        rig.Egress.IsListening(Key).ShouldBeFalse("a quarantined machine's socket was left listening");
+        rig.Machines.Admission.Keys().ShouldBeEmpty("a make that quarantined the machine kept its memory");
+        rig.Backend.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A quarantined machine whose VMM is not reaped (it still runs) keeps its socket, and its memory, as a stop that is not confirmed
+    /// does: closing it would leave a running machine bound to a deleted folder. The idle pass closes it once the machine is gone.
+    /// </summary>
+    private static async Task RunningQuarantineKeepsSocket(Rig rig)
+    {
+        rig.Backend.Quarantines = true;
+        rig.Backend.CreateLeavesRunning = true;
+
+        await Should.ThrowAsync<InvalidOperationException>(() => rig.Machines.EnsureAsync(Key, Ct));
+
+        rig.Backend.StateOf(Key).ShouldBe(MachineState.Running, "control: the quarantined machine runs on");
+        rig.Egress.IsListening(Key).ShouldBeTrue("the socket of a machine that still runs was closed by the make");
+        rig.Machines.Admission.Keys().ShouldBe([Key], "a machine that runs on lost its memory");
+        rig.Backend.Audit().ShouldBeEmpty();
+
+        // An idle pass while it runs closes nothing.
+        rig.Backend.StopConfirms = false;
+        (await rig.IdlePassAsync()).ShouldBe(0);
+        rig.Egress.IsListening(Key).ShouldBeTrue("the idle pass closed the socket of a machine that still runs");
+        rig.Backend.Audit().ShouldBeEmpty();
+
+        // Reaped at last: the next pass closes the socket, and lets go of the memory.
+        rig.Backend.StopBehindTheHost(Key);
+        (await rig.IdlePassAsync()).ShouldBe(0);
+        rig.Egress.IsListening(Key).ShouldBeFalse("the socket of a quarantined machine that is gone was left listening");
+        rig.Machines.Admission.Keys().ShouldBeEmpty();
+        rig.Backend.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// A machine quarantined under a command (its VMM ended, its record and layer discarded) is not listed by the backend any more, so
+    /// nothing the pass does for machines reaches its socket: the pass looks at the sockets it has made for refused keys.
+    /// </summary>
+    private static async Task IdlePassClosesRefusedSocket(Rig rig)
+    {
+        (await rig.Machines.EnsureAsync(Key, Ct)).ShouldBe("m1");
+        rig.Egress.IsListening(Key).ShouldBeTrue("control: the running machine has its socket");
+        rig.Backend.Refusing = true;
+        await rig.Backend.RemoveAsync("m1", Key);
+
+        (await rig.IdlePassAsync()).ShouldBe(0);
+
+        rig.Backend.Calls.ShouldNotContain(c => c.StartsWith("stop", StringComparison.Ordinal), "control: the machine was not listed");
+        rig.Egress.IsListening(Key).ShouldBeFalse("the socket of a quarantined key was left listening");
+        rig.Machines.Admission.Keys().ShouldBeEmpty();
         rig.Backend.Audit().ShouldBeEmpty();
     }
 

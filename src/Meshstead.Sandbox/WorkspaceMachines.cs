@@ -273,6 +273,7 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
         }
         if (reaped > 0) log.LogInformation("Reaped {Count} idle workspace containers", reaped);
         await ReconcileAdmissionAsync(owned, ct);
+        await CloseRefusedSocketsAsync(ct);
         // A scratch workspace is meant to be gone with its run. When the run never came, its machine has just gone idle; its
         // files (and those of any scratch key left without a machine) go in this pass too.
         await SweepScratchAsync(ct, onlyStray: true);
@@ -306,6 +307,36 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
             catch (Exception e) when (!ct.IsCancellationRequested)
             {
                 log.LogWarning("Could not look at the container for {Workspace}: {ExceptionType}", key, e.GetType().Name);
+            }
+            finally
+            {
+                w.Container.Release();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Closes the socket of every key the backend refuses (<see cref="IMachineBackend.Refuses"/>) whose machine is confirmed not running:
+    /// the ones the start and make paths could not see, a machine quarantined under a command (its record and layer are discarded, so
+    /// the pass never lists it again). Each key is looked at under its lock; one whose machine runs on (a stuck VMM) is left for the
+    /// next pass. A refused key has no machine to run a command: its commands in flight are being refused or ended.
+    /// </summary>
+    private async Task CloseRefusedSocketsAsync(CancellationToken ct)
+    {
+        foreach (var key in egress.ListeningKeys())
+        {
+            if (!backend.Refuses(key)) continue;
+            var w = For(key);
+            if (!await w.Container.WaitAsync(TimeSpan.Zero, ct)) continue;
+            try
+            {
+                if (await RunsOnAsync(key)) continue;
+                await CloseSocketAsync(key);
+                log.LogWarning("Closed the network socket of {Workspace}, whose machine is refused", key);
+            }
+            catch (Exception e) when (!ct.IsCancellationRequested)
+            {
+                log.LogWarning("Could not close the network socket of {Workspace}: {ExceptionType}", key, e.GetType().Name);
             }
             finally
             {
@@ -713,7 +744,12 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
         catch
         {
             if (await RunsOnAsync(want.Key)) log.LogWarning("The machine for {Workspace} runs on after its make failed; its memory stays held", want.Key);
-            else _admission.Release(want.Key);
+            else
+            {
+                _admission.Release(want.Key);
+                // A refused key (a quarantine) is left no socket by the make that made one before it was refused.
+                if (backend.Refuses(want.Key)) await CloseSocketAsync(want.Key);
+            }
             throw;
         }
     }
@@ -754,10 +790,11 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
     {
         _admission.Reserve(want.Key, backend.ReserveBytes);
         // Before the try: a socket that cannot be made (a full disk, the folder's permissions) is not a machine that cannot
-        // boot, and must not cost the person what is installed in it. The command fails with it.
+        // boot, and must not cost the person what is installed in it. The command fails with it. A refused key gets none: its start
+        // throws at once, and nothing may listen under its key.
         try
         {
-            await EnsureSocketAsync(want.Key, ct);
+            if (!backend.Refuses(want.Key)) await EnsureSocketAsync(want.Key, ct);
         }
         catch
         {
@@ -771,6 +808,13 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
         catch (MachineCannotStartException)
         {
             return await ReplaceAsync(want, id, decision, ct);
+        }
+        catch
+        {
+            // A start that quarantined the machine (or found it quarantined): its VMM is ended, so its socket goes. The memory is as
+            // it was for any failed start: the idle pass releases it (ReconcileAdmissionAsync) once no machine runs.
+            if (backend.Refuses(want.Key) && !await RunsOnAsync(want.Key)) await CloseSocketAsync(want.Key);
+            throw;
         }
         log.LogInformation("Woke the machine for {Workspace}", want.Key);
         return id;

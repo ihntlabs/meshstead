@@ -76,6 +76,12 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     /// <summary>The key's socket, as the service sees it.</summary>
     internal string SocketPath(string key) => Path.Join(Folder(key), _placement.SocketName);
 
+    /// <summary>The keys whose socket this process has made and not closed since.</summary>
+    public IReadOnlyList<string> ListeningKeys()
+    {
+        lock (_gate) return [.. _listening.Keys];
+    }
+
     /// <summary>Whether this process has made the key's socket and not closed it since.</summary>
     public bool IsListening(string key)
     {

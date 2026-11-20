@@ -31,6 +31,16 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     /// <summary>When true, <see cref="StartAsync"/> answers <see cref="MachineCannotStartException"/> and the machine stays stopped.</summary>
     public bool StartFails { get; set; }
 
+    /// <summary>What <see cref="Refuses"/> answers for every key: a quarantine (the backend boots nothing for the key).</summary>
+    public bool Refusing { get; set; }
+
+    /// <summary>
+    /// When true, <see cref="CreateAsync"/> (once the host's socket is made) and <see cref="StartAsync"/> quarantine the key: it is
+    /// <see cref="Refusing"/> from then on, and the call throws a plain <see cref="InvalidOperationException"/> (not a
+    /// <see cref="MachineCannotStartException"/>), its machine not running unless <see cref="CreateLeavesRunning"/>.
+    /// </summary>
+    public bool Quarantines { get; set; }
+
     /// <summary>When false, a stop is not confirmed and the machine keeps running.</summary>
     public bool StopConfirms { get; set; } = true;
 
@@ -132,6 +142,8 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     public IDecision Begin(bool pass) => new Decision();
 
     /// <summary>As a backend that keeps its machines' state itself answers: the table's, with no call recorded.</summary>
+    public bool Refuses(string key) => Refusing;
+
     public Task<bool> RunsAfterFailedMakeAsync(string key, CancellationToken ct)
     {
         if (CannotSayIfRunning) throw new IOException("The backend did not answer.");
@@ -173,6 +185,12 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
         // Taken where the machine would be made: after the host's socket, which the machine binds.
         Record($"create reserved={Reserved().Contains(want.Key)} socket={YesNo(Listening(want.Key))}");
         var id = $"m{Interlocked.Increment(ref _made)}";
+        if (Quarantines)
+        {
+            Refusing = true;
+            if (CreateLeavesRunning) Set(want.Key, id, MachineState.Running, want.Containers);
+            throw new InvalidOperationException("The machine was taken over.");
+        }
         if (CreateFails is { } failure)
         {
             if (CreateLeavesRunning) Set(want.Key, id, MachineState.Running, want.Containers);
@@ -185,6 +203,12 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     public Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct)
     {
         Record($"start {id} socket={YesNo(Listening(want.Key))}");
+        if (Quarantines || Refusing)
+        {
+            Refusing = true;
+            if (CreateLeavesRunning) Set(want.Key, id, MachineState.Running, want.Containers);
+            throw new InvalidOperationException("The machine was taken over.");
+        }
         if (StartFails) throw new MachineCannotStartException("It could not start.");
         Set(want.Key, id, MachineState.Running, want.Containers);
         return Task.CompletedTask;

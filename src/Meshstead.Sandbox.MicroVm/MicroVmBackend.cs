@@ -142,6 +142,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     }
 
     /// <summary>Whether nothing may be booted in the folder: its <c>host/compromised</c> is there, or could not be written.</summary>
+    /// <summary>A quarantined key is refused: nothing is booted for it (<see cref="Refused"/>).</summary>
+    public bool Refuses(string key) => IsQuarantined(For(key));
+
     private bool IsQuarantined(MachineFolders folders) => _unsaved.ContainsKey(folders.Id16) || MachineQuarantine.IsThere(folders);
 
     public IDecision Begin(bool pass) => new RootOfThisDecision(pass, () => RootImage.Read(_vm), _log);
