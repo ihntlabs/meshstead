@@ -44,6 +44,15 @@ sealed class MachineAdmission(SandboxSettings settings)
         lock (_gate) _reserved[key] = bytes;
     }
 
+    /// <summary>
+    /// Records a container found running under a command with no reservation (one whose make or start threw while it ran on): no check,
+    /// and a key that holds a reservation keeps it. True when it was not held.
+    /// </summary>
+    public bool HoldIfMissing(string key, long bytes)
+    {
+        lock (_gate) return _reserved.TryAdd(key, bytes);
+    }
+
     public void Release(string key)
     {
         lock (_gate) _reserved.Remove(key);

@@ -659,7 +659,7 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
             {
                 if (!running) return await WakeAsync(want, existing.Id, decision, ct);
                 // With a command in flight, its processes count: a busy machine is not a fork bomb's leftovers.
-                if (busy || !await backend.OutOfProcessIdsAsync(existing.Id, settings.PidsLimit - PidsHeadroom, ct)) return existing.Id;
+                if (busy || !await backend.OutOfProcessIdsAsync(existing.Id, settings.PidsLimit - PidsHeadroom, ct)) return HeldRunning(workspace, existing);
                 log.LogWarning("Restarting the machine for {Workspace}: out of process ids", workspace);
                 if (!await backend.StopConfirmedAsync(existing.Id, workspace)) throw new InvalidOperationException(RestartFailed);
                 _admission.Release(workspace);
@@ -667,11 +667,22 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
             }
             // With a command in flight, its processes count: a busy machine is not a fork bomb's leftovers.
             if (difference is null && !busy && await backend.OutOfProcessIdsAsync(existing.Id, settings.PidsLimit / 2, ct)) difference = "out of process ids";
-            if (difference is null) return existing.Id;
+            if (difference is null) return HeldRunning(workspace, existing);
             log.LogWarning("Replacing the container for {Workspace}: {Difference}", workspace, difference);
             if (await backend.RemoveAsync(existing.Id, workspace)) Gone(workspace, For(workspace));
         }
         return await CreateAsync(want, decision, ct);
+    }
+
+    /// <summary>
+    /// The id of a running machine a command is to use, its memory held: a machine whose make or start threw while it ran on (a backend
+    /// that could not confirm it stopped) runs with no reservation, which is held here, without a check, as one found at the start is.
+    /// </summary>
+    private string HeldRunning(string key, MachineLook existing)
+    {
+        if (_admission.HoldIfMissing(key, existing.ReservedBytes > 0 ? existing.ReservedBytes : backend.ReserveBytes))
+            log.LogWarning("Holding the memory of the machine for {Workspace}, which runs with none reserved", key);
+        return existing.Id;
     }
 
     /// <summary>
