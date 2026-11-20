@@ -971,14 +971,33 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_3()
+    public async Task status_reports_protocol_4()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(3);
+        status!.Protocol.ShouldBe(4);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
+    }
+
+    /// <summary>The wire names of protocol 4's fields, as the core reads them; a sandbox that says none of them sends them as null.</summary>
+    [Fact]
+    public async Task status_carries_isolation_the_reason_and_the_machines()
+    {
+        var runner = new FakeRunner
+        {
+            Status = new SandboxStatus("1.2.3", true, [], SandboxProtocol.Current, null, SandboxIsolation.MicroVm, "Every microVM check passed on this computer.", new RunningMachines(2, 4096)),
+        };
+        await using var host = await Start(runner);
+
+        var json = await Client(host).GetStringAsync("/v1/status");
+
+        json.ShouldContain("\"isolation\":\"microvm\"");
+        json.ShouldContain("\"isolationReason\":\"Every microVM check passed on this computer.\"");
+        json.ShouldContain("\"machines\":{\"count\":2,\"reservedMemoryMb\":4096}");
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        (status!.Isolation, status.IsolationReason, status.Machines).ShouldBe(("microvm", "Every microVM check passed on this computer.", new RunningMachines(2, 4096)));
     }
 
     [Fact]

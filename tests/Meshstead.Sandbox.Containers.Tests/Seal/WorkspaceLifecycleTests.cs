@@ -26,10 +26,10 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     private string CheckpointVolume(string key) => SandboxNames.CheckpointVolume(_prefix, key);
 
     [Fact]
-    public async Task the_runner_reports_protocol_3()
+    public async Task the_runner_reports_protocol_4()
     {
         var status = await _runner.StatusAsync(CancellationToken.None);
-        status.Protocol.ShouldBe(3);
+        status.Protocol.ShouldBe(4);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
