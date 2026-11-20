@@ -336,6 +336,75 @@ public sealed class VmEgressTests(KvmFixture kvm, ITestOutputHelper output)
         rig.Audit().ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// A scratch machine has no host socket, so every vsock connect of its forwarder fails after it has started (the connect is
+    /// asynchronous: the failure arrives in the forwarder's loop, not from <c>connect()</c>). Each client is answered 503 with the
+    /// forwarder's sentence and the core is never reached, though the client had already written its request: five POSTs with a 20 KB
+    /// body and a <c>CONNECT</c>. This pins the connect-failure branch of the forwarder. It does not pin the forwarder's drain of what
+    /// the client sent before the 503 (the drain keeps the close from being a reset): the 503 is followed by a FIN, which reaches the
+    /// client before any reset, so a client reading in order sees the same with the drain gone (measured: with the drain and the FIN both
+    /// gone, the guest's answer was unchanged; the failure seems to reach the forwarder before the client's bytes do).
+    /// </summary>
+    [Fact]
+    public async Task a_failed_vsock_connect_is_a_503_with_the_sentence_and_never_reaches_the_core()
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(MachineKind.Scratch);
+
+        var run = await rig.RunAsync(key, $$"""
+            for i in 1 2 3 4 5; do
+              curl -s -S --max-time 10 -x http://127.0.0.1:3128 -w '\nstatus %{http_code}\n' -d "$(head -c 20000 /dev/zero | tr '\0' x)" http://s.test/
+            done
+            answer=$(printf 'CONNECT a.test:443 HTTP/1.1\r\nHost: a.test:443\r\n\r\n' | timeout 5 socat - TCP:127.0.0.1:3128 | tr -d '\r')
+            echo "$answer" | sed -n '1p;$p'
+            """);
+
+        Fact($"failed_vsock_connect: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
+        const string Sentence = "the workspace's network relay isn't running";
+        run.Stdout.ShouldBe(string.Concat(Enumerable.Repeat($"{Sentence}\nstatus 503\n", 5)) + $"HTTP/1.1 503 Service Unavailable\n{Sentence}\n",
+            "a client was not answered 503 with the sentence over a vsock connect that failed");
+        core.Preambles.ShouldBeEmpty("the core was reached from a machine with no socket");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
+    /// No command the agent starts holds the listener on 127.0.0.1:3128: a 10001 command and a root command each look at their own
+    /// descriptors (<c>/proc/$$/fd</c>) for the socket of the LISTEN entry of port 3128. A command that held it could <c>accept()</c>
+    /// the proxy connections of every other command (in a room, other people's). This is the production path whole: the agent's first
+    /// descriptor made at boot is 3, the forwarder's, so the listener is moved to 4 as a close-on-exec copy and handed on only to the
+    /// forwarder (which the row's control shows: the agent holds it on 4, and the forwarder's pid holds it on 3).
+    /// </summary>
+    [Fact]
+    public async Task no_command_inherits_the_listener()
+    {
+        kvm.RequireOrSkip();
+        await using var vm = await AgentMachine.BootedAsync(kvm);
+        // The listener's inode (the LISTEN entry of 127.0.0.1:3128 in /proc/net/tcp), the commands' count of descriptors on it, and who holds it.
+        const string Probe = "inode=$(awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print $10 }' /proc/net/tcp); echo \"inode $inode\"; "
+            + "echo \"held $(ls -l /proc/$$/fd | grep -c \"socket:\\[$inode\\]\")\"";
+        GuestRun agent = new(null, "", "");
+        for (var i = 0; i < 50; i++)
+        {
+            agent = await vm.ShAsync(ExecUser.Agent, Probe);
+            if (Parse.After(agent.Stdout, "inode").Length > 0) break;
+            await Task.Delay(100);
+        }
+        var root = await vm.ShAsync(ExecUser.Root, Probe);
+        var holders = await vm.ShAsync(ExecUser.Root, "inode=$(awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print $10 }' /proc/net/tcp); "
+            + "for p in /proc/[0-9]*; do for f in $p/fd/*; do [ \"$(readlink \"$f\")\" = \"socket:[$inode]\" ] && echo \"holder $(stat -c %u $p) ${f##*/}\"; done; done 2>/dev/null | sort");
+
+        Fact($"no_command_inherits_the_listener: agent {agent.Stdout.Replace('\n', '|')} root {root.Stdout.Replace('\n', '|')} holders {holders.Stdout.Replace('\n', '|')}");
+        Parse.After(agent.Stdout, "inode").ShouldNotBeEmpty("the precondition: the forwarder's port is listening");
+        Parse.After(agent.Stdout, "held").ShouldBe("0", "a 10001 command inherited the listener");
+        Parse.After(root.Stdout, "held").ShouldBe("0", "a root command inherited the listener");
+        // The control: the agent (root) holds the listener on 4, the forwarder (10002) on 3, and nothing else does. A boot where the
+        // agent's listener is not made on 3 would no longer take the move path this row is for.
+        holders.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList().ShouldBe(["holder 0 4", "holder 10002 3"],
+            "the precondition: the listener is moved off descriptor 3 in the agent, and the forwarder has it on 3");
+    }
+
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 }
 
@@ -467,20 +536,42 @@ internal sealed class StubCore : IAsyncDisposable
 }
 
 /// <summary>
-/// The agent's start of the forwarder (<see cref="Forwarder.Spawn"/>), on this host with a listener of the test's own: the child finds
-/// the listener on descriptor 3 and not on the agent's own number, its environment is exactly the forwarder's three variables, it runs
-/// in <c>/</c>, and it starts with no signal blocked or ignored (the agent's runtime ignores SIGPIPE).
+/// The agent's listener and its start of the forwarder, on this host (no VM). The listener is the one the agent makes
+/// (<see cref="Forwarder.Listen"/>, here on a port of the kernel's choosing), so the rows see what production makes: close-on-exec,
+/// and never on the forwarder's descriptor. What each row pins:
+/// <list type="bullet">
+/// <item>The spawn row: the child finds the listener on descriptor 3 (the <c>dup2</c>), and the agent's own number is closed in it: the
+/// listener is close-on-exec from <c>socket()</c> (not the move). Its environment is exactly the forwarder's three variables, its
+/// cwd is <c>/</c>, no signal is blocked or ignored.</item>
+/// <item>The move row: a listener that is on the forwarder's descriptor is moved off it as a close-on-exec copy. This is the path the
+/// agent takes at boot, where the first descriptor made is 3, which a test process cannot arrange: the move is tested on its own
+/// (<see cref="Forwarder.OffTarget"/>), and the VM row <c>VmEgressTests.no_command_inherits_the_listener</c> sees the whole.</item>
+/// <item>The bind rows: a listener is close-on-exec, and a port that is taken ends the agent (<see cref="Forwarder.Start"/> throws)
+/// instead of being retried once commands run.</item>
+/// </list>
 /// </summary>
 public sealed class ForwarderSpawnTests
 {
+    private const int F_GETFD = 1;
+    private const int FD_CLOEXEC = 1;
+
     [Fact]
     public void the_forwarder_gets_the_listener_on_descriptor_3_and_only_its_variables()
     {
-        using var listener = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-        listener.Bind(new IPEndPoint(IPAddress.Loopback, 0));
-        listener.Listen();
-        var fd = (int)listener.Handle;
-        fd.ShouldNotBe(Forwarder.ListenerFd, "the precondition: the listener is not on the forwarder's descriptor already");
+        var fd = Forwarder.Listen(0);
+        try
+        {
+            fd.ShouldNotBe(Forwarder.ListenerFd, "the precondition: the listener is not on the forwarder's descriptor already");
+            SpawnAndRead(fd);
+        }
+        finally
+        {
+            _ = Native.close(fd);
+        }
+    }
+
+    private static void SpawnAndRead(int fd)
+    {
         var output = Path.Combine(Path.GetTempPath(), "mstest-spawn-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
@@ -505,5 +596,61 @@ public sealed class ForwarderSpawnTests
         {
             File.Delete(output);
         }
+    }
+
+    /// <summary>A listener made by the agent is close-on-exec: no command the agent starts inherits it.</summary>
+    [Fact]
+    public void the_listener_is_close_on_exec()
+    {
+        var fd = Forwarder.Listen(0);
+        try
+        {
+            (Native.fcntl(fd, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC, "a command the agent starts would inherit the listener");
+        }
+        finally
+        {
+            _ = Native.close(fd);
+        }
+    }
+
+    /// <summary>
+    /// A listener that is on the forwarder's descriptor is moved to another number, and the copy is close-on-exec: the agent's own
+    /// descriptor must not be the forwarder's (a <c>dup2</c> onto itself would change nothing), and it must not leak into commands.
+    /// </summary>
+    [Fact]
+    public void a_listener_on_the_forwarders_descriptor_is_moved_off_it_close_on_exec()
+    {
+        var fd = Forwarder.Listen(0);
+        var moved = -1;
+        try
+        {
+            var inode = new FileInfo($"/proc/self/fd/{fd}").LinkTarget;
+            moved = Forwarder.OffTarget(fd, fd);
+            moved.ShouldNotBe(fd, "the listener stayed on the descriptor it was to leave");
+            // Another thread of the test host may have opened something on the freed number by now: it is not the listener.
+            new FileInfo($"/proc/self/fd/{fd}").LinkTarget.ShouldNotBe(inode, "the descriptor it left is still open");
+            new FileInfo($"/proc/self/fd/{moved}").LinkTarget.ShouldBe(inode, "the moved descriptor is not the listener");
+            (Native.fcntl(moved, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC, "the moved listener is not close-on-exec: every command would inherit it");
+        }
+        finally
+        {
+            _ = Native.close(moved >= 0 ? moved : fd);
+        }
+    }
+
+    /// <summary>
+    /// A port that is taken at the agent's start ends the agent (guest-init then powers the guest off). It is not retried later:
+    /// by then commands run, and one of them could have taken the port and would answer the proxy's clients.
+    /// </summary>
+    [Fact]
+    public void a_taken_port_ends_the_agent_and_is_not_retried()
+    {
+        using var taken = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        taken.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        taken.Listen();
+        var port = (ushort)((IPEndPoint)taken.LocalEndPoint!).Port;
+
+        Should.Throw<IOException>(() => Forwarder.Listen(port), "control: the port is taken");
+        Should.Throw<IOException>(() => Forwarder.Start(Heads.ForThisMachine(), port), "the agent went on without its port");
     }
 }

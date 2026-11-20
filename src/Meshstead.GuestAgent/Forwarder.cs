@@ -48,12 +48,14 @@ internal static class Forwarder
     ];
 
     /// <summary>
-    /// Binds the port (at once, before the caller goes on) and starts the supervisor. Should the bind fail at the boot (nothing in the
-    /// guest runs yet that could hold the port), the supervisor tries it again before each start.
+    /// Binds the port (at once, before the caller goes on) and starts the supervisor. A port that cannot be bound ends the agent
+    /// (the exception), and guest-init then powers the guest off: nothing in the guest has run yet that could hold the port, so a bind
+    /// that fails is not a race to retry later, when commands run and one of them could have taken the port. A guest with no forwarder
+    /// listening is a guest with no network, never one where a command answers the proxy's clients.
     /// </summary>
-    public static void Start(Heads heads)
+    public static void Start(Heads heads, ushort port = Port)
     {
-        var listener = TryListen();
+        var listener = Listen(port);
         new Thread(() => Supervise(heads.Forwarder(), listener)) { IsBackground = true, Name = "forwarder" }.Start();
     }
 
@@ -61,36 +63,46 @@ internal static class Forwarder
     {
         while (true)
         {
-            if (listener < 0) listener = TryListen();
-            if (listener >= 0 && Spawn(argv, Environment, listener) is var pid and > 0) Wait(pid);
+            if (Spawn(argv, Environment, listener) is var pid and > 0) Wait(pid);
             Thread.Sleep(RestartDelay);
         }
     }
 
-    /// <summary>A listening TCP socket on <c>127.0.0.1:3128</c>, close-on-exec and never descriptor <see cref="ListenerFd"/>; -1 when it cannot be made.</summary>
-    internal static int TryListen()
+    /// <summary>
+    /// A listening TCP socket on <c>127.0.0.1:<paramref name="port"/></c>, close-on-exec and never descriptor <see cref="ListenerFd"/>.
+    /// Throws when it cannot be made or bound (the port is taken).
+    /// </summary>
+    internal static int Listen(ushort port)
     {
         var fd = Native.socket(Native.AF_INET, Native.SOCK_STREAM | Native.SOCK_CLOEXEC, 0);
-        if (fd < 0) return -1;
+        if (fd < 0) throw Native.Error("socket(AF_INET)");
         var address = new Native.SockaddrIn
         {
             Family = Native.AF_INET,
-            Port = (ushort)System.Net.IPAddress.HostToNetworkOrder((short)Port),
+            Port = (ushort)System.Net.IPAddress.HostToNetworkOrder((short)port),
             Address = (uint)System.Net.IPAddress.HostToNetworkOrder(0x7F000001),
         };
         if (Native.bind_in(fd, ref address, Native.SockaddrInSize) != 0 || Native.listen(fd, 128) != 0)
         {
+            var failure = Native.Error($"binding 127.0.0.1:{port}");
             _ = Native.close(fd);
-            return -1;
+            throw failure;
         }
-        // A dup2 of a descriptor onto itself would leave it close-on-exec in the child: the listener is kept off the target.
-        if (fd == ListenerFd)
-        {
-            var moved = Native.fcntl(fd, Native.F_DUPFD_CLOEXEC, ListenerFd + 1);
-            _ = Native.close(fd);
-            fd = moved;
-        }
-        return fd;
+        return OffTarget(fd, ListenerFd);
+    }
+
+    /// <summary>
+    /// <paramref name="fd"/> itself, or, when it is <paramref name="target"/>, a close-on-exec copy above it (the original closed): a
+    /// <c>dup2</c> of a descriptor onto itself would leave it as it is, and the listener must not stay on the forwarder's number in
+    /// the agent. At the agent's boot the first descriptor made is descriptor 3, so this move is the path production takes.
+    /// </summary>
+    internal static int OffTarget(int fd, int target)
+    {
+        if (fd != target) return fd;
+        var moved = Native.fcntl(fd, Native.F_DUPFD_CLOEXEC, target + 1);
+        var failure = moved < 0 ? Native.Error("fcntl(F_DUPFD_CLOEXEC)") : null;
+        _ = Native.close(fd);
+        return failure is null ? moved : throw failure;
     }
 
     /// <summary>
