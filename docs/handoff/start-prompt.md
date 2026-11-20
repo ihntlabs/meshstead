@@ -22,11 +22,9 @@ Start like this, in order, and do not skip the reading:
 
 Your work, in this order:
 
-1. **The first microVM deploy** (roadmap item 1; the full procedure and the post-deploy checks are in
-   `deployment-reference.md`). It is pre-authorised: do it, then tell the owner what you did and saw. Commit `6d5eaca` is
-   already staged on the host in `~/deploy-stage` with a clean dry run, and nothing live has been changed; re-run the gate
-   and confirm the staged commit is the one you deploy. Stop and report on any failed hardening check. When it is done,
-   update the "Live" section of `roadmap.md` through a docs PR. Then stop and tell the owner where things stand.
+1. **Finish verifying the first microVM deploy** (it is deployed: see "Live" in `roadmap.md` and item 1 there for what is still
+   unproven: a real chat turn with a network command, the refused-checkpoint card, and asking the owner once whether to pin
+   `microvm`). Then stop and tell the owner where things stand.
 2. **Small product fixes** (roadmap item 3): the P-1 retry, then the `DatabaseBlipTests` race. Failing test first, shown RED.
 3. **What a turn changed, and a files panel** (roadmap item 2, spec `docs/superpowers/specs/2026-11-20-workspace-changes-design.md`).
    First write one implementation plan in `docs/superpowers/plans/` that resolves the spec's open items, send it to the owner
