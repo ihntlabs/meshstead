@@ -26,6 +26,10 @@ const line = (view: SandboxView) =>
         ? 'Connected.'
         : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
 
+/** What the machines are: the two words the sandbox says, as the owner reads them. */
+const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) => (isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: containers (shared kernel)')
+const machinesLine = (n: number, reservedMb: number) => `Running now: ${n} ${n === 1 ? 'machine' : 'machines'}, ${reservedMb} MB reserved`
+
 const queryClient = useQueryClient()
 
 /** "On (the default)" until an admin has changed it; after that, when and by whom. */
@@ -100,6 +104,11 @@ const tone = computed(() => {
         </span>
         <div class="flex min-w-0 flex-1 flex-col gap-1 self-center">
           <p data-status class="text-[0.9375rem] leading-relaxed text-card-foreground">{{ line(view) }}</p>
+          <template v-if="view.isolation">
+            <p data-isolation class="text-sm font-semibold leading-snug text-card-foreground">{{ isolationLine(view.isolation) }}</p>
+            <p v-if="view.isolationReason" data-isolation-reason class="text-sm leading-snug text-muted-foreground">{{ view.isolationReason }}</p>
+          </template>
+          <p v-if="view.machines" data-machines-running class="text-sm leading-snug text-muted-foreground">{{ machinesLine(view.machines.count, view.machines.reservedMemoryMb) }}</p>
           <template v-if="view.machine">
             <p data-machine-memory class="text-sm leading-snug text-muted-foreground">Each machine: {{ view.machine.memoryMb }} MB</p>
             <p v-if="view.machine.totalMemoryMb > 0" data-machine-total class="text-sm leading-snug text-muted-foreground">All machines: {{ view.machine.totalMemoryMb }} MB</p>

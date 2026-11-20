@@ -45,7 +45,7 @@ public sealed class VmmArgvTests : IDisposable
         ]);
     }
 
-    /// <summary>What a machine's argv must never have, for every profile; and only the probe has a serial port.</summary>
+    /// <summary>What a machine's argv must never have, for every profile, the probe included: no serial port and no console.</summary>
     [Theory]
     [InlineData(GuestProfile.Person)]
     [InlineData(GuestProfile.Room)]
@@ -62,7 +62,7 @@ public sealed class VmmArgvTests : IDisposable
         argv.ShouldContain("--landlock");
         argv[argv.IndexOf("--seccomp") + 1].ShouldBe("true");
         argv[argv.IndexOf("--console") + 1].ShouldBe("off");
-        argv[argv.IndexOf("--serial") + 1].ShouldBe(profile == GuestProfile.Probe ? "tty" : "off");
+        argv[argv.IndexOf("--serial") + 1].ShouldBe("off");
         // The root, the workspace, the layer for a kept machine, and last the boot secret's read-only disk.
         argv.Count(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe(profile is GuestProfile.Person or GuestProfile.Room ? 4 : 3);
         argv.Last(a => a.StartsWith("path=", StringComparison.Ordinal)).ShouldBe($"path={Folders.BootSecretImage},readonly=on,image_type=raw,serial=meshstead-boot");

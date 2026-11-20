@@ -7,7 +7,8 @@ import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClie
 
 type Network = { on: boolean; since: string | null; byName: string | null }
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null }
+type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null } & Partial<Isolation>
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
@@ -255,5 +256,30 @@ describe('SandboxPage', () => {
 
     expect(wrapper.findAll('[data-warning]').map((p) => p.text())).toEqual([disk])
     expect(wrapper.text().split('Deleting a chat deletes its machine').length - 1).toBe(1)
+  })
+
+  it('the_page_names_the_isolation_the_reason_and_the_machines', async () => {
+    const reason = 'microVMs are not set up on this computer. Run deploy/vm/setup.sh, which sets them up where this computer supports KVM.'
+    const containers = await mountPage({ ...healthy, isolation: 'containers', isolationReason: reason, machines: { count: 1, reservedMemoryMb: 2048 } })
+    expect(containers.wrapper.get('[data-isolation]').text()).toBe('Isolation: containers (shared kernel)')
+    expect(containers.wrapper.get('[data-isolation-reason]').text()).toBe(reason)
+    expect(containers.wrapper.get('[data-machines-running]').text()).toBe('Running now: 1 machine, 2048 MB reserved')
+    containers.wrapper.unmount()
+
+    const vm = await mountPage({ ...healthy, isolation: 'microvm', isolationReason: 'Every microVM check passed on this computer.', machines: { count: 3, reservedMemoryMb: 7680 } })
+    expect(vm.wrapper.get('[data-isolation]').text()).toBe('Isolation: microVM')
+    expect(vm.wrapper.get('[data-isolation-reason]').text()).toBe('Every microVM check passed on this computer.')
+    expect(vm.wrapper.get('[data-machines-running]').text()).toBe('Running now: 3 machines, 7680 MB reserved')
+  })
+
+  it('no_isolation_lines_when_the_sandbox_does_not_say', async () => {
+    // A sandbox from before it, one that cannot be reached, or none set up: nothing to say about what its machines are.
+    for (const view of [{ ...healthy }, { ...healthy, isolation: null, isolationReason: null, machines: null }, { ...healthy, reachable: false, imagePresent: false, problem: "The sandbox can't be reached." }]) {
+      const { wrapper } = await mountPage(view)
+      expect(wrapper.find('[data-isolation]').exists()).toBe(false)
+      expect(wrapper.find('[data-isolation-reason]').exists()).toBe(false)
+      expect(wrapper.find('[data-machines-running]').exists()).toBe(false)
+      wrapper.unmount()
+    }
   })
 })

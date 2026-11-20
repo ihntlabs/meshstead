@@ -141,6 +141,9 @@ services:
       # set it to the sandbox account's systemd memory cap, less 1 GB, and a start past it is refused until another sleeps).
       Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
       Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
+      # Optional: auto (the default) runs microVMs where deploy/vm/setup.sh has set them up and every check passes, else containers;
+      # microvm refuses to start while a check fails; containers runs containers (README, "microVMs").
+      Sandbox__Backend: "${MESHSTEAD_SANDBOX_BACKEND:-auto}"
       ASPNETCORE_URLS: "http://+:8090"
     cpus: 1
     mem_limit: 512m

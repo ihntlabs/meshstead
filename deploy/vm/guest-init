@@ -87,8 +87,8 @@ for arg in $(</proc/cmdline); do
 done
 case $profile in person|room|scratch|probe) ;; *) off ;; esac
 [[ $memory =~ ^[0-9]+$ && $pids =~ ^[0-9]+$ && $tmp =~ ^[0-9]+$ ]] || off
-# Only the probe has a console; everything else prints nowhere.
-[ "$profile" = probe ] || exec </dev/null >/dev/null 2>&1
+# No guest has a console: nothing it prints goes anywhere (the probe's marker is the agent's Hello, not a line of text).
+exec </dev/null >/dev/null 2>&1
 
 # 2. The kernel's settings, before anything else runs. A setting that does not take powers the guest off: no guest runs without them.
 echo 2 > /proc/sys/kernel/io_uring_disabled || off
@@ -196,9 +196,6 @@ run_test() {
 
 if [ "$test" = 1 ]; then
   run_test
-  off
-elif [ "$profile" = probe ]; then
-  echo meshstead-probe-ok
   off
 fi
 

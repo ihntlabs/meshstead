@@ -57,3 +57,6 @@ RUN test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo \
        = "$(printf '%s\n' '/usr/bin/newgidmap cap_setgid=ep' '/usr/bin/newuidmap cap_setuid=ep')"
 USER 10001:10001
 LABEL meshstead.guest-root="1"
+# The guest protocol this image's agent speaks (GuestWire.Version in src/Meshstead.GuestProtocol): build-root.sh copies the labels into
+# root.json, where the doctor reads it (check 5) and compares it with the probe boot's Hello (check 7). A test pins it to GuestWire.Version.
+LABEL meshstead.guest-protocol="1"

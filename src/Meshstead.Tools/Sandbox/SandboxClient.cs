@@ -26,6 +26,8 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string Refused = "The sandbox refused the request.";
     /// <summary>A 404 that is not "nothing at that path": the sandbox has no export route.</summary>
     public const string ExportUnsupported = "The sandbox is older than the core: update it to share files.";
+    /// <summary>The protocol that added the lifecycle routes (usage, stop, delete workspace, delete checkpoints): a sandbox below it has none.</summary>
+    public const int LifecycleProtocol = 2;
     /// <summary>A 404 from a lifecycle route: the sandbox has none of the routes added in protocol 2.</summary>
     public const string LifecycleUnsupported = "The sandbox is older than the core: update it to download, archive or delete workspaces.";
     /// <summary>

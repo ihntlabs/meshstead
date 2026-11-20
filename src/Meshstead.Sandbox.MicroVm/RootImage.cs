@@ -11,6 +11,15 @@ namespace Meshstead.Sandbox.MicroVm;
 /// </summary>
 public sealed record RootImage(string ImageId, string PathVariable, bool Containers)
 {
+    /// <summary>The label that carries the guest protocol of the agent in the image (<c>meshstead.guest-protocol</c>), copied into <c>root.json</c>.</summary>
+    public const string GuestProtocolLabel = "meshstead.guest-protocol";
+
+    /// <summary>
+    /// The guest protocol the image's agent speaks, from its label; null when <c>root.json</c> carries none or not a plain number (an
+    /// image built before the label). Not part of <see cref="Read"/>'s checks: the doctor compares it.
+    /// </summary>
+    public int? GuestProtocol { get; init; }
+
     public const string Outdated = "The runtime image is older than this sandbox; run deploy/build-runtime.sh.";
 
     private const int MaxBytes = 1 << 20;
@@ -44,7 +53,10 @@ public sealed record RootImage(string ImageId, string PathVariable, bool Contain
             throw new InvalidDataException("The microVMs' root image is not a guest root with root-owned system paths.");
         var pathVariable = json.Env?.FirstOrDefault(e => e.StartsWith("PATH=", StringComparison.Ordinal));
         if (pathVariable is null || !IsPlainPathList(pathVariable["PATH=".Length..])) throw new InvalidDataException(Outdated);
-        return new RootImage(json.ImageId!, pathVariable, Label("meshstead.containers") == "1");
+        return new RootImage(json.ImageId!, pathVariable, Label("meshstead.containers") == "1")
+        {
+            GuestProtocol = int.TryParse(Label(GuestProtocolLabel), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var protocol) ? protocol : null,
+        };
     }
 
     /// <summary>A colon-separated list of plain absolute folders (no space, quote or shell character).</summary>

@@ -92,13 +92,13 @@ internal sealed class VmRig : IAsyncDisposable
     /// root.json (the image id and PATH are a test's), and small disks.
     /// </summary>
     public static async Task<VmRig> FakeAsync(FakeLauncher fake, TimeProvider time, IRunnerDelays? delays = null, string? egressFolder = null,
-        string? prefix = null, Action<SandboxSettings>? change = null)
+        string? prefix = null, Action<SandboxSettings>? change = null, BackendChoice? choice = null)
     {
         var egress = egressFolder ?? SandboxEgressArgs.NewFolder();
         var settings = NewSettings(egress, Path.Join(egress, "vm"), prefix ?? NewPrefix());
         change?.Invoke(settings);
         WriteRootJson(settings.VmFolder, FakeImageId);
-        return await StartAsync(settings, new RecordingLauncher(fake), time, delays, kvm: null, ownFolder: egressFolder is null);
+        return await StartAsync(settings, new RecordingLauncher(fake), time, delays, kvm: null, ownFolder: egressFolder is null, choice);
     }
 
     /// <summary>
@@ -154,14 +154,14 @@ internal sealed class VmRig : IAsyncDisposable
     }
 
     private static async Task<VmRig> StartAsync(SandboxSettings settings, RecordingLauncher launcher, TimeProvider time, IRunnerDelays? delays,
-        Func<SandboxSettings, string?>? kvm, bool ownFolder)
+        Func<SandboxSettings, string?>? kvm, bool ownFolder, BackendChoice? choice = null)
     {
         MicroVmSettings.Problems(settings).ShouldBeEmpty("the rig's settings");
         var options = Options.Create(settings);
         var egress = new EgressSockets(options, new VmEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var log = new LogLines();
-        var runner = new MicroVmSandboxRunner(options, egress, delays ?? new NoRunnerDelays(), time, new TestMicroVmHost(launcher, kvm), log);
+        var runner = new MicroVmSandboxRunner(options, egress, delays ?? new NoRunnerDelays(), time, new TestMicroVmHost(launcher, kvm), log, choice);
         await runner.StartAsync(CancellationToken.None);
         return new VmRig(settings, runner, egress, launcher, log, ownFolder);
     }

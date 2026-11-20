@@ -88,6 +88,11 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>The machine settings <see cref="StatusAsync"/> reports: a current sandbox's, whose image can run containers (<see cref="CurrentMachine"/>); null as an older one.</summary>
     public MachineInfo? Machine { get; set; } = CurrentMachine;
 
+    /// <summary>What the sandbox says its machines are, why, and how many run now (<see cref="SandboxStatus.Isolation"/> and its siblings); null as one from before protocol 4.</summary>
+    public string? Isolation { get; set; }
+    public string? IsolationReason { get; set; }
+    public RunningMachines? Machines { get; set; }
+
     /// <summary>What a current sandbox with the defaults and a runtime image built for containers reports.</summary>
     public static readonly MachineInfo CurrentMachine = new(2048, 0, 10240L * 1024 * 1024, ImageHasContainers: true);
 
@@ -189,6 +194,7 @@ public sealed class FakeSandbox : ISandboxClient
         Protocol = SandboxProtocol.Current;
         Warnings = [];
         Machine = CurrentMachine;
+        (Isolation, IsolationReason, Machines) = (null, null, null);
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
@@ -213,7 +219,7 @@ public sealed class FakeSandbox : ISandboxClient
     private async Task GuardLifecycle()
     {
         await Guard();
-        if (Protocol < SandboxProtocol.Current) throw new SandboxUnavailableException(SandboxClient.LifecycleUnsupported);
+        if (Protocol < SandboxClient.LifecycleProtocol) throw new SandboxUnavailableException(SandboxClient.LifecycleUnsupported);
     }
 
     private Task Guard() => Down
@@ -363,7 +369,7 @@ public sealed class FakeSandbox : ISandboxClient
     {
         if (_real is { } real) return await real.StatusAsync(ct);
         await Guard();
-        return new SandboxStatus("test", true, Warnings, Protocol, Machine);
+        return new SandboxStatus("test", true, Warnings, Protocol, Machine, Isolation, IsolationReason, Machines);
     }
 
     /// <summary>As the route: the regular files' count and bytes; a workspace that is not there is zeros, and nothing is created.</summary>

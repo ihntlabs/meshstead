@@ -84,9 +84,25 @@ public sealed record FileListing(IReadOnlyList<FileEntry> Entries, bool Cut);
 /// <summary>
 /// <see cref="Protocol"/> is the version of the sandbox's API (<see cref="SandboxProtocol.Current"/>). A sandbox from before
 /// the field answers without it, which reads as 1: no usage, stop, delete-workspace or delete-checkpoints routes.
-/// <see cref="Machine"/> is the sandbox's machine settings; null from a sandbox from before it.
+/// <see cref="Machine"/> is the sandbox's machine settings; null from a sandbox from before it. <see cref="Isolation"/> is what the
+/// workspaces' machines are (<see cref="SandboxIsolation"/>) and <see cref="IsolationReason"/> says why, in one sentence (the
+/// doctor's own when microVMs were wanted and could not be used); <see cref="Machines"/> says how many run now. All three are null
+/// from a sandbox of protocol 3 or older, which a core of protocol 4 reads as "not said".
 /// </summary>
-public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1, MachineInfo? Machine = null);
+public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1, MachineInfo? Machine = null,
+    string? Isolation = null, string? IsolationReason = null, RunningMachines? Machines = null);
+
+/// <summary>The values of <see cref="SandboxStatus.Isolation"/>.</summary>
+public static class SandboxIsolation
+{
+    /// <summary>Each workspace is a rootless container; every one shares the computer's kernel.</summary>
+    public const string Containers = "containers";
+    /// <summary>Each workspace is a cloud-hypervisor microVM with a kernel of its own.</summary>
+    public const string MicroVm = "microvm";
+}
+
+/// <summary>The machines running now: how many, and the memory in MB the sandbox has reserved for them together.</summary>
+public sealed record RunningMachines(int Count, int ReservedMemoryMb);
 
 /// <summary>
 /// A workspace machine's settings, as the sandbox has them: each machine's memory, the most all running machines may use
@@ -97,11 +113,13 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 
 /// <summary>
 /// The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes. 3 added the
-/// <see cref="MachineHeader"/>, which a core of protocol 3 sends on every request for a person's workspace.
+/// <see cref="MachineHeader"/>, which a core of protocol 3 sends on every request for a person's workspace. 4 added
+/// <see cref="SandboxStatus.Isolation"/>, <see cref="SandboxStatus.IsolationReason"/> and <see cref="SandboxStatus.Machines"/>, which a
+/// core of protocol 3 ignores.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 3;
+    public const int Current = 4;
 }
 
 /// <summary>

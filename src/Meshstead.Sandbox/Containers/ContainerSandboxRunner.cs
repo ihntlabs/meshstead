@@ -16,7 +16,8 @@ sealed class ContainerSandboxRunner(
     EgressSockets egress,
     IRunnerDelays delays,
     TimeProvider time,
-    ILogger<ContainerSandboxRunner> log) : SandboxRunner(options, delays, time, log), IHostedService
+    ILogger<ContainerSandboxRunner> log,
+    BackendChoice? choice = null) : SandboxRunner(options, delays, time, log, choice), IHostedService
 {
     private SealFlags? _seal;
 
