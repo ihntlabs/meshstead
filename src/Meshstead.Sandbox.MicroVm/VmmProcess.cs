@@ -37,9 +37,8 @@ public sealed class GuestAlreadyBoundException() : Exception("Something other th
 /// new guest in the same VMM: a guest whose agent is unbound, which anyone who can reach <c>sock/v</c> could bind. v54 has no
 /// option to exit on a reset (<c>--guest-reset-action=exit-vmm</c> is unreleased), so the VMM writes its lifecycle events to its
 /// stdout (<c>--event-monitor fd=1</c>) and this process kills it at the first <c>rebooting</c> event. The event comes from the
-/// VMM, before it rebuilds the VM; nothing a machine's guest writes reaches that stream (no serial port, no console). The probe
-/// is the exception: its serial is the VMM's stdout too, so a probe guest could write the token and get itself killed; T8 gives
-/// the probe's serial a stream of its own before it reads that serial.
+/// VMM, before it rebuilds the VM; nothing a machine's guest writes reaches that stream (no serial port, no console, the doctor's
+/// probe boot included).
 /// </para>
 /// <para>
 /// The boot's <see cref="BootSecret"/> is drawn per spawn and handed to the guest on a channel only this VM's VMM has: a small

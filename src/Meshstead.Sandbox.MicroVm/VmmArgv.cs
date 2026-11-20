@@ -27,8 +27,7 @@ public sealed record VmmSpec(
 /// <summary>
 /// The cloud-hypervisor argv of a machine (§3 of the microVM plan): exactly the root, the workspace, the layer, the boot secret's
 /// small read-only disk, one vsock, a balloon
-/// that only reports free pages, and virtio-rng. No network device, no API socket, no shared folder, and no serial or console but the
-/// probe's serial. Seccomp on. Landlock on, which cloud-hypervisor scopes itself: "r" on the kernel and the rng source, "rw" on
+/// that only reports free pages, and virtio-rng. No network device, no API socket, no shared folder, and no serial or console. Seccomp on. Landlock on, which cloud-hypervisor scopes itself: "r" on the kernel and the rng source, "rw" on
 /// EVERY disk path (the root image's too: <c>readonly=on</c> does not narrow it), "w" on the vsock socket's parent folder and "rw"
 /// on the socket. So landlock does NOT protect the shared root image: the read-only mount of <see cref="MachineFolders.Shared"/>
 /// does (T6). The VMM's lifecycle events go to its stdout (<c>--event-monitor fd=1</c>), where <see cref="VmmProcess"/> watches
@@ -71,7 +70,6 @@ public static class VmmArgv
         // Last, so the others keep their names (vdb the workspace, vdc the layer, vdd the tests' disk); the guest finds it by serial.
         disks.Add($"path={m.BootSecretImage},readonly=on,image_type=raw,serial={BootSecretSerial}");
 
-        var probe = spec.Profile == GuestProfile.Probe;
         return
         [
             MachineFolders.Hypervisor(m.VmDirectory),
@@ -87,10 +85,10 @@ public static class VmmArgv
             "--landlock",
             // Lifecycle events (no guest text) on stdout, where the launcher sees a guest reboot and ends the VMM.
             "--event-monitor", "fd=1",
-            // Nothing a guest prints reaches the host's journal: only the probe has a serial port, read for its marker alone. That
-            // serial (tty) is the VMM's stdout, which is also the event stream VmmProcess watches: guest text in it for the probe
-            // only (T8 must give the probe's serial a stream of its own before it reads it).
-            "--serial", probe ? "tty" : "off",
+            // Nothing a guest prints reaches the host, the probe's included: its marker is the agent's Hello over vsock (the
+            // doctor's check 7), not a line of text, so no guest has a serial port or a console, and nothing a guest writes can
+            // reach the VMM's stdout, the event stream VmmProcess watches.
+            "--serial", "off",
             "--console", "off",
         ];
     }
@@ -104,7 +102,6 @@ public static class VmmArgv
         // panic=-1: a guest kernel that panics reboots at once instead of spinning a vCPU forever; the reboot ends the VMM
         // (VmmProcess kills it at the reset).
         var line = "root=/dev/vda ro rootfstype=ext4 init=" + GuestInit + " quiet panic=-1"
-            + (spec.Profile == GuestProfile.Probe ? " console=ttyS0" : "")
             + " meshstead.profile=" + profile
             + " meshstead.memory=" + spec.MemoryMb.ToString(CultureInfo.InvariantCulture)
             + " meshstead.pids=" + spec.PidsLimit.ToString(CultureInfo.InvariantCulture)
