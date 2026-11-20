@@ -121,13 +121,6 @@ class Relay:
         return None, False
 
     def refuse(self, client):
-        # What the client already sent is read first, so closing does not reset the connection and lose the answer.
-        for _ in range(16):
-            try:
-                if not client.recv(CHUNK):
-                    break
-            except OSError:
-                break
         try:
             client.send(UNAVAILABLE)
             client.shutdown(socket.SHUT_WR)
