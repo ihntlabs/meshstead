@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Text;
 using Docker.DotNet;
 using Docker.DotNet.Models;
+using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Options;
 
@@ -22,27 +23,10 @@ sealed class PodmanSandboxRunner(
     TimeProvider time,
     ILogger<PodmanSandboxRunner> log) : ISandboxRunner, IHostedService
 {
-    public const string Unreachable =
-        "The container engine at Sandbox:Endpoint can't be reached. The sandbox needs rootless Podman's API socket: as the sandbox user, run systemctl --user enable --now podman.socket, and set Sandbox:Endpoint to that socket (unix:///run/user/<uid>/podman/podman.sock).";
-    public const string NotPodman =
-        "The engine at Sandbox:Endpoint is not Podman. The sandbox runs only on rootless Podman: install it (Debian/Ubuntu: sudo apt install podman uidmap passt), run systemctl --user enable --now podman.socket as the sandbox user, and set Sandbox:Endpoint to that socket.";
-    public const string NotRootless =
-        "Podman at Sandbox:Endpoint runs as root. The sandbox runs only on rootless Podman: set Sandbox:Endpoint to the sandbox user's own socket (as that user: systemctl --user enable --now podman.socket; unix:///run/user/<uid>/podman/podman.sock).";
-    public const string NoLimits =
-        "Rootless Podman can't apply the sandbox's memory and pids limits: the cgroup controllers are not delegated to the sandbox user. Delegate them (a systemd drop-in for user@.service with Delegate=memory pids cpu), then log the sandbox user in again.";
-    public const string CpuNotEnforced = "The CPU limit is not enforced: the cpu controller is not delegated to the sandbox user.";
-    public const string NoSharedDirectory = "Sandbox:SharedDirectory is required when Sandbox:Endpoint is not a unix socket.";
-
-    public static string HostDirectoryNotFull(string value) =>
-        $"Sandbox:SharedDirectoryOnHost must be a full path (it starts with /), not {value}.";
-
     /// <summary>The image label the runtime image's forwarder comes with (<c>deploy/sandbox-runtime.Dockerfile</c>).</summary>
     public const string ForwarderLabel = "meshstead.egress-forwarder";
 
     public static string NoForwarder(string image) => $"The runtime image {image} has no network forwarder. Rebuild it as the sandbox user (see the README).";
-
-    public static string ProfileNotWritable(string folder) =>
-        $"The sandbox can't write its seccomp profile into {folder}. Sandbox:SharedDirectory must be a folder the service can write; under Docker Compose it is the Podman socket's folder, mounted read-write at /run/podman.";
 
     /// <summary>
     /// Prints the process group id as seen inside the container and, after a space, the container's count of memory
@@ -89,71 +73,27 @@ sealed class PodmanSandboxRunner(
     private readonly SandboxSettings _settings = options.Value;
     private IReadOnlyList<string> _warnings = [];
     private SealFlags? _seal;
+    private PodmanBackend? _backend;
     private WorkspaceContainers? _containers;
     private Checkpoints? _checkpoints;
 
     internal SealFlags Seal => _seal ?? throw new InvalidOperationException("The sandbox runner has not started.");
     internal WorkspaceContainers Containers => _containers ?? throw new InvalidOperationException("The sandbox runner has not started.");
+    /// <summary>The container lifecycle the workspaces' machines go through.</summary>
+    internal PodmanBackend Backend => _backend ?? throw new InvalidOperationException("The sandbox runner has not started.");
     internal Checkpoints Checkpoints => _checkpoints ?? throw new InvalidOperationException("The sandbox runner has not started.");
     /// <summary>The workspaces' network sockets (the tests look at them).</summary>
     internal EgressSockets Egress => egress;
 
-    /// <summary>The startup checks. Each failure stops the host with a message that names the fix.</summary>
+    /// <summary>The startup checks (<see cref="ContainersDoctor"/>). Each failure stops the host with a message that names the fix.</summary>
     public async Task StartAsync(CancellationToken ct)
     {
-        EngineInfo info;
-        try
-        {
-            info = await engine.GetAsync(ct);
-        }
-        catch (Exception e) when (!ct.IsCancellationRequested)
-        {
-            throw new InvalidOperationException(Unreachable, e);
-        }
-        if (!info.IsPodman) throw new InvalidOperationException(NotPodman);
-        if (!info.Rootless) throw new InvalidOperationException(NotRootless);
-        if (!info.MemoryLimit || !info.PidsLimit) throw new InvalidOperationException(NoLimits);
-        if (!info.CpuLimit)
-        {
-            _warnings = [CpuNotEnforced];
-            log.LogWarning(CpuNotEnforced);
-        }
-        var profile = WriteProfile();
-        _seal = new SealFlags(_settings, info.CpuLimit, profile, egress);
-        _containers = new WorkspaceContainers(docker, _settings, _seal, egress, delays, time, log);
+        var check = await new ContainersDoctor(engine, _settings, log).CheckAsync(ct);
+        _warnings = check.Warnings;
+        _seal = new SealFlags(_settings, check.CpuLimit, check.Profile, egress);
+        _backend = new PodmanBackend(docker, _settings, _seal, delays, time, log);
+        _containers = new WorkspaceContainers(_backend, _settings, egress, delays, time, log);
         _checkpoints = new Checkpoints(docker, _settings, new HelperFlags(_settings, _seal), _containers, delays, time, log);
-    }
-
-    /// <summary>
-    /// Writes the seccomp profile into the folder the service shares with Podman, and returns where it is on both sides.
-    /// Each failure stops the host with a message that names the setting.
-    /// </summary>
-    private ProfileFile WriteProfile()
-    {
-        string directory;
-        if (!string.IsNullOrEmpty(_settings.SharedDirectory))
-            directory = Path.GetFullPath(_settings.SharedDirectory);
-        else if (Uri.TryCreate(_settings.Endpoint, UriKind.Absolute, out var endpoint) && endpoint.Scheme == "unix"
-                 && Path.GetDirectoryName(endpoint.LocalPath) is { Length: > 0 } socketFolder)
-            directory = socketFolder;
-        else
-            throw new InvalidOperationException(NoSharedDirectory);
-
-        var onHost = _settings.SharedDirectoryOnHost;
-        if (string.IsNullOrEmpty(onHost)) onHost = directory;
-        else if (!Path.IsPathFullyQualified(onHost)) throw new InvalidOperationException(HostDirectoryNotFull(onHost));
-
-        var profile = new ProfileFile(SeccompProfile.Embedded, directory, onHost, log);
-        try
-        {
-            profile.Write();
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            throw new InvalidOperationException(ProfileNotWritable(directory), e);
-        }
-        log.LogInformation("Seccomp profile written to {LocalPath}; Podman is given {HostPath}", profile.LocalPath, profile.HostPath);
-        return profile;
     }
 
     public Task StopAsync(CancellationToken ct) => Task.CompletedTask;
@@ -513,32 +453,14 @@ sealed class PodmanSandboxRunner(
     }
 
     /// <summary>
-    /// Whether the engine says the container is gone or no longer running. False when it cannot say in time: a run is
-    /// never said to be lost without that evidence. An engine error is asked again: Podman 5.7 answers 500 ("no such
-    /// container") for a container in the middle of its removal, and 404 once it is done.
+    /// Whether the backend says the machine is gone or no longer running (<see cref="PodmanBackend.IsGoneAsync"/>). False when it cannot
+    /// say in time: a run is never said to be lost without that evidence.
     /// </summary>
     private async Task<bool> ContainerGoneAsync(string workspace, string id, CancellationToken ct)
     {
-        using var grace = new CancellationTokenSource(ExitCodeWait, time);
-        using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, grace.Token);
         try
         {
-            while (true)
-            {
-                try
-                {
-                    var inspect = await docker.Containers.InspectContainerAsync(id, bound.Token);
-                    return inspect.State is { Running: false };
-                }
-                catch (DockerContainerNotFoundException)
-                {
-                    return true;
-                }
-                catch (DockerApiException)
-                {
-                    await Task.Delay(TimeSpan.FromMilliseconds(50), time, bound.Token);
-                }
-            }
+            return await Backend.IsGoneAsync(id, ct);
         }
         catch (Exception e) when (!ct.IsCancellationRequested)
         {
