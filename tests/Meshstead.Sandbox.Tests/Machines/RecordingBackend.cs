@@ -1,0 +1,202 @@
+using Meshstead.Sandbox.Abstractions;
+
+namespace Meshstead.Sandbox.Tests.Machines;
+
+/// <summary>
+/// A machine backend with no engine behind it: it keeps its machines in a table, records every call the host makes (in order, with
+/// its key arguments), does what the test tells it to, and holds the host to the seam's contract (<see cref="Audit"/>).
+/// </summary>
+internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
+{
+    private readonly object _gate = new();
+    private readonly List<string> _calls = [];
+    private readonly Dictionary<string, MachineLook> _machines = new(StringComparer.Ordinal);
+    private int _made;
+
+    /// <summary>What the host's admission holds now (the test wires it to the host under test); read when a machine is made, and by <see cref="Audit"/>.</summary>
+    public Func<IReadOnlyList<string>> Reserved { get; set; } = () => [];
+
+    /// <summary>Whether the host listens on the key's network socket now (the test wires it to the host's sockets); read as a machine is made or started.</summary>
+    public Func<string, bool> Listening { get; set; } = _ => false;
+
+    /// <summary>The difference <see cref="DifferenceAsync"/> answers; null: the machine matches.</summary>
+    public string? Difference { get; set; }
+
+    /// <summary>When set, <see cref="CreateAsync"/> throws it once the host's socket is made (the machine confirmed not running, unless <see cref="CreateLeavesRunning"/>).</summary>
+    public Exception? CreateFails { get; set; }
+
+    /// <summary>A create that throws while its machine runs: a backend breaking the contract, which <see cref="Audit"/> must catch.</summary>
+    public bool CreateLeavesRunning { get; set; }
+
+    /// <summary>When true, <see cref="StartAsync"/> answers <see cref="MachineCannotStartException"/> and the machine stays stopped.</summary>
+    public bool StartFails { get; set; }
+
+    /// <summary>When false, a stop is not confirmed and the machine keeps running.</summary>
+    public bool StopConfirms { get; set; } = true;
+
+    /// <summary>When set, <see cref="LookAsync"/> waits for it (holding whatever lock its caller holds); <see cref="LookEntered"/> says it is waiting.</summary>
+    public TaskCompletionSource? LookGate { get; set; }
+
+    public TaskCompletionSource LookEntered { get; private set; } = NewSignal();
+
+    public string Name => "recording";
+
+    public long ReserveBytes => 1024 * 1024;
+
+    public IWorkspaceStore Workspaces => this;
+
+    /// <summary>The calls since the last <see cref="Clear"/>.</summary>
+    public string[] Calls
+    {
+        get
+        {
+            lock (_gate) return [.. _calls];
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_gate) _calls.Clear();
+    }
+
+    /// <summary>
+    /// The contract breaches the host now stands on: a machine that runs while the host holds no memory for its key (the host
+    /// releases on a throw from <see cref="CreateAsync"/> or <see cref="StartAsync"/>, so either must throw only once its machine is
+    /// confirmed not running).
+    /// </summary>
+    public string[] Audit()
+    {
+        var reserved = Reserved();
+        lock (_gate)
+            return [.. _machines.Values.Where(m => m.State == MachineState.Running && !reserved.Contains(m.Key!)).Select(m => $"{m.Key} runs with no memory reserved")];
+    }
+
+    /// <summary>The key's machine stops behind the host's back (it crashed, or the engine stopped it): nothing is recorded.</summary>
+    public void StopBehindTheHost(string key)
+    {
+        lock (_gate)
+            if (_machines.TryGetValue(key, out var m)) _machines[key] = m with { State = MachineState.Stopped };
+    }
+
+    /// <summary>The machine's state, as the backend has it.</summary>
+    public MachineState? StateOf(string key)
+    {
+        lock (_gate) return _machines.TryGetValue(key, out var m) ? m.State : null;
+    }
+
+    private void Record(string call)
+    {
+        lock (_gate) _calls.Add(call);
+    }
+
+    private void Set(string key, string id, MachineState state, bool containers)
+    {
+        lock (_gate) _machines[key] = new MachineLook(id, key, state, containers, ReserveBytes);
+    }
+
+    private MachineLook? ById(string id)
+    {
+        lock (_gate) return _machines.Values.FirstOrDefault(m => m.Id == id);
+    }
+
+    public IDecision Begin(bool pass) => new Decision();
+
+    public Task<IReadOnlyList<MachineLook>> ListAsync(CancellationToken ct)
+    {
+        Record("list");
+        lock (_gate) return Task.FromResult<IReadOnlyList<MachineLook>>([.. _machines.Values]);
+    }
+
+    public async Task<MachineLook?> LookAsync(string key, CancellationToken ct)
+    {
+        Record("look");
+        if (LookGate is { } gate)
+        {
+            LookEntered.TrySetResult();
+            await gate.Task.WaitAsync(ct);
+        }
+        lock (_gate) return _machines.GetValueOrDefault(key);
+    }
+
+    public Task<MachineLook?> LookAgainAsync(MachineLook listed, CancellationToken ct)
+    {
+        Record($"look again {listed.Id}");
+        return Task.FromResult(ById(listed.Id));
+    }
+
+    public Task<string?> DifferenceAsync(MachineLook machine, MachineWant want, IDecision decision, CancellationToken ct)
+    {
+        Record($"difference {machine.Id}");
+        return Task.FromResult(Difference);
+    }
+
+    public async Task<string> CreateAsync(MachineWant want, IDecision decision, Func<Task> beforeMachine, CancellationToken ct)
+    {
+        await beforeMachine();
+        // Taken where the machine would be made: after the host's socket, which the machine binds.
+        Record($"create reserved={Reserved().Contains(want.Key)} socket={YesNo(Listening(want.Key))}");
+        var id = $"m{Interlocked.Increment(ref _made)}";
+        if (CreateFails is { } failure)
+        {
+            if (CreateLeavesRunning) Set(want.Key, id, MachineState.Running, want.Containers);
+            throw failure;
+        }
+        Set(want.Key, id, MachineState.Running, want.Containers);
+        return id;
+    }
+
+    public Task StartAsync(string id, MachineWant want, IDecision decision, CancellationToken ct)
+    {
+        Record($"start {id} socket={YesNo(Listening(want.Key))}");
+        if (StartFails) throw new MachineCannotStartException("It could not start.");
+        Set(want.Key, id, MachineState.Running, want.Containers);
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> StopConfirmedAsync(string id, string key)
+    {
+        Record($"stop {id}");
+        if (!StopConfirms) return Task.FromResult(false);
+        if (ById(id) is { } m) Set(key, id, MachineState.Stopped, m.Containers ?? false);
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> RemoveAsync(string id, string? key)
+    {
+        Record($"remove {id}");
+        lock (_gate)
+            foreach (var m in _machines.Values.Where(m => m.Id == id).ToList())
+                _machines.Remove(m.Key!);
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(ById(id) is not { State: MachineState.Running });
+
+    public Task<bool> OnlyInfrastructureAsync(string id, CancellationToken ct)
+    {
+        Record($"processes {id}");
+        return Task.FromResult(true);
+    }
+
+    public Task<bool> OutOfProcessIdsAsync(string id, long over, CancellationToken ct)
+    {
+        Record($"pids {id}");
+        return Task.FromResult(false);
+    }
+
+    public Task<IReadOnlyDictionary<string, long?>> DiskBytesAsync(IReadOnlyCollection<string> keys)
+    {
+        Record("disk");
+        return Task.FromResult<IReadOnlyDictionary<string, long?>>(keys.ToDictionary(k => k, _ => (long?)1, StringComparer.Ordinal));
+    }
+
+    Task<IReadOnlyList<string>> IWorkspaceStore.KeysAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([]);
+
+    Task IWorkspaceStore.DeleteAsync(string key, CancellationToken ct) => Task.CompletedTask;
+
+    private static string YesNo(bool value) => value ? "yes" : "no";
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class Decision : IDecision;
+}
