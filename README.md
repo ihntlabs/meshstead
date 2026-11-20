@@ -745,7 +745,7 @@ in use and removed after five idle minutes ("The workspace" below says what each
    published: the machine itself and the core's other networks can reach it, but it answers only the sandbox service's
    address, with that token. Write those six values first, then check with
    `docker compose config -q`, then `up`: every compose command, including `backup.sh`, fails until they exist. A
-   `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f` — the seal tests don't see it, and the boot unit and `backup.sh`, which pass `-f compose.yaml`, don't use it.
+   `compose.override.yaml`, if you have one, is merged automatically when you run `docker compose` without `-f`; the seal tests don't see it, and `backup.sh`, which passes `-f compose.yaml`, doesn't use it. The boot unit below passes `--project-directory` instead, which loads `compose.override.yaml` too: check that the deploy folder has none, or give the unit `-f <deploy>/compose.yaml` explicitly if you have one.
 
 7. `docker compose up -d --build`; open Admin → Sandbox; then tick `terminal`, `execute_code`, `read_file`,
    `write_file`, `list_files` and `artifact_read` for an agent.
