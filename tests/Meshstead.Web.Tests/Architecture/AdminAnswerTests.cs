@@ -137,6 +137,8 @@ public class AdminAnswerTests
             "A fixed hint written by the build (AdminToolsEndpoint.SearchNotSetUp) that says how to turn a tool on, set only while the org has not chosen a search service: never a person's text."),
         new("SandboxView", "Problem", ["GET /api/admin/sandbox"],
             "Why the sandbox could not be reached: the sandbox host's own error words or a fixed sentence, from the status call. An operating fact about the sandbox, which carries nothing of a chat or a job."),
+        new("SandboxView", "IsolationReason", ["GET /api/admin/sandbox"],
+            "The one sentence the sandbox gives for what its machines are (the doctor's fixed sentence, such as \"microVMs are not set up on this computer\", or that every check passed): an operating fact about the sandbox, which carries nothing of a chat or a job."),
         new("WorkspaceNetworkView", "ByName", ["GET /api/admin/sandbox"],
             "The display name of the admin who last turned the org's workspace network on or off (\"Someone\" when they are gone): decision 5 lets an admin see whose a thing is, as OwnerName does."),
         new("SandboxView", "Warnings", ["GET /api/admin/sandbox"],
