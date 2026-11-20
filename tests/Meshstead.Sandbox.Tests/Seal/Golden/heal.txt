@@ -1,0 +1,26 @@
+== the service starts
+containers.ListContainersAsync({"All":true,"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+volumes.ListAsync({"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+== the first command, whose new machine stops before the command runs
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> not found
+images.InspectImageAsync(<image>, ~) -> ok
+volumes.InspectAsync(<prefix>-<p-person>, ~) -> not found
+volumes.CreateAsync({"Name":"<prefix>-<p-person>","Driver":"","Labels":{"meshstead.sandbox.owner":"<prefix>","meshstead.workspace":"<p-person>"}}, ~) -> ok
+containers.CreateContainerAsync(<prefix>-<p-person> image=<image> role=workspace user=0:0 cmd=/usr/local/libexec/meshstead/meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py ro=False net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:rw bind:<egress>/<p-person>:/run/meshstead:ro bind:<shared>/etc-hosts-b69b2c741be48691:/etc/hosts:ro bind:<shared>/etc-hostname-d906aecb61d076a9:/etc/hostname:ro bind:<shared>/run-containerenv-e3b0c44298fc1c14:/run/.containerenv:ro] socket=yes #5cd64690, ~) -> @<prefix>-<p-person>
+containers.InspectContainerAsync(@<prefix>-<p-person>, ~) -> created
+containers.StartContainerAsync(@<prefix>-<p-person>, {}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"0:0","Privileged":false,"TTY":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"","Cmd":["/usr/local/libexec/meshstead/agent-dirs"]}, ~) -> error 500
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","echo healed"]}, ~) -> error 500
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> exited
+containers.RemoveContainerAsync(@<prefix>-<p-person>, {"Force":true}, ~) -> ok
+images.InspectImageAsync(<image>, ~) -> ok
+volumes.InspectAsync(<prefix>-<p-person>, ~) -> ok
+containers.CreateContainerAsync(<prefix>-<p-person> image=<image> role=workspace user=0:0 cmd=/usr/local/libexec/meshstead/meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py ro=False net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:rw bind:<egress>/<p-person>:/run/meshstead:ro bind:<shared>/etc-hosts-b69b2c741be48691:/etc/hosts:ro bind:<shared>/etc-hostname-d906aecb61d076a9:/etc/hostname:ro bind:<shared>/run-containerenv-e3b0c44298fc1c14:/run/.containerenv:ro] socket=yes #5cd64690, ~) -> @<prefix>-<p-person>#2
+containers.InspectContainerAsync(@<prefix>-<p-person>#2, ~) -> created
+containers.StartContainerAsync(@<prefix>-<p-person>#2, {}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<p-person>#2, {"User":"0:0","Privileged":false,"TTY":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"","Cmd":["/usr/local/libexec/meshstead/agent-dirs"]}, ~) -> x1
+exec.StartContainerExecAsync(x1, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x1, ~) -> exit 0
+exec.CreateContainerExecAsync(@<prefix>-<p-person>#2, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","echo healed"]}, ~) -> x2
+exec.StartContainerExecAsync(x2, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x2, ~) -> exit 0

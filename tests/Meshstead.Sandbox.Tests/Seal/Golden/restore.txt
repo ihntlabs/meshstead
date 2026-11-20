@@ -1,0 +1,64 @@
+== the service starts
+containers.ListContainersAsync({"All":true,"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+volumes.ListAsync({"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> not found
+images.InspectImageAsync(<image>, ~) -> ok
+volumes.InspectAsync(<prefix>-<p-person>, ~) -> not found
+volumes.CreateAsync({"Name":"<prefix>-<p-person>","Driver":"","Labels":{"meshstead.sandbox.owner":"<prefix>","meshstead.workspace":"<p-person>"}}, ~) -> ok
+containers.CreateContainerAsync(<prefix>-<p-person> image=<image> role=workspace user=0:0 cmd=/usr/local/libexec/meshstead/meshstead-egress -I -S /usr/local/libexec/meshstead/egress.py ro=False net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:rw bind:<egress>/<p-person>:/run/meshstead:ro bind:<shared>/etc-hosts-b69b2c741be48691:/etc/hosts:ro bind:<shared>/etc-hostname-d906aecb61d076a9:/etc/hostname:ro bind:<shared>/run-containerenv-e3b0c44298fc1c14:/run/.containerenv:ro] socket=yes #5cd64690, ~) -> @<prefix>-<p-person>
+containers.InspectContainerAsync(@<prefix>-<p-person>, ~) -> created
+containers.StartContainerAsync(@<prefix>-<p-person>, {}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"0:0","Privileged":false,"TTY":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"","Cmd":["/usr/local/libexec/meshstead/agent-dirs"]}, ~) -> x1
+exec.StartContainerExecAsync(x1, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x1, ~) -> exit 0
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","echo a > f"]}, ~) -> x2
+exec.StartContainerExecAsync(x2, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x2, ~) -> exit 0
+== a command that asks for a checkpoint
+volumes.InspectAsync(<prefix>-<p-person>, ~) -> ok
+volumes.InspectAsync(<prefix>-ckpt-<p-person>, ~) -> not found
+volumes.CreateAsync({"Name":"<prefix>-ckpt-<p-person>","Driver":"","Labels":{"meshstead.sandbox.owner":"<prefix>","meshstead.workspace":"<p-person>"}}, ~) -> ok
+containers.CreateContainerAsync(<prefix>-helper-<p-person>-<guid> image=<image> role=helper user=0:0 cmd=sh -c <text #8d977dcf> sh <checkpoint> new 10 10080 ro=True net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:ro volume:<prefix>-ckpt-<p-person>:/checkpoints:rw] socket=- #fffad921, ~) -> @<prefix>-helper-<p-person>-<guid>
+containers.StartContainerAsync(@<prefix>-helper-<p-person>-<guid>, {}, ~) -> ok
+containers.WaitContainerAsync(@<prefix>-helper-<p-person>-<guid>, ~) -> exit 0
+containers.RemoveContainerAsync(@<prefix>-helper-<p-person>-<guid>, {"Force":true}, ~) -> ok
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> running
+images.InspectImageAsync(<image>, ~) -> ok
+containers.GetContainerStatsAsync(@<prefix>-<p-person>, {"Stream":false,"OneShot":true}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","/bin/bash","-c","<text #461ebf76>","bash","200000"]}, ~) -> x3
+exec.StartContainerExecAsync(x3, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x3, ~) -> exit 0
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> running
+images.InspectImageAsync(<image>, ~) -> ok
+containers.GetContainerStatsAsync(@<prefix>-<p-person>, {"Stream":false,"OneShot":true}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","echo b > f"]}, ~) -> x4
+exec.StartContainerExecAsync(x4, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x4, ~) -> exit 0
+== the checkpoint restored, the machine kept
+volumes.InspectAsync(<prefix>-ckpt-<p-person>, ~) -> ok
+containers.CreateContainerAsync(<prefix>-helper-<p-person>-<guid> image=<image> role=helper user=0:0 cmd=test -f /checkpoints/<checkpoint>.tar.gz ro=True net=none cpus=2000000000 mounts=[volume:<prefix>-ckpt-<p-person>:/checkpoints:ro] socket=- #7e23d596, ~) -> @<prefix>-helper-<p-person>-<guid>#2
+containers.StartContainerAsync(@<prefix>-helper-<p-person>-<guid>#2, {}, ~) -> ok
+containers.WaitContainerAsync(@<prefix>-helper-<p-person>-<guid>#2, ~) -> exit 0
+containers.RemoveContainerAsync(@<prefix>-helper-<p-person>-<guid>#2, {"Force":true}, ~) -> ok
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> running
+containers.StopContainerAsync(@<prefix>-<p-person>, {"WaitBeforeKillSeconds":5}, ~) -> ok
+containers.InspectContainerAsync(@<prefix>-<p-person>, ~) -> exited
+containers.CreateContainerAsync(<prefix>-helper-<p-person>-<guid> image=<image> role=helper user=0:0 cmd=sh -c <text #8d977dcf> sh undo-<checkpoint> new 0 10080 ro=True net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:ro volume:<prefix>-ckpt-<p-person>:/checkpoints:rw] socket=- #4d78b250, ~) -> @<prefix>-helper-<p-person>-<guid>#3
+containers.StartContainerAsync(@<prefix>-helper-<p-person>-<guid>#3, {}, ~) -> ok
+containers.WaitContainerAsync(@<prefix>-helper-<p-person>-<guid>#3, ~) -> exit 0
+containers.RemoveContainerAsync(@<prefix>-helper-<p-person>-<guid>#3, {"Force":true}, ~) -> ok
+containers.CreateContainerAsync(<prefix>-helper-<p-person>-<guid> image=<image> role=helper user=0:0 cmd=sh -c <text #5212a10d> sh <checkpoint> ro=True net=none cpus=2000000000 mounts=[volume:<prefix>-<p-person>:/workspace:rw volume:<prefix>-ckpt-<p-person>:/checkpoints:ro] socket=- #9a0f3186, ~) -> @<prefix>-helper-<p-person>-<guid>#4
+containers.StartContainerAsync(@<prefix>-helper-<p-person>-<guid>#4, {}, ~) -> ok
+containers.WaitContainerAsync(@<prefix>-helper-<p-person>-<guid>#4, ~) -> exit 0
+containers.RemoveContainerAsync(@<prefix>-helper-<p-person>-<guid>#4, {"Force":true}, ~) -> ok
+== the next command
+containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> exited
+images.InspectImageAsync(<image>, ~) -> ok
+containers.StartContainerAsync(@<prefix>-<p-person>, {}, ~) -> ok
+containers.InspectContainerAsync(@<prefix>-<p-person>, ~) -> running
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"0:0","Privileged":false,"TTY":false,"AttachStdin":false,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"","Cmd":["/usr/local/libexec/meshstead/agent-dirs"]}, ~) -> x5
+exec.StartContainerExecAsync(x5, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x5, ~) -> exit 0
+exec.CreateContainerExecAsync(@<prefix>-<p-person>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","cat f"]}, ~) -> x6
+exec.StartContainerExecAsync(x6, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x6, ~) -> exit 0
