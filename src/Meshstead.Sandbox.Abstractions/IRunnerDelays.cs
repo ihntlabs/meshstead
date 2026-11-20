@@ -22,6 +22,24 @@ public interface IRunnerDelays
     Task BeforeHelloAsync() => Task.CompletedTask;
     /// <summary>After a microVM's VMM has been reaped, before its end is logged by cause. Tests hold it while the machine gets a new VMM.</summary>
     Task BeforeEndLoggedAsync() => Task.CompletedTask;
+    /// <summary>
+    /// At each step of a copy of a microVM's workspace (an undo point, a restore), under its key's lock. A hold at <see cref="CopyStep.Ready"/>
+    /// counts against the copy's bound (it keeps a copy running); one at a later step does not (a test stops the service there).
+    /// </summary>
+    Task AtCopyStepAsync(CopyStep step) => Task.CompletedTask;
+}
+
+/// <summary>The steps of a copy of a microVM's workspace (<see cref="IRunnerDelays.AtCopyStepAsync"/>).</summary>
+public enum CopyStep
+{
+    /// <summary>The guest's workspace is frozen (or its machine is not running), and nothing is copied yet.</summary>
+    Ready,
+    /// <summary>The copy is in its <c>.partial</c> file.</summary>
+    Copied,
+    /// <summary>The <c>.partial</c> file is on the disk.</summary>
+    Synced,
+    /// <summary>The copy has its own name.</summary>
+    Renamed,
 }
 
 public sealed class NoRunnerDelays : IRunnerDelays

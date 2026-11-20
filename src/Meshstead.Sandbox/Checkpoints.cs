@@ -177,6 +177,13 @@ sealed class Checkpoints(
                     if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
                     return false;
                 }
+                if (restored.Outcome == RestoreOutcome.Failed)
+                {
+                    // Nothing of the workspace was changed, so the copy this restore wrote holds its files as they are: no way back is needed.
+                    log.LogError("Restore in {Workspace}: putting the checkpoint back failed, exit {ExitCode}; nothing was changed", workspace, restored.ExitCode);
+                    if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
+                    throw new CheckpointFailedException(NothingRestored);
+                }
                 if (restored.Outcome != RestoreOutcome.Restored)
                 {
                     log.LogError("Restore in {Workspace}: unpacking failed, exit {ExitCode}", workspace, restored.ExitCode);

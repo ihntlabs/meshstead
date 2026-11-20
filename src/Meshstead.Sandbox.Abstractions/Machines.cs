@@ -78,6 +78,8 @@ public enum RestoreOutcome
     NotThere,
     /// <summary>Putting it back started and did not finish: the workspace's files were changed.</summary>
     HalfRestored,
+    /// <summary>Putting it back failed before anything of the workspace was changed: its files are as they were.</summary>
+    Failed,
 }
 
 /// <summary>A restore's outcome, and the exit code of what ran it (for the logs).</summary>
