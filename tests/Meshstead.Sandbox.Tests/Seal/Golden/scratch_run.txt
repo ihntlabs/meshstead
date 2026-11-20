@@ -1,0 +1,24 @@
+== the service starts
+containers.ListContainersAsync({"All":true,"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+volumes.ListAsync({"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
+== a scratch run, gone with its run
+containers.InspectContainerAsync(<prefix>-<s-run>, ~) -> not found
+images.InspectImageAsync(<image>, ~) -> ok
+volumes.InspectAsync(<prefix>-<s-run>, ~) -> not found
+volumes.CreateAsync({"Name":"<prefix>-<s-run>","Driver":"","Labels":{"meshstead.sandbox.owner":"<prefix>","meshstead.workspace":"<s-run>"}}, ~) -> ok
+containers.CreateContainerAsync(<prefix>-<s-run> image=<image> role=workspace user=10001:10001 cmd=tail -f /dev/null ro=True net=none cpus=2000000000 mounts=[volume:<prefix>-<s-run>:/workspace:rw] socket=- #c43a5055, ~) -> @<prefix>-<s-run>
+containers.InspectContainerAsync(@<prefix>-<s-run>, ~) -> created
+containers.StartContainerAsync(@<prefix>-<s-run>, {}, ~) -> ok
+exec.CreateContainerExecAsync(@<prefix>-<s-run>, {"User":"10001:10001","Privileged":false,"TTY":false,"AttachStdin":true,"AttachStderr":true,"AttachStdout":true,"DetachKeys":"","WorkingDir":"/workspace","Cmd":["/bin/sh","-c","<text #4da0d88e>","<t<60>s","bash","--noprofile","--norc","-c","echo hi"]}, ~) -> x1
+exec.StartContainerExecAsync(x1, {"Detach":false,"TTY":false}, ~) -> stream
+exec.InspectContainerExecAsync(x1, ~) -> exit 0
+containers.InspectContainerAsync(<prefix>-<s-run>, ~) -> running
+containers.RemoveContainerAsync(@<prefix>-<s-run>, {"Force":true}, ~) -> ok
+volumes.RemoveAsync(<prefix>-<s-run>, True, ~) -> ok
+volumes.RemoveAsync(<prefix>-ckpt-<s-run>, True, ~) -> not found
+== an idle pass sweeps a stray scratch volume
+containers.ListContainersAsync({"All":true,"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, -) -> []
+volumes.ListAsync({"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, -) -> [<prefix>-<s-stray>]
+containers.InspectContainerAsync(<prefix>-<s-stray>, -) -> not found
+volumes.RemoveAsync(<prefix>-<s-stray>, True, ~) -> ok
+volumes.RemoveAsync(<prefix>-ckpt-<s-stray>, True, ~) -> not found
