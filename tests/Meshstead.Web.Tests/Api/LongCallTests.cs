@@ -13,7 +13,7 @@ namespace Meshstead.Web.Tests.Api;
 /// <summary>
 /// A long tool call (a command) keeps its turn alive while it runs: the step that sends it stores when it must end
 /// (<see cref="TurnRecord.CallsEndBy"/>), and the lease runs to then. The agent's command time is unset, so a long call's
-/// budget is 180 + 30 = 210 s, and the step's calls end by the decision + 60 (start window) + 210 + 30 (margin) = 300 s.
+/// budget is 180 + 45 = 225 s, and the step's calls end by the decision + 60 (start window) + 225 + 30 (margin) = 315 s.
 /// Without that, the test host's lease is 180 s from the decision (timeout 120 s + 60 s), so every "not closed" check
 /// here is made after 180 s. The host's clock is moved by the test (<see cref="TestClock"/>); its timers run in real
 /// time, so a tool's own timeout never fires here: the tools are held and let go by hand.
@@ -33,7 +33,7 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     private static readonly string[] AgentTools = ["held_tool", "list_add", "long_ask_tool", "long_tool"];
-    private static readonly TimeSpan Seconds210 = TimeSpan.FromSeconds(210);
+    private static readonly TimeSpan Seconds225 = TimeSpan.FromSeconds(225);
 
     private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
 
@@ -102,17 +102,17 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         var decided = await AskAsync(fam, f.Tools.Long.Gate, 1, new FakeCall("c1", "long_tool", "{}"));
         var turn = decided.TurnId;
 
-        decided.CallsEndBy.ShouldBe(decided.At + TimeSpan.FromSeconds(300));
+        decided.CallsEndBy.ShouldBe(decided.At + TimeSpan.FromSeconds(315));   // 60 to start + 225 budget + 30 margin
         var record = await RecordAsync(turn);
-        record.CallsEndBy.ShouldBe(decided.At + TimeSpan.FromSeconds(300));
-        record.OpenCalls.ShouldHaveSingleItem().BudgetSeconds.ShouldBe(210);
+        record.CallsEndBy.ShouldBe(decided.At + TimeSpan.FromSeconds(315));
+        record.OpenCalls.ShouldHaveSingleItem().BudgetSeconds.ShouldBe(225);
 
         MoveTo(decided.At, 200);
         var tracked = await CheckAsync(fam.GThread, turn);
         await ShouldBeRunningAsync(fam.GThread, turn);
         // The watchdog looks again when the calls' time is up, not when the old lease would have ended.
         tracked.Scheduled.Envelopes().Where(e => e.Message is CheckTurn).ShouldHaveSingleItem()
-            .ScheduledTime.ShouldBe(decided.At + TimeSpan.FromSeconds(300));
+            .ScheduledTime.ShouldBe(decided.At + TimeSpan.FromSeconds(315));
 
         MoveTo(decided.At, 290);
         await CheckAsync(fam.GThread, turn);
@@ -174,12 +174,12 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         var decided = await AskAsync(fam, f.Tools.Long.Gate, 1, new FakeCall("c1", "long_tool", "{}"));
 
-        MoveTo(decided.At, 299);
+        MoveTo(decided.At, 314);
         await CheckAsync(fam.GThread, decided.TurnId);
         await ShouldBeRunningAsync(fam.GThread, decided.TurnId);
 
         // Nothing came back: the call is past the time it was given.
-        MoveTo(decided.At, 301);
+        MoveTo(decided.At, 316);
         await CheckAsync(fam.GThread, decided.TurnId);
         await ShouldBeClosedAsync(fam.GThread, decided.TurnId);
 
@@ -228,9 +228,9 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var sent = await RunAsync(fam.GThread);
-        sent.Select(m => m.BudgetSeconds).ShouldBe([210, null]);
+        sent.Select(m => m.BudgetSeconds).ShouldBe([225, null]);
         // And the tool is told, through its call's scope.
-        f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(Seconds210);
+        f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(Seconds225);
         f.Tools.Held.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(TimeSpan.FromSeconds(60));
 
         await UpdateAgentAsync(fam.Jeff, 600);
@@ -258,11 +258,11 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         });
         await f.Tools.LongAsk.Gate.WaitForStartsAsync(1);
         var grant = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
-        grant.CallsEndBy.ShouldBe(grant.At + TimeSpan.FromSeconds(300));
+        grant.CallsEndBy.ShouldBe(grant.At + TimeSpan.FromSeconds(315));
 
         f.Tools.Held.Gate.Release();
         await EventuallyAsync(async () => (await RecordAsync(turn)).OpenCalls.Count == 1, "held_tool's result");
-        (await RecordAsync(turn)).CallsEndBy.ShouldBe(grant.At + TimeSpan.FromSeconds(300));
+        (await RecordAsync(turn)).CallsEndBy.ShouldBe(grant.At + TimeSpan.FromSeconds(315));
 
         MoveTo(grant.At, 200);
         await CheckAsync(fam.GThread, turn);
@@ -271,12 +271,12 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnWaiting>().ShouldHaveSingleItem();
         await ShouldBeRunningAsync(fam.GThread, turn);
 
-        // Past what the decision allowed (its + 300 s is the grant's + 270 s): only the grant keeps it.
+        // Still inside the grant's + 315 s (the decision's + 345 s), so it runs; past it, the watchdog closes it.
         MoveTo(grant.At, 290);
         await CheckAsync(fam.GThread, turn);
         await ShouldBeRunningAsync(fam.GThread, turn);
 
-        MoveTo(grant.At, 301);
+        MoveTo(grant.At, 316);
         await CheckAsync(fam.GThread, turn);
         await ShouldBeClosedAsync(fam.GThread, turn);
     }
@@ -305,7 +305,7 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
 
         var sent = await GrantAsync(fam.GThread);
         sent.Approved.ShouldBeTrue();
-        sent.BudgetSeconds.ShouldBe(210);
+        sent.BudgetSeconds.ShouldBe(225);
 
         await UpdateAgentAsync(fam.Jeff, 600);
         (await GrantAsync(fam.PJThread)).BudgetSeconds.ShouldBe(630);
@@ -358,16 +358,16 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         var handling = HandleAsync(call, clock);
         await f.Tools.Long.Gate.WaitForStartsAsync(1);
         f.Tools.Long.Gate.Calls.ShouldHaveSingleItem().Budget.ShouldBe(ToolRegistry.DefaultLongBudget);
-        ToolRegistry.DefaultLongBudget.ShouldBe(Seconds210);
+        ToolRegistry.DefaultLongBudget.ShouldBe(Seconds225);
 
-        MoveTo(clock, start, 209);
+        MoveTo(clock, start, 224);
         StillRunning(handling);
 
-        MoveTo(clock, start, 211);
+        MoveTo(clock, start, 226);
         f.Tools.Long.Gate.Cancelled.ShouldBe(1, "the budget's timer fired and cancelled the call");
         var reply = (await handling.WaitAsync(TimeSpan.FromSeconds(10))).ShouldBeOfType<ToolExecuted>();
         reply.Outcome.ShouldBe(ToolOutcome.Failed);
-        reply.Content.ShouldBe("long_tool did not finish within 210 seconds and may still have made its change. Check before trying again.");
+        reply.Content.ShouldBe("long_tool did not finish within 225 seconds and may still have made its change. Check before trying again.");
     }
 
     [Fact]
@@ -461,7 +461,7 @@ public class LongCallTests(MeshsteadFixture f) : IAsyncLifetime
         var (room, jeff) = (fam.G, fam.Jeff);
         var message = new ExecuteTool(fam.GThread, turn, 1, new ToolCall("c1", "long_tool", "{}"),
             new TurnContextWire(Guid.NewGuid(), room, fam.GThread, jeff, [jeff], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1),
-            BudgetSeconds: 210);
+            BudgetSeconds: 225);
         f.CommitFailure.Arm(e => e is TurnStepRetried r && r.TurnId == turn);
         var writer = f.Host.Services.GetRequiredService<TurnWriter>();
 

@@ -21,14 +21,29 @@ public static class ListCheckpointsEndpoint
     /// The thread's checkpoints that the caller may see, newest first, at most ten, each with what the caller may do with
     /// it and what an undo would take with it. A person's own workspace is listed only to that person. A 404 problem (from
     /// <see cref="LoadAsync"/>) unless the caller is in the thread's room.
+    /// <para>
+    /// A checkpoint's change details (the filenames and the count) are filled only when the caller may read the workspace
+    /// <em>as it is now</em> — the recorded scope put them on the list, but the taint read decides what they are shown of its
+    /// files. A failure hides the details alone: the generic card and the undo affordance stay exactly as they were.
+    /// </para>
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/checkpoints")]
     public static async Task<IReadOnlyList<CheckpointView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Person caller,
-        IQuerySession session, CheckpointStore checkpoints, CancellationToken ct)
+        IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots, ILoggerFactory logs, CancellationToken ct)
     {
+        var log = logs.CreateLogger("Meshstead.Web.Chat.ListCheckpoints");
         var listed = await checkpoints.ListForThreadAsync(threadId, new PersonId(caller.Id), ct);
         if (listed.Count == 0) return [];
         var names = await CheckpointAnswers.NamesAsync(session, thread.OrgId, ct);
-        return listed.Select(c => CheckpointView.For(c, names)).ToList();
+        var org = await snapshots.GetAsync(new OrgId(thread.OrgId), ct);
+        var viewer = new PersonId(caller.Id);
+        var views = new List<CheckpointView>(listed.Count);
+        foreach (var info in listed)
+        {
+            var includeDetails = Scope.TryParse(info.Checkpoint.Scope, out var scope)
+                && await Workspaces.ViewerMayReadAsync(new Workspace(info.Checkpoint.Workspace, scope), viewer, org, session, ct, log);
+            views.Add(CheckpointView.For(info, names, includeDetails));
+        }
+        return views;
     }
 }

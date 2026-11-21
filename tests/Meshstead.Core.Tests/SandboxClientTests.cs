@@ -177,6 +177,22 @@ public class SandboxClientTests
     }
 
     [Fact]
+    public async Task a_sandbox_from_before_manifests_has_none_and_one_that_is_down_says_so()
+    {
+        // A sandbox of protocol 4 has no manifest route: its 404 is "no manifest", not an error, and the turn is left unmeasured.
+        (await Client(Answering(_ => new HttpResponseMessage(HttpStatusCode.NotFound))).ManifestAsync(Workspace, default)).ShouldBeNull();
+        // One that answers but fails the walk says so: the change goes ahead, unmeasured.
+        var manifest = new WorkspaceManifest([new ManifestEntry("file", 3, 1, 2, 420, "a.txt", null)], TooMany: false);
+        var answered = await Client(Answering(_ => Json(HttpStatusCode.OK, manifest))).ManifestAsync(Workspace, default);
+        answered.ShouldNotBeNull();
+        answered.TooMany.ShouldBeFalse();
+        answered.Entries.ShouldBe(manifest.Entries);
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(
+            () => Client(Answering(_ => Problem(HttpStatusCode.InternalServerError, "x"))).ManifestAsync(Workspace, default));
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
+    [Fact]
     public async Task a_404_where_none_is_expected_is_a_refusal()
     {
         var client = Client(Answering(_ => Problem(HttpStatusCode.NotFound, "Something the sandbox said.")));
@@ -375,6 +391,25 @@ public class SandboxClientTests
     }
 
     [Fact]
+    public async Task a_manifest_has_15_seconds()
+    {
+        // The worst case: a first change waits out the sandbox's own 10 s manifest bound plus the answer's travel. 15 s is the
+        // same margin the fingerprint has; past it the change goes ahead unmeasured rather than waiting for ever.
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+
+        var manifest = await StartAndWaitUntilSent(stub, () => client.ManifestAsync(Workspace, default));
+        clock.Advance(TimeSpan.FromSeconds(14));
+        await Task.Delay(50);
+        manifest.IsCompleted.ShouldBeFalse();
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => manifest.WaitAsync(TimeSpan.FromSeconds(10)));
+        ex.Message.ShouldBe("The sandbox took too long to answer.");
+    }
+
+    [Fact]
     public async Task a_restore_has_three_minutes()
     {
         const int seconds = 180;
@@ -480,6 +515,7 @@ public class SandboxClientTests
         [nameof(ISandboxClient.RestoreAsync)] = (c, w) => c.RestoreAsync(w, CheckpointId.ForTurn(Guid.NewGuid()), true, default),
         [nameof(ISandboxClient.ExportAsync)] = (c, w) => c.ExportAsync(w, "a.png", 10, default),
         [nameof(ISandboxClient.FingerprintAsync)] = (c, w) => c.FingerprintAsync(w, default),
+        [nameof(ISandboxClient.ManifestAsync)] = async (c, w) => await c.ManifestAsync(w, default),
         [nameof(ISandboxClient.UsageAsync)] = (c, w) => c.UsageAsync(w, default),
         [nameof(ISandboxClient.ZipAsync)] = (c, w) => c.ZipAsync(w, default),
         [nameof(ISandboxClient.StopAsync)] = (c, w) => c.StopAsync(w, default),

@@ -129,6 +129,33 @@ public static class SandboxProtocol
 /// </summary>
 public sealed record WorkspaceUsage(long Files, long Bytes, bool Cut);
 
+/// <summary>The values of <see cref="ManifestEntry.Type"/>.</summary>
+public static class ManifestKinds
+{
+    public const string File = "file";
+    public const string Dir = "dir";
+    public const string Link = "link";
+    public const string Other = "other";
+    /// <summary>A folder the manifest does not track (one of the fixed ignored names): listed once, never descended.</summary>
+    public const string Untracked = "untracked";
+}
+
+/// <summary>
+/// One entry of a workspace's <see cref="WorkspaceManifest"/>, as the fixed script in the workspace's machine listed it (never a
+/// read by the service itself). <see cref="Size"/> is set for files (and other non-folder kinds that carry one); folders and
+/// links carry none. Times are nanoseconds since the epoch, as <c>stat</c> gives them; <see cref="Mode"/> is the permission
+/// bits. <see cref="LinkTarget"/> is a link's own target, never followed.
+/// </summary>
+public sealed record ManifestEntry(string Type, long? Size, long MtimeNs, long CtimeNs, uint Mode, string Path, string? LinkTarget);
+
+/// <summary>
+/// What the manifest route answers: every entry under a workspace's <c>/workspace</c> (files, folders, links, anything else,
+/// and one untracked entry per pruned folder), sorted by path (ordinal). <see cref="TooMany"/>: the workspace holds more than
+/// <see cref="SandboxLimits.MaxManifestEntries"/> entries or the listing ran past the output cap, so the answer is no usable
+/// manifest: the core leaves the turn unmeasured rather than diff a partial tree.
+/// </summary>
+public sealed record WorkspaceManifest(IReadOnlyList<ManifestEntry> Entries, bool TooMany);
+
 /// <summary>The ids (<see cref="CheckpointId.IsValid"/>) of the checkpoints to delete, at most <see cref="SandboxLimits.MaxCheckpointIds"/>.</summary>
 public sealed record DeleteCheckpointsRequest(IReadOnlyList<string> Ids);
 
@@ -146,6 +173,10 @@ public static class SandboxLimits
     public const int MaxFingerprintEntries = 200_000;
     /// <summary>The longest a fingerprint may take, in milliseconds; past it there is none.</summary>
     public const int FingerprintMilliseconds = 10_000;
+    /// <summary>A workspace with more entries than this has no usable manifest (<see cref="WorkspaceManifest"/>): the turn is left unmeasured.</summary>
+    public const int MaxManifestEntries = 10_000;
+    /// <summary>The longest a manifest may take, in milliseconds; past it there is none.</summary>
+    public const int ManifestMilliseconds = 10_000;
     /// <summary>The largest file an export copies out of a workspace's outputs folder (100 MiB).</summary>
     public const int MaxExportBytes = 104_857_600;
     /// <summary>An export's whole budget: the wait for the workspace and the copy.</summary>

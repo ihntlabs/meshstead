@@ -102,6 +102,10 @@ public sealed class SandboxSettings
     public int FingerprintEntries { get; set; } = Protocol.SandboxLimits.MaxFingerprintEntries;
     /// <summary>The longest a fingerprint may take, waiting for the container included.</summary>
     public int FingerprintMilliseconds { get; set; } = Protocol.SandboxLimits.FingerprintMilliseconds;
+    /// <summary>A workspace with more entries than this has no usable manifest (<see cref="Protocol.WorkspaceManifest"/>).</summary>
+    public int ManifestEntries { get; set; } = Protocol.SandboxLimits.MaxManifestEntries;
+    /// <summary>The longest a manifest may take, waiting for the machine included.</summary>
+    public int ManifestMilliseconds { get; set; } = Protocol.SandboxLimits.ManifestMilliseconds;
     /// <summary>
     /// The most bytes of file content a workspace's zip may hold, at most <see cref="Protocol.SandboxLimits.MaxZipBytes"/>
     /// (a larger value counts as that). Under 1 stops startup. Both the count before the zip and the zip itself are held to it.

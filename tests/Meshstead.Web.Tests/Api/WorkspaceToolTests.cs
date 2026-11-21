@@ -33,7 +33,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>A call as the agent module would send it, for <paramref name="speaker"/> speaking to <paramref name="audience"/>.</summary>
     private static ExecuteTool Call(Guid org, Guid room, Guid thread, Guid speaker, Guid[] audience, string tool, string args,
-        Guid? turn = null, string callId = "c1", int? budget = 210, DateTimeOffset? startBy = null)
+        Guid? turn = null, string callId = "c1", int? budget = 225, DateTimeOffset? startBy = null)
     {
         var t = turn ?? Guid.NewGuid();
         return new ExecuteTool(thread, t, 1, new ToolCall(callId, tool, args),
@@ -42,7 +42,7 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     private async Task<ExecuteTool> PrivateCallAsync(Family fam, string args, string tool = "terminal", Guid? turn = null, string callId = "c1",
-        int? budget = 210, DateTimeOffset? startBy = null) =>
+        int? budget = 225, DateTimeOffset? startBy = null) =>
         Call(await OrgAsync(fam.PJThread), fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], tool, args, turn, callId, budget, startBy);
 
     private async Task<ExecuteTool> SharedRoomCallAsync(Family fam, string args, string tool = "terminal") =>
@@ -312,22 +312,22 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         // A timed-out run says the command's own time, so each case shows both numbers.
         Sandbox.OnRun = (_, _) => new RunResult(124, "", "", RunEnd.TimedOut, false);
 
-        var unset = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c1", budget: 210));
-        var longest = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c2", budget: 630));
-        var tooLong = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":9999}""", callId: "c3", budget: 210));
-        var asked = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}""", callId: "c4", budget: 210));
-        var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c5", budget: 630));
+        var unset = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c1", budget: 225));
+        var longest = await ExecutedAsync(await PrivateCallAsync(fam, Ls, callId: "c2", budget: 645));
+        var tooLong = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":9999}""", callId: "c3", budget: 225));
+        var asked = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"ls","timeout_seconds":60}""", callId: "c4", budget: 225));
+        var code = await ExecutedAsync(await PrivateCallAsync(fam, """{"language":"python","code":"1"}""", tool: "execute_code", callId: "c5", budget: 645));
 
         unset.Content.ShouldBe("exit 124 (timed out after 180 seconds)" + NoNetwork);
-        longest.Content.ShouldBe("exit 124 (timed out after 600 seconds)" + NoNetwork);
+        longest.Content.ShouldBe("exit 124 (timed out after 585 seconds)" + NoNetwork);   // the 630 s tool cap less the 45 s overhead
         asked.Content.ShouldBe("exit 124 (timed out after 60 seconds)" + NoNetwork);
-        code.Content.ShouldBe("exit 124 (timed out after 600 seconds)" + NoNetwork);
+        code.Content.ShouldBe("exit 124 (timed out after 585 seconds)" + NoNetwork);
         tooLong.Outcome.ShouldBe(ToolOutcome.Failed);
         tooLong.Content.ShouldBe("\"timeout_seconds\" must be from 1 to 180.");
         // The sandbox is given the command's time plus 20 s: one deadline for the whole request, its checkpoint included.
-        Sandbox.Runs.Select(r => r.Request.TimeoutSeconds).ShouldBe([200, 620, 80, 620]);
+        Sandbox.Runs.Select(r => r.Request.TimeoutSeconds).ShouldBe([200, 605, 80, 605]);
         // The command itself may run only its own time: the 20 s are for the checkpoint and the wait, never for it.
-        Sandbox.Runs.Select(r => r.Request.CommandSeconds).ShouldBe([180, 600, 60, 600]);
+        Sandbox.Runs.Select(r => r.Request.CommandSeconds).ShouldBe([180, 585, 60, 585]);
     }
 
     [Theory]

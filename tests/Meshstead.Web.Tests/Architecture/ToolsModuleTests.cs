@@ -12,7 +12,7 @@ public class ToolsModuleTests
     private const string ToolsAssembly = "Meshstead.Tools";
 
     // The documents the tools module owns. People, orgs and rooms reach it as an OrgSnapshot.
-    private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint),
+    private static readonly Type[] OwnDocuments = [typeof(Artifact), typeof(SharedList), typeof(ToolRun), typeof(WorkspaceTaint), typeof(WorkspaceCheckpoint), typeof(TurnBaseline),
         typeof(SearchSetting), typeof(InternalDestination), typeof(DestinationAudit), typeof(Connection), typeof(SecretBlob), typeof(NetworkUse)];
 
     private const string AnotherModulesNamespaces = @"^Meshstead\.(Rooms|Agents|Turns|Providers|Addressing)(\..*)?$";

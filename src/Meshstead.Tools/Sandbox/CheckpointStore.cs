@@ -74,10 +74,17 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 
     /// <summary>
     /// Records that the turn is about to change its workspace with call <paramref name="callId"/>: the first time, inserts
-    /// its record, waiting for its undo point; every time, moves its last change on to now and counts the call as under way
-    /// (<see cref="WorkspaceCheckpoint.Running"/>) until <see cref="NoteCallEndedAsync"/>. True when this call wrote the
-    /// turn's first record. A turn whose end was seen may change nothing more: <see cref="TurnEndedException"/>. Any failure
-    /// throws, and the change must not be made.
+    /// its record, waiting for its undo point, and asks the sandbox for the manifest as the turn's files are — both in one
+    /// save, so a baseline never outlives a change that was not made; every time, moves its last change on to now and counts
+    /// the call as under way (<see cref="WorkspaceCheckpoint.Running"/>) until <see cref="NoteCallEndedAsync"/>. True when this
+    /// call wrote the turn's first record. A turn whose end was seen may change nothing more: <see cref="TurnEndedException"/>.
+    /// Any failure throws, and the change must not be made.
+    /// <para>
+    /// A manifest that cannot be taken (a sandbox from before the route, one that cannot be reached, one over its caps) leaves
+    /// the turn without a baseline: the checkpoint alone is inserted and the change goes ahead, to be measured by the old
+    /// fingerprint path or left unmeasured. The manifest is fetched while the workspace is held, before anything is written,
+    /// and the two records commit together or not at all: there is no post-commit baseline save.
+    /// </para>
     /// </summary>
     public async Task<bool> NoteChangeAsync(TurnContext ctx, Workspace workspace, string callId, CancellationToken ct)
     {
@@ -94,6 +101,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             var first = existing is null;
             if (existing is null)
             {
+                var before = await FirstManifestAsync(workspace.Key, ctx.Turn.Value, ct);
                 session.Insert(new WorkspaceCheckpoint
                 {
                     Id = id,
@@ -110,6 +118,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
                     UndoPoint = UndoPoint.Pending,
                     Running = [callId],
                 });
+                if (before is not null) session.Insert(TurnBaseline.For(ctx.Turn.Value, before, now));
             }
             else
             {
@@ -129,6 +138,30 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
                 // A call recording its undo point wrote the record between our read and our write: read it again.
             }
         }
+    }
+
+    /// <summary>
+    /// The manifest a turn's first change is measured against. Null — logged — when the sandbox cannot answer or is over its
+    /// caps: the change goes ahead, unmeasured by this path. Never throws for the sandbox's own failures.
+    /// </summary>
+    private async Task<WorkspaceManifest?> FirstManifestAsync(string workspace, Guid turn, CancellationToken ct)
+    {
+        WorkspaceManifest? manifest;
+        try
+        {
+            manifest = await sandbox.ManifestAsync(workspace, ct);
+        }
+        catch (SandboxUnavailableException e)
+        {
+            logger.LogWarning("Turn {TurnId}'s before-manifest could not be taken: {Message}", turn, e.Message);
+            return null;
+        }
+        if (manifest is { TooMany: true })
+        {
+            logger.LogInformation("Turn {TurnId} has no baseline: the workspace is over the manifest cap", turn);
+            return null;
+        }
+        return manifest;
     }
 
     /// <summary>
@@ -175,25 +208,29 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// Measures, once its turn has ended, whether the turn changed the workspace's files: the fingerprint now against the
-    /// one its undo point was made with. The same is <see cref="FileChanges.Unchanged"/>, and the record is then shown to
-    /// nobody and in no one's way; different is <see cref="FileChanges.Changed"/>. First it records that the turn's end was
-    /// seen (<see cref="WorkspaceCheckpoint.EndedAt"/>), so the turn starts no changing call after it. While any of the
-    /// turn's calls is still under way (a turn closed as interrupted while its command ran) nothing is measured: the last
-    /// of them asks again when it ends (<see cref="NoteCallEndedAsync"/>). Left unmeasured (the card then says only that
-    /// commands ran) when there is nothing to compare with, the sandbox gives no fingerprint or can't be reached, or the
-    /// record was undone first.
+    /// Measures, once its turn has ended, whether the turn changed the workspace's files. With a baseline (the manifest its
+    /// first change was recorded with): the manifest now against it, stored as the record's <see cref="WorkspaceCheckpoint.TurnChanges"/>
+    /// — the same is <see cref="FileChanges.Unchanged"/>, anything else <see cref="FileChanges.Changed"/> — and the baseline
+    /// is deleted in the same save. For a record from before baselines, the fingerprint its undo point was made with against
+    /// the one now, as before. First it records that the turn's end was seen (<see cref="WorkspaceCheckpoint.EndedAt"/>), so
+    /// the turn starts no changing call after it. While any of the turn's calls is still under way (a turn closed as
+    /// interrupted while its command ran) nothing is measured: the last of them asks again when it ends
+    /// (<see cref="NoteCallEndedAsync"/>). Left unmeasured (the card then says only that commands ran) when there is nothing
+    /// to compare with, the sandbox gives no manifest or fingerprint or can't be reached, or the record was undone first.
     /// <para>
-    /// The workspace is not held while the sandbox measures, so no one's change waits on it. The record is saved only if
-    /// no other write touched it meanwhile (its version): an undo that took it with it, or a call of its turn starting or
-    /// ending, makes it read again and decide afresh. A restore that is not taking this turn with it can only make the
-    /// files look changed, never unchanged.
+    /// The workspace is not held while the sandbox measures, so no one's change waits on it. Every attempt that can write a
+    /// measurement reloads the record, re-checks it, and takes a fresh after-manifest: a conflicting write discards that
+    /// manifest and the next attempt asks again — an after-manifest is never reused, so a measurement never reads the files as
+    /// they were before another writer's commit. The record is saved only if no other write touched it meanwhile (its version):
+    /// an undo that took it with it, or a call of its turn starting or ending, makes it read again and decide afresh.
     /// </para>
     /// Returns the record when this measured it.
     /// </summary>
     public async Task<WorkspaceCheckpoint?> SettleAsync(Guid turn, CancellationToken ct)
     {
         var id = CheckpointId.ForTurn(turn);
+        TurnBaseline? baseline = null;
+        var baselineRead = false;
         for (var attempt = 1; ; attempt++)
         {
             await using var session = store.LightweightSession();
@@ -202,22 +239,43 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             var firstSeen = record.EndedAt is null;
             record.EndedAt ??= clock.GetUtcNow();
             WorkspaceCheckpoint? measured = null;
-            if (record is { Running.Count: 0, UndoPoint: UndoPoint.Ready, Fingerprint: { } before })
+            if (record.Running.Count == 0)
             {
-                string? now;
-                try
+                // The baseline's bytes are immutable: read once, reused across a conflict's retries. The after-manifest is
+                // not: each attempt that reaches this point takes a fresh one.
+                if (!baselineRead)
                 {
-                    now = await sandbox.FingerprintAsync(record.Workspace, ct);
+                    baseline = await session.LoadAsync<TurnBaseline>(turn, ct);
+                    baselineRead = true;
                 }
-                catch (SandboxUnavailableException)
+                if (baseline is { } before)
                 {
-                    logger.LogWarning("Turn {TurnId}'s files could not be measured: the sandbox can't be reached", turn);
-                    now = null;
+                    var after = await ManifestForMeasureAsync(record.Workspace, turn, ct);
+                    if (after is { TooMany: false } valid)
+                    {
+                        record.TurnChanges = ManifestDiff.Between(before.Manifest(), valid);
+                        record.Changes = record.TurnChanges.Total == 0 ? FileChanges.Unchanged : FileChanges.Changed;
+                        session.Delete(before);
+                        measured = record;
+                    }
                 }
-                if (now is not null)
+                else if (record is { UndoPoint: UndoPoint.Ready, Fingerprint: { } fingerprint })
                 {
-                    record.Changes = now == before ? FileChanges.Unchanged : FileChanges.Changed;
-                    measured = record;
+                    string? now;
+                    try
+                    {
+                        now = await sandbox.FingerprintAsync(record.Workspace, ct);
+                    }
+                    catch (SandboxUnavailableException)
+                    {
+                        logger.LogWarning("Turn {TurnId}'s files could not be measured: the sandbox can't be reached", turn);
+                        now = null;
+                    }
+                    if (now is not null)
+                    {
+                        record.Changes = now == fingerprint ? FileChanges.Unchanged : FileChanges.Changed;
+                        measured = record;
+                    }
                 }
             }
             if (measured is null && !firstSeen) return null;
@@ -230,9 +288,34 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             }
             catch (Exception e) when (attempt < WriteAttempts && IsConflict(e))
             {
-                // Something wrote the record meanwhile (an undo, a call of the turn): read it again and decide afresh.
+                // Something wrote the record meanwhile (an undo, a call of the turn): the after-manifest is no longer to be
+                // trusted against the new state; read the record again and take a fresh one.
             }
         }
+    }
+
+    /// <summary>
+    /// The after-manifest a settle measures against, or null when there is none this attempt can use (unreachable, over its
+    /// caps): the record stays unmeasured and keeps its baseline for the sweep. Never throws for the sandbox's own failures.
+    /// </summary>
+    private async Task<WorkspaceManifest?> ManifestForMeasureAsync(string workspace, Guid turn, CancellationToken ct)
+    {
+        WorkspaceManifest? manifest;
+        try
+        {
+            manifest = await sandbox.ManifestAsync(workspace, ct);
+        }
+        catch (SandboxUnavailableException e)
+        {
+            logger.LogWarning("Turn {TurnId}'s files could not be measured: {Message}", turn, e.Message);
+            return null;
+        }
+        if (manifest is { TooMany: true })
+        {
+            logger.LogInformation("Turn {TurnId}'s files were not measured: the workspace is over the manifest cap", turn);
+            return null;
+        }
+        return manifest;
     }
 
     /// <summary>A record whose turn left the files as they were: no undo is offered for it, and it is in no other's way.</summary>
@@ -247,6 +330,33 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         await using var query = store.QuerySession();
         var records = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).ToListAsync(ct);
         return records.Select(c => new CheckpointFile(c.Workspace, c.Id)).ToList();
+    }
+
+    /// <summary>The turn ids of every checkpoint the thread's turns made: what an erase or sweep of the thread must delete baselines for too.</summary>
+    public async Task<IReadOnlyList<Guid>> BaselineTurnIdsOfThreadAsync(Guid threadId, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        return await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).Select(c => c.TurnId).ToListAsync(ct);
+    }
+
+    /// <summary>As <see cref="BaselineTurnIdsOfThreadAsync"/>, for every checkpoint of one workspace (its chat, room, or the workspace itself going).</summary>
+    public async Task<IReadOnlyList<Guid>> BaselineTurnIdsOfWorkspaceAsync(string workspace, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        return await query.Query<WorkspaceCheckpoint>().Where(c => c.Workspace == workspace).Select(c => c.TurnId).ToListAsync(ct);
+    }
+
+    /// <summary>
+    /// Deletes every baseline created at or before <paramref name="now"/> - <see cref="TurnBaseline.Retention"/>: a turn whose
+    /// settle never landed keeps nothing past a week. Deleting what is not there is no change, so a duplicate or early delivery
+    /// (a sweep with a clock behind a baseline's creation) deletes nothing it should not.
+    /// </summary>
+    public async Task SweepExpiredBaselinesAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var cutoff = now - TurnBaseline.Retention;
+        await using var session = store.LightweightSession();
+        session.DeleteWhere<TurnBaseline>(b => b.CreatedAt <= cutoff);
+        await session.SaveChangesAsync(ct);
     }
 
     /// <summary>
@@ -327,7 +437,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             c.UndoneBy = by.Value;
             c.UndoneWith = stamps[c.Id];
             c.UndoStartedAt = null;
-        });
+        }, deleteBaselines: true);
         logger.LogInformation("Turn {TurnId}'s changes were undone ({Restore}), with {Later} later turns'", target.TurnId, restored.Kind, later.Count);
         return restored.Kind switch
         {
@@ -523,9 +633,10 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <summary>
     /// Applies <paramref name="stamp"/> to these records and saves them, from a fresh read each time another writer (a
     /// changing call recording its undo point) got there first. The files have already been restored, so this is not
-    /// given up on with the request.
+    /// given up on with the request. <paramref name="deleteBaselines"/>: also delete the baselines of the stamped turns in
+    /// the same save — an undo takes the turns' way of being measured with it.
     /// </summary>
-    private async Task StampAsync(IReadOnlyCollection<string> ids, Action<WorkspaceCheckpoint> stamp)
+    private async Task StampAsync(IReadOnlyCollection<string> ids, Action<WorkspaceCheckpoint> stamp, bool deleteBaselines = false)
     {
         for (var attempt = 1; ; attempt++)
         {
@@ -535,6 +646,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
             {
                 stamp(record);
                 session.Update(record);
+                if (deleteBaselines) session.Delete<TurnBaseline>(record.TurnId);
             }
             try
             {

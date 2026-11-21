@@ -16,8 +16,13 @@ const cp = (over: Partial<Record<string, unknown>> = {}) => ({
   alsoUndoes: [] as unknown[],
   whyNot: null,
   changedFiles: true,
+  changes: [] as unknown[],
+  changeCount: 0,
   ...over,
 })
+
+/** One change entry, added by default. */
+const ch = (path: string, kind = 'Added', size: number | null = 3) => ({ path, size, kind })
 
 function mountWith(checkpoints: unknown[]) {
   const pinia = createPinia()
@@ -44,12 +49,49 @@ describe('WorkspaceUndo', () => {
   })
 
   it('shows_nothing_without_an_undoable_checkpoint', () => {
-    for (const list of [[], [cp({ undone: true, canRedo: false })], [cp({ canUndo: false })]]) {
+    for (const list of [[], [cp({ undone: true, canRedo: false })], [cp({ canUndo: false })], [cp({ canUndo: false, changeCount: 0 })]]) {
       const { wrapper } = mountWith(list)
       expect(wrapper.find('[data-undo]').exists()).toBe(false)
       expect(wrapper.find('[data-undo-blocked]').exists()).toBe(false)
       expect(wrapper.find('[data-redo]').exists()).toBe(false)
+      expect(wrapper.find('[data-changed]').exists()).toBe(false)
     }
+  })
+
+  it('a_turn_with_no_undo_point_shows_its_changes_with_no_undo_button', () => {
+    // A microVM-style turn: the files changed, but there is no undo point. The card names what changed; no Undo is offered.
+    const { wrapper } = mountWith([cp({ canUndo: false, changeCount: 3, changes: [ch('notes.md'), ch('src/a.ts'), ch('b.txt', 'Modified', 9)] })])
+    const line = wrapper.get('[data-changed]')
+    expect(line.text()).toBe(`Jules changed 3 files: notes.md, src/a.ts and 1 more here at ${clockTime('2026-11-10T12:15:00Z')}.`)
+    expect(wrapper.findAll('button')).toHaveLength(0)
+    // One file: no list arithmetic. Two: joined with "and".
+    expect(mountWith([cp({ canUndo: false, changeCount: 1, changes: [ch('notes.md')] })]).wrapper.get('[data-changed]').text())
+      .toContain('Jules changed 1 file: notes.md here at')
+    expect(mountWith([cp({ canUndo: false, changeCount: 2, changes: [ch('a.txt'), ch('b.txt')] })]).wrapper.get('[data-changed]').text())
+      .toContain('Jules changed 2 files: a.txt and b.txt here at')
+  })
+
+  it('an_undoable_card_names_its_changes_and_keeps_its_button', () => {
+    const { wrapper } = mountWith([cp({ changeCount: 4, changes: [ch('notes.md'), ch('src/a.ts'), ch('b.txt'), ch('c.txt')] })])
+    const line = wrapper.get('[data-undo]')
+    expect(line.text()).toContain(`Jules changed 4 files: notes.md, src/a.ts and 2 more here at ${clockTime('2026-11-10T12:15:00Z')}.`)
+    expect(line.text()).toContain('Undo')
+    // A measured turn the viewer may not read (taint): the generic line, and the button.
+    const hidden = mountWith([cp({ changeCount: 0, changes: [] })]).wrapper
+    expect(hidden.get('[data-undo]').text()).toContain('Jules changed files here at')
+  })
+
+  it('an_undoable_unmeasured_checkpoint_keeps_its_ran_commands_card_and_button', () => {
+    // Nothing was measured: no informative card appears, and the undoable "ran commands" card is as it was.
+    const { wrapper } = mountWith([cp({ changedFiles: false, canUndo: true })])
+    const line = wrapper.get('[data-undo]')
+    expect(line.text()).toContain(`Jules ran commands here at ${clockTime('2026-11-10T12:15:00Z')}.`)
+    expect(wrapper.find('[data-changed]').exists()).toBe(false)
+    expect(line.text()).toContain('Undo')
+    // Not undoable and unmeasured: no card at all.
+    const none = mountWith([cp({ changedFiles: false, canUndo: false })]).wrapper
+    expect(none.find('[data-undo]').exists()).toBe(false)
+    expect(none.find('[data-changed]').exists()).toBe(false)
   })
 
   it('shows_the_newest_undoable_checkpoint', () => {

@@ -60,6 +60,8 @@ static class SandboxApi
             Export(key, path, max, runner, log, time, aborted));
         v1.MapGet("/workspaces/{key}/fingerprint", (string key, ISandboxRunner runner, CancellationToken aborted) =>
             Fingerprint(key, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/manifest", (string key, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            Manifest(key, runner, settings.Value, log, time, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
             ISandboxRunner runner, CancellationToken aborted) =>
             Restore(key, id, replaceCopy == true, runner, log, aborted));
@@ -474,6 +476,29 @@ static class SandboxApi
             log.LogError("Fingerprint of {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
             return TypedResults.Ok(new WorkspaceFingerprint(null));
         }
+    }
+
+    /// <summary>
+    /// The workspace's manifest (<see cref="WorkspaceManifest"/>), through <see cref="ManifestArgv"/>: a fixed command in the
+    /// workspace's machine, never a read of the service's own filesystem, and no link followed. Over the entry or output cap the
+    /// answer is "too many" (200, <see cref="WorkspaceManifest.TooMany"/>: the core leaves the turn unmeasured); a walk that
+    /// fails or runs out of time is the fixed 500, never a partial tree.
+    /// </summary>
+    private static async Task<IResult> Manifest(string key, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        var spec = new RunSpec(key, ManifestArgv.For(settings.ManifestEntries), null,
+            TimeSpan.FromMilliseconds(settings.ManifestMilliseconds), SandboxLimits.MaxOutputBytes, null);
+        var (result, failure) = await RunFileOperation("Manifest", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        var manifest = ManifestArgv.Read(result!);
+        if (manifest is null)
+        {
+            log.LogWarning("Manifest of {Workspace}: exit {ExitCode}, ended {End}", key, result!.ExitCode, result.End);
+            return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+        log.LogInformation("Manifest of {Workspace}: {Entries} entries, too many {TooMany}", key, manifest.Entries.Count, manifest.TooMany);
+        return TypedResults.Ok(manifest);
     }
 
     private static async Task<IResult> Usage(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)

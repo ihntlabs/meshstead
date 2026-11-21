@@ -17,22 +17,35 @@ public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTi
 /// stopping the caller is someone else's later changes. <see cref="ChangedFiles"/> is true only when the turn's files were
 /// measured and found changed; false when that is not known (it ran commands, and may have changed files). A turn measured
 /// as changing nothing is not listed at all.
+/// <para>
+/// <see cref="Changes"/> and <see cref="ChangeCount"/> are the measured diff's first five entries (added, then modified,
+/// then deleted, each by path) and its true count — filled only when the caller may read the workspace <em>as it is now</em>
+/// (<see cref="Workspaces.ViewerMayReadAsync"/>), never from the checkpoint's recorded scope alone: taint the caller may not
+/// read hides the names and the count, and never the undo affordance. Empty and zero for a fingerprint-era or unmeasured
+/// record, which says only that commands ran.
+/// </para>
 /// </summary>
 public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset CreatedAt, bool Undone, bool CanUndo, bool CanRedo,
-    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot, bool ChangedFiles)
+    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot, bool ChangedFiles, IReadOnlyList<TurnChange> Changes, int ChangeCount)
 {
-    public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names)
+    public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names, bool includeDetails)
     {
         var c = info.Checkpoint;
         var undone = c.UndoneAt is not null;
+        var (changes, count) = includeDetails && c.TurnChanges is { } diff ? (FirstFive(diff), diff.Total) : ([], 0);
         return new CheckpointView(c.TurnId, c.Agent, c.CreatedAt, undone,
             CanUndo: !undone && info.Undo.Allowed && c.UndoPoint == UndoPoint.Ready,
             info.CanRedo,
             undone ? [] : [.. info.Shown.Select(l => new AlsoUndone(l.TurnId, CheckpointAnswers.NameOf(l.Speaker, names), l.Agent, l.CreatedAt))],
             undone ? 0 : info.Hidden,
             !undone && c.UndoPoint == UndoPoint.Ready && info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null,
-            ChangedFiles: c.Changes == FileChanges.Changed);
+            ChangedFiles: c.Changes == FileChanges.Changed,
+            changes, count);
     }
+
+    /// <summary>The first five of the diff: added, then modified, then deleted, each kind by path (<see cref="ManifestDiff.Between"/>'s order).</summary>
+    private static IReadOnlyList<TurnChange> FirstFive(TurnChanges diff) =>
+        diff.Added.Concat(diff.Modified).Concat(diff.Deleted).Take(5).ToList();
 }
 
 /// <summary>What the undo and redo endpoints share: who is asking, which turns are still going, and the answer's words.</summary>

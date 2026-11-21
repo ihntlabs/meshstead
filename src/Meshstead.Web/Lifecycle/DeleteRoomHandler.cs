@@ -52,7 +52,7 @@ public static class DeleteRoomHandler
     /// of them. Failures are redacted by <see cref="OnException"/>.
     /// </summary>
     public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, TimeProvider clock,
-        CancellationToken ct)
+        CheckpointStore checkpoints, CancellationToken ct)
     {
         var roomId = m.RoomId;
         var deletion = await session.LoadAsync<RoomDeletion>(roomId, ct);
@@ -74,7 +74,10 @@ public static class DeleteRoomHandler
 
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
         session.Delete<WorkspaceTaint>(workspace);
+        // The room's workspace goes whole: its checkpoints' records and their baselines in this unit of work.
+        var workspaceBaselines = await checkpoints.BaselineTurnIdsOfWorkspaceAsync(workspace, ct);
         session.DeleteWhere<WorkspaceCheckpoint>(c => c.Workspace == workspace);
+        foreach (var turn in workspaceBaselines) session.Delete<TurnBaseline>(turn);
         session.DeleteWhere<NetworkUse>(n => n.RoomId == roomId);
         session.DeleteWhere<RoomNotice>(n => n.RoomId == roomId);
         foreach (var rule in rules)

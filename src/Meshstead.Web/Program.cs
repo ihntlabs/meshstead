@@ -242,6 +242,9 @@ builder.Services.AddMarten(sp =>
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);
+        // A turn's before-manifest: found by the turn's id, deleted with its measurement, its undo, its chat or room, or the
+        // hourly sweep. Immutable once written: nothing here turns a write into an update.
+        opts.Schema.For<TurnBaseline>();
         // What each command that connected did, kept 30 days: insert only. Listed by scope and time (the page, with the scope arm in the
         // query), pruned by time for the whole install, erased by chat when a chat is deleted and by room when a room is.
         // Read and written only by NetworkUseStore.
@@ -371,6 +374,11 @@ builder.Host.UseWolverine(opts =>
     // RecurringMessage.SkipWhileRunning). Deploy note: this first schedule turns on CompareByHash deduplication and creates
     // wolverine_recurring_messages and wolverine_deduplication_hashed.
     opts.Schedules.ScheduleRecurring(JobRuns.TickSchedule, "* * * * *", occurrence => new JobsTick(occurrence)).SkipWhileRunning();
+    // Turn baselines a turn never settled (its end lost, say) are swept an hour after they pass seven days: one static hourly
+    // schedule, idempotent on duplicate or early delivery, on the timer agent like the jobs tick. No per-turn scheduling: a
+    // settle deletes its baseline in the same save that stores the measurement, and an undo, an erase, or the room or workspace
+    // going takes the rest.
+    opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
     // The claims, runs and ends: durable, and off the turns partitions, so a busy chat holds up no job and a job holds up no chat. A
     // manual trigger of the schedule publishes its tick here too. A cascade with no route goes nowhere (skill
     // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"). The routing is checked on the live runtime by

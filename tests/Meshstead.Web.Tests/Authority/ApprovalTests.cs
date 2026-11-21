@@ -118,8 +118,8 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Tools.Danger.Runs.ShouldBe(1);
         var tail = await EventsAfterAsync<ApprovalDecided>(fam.GThread);
         var at = ((ApprovalDecided)tail[0]).At;
-        // An ordinary call's grant: 60 s to start, at most an ordinary tool's 60 s, and the 30 s margin.
-        tail[0].ShouldBe(new ApprovalDecided(asked.TurnId, 1, "c1", true, fam.Amanda, null, "granted", at, at + TimeSpan.FromSeconds(150)));
+        // An ordinary call's grant: 60 s to start, at most an ordinary tool's 75 s, and the 30 s margin.
+        tail[0].ShouldBe(new ApprovalDecided(asked.TurnId, 1, "c1", true, fam.Amanda, null, "granted", at, at + TimeSpan.FromSeconds(165)));
         tail[1].ShouldBeOfType<ToolCallCompleted>().Outcome.ShouldBe(ToolOutcome.Succeeded);
         tail[2].ShouldBeOfType<TurnResumed>().TurnId.ShouldBe(asked.TurnId);
         tail[3].ShouldBeOfType<TurnStepDecided>().Step.ShouldBe(2);

@@ -60,9 +60,12 @@ export type Approval = { turnId: string; callId: string; agent: string; tool: st
 export type ApprovalMode = 'once' | 'turn' | 'always'
 /** A later turn an undo would take with it: whose it was, which agent made it, and when. */
 export type AlsoUndone = { turnId: string; person: string; agent: string; createdAt: string }
+/** One path a turn changed: its kind, its size afterwards (null for a folder or a link), and the path. */
+export type TurnChange = { path: string; size: number | null; kind: 'Added' | 'Modified' | 'Deleted' }
 /** A turn's changes to a workspace as the viewer sees them, newest first. */
 /** `changedFiles`: the turn's files were measured and found changed. False: not known, so the card says only that it ran commands. */
-export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null; changedFiles: boolean }
+/** `changes` and `changeCount`: the measured diff's first five entries and its true count; empty and zero when the viewer may not read the workspace as it is now, or nothing was measured. */
+export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null; changedFiles: boolean; changes: TurnChange[]; changeCount: number }
 /** The thread's checkpoints changed without a turn ending (a turn's files were measured after it had): re-read them. */
 export type CheckpointsChangedEvent = { threadId: string }
 export type ApprovalRequestedEvent = Approval & { threadId: string }

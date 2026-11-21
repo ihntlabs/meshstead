@@ -196,7 +196,80 @@ public class SandboxApiTests
         await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore", null), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/exports?path=a.png&max=10"), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/fingerprint"), "That is not a workspace key.");
+        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/manifest"), "That is not a workspace key.");
         runner.SawAnything.ShouldBeFalse();
+    }
+
+    // ---- the manifest ------------------------------------------------------------------------------------------
+
+    private static string ManifestEntryWire(string type, long size, long mtime, long ctime, string mode, string path, string target = "") =>
+        $"{type}\0{size}\0{mtime}\0{ctime}\0{mode}\0{path}\0{target}\0";
+
+    [Fact]
+    public async Task the_manifest_route_runs_the_fixed_script_within_its_bound_and_answers_its_entries()
+    {
+        var runner = new FakeRunner();
+        var stdout = ManifestEntryWire("f", 3, 100, 200, "644", "a.txt") + ManifestEntryWire("d", 6, 100, 200, "755", "sub");
+        runner.Answer(0, stdout);
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var manifest = await client.GetFromJsonAsync<WorkspaceManifest>($"/v1/workspaces/{Key}/manifest");
+
+        manifest.ShouldNotBeNull();
+        manifest.TooMany.ShouldBeFalse();
+        manifest.Entries.ShouldBe([
+            new ManifestEntry("file", 3, 100, 200, 420, "a.txt", null),
+            new ManifestEntry("dir", null, 100, 200, 493, "sub", null),
+        ]);
+        var spec = runner.OnlyRun;
+        spec.Workspace.ShouldBe(Key);
+        spec.Argv.ShouldBe(ManifestArgv.For());
+        spec.Stdin.ShouldBeNull();
+        spec.Checkpoint.ShouldBeNull();
+        spec.Timeout.ShouldBeLessThanOrEqualTo(TimeSpan.FromMilliseconds(SandboxLimits.ManifestMilliseconds));
+        spec.Timeout.ShouldBeGreaterThan(TimeSpan.FromMilliseconds(SandboxLimits.ManifestMilliseconds - 5_000));
+    }
+
+    [Theory]
+    // The script stopped past the cap and said so, or the output cap cut the records: "too many", never a partial tree.
+    [InlineData("cut")]
+    [InlineData("overflow")]
+    public async Task the_manifest_route_answers_too_many_for_a_cut_output(string how)
+    {
+        var runner = new FakeRunner();
+        if (how == "cut") runner.Answer(0, ManifestEntryWire("f", 3, 100, 200, "644", "a.txt") + ManifestArgv.CutMarker);
+        else runner.Answer(new RunResult(0, ManifestEntryWire("f", 3, 100, 200, "644", "a.txt"), "", RunEnd.Exited, OutputCut: true));
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var manifest = await client.GetFromJsonAsync<WorkspaceManifest>($"/v1/workspaces/{Key}/manifest");
+
+        manifest.ShouldNotBeNull();
+        manifest.TooMany.ShouldBeTrue();
+        manifest.Entries.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(3, SandboxApi.OperationFailed)]        // the script failed: an unreadable folder, say
+    [InlineData(1, SandboxApi.OperationFailed)]        // a non-zero exit is never a manifest
+    [InlineData(0, SandboxApi.OperationFailed)]        // nor is a malformed answer, whatever the exit
+    public async Task a_manifest_that_fails_is_the_fixed_500(int exit, string title)
+    {
+        var runner = new FakeRunner();
+        runner.Answer(exit == 0 ? new RunResult(0, "not a manifest\n", "", RunEnd.Exited, false) : new RunResult(exit, "", "", RunEnd.Exited, false));
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var refused = await client.GetAsync($"/v1/workspaces/{Key}/manifest");
+        refused.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await refused.Content.ReadAsStringAsync()).ShouldContain(title);
+
+        // Control: a timed-out walk is its own sentence.
+        runner.Answer(new RunResult(124, "", "", RunEnd.TimedOut, false));
+        using var timed = await client.GetAsync($"/v1/workspaces/{Key}/manifest");
+        timed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await timed.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.TookTooLong);
     }
 
     // ---- the fingerprint -------------------------------------------------------------------------------------
@@ -1329,6 +1402,7 @@ public class SandboxApiTests
         key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/exports?path=a.png&max=10"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/fingerprint"),
+        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/manifest"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/usage"),
         key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/stop"),
         key => new HttpRequestMessage(HttpMethod.Delete, $"/v1/workspaces/{key}"),
@@ -1490,6 +1564,7 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/exports?path=a.png&max=10"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/fingerprint"),
+        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/manifest"),
     ];
 
     private static List<Func<HttpRequestMessage>> NewRoutes() =>

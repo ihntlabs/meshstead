@@ -18,8 +18,9 @@ internal static class FileRun
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// <c>write_file</c>'s: above the client's wait for a write (<see cref="SandboxClient.FileWrite"/>, 58 s), so the tool
-    /// never gives up and calls a write failed that may still land. 60 s, the most an ordinary tool may have.
+    /// <c>write_file</c>'s: above the client's wait for a write (<see cref="SandboxClient.FileWrite"/>, 58 s) plus the
+    /// before-manifest a turn's first changing call asks for first (the client gives it 15 s), so the tool never gives up
+    /// and calls a write failed that may still land. 75 s, the most an ordinary tool may have.
     /// </summary>
     public static readonly TimeSpan WriteTimeout = ToolLimits.Ordinary;
 

@@ -58,7 +58,7 @@ public static class DeleteThreadHandler
     /// </para>
     /// </summary>
     public static async Task<OutgoingMessages> Handle(DeleteThread m, IDocumentSession session, IArtifactFileStore files, ThreadEraser eraser,
-        TimeProvider clock, ILogger<DeleteThread> log, CancellationToken ct)
+        CheckpointStore checkpoints, TimeProvider clock, ILogger<DeleteThread> log, CancellationToken ct)
     {
         var messages = new OutgoingMessages();
         var threadId = m.ThreadId;
@@ -88,17 +88,20 @@ public static class DeleteThreadHandler
             {
                 cleared = workspace.Key;
                 session.Delete<WorkspaceTaint>(cleared);
+                // The workspace goes whole: its checkpoints (other chats' too), their baselines with them, in this unit of work.
+                var workspaceBaselines = await checkpoints.BaselineTurnIdsOfWorkspaceAsync(cleared, ct);
                 session.DeleteWhere<WorkspaceCheckpoint>(c => c.Workspace == cleared);
+                foreach (var turn in workspaceBaselines) session.Delete<TurnBaseline>(turn);
                 messages.Add(new RemoveWorkspace(cleared));
                 messages.Add(new RemoveWorkspace(cleared).DelayedFor(SweepDelay));
             }
         }
         // A workspace that goes whole takes its checkpoints with it.
-        var checkpoints = erased.Checkpoints.Where(c => c.Workspace != cleared).ToList();
-        messages.AddRange(RemoveFiles(checkpoints));
+        var keptFiles = erased.Checkpoints.Where(c => c.Workspace != cleared).ToList();
+        messages.AddRange(RemoveFiles(keptFiles));
 
         if (room is not null) messages.Add(LifecycleNotice.ThreadDeleted(room, threadId));
-        messages.Add(new SweepDeletedThread(threadId, erased.TurnIds, checkpoints).DelayedFor(SweepDelay));
+        messages.Add(new SweepDeletedThread(threadId, erased.TurnIds, [.. erased.Checkpoints]).DelayedFor(SweepDelay));
         // A room being deleted erases its chats one at a time: this one's erase is what tells it to take the next.
         if (room is { Gone: true }) messages.Add(new DeleteRoom(room.Id));
         return messages;

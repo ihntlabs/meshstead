@@ -129,6 +129,8 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task files_that_could_not_be_measured_keep_the_card_and_say_only_that_commands_ran()
     {
         var fam = await f.CheckpointFamilyAsync();
+        // No manifest either (the turn's baseline is no help): nothing can measure these turns.
+        Sandbox.ManifestsNone = true;
 
         // No fingerprint as the undo point was made (a sandbox from before fingerprints, or one that could not take it).
         Sandbox.FingerprintsFail = true;
@@ -227,8 +229,11 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
         var measuring = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Sandbox.BeforeFingerprint = async _ =>
+        var inside = 0;
+        Sandbox.BeforeManifest = async _ =>
         {
+            // The settle's after-manifest blocks; a manifest asked re-entrantly (the next turn's baseline) passes through.
+            if (Interlocked.Exchange(ref inside, 1) == 1) return;
             measuring.TrySetResult();
             await release.Task;
         };
@@ -264,7 +269,8 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnCompleted>().ShouldHaveSingleItem();
         var record = (await f.CheckpointsAsync()).ShouldHaveSingleItem();
         record.Changes.ShouldBe(FileChanges.Unchanged);
-        Sandbox.FingerprintsTaken.ShouldBe([key]);   // measured once, when the turn ended
+        // The manifest was asked at the turn's first (changing) call and again when it ended; a read only never asks.
+        Sandbox.ManifestsTaken.ShouldBe([key, key]);
         (await f.ListCheckpointsAsync(fam.Jeff, fam.PJThread)).Checkpoints.ShouldBeEmpty();
 
         // Control: a whole turn that changes a file leaves a card that says so.

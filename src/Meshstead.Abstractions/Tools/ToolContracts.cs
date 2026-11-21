@@ -28,13 +28,16 @@ public sealed record ToolDefinition(string Name, string Description, string Para
 public static class ToolLimits
 {
     /// <summary>The longest an ordinary tool may declare. A tool whose timeout is over this is a long tool.</summary>
-    public static readonly TimeSpan Ordinary = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan Ordinary = TimeSpan.FromSeconds(75);
 
     /// <summary>How long one command may run for an agent that sets none (<c>AgentDefinition.CommandSeconds</c>).</summary>
     public const int DefaultCommandSeconds = 180;
 
-    /// <summary>What a long call takes beyond its command: starting it, and bringing its output back.</summary>
-    public const int CallOverheadSeconds = 30;
+    /// <summary>
+    /// What a long call takes beyond its command: starting it, and bringing its output back. 45 s also covers a first
+    /// changing call's before-manifest: the client gives it 15 s before the command's own wait begins.
+    /// </summary>
+    public const int CallOverheadSeconds = 45;
 
     public static bool IsLong(ToolDefinition tool) => tool.Timeout > Ordinary;
 }
