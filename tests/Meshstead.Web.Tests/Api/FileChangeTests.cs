@@ -130,19 +130,29 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task files_that_could_not_be_measured_keep_the_card_and_say_only_that_commands_ran()
     {
         var fam = await f.CheckpointFamilyAsync();
-        // No manifest as the undo point was made, and none when the turn ended (a sandbox from before the route,
-        // or one that cannot answer): nothing can measure these turns.
+        var key = CheckpointTestData.RoomKey(fam.G);
+        // No manifest as the undo point was made (a sandbox from before the route, or one that cannot answer): the turn
+        // commits no baseline, so settling it never asks for an after-manifest and it stays unmeasured.
         Sandbox.ManifestsNone = true;
         var before = await TurnAsync(fam, fam.Jeff, ("terminal", Ls));
-        // And the sandbox down when the turn ended.
+
+        // A turn whose baseline committed, but whose after-manifest cannot be taken when it ends: the settle asks the
+        // sandbox again, cannot reach it, and leaves the turn unmeasured - keeping the baseline for the hourly sweep.
+        Sandbox.ManifestsNone = false;
         var down = Guid.NewGuid();
         (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), down, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var takenAfterChange = Sandbox.ManifestsTaken.Count(m => m == key);
         Sandbox.Down = true;
         await f.SettleAsync(fam.GThread, down);
         Sandbox.Down = false;
 
         foreach (var turn in new[] { before, down })
             (await f.CheckpointAsync(turn))!.Changes.ShouldBe(FileChanges.Unmeasured);
+        // The settle attempted the after-manifest and was refused: the attempt is recorded, the turn stays unmeasured,
+        // and its baseline is retained.
+        Sandbox.ManifestsTaken.Count(m => m == key).ShouldBe(takenAfterChange + 1);
+        await using (var q = f.Host.DocumentStore().QuerySession())
+            (await q.LoadAsync<TurnBaseline>(down)).ShouldNotBeNull("the unmeasured turn keeps its baseline for the sweep");
         var shown = (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints;
         shown.Select(c => c.TurnId).ShouldBe([down, before]);
         shown.ShouldAllBe(c => !c.ChangedFiles && c.CanUndo);
@@ -150,10 +160,13 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// A checkpoint record written before fingerprints went away - its stored JSON carries the <c>fingerprint</c> its
-    /// undo point was made with, a key this build's type no longer has - still reads: the unknown key is ignored, and
-    /// settling the turn measures nothing and crashes on nothing, so the card says only that commands ran. Control: the
-    /// same record without the old key reads and settles the same.
+    /// The settlement half of the old-core harness (the client half is
+    /// SandboxApiTests.an_old_cores_fingerprint_request_against_protocol_5_is_no_fingerprint_not_an_error): a checkpoint
+    /// record written before fingerprints went away - its stored JSON carries the <c>fingerprint</c> its undo point was
+    /// made with, a key this build's type no longer has - still reads: the unknown key is ignored, and settling the turn
+    /// through the real <see cref="CheckpointStore"/> measures nothing and crashes on nothing, so the card says only that
+    /// commands ran. That unmeasured answer is what a protocol-4 core's fingerprint degradation came to. Control: the same
+    /// record without the old key reads and settles the same.
     /// </summary>
     [Theory]
     [InlineData(true)]

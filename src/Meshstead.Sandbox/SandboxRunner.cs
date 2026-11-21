@@ -187,7 +187,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
     {
         if (!await MachineBackend.Workspaces.ExistsAsync(workspace, ct)) return new WorkspaceUsage(0, 0, false);
-        var spec = new RunSpec(workspace, UsageArgv.For(_settings.UsageEntries), null, TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds), UsageOutputBytes, null);
+        var spec = new RunSpec(workspace, UsageArgv.For(_settings.UsageEntryLimit), null, TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds), UsageOutputBytes, null);
         var result = await RunAsync(spec, ct);
         var usage = UsageArgv.Read(result);
         if (usage is null)

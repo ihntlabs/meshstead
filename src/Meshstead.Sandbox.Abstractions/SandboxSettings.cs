@@ -98,8 +98,22 @@ public sealed class SandboxSettings
     public int CheckpointDays { get; set; } = 7;
     public int CheckpointSeconds { get; set; } = 30;
     public int CheckpointWaitSeconds { get; set; } = 15;
-    /// <summary>A usage count looks at no more than this many entries: past it the count stops and reads <see cref="Protocol.WorkspaceUsage.Cut"/>.</summary>
-    public int UsageEntries { get; set; } = Protocol.SandboxLimits.MaxUsageEntries;
+    /// <summary>
+    /// A usage count looks at no more than this many entries: past it the count stops and reads
+    /// <see cref="Protocol.WorkspaceUsage.Cut"/>. Null when the installation sets nothing, so <see cref="UsageEntryLimit"/> falls
+    /// back to the legacy key.
+    /// </summary>
+    public int? UsageEntries { get; set; }
+    /// <summary>
+    /// The setting's name before protocol 5 (then the fingerprint's cap too), still bound: an existing installation's
+    /// <c>Sandbox:FingerprintEntries</c> keeps working. Used only when <see cref="UsageEntries"/> is not set, so the new key wins.
+    /// </summary>
+    public int FingerprintEntries { get; set; } = Protocol.SandboxLimits.MaxUsageEntries;
+    /// <summary>
+    /// The usage walk's entry cap in force: <see cref="UsageEntries"/> when the installation set it, else the legacy
+    /// <see cref="FingerprintEntries"/>. The default is <see cref="Protocol.SandboxLimits.MaxUsageEntries"/> either way.
+    /// </summary>
+    public int UsageEntryLimit => UsageEntries ?? FingerprintEntries;
     /// <summary>A workspace with more entries than this has no usable manifest (<see cref="Protocol.WorkspaceManifest"/>).</summary>
     public int ManifestEntries { get; set; } = Protocol.SandboxLimits.MaxManifestEntries;
     /// <summary>The longest a manifest may take, waiting for the machine included.</summary>

@@ -273,6 +273,26 @@ public class SandboxApiTests
         kept.Timeout.ShouldBe(TimeSpan.FromSeconds(5));
     }
 
+    /// <summary>
+    /// The usage walk's entry cap: the <c>Sandbox:UsageEntries</c> setting wins when present; an existing installation's
+    /// <c>Sandbox:FingerprintEntries</c> (the setting's name before protocol 5) keeps working when the new key is absent, so
+    /// a rename is not a silent configuration reset; with neither, the default is the protocol's 200,000. The cap in force
+    /// is what the runner gives the usage script (<see cref="UsageArgv.For(int)"/>); a real runner building that script from
+    /// the setting is pinned in the containers suite's usage-cap row.
+    /// </summary>
+    [Theory]
+    [InlineData("legacy only", null, "10", 10)]
+    [InlineData("new only", "20", null, 20)]
+    [InlineData("both: the new key wins", "30", "10", 30)]
+    [InlineData("neither: the default", null, null, SandboxLimits.MaxUsageEntries)]
+    public async Task the_usage_entry_cap_reads_the_legacy_key_as_its_fallback(string row, string? usageEntries, string? fingerprintEntries, int expected)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner, usageEntries: usageEntries, fingerprintEntries: fingerprintEntries);
+
+        host.Services.GetRequiredService<IOptions<SandboxSettings>>().Value.UsageEntryLimit.ShouldBe(expected, row);
+    }
+
     [Theory]
     [InlineData(3, SandboxApi.OperationFailed)]        // the script failed: an unreadable folder, say
     [InlineData(1, SandboxApi.OperationFailed)]        // a non-zero exit is never a manifest
@@ -305,10 +325,55 @@ public class SandboxApiTests
         var client = Client(host);
 
         // Protocol 5 has no fingerprint route: a core from before it reads the 404 as "no fingerprint", and the turn
-        // it asked about is left unmeasured - the route's absence is never an error.
+        // it asked about is left unmeasured - the route's absence is never an error. (The server half; the old core
+        // itself is exercised by the rows below, and its unmeasured historical checkpoint by
+        // FileChangeTests.a_checkpoint_record_from_before_fingerprints_still_reads_and_stays_unmeasured.)
         using var response = await client.GetAsync($"/v1/workspaces/{Key}/fingerprint");
         response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         runner.SawAnything.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// OLD: <see cref="ProtocolFourCore"/>, a fixture carrying the deleted protocol-4 client's exact fingerprint semantics.
+    /// CURRENT: the protocol-5 host. The old core's fingerprint request against it gets the missing route's 404, reads it
+    /// as "no fingerprint", and carries on - no exception, no hash - which is what degrades its turn to unmeasured.
+    /// </summary>
+    [Fact]
+    public async Task an_old_cores_fingerprint_request_against_protocol_5_is_no_fingerprint_not_an_error()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var core = new ProtocolFourCore(host.Server.CreateClient(), Token);
+        (await core.FingerprintAsync(Key, CancellationToken.None)).ShouldBeNull();
+        runner.SawAnything.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// The fixture is the old client, not a stand-in that returns null: against answers a protocol-4 sandbox gave, it keeps a
+    /// valid hash, drops what is not one, and reads a 404 as none. Against a protocol-5 host its null is therefore the host's.
+    /// </summary>
+    [Fact]
+    public async Task the_old_core_fixture_reads_a_route_that_answers_the_old_way()
+    {
+        var hash = new string('0', 32) + new string('f', 32);
+        var answers = new Queue<HttpStatusCode>([HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.NotFound]);
+        var bodies = new Queue<string?>([$"{{\"value\":\"{hash}\"}}", "{\"value\":\"not a hash\"}", null]);
+        var stub = new Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>((request, _) =>
+        {
+            request.RequestUri!.AbsolutePath.ShouldBe($"/v1/workspaces/{Key}/fingerprint");
+            var status = answers.Dequeue();
+            var response = new HttpResponseMessage(status);
+            if (bodies.Dequeue() is { } body) response.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+            return Task.FromResult(response);
+        });
+        var http = new HttpClient(new StubHandler(stub)) { BaseAddress = new Uri("http://sandbox.test/") };
+        var core = new ProtocolFourCore(http, Token);
+
+        (await core.FingerprintAsync(Key, CancellationToken.None)).ShouldBe(hash, "a protocol-4 sandbox's hash is kept");
+        (await core.FingerprintAsync(Key, CancellationToken.None)).ShouldBeNull("what is not a sha256 is not stored");
+        (await core.FingerprintAsync(Key, CancellationToken.None)).ShouldBeNull("a sandbox without the route is none");
+        answers.Count.ShouldBe(0);
     }
 
     [Fact]
@@ -1608,12 +1673,15 @@ public class SandboxApiTests
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null,
-        string? zipBytes = null, string[]? egress = null, string? manifestEntries = null, string? manifestMilliseconds = null)
+        string? zipBytes = null, string[]? egress = null, string? manifestEntries = null, string? manifestMilliseconds = null,
+        string? usageEntries = null, string? fingerprintEntries = null)
     {
         string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
         if (zipBytes is not null) args = [.. args, $"--Sandbox:ZipBytes={zipBytes}"];
         if (manifestEntries is not null) args = [.. args, $"--Sandbox:ManifestEntries={manifestEntries}"];
         if (manifestMilliseconds is not null) args = [.. args, $"--Sandbox:ManifestMilliseconds={manifestMilliseconds}"];
+        if (usageEntries is not null) args = [.. args, $"--Sandbox:UsageEntries={usageEntries}"];
+        if (fingerprintEntries is not null) args = [.. args, $"--Sandbox:FingerprintEntries={fingerprintEntries}"];
         args = [.. args, .. egress ?? SandboxEgressArgs.For()];
         var builder = SandboxHost.CreateBuilder(args, b =>
         {
@@ -1656,6 +1724,12 @@ public class SandboxApiTests
         (await response.Content.ReadFromJsonAsync<ProblemBody>())!;
 
     private sealed record ProblemBody(string? Title, int? Status);
+
+    /// <summary>Answers requests from a function, for fixtures that talk to a scripted old sandbox.</summary>
+    private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => answer(request, ct);
+    }
 
     /// <summary>Keeps every formatted log message, scope and exception text the host writes.</summary>
     private sealed class CapturedLogs : ILoggerProvider
