@@ -94,7 +94,7 @@ public interface ISandboxClient
 
     /// <summary>
     /// The workspace's manifest now (<see cref="WorkspaceManifest"/>): every entry with its metadata, for measuring what a turn
-    /// changed. Null when there is none a diff could trust — a sandbox from before the route (its 404), one that is over its
+    /// changed. Null when there is none a diff could trust - a sandbox from before the route (its 404), one that is over its
     /// entry or output cap (<see cref="WorkspaceManifest.TooMany"/> is never diffed), or a workspace the answer could not be
     /// read from. Throws <see cref="SandboxUnavailableException"/> when the sandbox can't be reached or the walk failed; the
     /// caller treats both as "unmeasured", never as a failed change.

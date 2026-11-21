@@ -8,7 +8,7 @@ namespace Meshstead.TestSupport.SandboxContract;
 /// <summary>
 /// The workspace manifest (<see cref="WorkspaceManifest"/>) as the core sees it, on either backend: the route answers the same
 /// parsed tree for the same files, pruned folders are one untracked entry each and are never descended, a link is listed with its
-/// target and never followed, and past the entry cap or the output cap the answer says "too many" — never a partial tree. A
+/// target and never followed, and past the entry cap or the output cap the answer says "too many" - never a partial tree. A
 /// folder the script cannot read or a walk out of time fails closed (the fixed 500), on each backend alike.
 /// </summary>
 public abstract class ManifestContract : IAsyncLifetime
@@ -154,7 +154,7 @@ public abstract class ManifestContract : IAsyncLifetime
         // The walk was ended with its budget: nothing is left running.
         (await _outOfTime.GoneWithinAsync(key, "impor[t] os", TimeSpan.FromSeconds(15))).ShouldBe(0);
 
-        // Control: given the usual bound, the same-size workspace answers (over the entry cap, so "too many" — a complete answer, fast).
+        // Control: given the usual bound, the same-size workspace answers (over the entry cap, so "too many" - a complete answer, fast).
         var calm = ContractFixture.NewKey("person");
         await Sandbox.RunAsync(calm, "mkdir many && cd many && for d in $(seq 1 80); do mkdir $d && (cd $d && touch $(seq 1 500)); done");
         (await ManifestAsync(calm)).TooMany.ShouldBeTrue();

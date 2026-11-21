@@ -214,7 +214,7 @@ public sealed class ManifestArgvTests : IDisposable
     {
         for (var i = 0; i < 12; i++) await File.WriteAllTextAsync(Path.Combine(_root, $"f{i:D2}.txt"), "x");
 
-        // cap 10: the 11th entry is where it stops, and the answer is "too many" — never a partial tree.
+        // cap 10: the 11th entry is where it stops, and the answer is "too many" - never a partial tree.
         var (cutStdout, cutExit) = await RunScriptAsync(ManifestArgv.Script, 10, expectExit: 0);
         cutExit.ShouldBe(0);
         var cut = ManifestArgv.Read(Ran(cutStdout)).ShouldNotBeNull();

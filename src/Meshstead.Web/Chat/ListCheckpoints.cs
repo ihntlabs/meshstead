@@ -23,7 +23,7 @@ public static class ListCheckpointsEndpoint
     /// <see cref="LoadAsync"/>) unless the caller is in the thread's room.
     /// <para>
     /// A checkpoint's change details (the filenames and the count) are filled only when the caller may read the workspace
-    /// <em>as it is now</em> — the recorded scope put them on the list, but the taint read decides what they are shown of its
+    /// <em>as it is now</em> - the recorded scope put them on the list, but the taint read decides what they are shown of its
     /// files. A failure hides the details alone: the generic card and the undo affordance stay exactly as they were.
     /// </para>
     /// </summary>

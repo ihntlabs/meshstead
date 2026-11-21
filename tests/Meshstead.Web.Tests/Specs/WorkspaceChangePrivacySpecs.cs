@@ -12,7 +12,7 @@ namespace Meshstead.Web.Tests.Specs;
 /// <summary>
 /// The card's details are judged against the workspace as it is now, not only the checkpoint's scope as it was recorded: a
 /// member who may see the checkpoint (they are in the room) but may not read the workspace's current taint gets the generic
-/// card — no filenames, no count — while the undo affordance they always had is untouched. Someone who may read it gets the
+/// card - no filenames, no count - while the undo affordance they always had is untouched. Someone who may read it gets the
 /// names. Through the real list endpoint, the real visibility read and the real store.
 /// </summary>
 [BobcatFeature("The card's details and the workspace's taint")]
@@ -26,7 +26,7 @@ public class WorkspaceChangePrivacySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Amanda is in the room, so the checkpoint's recorded scope lets her see the card; but the workspace was since given
-    /// something only Jeff may read. What the turn changed is then described to nobody: no filenames, no count — and her own
+    /// something only Jeff may read. What the turn changed is then described to nobody: no filenames, no count - and her own
     /// undo button is exactly where it was. Jeff, who may read the workspace, gets the names.
     /// </summary>
     [BobcatSpec]

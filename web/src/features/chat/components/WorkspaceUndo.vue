@@ -20,7 +20,7 @@ const redone = (c: Checkpoint) => c.undone && c.canRedo
 /** The informative variant: no undo to offer and no one in the way, but a measured change to name. */
 const informative = (c: Checkpoint) => !c.undone && !c.canUndo && c.whyNot === null && c.changeCount > 0
 
-/** "changed 3 files: notes.md, src/a.ts and 1 more" — the first two names, then how many the five do not show. */
+/** "changed 3 files: notes.md, src/a.ts and 1 more" - the first two names, then how many the five do not show. */
 const changeSummary = (c: Checkpoint): string => {
   const names = c.changes.map((ch) => ch.path)
   const listed = c.changeCount === 1 ? names[0]!

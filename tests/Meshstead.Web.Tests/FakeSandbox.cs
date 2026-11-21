@@ -381,7 +381,7 @@ public sealed class FakeSandbox : ISandboxClient
     /// The workspace's entries as a manifest, fresh at each call (what a turn changed shows in it), unless the workspace is in
     /// <see cref="Manifests"/>. A file's times are a hash of its content: any write, even to the same size, moves them, as a
     /// real write moves the ctime no command can set back. Links are listed with no target (the fake keeps none) and folders
-    /// carry none; the seven pruned names are not special here — nothing is descended, so there is nothing under them.
+    /// carry none; the seven pruned names are not special here - nothing is descended, so there is nothing under them.
     /// </summary>
     public async Task<WorkspaceManifest?> ManifestAsync(string workspace, CancellationToken ct)
     {

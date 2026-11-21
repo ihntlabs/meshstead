@@ -74,7 +74,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
 
     /// <summary>
     /// Records that the turn is about to change its workspace with call <paramref name="callId"/>: the first time, inserts
-    /// its record, waiting for its undo point, and asks the sandbox for the manifest as the turn's files are — both in one
+    /// its record, waiting for its undo point, and asks the sandbox for the manifest as the turn's files are - both in one
     /// save, so a baseline never outlives a change that was not made; every time, moves its last change on to now and counts
     /// the call as under way (<see cref="WorkspaceCheckpoint.Running"/>) until <see cref="NoteCallEndedAsync"/>. True when this
     /// call wrote the turn's first record. A turn whose end was seen may change nothing more: <see cref="TurnEndedException"/>.
@@ -141,7 +141,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
-    /// The manifest a turn's first change is measured against. Null — logged — when the sandbox cannot answer or is over its
+    /// The manifest a turn's first change is measured against. Null - logged - when the sandbox cannot answer or is over its
     /// caps: the change goes ahead, unmeasured by this path. Never throws for the sandbox's own failures.
     /// </summary>
     private async Task<WorkspaceManifest?> FirstManifestAsync(string workspace, Guid turn, CancellationToken ct)
@@ -210,7 +210,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <summary>
     /// Measures, once its turn has ended, whether the turn changed the workspace's files. With a baseline (the manifest its
     /// first change was recorded with): the manifest now against it, stored as the record's <see cref="WorkspaceCheckpoint.TurnChanges"/>
-    /// — the same is <see cref="FileChanges.Unchanged"/>, anything else <see cref="FileChanges.Changed"/> — and the baseline
+    /// - the same is <see cref="FileChanges.Unchanged"/>, anything else <see cref="FileChanges.Changed"/> - and the baseline
     /// is deleted in the same save. For a record from before baselines, the fingerprint its undo point was made with against
     /// the one now, as before. First it records that the turn's end was seen (<see cref="WorkspaceCheckpoint.EndedAt"/>), so
     /// the turn starts no changing call after it. While any of the turn's calls is still under way (a turn closed as
@@ -220,7 +220,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// <para>
     /// The workspace is not held while the sandbox measures, so no one's change waits on it. Every attempt that can write a
     /// measurement reloads the record, re-checks it, and takes a fresh after-manifest: a conflicting write discards that
-    /// manifest and the next attempt asks again — an after-manifest is never reused, so a measurement never reads the files as
+    /// manifest and the next attempt asks again - an after-manifest is never reused, so a measurement never reads the files as
     /// they were before another writer's commit. The record is saved only if no other write touched it meanwhile (its version):
     /// an undo that took it with it, or a call of its turn starting or ending, makes it read again and decide afresh.
     /// </para>
@@ -646,7 +646,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// Applies <paramref name="stamp"/> to these records and saves them, from a fresh read each time another writer (a
     /// changing call recording its undo point) got there first. The files have already been restored, so this is not
     /// given up on with the request. <paramref name="deleteBaselines"/>: also delete the baselines of the stamped turns in
-    /// the same save — an undo takes the turns' way of being measured with it.
+    /// the same save - an undo takes the turns' way of being measured with it.
     /// </summary>
     private async Task StampAsync(IReadOnlyCollection<string> ids, Action<WorkspaceCheckpoint> stamp, bool deleteBaselines = false)
     {

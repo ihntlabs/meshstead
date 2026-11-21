@@ -11,12 +11,12 @@ namespace Meshstead.Sandbox;
 /// The walk is <see cref="UsageArgv"/>'s isolated dirfd walk (<c>os.scandir</c> on descriptors opened relative to their parent
 /// with <c>O_RDONLY | O_DIRECTORY | O_NOFOLLOW</c>, <c>-I -S</c>: nothing the agent planted runs, and a link is never followed,
 /// however it points). Unlike the usage walk, every error fails the whole manifest: a folder that cannot be opened or read, an
-/// entry that vanishes mid-listing, an unreadable link target — any of them exits non-zero, because a partial listing presented
+/// entry that vanishes mid-listing, an unreadable link target - any of them exits non-zero, because a partial listing presented
 /// as whole would diff against the wrong "before". A folder with one of the seven fixed ignored names
 /// (<see cref="IgnoredNames"/>) is listed once as <c>untracked</c> and not descended.
 /// </para>
 /// <para>
-/// Each entry is seven NUL-separated fields — type, size, mtime in ns, ctime in ns, mode in octal, path, link target — so no
+/// Each entry is seven NUL-separated fields - type, size, mtime in ns, ctime in ns, mode in octal, path, link target - so no
 /// field's content can be mistaken for another's. It stops at the entry after the cap, says so with <see cref="CutMarker"/>,
 /// and still exits 0: over the cap is a complete "too many" answer, not a failure.
 /// </para>
@@ -28,7 +28,7 @@ static partial class ManifestArgv
 
     /// <summary>
     /// <c>sys.argv[1]</c> is the most entries to list. Emits one record per entry, then, past the cap, <see cref="CutMarker"/>.
-    /// Any <c>OSError</c> — the root, an entry's <c>lstat</c>, a folder's open, a <c>scandir</c>, a <c>readlink</c> — exits 3:
+    /// Any <c>OSError</c> - the root, an entry's <c>lstat</c>, a folder's open, a <c>scandir</c>, a <c>readlink</c> - exits 3:
     /// the manifest is not presented partially. The stack is one descriptor and one iterator per level, so depth is bounded by
     /// the descriptor table, not Python's recursion limit. Sizes and times are <c>stat</c>'s own (ns since the epoch; the size
     /// of anything but a regular file is the kernel's and is not used); the mode is the permission bits in octal.
@@ -96,7 +96,7 @@ static partial class ManifestArgv
 
     /// <summary>
     /// The manifest a finished run printed, or null for anything else (stopped, a non-zero exit, a malformed record). A cut
-    /// output — the workspace's listing ran past the byte cap — is a complete "too many" answer, not a partial tree. Entries
+    /// output - the workspace's listing ran past the byte cap - is a complete "too many" answer, not a partial tree. Entries
     /// are sorted by path (ordinal).
     /// </summary>
     public static WorkspaceManifest? Read(RunResult result)

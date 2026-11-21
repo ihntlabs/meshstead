@@ -42,7 +42,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// The turn's before-state is asked of the sandbox and kept before the first changing call reaches it: when the write
-    /// lands, the baseline is already there, and it holds the workspace as it was — without the file the call is about to write.
+    /// lands, the baseline is already there, and it holds the workspace as it was - without the file the call is about to write.
     /// </summary>
     [BobcatSpec]
     public async Task the_first_change_keeps_the_workspace_as_it_was_before_it_reaches_the_sandbox()
@@ -111,8 +111,8 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// A manifest the diff could not trust — none at all (a sandbox from before the route), one the sandbox could not take, or
-    /// one over its caps — never blocks the change: the turn is made and left unmeasured, saying only that commands ran, with
+    /// A manifest the diff could not trust - none at all (a sandbox from before the route), one the sandbox could not take, or
+    /// one over its caps - never blocks the change: the turn is made and left unmeasured, saying only that commands ran, with
     /// the undo it earned.
     /// </summary>
     [BobcatTheory]
@@ -213,7 +213,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Measuring does not trust a stale answer: when the settle's after-manifest races a same-turn call that writes after it,
-    /// the settle loses its save, asks the sandbox again, and measures what is there then — both files, not the first
+    /// the settle loses its save, asks the sandbox again, and measures what is there then - both files, not the first
     /// manifest's one. (The settle runs against the real store, as in FileChangeTests' race rows: the deterministic interleave
     /// is driven from the manifest hook, inside the measurement.)
     /// </summary>
@@ -382,7 +382,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// Clearing a private chat's workspace takes the baselines of every checkpoint that workspace ever had — even one whose
+    /// Clearing a private chat's workspace takes the baselines of every checkpoint that workspace ever had - even one whose
     /// chat is not the one being closed, which the close's own erase will not reach.
     /// </summary>
     [BobcatSpec]
@@ -410,7 +410,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// The erase reads which baselines to delete from the rows it deletes: a change that passed its thread check before the
-    /// close, and commits its checkpoint and baseline while the erase waits at its commit, is taken with it — not left
+    /// close, and commits its checkpoint and baseline while the erase waits at its commit, is taken with it - not left
     /// holding filenames after its record is gone.
     /// </summary>
     [BobcatSpec]
@@ -501,7 +501,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// A turn whose undo point could not be made still says what it changed: the manifest needs no undo point, so the card
-    /// names the file — only the Undo button is absent (no undo offered, and no reason stopping anyone).
+    /// names the file - only the Undo button is absent (no undo offered, and no reason stopping anyone).
     /// </summary>
     [BobcatSpec]
     public async Task a_turn_with_no_undo_point_still_gets_its_changes_on_the_card()
@@ -715,7 +715,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Drives one deletion while an in-flight change of the same workspace commits inside its commit window. The workspace's
-    /// checkpoint lock is held first, so the change — past its thread check, its taint written — waits at
+    /// checkpoint lock is held first, so the change - past its thread check, its taint written - waits at
     /// <see cref="CheckpointStore.NoteChangeAsync"/>'s lock; the deletion stages and is held at its commit; the lock lets go
     /// and the change's checkpoint and baseline commit before the delete executes. The old code read the baseline ids before
     /// this commit and retains the baseline; the fix reads them from the delete itself.
@@ -796,7 +796,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 
     /// <summary>
-    /// A checkpoint record whose chat's erase never finished (its thread is no thread that exists) and its baseline — what a
+    /// A checkpoint record whose chat's erase never finished (its thread is no thread that exists) and its baseline - what a
     /// workspace-level cleanup must reach, because no chat's erase will.
     /// </summary>
     private async Task APhantomCheckpointWithABaselineAsync(string? workspace = null)
