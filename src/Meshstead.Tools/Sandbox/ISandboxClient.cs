@@ -6,6 +6,20 @@ namespace Meshstead.Tools;
 public class SandboxUnavailableException(string message) : Exception(message);
 
 /// <summary>
+/// The sandbox's own 400: the request reached it and its validation refused it (a wrong kind, an unreadable file, an
+/// over-sized export), with its fixed title - the request's badness, not an outage. The title is the sandbox's own words,
+/// read only when they are one line, short and free of the token. Derived from <see cref="SandboxUnavailableException"/> with
+/// the same message, so every existing catch site still sees exactly what it always did; a caller that distinguishes the two
+/// catches this first.
+/// </summary>
+public class SandboxBadRequestException(string title)
+    : SandboxUnavailableException(title is null ? SandboxClient.Refused : $"{SandboxClient.Refused} {title}")
+{
+    /// <summary>The sandbox's own fixed title, what its 400 problem body carries.</summary>
+    public string Title { get; } = title;
+}
+
+/// <summary>
 /// A restore that started changing the workspace's files and did not finish, as the sandbox marked it: the files are half
 /// put back. A restore of a turn's checkpoint keeps its "before undo" copy, which a redo restores.
 /// </summary>

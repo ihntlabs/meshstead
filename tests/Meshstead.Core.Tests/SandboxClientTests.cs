@@ -210,6 +210,31 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request. The command is too long.");
     }
 
+    /// <summary>
+    /// A 400 is the sandbox's own validation, structured so a caller can answer the request's badness instead of an outage: a
+    /// <see cref="SandboxBadRequestException"/> carrying the title. It is still a <see cref="SandboxUnavailableException"/> with
+    /// the same message, so every existing catch site sees exactly what it always did.
+    /// </summary>
+    [Fact]
+    public async Task a_400_is_a_bad_request_exception_carrying_the_title()
+    {
+        var client = Client(Answering(_ => Problem(HttpStatusCode.BadRequest, ExportProblems.NotAFile)));
+        var ex = await Should.ThrowAsync<SandboxBadRequestException>(() => client.ReadFileAsync(Workspace, "src", default));
+        ex.Title.ShouldBe(ExportProblems.NotAFile);
+        ex.Message.ShouldBe("The sandbox refused the request. " + ExportProblems.NotAFile);
+        ex.ShouldBeAssignableTo<SandboxUnavailableException>();
+    }
+
+    /// <summary>A 400 without a usable title is not structured: a plain refusal, as before.</summary>
+    [Fact]
+    public async Task a_400_without_a_title_is_a_plain_refusal()
+    {
+        var client = Client(Answering(_ => Json(HttpStatusCode.BadRequest, new { notTitle = "x" })));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.ReadFileAsync(Workspace, "src", default));
+        ex.ShouldNotBeOfType<SandboxBadRequestException>();
+        ex.Message.ShouldBe("The sandbox refused the request.");
+    }
+
     /// <summary>A machine that can't start for memory: the sandbox's 409 title reaches the agent as it is.</summary>
     [Fact]
     public async Task a_409_carries_the_sandboxes_own_title()

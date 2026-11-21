@@ -372,6 +372,54 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     }
 
     /// <summary>
+    /// The thread's workspaces that <paramref name="viewer"/> may see, as the latest record of each, newest last change first.
+    /// Every record counts, <see cref="FileChanges.Unchanged"/> included: the panel lists a workspace its turns touched whether
+    /// or not the files moved. A turn that only read or listed created no record, so it lists no workspace.
+    /// </summary>
+    public async Task<IReadOnlyList<WorkspaceCheckpoint>> VisibleThreadWorkspacesAsync(Guid threadId, PersonId viewer, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var inThread = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).ToListAsync(ct);
+        if (inThread.Count == 0) return [];
+
+        var org = await snapshots.GetAsync(new OrgId(inThread[0].OrgId), ct);
+        return inThread
+            .Where(c => CheckpointAuthority.CanSee(viewer, c, org))
+            .GroupBy(c => c.Workspace)
+            .Select(g => g.OrderByDescending(c => c.LastChangedAt).ThenByDescending(c => c.CreatedAt).First())
+            .OrderByDescending(c => c.LastChangedAt)
+            .ToList();
+    }
+
+    /// <summary>
+    /// The checkpoint the panel's reference names, when <paramref name="viewer"/> may see it: the reference must be a turn of
+    /// this thread whose record is there, and the viewer must pass <see cref="CheckpointAuthority.CanSee"/> against the org as
+    /// it is now. Null for anything else: a reference from another thread, another person's own workspace, or a scope that no
+    /// longer reads, is not there.
+    /// </summary>
+    public async Task<WorkspaceCheckpoint?> VisibleWorkspaceAsync(Guid threadId, Guid reference, PersonId viewer, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var found = await query.LoadAsync<WorkspaceCheckpoint>(CheckpointId.ForTurn(reference), ct);
+        if (found is null || found.ThreadId != threadId || found.TurnId != reference) return null;
+        var org = await snapshots.GetAsync(new OrgId(found.OrgId), ct);
+        return CheckpointAuthority.CanSee(viewer, found, org) ? found : null;
+    }
+
+    /// <summary>
+    /// The diff of the thread's latest measured turn of the workspace (by last change): what the panel's folder listing
+    /// marks "changed" from. Null when no turn of this thread's workspace was measured: nothing is marked. Authority needs no
+    /// re-check here: every record of one workspace carries one scope, and the caller already passed that scope's gate.
+    /// </summary>
+    public async Task<TurnChanges?> LatestMeasuredChangesAsync(Guid threadId, string workspace, CancellationToken ct)
+    {
+        await using var query = store.QuerySession();
+        var inThread = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId && c.Workspace == workspace).ToListAsync(ct);
+        return inThread.Where(c => c.TurnChanges is not null)
+            .OrderByDescending(c => c.LastChangedAt).ThenByDescending(c => c.CreatedAt).FirstOrDefault()?.TurnChanges;
+    }
+
+    /// <summary>
     /// The thread's checkpoints that <paramref name="viewer"/> may see, newest first, at most <see cref="MaxListed"/>. A
     /// turn that left the files as they were is not one of them.
     /// </summary>

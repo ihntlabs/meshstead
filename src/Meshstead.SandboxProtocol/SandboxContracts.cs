@@ -214,6 +214,7 @@ public static class ExportProblems
 {
     public const string NothingThere = "There is nothing at that path.";
     public const string NotAFile = "That is not a file.";
+    public const string NotAFolder = "That is not a folder.";
     public const string CantBeRead = "That file can't be read.";
     public const string IsALink = "That is a link. Links aren't followed: share the file itself.";
     public const string TooLarge = "The file is larger than the most that can be shared.";
