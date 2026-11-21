@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 
@@ -76,7 +76,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await openSettings(jeff.page, 'Agents')
   await jeff.page.getByLabel('Name', { exact: true }).fill('Jules')
   await jeff.page.getByLabel('Id', { exact: true }).fill('jules')
-  await jeff.page.getByLabel('Provider').click()
+  await jeff.page.getByLabel('Provider', { exact: true }).click()
   await jeff.page.getByRole('option', { name: 'echo' }).click()
   await jeff.page.getByLabel('Model').fill('echo-1')
   await jeff.page.getByLabel('Persona (SOUL.md)').fill('# Jules\nWarm and direct.')
@@ -240,4 +240,45 @@ test('only_the_person_who_asked_can_approve', async () => {
   await expect(jeff.page.getByText('No model calls in the last 30 days.')).toHaveCount(0)
   await expect(jeff.page.locator('[data-total] td').last()).toHaveText('0')
   await expect(jeff.page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0)
+})
+
+test('the_files_panel_shows_what_the_last_turns_changed', async () => {
+  // A turn adds a file, another adds one that a third deletes, and the last one modifies the first:
+  // the panel must list the workspace, badge what the latest turn touched, and read a file back - read-only.
+  await tickTools(jeff.page, 'write_file', 'terminal')
+  await openRoom(jeff.page, 'Jules')
+  await send(jeff.page, '!tool write_file {"path":"notes.md","content":"one"}')
+  await expect(jeff.page.getByText(/changed 1 file/)).toBeVisible() // measured and settled
+  await send(jeff.page, '!tool write_file {"path":"scratch.txt","content":"tmp"}')
+  await expect(jeff.page.getByText(/changed 1 file: scratch\.txt/)).toBeVisible()
+  await send(jeff.page, '!tool terminal {"command":"rm scratch.txt"}')
+  await expect(jeff.page.getByText(/changed 1 file: scratch\.txt/)).toBeVisible() // the deletion, measured
+  await send(jeff.page, '!tool write_file {"path":"notes.md","content":"one updated"}')
+  await expect(jeff.page.getByText(/changed 1 file: notes\.md/)).toBeVisible()
+
+  await jeff.page.getByRole('button', { name: 'Files', exact: true }).click()
+  const panel = jeff.page.getByRole('complementary', { name: 'Workspace files' })
+  await expect(panel).toBeVisible()
+  await panel.locator('select').selectOption({ index: 1 }) // Jeff's workspace, worked by Jules (0 is the placeholder)
+
+  const notes = panel.locator('[data-entry="notes.md"]')
+  await expect(notes).toBeVisible()
+  await expect(notes.getByText('Changed')).toBeVisible() // the last turn modified it
+  await expect(panel.locator('[data-entry="scratch.txt"]')).toHaveCount(0) // deleted: not in the folder
+  await notes.click()
+  await expect(panel.getByText('one updated')).toBeVisible() // the text preview reads the real file
+  await expect(panel.locator('a[download]')).toHaveCount(0) // read-only: no download affordance
+
+  const shots = fileURLToPath(new URL('../../.superpowers/sdd/2026-11-21-workspace-changes-and-files-panel/', import.meta.url))
+  mkdirSync(shots, { recursive: true })
+  await jeff.page.screenshot({ path: `${shots}files-panel-desktop.png` })
+
+  // The same panel at a phone width: a full-width sheet, still showing the badge.
+  await jeff.page.setViewportSize({ width: 360, height: 800 })
+  const sheet = jeff.page.locator('[data-slot="sheet-content"]')
+  await expect(sheet).toBeVisible()
+  await expect(sheet).toHaveClass(/w-full/)
+  await expect(sheet.getByText('Changed')).toBeVisible()
+  await jeff.page.screenshot({ path: `${shots}files-panel-phone.png` })
+  await jeff.page.setViewportSize({ width: 1280, height: 900 })
 })

@@ -1,5 +1,5 @@
 import { api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, RunningTurn, Thread, TurnPart } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, WorkspaceFileContent, WorkspaceFolder } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -18,6 +18,11 @@ export const listApprovals = (threadId: string) => api<Approval[]>(`/api/threads
 export const grantApproval = (threadId: string, turnId: string, callId: string, mode: ApprovalMode = 'once') =>
   api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/grant${mode === 'once' ? '' : `?mode=${mode}`}`, { method: 'POST' })
 export const listCheckpoints = (threadId: string) => api<Checkpoint[]>(`/api/threads/${threadId}/checkpoints`)
+export const listThreadWorkspaces = (threadId: string) => api<ThreadWorkspace[]>(`/api/threads/${threadId}/workspaces`)
+export const listWorkspaceFiles = (threadId: string, reference: string, path = '.') =>
+  api<WorkspaceFolder>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/files?path=${encodeURIComponent(path)}`)
+export const readWorkspaceFile = (threadId: string, reference: string, path: string) =>
+  api<WorkspaceFileContent>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/file?path=${encodeURIComponent(path)}`)
 export const undoCheckpoint = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/checkpoints/${turnId}/undo`, { method: 'POST' })
 export const redoCheckpoint = (threadId: string, turnId: string) =>

@@ -1,0 +1,387 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import WorkspaceFilesPanel from '@/features/chat/components/WorkspaceFilesPanel.vue'
+import { useChat } from '@/features/chat/store'
+import { stubApi, stubApiDeferred } from './helpers'
+
+vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
+
+const workspaces = [
+  { ref: 'u1', label: 'Jeff', agent: 'jules', lastUsedAt: '2026-11-21T10:00:00Z' },
+]
+const alpha = { ref: 'a1', label: 'Alpha', agent: 'jules', lastUsedAt: '2026-11-21T09:00:00Z' }
+const beta = { ref: 'b1', label: 'Beta', agent: 'jules', lastUsedAt: '2026-11-21T09:30:00Z' }
+
+const root = {
+  entries: [
+    { name: 'notes.md', kind: 'file', size: 15, changed: true },
+    { name: 'src', kind: 'dir', size: 0, changed: false },
+    { name: 'old.txt', kind: 'file', size: 5, changed: false },
+  ],
+  cut: false,
+  changesTruncated: false,
+}
+const textFile = { text: 'hello workspace', size: 15, cut: false, binary: false }
+const binaryFile = { text: '', size: 42, cut: false, binary: true }
+
+/** Chooses a workspace in the panel's picker. */
+const pickWorkspace = (wrapper: ReturnType<typeof mount>, ref: string) => wrapper.get('aside').get('select').setValue(ref)
+
+/** A desktop panel open on thread t1; pass overrides for phone, closed or another thread. */
+function mountPanel(props: Record<string, unknown> = {}) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  useChat().agents = [{ id: 'jules', displayName: 'Jules' }] as never
+  return mount(WorkspaceFilesPanel, {
+    props: { threadId: 't1', wide: true, open: true, refreshKey: 0, ...props },
+    global: { plugins: [pinia] },
+    attachTo: document.body,
+  })
+}
+
+describe('WorkspaceFilesPanel', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('opening_the_panel_lists_the_threads_workspaces', async () => {
+    const { calls } = stubApi({ 'GET /api/threads/t1/workspaces': { status: 200, body: workspaces } })
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    expect(calls).toContain('GET /api/threads/t1/workspaces')
+    const choice = wrapper.get('aside').get('[data-workspace="u1"]')
+    expect(choice.text()).toContain('Jeff')
+    expect(choice.text()).toContain('Jules') // the agent's name, not its id
+    expect(choice.element.tagName).toBe('OPTION')
+  })
+
+  it('folders_load_only_after_a_workspace_is_chosen', async () => {
+    const { calls } = stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    expect(calls).not.toContain('GET /api/threads/t1/workspaces/u1/files')
+
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(calls).toContain('GET /api/threads/t1/workspaces/u1/files')
+    const tree = wrapper.get('aside').get('[data-tree]')
+    expect(tree.text()).toContain('notes.md')
+    expect(tree.text()).toContain('src')
+  })
+
+  it('a_changed_entry_is_badged_and_an_unchanged_one_is_not', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    const tree = wrapper.get('aside').get('[data-tree]')
+    const changed = tree.find('[data-entry="notes.md"]')
+    expect(changed.text()).toContain('Changed')
+    expect(tree.find('[data-entry="old.txt"] [data-changed]').exists()).toBe(false)
+    expect(changed.find('[data-changed]').exists()).toBe(true)
+  })
+
+  it('a_truncated_diff_warns_that_the_badges_may_be_incomplete', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': {
+        status: 200,
+        body: { entries: [{ name: 'notes.md', kind: 'file', size: 15, changed: true }], cut: false, changesTruncated: true },
+      },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-truncated]').text()).toContain('may be incomplete')
+  })
+
+  it('a_complete_diff_has_no_incompleteness_warning', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(wrapper.get('aside').find('[data-truncated]').exists()).toBe(false)
+  })
+
+  it('a_text_file_opens_in_the_preview_with_no_download_or_edit_affordance', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+      'GET /api/threads/t1/workspaces/u1/file': { status: 200, body: textFile },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    await wrapper.get('aside').get('[data-entry="notes.md"]').trigger('click')
+    await flushPromises()
+
+    const aside = wrapper.get('aside')
+    expect(aside.text()).toContain('hello workspace')
+    expect(aside.find('a[download]').exists()).toBe(false)
+    expect(aside.find('[contenteditable]').exists()).toBe(false)
+    expect(aside.find('textarea').exists()).toBe(false)
+    expect(aside.findAll('button').some((b) => /edit/i.test(b.text()))).toBe(false)
+  })
+
+  it('a_binary_file_says_so_with_its_size', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': {
+        status: 200,
+        body: { entries: [{ name: 'data.bin', kind: 'file', size: 42, changed: false }], cut: false, changesTruncated: false },
+      },
+      'GET /api/threads/t1/workspaces/u1/file': { status: 200, body: binaryFile },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    await wrapper.get('aside').get('[data-entry="data.bin"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-binary]').text()).toBe('binary file, 42 bytes')
+  })
+
+  it('an_empty_folder_says_so', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: { entries: [], cut: false, changesTruncated: false } },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-tree]').text()).toContain('This folder is empty.')
+  })
+
+  it('a_cut_folder_says_it_holds_more', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: { entries: root.entries, cut: true, changesTruncated: false } },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-cut]').text()).toContain('holds more')
+  })
+
+  it('a_subfolder_loads_only_when_expanded', async () => {
+    const srcFolder = { entries: [{ name: 'a.ts', kind: 'file', size: 100, changed: true }], cut: false, changesTruncated: false }
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (url.pathname === '/api/threads/t1/workspaces') return new Response(JSON.stringify(workspaces), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      const body = url.searchParams.get('path') === 'src' ? srcFolder : root
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    expect(wrapper.get('aside').get('[data-tree]').text()).not.toContain('a.ts')
+
+    await wrapper.get('aside').get('[data-entry="src"]').trigger('click')
+    await flushPromises()
+
+    const tree = wrapper.get('aside').get('[data-tree]')
+    expect(tree.text()).toContain('a.ts')
+    // Collapsing hides the children again.
+    await wrapper.get('aside').get('[data-entry="src"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('aside').get('[data-tree]').text()).not.toContain('a.ts')
+  })
+
+  it('a_workspaces_failure_says_so_and_recovers_on_retry', async () => {
+    let attempts = 0
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      attempts++
+      return new Response(JSON.stringify(workspaces), {
+        status: attempts === 1 ? 500 : 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    const aside = () => wrapper.get('aside')
+    expect(aside().get('[data-error]').text()).toContain("Couldn't load the workspaces.")
+    expect(aside().find('[data-workspace]').exists()).toBe(false)
+
+    await aside().get('[data-retry]').trigger('click')
+    await flushPromises()
+    expect(aside().find('[data-workspace="u1"]').exists()).toBe(true)
+  })
+
+  it('a_folder_failure_says_so_in_the_tree', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 500, body: { title: 'Server error' } },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-tree]').text()).toContain("Couldn't load this folder.")
+  })
+
+  it('a_file_failure_says_so_instead_of_a_preview', async () => {
+    stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+      'GET /api/threads/t1/workspaces/u1/file': { status: 404, body: { title: 'Not found' } },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    await wrapper.get('aside').get('[data-entry="notes.md"]').trigger('click')
+    await flushPromises()
+
+    const aside = wrapper.get('aside')
+    expect(aside.get('[data-file-error]').text()).toContain("Couldn't load this file.")
+    expect(aside.text()).not.toContain('hello workspace')
+  })
+
+  it('a_late_workspace_answer_after_a_thread_change_is_ignored', async () => {
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/threads/t2/workspaces': { status: 200, body: [] },
+      },
+      'GET /api/threads/t1/workspaces',
+    )
+    const wrapper = mountPanel()
+    await flushPromises() // t1's workspaces are on their way
+    await wrapper.setProps({ threadId: 't2' })
+    await flushPromises()
+    release({ status: 200, body: workspaces })
+    await flushPromises()
+
+    // The old thread's list must not land in the new thread's panel; t2 has no workspaces.
+    expect(wrapper.get('aside').find('[data-workspace]').exists()).toBe(false)
+  })
+
+  it('a_late_folder_answer_after_a_workspace_change_is_ignored', async () => {
+    const alphaRoot = { entries: [{ name: 'aaa.txt', kind: 'file', size: 3, changed: false }], cut: false, changesTruncated: false }
+    const betaRoot = { entries: [{ name: 'bbb.txt', kind: 'file', size: 3, changed: true }], cut: false, changesTruncated: false }
+    const { release } = stubApiDeferred(
+      {
+        'GET /api/threads/t1/workspaces': { status: 200, body: [alpha, beta] },
+        'GET /api/threads/t1/workspaces/b1/files': { status: 200, body: betaRoot },
+      },
+      'GET /api/threads/t1/workspaces/a1/files',
+    )
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'a1') // a1's folder is on its way
+    await pickWorkspace(wrapper, 'b1')
+    await flushPromises()
+    release({ status: 200, body: alphaRoot })
+    await flushPromises()
+
+    const tree = wrapper.get('aside').get('[data-tree]')
+    expect(tree.text()).toContain('bbb.txt')
+    expect(tree.text()).not.toContain('aaa.txt')
+  })
+
+  it('a_checkpoints_refresh_keeps_the_open_path_and_reloads_the_badges', async () => {
+    const { calls } = stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
+      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
+      'GET /api/threads/t1/workspaces/u1/file': { status: 200, body: textFile },
+    })
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    await wrapper.get('aside').get('[data-entry="notes.md"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('aside').text()).toContain('hello workspace')
+    const workspacesReads = calls.filter((c) => c === 'GET /api/threads/t1/workspaces').length
+    const folderReads = calls.filter((c) => c === 'GET /api/threads/t1/workspaces/u1/files').length
+
+    await wrapper.setProps({ refreshKey: 1 }) // the thread's checkpoints reloaded
+    await flushPromises()
+
+    expect(calls.filter((c) => c === 'GET /api/threads/t1/workspaces').length).toBe(workspacesReads + 1)
+    expect(calls.filter((c) => c === 'GET /api/threads/t1/workspaces/u1/files').length).toBe(folderReads + 1)
+    // The folder path and the open file are kept, not discarded.
+    const tree = wrapper.get('aside').get('[data-tree]')
+    expect(tree.find('[data-entry="notes.md"] [data-changed]').exists()).toBe(true)
+    expect(wrapper.get('aside').text()).toContain('hello workspace')
+  })
+
+  it('a_workspace_that_disappears_on_refresh_clears_the_selection', async () => {
+    let listed = workspaces
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      const body = url.pathname.endsWith('/files') ? root : listed
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+    const wrapper = mountPanel()
+    await flushPromises()
+    await pickWorkspace(wrapper, 'u1')
+    await flushPromises()
+    expect(wrapper.get('aside').find('[data-tree]').exists()).toBe(true)
+
+    listed = [] // the newest measurement has no workspace the caller can see
+    await wrapper.setProps({ refreshKey: 1 })
+    await flushPromises()
+
+    const aside = wrapper.get('aside')
+    expect(aside.find('[data-tree]').exists()).toBe(false)
+    expect(aside.find('[data-workspace]').exists()).toBe(false)
+  })
+
+  it('escape_closes_the_desktop_panel_and_focus_returns_to_the_opener', async () => {
+    stubApi({ 'GET /api/threads/t1/workspaces': { status: 200, body: workspaces } })
+    const trigger = document.createElement('button')
+    trigger.textContent = 'Files'
+    document.body.appendChild(trigger)
+    trigger.focus()
+    const wrapper = mountPanel()
+    await flushPromises()
+
+    // Opening moves the caret into the panel; Escape closes and hands it back.
+    expect(wrapper.get('aside').get('[data-close]').element).toBe(document.activeElement)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(wrapper.emitted('update:open')?.at(-1)).toEqual([false])
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+
+  it('on_a_phone_the_panel_is_a_full_width_sheet', async () => {
+    stubApi({ 'GET /api/threads/t1/workspaces': { status: 200, body: workspaces } })
+    const wrapper = mountPanel({ wide: false })
+    await flushPromises()
+
+    const sheet = document.querySelector('[data-slot="sheet-content"]')
+    expect(sheet).not.toBeNull()
+    expect(sheet!.className).toContain('w-full')
+    expect(sheet!.textContent).toContain('Jeff')
+    expect(wrapper.find('aside').exists()).toBe(false)
+  })
+})
