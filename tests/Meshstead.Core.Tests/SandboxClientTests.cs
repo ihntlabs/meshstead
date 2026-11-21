@@ -145,38 +145,6 @@ public class SandboxClientTests
     }
 
     [Fact]
-    public async Task a_fingerprint_is_kept_only_when_it_is_one()
-    {
-        var hash = new string('0', 32) + new string('f', 32);
-        string? answer = hash;
-        var stub = Answering(r =>
-        {
-            r.Method.ShouldBe(HttpMethod.Get);
-            r.RequestUri!.AbsolutePath.ShouldBe($"/v1/workspaces/{Workspace}/fingerprint");
-            return Json(HttpStatusCode.OK, new WorkspaceFingerprint(answer));
-        });
-        var client = Client(stub);
-
-        (await client.FingerprintAsync(Workspace, default)).ShouldBe(hash);
-        // What isn't a lower-case sha256 is not stored: none is kept.
-        foreach (var odd in new[] { hash.ToUpperInvariant(), hash[..63], hash + "0", "not a hash", null })
-        {
-            answer = odd;
-            (await client.FingerprintAsync(Workspace, default)).ShouldBeNull(odd);
-        }
-    }
-
-    [Fact]
-    public async Task a_sandbox_from_before_fingerprints_has_none_and_one_that_is_down_says_so()
-    {
-        // The route isn't there: a plain 404.
-        (await Client(Answering(_ => new HttpResponseMessage(HttpStatusCode.NotFound))).FingerprintAsync(Workspace, default)).ShouldBeNull();
-        var ex = await Should.ThrowAsync<SandboxUnavailableException>(
-            () => Client(Answering(_ => Problem(HttpStatusCode.InternalServerError, "x"))).FingerprintAsync(Workspace, default));
-        ex.Message.ShouldBe("The sandbox refused the request.");
-    }
-
-    [Fact]
     public async Task a_sandbox_from_before_manifests_has_none_and_one_that_is_down_says_so()
     {
         // A sandbox of protocol 4 has no manifest route: its 404 is "no manifest", not an error, and the turn is left unmeasured.
@@ -418,8 +386,8 @@ public class SandboxClientTests
     [Fact]
     public async Task a_manifest_has_15_seconds()
     {
-        // The worst case: a first change waits out the sandbox's own 10 s manifest bound plus the answer's travel. 15 s is the
-        // same margin the fingerprint has; past it the change goes ahead unmeasured rather than waiting for ever.
+        // The worst case: a first change waits out the sandbox's own 10 s manifest bound plus the answer's travel. 15 s is
+        // the margin; past it the change goes ahead unmeasured rather than waiting for ever.
         var clock = new ManualTime();
         var stub = Never();
         var client = Client(stub, clock);
@@ -539,7 +507,6 @@ public class SandboxClientTests
         [nameof(ISandboxClient.ListAsync)] = (c, w) => c.ListAsync(w, ".", default),
         [nameof(ISandboxClient.RestoreAsync)] = (c, w) => c.RestoreAsync(w, CheckpointId.ForTurn(Guid.NewGuid()), true, default),
         [nameof(ISandboxClient.ExportAsync)] = (c, w) => c.ExportAsync(w, "a.png", 10, default),
-        [nameof(ISandboxClient.FingerprintAsync)] = (c, w) => c.FingerprintAsync(w, default),
         [nameof(ISandboxClient.ManifestAsync)] = async (c, w) => await c.ManifestAsync(w, default),
         [nameof(ISandboxClient.UsageAsync)] = (c, w) => c.UsageAsync(w, default),
         [nameof(ISandboxClient.ZipAsync)] = (c, w) => c.ZipAsync(w, default),

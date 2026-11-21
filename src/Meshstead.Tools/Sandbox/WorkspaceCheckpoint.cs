@@ -9,11 +9,11 @@ namespace Meshstead.Tools;
 public enum UndoPoint { Pending, Ready, None }
 
 /// <summary>
-/// Whether the turn's commands changed the workspace's files, as measured: the fingerprint when its undo point was made
-/// (<see cref="WorkspaceCheckpoint.Fingerprint"/>) against the one when the turn ended. Unmeasured: not (yet) known, so
-/// the turn ran commands and may have changed files; a record from before fingerprints is this too. Changed: they differ.
-/// Unchanged: the same, so the turn left the files as they were; it is shown to nobody and stands in no one's way.
-/// Stored as numbers: new members go at the end.
+/// Whether the turn's commands changed the workspace's files, as measured: the workspace's manifest as the turn's first
+/// changing call found it, against the one after its last (<see cref="WorkspaceCheckpoint.TurnChanges"/>). Unmeasured: not
+/// (yet) known, so the turn ran commands and may have changed files; a record from before measurements is this too. Changed:
+/// they differ. Unchanged: the same, so the turn left the files as they were; it is shown to nobody and stands in no one's
+/// way. Stored as numbers: new members go at the end.
 /// </summary>
 public enum FileChanges { Unmeasured, Changed, Unchanged }
 
@@ -45,17 +45,12 @@ public sealed class WorkspaceCheckpoint
     /// </summary>
     public DateTimeOffset LastChangedAt { get; set; }
     public UndoPoint UndoPoint { get; set; }
-    /// <summary>
-    /// The workspace's fingerprint as the turn's undo point was made, from the call that made it; null when there was none
-    /// (no undo point made by the turn's first change, a sandbox from before fingerprints, or it could not be taken).
-    /// </summary>
-    public string? Fingerprint { get; set; }
     /// <summary>What the turn did to the files, as far as was measured (<see cref="FileChanges"/>).</summary>
     public FileChanges Changes { get; set; }
     /// <summary>
     /// The turn's files as a diff of the manifest before its first change against the one after its last
-    /// (<see cref="ManifestDiff.Between"/>): null until a complete diff is stored (a fingerprint-era record, or one whose
-    /// manifests could not be taken, never has one). The card's names and counts come from here.
+    /// (<see cref="ManifestDiff.Between"/>): null until a complete diff is stored (a record from before manifest
+    /// measurement, or one whose manifests could not be taken, never has one). The card's names and counts come from here.
     /// </summary>
     public TurnChanges? TurnChanges { get; set; }
     /// <summary>

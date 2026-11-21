@@ -98,10 +98,8 @@ public sealed class SandboxSettings
     public int CheckpointDays { get; set; } = 7;
     public int CheckpointSeconds { get; set; } = 30;
     public int CheckpointWaitSeconds { get; set; } = 15;
-    /// <summary>A workspace with more entries than this has no fingerprint (<see cref="Protocol.WorkspaceFingerprint"/>).</summary>
-    public int FingerprintEntries { get; set; } = Protocol.SandboxLimits.MaxFingerprintEntries;
-    /// <summary>The longest a fingerprint may take, waiting for the container included.</summary>
-    public int FingerprintMilliseconds { get; set; } = Protocol.SandboxLimits.FingerprintMilliseconds;
+    /// <summary>A usage count looks at no more than this many entries: past it the count stops and reads <see cref="Protocol.WorkspaceUsage.Cut"/>.</summary>
+    public int UsageEntries { get; set; } = Protocol.SandboxLimits.MaxUsageEntries;
     /// <summary>A workspace with more entries than this has no usable manifest (<see cref="Protocol.WorkspaceManifest"/>).</summary>
     public int ManifestEntries { get; set; } = Protocol.SandboxLimits.MaxManifestEntries;
     /// <summary>The longest a manifest may take, waiting for the machine included.</summary>

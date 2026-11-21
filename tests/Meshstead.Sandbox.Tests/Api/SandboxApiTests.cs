@@ -54,7 +54,7 @@ public class SandboxApiTests
             using var response = await host.Server.CreateClient().SendAsync(request);
             ((int)response.StatusCode).ShouldBeLessThan(300, $"{request.Method} {request.RequestUri}");
         }
-        (runner.Runs.Count + runner.Restores.Count + runner.Fingerprints.Count + runner.StatusCalls).ShouldBe(AllRoutes().Count);
+        (runner.Runs.Count + runner.Restores.Count + runner.StatusCalls).ShouldBe(AllRoutes().Count);
     }
 
     [Fact]
@@ -195,7 +195,6 @@ public class SandboxApiTests
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/entries?path=."), "That is not a workspace key.");
         await ShouldBe400(client.PostAsync($"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore", null), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/exports?path=a.png&max=10"), "That is not a workspace key.");
-        await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/fingerprint"), "That is not a workspace key.");
         await ShouldBe400(client.GetAsync($"/v1/workspaces/{key}/manifest"), "That is not a workspace key.");
         runner.SawAnything.ShouldBeFalse();
     }
@@ -296,40 +295,50 @@ public class SandboxApiTests
         (await timed.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.TookTooLong);
     }
 
-    // ---- the fingerprint -------------------------------------------------------------------------------------
+    // ---- the fingerprint, retired in protocol 5 ---------------------------------------------------------------
 
     [Fact]
-    public async Task the_fingerprint_route_answers_the_runners_value_or_null()
+    public async Task the_fingerprint_route_is_gone_an_old_core_reads_404()
     {
-        var runner = new FakeRunner { Fingerprint = new string('a', 64) };
+        var runner = new FakeRunner();
         await using var host = await Start(runner);
         var client = Client(host);
 
-        (await client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{Key}/fingerprint")).ShouldBe(new WorkspaceFingerprint(new string('a', 64)));
-        runner.Fingerprints.ShouldBe([Key]);
-
-        // One that can't be taken is a null value, not an error: the core then says only that commands ran.
-        runner.Fingerprint = null;
-        (await client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{Key}/fingerprint")).ShouldBe(new WorkspaceFingerprint(null));
-        runner.Throws = new InvalidOperationException("engine said MARKER");
-        using var faulted = await client.GetAsync($"/v1/workspaces/{Key}/fingerprint");
-        faulted.StatusCode.ShouldBe(HttpStatusCode.OK);
-        (await faulted.Content.ReadFromJsonAsync<WorkspaceFingerprint>()).ShouldBe(new WorkspaceFingerprint(null));
+        // Protocol 5 has no fingerprint route: a core from before it reads the 404 as "no fingerprint", and the turn
+        // it asked about is left unmeasured - the route's absence is never an error.
+        using var response = await client.GetAsync($"/v1/workspaces/{Key}/fingerprint");
+        response.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        runner.SawAnything.ShouldBeFalse();
     }
 
     [Fact]
-    public async Task a_write_that_made_the_checkpoint_passes_its_fingerprint_on()
+    public async Task a_checkpointed_write_answers_only_its_checkpoint_state()
     {
         var runner = new FakeRunner();
-        runner.Answer(new RunResult(0, "", "", RunEnd.Exited, false, CheckpointState.Created, new string('b', 64)));
+        runner.Answer(new RunResult(0, "", "", RunEnd.Exited, false, CheckpointState.Created));
         runner.Answer(new RunResult(0, "", "", RunEnd.Exited, false, CheckpointState.Existing));
         await using var host = await Start(runner);
         var client = Client(host);
 
         using var first = await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt));
-        (await first.Content.ReadFromJsonAsync<WriteFileResult>()).ShouldBe(new WriteFileResult(CheckpointState.Created, new string('b', 64)));
+        (await first.Content.ReadFromJsonAsync<WriteFileResult>()).ShouldBe(new WriteFileResult(CheckpointState.Created));
+        // Protocol 5 removed the fingerprint from the write's answer: the wire names only the checkpoint.
+        (await first.Content.ReadAsStringAsync()).ShouldNotContain("\"fingerprint\"");
         using var second = await client.PutAsJsonAsync($"/v1/workspaces/{Key}/files?path=a.txt", new WriteFileRequest("hi", Ckpt));
         (await second.Content.ReadFromJsonAsync<WriteFileResult>()).ShouldBe(new WriteFileResult(CheckpointState.Existing));
+    }
+
+    [Fact]
+    public async Task a_runs_answer_has_no_fingerprint_on_the_wire()
+    {
+        var runner = new FakeRunner();
+        runner.Answer(new RunResult(0, "out\n", "", RunEnd.Exited, false, CheckpointState.Created));
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10, Ckpt));
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        // Protocol 5 removed the fingerprint from the run's answer: whatever the checkpoint became, the wire names no hash.
+        (await response.Content.ReadAsStringAsync()).ShouldNotContain("\"fingerprint\"");
     }
 
     [Theory]
@@ -850,8 +859,9 @@ public class SandboxApiTests
     [InlineData("read", 35)]
     [InlineData("write", 35)]
     [InlineData("list", 35)]
-    // A write that may make the checkpoint also has the fingerprint's 10 s and its 10 s backstop: under the core's 58 s.
-    [InlineData("checkpointed write", 55)]
+    // A write that may make the checkpoint waits the checkpoint out in the same 35 s: with the fingerprint gone it
+    // has no extra time of its own, and stays under the core's 58 s wait.
+    [InlineData("checkpointed write", 35)]
     public async Task a_file_operation_the_runner_never_finishes_ends_at_its_deadline(string operation, int seconds)
     {
         var budget = TimeSpan.FromSeconds(seconds);
@@ -1068,13 +1078,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_4()
+    public async Task status_reports_protocol_5()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(4);
+        status!.Protocol.ShouldBe(5);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -1425,7 +1435,6 @@ public class SandboxApiTests
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/entries?path=."),
         key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/checkpoints/{Ckpt}/restore"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/exports?path=a.png&max=10"),
-        key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/fingerprint"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/manifest"),
         key => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{key}/usage"),
         key => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{key}/stop"),
@@ -1587,7 +1596,6 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/entries?path=."),
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/{Ckpt}/restore"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/exports?path=a.png&max=10"),
-        () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/fingerprint"),
         () => new HttpRequestMessage(HttpMethod.Get, $"/v1/workspaces/{Key}/manifest"),
     ];
 

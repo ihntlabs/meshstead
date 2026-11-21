@@ -378,8 +378,8 @@ with zipfile.ZipFile('owwoken-1.0-py3-none-any.whl', 'w') as z:
     /// In a person's own workspace the agent owns <c>/usr/local/bin</c>, first but one on <c>PATH</c>. It plants <c>sh</c>,
     /// <c>timeout</c> and <c>cat</c> there (control: a name typed by the agent finds the plant). The heads of the sandbox's own execs (its
     /// wrapper's shell and time limit, its memory-kill read, run after a command that ends 137, and the file tools' shell) are named by
-    /// absolute path, so none of them runs a plant. The names inside the file tools' and the fingerprint's scripts (<c>stat</c>,
-    /// <c>head</c>, <c>find</c> and the rest) are still looked up on <c>PATH</c>: in a room that is safe because the system folders come
+    /// absolute path, so none of them runs a plant. The names inside the file tools' scripts (<c>stat</c>,
+    /// <c>head</c> and the rest) are still looked up on <c>PATH</c>: in a room that is safe because the system folders come
     /// first on it and are root's; in a person's own workspace the agent has sudo anyway.
     /// </summary>
     [Fact]
@@ -404,32 +404,6 @@ echo planted
 
         // Control: a name the agent types is looked up on PATH and finds the plant.
         (await Run(key, "sh -c true; ls /workspace | grep '^planted-'")).Stdout.ShouldBe("planted-sh\n");
-    }
-
-    /// <summary>
-    /// The fingerprint's shell is named by its path too: with <c>bash</c> planted in <c>/usr/local/bin</c>, a fingerprint leaves no
-    /// marker (control: the runner's own command, the agent's <c>bash</c> as typed, finds the plant). The marker is read by the file
-    /// tools, whose <c>/bin/sh</c> runs no <c>bash</c>.
-    /// </summary>
-    [Fact]
-    public async Task the_fingerprints_shell_never_looks_up_path()
-    {
-        var key = PodmanFixture.NewPrivateKey();
-        _runner.SetMachineFlag(key, false);
-        var plant = await Run(key, """
-printf '#!/bin/sh\necho planted >> /workspace/planted-bash\nexec /usr/bin/bash "$@"\n' > /usr/local/bin/bash && chmod 755 /usr/local/bin/bash && echo planted
-""");
-        plant.Stdout.ShouldBe("planted\n", Describe(plant));
-        async Task<RunResult> Marker() =>
-            await _runner.RunAsync(new RunSpec(key, FileArgv.Read("planted-bash"), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), CancellationToken.None);
-        (await Marker()).ExitCode.ShouldBe(FileArgv.Missing, "control: nothing has run the plant yet");
-
-        (await _runner.FingerprintAsync(key, CancellationToken.None)).ShouldNotBeNull();
-        (await Marker()).ExitCode.ShouldBe(FileArgv.Missing, "the fingerprint ran the agent's bash");
-
-        // Control: the runner's own command is bash as typed, looked up on PATH, so it runs the plant.
-        await Run(key, "true");
-        (await Marker()).Stdout.ShouldContain("planted");
     }
 
     // ---- the grant's failures cost nothing ---------------------------------------------------------------------------

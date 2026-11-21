@@ -38,12 +38,14 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// <summary>A restore the sandbox marked half done, whose own words could not be passed on.</summary>
     public const string RestoreHalfDone = "The restore stopped partway: the workspace's files are half put back.";
 
-    /// <summary>What a run waits beyond its command's own budget: the sandbox's checkpoint and its fingerprint, start-up and answering.</summary>
+    /// <summary>
+    /// What a run waits beyond its command's own budget: the sandbox's checkpoint, start-up and answering.
+    /// </summary>
     private static readonly TimeSpan RunMargin = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan FileOperation = TimeSpan.FromSeconds(40);
     /// <summary>
-    /// A write's: above the sandbox's own deadline for one that may make the checkpoint (35 s, the fingerprint's 10 s and
-    /// its 10 s backstop: 55 s), so the sandbox answers first.
+    /// A write's: above the sandbox's own deadline for one that may make the checkpoint (35 s: the file operation plus the
+    /// checkpoint wait), so the sandbox answers first.
     /// </summary>
     public static readonly TimeSpan FileWrite = TimeSpan.FromSeconds(58);
     /// <summary>A restore copies the workspace twice.</summary>
@@ -63,11 +65,9 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     /// the whole zip and its backstop. The body is not bounded here: it is read by the caller, who bounds it.
     /// </summary>
     private static readonly TimeSpan ZipHeaders = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds + 30);
-    /// <summary>The sandbox gives a fingerprint 10 s, waiting for the workspace's container included.</summary>
-    private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(15);
     /// <summary>
-    /// What a manifest waits: the sandbox's own 10 s bound (the walk, waiting for the workspace's machine included) and the
-    /// same margin the fingerprint has for the answer's travel.
+    /// What a manifest waits: the sandbox's own 10 s bound (the walk, waiting for the workspace's machine included) and a
+    /// margin for the answer's travel.
     /// </summary>
     private static readonly TimeSpan Manifest = TimeSpan.FromSeconds(15);
 
@@ -209,16 +209,6 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         if (response.StatusCode == HttpStatusCode.NotFound) throw new SandboxUnavailableException(LifecycleUnsupported);
         throw await Refusal(response, ct);
     }
-
-    /// <summary>A sandbox from before fingerprints has no such route: its 404 is "no fingerprint", not an error.</summary>
-    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) =>
-        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/fingerprint", null, Fingerprint,
-            async (response, token) => response.StatusCode == HttpStatusCode.NotFound
-                ? null
-                : (await ReadBody<WorkspaceFingerprint>(response, token)).Value is { } value && IsFingerprint(value) ? value : null, ct);
-
-    /// <summary>Only a sha256 in lower-case hex is kept: whatever else came back is not stored.</summary>
-    private static bool IsFingerprint(string value) => value.Length == 64 && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
 
     /// <summary>A sandbox from before the manifest route has none: its 404 is "no manifest", not an error.</summary>
     public Task<WorkspaceManifest?> ManifestAsync(string workspace, CancellationToken ct) =>

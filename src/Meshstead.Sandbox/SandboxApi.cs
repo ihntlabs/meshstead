@@ -58,8 +58,6 @@ static class SandboxApi
         v1.MapGet("/workspaces/{key}/exports", (string key, [FromQuery(Name = ExportQuery.Path)] string? path, [FromQuery(Name = ExportQuery.Max)] string? max,
             ISandboxRunner runner, CancellationToken aborted) =>
             Export(key, path, max, runner, log, time, aborted));
-        v1.MapGet("/workspaces/{key}/fingerprint", (string key, ISandboxRunner runner, CancellationToken aborted) =>
-            Fingerprint(key, runner, log, aborted));
         v1.MapGet("/workspaces/{key}/manifest", (string key, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             Manifest(key, runner, settings.Value, log, time, aborted));
         v1.MapPost("/workspaces/{key}/checkpoints/{id}/restore", (string key, string id, [FromQuery(Name = RestoreQuery.ReplaceCopy)] bool? replaceCopy,
@@ -245,11 +243,10 @@ static class SandboxApi
         if (request.Checkpoint is not null && WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
 
         var spec = new RunSpec(key, FileArgv.Write(normalized), request.Text, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
-        var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted,
-            request.Checkpoint is null ? null : WriteFingerprintTime(settings));
+        var (result, failure) = await RunFileOperation("Write", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         return result!.ExitCode == 0
-            ? TypedResults.Ok(new WriteFileResult(result.Checkpoint, result.Fingerprint))
+            ? TypedResults.Ok(new WriteFileResult(result.Checkpoint))
             : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
     }
 
@@ -456,28 +453,6 @@ static class SandboxApi
         return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
     }
 
-    /// <summary>Always 200 for a valid key: a fingerprint that can't be taken is a null value, not an error.</summary>
-    private static async Task<IResult> Fingerprint(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
-    {
-        if (!WorkspaceKey.IsValid(key)) return BadKey();
-        try
-        {
-            var value = await runner.FingerprintAsync(key, aborted);
-            log.LogInformation("Fingerprint of {Workspace}: {Taken}", key, value is not null);
-            return TypedResults.Ok(new WorkspaceFingerprint(value));
-        }
-        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
-        {
-            log.LogInformation("Fingerprint of {Workspace} was abandoned by the caller", key);
-            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
-        }
-        catch (Exception ex)
-        {
-            log.LogError("Fingerprint of {Workspace} failed: {ExceptionType}", key, ex.GetType().Name);
-            return TypedResults.Ok(new WorkspaceFingerprint(null));
-        }
-    }
-
     /// <summary>
     /// The workspace's manifest (<see cref="WorkspaceManifest"/>), through <see cref="ManifestArgv"/>: a fixed command in the
     /// workspace's machine, never a read of the service's own filesystem, and no link followed. Over the entry or output cap the
@@ -588,24 +563,17 @@ static class SandboxApi
     }
 
     /// <summary>
-    /// What a write that may make the checkpoint is given beyond <see cref="FileBudget"/>: the fingerprint's own time, which
-    /// the runner keeps outside the budget, and the backstop it may run past that before it is stopped. With the defaults a
-    /// write's deadline is 35 + 10 + 10 = 55 s, under the core's 58 s wait.
+    /// The file operation itself. A write that may make the checkpoint waits the checkpoint out inside the same budget
+    /// (<see cref="FileBudget"/>): with the fingerprint gone (protocol 5) nothing takes time outside the request's.
     /// </summary>
-    internal static TimeSpan WriteFingerprintTime(SandboxSettings settings) =>
-        TimeSpan.FromMilliseconds(settings.FingerprintMilliseconds) + SandboxRunner.Backstop;
-
-    /// <summary>The file operation itself, plus the wait for a checkpoint a write may ask for.</summary>
     private static TimeSpan FileBudget(SandboxSettings settings) =>
         TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + settings.CheckpointWaitSeconds);
 
     private static async Task<(RunResult? Result, IResult? Failure)> RunFileOperation(
-        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted,
-        TimeSpan? beyond = null)
+        string operation, RunSpec spec, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
     {
-        // The API's own deadline: a runner that never answers still ends the request at the budget (and, for a write that may
-        // make the checkpoint, its fingerprint's own time, which the runner keeps outside the budget).
-        using var deadline = new CancellationTokenSource(spec.Timeout + (beyond ?? TimeSpan.Zero), time);
+        // The API's own deadline: a runner that never answers still ends the request at the budget.
+        using var deadline = new CancellationTokenSource(spec.Timeout, time);
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(aborted, deadline.Token);
         try
         {

@@ -6,8 +6,8 @@ namespace Meshstead.Sandbox;
 public interface ISandboxRunner
 {
     /// <summary>
-    /// Runs in the workspace's container. With a checkpoint id, makes that checkpoint first unless it exists; when this call
-    /// made it, the result carries the workspace's fingerprint as it was then (<see cref="RunResult.Fingerprint"/>).
+    /// Runs in the workspace's container. With a checkpoint id, makes that checkpoint first unless it exists
+    /// (<see cref="RunResult.Checkpoint"/> says what became of it).
     /// </summary>
     Task<RunResult> RunAsync(RunSpec spec, CancellationToken ct);
     /// <summary>As <see cref="RunAsync"/>, with stdout kept as the bytes the command wrote (up to the spec's output cap), not decoded.</summary>
@@ -34,11 +34,6 @@ public interface ISandboxRunner
     /// container to the flag it has. Called by the API before the request's own call; last writer wins.
     /// </summary>
     void SetMachineFlag(string workspace, bool? containers);
-    /// <summary>
-    /// The workspace's fingerprint (<see cref="WorkspaceFingerprint"/>) as it is now, or null when it can't be taken. Throws
-    /// only when <paramref name="ct"/> is cancelled.
-    /// </summary>
-    Task<string?> FingerprintAsync(string workspace, CancellationToken ct);
     /// <summary>
     /// The regular files in the workspace and their sizes, links never followed or counted (<see cref="UsageArgv"/>). A workspace
     /// whose volume does not exist is (0, 0, false), and nothing is created for it.

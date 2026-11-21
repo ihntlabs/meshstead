@@ -173,20 +173,20 @@ public static class Workspaces
     }
 
     /// <summary>
-    /// Records that this call is done with the sandbox, and what became of the turn's undo point and the files' fingerprint
-    /// as it was made (<paramref name="state"/> null when no answer came back) (<see cref="CheckpointStore.NoteCallEndedAsync"/>).
+    /// Records that this call is done with the sandbox, and what became of the turn's undo point (<paramref name="state"/>
+    /// null when no answer came back) (<see cref="CheckpointStore.NoteCallEndedAsync"/>).
     /// When it was the last call under way of a turn that has ended, asks for the turn's files to be measured
     /// (<see cref="SettleCheckpoint"/>). The change has been made whatever happens here: a failure is logged with the turn's
     /// id and the call carries on. The record then stays as it was, which is never measured as unchanged.
     /// </summary>
     public static async Task NoteCallEndedAsync(TurnContext ctx, Workspace workspace, CheckpointState? state, bool firstChange,
-        string? fingerprint, IServiceProvider services)
+        IServiceProvider services)
     {
         try
         {
             // Not the call's token: the change has been made, and what became of its undo point must be kept.
             if (await services.GetRequiredService<CheckpointStore>().NoteCallEndedAsync(ctx.Turn.Value, CallId(services), state, firstChange,
-                    fingerprint, CancellationToken.None))
+                    CancellationToken.None))
                 await services.GetRequiredService<IMessageBus>().PublishAsync(new SettleCheckpoint(ctx.Thread.Value, ctx.Turn.Value));
         }
         catch (Exception e)

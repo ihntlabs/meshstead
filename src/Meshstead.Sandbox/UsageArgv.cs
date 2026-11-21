@@ -75,8 +75,8 @@ static partial class UsageArgv
         print(files, size, cut)
         """;
 
-    /// <param name="maxEntries">The most entries to look at; at most <see cref="SandboxLimits.MaxFingerprintEntries"/> in the service.</param>
-    public static IReadOnlyList<string> For(int maxEntries = SandboxLimits.MaxFingerprintEntries)
+    /// <param name="maxEntries">The most entries to look at; at most <see cref="SandboxLimits.MaxUsageEntries"/> in the service.</param>
+    public static IReadOnlyList<string> For(int maxEntries = SandboxLimits.MaxUsageEntries)
     {
         if (maxEntries < 1) throw new ArgumentOutOfRangeException(nameof(maxEntries));
         return ["/usr/bin/python3", "-I", "-S", "-c", Script, maxEntries.ToString(CultureInfo.InvariantCulture)];

@@ -126,9 +126,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         // Given a family room whose agent can change the workspace
         await AFamilyRoom();
-        // And a sandbox whose manifest answers the row's way and whose fingerprints fail with it (a sandbox that cannot
-        // answer, answers neither)
-        F.Sandbox.FingerprintsFail = true;
+        // And a sandbox whose manifest answers the row's way (a sandbox that cannot answer answers nothing)
         if (manifest == "none") F.Sandbox.ManifestsNone = true;
         if (manifest == "unavailable") F.Sandbox.ManifestsFail = true;
         if (manifest == "over the cap") F.Sandbox.Manifests[CheckpointTestData.RoomKey(_people.G)] = new WorkspaceManifest([], TooMany: true);

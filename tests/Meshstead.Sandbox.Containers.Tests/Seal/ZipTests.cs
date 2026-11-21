@@ -248,7 +248,7 @@ public sealed class ZipTests(PodmanFixture podman) : IAsyncLifetime
         await using var host = await podman.StartHostAsync(_prefix, b => b.Configuration.AddInMemoryCollection(new Dictionary<string, string>
         {
             ["Sandbox:ZipBytes"] = MiB.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            ["Sandbox:FingerprintEntries"] = "1",
+            ["Sandbox:UsageEntries"] = "1",
         }));
         using var client = PodmanFixture.Client(host);
         var made = await Run("mkdir d && head -c 1048576 /dev/urandom > d/a && head -c 1048576 /dev/urandom > d/b");

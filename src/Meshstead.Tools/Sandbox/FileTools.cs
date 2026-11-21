@@ -263,7 +263,7 @@ public sealed class WriteFileTool : ITool
         finally
         {
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
-            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, services);
         }
         var result = answered;
 

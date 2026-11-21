@@ -17,7 +17,6 @@ public sealed class FakeRunner : ISandboxRunner
 
     /// <summary>What <see cref="RestoreAsync"/> answers.</summary>
     public bool CheckpointExists { get; set; } = true;
-    public SandboxStatus Status { get; set; } = new("test", true, [], SandboxProtocol.Current);
     /// <summary>When set, every call throws it.</summary>
     public Exception? Throws { get; set; }
 
@@ -26,7 +25,7 @@ public sealed class FakeRunner : ISandboxRunner
 
     public void SetMachineFlag(string workspace, bool? containers) => MachineFlags.Enqueue((workspace, containers));
 
-    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || !Fingerprints.IsEmpty || StatusCalls > 0
+    public bool SawAnything => !Runs.IsEmpty || !Restores.IsEmpty || StatusCalls > 0
         || !Usages.IsEmpty || !Stops.IsEmpty || !Deletes.IsEmpty || !CheckpointDeletes.IsEmpty;
     public RunSpec OnlyRun => Runs.ShouldHaveSingleItem();
 
@@ -75,16 +74,8 @@ public sealed class FakeRunner : ISandboxRunner
         return Task.FromResult(CheckpointExists);
     }
 
-    /// <summary>What <see cref="FingerprintAsync"/> answers.</summary>
-    public string? Fingerprint { get; set; }
-    public ConcurrentQueue<string> Fingerprints { get; } = new();
-
-    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct)
-    {
-        Fingerprints.Enqueue(workspace);
-        if (Throws is not null) throw Throws;
-        return Task.FromResult(Fingerprint);
-    }
+    /// <summary>What <see cref="StatusAsync"/> answers.</summary>
+    public SandboxStatus Status { get; set; } = new("test", true, [], SandboxProtocol.Current);
 
     public Task<SandboxStatus> StatusAsync(CancellationToken ct)
     {
