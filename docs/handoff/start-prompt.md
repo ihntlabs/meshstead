@@ -20,11 +20,10 @@ Start like this, in order, and do not skip the reading:
    docs the working agreement links to, and an existing endpoint of the same kind under `src/Meshstead.Web/`. Put the same
    instruction in every sub-agent brief.
 
-The first microVM deploy is verified and pinned to `microvm`; see item 1 and "Live" in `roadmap.md` for the evidence. Your work,
-in this order:
+Deploy 15 includes the P-1 retry, `DatabaseBlipTests` race fix and corrected preview warning. Your work, in this order:
 
-1. **Small product fixes** (roadmap item 2): the P-1 retry, the `DatabaseBlipTests` race, and the stale microVM preview warning.
-   Failing test first, shown RED for each code change.
+1. **Remaining small product fixes** (roadmap item 2): the already-started mise `curl` timeout fix and the README threat-model
+   read-through. The three earlier small fixes are done and deployed.
 2. **What a turn changed, and a files panel** (roadmap item 3, spec `docs/superpowers/specs/2026-11-20-workspace-changes-design.md`).
    First write one implementation plan in `docs/superpowers/plans/` that resolves the spec's open items, send it to the owner
    and start on his yes. Build it as four PRs: (a) manifest, baseline, diff, card; (b) panel endpoints; (c) panel UI;

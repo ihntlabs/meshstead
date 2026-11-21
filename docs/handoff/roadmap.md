@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- origin/dev: `6d5eaca` (microVM backend T1-T9 merged; the container backend is unchanged behind the seam).
+- origin/dev: `123e7f2` (microVM backend T1-T9 plus the deploy-15 small fixes; the container backend remains behind the seam).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -33,16 +33,16 @@ passed. The remaining checks are now done:
 - Jeff approved pinning the installation. `.env` now has `MESHSTEAD_SANDBOX_BACKEND=microvm`; the recreated sandbox is healthy
   and still reports `isolation: microvm` with every check passed. The configured semantics are to refuse to start rather than
   fall back to containers; that refusal path was not exercised.
-- The warning text `MicroVmBackend.PreviewWarning` still says "no network and no undo yet" although egress exists: fix the text
-  in item 2.
+- The preview warning was corrected in PR #175 and deployed in deploy 15: it now says "microVM preview: no undo yet."
 
 ### 2. Small product fixes (each under 0.3M)
 
-- P-1: engine calls that arrive as `podman.socket` idle-exits fail with `HttpRequestException` and are not retried
-  (`PodmanBackend.InspectAsync`, `RemoveContainerAsync`, `PodmanExecSession.ExitCodeAsync`). Retry once; fails closed.
-- `DatabaseBlipTests` race: make the test wait for the state it asserts instead of racing it.
-- Update `MicroVmBackend.PreviewWarning`: egress now works, so remove the stale "no network" claim while retaining the no-undo
-  preview warning.
+- DONE, PR #173 and deploy 15: P-1 retries `PodmanBackend.InspectAsync`, `RemoveContainerAsync` and
+  `PodmanExecSession.ExitCodeAsync` once when an idle-exiting `podman.socket` drops the request with `HttpRequestException`.
+  Other errors are not retried; persistent transport failures stay failure-closed.
+- DONE, PR #174 and deploy 15: `DatabaseBlipTests` waits for the error-queue Error log line because Wolverine records the
+  tracked-session event just before writing that line. The full Web suite is green.
+- DONE, PR #175 and deploy 15: `MicroVmBackend.PreviewWarning` is now "microVM preview: no undo yet."
 - mise `curl` timeout in the runtime image (a PR was started; check the branch list).
 - README threat-model read-through against what is now built.
 
@@ -98,6 +98,17 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-21 after deploy 15: revision `123e7f2` (PRs #173-#175), sandbox still pinned to microVMs with the same 14 GB / 23 CPU
+  shared cap. Gate on the exact deployed commit: Core 2061/2061, Sandbox 402/402, Sandbox.Containers 468 pass + 6 skipped,
+  Web 2861/2861, MicroVm 227 pass + 3 skipped. All failures were 0; the skips are the existing network/environment-gated rows.
+  Rollback: images `meshstead:6d5eaca`, `meshstead-sandbox:6d5eaca`, runtime
+  `localhost/meshstead-sandbox-runtime:6d5eaca` (in the sandbox account's Podman), tree
+  `~/rollback/porchlight-6d5eaca`, dump `/srv/porchlight/backups/meshstead-pre-123e7f2.dump` (323 entries).
+  Checked: `/` and `/healthz` 200, `/api/rooms` and `/api/jobs` 401; core and sandbox healthy; restarts 0; dead letters 0;
+  `wolverine-recurring-timer:///jobs-tick` started; sandbox status says `isolation: microvm`, every check passed and the warning
+  is now exactly `microVM preview: no undo yet.` A throwaway guest command exited 0 and returned kernel `6.16.9+` and
+  `deploy15-ok`; its workspace was then deleted. No schema or boot-unit change; reboot remains untested.
+  Always run compose with `--project-directory /srv/porchlight/deploy` here.
 - 2026-11-20 after deploy 14: revision `6d5eaca` (code of dev `cba68e8`, which adds only docs), sandbox pinned to microVMs with
   `MESHSTEAD_SANDBOX_BACKEND=microvm` (shared by the whole installation; machines share a 14 GB / 23 CPU cap chosen by `setup.sh`:
   `.env` has `MESHSTEAD_SANDBOX_MEMORY_MB=14336`, `MESHSTEAD_SANDBOX_CPUS=23`, `MESHSTEAD_SANDBOX_LIMIT_MB=14848`).
