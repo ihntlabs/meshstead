@@ -39,6 +39,17 @@ public class DatabaseBlipTests(MeshsteadFixture f) : IAsyncLifetime
     private IEnumerable<string> FailedAttempts(string level) =>
         f.Logs.Entries.Where(e => e.StartsWith(level + " ", StringComparison.Ordinal) && e.Contains("Failed to process message", StringComparison.Ordinal));
 
+    /// <summary>Waits for <paramref name="what"/> to become true, up to a deadline, instead of racing it.</summary>
+    private static async Task EventuallyAsync(Func<Task<bool>> done, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (!await done())
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"Timed out waiting for {what}.");
+            await Task.Delay(25);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)] // as Marten throws it: its own exception, with Npgsql's inside
@@ -75,8 +86,12 @@ public class DatabaseBlipTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls.ShouldBeEmpty();
         tracked.MovedToErrorQueue.MessagesOf<DecideNext>().ShouldHaveSingleItem();
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnCompleted>().ShouldBeEmpty();
-        // Going to the error queue is still an error in the log.
-        f.Logs.Entries.ShouldContain(e => e.StartsWith("Error ", StringComparison.Ordinal) && e.Contains("was moved to the error queue", StringComparison.Ordinal));
+        // Going to the error queue is still an error in the log. Wolverine records the error-queue move on the
+        // tracked session a moment before it writes this line, so the session being done is not proof the line
+        // exists yet: wait for the line itself.
+        await EventuallyAsync(() => Task.FromResult(f.Logs.Entries.Any(e =>
+            e.StartsWith("Error ", StringComparison.Ordinal) && e.Contains("was moved to the error queue", StringComparison.Ordinal))),
+            "the error-queue move to be logged as an error");
     }
 
     [Fact]
