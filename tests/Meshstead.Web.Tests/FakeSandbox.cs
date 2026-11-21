@@ -58,6 +58,24 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>What <see cref="UsageAsync"/> answers for a workspace; one not listed is counted from <see cref="Files"/> and <see cref="Bytes"/>.</summary>
     public Dictionary<string, WorkspaceUsage> Usage { get; } = new();
 
+    /// <summary>What <see cref="ManifestAsync"/> answers for a workspace; one not listed is built from <see cref="Files"/>, <see cref="Bytes"/>, <see cref="Links"/> and the listed entries, fresh at each call.</summary>
+    public Dictionary<string, WorkspaceManifest> Manifests { get; } = new();
+
+    /// <summary>When set, <see cref="ManifestAsync"/> throws and changes nothing (the sandbox's walk failed or it can't be reached).</summary>
+    public bool ManifestsFail { get; set; }
+
+    /// <summary>When set, <see cref="ManifestAsync"/> answers null, as a sandbox from before the manifest route (its 404) does.</summary>
+    public bool ManifestsNone { get; set; }
+
+    /// <summary>Every workspace <see cref="ManifestAsync"/> was asked about, in order (a call that fails is still a call).</summary>
+    public List<string> ManifestsTaken { get; } = new();
+
+    /// <summary>Awaited by <see cref="ManifestAsync"/> (workspace) before it answers: a slow or racing manifest.</summary>
+    public Func<string, Task>? BeforeManifest { get; set; }
+
+    /// <summary>Awaited by <see cref="ManifestAsync"/> (workspace) after it took the manifest, before it answers.</summary>
+    public Func<string, Task>? AfterManifest { get; set; }
+
     /// <summary>What <see cref="ZipAsync"/> answers for a workspace; one not listed is the empty zip.</summary>
     public Dictionary<string, byte[]> Zips { get; } = new();
 
@@ -180,6 +198,8 @@ public sealed class FakeSandbox : ISandboxClient
             Zips.Clear();
             UsageAsked.Clear();
             ZipsAsked.Clear();
+            Manifests.Clear();
+            ManifestsTaken.Clear();
             ZipBreaksAfter = null;
             Checkpoints.Clear();
             Runs.Clear();
@@ -202,6 +222,8 @@ public sealed class FakeSandbox : ISandboxClient
         WrapZip = null;
         BeforeCommand = null;
         BeforeFingerprint = null;
+        BeforeManifest = null;
+        AfterManifest = null;
         Down = false;
         RestoreFailure = null;
         HalfRestore = false;
@@ -209,6 +231,8 @@ public sealed class FakeSandbox : ISandboxClient
         CheckpointsFail = false;
         CheckpointsBusy = false;
         FingerprintsFail = false;
+        ManifestsFail = false;
+        ManifestsNone = false;
         ListCut = false;
     }
 
@@ -351,6 +375,58 @@ public sealed class FakeSandbox : ISandboxClient
         await Guard();
         if (BeforeFingerprint is { } before) await before(workspace);
         lock (Gate) return FingerprintOf(workspace);
+    }
+
+    /// <summary>
+    /// The workspace's entries as a manifest, fresh at each call (what a turn changed shows in it), unless the workspace is in
+    /// <see cref="Manifests"/>. A file's times are a hash of its content: any write, even to the same size, moves them, as a
+    /// real write moves the ctime no command can set back. Links are listed with no target (the fake keeps none) and folders
+    /// carry none; the seven pruned names are not special here - nothing is descended, so there is nothing under them.
+    /// </summary>
+    public async Task<WorkspaceManifest?> ManifestAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ManifestAsync(workspace, ct);
+        lock (Gate) ManifestsTaken.Add(workspace);
+        await Guard();
+        if (ManifestsFail) throw new SandboxUnavailableException(Unavailable);
+        if (ManifestsNone) return null;
+        if (BeforeManifest is { } before) await before(workspace);
+        WorkspaceManifest manifest;
+        lock (Gate)
+        {
+            manifest = Manifests.TryGetValue(workspace, out var set) ? set : new WorkspaceManifest(EntriesOf(workspace), TooMany: false);
+        }
+        if (AfterManifest is { } after) await after(workspace);
+        return manifest;
+    }
+
+    private List<ManifestEntry> EntriesOf(string workspace)
+    {
+        var entries = new List<ManifestEntry>();
+        foreach (var (path, text) in Files.GetValueOrDefault(workspace) ?? []) entries.Add(EntryOf(path, System.Text.Encoding.UTF8.GetByteCount(text), text));
+        foreach (var (path, bytes) in Bytes.GetValueOrDefault(workspace) ?? []) entries.Add(EntryOf(path, bytes.Length, bytes));
+        foreach (var (path, kind) in _entries.GetValueOrDefault(workspace) ?? [])
+            entries.Add(kind == "dir"
+                ? new ManifestEntry(ManifestKinds.Dir, null, 1_000, 1_000, 493, path, null)
+                : new ManifestEntry(ManifestKinds.Link, null, 1_000, 1_000, 511, path, null));
+        foreach (var (where, path) in Links.Where(l => l.Workspace == workspace))
+            entries.Add(new ManifestEntry(ManifestKinds.Link, null, 1_000, 1_000, 511, path, null));
+        entries.Sort((x, y) => string.CompareOrdinal(x.Path, y.Path));
+        return entries;
+    }
+
+    /// <summary>A file entry whose times are its content's hash: what the turn wrote decides what the diff sees.</summary>
+    private static ManifestEntry EntryOf(string path, long size, string content) =>
+        HashedEntry(path, size, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+
+    /// <summary>As the text overload, for binary content: the bytes are hashed, so any write moves the times.</summary>
+    private static ManifestEntry EntryOf(string path, long size, byte[] content) =>
+        HashedEntry(path, size, System.Security.Cryptography.SHA256.HashData(content));
+
+    private static ManifestEntry HashedEntry(string path, long size, byte[] hash)
+    {
+        var time = BitConverter.ToInt64(hash, 0) & 0x7FFF_FFFF_FFFF_FFFF;
+        return new ManifestEntry(ManifestKinds.File, size, time, time, 420, path, null);
     }
 
     private static bool Made(CheckpointState state) => state is CheckpointState.Created or CheckpointState.CreatedWhileBusy;

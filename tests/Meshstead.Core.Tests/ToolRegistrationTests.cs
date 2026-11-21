@@ -65,4 +65,31 @@ public class ToolRegistrationTests
         write.Timeout.ShouldBeGreaterThan(SandboxClient.FileWrite);
         ToolLimits.IsLong(write).ShouldBeFalse();
     }
+
+    [Fact]
+    public void a_first_write_covers_the_manifest_and_its_call_within_the_ordinary_timeout()
+    {
+        // A turn's first changing call asks for the before-manifest first: the client gives it 15 s (the sandbox's own 10 s
+        // bound and a margin), then waits out the write itself (58 s). 75 s covers both with room to spare, and no unrelated
+        // tool moves: the file tools stay ordinary, the commands stay long.
+        var allowance = TimeSpan.FromSeconds(15);
+        SandboxClient.FileWrite.ShouldBe(TimeSpan.FromSeconds(58));
+        var write = new WriteFileTool().Definition;
+        write.Timeout.ShouldBeGreaterThan(SandboxClient.FileWrite + allowance);
+        write.Timeout.ShouldBeLessThanOrEqualTo(ToolLimits.Ordinary);
+        ToolLimits.IsLong(write).ShouldBeFalse();
+        new ReadFileTool().Definition.Timeout.ShouldBeLessThanOrEqualTo(ToolLimits.Ordinary);
+        new ListFilesTool().Definition.Timeout.ShouldBeLessThanOrEqualTo(ToolLimits.Ordinary);
+        ToolLimits.IsLong(new TerminalTool().Definition).ShouldBeTrue();
+        ToolLimits.IsLong(new ExecuteCodeTool().Definition).ShouldBeTrue();
+    }
+
+    [Fact]
+    public void a_default_command_receives_its_time_plus_the_overhead()
+    {
+        // 180 s of command and 45 s of starting it and bringing its output back: the long budget a call arrives with when its
+        // agent sets none, and what a default command gets at the sandbox.
+        ToolLimits.CallOverheadSeconds.ShouldBe(45);
+        ToolRegistry.DefaultLongBudget.ShouldBe(TimeSpan.FromSeconds(ToolLimits.DefaultCommandSeconds + 45));
+    }
 }

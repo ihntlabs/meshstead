@@ -311,7 +311,7 @@ describe('chat store', () => {
     const { calls } = stubApi({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } })
     const chat = useChat()
     chat.currentThreadId = 't1'
-    chat.checkpoints = [{ turnId: 'u1', agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null, changedFiles: false }]
+    chat.checkpoints = [{ turnId: 'u1', agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null, changedFiles: false, changes: [], changeCount: 0 }]
 
     chat.onCheckpointsChanged({ threadId: 't2' })
     await flush()

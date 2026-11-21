@@ -285,6 +285,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var kept = await DeleteAsync(fam.Jeff, fam.PJThread);
         kept.Status.ShouldBe(202);
         await kept.Tracked.PlayScheduledMessagesAsync(Wait);
+        // What the first chat's erase and sweep asked the sandbox, before the clear: the clear must add nothing to it.
+        var asked = f.Sandbox.DeletedCheckpoints.Count;
 
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
         await using (var q = f.Query())
@@ -299,6 +301,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         cleared.Status.ShouldBe(202);
         f.Sandbox.DeletedWorkspaces.ShouldBe([key]);
         (await DeletionAsync(second)).ShouldNotBeNull().ClearedWorkspace.ShouldBeTrue();
+        // The clear takes the whole workspace: its checkpoints' files go with RemoveWorkspace, not a checkpoints call.
+        f.Sandbox.DeletedCheckpoints.Count.ShouldBe(asked);
         await using (var q = f.Query())
         {
             (await q.LoadAsync<WorkspaceTaint>(key)).ShouldBeNull();
@@ -308,6 +312,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         await cleared.Tracked.PlayScheduledMessagesAsync(Wait);
         f.Sandbox.DeletedWorkspaces.ShouldBe([key, key]);
+        // The delayed sweep asks for nothing the clear already took: the cleared workspace's checkpoints are not in its message.
+        f.Sandbox.DeletedCheckpoints.Count.ShouldBe(asked);
     }
 
     [Fact]
@@ -1083,8 +1089,8 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         // One checkpoint the erase asked about, so the sweep returns a RemoveCheckpointFiles for its commit's outbox.
         var checkpoint = new CheckpointFile(CheckpointTestData.RoomKey(org.Room), CheckpointId.ForTurn(Guid.NewGuid()));
         var sweep = new SweepDeletedThread(org.Thread, [], [checkpoint]);
-        // The sweep's commit: it deletes the chat's checkpoint records by a where clause, and nothing else here does.
-        f.CommitFailure.ArmDeletions<WorkspaceCheckpoint>();
+        // The sweep's commit: it deletes the chat's artifacts by a where clause, and nothing else here does.
+        f.CommitFailure.ArmDeletions<ChatArtifact>();
 
         Exception? thrown = null;
         var failedTry = await f.Host.TrackActivity().Timeout(Wait).DoNotAssertOnExceptionsDetected().ExecuteAndWaitAsync(

@@ -65,6 +65,11 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     private static readonly TimeSpan ZipHeaders = TimeSpan.FromSeconds(SandboxLimits.ZipSeconds + 30);
     /// <summary>The sandbox gives a fingerprint 10 s, waiting for the workspace's container included.</summary>
     private static readonly TimeSpan Fingerprint = TimeSpan.FromSeconds(15);
+    /// <summary>
+    /// What a manifest waits: the sandbox's own 10 s bound (the walk, waiting for the workspace's machine included) and the
+    /// same margin the fingerprint has for the answer's travel.
+    /// </summary>
+    private static readonly TimeSpan Manifest = TimeSpan.FromSeconds(15);
 
     /// <summary>The most of an error body that is read, to look for its title.</summary>
     private const int MaxProblemBytes = 8 * 1024;
@@ -214,6 +219,17 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
 
     /// <summary>Only a sha256 in lower-case hex is kept: whatever else came back is not stored.</summary>
     private static bool IsFingerprint(string value) => value.Length == 64 && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
+    /// <summary>A sandbox from before the manifest route has none: its 404 is "no manifest", not an error.</summary>
+    public Task<WorkspaceManifest?> ManifestAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/manifest", null, Manifest,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return null;
+                var manifest = await ReadBody<WorkspaceManifest>(response, token);
+                // A body that is not a manifest (older sandbox, a proxy's page) is "none", like its missing route.
+                return manifest.Entries is not null ? manifest : null;
+            }, ct);
 
     private static string Segment(string value) => Uri.EscapeDataString(value);
 

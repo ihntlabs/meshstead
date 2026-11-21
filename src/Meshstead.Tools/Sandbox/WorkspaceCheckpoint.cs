@@ -53,6 +53,12 @@ public sealed class WorkspaceCheckpoint
     /// <summary>What the turn did to the files, as far as was measured (<see cref="FileChanges"/>).</summary>
     public FileChanges Changes { get; set; }
     /// <summary>
+    /// The turn's files as a diff of the manifest before its first change against the one after its last
+    /// (<see cref="ManifestDiff.Between"/>): null until a complete diff is stored (a fingerprint-era record, or one whose
+    /// manifests could not be taken, never has one). The card's names and counts come from here.
+    /// </summary>
+    public TurnChanges? TurnChanges { get; set; }
+    /// <summary>
     /// The ids of the turn's changing calls under way: added before a call reaches the sandbox, removed when it is done with
     /// it, whatever came of it. The files are not measured while any is there. One that never ends (the process stopped
     /// mid-call) leaves the turn unmeasured, which is what it was before measuring existed.

@@ -13,7 +13,7 @@ public sealed partial class ToolRegistry : IToolCatalog
     public const int MaxDescriptionChars = 1_024;
 
     /// <summary>
-    /// The longest a tool may declare. A tool over <see cref="ToolLimits.Ordinary"/> (60 s) is a long tool, run for its
+    /// The longest a tool may declare. A tool over <see cref="ToolLimits.Ordinary"/> (75 s) is a long tool, run for its
     /// call's budget; the handler's own limit (660 s) sits above it.
     /// </summary>
     public static readonly TimeSpan MaxTimeout = TimeSpan.FromSeconds(630);

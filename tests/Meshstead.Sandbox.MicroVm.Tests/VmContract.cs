@@ -33,7 +33,7 @@ internal sealed class VmContractFixture : ContractFixture
 
     public override HttpClient Client { get; }
 
-    public static async Task<ContractFixture> StartAsync(KvmFixture kvm)
+    public static async Task<ContractFixture> StartAsync(KvmFixture kvm, int? manifestMilliseconds = null)
     {
         kvm.RequireOrSkip();
         var prefix = VmRig.NewPrefix();
@@ -44,6 +44,7 @@ internal sealed class VmContractFixture : ContractFixture
             $"--Sandbox:EgressToken={SandboxEgressArgs.Token}", "--Sandbox:EgressCore=127.0.0.1:9",
             $"--Sandbox:KvmGid={VmRig.KvmGid()}", "--Sandbox:WorkspaceDiskGb=2", "--Sandbox:LayerDiskGb=2",
             $"--Sandbox:MemoryMb={MemoryMb}", $"--Sandbox:KeepCheckpoints={KeepCheckpoints}",
+            .. manifestMilliseconds is { } ms ? new[] { $"--Sandbox:ManifestMilliseconds={ms}" } : [],
         ],
         // The doctor is the product's in MicroVmDoctorTests and MicroVmDoctorKvmTests; here it is stood in for (a test host has no container cap).
         (_, _) => Task.FromResult<string?>(null));
@@ -78,4 +79,11 @@ public sealed class VmExecContract(KvmFixture kvm) : ExecContract
 public sealed class VmFileContract(KvmFixture kvm) : FileContract
 {
     protected override Task<ContractFixture> StartAsync() => VmContractFixture.StartAsync(kvm);
+}
+
+[Collection("kvm")]
+public sealed class VmManifestContract(KvmFixture kvm) : ManifestContract
+{
+    protected override Task<ContractFixture> StartAsync() => VmContractFixture.StartAsync(kvm);
+    protected override Task<ContractFixture> StartOutOfTimeAsync() => VmContractFixture.StartAsync(kvm, manifestMilliseconds: 40);
 }

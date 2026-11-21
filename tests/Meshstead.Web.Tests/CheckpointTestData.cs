@@ -8,9 +8,12 @@ using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests;
 
+/// <summary>One change on the card: its kind, its size (null for a folder or a link), and the path.</summary>
+public sealed record ShownChange(string Path, long? Size, ManifestChangeKind Kind);
+
 /// <summary>One checkpoint as <c>GET /api/threads/{id}/checkpoints</c> shows it.</summary>
 public sealed record ShownCheckpoint(Guid TurnId, string Agent, bool Undone, bool CanUndo, bool CanRedo, List<ShownAlso> AlsoUndoes, int OtherChanges,
-    string? WhyNot, bool ChangedFiles);
+    string? WhyNot, bool ChangedFiles, List<ShownChange> Changes, int ChangeCount);
 
 public sealed record ShownAlso(Guid TurnId, string Person, string Agent);
 
@@ -85,7 +88,8 @@ public static class CheckpointTestData
     {
         var (status, raw) = await f.ListCheckpointsRawAsync(person, thread);
         if (status != 200) return (status, []);
-        return (status, JsonSerializer.Deserialize<List<ShownCheckpoint>>(raw, new JsonSerializerOptions(JsonSerializerDefaults.Web))!);
+        return (status, JsonSerializer.Deserialize<List<ShownCheckpoint>>(raw, new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } })!);
     }
 
     /// <summary>The list exactly as sent: for checking what it does not say.</summary>
