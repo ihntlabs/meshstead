@@ -841,7 +841,7 @@ public sealed class VmDecisionTests
         Directory.Exists(rig.Folders(key).Checkpoints).ShouldBeFalse("an undo point's folder was made");
         var status = await rig.Runner.StatusAsync(Ct);
         status.Warnings.ShouldContain(MicroVmBackend.PreviewWarning);
-        MicroVmBackend.PreviewWarning.ShouldBe("microVM preview: no network and no undo yet.");
+        MicroVmBackend.PreviewWarning.ShouldBe("microVM preview: no undo yet.");
         status.ImagePresent.ShouldBeTrue("control: the root image is there");
         rig.Audit().ShouldBeEmpty();
     }

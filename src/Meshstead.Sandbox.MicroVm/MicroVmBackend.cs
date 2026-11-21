@@ -48,7 +48,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IAsyncDisposable
     /// <summary>The commands' cgroup's memory events, as a process in the guest sees them (guest-init makes <c>work</c>).</summary>
     public const string MemoryEvents = "/sys/fs/cgroup/work/memory.events";
 
-    public const string PreviewWarning = "microVM preview: no network and no undo yet.";
+    public const string PreviewWarning = "microVM preview: no undo yet.";
     public const string TakenOver = "This machine was stopped because its guest agent was taken over; an administrator must look at the log.";
     public const string Unmountable = "This workspace's disk could not be mounted; restore an undo point or delete the workspace.";
     public const string NoAnswer = "The workspace's machine did not answer as it started, so nothing was run in it.";
