@@ -19,22 +19,34 @@ beyond what exists, nested containers in a guest, migration and backups, the `au
 
 ## Work, in order
 
-### 1. First microVM deploy: DONE 2026-11-20; finish the verification
+### 1. First microVM deploy: DONE and verified 2026-11-20
 
 Deployed (details under "Live"). The sandbox reports `Isolation: microVM`, "Every microVM check passed", and the hardening checks
-passed. What is still unproven, in this order, and it is yours to do next:
+passed. The remaining checks are now done:
 
-- A real chat turn in the UI (log in as the test person "Claude" through the Playwright profile, or ask the owner) that runs a
-  command and one that uses the network in an org workspace. A command through the sandbox API reached the egress proxy from
-  inside a guest and got a `403 CONNECT tunnel failed`: that proves the channel (guest, vsock, forwarder, core) works and the
-  core refused a workspace it has no org for, but the allowed path is not seen yet.
-- The refused-checkpoint card: microVM checkpoints are refused (no undo yet); check what the chat UI shows for such a turn.
-- The installation runs on `auto`, which currently resolves to microVM. Whether to pin `MESHSTEAD_SANDBOX_BACKEND=microvm`
-  (refuses to start rather than fall back to containers) is the owner's call; ask him once, with that sentence.
+- A real UI turn as the test person "Claude" in a private Bill chat ran three separate terminal calls. All exited 0: a file was
+  written and read, `curl` reached `https://example.com/` through `example.com:443`, and a later call read the same file and
+  reported guest kernel `6.16.9+`. This proves the allowed egress path and persistence across calls, not only the refused path.
+- The refused checkpoint is visible through the API with `canUndo: false`, `canRedo: false`, `whyNot: null` and
+  `changedFiles: false`; the current `WorkspaceUndo` component renders no card for it. Item 3 must add the intended no-undo
+  changed-files card rather than assume a no-button variant already exists.
+- Jeff approved pinning the installation. `.env` now has `MESHSTEAD_SANDBOX_BACKEND=microvm`; the recreated sandbox is healthy
+  and still reports `isolation: microvm` with every check passed. The configured semantics are to refuse to start rather than
+  fall back to containers; that refusal path was not exercised.
 - The warning text `MicroVmBackend.PreviewWarning` still says "no network and no undo yet" although egress exists: fix the text
-  when you next touch it (item 3).
+  in item 2.
 
-### 2. What a turn changed, and a files panel (about 1.9M tokens, four small PRs)
+### 2. Small product fixes (each under 0.3M)
+
+- P-1: engine calls that arrive as `podman.socket` idle-exits fail with `HttpRequestException` and are not retried
+  (`PodmanBackend.InspectAsync`, `RemoveContainerAsync`, `PodmanExecSession.ExitCodeAsync`). Retry once; fails closed.
+- `DatabaseBlipTests` race: make the test wait for the state it asserts instead of racing it.
+- Update `MicroVmBackend.PreviewWarning`: egress now works, so remove the stale "no network" claim while retaining the no-undo
+  preview warning.
+- mise `curl` timeout in the runtime image (a PR was started; check the branch list).
+- README threat-model read-through against what is now built.
+
+### 3. What a turn changed, and a files panel (about 1.9M tokens, four small PRs)
 
 Design: `docs/superpowers/specs/2026-11-20-workspace-changes-design.md` (branch `docs/workspace-changes-design`; it may not be
 merged yet: ask for it). Replace the workspace fingerprint hash with a manifest diff taken at a turn's first change and at its
@@ -43,15 +55,7 @@ end; show the changed files on the card; add a read-only files panel; then retir
 who may read which workspace); (c) panel UI; (d) retire the fingerprint and bump the sandbox
 protocol to 5. Open items are listed at the end of the spec; resolve them in the implementation plan, not by guessing.
 
-### 3. Small product fixes (each under 0.3M)
-
-- P-1: engine calls that arrive as `podman.socket` idle-exits fail with `HttpRequestException` and are not retried
-  (`PodmanBackend.InspectAsync`, `RemoveContainerAsync`, `PodmanExecSession.ExitCodeAsync`). Retry once; fails closed.
-- `DatabaseBlipTests` race: make the test wait for the state it asserts instead of racing it.
-- mise `curl` timeout in the runtime image (a PR was started; check the branch list).
-- README threat-model read-through against what is now built.
-
-### 4. Undo on microVMs: decide after item 2
+### 4. Undo on microVMs: decide after item 3
 
 Branch `feat/microvm-t10-undo` (worktree `/home/jeff/source/porchlight-wt/microvm-t10`, unpushed; commits 803b6a2, 1236b1a,
 based on bbeedfa) holds a finished-but-unreviewed implementation: freeze the guest filesystem, reflink-or-sparse copy of the
@@ -94,9 +98,9 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
-- 2026-11-20 after deploy 14: revision `6d5eaca` (code of dev `cba68e8`, which adds only docs), sandbox on microVMs under
-  `auto` (shared by the whole installation; machines share a 14 GB / 23 CPU cap chosen by `setup.sh`: `.env` has
-  `MESHSTEAD_SANDBOX_MEMORY_MB=14336`, `MESHSTEAD_SANDBOX_CPUS=23`, `MESHSTEAD_SANDBOX_LIMIT_MB=14848`).
+- 2026-11-20 after deploy 14: revision `6d5eaca` (code of dev `cba68e8`, which adds only docs), sandbox pinned to microVMs with
+  `MESHSTEAD_SANDBOX_BACKEND=microvm` (shared by the whole installation; machines share a 14 GB / 23 CPU cap chosen by `setup.sh`:
+  `.env` has `MESHSTEAD_SANDBOX_MEMORY_MB=14336`, `MESHSTEAD_SANDBOX_CPUS=23`, `MESHSTEAD_SANDBOX_LIMIT_MB=14848`).
   Gate: Core 2061/2061, Sandbox 402/402, Sandbox.Containers 458 pass + 6 skipped, MicroVm 227 pass + 3 skipped, Web all pass
   except `DatabaseBlipTests`, which failed in the full run and passed 23/23 alone (known flake).
   Rollback: images `meshstead:ec81395`, `meshstead-sandbox:ec81395`, runtime `localhost/meshstead-sandbox-runtime:ec81395` (in
@@ -105,5 +109,8 @@ Updated at each deploy by whoever deploys.
   Checked: smoke list, sandbox status, a real command in a guest (kernel 6.16.9, file persisted across runs, cold boot 0.5 s),
   PID 1 is the service, `/run/podman` empty and read-only, no engine socket, `/proc/1/environ` unreadable, read-only root, all caps
   dropped, restarts 0. The boot unit now uses `--project-directory`; a reboot was NOT tested (do not reboot the host to test it).
+  After the UI verification and Jeff's approval, the sandbox was recreated with the `microvm` pin: it came back healthy, its status
+  still said `isolation: microvm` and "Every microVM check passed on this computer", and `/`, `/healthz`, `/api/rooms` and
+  `/api/jobs` answered 200, 200, 401 and 401. The stale preview warning still says "no network and no undo yet".
   Always run compose with `--project-directory /srv/porchlight/deploy` here.
 - 2026-11-20 before: revision `ec81395` (deploy 13), sandbox on containers.
