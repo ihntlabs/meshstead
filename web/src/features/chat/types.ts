@@ -68,6 +68,18 @@ export type TurnChange = { path: string; size: number | null; kind: 'Added' | 'M
 export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null; changedFiles: boolean; changes: TurnChange[]; changeCount: number }
 /** The thread's checkpoints changed without a turn ending (a turn's files were measured after it had): re-read them. */
 export type CheckpointsChangedEvent = { threadId: string }
+
+/** A workspace the thread's turns touched, as the files panel lists it. `ref` is opaque (a turn's id), never a workspace key. */
+export type ThreadWorkspace = { ref: string; label: string; agent: string; lastUsedAt: string }
+/** One entry of a folder listing: `kind` is the sandbox's own ("file", "dir", "link", anything else); `changed` marks the latest measured turn's diff. */
+export type WorkspaceFileEntry = { name: string; kind: string; size: number; changed: boolean }
+/**
+ * One folder of a workspace. `cut`: the sandbox held more than it listed. `changesTruncated`: the latest turn's diff kept fewer
+ * paths than it changed, so an unmarked entry is "not among the retained paths", not "unchanged" - the panel warns, never a complete set.
+ */
+export type WorkspaceFolder = { entries: WorkspaceFileEntry[]; cut: boolean; changesTruncated: boolean }
+/** A file's content as the sandbox read it: `text` is empty when `binary` (the size and flag describe it); `cut`: the file holds more than the cap. */
+export type WorkspaceFileContent = { text: string; size: number; cut: boolean; binary: boolean }
 export type ApprovalRequestedEvent = Approval & { threadId: string }
 export type ApprovalResolvedEvent = { threadId: string; turnId: string; callId: string; granted: boolean; reason: string; by: string | null; byName: string | null }
 /** Sent to the owner when someone else (an admin) decided their approval. */

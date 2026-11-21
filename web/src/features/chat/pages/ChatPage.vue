@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, Users } from '@lucide/vue'
+import { ArrowLeft, FolderOpen, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -16,6 +16,7 @@ import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
+import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
 import { useChat } from '../store'
 
 const route = useRoute()
@@ -26,6 +27,10 @@ const wide = useMediaQuery('(min-width: 1024px)')
 const roomId = computed(() => (route.params.roomId as string | undefined) ?? null)
 const threadId = computed(() => (route.params.threadId as string | undefined) ?? null)
 const composingNew = computed(() => route.name === 'new-thread')
+/** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
+const filesOpen = ref(false)
+/** Bumped when the conversation says the thread's checkpoints were re-read: the panel refreshes badges, keeping the open path. */
+const filesRefreshKey = ref(0)
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. */
 const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
 /** The room's conversations are on their way: the list shows its skeleton. */
@@ -142,15 +147,35 @@ const subtitle = computed(() => {
             <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <Button
+            v-if="threadId"
+            variant="ghost"
+            size="icon"
+            class="rounded-pill"
+            aria-label="Files"
+            :aria-expanded="filesOpen"
+            @click="filesOpen = !filesOpen"
+          >
+            <FolderOpen />
+          </Button>
           <NavButton />
         </header>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
-        <Conversation @send="send">
+        <Conversation @send="send" @checkpoints-changed="filesRefreshKey++">
           <template #end>
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>
       </section>
+
+      <!-- The chat's workspaces: a right-hand column on a wide screen, a sheet on a phone. Read-only. -->
+      <WorkspaceFilesPanel
+        v-if="threadId"
+        v-model:open="filesOpen"
+        :thread-id="threadId"
+        :wide="wide"
+        :refresh-key="filesRefreshKey"
+      />
     </div>
   </AppShell>
 </template>

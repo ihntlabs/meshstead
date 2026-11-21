@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { type BrowserContext, expect, type Page, test } from '@playwright/test'
 
@@ -30,6 +30,15 @@ async function openSettings(page: Page, link: string) {
 }
 
 const port = Number(process.env.MESHSTEAD_E2E_PORT ?? 5180)
+
+/** Written by start-host.sh: whether the e2e sandbox (the workspace tools) actually started on this host. */
+const sandboxAvailable = (() => {
+  try {
+    return readFileSync(fileURLToPath(new URL('./.sandbox-available.local', import.meta.url)), 'utf8').trim() === 'yes'
+  } catch {
+    return false
+  }
+})()
 
 // One install per run: the first test sets it up, and the rest go on with the same two people (their passkeys live
 // in these browser contexts). So the tests run in order, and a failure skips the ones after it.
@@ -76,7 +85,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await openSettings(jeff.page, 'Agents')
   await jeff.page.getByLabel('Name', { exact: true }).fill('Jules')
   await jeff.page.getByLabel('Id', { exact: true }).fill('jules')
-  await jeff.page.getByLabel('Provider').click()
+  await jeff.page.getByLabel('Provider', { exact: true }).click()
   await jeff.page.getByRole('option', { name: 'echo' }).click()
   await jeff.page.getByLabel('Model').fill('echo-1')
   await jeff.page.getByLabel('Persona (SOUL.md)').fill('# Jules\nWarm and direct.')
@@ -240,4 +249,63 @@ test('only_the_person_who_asked_can_approve', async () => {
   await expect(jeff.page.getByText('No model calls in the last 30 days.')).toHaveCount(0)
   await expect(jeff.page.locator('[data-total] td').last()).toHaveText('0')
   await expect(jeff.page.locator('[data-sonner-toast][data-type="error"]')).toHaveCount(0)
+})
+
+test('the_files_panel_shows_what_the_last_turns_changed', async () => {
+  // Needs the e2e sandbox (write_file/terminal are not offered without one); start-host.sh writes the marker.
+  test.skip(!sandboxAvailable, 'the e2e sandbox did not start on this host (no rootless podman); workspace tools are absent')
+  // A turn adds a file, another adds one that a third deletes, and the last one modifies the first:
+  // the panel must list the workspace, badge what the latest turn touched, and read a file back - read-only.
+  await tickTools(jeff.page, 'write_file', 'terminal')
+  await openRoom(jeff.page, 'Jules')
+  await send(jeff.page, '!tool write_file {"path":"notes.md","content":"one"}')
+  await expect(jeff.page.getByText(/changed 1 file/)).toBeVisible() // measured and settled
+  await send(jeff.page, '!tool write_file {"path":"scratch.txt","content":"tmp"}')
+  await expect(jeff.page.getByText(/changed 1 file: scratch\.txt/)).toBeVisible()
+  await send(jeff.page, '!tool terminal {"command":"rm scratch.txt"}')
+  await expect(jeff.page.getByText(/changed 1 file: scratch\.txt/)).toBeVisible() // the deletion, measured
+  await send(jeff.page, '!tool write_file {"path":"notes.md","content":"one updated"}')
+  await expect(jeff.page.getByText(/changed 1 file: notes\.md/)).toBeVisible()
+
+  await jeff.page.getByRole('button', { name: 'Files', exact: true }).click()
+  const filesButton = jeff.page.getByRole('button', { name: 'Files', exact: true })
+  const panel = jeff.page.getByRole('complementary', { name: 'Workspace files' })
+  await expect(panel).toBeVisible()
+  await panel.locator('select').selectOption({ index: 1 }) // Jeff's workspace, worked by Jules (0 is the placeholder)
+
+  const notes = panel.locator('[data-entry="notes.md"]')
+  await expect(notes).toBeVisible()
+  await expect(notes.getByText('Changed')).toBeVisible() // the last turn modified it
+  await expect(panel.locator('[data-entry="scratch.txt"]')).toHaveCount(0) // deleted: not in the folder
+  await notes.click()
+  await expect(panel.getByText('one updated')).toBeVisible() // the text preview reads the real file
+  await expect(panel.locator('a[download]')).toHaveCount(0) // read-only: no download affordance
+
+  const shots = fileURLToPath(new URL('../../.superpowers/sdd/2026-11-21-workspace-changes-and-files-panel/', import.meta.url))
+  mkdirSync(shots, { recursive: true })
+  await jeff.page.screenshot({ path: `${shots}files-panel-desktop.png` })
+
+  // Closing through the Files toggle gives the opener its caret back.
+  await filesButton.click()
+  await expect(panel).toBeHidden()
+  await expect(filesButton).toBeFocused()
+
+  // The same panel at a phone width: a sheet as wide as the 360px viewport, still showing the badge.
+  await jeff.page.setViewportSize({ width: 360, height: 800 })
+  await filesButton.click()
+  const sheet = jeff.page.locator('[data-slot="sheet-content"]')
+  await expect(sheet).toBeVisible()
+  await expect(sheet).toHaveClass(/data-\[side=right\]:w-full/)
+  await expect(sheet.getByText('Changed')).toBeVisible()
+  const box = await sheet.boundingBox()
+  expect(box).not.toBeNull()
+  // The sheet slides in over 200ms: measure only once the transition has settled, or the box is still translated.
+  await expect
+    .poll(async () => sheet.evaluate((el) => getComputedStyle(el).transform === 'none'), { timeout: 5000 })
+    .toBe(true)
+  const settled = await sheet.boundingBox()
+  expect(Math.round(settled!.x)).toBe(0) // exactly the viewport: no overlay strip at either side
+  expect(Math.round(settled!.width)).toBe(360)
+  await jeff.page.screenshot({ path: `${shots}files-panel-phone.png` })
+  await jeff.page.setViewportSize({ width: 1280, height: 900 })
 })

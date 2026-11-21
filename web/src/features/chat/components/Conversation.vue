@@ -19,7 +19,7 @@ import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-const emit = defineEmits<{ send: [text: string] }>()
+const emit = defineEmits<{ send: [text: string]; checkpointsChanged: [] }>()
 const chat = useChat()
 const session = useSession()
 const scroller = ref<HTMLElement | null>(null)
@@ -100,6 +100,12 @@ watch(
     if (follow && scroller.value) scroller.value.scrollTo({ top: scroller.value.scrollHeight, behavior: threadChanged ? 'auto' : 'smooth' })
     onScroll()
   },
+)
+
+/** The thread's checkpoints were re-read (a turn ended or was measured): the page refreshes the files panel's badges. */
+watch(
+  () => chat.checkpoints,
+  () => emit('checkpointsChanged'),
 )
 </script>
 

@@ -158,4 +158,17 @@ describe('Conversation', () => {
 
     expect(wrapper.get('.step-now').text()).toBe('Using terminal… · step 3 · 4 min')
   })
+
+  it('a_checkpoint_reload_emits_checkpoints_changed_for_the_files_panel', async () => {
+    const { pinia, chat } = withStore([])
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    const cp = (turnId: string) => ({ turnId, agent: 'jules', createdAt: '2026-11-10T12:15:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [], whyNot: null })
+
+    chat.checkpoints = [cp('u1')] as never
+    await flush()
+    chat.checkpoints = [cp('u2'), cp('u1')] as never
+    await flush()
+
+    expect(wrapper.emitted('checkpointsChanged')).toHaveLength(2)
+  })
 })
