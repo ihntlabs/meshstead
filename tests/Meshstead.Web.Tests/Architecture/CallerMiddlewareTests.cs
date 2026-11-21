@@ -251,6 +251,11 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/threads/{threadId}/files",                                // ListFilesEndpoint
         "GET /api/threads/{threadId}/messages",                             // ReadMessagesEndpoint
         "GET /api/threads/{threadId}/turns/running",                        // ListRunningTurnsEndpoint
+        // Workspace panel (what a chat's turns touched and its files; written with the middleware from the start): the files'
+        // routes by intent.
+        "GET /api/threads/{threadId}/workspaces",                          // ListThreadWorkspacesEndpoint
+        "GET /api/threads/{threadId}/workspaces/{reference}/file",         // ReadWorkspaceFileEndpoint
+        "GET /api/threads/{threadId}/workspaces/{reference}/files",        // ListWorkspaceFilesEndpoint
         "POST /api/agents/{agentId}/private-room",                          // PrivateRoomEndpoint
         "POST /api/rooms/{roomId}/threads",                                 // StartThreadEndpoint
         "POST /api/threads/{threadId}/agents/{agentId}/send-away",          // SendAwayEndpoint

@@ -322,13 +322,27 @@ public sealed class FakeSandbox : ISandboxClient
         if (OnRead is not null) await OnRead(workspace, path);
         lock (Gate)
         {
-            if (path != "." || !Files.TryGetValue(workspace, out var files)) return null;
-            var entries = files
-                .Select(f => new FileEntry(f.Key, "file", f.Value.Length))
-                .Concat(_entries.GetValueOrDefault(workspace)?
-                    .Select(e => new FileEntry(e.Key, e.Value, 0)) ?? [])
-                .OrderBy(e => e.Name, StringComparer.Ordinal)
-                .ToList();
+            // As the route: the folder's own direct children. A folder nothing lives under is not there; the top folder of a
+            // workspace the fake has no files for is not there either (what the route's missing-workspace 404 becomes).
+            if (path == "." && !Files.ContainsKey(workspace)) return null;
+            var prefix = path == "." ? "" : path + "/";
+            var entries = new List<FileEntry>();
+            var dirs = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var p in Files.GetValueOrDefault(workspace)?.Keys ?? Enumerable.Empty<string>())
+            {
+                if (!p.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var rest = p[prefix.Length..];
+                if (rest.Length == 0) continue;
+                var slash = rest.IndexOf('/');
+                if (slash < 0) entries.Add(new FileEntry(rest, "file", Files[workspace][p].Length));
+                else dirs.Add(rest[..slash]);
+            }
+            if (path == ".")
+                entries.AddRange(_entries.GetValueOrDefault(workspace)?.Select(e => new FileEntry(e.Key, e.Value, 0))
+                    ?? Enumerable.Empty<FileEntry>());
+            entries.AddRange(dirs.Select(d => new FileEntry(d, "dir", 0)));
+            if (path != "." && entries.Count == 0) return null;
+            entries.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
             return new FileListing(entries, ListCut);
         }
     }
