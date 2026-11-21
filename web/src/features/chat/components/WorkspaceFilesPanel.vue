@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { X } from '@lucide/vue'
 import { useEventListener } from '@vueuse/core'
-import { computed, nextTick, onMounted, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, shallowRef, useTemplateRef, watch } from 'vue'
 import { ApiError } from '@/shared/api/client'
 import { clockTime } from '@/shared/lib/time'
 import { Button } from '@/shared/ui/button'
@@ -86,8 +86,9 @@ async function loadWorkspaces() {
       generation++
       clearSelection()
     } else if (selectedRef.value) {
-      // Fresh badges for the folder the reader is looking at; the path and the open file are kept.
+      // Fresh badges for the folder the reader is looking at, and fresh text for the open file; the paths are kept.
       for (const path of Object.keys(folders.value)) void loadFolder(path)
+      if (openFile.value) void loadFile(openFile.value)
     }
   } catch {
     if (gen !== generation || props.threadId !== threadId) return
@@ -172,11 +173,6 @@ function close() {
   emit('close')
 }
 
-onMounted(() => {
-  // Whoever had the caret when the panel opened (the Files button) gets it back when the panel closes.
-  opener.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
-})
-
 watch(open, async (isOpen) => {
   if (!isOpen) {
     await nextTick()
@@ -184,6 +180,9 @@ watch(open, async (isOpen) => {
     if (back?.isConnected) back.focus()
     return
   }
+  // Whoever opened the panel (the Files button, under the caret right now) gets it back when the panel closes.
+  // ChatPage keeps the panel mounted closed, so this is captured on each closed→open transition, not at mount.
+  opener.value = document.activeElement instanceof HTMLElement ? document.activeElement : null
   if (workspaces.value === null && !workspacesFailed.value) void loadWorkspaces()
   await nextTick()
   ;(closeEl.value?.$el as HTMLElement | undefined)?.focus()
@@ -240,7 +239,7 @@ const fileUrl = (path: string) =>
 
   <!-- Phone: a full-width sheet over the conversation. -->
   <Sheet v-else v-model:open="open">
-    <SheetContent side="right" class="w-full sm:max-w-none">
+    <SheetContent side="right" class="data-[side=right]:w-full data-[side=right]:sm:max-w-none">
       <SheetTitle class="font-serif text-base font-semibold">Files</SheetTitle>
       <SheetDescription class="sr-only">The files this chat's turns touched.</SheetDescription>
       <div class="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto">

@@ -305,12 +305,30 @@ describe('WorkspaceFilesPanel', () => {
     expect(tree.text()).not.toContain('aaa.txt')
   })
 
-  it('a_checkpoints_refresh_keeps_the_open_path_and_reloads_the_badges', async () => {
-    const { calls } = stubApi({
-      'GET /api/threads/t1/workspaces': { status: 200, body: workspaces },
-      'GET /api/threads/t1/workspaces/u1/files': { status: 200, body: root },
-      'GET /api/threads/t1/workspaces/u1/file': { status: 200, body: textFile },
-    })
+  it('a_checkpoints_refresh_keeps_the_open_path_and_applies_the_new_badges_and_content', async () => {
+    // The second read of the folder and the file returns CHANGED data: a refresh that discarded or never applied its
+    // answers leaves the old badge and the old text, and this row fails.
+    const refreshedRoot = {
+      entries: [
+        { name: 'notes.md', kind: 'file', size: 11, changed: false },
+        { name: 'src', kind: 'dir', size: 0, changed: false },
+        { name: 'old.txt', kind: 'file', size: 5, changed: true },
+      ],
+      cut: false,
+      changesTruncated: false,
+    }
+    const refreshedFile = { text: 'one updated', size: 11, cut: false, binary: false }
+    const calls: string[] = []
+    let folderReads = 0
+    let fileReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      calls.push(url.pathname)
+      let body: unknown = workspaces
+      if (url.pathname.endsWith('/files')) body = ++folderReads === 1 ? root : refreshedRoot
+      if (url.pathname.endsWith('/file')) body = ++fileReads === 1 ? textFile : refreshedFile
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
     const wrapper = mountPanel()
     await flushPromises()
     await pickWorkspace(wrapper, 'u1')
@@ -318,22 +336,26 @@ describe('WorkspaceFilesPanel', () => {
     await wrapper.get('aside').get('[data-entry="notes.md"]').trigger('click')
     await flushPromises()
     expect(wrapper.get('aside').text()).toContain('hello workspace')
-    const workspacesReads = calls.filter((c) => c === 'GET /api/threads/t1/workspaces').length
-    const folderReads = calls.filter((c) => c === 'GET /api/threads/t1/workspaces/u1/files').length
+    const workspacesReads = calls.filter((c) => c === '/api/threads/t1/workspaces').length
+    expect(folderReads).toBe(1)
+    expect(fileReads).toBe(1)
 
     await wrapper.setProps({ refreshKey: 1 }) // the thread's checkpoints reloaded
     await flushPromises()
 
-    expect(calls.filter((c) => c === 'GET /api/threads/t1/workspaces').length).toBe(workspacesReads + 1)
-    expect(calls.filter((c) => c === 'GET /api/threads/t1/workspaces/u1/files').length).toBe(folderReads + 1)
-    // The folder path and the open file are kept, not discarded.
+    expect(calls.filter((c) => c === '/api/threads/t1/workspaces').length).toBe(workspacesReads + 1)
+    expect(folderReads).toBe(2) // the open folder was re-read for fresh badges
+    expect(fileReads).toBe(2) // and the open file's content refreshed with it
+    // The path is kept and the refreshed data is applied: the badge moved to old.txt, the preview shows the new text.
     const tree = wrapper.get('aside').get('[data-tree]')
-    expect(tree.find('[data-entry="notes.md"] [data-changed]').exists()).toBe(true)
-    expect(wrapper.get('aside').text()).toContain('hello workspace')
+    expect(tree.find('[data-entry="notes.md"] [data-changed]').exists()).toBe(false)
+    expect(tree.find('[data-entry="old.txt"] [data-changed]').exists()).toBe(true)
+    expect(wrapper.get('aside').text()).toContain('one updated')
+    expect(wrapper.get('aside').text()).not.toContain('hello workspace')
   })
 
   it('a_workspace_that_disappears_on_refresh_clears_the_selection', async () => {
-    let listed = workspaces
+    let listed: unknown[] = workspaces
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
       const body = url.pathname.endsWith('/files') ? root : listed
@@ -350,8 +372,14 @@ describe('WorkspaceFilesPanel', () => {
     await flushPromises()
 
     const aside = wrapper.get('aside')
-    expect(aside.find('[data-tree]').exists()).toBe(false)
+    expect(aside.text()).toContain("haven't changed any files yet") // not a stale tree of a gone workspace
     expect(aside.find('[data-workspace]').exists()).toBe(false)
+
+    listed = workspaces // readable again: the cleared selection must not come back on its own
+    await wrapper.setProps({ refreshKey: 2 })
+    await flushPromises()
+    expect(aside.find('[data-tree]').exists()).toBe(false)
+    expect((aside.get('select').element as HTMLSelectElement).value).toBe('')
   })
 
   it('escape_closes_the_desktop_panel_and_focus_returns_to_the_opener', async () => {
@@ -359,11 +387,14 @@ describe('WorkspaceFilesPanel', () => {
     const trigger = document.createElement('button')
     trigger.textContent = 'Files'
     document.body.appendChild(trigger)
+    // ChatPage keeps the panel mounted closed: the opener is whoever has the caret when it OPENS, not at mount.
+    const wrapper = mountPanel({ open: false })
+    await flushPromises()
     trigger.focus()
-    const wrapper = mountPanel()
+    await wrapper.setProps({ open: true })
     await flushPromises()
 
-    // Opening moves the caret into the panel; Escape closes and hands it back.
+    // Opening moves the caret into the panel; Escape closes and hands it back to the opener.
     expect(wrapper.get('aside').get('[data-close]').element).toBe(document.activeElement)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
@@ -380,7 +411,10 @@ describe('WorkspaceFilesPanel', () => {
 
     const sheet = document.querySelector('[data-slot="sheet-content"]')
     expect(sheet).not.toBeNull()
-    expect(sheet!.className).toContain('w-full')
+    // The override must beat SheetContent's own data-[side=right]:w-3/4 / sm:max-w-sm, so it is variant-matched.
+    const className = sheet!.className
+    expect(className).toContain('data-[side=right]:w-full')
+    expect(className).toContain('data-[side=right]:sm:max-w-none')
     expect(sheet!.textContent).toContain('Jeff')
     expect(wrapper.find('aside').exists()).toBe(false)
   })

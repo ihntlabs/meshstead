@@ -7,6 +7,18 @@ repo="$(cd "$here/../.." && pwd)"
 port="${MESHSTEAD_E2E_PORT:-5180}"
 data="$(mktemp -d)"
 
+# Sandbox socket discovery, before anything is started: deliberately non-fatal — with no podman socket the sandbox
+# is skipped (a marker the spec reads), and only the files-panel scenario needs one; every other scenario runs on.
+# E2E_SANDBOX_DISCOVERY_ONLY prints what was found and exits, for the discovery's own focused check.
+podman_sock=""
+for sock in ${PODMAN_SOCKET_GLOB:-/run/user/*/podman/podman.sock}; do
+    if [[ -S "$sock" ]]; then podman_sock="$sock"; break; fi
+done
+if [[ -n "${E2E_SANDBOX_DISCOVERY_ONLY:-}" ]]; then
+    printf 'podman_sock=<%s>\n' "$podman_sock"
+    exit 0
+fi
+
 if [[ -n "${MESHSTEAD_E2E_PG:-}" ]]; then
   conn="$MESHSTEAD_E2E_PG"
 else
@@ -46,8 +58,6 @@ export Meshstead__Tools__WebFetch__AllowHosts__0="$lan" # so web_fetch can read 
 # A real sandbox beside the core, so the workspace tools (write_file, terminal) exist and the files panel's e2e
 # scenario drives them through the real API. Uses this user's rootless podman and the runtime image under the same
 # content-addressed tag the test fixture builds (tests/Shared/SandboxImageBuild.cs), built here when missing.
-# Skipped silently where podman is absent: the suite's other tests need no sandbox, and only this scenario does.
-podman_sock="$(ls /run/user/*/podman/podman.sock 2>/dev/null | head -1)"
 sandbox_port=5190
 if [[ -n "$podman_sock" ]]; then
     runtime_tag="localhost/meshstead-sandbox-runtime:$(python3 - "$repo/deploy" <<'PY'
@@ -98,7 +108,15 @@ if [[ -n "$podman_sock" ]] && podman image exists "$runtime_tag" 2>/dev/null; th
     # Playwright ends this script with SIGKILL (no trap runs): a watcher in its own session stops the sandbox then.
     setsid bash -c "while kill -0 $sandbox_pid 2>/dev/null && kill -0 $$ 2>/dev/null; do sleep 2; done; kill $sandbox_pid 2>/dev/null; ids=\$(podman ps -aq --filter name=^meshstead-e2e-ws- 2>/dev/null); [ -z \"\$ids\" ] || podman rm -f \$ids >/dev/null 2>&1 || true" </dev/null >/dev/null 2>&1 &
     for _ in $(seq 1 120); do curl -sf "http://localhost:$sandbox_port/health" >/dev/null 2>&1 && break; sleep 1; done
-    curl -sf "http://localhost:$sandbox_port/health" >/dev/null || echo "start-host.sh: the e2e sandbox did not start; workspace tools will be absent." >&2
+    if curl -sf "http://localhost:$sandbox_port/health" >/dev/null; then
+        printf 'yes\n' > "$here/.sandbox-available.local"
+    else
+        printf 'no\n' > "$here/.sandbox-available.local"
+        echo "start-host.sh: the e2e sandbox did not start; the files-panel scenario will be skipped (workspace tools absent)." >&2
+    fi
+else
+    # No podman socket here: the suite still runs, and the files-panel scenario says why it skips.
+    printf 'no\n' > "$here/.sandbox-available.local"
 fi
 
 dotnet run --project "$repo/src/Meshstead.Web" --no-launch-profile
