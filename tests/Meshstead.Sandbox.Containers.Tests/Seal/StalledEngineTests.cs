@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using Docker.DotNet;
 using Docker.DotNet.Handler.Abstractions;
@@ -600,7 +601,12 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
         return runner;
     }
 
-    private sealed class StallingDocker : IDockerClient
+    /// <summary>
+    /// An engine wrapper with a fault for every failure the suite names: stalled calls, engine errors, and requests dropped at the
+    /// transport (<see cref="HttpRequestException"/>), as the socket-activated engine drops one that arrives as it exits after its idle
+    /// timeout. Shared with <see cref="TransportDropTests"/>.
+    /// </summary>
+    internal sealed class StallingDocker : IDockerClient
     {
         private readonly IDockerClient inner;
         private readonly HashSet<string> _stalled = [];
@@ -661,8 +667,53 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         private readonly HashSet<string> _faultInspect = [];
 
-        /// <summary>Inspecting this container (by id) fails with an engine error, as Podman's 500 for one mid-removal.</summary>
+        /// <summary>Inspecting this container (by id or name) fails with an engine error, as Podman's 500 for one mid-removal.</summary>
         public void FaultInspect(string id) { lock (_stalled) _faultInspect.Add(id); }
+
+        // ---- requests dropped at the transport (HttpRequestException), as one the idle engine drops as it exits ----------------
+
+        private readonly Dictionary<string, int> _dropInspectTransport = [];
+        private readonly Dictionary<string, int> _dropRemoveTransport = [];
+        private readonly HashSet<string> _dropRemoveAnswer = [];
+        private readonly Dictionary<string, int> _inspectAttempts = [];
+        private readonly Dictionary<string, int> _removeAttempts = [];
+        private int _execInspectDrops;
+        private int _execInspectDropped;
+        private int _execInspectAttempts;
+        private bool _execInspectDown;
+        private bool _faultExecInspect;
+
+        private static HttpRequestException DroppedAtTransport() =>
+            new("Connection refused", new SocketException((int)SocketError.ConnectionRefused));
+
+        /// <summary>Inspecting this container (by id or name) is dropped at the transport, as a request lost as the idle engine exits, the first n times.</summary>
+        public void DropInspectTransport(string id, int times = 1) { lock (_stalled) _dropInspectTransport[id] = times; }
+
+        /// <summary>Removing this container (by id) is dropped at the transport, as a request lost as the idle engine exits, the first n times.</summary>
+        public void DropRemoveTransport(string id, int times = 1) { lock (_stalled) _dropRemoveTransport[id] = times; }
+
+        /// <summary>Removing this container (by id) carries it out, then drops the answer at the transport, as a request the engine did but its caller never saw.</summary>
+        public void DropRemoveAnswer(string id) { lock (_stalled) _dropRemoveAnswer.Add(id); }
+
+        /// <summary>The exec's exit-code inspect is dropped at the transport once, as a request lost as the idle engine exits.</summary>
+        public void DropExecInspectTransport(int times = 1) { lock (_stalled) _execInspectDrops = times; }
+
+        /// <summary>The exec's exit-code inspect is dropped at the transport on every call.</summary>
+        public void DropExecInspects() { lock (_stalled) _execInspectDown = true; }
+
+        /// <summary>The exec's exit-code inspect fails with an engine error.</summary>
+        public void FaultExecInspect() { lock (_stalled) _faultExecInspect = true; }
+
+        public int InspectAttempts(string id) { lock (_stalled) return _inspectAttempts.GetValueOrDefault(id); }
+        public int RemoveAttempts(string id) { lock (_stalled) return _removeAttempts.GetValueOrDefault(id); }
+        public int ExecInspectDrops { get { lock (_stalled) return _execInspectDropped; } }
+        public int ExecInspectAttempts { get { lock (_stalled) return _execInspectAttempts; } }
+
+        private async Task RemoveThenDropAnswer(MethodInfo method, object?[] args)
+        {
+            await (Task)method.Invoke(inner.Containers, args)!;
+            throw DroppedAtTransport();
+        }
 
         private bool _stallGrant;
         private readonly HashSet<string> _grantExecs = [];
@@ -675,6 +726,22 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
 
         private object? GrantFault(MethodInfo method, object?[]? args)
         {
+            if (method.Name == nameof(IExecOperations.InspectContainerExecAsync))
+            {
+                lock (_stalled)
+                {
+                    _execInspectAttempts++;
+                    if (_execInspectDown || _execInspectDrops > 0)
+                    {
+                        _execInspectDrops = Math.Max(0, _execInspectDrops - 1);
+                        _execInspectDropped++;
+                        return Task.FromException<ContainerExecInspectResponse>(DroppedAtTransport());
+                    }
+                    if (_faultExecInspect)
+                        return Task.FromException<ContainerExecInspectResponse>(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
+                }
+                return null;
+            }
             lock (_stalled)
                 if (!_stallGrant) return null;
             if (method.Name == nameof(IExecOperations.CreateContainerExecAsync) && args?[1] is ContainerExecCreateParameters { Cmd: [SealFlags.AgentDirsCommand] })
@@ -708,8 +775,16 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             if (method.Name == nameof(IContainerOperations.InspectContainerAsync) && args?[0] is string inspected)
             {
                 lock (_stalled)
+                {
+                    _inspectAttempts[inspected] = _inspectAttempts.GetValueOrDefault(inspected) + 1;
+                    if (_dropInspectTransport.TryGetValue(inspected, out var left) && left > 0)
+                    {
+                        _dropInspectTransport[inspected] = left - 1;
+                        return Task.FromException<ContainerInspectResponse>(DroppedAtTransport());
+                    }
                     if (_faultInspect.Contains(inspected))
                         return Task.FromException<ContainerInspectResponse>(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
+                }
                 return null;
             }
             if (method.Name == nameof(IContainerOperations.StopContainerAsync) && args?[0] is string stopped)
@@ -726,6 +801,13 @@ public sealed class StalledEngineTests(PodmanFixture podman) : IAsyncLifetime
             var ct = args.OfType<CancellationToken>().LastOrDefault();
             lock (_stalled)
             {
+                _removeAttempts[id] = _removeAttempts.GetValueOrDefault(id) + 1;
+                if (_dropRemoveTransport.TryGetValue(id, out var left) && left > 0)
+                {
+                    _dropRemoveTransport[id] = left - 1;
+                    return Task.FromException(DroppedAtTransport());
+                }
+                if (_dropRemoveAnswer.Contains(id)) return RemoveThenDropAnswer(method, args);
                 if (_faultRemove.Contains(id)) return Task.FromException(new DockerApiException(HttpStatusCode.InternalServerError, "fault"));
                 if (_stallRemove.Contains(id)) return Task.Delay(Timeout.Infinite, ct);
                 if (_errorAfterRemove.Contains(id)) return RemoveThenFail(method, args);

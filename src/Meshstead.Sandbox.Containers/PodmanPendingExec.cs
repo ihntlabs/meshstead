@@ -75,7 +75,13 @@ internal sealed class PodmanExecSession(IDockerClient docker, string execId, Mul
             ContainerExecInspectResponse inspect;
             try
             {
-                inspect = await docker.Exec.InspectContainerExecAsync(execId, bound.Token);
+                // A request the idle engine drops as it exits is asked once more: a transport error says nothing about the exec,
+                // and one dropped on both tries is the engine stopped answering, the unknown exit code the row below returns.
+                inspect = await EngineRetry.Once(() => docker.Exec.InspectContainerExecAsync(execId, bound.Token));
+            }
+            catch (HttpRequestException)
+            {
+                return null;
             }
             catch (DockerApiException)
             {
