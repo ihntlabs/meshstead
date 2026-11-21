@@ -123,7 +123,7 @@ public sealed class RealSandbox : IAsyncLifetime
     }
 
     /// <summary>As the seal suite finds it: <c>MESHSTEAD_TEST_PODMAN</c>, else the user's own Podman socket.</summary>
-    private static string? FindSocket()
+    internal static string? FindSocket()
     {
         var configured = Environment.GetEnvironmentVariable("MESHSTEAD_TEST_PODMAN");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;

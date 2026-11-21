@@ -2,7 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
 
-namespace Meshstead.Sandbox.Tests.Api;
+namespace Meshstead.TestSupport.SandboxContract;
 
 /// <summary>
 /// A core from before protocol 5, kept as a test fixture after the fingerprint retired. This is the exact semantics of the

@@ -33,6 +33,7 @@
   <ItemGroup>
     <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
     <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
+    <Compile Include="..\Shared\SandboxContract\ProtocolFourCore.cs" Link="Shared\SandboxContract\ProtocolFourCore.cs" />
     <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
   </ItemGroup>
   <ItemGroup>
