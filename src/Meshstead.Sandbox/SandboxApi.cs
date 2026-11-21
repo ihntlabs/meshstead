@@ -487,8 +487,8 @@ static class SandboxApi
     private static async Task<IResult> Manifest(string key, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
     {
         if (!WorkspaceKey.IsValid(key)) return BadKey();
-        var spec = new RunSpec(key, ManifestArgv.For(settings.ManifestEntries), null,
-            TimeSpan.FromMilliseconds(settings.ManifestMilliseconds), SandboxLimits.MaxOutputBytes, null);
+        var spec = new RunSpec(key, ManifestArgv.For(settings.ManifestEntryLimit), null,
+            TimeSpan.FromMilliseconds(settings.ManifestTimeLimitMs), SandboxLimits.MaxOutputBytes, null);
         var (result, failure) = await RunFileOperation("Manifest", spec, runner, log, time, aborted);
         if (failure is not null) return failure;
         var manifest = ManifestArgv.Read(result!);

@@ -157,4 +157,42 @@ public class ManifestDiffTests
         var changes = ManifestDiff.Between(Of(Other("fifo", size: 0)), Of(Other("fifo", size: 3)));
         changes.Modified.ShouldBe([new TurnChange("fifo", 3, ManifestChangeKind.Modified)]);
     }
+
+    [Theory]
+    [InlineData("dir", "file")]   // an empty folder swapped for a file of the same path
+    [InlineData("file", "dir")]
+    [InlineData("link", "file")]
+    [InlineData("file", "link")]
+    public void an_entry_replaced_by_another_kind_is_a_delete_plus_an_add(string before, string after)
+    {
+        var beforeEntry = before switch
+        {
+            "dir" => Dir("src"),
+            "file" => File("src", size: 5),
+            _ => Link("src", "target"),
+        };
+        var afterEntry = after switch
+        {
+            "dir" => Dir("src"),
+            "file" => File("src", size: 5),
+            _ => Link("src", "target"),
+        };
+        var changes = ManifestDiff.Between(Of(beforeEntry), Of(afterEntry));
+        changes.Modified.ShouldBeEmpty();
+        changes.Deleted.ShouldBe([new TurnChange("src", beforeEntry.Size, ManifestChangeKind.Deleted)]);
+        changes.Added.ShouldBe([new TurnChange("src", afterEntry.Size, ManifestChangeKind.Added)]);
+        changes.Total.ShouldBe(2);
+    }
+
+    [Fact]
+    public void an_empty_directory_swapped_for_a_file_is_not_unchanged()
+    {
+        // The review's case: an empty folder has no contents to list, so only its own entry speaks.
+        var changes = ManifestDiff.Between(Of(Dir("src")), Of(File("src", size: 10)));
+        changes.Deleted.ShouldBe([new TurnChange("src", null, ManifestChangeKind.Deleted)]);
+        changes.Added.ShouldBe([new TurnChange("src", 10, ManifestChangeKind.Added)]);
+        changes.Total.ShouldBe(2);
+        // And the reverse.
+        ManifestDiff.Between(Of(File("src", size: 10)), Of(Dir("src"))).Total.ShouldBe(2);
+    }
 }

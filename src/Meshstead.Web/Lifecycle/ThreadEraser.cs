@@ -25,7 +25,6 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
     public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct)
     {
         var files = await checkpoints.FilesOfThreadAsync(threadId, ct);
-        var baselines = await checkpoints.BaselineTurnIdsOfThreadAsync(threadId, ct);
         var turns = (await session.Query<TurnRecord>().Where(t => t.ThreadId == threadId).Select(t => t.Id).ToListAsync(ct)).ToList();
 
         session.Events.TombstoneStream(threadId);
@@ -35,8 +34,8 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<ThreadSummaryRecord>(s => s.ThreadId == threadId);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
         session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);
-        session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == threadId);
-        foreach (var turn in baselines) session.Delete<TurnBaseline>(turn);
+        // The checkpoints and their baselines go as one statement: the ids are read from the rows the delete removes.
+        checkpoints.DeleteCheckpointsOfThread(session, threadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);

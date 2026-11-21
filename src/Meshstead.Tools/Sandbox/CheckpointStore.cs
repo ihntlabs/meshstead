@@ -322,7 +322,33 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     private static bool Unchanged(WorkspaceCheckpoint c) => c.Changes == FileChanges.Unchanged;
 
     /// <summary>
-    /// The workspace and sandbox id of every checkpoint the thread's turns made, for deleting their files with the chat. Ids
+    /// Stages, in <paramref name="session"/>'s unit of work, the deletion of every checkpoint record of the thread and of
+    /// every baseline those turns held, as ONE statement: a CTE delete with RETURNING reads the turn ids from the rows the
+    /// delete itself removes, so a change that commits its checkpoint and baseline after this was staged but before it
+    /// executed cannot leave a baseline whose record is gone. (Reads and deletes in two steps had exactly that window.)
+    /// </summary>
+    public void DeleteCheckpointsOfThread(IDocumentSession session, Guid threadId) =>
+        DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'ThreadId', data ->> 'threadId') = ?", threadId.ToString());
+
+    /// <summary>As <see cref="DeleteCheckpointsOfThread"/>, for every checkpoint of one workspace (its chat, room, or the workspace itself going).</summary>
+    public void DeleteCheckpointsOfWorkspace(IDocumentSession session, string workspace) =>
+        DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'Workspace', data ->> 'workspace') = ?", workspace);
+
+    /// <summary>
+    /// The atomic delete. Table names are Marten's defaults for these two documents (Marten makes both tables); the JSON
+    /// keys are hedged across casings as the suite's other raw-SQL rows do. The baseline's id is its turn's id.
+    /// </summary>
+    private void DeleteCheckpointsWithBaselines(IDocumentSession session, string where, string value) =>
+        session.QueueSqlCommand($"""
+            WITH gone AS (
+                DELETE FROM {store.Options.DatabaseSchemaName}.mt_doc_workspacecheckpoint
+                WHERE {where}
+                RETURNING coalesce(data ->> 'TurnId', data ->> 'turnId') AS turn_id
+            )
+            DELETE FROM {store.Options.DatabaseSchemaName}.mt_doc_turnbaseline WHERE id IN (SELECT turn_id::uuid FROM gone)
+            """, value);
+
+    /// <summary>The workspace and sandbox id of every checkpoint the thread's turns made, for deleting their files with the chat. Ids
     /// only; nothing here decides who may see them.
     /// </summary>
     public async Task<IReadOnlyList<CheckpointFile>> FilesOfThreadAsync(Guid threadId, CancellationToken ct)
@@ -330,20 +356,6 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         await using var query = store.QuerySession();
         var records = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).ToListAsync(ct);
         return records.Select(c => new CheckpointFile(c.Workspace, c.Id)).ToList();
-    }
-
-    /// <summary>The turn ids of every checkpoint the thread's turns made: what an erase or sweep of the thread must delete baselines for too.</summary>
-    public async Task<IReadOnlyList<Guid>> BaselineTurnIdsOfThreadAsync(Guid threadId, CancellationToken ct)
-    {
-        await using var query = store.QuerySession();
-        return await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).Select(c => c.TurnId).ToListAsync(ct);
-    }
-
-    /// <summary>As <see cref="BaselineTurnIdsOfThreadAsync"/>, for every checkpoint of one workspace (its chat, room, or the workspace itself going).</summary>
-    public async Task<IReadOnlyList<Guid>> BaselineTurnIdsOfWorkspaceAsync(string workspace, CancellationToken ct)
-    {
-        await using var query = store.QuerySession();
-        return await query.Query<WorkspaceCheckpoint>().Where(c => c.Workspace == workspace).Select(c => c.TurnId).ToListAsync(ct);
     }
 
     /// <summary>

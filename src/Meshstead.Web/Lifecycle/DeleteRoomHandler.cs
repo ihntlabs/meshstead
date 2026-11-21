@@ -74,10 +74,8 @@ public static class DeleteRoomHandler
 
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
         session.Delete<WorkspaceTaint>(workspace);
-        // The room's workspace goes whole: its checkpoints' records and their baselines in this unit of work.
-        var workspaceBaselines = await checkpoints.BaselineTurnIdsOfWorkspaceAsync(workspace, ct);
-        session.DeleteWhere<WorkspaceCheckpoint>(c => c.Workspace == workspace);
-        foreach (var turn in workspaceBaselines) session.Delete<TurnBaseline>(turn);
+        // The room's workspace goes whole: its checkpoints' records and their baselines, in one statement, in this unit of work.
+        checkpoints.DeleteCheckpointsOfWorkspace(session, workspace);
         session.DeleteWhere<NetworkUse>(n => n.RoomId == roomId);
         session.DeleteWhere<RoomNotice>(n => n.RoomId == roomId);
         foreach (var rule in rules)

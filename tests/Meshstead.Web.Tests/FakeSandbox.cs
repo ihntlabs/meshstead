@@ -404,7 +404,7 @@ public sealed class FakeSandbox : ISandboxClient
     {
         var entries = new List<ManifestEntry>();
         foreach (var (path, text) in Files.GetValueOrDefault(workspace) ?? []) entries.Add(EntryOf(path, System.Text.Encoding.UTF8.GetByteCount(text), text));
-        foreach (var (path, bytes) in Bytes.GetValueOrDefault(workspace) ?? []) entries.Add(EntryOf(path, bytes.Length, path));
+        foreach (var (path, bytes) in Bytes.GetValueOrDefault(workspace) ?? []) entries.Add(EntryOf(path, bytes.Length, bytes));
         foreach (var (path, kind) in _entries.GetValueOrDefault(workspace) ?? [])
             entries.Add(kind == "dir"
                 ? new ManifestEntry(ManifestKinds.Dir, null, 1_000, 1_000, 493, path, null)
@@ -416,9 +416,15 @@ public sealed class FakeSandbox : ISandboxClient
     }
 
     /// <summary>A file entry whose times are its content's hash: what the turn wrote decides what the diff sees.</summary>
-    private static ManifestEntry EntryOf(string path, long size, string content)
+    private static ManifestEntry EntryOf(string path, long size, string content) =>
+        HashedEntry(path, size, System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content)));
+
+    /// <summary>As the text overload, for binary content: the bytes are hashed, so any write moves the times.</summary>
+    private static ManifestEntry EntryOf(string path, long size, byte[] content) =>
+        HashedEntry(path, size, System.Security.Cryptography.SHA256.HashData(content));
+
+    private static ManifestEntry HashedEntry(string path, long size, byte[] hash)
     {
-        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(content));
         var time = BitConverter.ToInt64(hash, 0) & 0x7FFF_FFFF_FFFF_FFFF;
         return new ManifestEntry(ManifestKinds.File, size, time, time, 420, path, null);
     }

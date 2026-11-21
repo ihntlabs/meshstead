@@ -42,9 +42,14 @@ public static class ManifestDiff
             .Select(pair => new TurnChange(pair.Key, pair.Value.Size, ManifestChangeKind.Added)).ToList();
         var deleted = beforeByPath.Where(pair => !afterByPath.ContainsKey(pair.Key))
             .Select(pair => new TurnChange(pair.Key, pair.Value.Size, ManifestChangeKind.Deleted)).ToList();
-        var modified = beforeByPath.Join(afterByPath, pair => pair.Key, pair => pair.Key, (b, a) => (Before: b.Value, After: a.Value))
-            .Where(pair => Changed(pair.Before, pair.After))
+        var common = beforeByPath.Join(afterByPath, pair => pair.Key, pair => pair.Key, (b, a) => (Before: b.Value, After: a.Value)).ToList();
+        // One path becoming another kind (a folder swapped for a file, say) is the old entry gone and a new one there:
+        // a delete plus an add, never a "modification" — an empty folder has no contents to speak for it.
+        var replaced = common.Where(pair => pair.Before.Type != pair.After.Type).ToList();
+        var modified = common.Where(pair => pair.Before.Type == pair.After.Type && Changed(pair.Before, pair.After))
             .Select(pair => new TurnChange(pair.After.Path, pair.After.Size, ManifestChangeKind.Modified)).ToList();
+        added.AddRange(replaced.Select(pair => new TurnChange(pair.After.Path, pair.After.Size, ManifestChangeKind.Added)));
+        deleted.AddRange(replaced.Select(pair => new TurnChange(pair.Before.Path, pair.Before.Size, ManifestChangeKind.Deleted)));
 
         added.Sort((x, y) => string.CompareOrdinal(x.Path, y.Path));
         deleted.Sort((x, y) => string.CompareOrdinal(x.Path, y.Path));

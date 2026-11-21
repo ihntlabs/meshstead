@@ -60,7 +60,17 @@ public sealed class ManifestArgvTests : IDisposable
     [InlineData("f\0100\01000\02000\0888\0a.txt\0\0")]
     [InlineData("f\0100\01000\02000\0644\0\0")]
     [InlineData("f\0100\01000\02000\0644\0/etc/passwd\0\0")]
+    // A negative size is never a file's; negative times are fine (below).
+    [InlineData("f\0-1\01000\02000\0644\0a.txt\0\0")]
     public void anything_else_is_not_a_manifest(string stdout) => ManifestArgv.Read(Ran(stdout)).ShouldBeNull();
+
+    [Fact]
+    public void a_time_before_the_epoch_is_read()
+    {
+        // touch -d @-1 sets a file's mtime before 1970: the ns-since-epoch is negative, and it is a real time.
+        var manifest = ManifestArgv.Read(Ran(Entry("f", 3, -1, -2, "644", "a.txt"))).ShouldNotBeNull();
+        manifest.Entries.ShouldBe([new ManifestEntry("file", 3, -1, -2, 420, "a.txt", null)]);
+    }
 
     [Fact]
     public void a_run_that_did_not_end_cleanly_or_was_cut_has_no_manifest()
@@ -156,6 +166,19 @@ public sealed class ManifestArgvTests : IDisposable
         // Nothing is listed through a link, however it points.
         manifest.Entries.ShouldAllBe(e => !e.Path.StartsWith("linkdir/", StringComparison.Ordinal) && !e.Path.StartsWith("loop/", StringComparison.Ordinal));
         byPath.ShouldContainKey("real/inner.txt");
+    }
+
+    [Fact]
+    public async Task the_script_reports_times_before_the_epoch()
+    {
+        await File.WriteAllTextAsync(Path.Combine(_root, "old.txt"), "x");
+        // touch -d @-1 a.txt: a second before the epoch.
+        File.SetLastWriteTimeUtc(Path.Combine(_root, "old.txt"), DateTimeOffset.UnixEpoch.AddSeconds(-1).UtcDateTime);
+
+        var manifest = ManifestArgv.Read(Ran(await RunScriptAsync(ManifestArgv.Script, 1000))).ShouldNotBeNull();
+
+        var entry = manifest.Entries.ShouldHaveSingleItem();
+        entry.MtimeNs.ShouldBeLessThan(0);
     }
 
     [Fact]

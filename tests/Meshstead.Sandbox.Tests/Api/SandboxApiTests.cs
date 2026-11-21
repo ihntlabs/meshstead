@@ -250,6 +250,30 @@ public class SandboxApiTests
         manifest.Entries.ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// The protocol's caps are the ceiling whatever the installation sets: an entry or millisecond setting over them is
+    /// clamped, so the wire and the core's client bounds can never be exceeded. A setting under them is kept (the
+    /// out-of-time contract rows rely on a 40 ms override).
+    /// </summary>
+    [Fact]
+    public async Task manifest_limits_over_the_protocol_caps_are_clamped()
+    {
+        var over = new FakeRunner();
+        await using var host = await Start(over, manifestEntries: "50000", manifestMilliseconds: "60000");
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/manifest")).Dispose();
+        var spec = over.OnlyRun;
+        spec.Argv.Last().ShouldBe(SandboxLimits.MaxManifestEntries.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        spec.Timeout.ShouldBeLessThanOrEqualTo(TimeSpan.FromMilliseconds(SandboxLimits.ManifestMilliseconds));
+
+        // Under the caps, the setting is the limit.
+        var under = new FakeRunner();
+        await using var low = await Start(under, manifestEntries: "500", manifestMilliseconds: "5000");
+        (await Client(low).GetAsync($"/v1/workspaces/{Key}/manifest")).Dispose();
+        var kept = under.OnlyRun;
+        kept.Argv.Last().ShouldBe("500");
+        kept.Timeout.ShouldBe(TimeSpan.FromSeconds(5));
+    }
+
     [Theory]
     [InlineData(3, SandboxApi.OperationFailed)]        // the script failed: an unreadable folder, say
     [InlineData(1, SandboxApi.OperationFailed)]        // a non-zero exit is never a manifest
@@ -1576,10 +1600,12 @@ public class SandboxApiTests
     ];
 
     private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null,
-        string? zipBytes = null, string[]? egress = null)
+        string? zipBytes = null, string[]? egress = null, string? manifestEntries = null, string? manifestMilliseconds = null)
     {
         string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
         if (zipBytes is not null) args = [.. args, $"--Sandbox:ZipBytes={zipBytes}"];
+        if (manifestEntries is not null) args = [.. args, $"--Sandbox:ManifestEntries={manifestEntries}"];
+        if (manifestMilliseconds is not null) args = [.. args, $"--Sandbox:ManifestMilliseconds={manifestMilliseconds}"];
         args = [.. args, .. egress ?? SandboxEgressArgs.For()];
         var builder = SandboxHost.CreateBuilder(args, b =>
         {

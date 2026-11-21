@@ -37,11 +37,10 @@ public static class SweepDeletedThreadHandler
     {
         await files.DeleteThreadAsync(m.ThreadId);
         var late = await checkpoints.FilesOfThreadAsync(m.ThreadId, ct);
-        var lateBaselines = await checkpoints.BaselineTurnIdsOfThreadAsync(m.ThreadId, ct);
         ThreadEraser.DeleteTurnKeyed(session, m.TurnIds);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == m.ThreadId);
-        session.DeleteWhere<WorkspaceCheckpoint>(c => c.ThreadId == m.ThreadId);
-        foreach (var turn in lateBaselines) session.Delete<TurnBaseline>(turn);
+        // The late checkpoints and their baselines go as one statement, as in the erase.
+        checkpoints.DeleteCheckpointsOfThread(session, m.ThreadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == m.ThreadId);
         return [.. DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])];
     }

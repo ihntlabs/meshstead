@@ -3,11 +3,15 @@ using System.Text.Json.Serialization;
 using Bobcat;
 using Bobcat.Xunit;
 using Marten;
+using Meshstead.Artifacts;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.Web.Lifecycle;
+using Wolverine;
+using Wolverine.Tracking;
 
 namespace Meshstead.Web.Tests.Specs;
 
@@ -402,6 +406,78 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Claim((await AllBaselinesAsync()).Count == 0, "baselines outlived the workspace");
     }
 
+    // ------------------------------------------------------------- The race the delete must not lose
+
+    /// <summary>
+    /// The erase reads which baselines to delete from the rows it deletes: a change that passed its thread check before the
+    /// close, and commits its checkpoint and baseline while the erase waits at its commit, is taken with it — not left
+    /// holding filenames after its record is gone.
+    /// </summary>
+    [BobcatSpec]
+    public async Task erasing_a_chat_takes_a_baseline_that_commits_while_the_erase_waits()
+    {
+        // Given a family room whose agent can change the workspace, and an unsettled turn with a baseline
+        await AFamilyRoom();
+        await TheTurnWrites("notes.txt", "one");
+
+        // When the chat is closed, and an in-flight change of it commits its checkpoint and baseline while the erase waits
+        await TheChatIsClosedWhileALateChangeCommits();
+
+        // Then the late checkpoint record and its baseline are gone with the erase
+        await EventuallyNothingWorkspaceAsync();
+        Claim(await TheBaselineOf(_lateTurn) is null, "the late turn's baseline outlived its record");
+    }
+
+    /// <summary>The late sweep reads the baselines from the rows it deletes: a change committing while it waits is swept too.</summary>
+    [BobcatSpec]
+    public async Task the_late_sweep_takes_a_baseline_that_commits_while_the_sweep_waits()
+    {
+        // Given a family room whose agent can change the workspace, and an unsettled turn with a baseline
+        await AFamilyRoom();
+        await TheTurnWrites("notes.txt", "one");
+
+        // When the chat's sweep runs, and an in-flight change of the thread commits its checkpoint and baseline while it waits
+        await TheSweepRunsWhileALateChangeCommits();
+
+        // Then the late checkpoint record and its baseline are swept too
+        await EventuallyNothingWorkspaceAsync();
+        Claim(await TheBaselineOf(_lateTurn) is null, "the late turn's baseline outlived its record");
+    }
+
+    /// <summary>The room's erase reads the baselines from the rows it deletes: a change committing while it waits is taken too.</summary>
+    [BobcatSpec]
+    public async Task deleting_a_room_takes_a_baseline_that_commits_while_the_room_erase_waits()
+    {
+        // Given a family room whose agent can change the workspace, and an unsettled turn with a baseline
+        await AFamilyRoom();
+        await TheTurnWrites("notes.txt", "one");
+
+        // When the room is deleted, and an in-flight change of its workspace commits its checkpoint and baseline while the erase waits
+        await TheRoomIsDeletedWhileALateChangeCommits();
+
+        // Then the late checkpoint record and its baseline are gone with the room
+        await EventuallyNothingWorkspaceAsync();
+        Claim(await TheBaselineOf(_lateTurn) is null, "the late turn's baseline outlived its record");
+    }
+
+    /// <summary>The clear reads the baselines from the rows it deletes: a change committing while it waits is taken too.</summary>
+    [BobcatSpec]
+    public async Task clearing_a_workspace_takes_a_baseline_that_commits_while_the_close_waits()
+    {
+        // Given a family with a private chat, and an unsettled turn of it with a baseline in the person's workspace
+        await AFamilyRoom();
+        await WhenReceived(ToolCall(_people.PJThread, TheTurn, "c1", "write_file",
+            JsonSerializer.Serialize(new { path = "notes.txt", content = "one" }), _people.Jeff, [_people.Jeff]));
+        Claim(await TheBaselineOf(TheTurn) is not null, "the turn has no baseline");
+
+        // When the chat is closed with its workspace, and an in-flight change of the same workspace commits while the close waits
+        await TheChatIsClearedWhileALateChangeCommits();
+
+        // Then the late checkpoint record and its baseline are gone with the workspace
+        await EventuallyNothingWorkspaceAsync();
+        Claim(await TheBaselineOf(_lateTurn) is null, "the late turn's baseline outlived its record");
+    }
+
     // ------------------------------------------------------------- The card
 
     /// <summary>
@@ -530,6 +606,51 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     public async Task TheCardIsRead() =>
         await WhenRequested("the card is read", _people.Jeff, s => s.Get.Url($"/api/threads/{_people.GThread}/checkpoints"), answers: 200);
 
+    [When("the chat is closed while an in-flight change of it commits")]
+    public async Task TheChatIsClosedWhileALateChangeCommits()
+    {
+        // The racing change passed its thread check first, then waits at the workspace's checkpoint lock; the erase is held
+        // at its commit; the lock lets go, and the change's checkpoint and baseline commit inside the held window.
+        await AChangeCommitsInsideTheDeletionAsync(CheckpointTestData.RoomKey(_people.G), _people.GThread, () =>
+            F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<ThreadDeletion>().Any()),
+            async () => (await F.Host.Scenario(s => { s.AsPerson(_people.Jeff); s.Delete.Url($"/api/threads/{_people.GThread}"); s.IgnoreStatusCode(); }))
+                .Context.Response.StatusCode);
+    }
+
+    [When("the late sweep runs while an in-flight change of the thread commits")]
+    public async Task TheSweepRunsWhileALateChangeCommits()
+    {
+        // The erase is not sent here; the sweep sent for the chat meets the in-flight change.
+        await AChangeCommitsInsideTheDeletionAsync(CheckpointTestData.RoomKey(_people.G), _people.GThread, () =>
+            F.CommitFailure.HoldNextCommit(u => u.OperationsFor<ChatArtifact>().Any()),
+            async () =>
+            {
+                await PublishRawSweepAsync();
+                return 0;
+            });
+    }
+
+    [When("the room is deleted while an in-flight change of its workspace commits")]
+    public async Task TheRoomIsDeletedWhileALateChangeCommits()
+    {
+        await AChangeCommitsInsideTheDeletionAsync(CheckpointTestData.RoomKey(_people.G), _people.GThread, () =>
+            F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<RoomDeletion>().Any()),
+            async () => (await F.Host.Scenario(s => { s.AsPerson(_people.Jeff); s.Delete.Url($"/api/rooms/{_people.G}"); s.IgnoreStatusCode(); }))
+                .Context.Response.StatusCode);
+    }
+
+    [When("the chat is closed with its workspace while an in-flight change of the same workspace commits")]
+    public async Task TheChatIsClearedWhileALateChangeCommits()
+    {
+        // Another chat of the same private workspace is open; its in-flight change is the racing one.
+        var second = await F.StartThreadAsync(_people.Jeff, _people.PJ, "Second");
+        await AChangeCommitsInsideTheDeletionAsync(CheckpointTestData.PersonKey(_people.Jeff), second, () =>
+            F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<ThreadDeletion>().Any() && u.DeletionsFor<WorkspaceTaint>().Any()),
+            async () => (await F.Host.Scenario(s => { s.AsPerson(_people.Jeff); s.Delete.Url($"/api/threads/{_people.PJThread}?clearWorkspace=true"); s.IgnoreStatusCode(); }))
+                .Context.Response.StatusCode,
+            audience: [_people.Jeff]);
+    }
+
     /// <summary>The card's headline facts: whether it says "ran commands", the count, the changes as "path:Kind", and whether Undo is offered.</summary>
     [Then("the card says ran commands: {ranCommands}, count: {changeCount}, changes: {changes}, can undo: {canUndo}")]
     public void TheCardSays(bool ranCommands, int changeCount, string changes, bool canUndo)
@@ -588,6 +709,90 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await using var session = F.Host.DocumentStore().LightweightSession();
         session.Store(TurnBaseline.For(turn, new WorkspaceManifest([], TooMany: false), createdAt));
         await session.SaveChangesAsync();
+    }
+
+    private Guid _lateTurn;
+
+    /// <summary>
+    /// Drives one deletion while an in-flight change of the same workspace commits inside its commit window. The workspace's
+    /// checkpoint lock is held first, so the change — past its thread check, its taint written — waits at
+    /// <see cref="CheckpointStore.NoteChangeAsync"/>'s lock; the deletion stages and is held at its commit; the lock lets go
+    /// and the change's checkpoint and baseline commit before the delete executes. The old code read the baseline ids before
+    /// this commit and retains the baseline; the fix reads them from the delete itself.
+    /// </summary>
+    private async Task AChangeCommitsInsideTheDeletionAsync(string workspace, Guid lateThread, Func<CommitHold> arm,
+        Func<Task<int>> delete, string what = "the deletion", Guid[]? audience = null)
+    {
+        var locks = F.Host.Services.GetRequiredService<CheckpointLocks>();
+        var held = await locks.EnterAsync(workspace, CancellationToken.None);
+        try
+        {
+            // The change is published first and reaches the workspace's lock: its thread check has passed (nothing is
+            // deleting yet), its taint is written, and it waits at NoteChangeAsync's lock.
+            _lateTurn = Guid.NewGuid();
+            await PublishRawAsync(ToolCall(lateThread, _lateTurn, "c1", "write_file",
+                JsonSerializer.Serialize(new { path = "late.txt", content = "late" }), _people.Jeff, audience ?? [_people.Jeff, _people.Amanda]));
+            await EventuallyAsync(async () => locks.Waiting(workspace) > 0, "the racing change to reach the lock");
+
+            // Now the deletion: it stages, reads nothing of the waiting change, and is held at its commit.
+            var hold = arm();
+            var deleting = Task.Run(delete);
+            await hold.Reached;
+            await held.DisposeAsync();   // the window: the change's checkpoint and baseline commit while the delete waits
+            await EventuallyAsync(async () => await TheBaselineOf(_lateTurn) is not null, "the racing change's baseline");
+            hold.Release();
+            var status = await deleting;
+            if (status != 0) ClaimEqual(what, status, 202);
+        }
+        finally
+        {
+            await held.DisposeAsync();
+        }
+    }
+
+    private async Task PublishRawSweepAsync()
+    {
+        await using var scope = F.Host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IMessageBus>().PublishAsync(new SweepDeletedThread(_people.GThread, [], null));
+    }
+
+    private async Task PublishRawAsync(ExecuteTool tool)
+    {
+        await using var scope = F.Host.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<IMessageBus>().PublishAsync(tool);
+    }
+
+    /// <summary>The deletion's commit and everything it sent have run: nothing of the workspace's checkpoints or baselines is left.</summary>
+    private async Task EventuallyNothingWorkspaceAsync()
+    {
+        await EventuallyAsync(async () => (await AllBaselinesAsync()).Count == 0 && (await AllCheckpointsAsync()).Count == 0,
+            "the checkpoint records and baselines to be gone");
+    }
+
+    private async Task EventuallyAsync(Func<Task<bool>> condition, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(20);
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > until)
+                throw new TimeoutException($"Timed out waiting for {what}.{await DeadLettersAsync()}");
+            await Task.Delay(25);
+        }
+    }
+
+    /// <summary>What the error queue holds, for a timeout's message: which messages moved and the exception types.</summary>
+    private async Task<string> DeadLettersAsync()
+    {
+        try
+        {
+            var admin = F.Host.GetRuntime().Storage.Admin;
+            var errors = (await admin.AllIncomingAsync()).Where(e => e.Status is not (Wolverine.EnvelopeStatus.Handled or Wolverine.EnvelopeStatus.Scheduled)).ToList();
+            return errors.Count == 0 ? "" : $" Unsettled envelopes: {string.Join("; ", errors.Select(e => $"{e.MessageType} {e.Status}"))}.";
+        }
+        catch
+        {
+            return "";
+        }
     }
 
     /// <summary>

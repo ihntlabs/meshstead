@@ -121,8 +121,9 @@ static partial class ManifestArgv
                 _ => (string?)null,
             };
             if (type is null || !long.TryParse(fields[i + 1], NumberStyles.None, CultureInfo.InvariantCulture, out var size)
-                || !long.TryParse(fields[i + 2], NumberStyles.None, CultureInfo.InvariantCulture, out var mtime)
-                || !long.TryParse(fields[i + 3], NumberStyles.None, CultureInfo.InvariantCulture, out var ctime)
+                // Times may be negative: a file's mtime can precede the epoch (touch -d @-1). Sizes may not.
+                || !long.TryParse(fields[i + 2], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var mtime)
+                || !long.TryParse(fields[i + 3], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var ctime)
                 || !TryMode(fields[i + 4], out var mode)
                 || fields[i + 5].Length == 0 || fields[i + 5][0] == '/')
                 return null;

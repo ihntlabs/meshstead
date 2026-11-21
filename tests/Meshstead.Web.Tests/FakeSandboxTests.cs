@@ -110,6 +110,23 @@ public class FakeSandboxTests
     }
 
     [Fact]
+    public async Task a_binary_write_of_the_same_size_moves_the_fake_manifest()
+    {
+        // The manifest's times stand in for real mtimes: they must move when the bytes change, whatever the size says.
+        var sandbox = new FakeSandbox();
+        sandbox.Bytes["w"] = new() { ["b.bin"] = [1, 2, 3] };
+        var before = await sandbox.ManifestAsync("w", default);
+
+        sandbox.Bytes["w"]["b.bin"] = [9, 8, 3];
+        var after = await sandbox.ManifestAsync("w", default);
+
+        before.ShouldNotBeNull();
+        after.ShouldNotBeNull();
+        after.Entries.ShouldHaveSingleItem().ShouldNotBe(before.Entries.ShouldHaveSingleItem());
+        after.Entries.ShouldHaveSingleItem().Size.ShouldBe(3);
+    }
+
+    [Fact]
     public async Task a_path_marked_cut_reads_with_the_size_given_and_its_text_cut()
     {
         var sandbox = new FakeSandbox();
