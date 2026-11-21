@@ -327,8 +327,12 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     Task<bool> IMachineBackend.RemoveAsync(string id, string? key) => RemoveAsync(id);
 
-    /// <summary>Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.</summary>
-    /// <returns>True when the container is gone (removed, or already not there); false when the engine did not answer in time.</returns>
+    /// <summary>
+    /// Removes the container, ending whatever runs in it. The volume stays. Never takes longer than <see cref="RemoveTimeout"/>.
+    /// A request the idle engine drops as it exits (<see cref="HttpRequestException"/>) is retried once; one dropped on both tries
+    /// propagates, as it did before the retry.
+    /// </summary>
+    /// <returns>True when the container is gone (removed, retried into a not-found, or already not there); false when the engine did not answer in time.</returns>
     public Task<bool> RemoveAsync(string id) => RemoveContainerAsync(docker, time, log, id);
 
     /// <summary>See <see cref="RemoveAsync(string)"/>: a workspace's container or a checkpoint helper (<see cref="ContainerWorkspaceStore"/>).</summary>
@@ -337,7 +341,9 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
         using var bound = new CancellationTokenSource(RemoveTimeout, time);
         try
         {
-            await docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, bound.Token);
+            // A request the idle engine drops as it exits is asked once more (a transport error says nothing about the container);
+            // a not-found on the retry is the removal it already did.
+            await EngineRetry.Once(() => docker.Containers.RemoveContainerAsync(id, new ContainerRemoveParameters { Force = true }, bound.Token));
             return true;
         }
         catch (DockerContainerNotFoundException)
@@ -545,7 +551,8 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
     {
         try
         {
-            return await docker.Containers.InspectContainerAsync(name, ct);
+            // A request the idle engine drops as it exits is asked once more: a transport error says nothing about the container.
+            return await EngineRetry.Once(() => docker.Containers.InspectContainerAsync(name, ct));
         }
         catch (DockerContainerNotFoundException)
         {
