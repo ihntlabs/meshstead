@@ -295,14 +295,18 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
 
     /// <summary>
     /// The fixed refusal; for a 400 (the sandbox's own validation title) and a 409 (its machine could not start for memory, a fixed
-    /// sentence of sizes), the sandbox's title follows it.
+    /// sentence of sizes), the sandbox's title follows it. A 400 with a usable title is structured as a
+    /// <see cref="SandboxBadRequestException"/>, so a caller can answer the request's own badness instead of an outage; the
+    /// zip's over-sized 400 keeps its own exception, as before.
     /// </summary>
     private async Task<SandboxUnavailableException> Refusal(HttpResponseMessage response, CancellationToken ct)
     {
         if (response.StatusCode is not (HttpStatusCode.BadRequest or HttpStatusCode.Conflict)) return new SandboxUnavailableException(Refused);
         var title = await ReadProblem(response, ct) is { } problem ? Text(problem, "title", MaxTitleLength, cut: true) : null;
         var message = title is null ? Refused : $"{Refused} {title}";
-        return title == LifecycleProblems.ZipTooLarge ? new WorkspaceTooLargeException(message) : new SandboxUnavailableException(message);
+        if (title == LifecycleProblems.ZipTooLarge) return new WorkspaceTooLargeException(message);
+        if (response.StatusCode == HttpStatusCode.BadRequest && title is not null) return new SandboxBadRequestException(title);
+        return new SandboxUnavailableException(message);
     }
 
     /// <summary>The error body as a JSON object, read up to <see cref="MaxProblemBytes"/>; null when it is not one.</summary>

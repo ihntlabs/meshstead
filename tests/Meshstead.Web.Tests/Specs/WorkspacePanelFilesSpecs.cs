@@ -3,6 +3,8 @@ using Bobcat;
 using Bobcat.Xunit;
 using Marten;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 
 namespace Meshstead.Web.Tests.Specs;
@@ -47,6 +49,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then both entries are there, and only the folder the latest turn changed is marked
         ClaimEqual("cut", LastFolder.Cut, false);
+        ClaimEqual("truncated", LastFolder.ChangesTruncated, false);
         ThenExactly("the entries", LastFolder.Entries.Select(e => $"{e.Name} {e.Kind} {e.Size} changed: {e.Changed}"),
             "notes.txt file 3 changed: False", "src dir 0 changed: True");
     }
@@ -129,49 +132,107 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     // ------------------------------------------------------------- The refusals
 
-    /// <summary>A person of the org who is not in the room is told nothing: the fixed 404, no folder.</summary>
-    [BobcatSpec]
-    public async Task someone_not_in_the_room_reads_no_folder()
+    /// <summary>A person of the org who is not in the room is told nothing, whichever read of the workspace they try.</summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task someone_not_in_the_room_is_told_nothing_of_a_workspace(string which)
     {
         // Given a family room whose turn wrote notes.txt
         await AFamilyRoom();
         var turn = await TheRoomTurnWrites("notes.txt", "one");
 
-        // When Gus, who is in no room, lists its workspace's folder
-        await WhenRequested("Gus lists the folder", _people.Gus,
-            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 404);
+        // When Gus, who is in no room, tries the workspace's read
+        await WhenRequested($"Gus tries {which}", _people.Gus, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
 
         // Then the answer is the fixed 404 problem body
         ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
     }
 
-    /// <summary>Another person's own workspace is not there for anyone else, whoever they are in the room with.</summary>
-    [BobcatSpec]
-    public async Task another_persons_private_workspace_is_not_there_for_anyone_else()
+    /// <summary>
+    /// A chat that is being closed is already 404 to its people: the close commits first, the erase of its records follows,
+    /// and in between the member gate is what refuses — a member of the room is told nothing of the workspace, whichever read
+    /// they try, and the sandbox is never asked.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task a_chat_being_closed_is_not_readable_through_either_route(string which)
+    {
+        // Given a family room whose turn wrote notes.txt
+        await AFamilyRoom();
+        var turn = await TheRoomTurnWrites("notes.txt", "one");
+        // And the chat's close has committed while its erase waits at its commit: the thread reads closed, its checkpoint
+        // records are still there
+        var hold = F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<ThreadDeletion>().Any());
+        var closing = Task.Run(async () => await F.Host.Scenario(s =>
+        {
+            s.AsPerson(_people.Jeff);
+            s.Delete.Url($"/api/threads/{_people.GThread}");
+            s.IgnoreStatusCode();
+        }));
+        await hold.Reached;
+        WatchSandboxReads();
+        try
+        {
+            // When Amanda, a member of the room, tries the workspace's read
+            await WhenRequested($"Amanda tries {which} of the closing chat", _people.Amanda,
+                s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
+
+            // Then the answer is the fixed 404 problem body, and no sandbox read was made
+            ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
+            ThenNone("sandbox reads", SandboxReads());
+        }
+        finally
+        {
+            hold.Release();
+            var closed = await closing;
+            ClaimEqual("the close", closed.Context.Response.StatusCode, 202);
+        }
+    }
+
+    /// <summary>Another person's own workspace is not there for anyone else, whichever read of it they try.</summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task another_persons_private_workspace_is_not_there_for_anyone_else(string which)
     {
         // Given a family room, and Jeff's turn addressed to him alone in the group chat
         await AFamilyRoom();
         var turn = await F.WriteAsync(_people.GThread, _people.Jeff, [_people.Jeff], "notes.txt", "one", Turn());
 
-        // When Amanda lists that workspace's folder
-        await WhenRequested("Amanda lists the folder", _people.Amanda,
-            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 404);
+        // When Amanda tries that workspace's read
+        await WhenRequested($"Amanda tries {which}", _people.Amanda, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
 
         // Then the answer is the fixed 404 problem body
         ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
     }
 
     /// <summary>A reference is only ever this thread's: the same caller, the same workspace, another thread reads as nothing.</summary>
-    [BobcatSpec]
-    public async Task a_workspace_reference_from_another_thread_is_not_there()
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task a_workspace_reference_from_another_thread_is_not_there(string which)
     {
         // Given a family, and Jeff's turn in his private chat
         await AFamilyRoom();
         var turn = await F.WriteAsync(_people.PJThread, _people.Jeff, [_people.Jeff], "notes.txt", "one", Turn());
 
         // When the same reference is used against the group chat
-        await WhenRequested("Jeff lists the folder by the other chat's reference", _people.Jeff,
-            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 404);
+        await WhenRequested($"Jeff tries {which} by the other chat's reference", _people.Jeff,
+            s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
 
         // Then the answer is the fixed 404 problem body
         ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
@@ -179,10 +240,15 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// The workspace's current taint decides, not only the recorded scope: what was since given to Jeff alone is not there
-    /// for Amanda, and the sandbox is never asked.
+    /// for Amanda, whichever read she tries, and the sandbox is never asked.
     /// </summary>
-    [BobcatSpec]
-    public async Task a_workspace_the_caller_may_not_read_now_is_not_there_and_the_sandbox_is_never_asked()
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task a_workspace_the_caller_may_not_read_now_is_not_there_and_the_sandbox_is_never_asked(string which)
     {
         // Given a family room whose turn wrote notes.txt
         await AFamilyRoom();
@@ -191,18 +257,22 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheWorkspaceIsTaintedForJeffAlone();
         WatchSandboxReads();
 
-        // When Amanda lists the workspace's folder
-        await WhenRequested("Amanda lists the folder", _people.Amanda,
-            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 404);
+        // When Amanda tries the workspace's read
+        await WhenRequested($"Amanda tries {which}", _people.Amanda, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
 
         // Then the answer is the fixed 404 problem body, and no sandbox read was made
         ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
         ThenNone("sandbox reads", SandboxReads());
     }
 
-    /// <summary>A workspace record that cannot be read fails closed: the fixed 404, and the sandbox is never asked.</summary>
-    [BobcatSpec]
-    public async Task a_workspace_whose_record_cannot_be_read_is_not_there_and_the_sandbox_is_never_asked()
+    /// <summary>A workspace record that cannot be read fails closed, whichever read was tried, and the sandbox is never asked.</summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which          |
+        | the folder list |
+        | the file read   |
+        """)]
+    public async Task a_workspace_whose_record_cannot_be_read_is_not_there_and_the_sandbox_is_never_asked(string which)
     {
         // Given a family room whose turn wrote notes.txt
         await AFamilyRoom();
@@ -211,18 +281,145 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var failing = FailOneTaintRead.On(F.Host.DocumentStore());
         WatchSandboxReads();
 
-        // When Jeff lists the workspace's folder
+        // When Jeff tries the workspace's read
         failing.Arm();
-        await WhenRequested("Jeff lists the folder", _people.Jeff,
-            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 404);
+        await WhenRequested($"Jeff tries {which}", _people.Jeff, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
 
-        // Then the answer is the fixed 404 problem body, and no sandbox read was made
-        ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
+        // Then the answer is the fixed 404 problem body, and no sandbox read was made. The claims gather rather than throw on
+        // purpose: the burn read below must run even when a mutation made the act answer 200, or its armed failure leaks into
+        // the next spec.
+        var body = Answered is { } answered ? await answered.ReadAsTextAsync() : null;
+        ClaimEqual("the body", body, ProblemBodies.NotFound);
         ThenNone("sandbox reads", SandboxReads());
         // And the one failed record read is spent: the record reads cleanly again (under a mutation that never reads it, this
-        // read is the one that fails, so the spec is red here and the failure cannot leak into the next spec)
+        // read is the one that fails — after consuming the armed failure — so the spec is red here and the failure cannot
+        // leak into the next spec)
         await TheRecordReadsCleanly();
     }
+
+    // ------------------------------------------------------------- Wrong kinds and outages
+
+    /// <summary>
+    /// A folder asked as a file, a file asked as a folder, an unreadable file: the sandbox's own 400, the request's wrong
+    /// kind — never an outage. Whichever of the two reads it is.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | which      | path       | title                 |
+        | the file   | src        | That is not a file.   |
+        | the folder | notes.txt  | That is not a folder. |
+        | the file   | locked.txt | That file can't be read. |
+        """)]
+    public async Task a_wrong_kind_is_the_requests_own_400_not_an_outage(string which, string path, string title)
+    {
+        // Given a family room whose turn wrote notes.txt, src/todo.txt and locked.txt
+        await AFamilyRoom();
+        var first = await TheRoomTurnWrites("notes.txt", "one");
+        await TheRoomTurnWrites("src/todo.txt", "two");
+        await TheRoomTurnWrites("locked.txt", "three");
+        F.Sandbox.MarkUnreadable(CheckpointTestData.RoomKey(_people.G), "locked.txt");
+
+        // When Jeff asks of the workspace by that path
+        await WhenRequested($"Jeff asks of {which} by the path", _people.Jeff,
+            s => s.Get.Url(which == "the folder"
+                ? $"/api/threads/{_people.GThread}/workspaces/{RefOf(first)}/files?path={Uri.EscapeDataString(path)}"
+                : $"/api/threads/{_people.GThread}/workspaces/{RefOf(first)}/file?path={Uri.EscapeDataString(path)}"), answers: 400);
+
+        // Then the answer carries the sandbox's fixed title for the wrong kind
+        using var body = JsonDocument.Parse(await Answered!.ReadAsTextAsync());
+        ClaimEqual("the title", body.RootElement.GetProperty("title").GetString(), title);
+    }
+
+    /// <summary>A sandbox that cannot be reached is an outage, not a refusal: 503 with the safe fixed message.</summary>
+    [BobcatSpec]
+    public async Task a_sandbox_that_cannot_be_reached_is_a_503_with_the_safe_message()
+    {
+        // Given a family room whose turn wrote notes.txt
+        await AFamilyRoom();
+        var turn = await TheRoomTurnWrites("notes.txt", "one");
+        // And a sandbox that answers nothing
+        F.Sandbox.Down = true;
+
+        // When Jeff lists the workspace's folder
+        await WhenRequested("Jeff lists the folder", _people.Jeff,
+            s => s.Get.Url($"/api/threads/{_people.GThread}/workspaces/{RefOf(turn)}/files"), answers: 503);
+
+        // Then the answer is a 503 problem with the safe fixed title, naming nothing of the workspace
+        using var body = JsonDocument.Parse(await Answered!.ReadAsTextAsync());
+        ClaimEqual("the status", body.RootElement.GetProperty("status").GetInt32(), 503);
+        ClaimEqual("the title", body.RootElement.GetProperty("title").GetString(), SandboxClient.CantBeReached);
+    }
+
+    // ------------------------------------------------------------- Truncated diffs
+
+    /// <summary>
+    /// A measured turn whose diff is over the per-kind cap keeps only some of its paths: an omitted path's folder is not
+    /// claimed unchanged — the answer says its marks are incomplete, and Task C shows that as an uncertainty warning.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_truncated_diff_marks_an_omitted_paths_folder_unchanged_and_says_it_is_incomplete()
+    {
+        // Given a family room whose turn wrote shown.txt and was measured
+        await AFamilyRoom();
+        var turn = await TheRoomTurnWrites("shown.txt", "one");
+        await TheTurnIsMeasured(turn);
+        // And a later measured turn of the same workspace whose stored diff kept one of its two added paths
+        var truncated = await ATruncatedTurnIsStored();
+
+        // When Jeff lists the workspace's top folder
+        await TheFolderIsListed(_people.Jeff, RefOf(truncated));
+
+        // Then the kept file is marked, the omitted path's folder is not — and the answer says the marks are incomplete
+        ClaimEqual("truncated", LastFolder.ChangesTruncated, true);
+        ThenExactly("the entries", LastFolder.Entries.Select(e => $"{e.Name} changed: {e.Changed}"),
+            "dir changed: False", "shown.txt changed: True");
+    }
+
+    /// <summary>The omitted path itself reads no differently from an unchanged one, and is no more definitive: the answer still says incomplete.</summary>
+    [BobcatSpec]
+    public async Task a_truncated_diffs_omitted_path_is_not_definitively_unchanged()
+    {
+        // Given a family room whose turn wrote shown.txt and was measured, and a later measured turn whose stored diff kept
+        // one of its two added paths
+        await AFamilyRoom();
+        var turn = await TheRoomTurnWrites("shown.txt", "one");
+        await TheTurnIsMeasured(turn);
+        var truncated = await ATruncatedTurnIsStored();
+
+        // When Jeff lists the workspace's dir folder
+        await TheFolderIsListed(_people.Jeff, RefOf(truncated), "dir");
+
+        // Then the omitted file is there, not marked, and the answer says the marks are incomplete
+        ThenExactly("the entries", LastFolder.Entries.Select(e => $"{e.Name} changed: {e.Changed}"), "hidden.txt changed: False");
+        ClaimEqual("truncated", LastFolder.ChangesTruncated, true);
+    }
+
+    // ------------------------------------------------------------- An unchanged turn after a changed one
+
+    /// <summary>
+    /// A turn measured as changing nothing is still the workspace's latest measured turn: it clears the earlier turn's marks
+    /// — nothing reads as changed — so a stale badge is never shown once a later turn settled clean.
+    /// </summary>
+    [BobcatSpec]
+    public async Task an_unchanged_measured_turn_clears_the_earlier_turns_marks()
+    {
+        // Given a family room whose turn wrote notes.txt and was measured
+        await AFamilyRoom();
+        var turn = await TheRoomTurnWrites("notes.txt", "one");
+        await TheTurnIsMeasured(turn);
+        // And a later turn that changed nothing, measured
+        var quiet = await TheRoomTurnRuns("ls");
+        await TheTurnIsMeasured(quiet);
+
+        // When Jeff lists the workspace's top folder
+        await TheFolderIsListed(_people.Jeff, RefOf(quiet));
+
+        // Then the earlier turn's file is not marked: the unchanged turn's empty diff is what the marks come from
+        ThenExactly("the entries", LastFolder.Entries.Select(e => $"{e.Name} changed: {e.Changed}"), "notes.txt changed: False");
+        ClaimEqual("truncated", LastFolder.ChangesTruncated, false);
+    }
+
+    // ------------------------------------------------------------- The path refusals
 
     /// <summary>A path outside the workspace is the request's own badness: the fixed 400, whichever of the two routes it names.</summary>
     [BobcatTheory]
@@ -267,6 +464,57 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     [When("the turn's files are measured")]
     public async Task TheTurnIsMeasured(Guid turn) => await F.SettleAsync(_people.GThread, turn);
+
+    [When("Jeff's turn speaking to the room runs {command}")]
+    public async Task<Guid> TheRoomTurnRuns(string command)
+    {
+        var turn = Turn();
+        var reply = await F.CallAsync(_people.GThread, _people.Jeff, [_people.Jeff, _people.Amanda], turn, "terminal",
+            JsonSerializer.Serialize(new { command }));
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded, reply.Content);
+        return turn;
+    }
+
+    /// <summary>
+    /// Stores, as the turn's measured record, a diff that kept one of its two added paths: as
+    /// <see cref="ManifestDiff.MaxPerKind"/> does past the cap, the retained list is shorter than the true total. The stored
+    /// record is the state (the suite never makes two hundred files to hit the real cap).
+    /// </summary>
+    [Given("a later measured turn whose stored diff kept one of its two added paths")]
+    public async Task<Guid> ATruncatedTurnIsStored()
+    {
+        var turn = Turn();
+        var key = CheckpointTestData.RoomKey(_people.G);
+        F.Sandbox.Files[key]["dir/hidden.txt"] = "x";
+        var at = F.Clock.GetUtcNow().AddMinutes(1);
+        await using var session = F.Host.DocumentStore().LightweightSession();
+        session.Store(new WorkspaceCheckpoint
+        {
+            Id = CheckpointId.ForTurn(turn),
+            OrgId = _org,
+            Workspace = key,
+            Scope = $"room:{_people.G}",
+            ThreadId = _people.GThread,
+            RoomId = _people.G,
+            TurnId = turn,
+            Speaker = _people.Jeff,
+            Agent = "jules",
+            CreatedAt = at,
+            LastChangedAt = at,
+            UndoPoint = UndoPoint.None,
+            Changes = FileChanges.Changed,
+            TurnChanges = new TurnChanges(
+                [new TurnChange("shown.txt", 3, ManifestChangeKind.Added)], [], [],
+                AddedTotal: 2, ModifiedTotal: 0, DeletedTotal: 0),
+        });
+        await session.SaveChangesAsync();
+        return turn;
+    }
+
+    /// <summary>The panel read <paramref name="which"/> names, with a harmless path for the file read (the refusals run before it).</summary>
+    private string RouteOf(string which, string reference) => which == "the folder list"
+        ? $"/api/threads/{_people.GThread}/workspaces/{reference}/files"
+        : $"/api/threads/{_people.GThread}/workspaces/{reference}/file?path=notes.txt";
 
     /// <summary>The armed one-shot record-read failure is consumed by the act's own taint read; this read must succeed, and under
     /// a mutation that skips the taint read it is the one that fails, keeping the armed failure inside this spec.</summary>
@@ -336,8 +584,12 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     }
 }
 
-/// <summary>One folder as the panel's files endpoint shows it: its entries and whether the sandbox cut the listing.</summary>
-public sealed record ShownFolder(List<ShownEntry> Entries, bool Cut);
+/// <summary>
+/// One folder as the panel's files endpoint shows it: its entries, whether the sandbox cut the listing, and whether the
+/// latest turn's diff was over the per-kind cap — when it was, an unmarked entry is not "unchanged", the marks are simply
+/// incomplete (Task C shows that as an uncertainty warning).
+/// </summary>
+public sealed record ShownFolder(List<ShownEntry> Entries, bool Cut, bool ChangesTruncated);
 
 /// <summary>One entry of a folder listing: its name, kind, size, and whether the latest measured turn changed it.</summary>
 public sealed record ShownEntry(string Name, string Kind, long Size, bool Changed);

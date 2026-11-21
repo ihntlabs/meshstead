@@ -21,16 +21,16 @@ public static class ListThreadWorkspacesEndpoint
     /// The workspaces this chat's turns touched that the caller may see, newest last change first, each as an opaque reference
     /// (the latest turn's id — never a workspace key), a label (the person for a person's workspace, the room for the room's),
     /// the agent, and when the workspace was last changed. A turn that only read the files is not here: it kept no record.
-    /// A 404 problem (from <see cref="LoadAsync"/>) unless the caller is in the thread's room.
+    /// A 404 problem (from <see cref="LoadAsync"/>) unless the caller is in the thread's room; the room the gate loaded is the
+    /// one the labels read, no second read.
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/workspaces")]
-    public static async Task<IReadOnlyList<ThreadWorkspaceView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Person caller,
-        IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots, CancellationToken ct)
+    public static async Task<IReadOnlyList<ThreadWorkspaceView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Room room,
+        [NotBody] Person caller, IQuerySession session, CheckpointStore checkpoints, CancellationToken ct)
     {
         var visible = await checkpoints.VisibleThreadWorkspacesAsync(threadId, new PersonId(caller.Id), ct);
         if (visible.Count == 0) return [];
         var names = await CheckpointAnswers.NamesAsync(session, thread.OrgId, ct);
-        var room = await session.LoadAsync<Room>(thread.RoomId, ct);
         return [.. visible.Select(c => ViewOf(c, room, names))];
     }
 

@@ -19,7 +19,7 @@ static class SandboxApi
     public const string OperationFailed = "The file operation failed.";
     public const string NothingThere = ExportProblems.NothingThere;
     public const string NotAFile = ExportProblems.NotAFile;
-    public const string NotAFolder = "That is not a folder.";
+    public const string NotAFolder = ExportProblems.NotAFolder;
     public const string CantBeRead = ExportProblems.CantBeRead;
     public const string IsALink = ExportProblems.IsALink;
     public const string TooLarge = ExportProblems.TooLarge;

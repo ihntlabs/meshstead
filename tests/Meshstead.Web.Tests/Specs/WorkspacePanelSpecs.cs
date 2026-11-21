@@ -110,6 +110,31 @@ public class WorkspacePanelSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ThenNone("the workspaces", LastListed.Select(w => w.Ref));
     }
 
+    /// <summary>
+    /// A turn measured as changing nothing is still the workspace's latest turn: it supplies the reference the panel lists,
+    /// not the earlier turn that changed the files. The listing keeps unchanged records on purpose.
+    /// </summary>
+    [BobcatSpec]
+    public async Task an_unchanged_measured_turn_supplies_the_listed_reference()
+    {
+        // Given a family with a shared room
+        await AFamily();
+        // And Jeff's turn speaking to the room wrote notes.txt and was measured
+        var turn = await TheRoomTurnWrites("notes.txt", "one");
+        await F.SettleAsync(_people.GThread, turn);
+        // And his later turn ran a command that changed nothing and was measured
+        var quiet = await TheRoomTurnRuns("ls");
+        await F.SettleAsync(_people.GThread, quiet);
+
+        // When Jeff lists the chat's workspaces
+        await TheWorkspacesAreListed(_people.Jeff, _people.GThread);
+
+        // Then the unchanged turn's record stands for the workspace
+        var shown = LastListed.ShouldHaveSingleItem();
+        ClaimEqual("the reference", shown.Ref, quiet.ToString("N"));
+        ClaimEqual("last used at", shown.LastUsedAt, (await F.CheckpointAsync(quiet)).ShouldNotBeNull().LastChangedAt);
+    }
+
     /// <summary>Two workspaces in one thread read newest last change first.</summary>
     [BobcatSpec]
     public async Task the_list_orders_workspaces_by_their_last_change_newest_first()
@@ -152,6 +177,16 @@ public class WorkspacePanelSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [When("Jeff's turn in the private chat writes {path}: {text}")]
     public async Task<Guid> ThePrivateTurnWrites(string path, string text) =>
         await F.WriteAsync(_people.PJThread, _people.Jeff, [_people.Jeff], path, text, Turn());
+
+    [When("Jeff's turn speaking to the room runs {command}")]
+    public async Task<Guid> TheRoomTurnRuns(string command)
+    {
+        var turn = Turn();
+        var reply = await F.CallAsync(_people.GThread, _people.Jeff, [_people.Jeff, _people.Amanda], turn, "terminal",
+            JsonSerializer.Serialize(new { command }));
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded, reply.Content);
+        return turn;
+    }
 
     [When("Jeff's turn speaking to the room writes {path}: {text}")]
     public async Task<Guid> TheRoomTurnWrites(string path, string text) =>

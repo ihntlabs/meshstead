@@ -14,9 +14,11 @@ public static class ListWorkspaceFilesEndpoint
     /// The read, in the order its checks run: the member gate (<see cref="RoomAccess.MemberOfThreadAsync"/>), then the
     /// reference and who may read it (<see cref="WorkspacePanelAccess.CheckAsync"/>), then the path
     /// (<see cref="SandboxPath.TryNormalize"/>; a bad path is the fixed 400 with the path's own title), and only then the
-    /// sandbox's listing. A folder the sandbox does not hold, like every gate's refusal, is the fixed 404 problem, and a sandbox
-    /// that cannot be reached is a 503 with its own safe message. The endpoint method runs only for a listing the caller may
-    /// see; the workspace key never leaves this loader.
+    /// sandbox's listing. A folder the sandbox does not hold, like every gate's refusal, is the fixed 404 problem; the
+    /// sandbox's own wrong-kind
+    /// 400 (a file asked as a folder, a folder asked as a file, an unreadable file) is the request's badness, answered with the
+    /// sandbox's fixed title; and a sandbox that cannot be reached is a 503 with its own safe message. The endpoint method
+    /// runs only for a listing the caller may see; the workspace key never leaves this loader.
     /// </summary>
     public static async Task<(ProblemDetails, WorkspaceCheckpoint?, WorkspacePanelAccess.PanelFolder?)> LoadAsync(Guid threadId, string reference,
         string? path, [NotBody] Person caller, IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots,
@@ -32,6 +34,10 @@ public static class ListWorkspaceFilesEndpoint
         try
         {
             listing = await sandbox.ListAsync(checkpoint!.Workspace, folder, ct);
+        }
+        catch (SandboxBadRequestException e)
+        {
+            return (Refusals.BadRequest(e.Title), null, null);
         }
         catch (SandboxUnavailableException e)
         {

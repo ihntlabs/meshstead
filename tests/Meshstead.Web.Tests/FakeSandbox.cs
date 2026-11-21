@@ -152,6 +152,15 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Every <see cref="FingerprintAsync"/> call's workspace, in order.</summary>
     public List<string> FingerprintsTaken { get; } = new();
 
+    /// <summary>Paths whose read is reported as unreadable, as a file the sandbox can't read is.</summary>
+    private readonly Dictionary<string, HashSet<string>> _unreadable = new();
+
+    /// <summary>Reads of this path fail as the sandbox's own "can't be read" 400 (<see cref="ExportProblems.CantBeRead"/>).</summary>
+    public void MarkUnreadable(string workspace, string path)
+    {
+        lock (Gate) GetOrAdd(_unreadable, workspace).Add(path);
+    }
+
     /// <summary>Paths whose content <see cref="ReadFileAsync"/> reports as binary.</summary>
     private readonly Dictionary<string, HashSet<string>> _binary = new();
 
@@ -209,6 +218,7 @@ public sealed class FakeSandbox : ISandboxClient
             _binary.Clear();
             _cut.Clear();
             _entries.Clear();
+            _unreadable.Clear();
         }
         _real = null;
         Protocol = SandboxProtocol.Current;
@@ -293,11 +303,19 @@ public sealed class FakeSandbox : ISandboxClient
         if (OnRead is not null) await OnRead(workspace, path);
         lock (Gate)
         {
-            if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is not true) return null;
-            var binary = _binary.GetValueOrDefault(workspace)?.Contains(path) is true;
-            if (_cut.GetValueOrDefault(workspace)?.TryGetValue(path, out var size) is true)
-                return new FileContent(text, size, true, binary);
-            return new FileContent(text, text.Length, false, binary);
+            if (Files.GetValueOrDefault(workspace)?.TryGetValue(path, out var text) is true)
+            {
+                if (_unreadable.GetValueOrDefault(workspace)?.Contains(path) is true)
+                    throw BadRequest(ExportProblems.CantBeRead);
+                var binary = _binary.GetValueOrDefault(workspace)?.Contains(path) is true;
+                if (_cut.GetValueOrDefault(workspace)?.TryGetValue(path, out var size) is true)
+                    return new FileContent(text, size, true, binary);
+                return new FileContent(text, text.Length, false, binary);
+            }
+            // As the route: a folder read as a file is the sandbox's own wrong-kind 400; only nothing-there is null.
+            if (path != "." && Files.GetValueOrDefault(workspace)?.Keys.Any(k => k.StartsWith(path + "/", StringComparison.Ordinal)) is true)
+                throw BadRequest(ExportProblems.NotAFile);
+            return null;
         }
     }
 
@@ -341,7 +359,12 @@ public sealed class FakeSandbox : ISandboxClient
                 entries.AddRange(_entries.GetValueOrDefault(workspace)?.Select(e => new FileEntry(e.Key, e.Value, 0))
                     ?? Enumerable.Empty<FileEntry>());
             entries.AddRange(dirs.Select(d => new FileEntry(d, "dir", 0)));
-            if (path != "." && entries.Count == 0) return null;
+            if (path != "." && entries.Count == 0)
+            {
+                // As the route: a file listed as a folder is the sandbox's own wrong-kind 400; only nothing-there is null.
+                if (Files.GetValueOrDefault(workspace)?.ContainsKey(path) is true) throw BadRequest(ExportProblems.NotAFolder);
+                return null;
+            }
             entries.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
             return new FileListing(entries, ListCut);
         }
@@ -581,6 +604,9 @@ public sealed class FakeSandbox : ISandboxClient
     }
 
     private static SandboxUnavailableException Refusal(string title) => new($"{SandboxClient.Refused} {title}");
+
+    /// <summary>The sandbox route's own wrong-kind answer, as the client's structured 400 (<see cref="SandboxBadRequestException"/>).</summary>
+    private static SandboxBadRequestException BadRequest(string title) => new(title);
 
     /// <summary>A stream that gives <paramref name="limit"/> bytes of <paramref name="inner"/> and then a broken connection.</summary>
     private sealed class BreaksAfter(Stream inner, int limit) : Stream
