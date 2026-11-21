@@ -19,7 +19,7 @@ public static class ListThreadWorkspacesEndpoint
 
     /// <summary>
     /// The workspaces this chat's turns touched that the caller may see, newest last change first, each as an opaque reference
-    /// (the latest turn's id — never a workspace key), a label (the person for a person's workspace, the room for the room's),
+    /// (the latest turn's id - never a workspace key), a label (the person for a person's workspace, the room for the room's),
     /// the agent, and when the workspace was last changed. A turn that only read the files is not here: it kept no record.
     /// A 404 problem (from <see cref="LoadAsync"/>) unless the caller is in the thread's room; the room the gate loaded is the
     /// one the labels read, no second read.

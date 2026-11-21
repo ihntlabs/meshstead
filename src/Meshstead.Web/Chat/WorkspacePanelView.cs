@@ -11,8 +11,8 @@ public sealed record WorkspaceFileEntry(string Name, string Kind, long Size, boo
 /// <summary>One folder of a workspace, as the panel shows it: the sandbox's entries with the changed marks merged on, whether the sandbox cut the listing, and whether the latest turn's diff was itself over the per-kind cap.</summary>
 /// <param name="ChangesTruncated">
 /// True when the latest measured turn's diff kept fewer paths than it changed (<see cref="ManifestDiff.MaxPerKind"/> per
-/// kind, the totals true past it): the marks are then incomplete — an unmarked entry is not "unchanged", only not among the
-/// retained paths — and the panel says so, for an uncertainty warning, rather than presenting the folder as definitively
+/// kind, the totals true past it): the marks are then incomplete - an unmarked entry is not "unchanged", only not among the
+/// retained paths - and the panel says so, for an uncertainty warning, rather than presenting the folder as definitively
 /// read. False when the diff is complete, and <see cref="WorkspaceFileEntry.Changed"/> there means exactly what it says.
 /// </param>
 public sealed record WorkspaceFolderView(IReadOnlyList<WorkspaceFileEntry> Entries, bool Cut, bool ChangesTruncated)

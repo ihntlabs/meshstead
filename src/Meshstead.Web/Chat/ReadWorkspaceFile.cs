@@ -50,7 +50,7 @@ public static class ReadWorkspaceFileEndpoint
 
     /// <summary>
     /// One file of the workspace the reference names, behind <see cref="LoadAsync"/>: its text, its size, whether the sandbox
-    /// cut it, whether it is binary. A binary file carries no bytes — the text is empty and the size and flag describe it, as
+    /// cut it, whether it is binary. A binary file carries no bytes - the text is empty and the size and flag describe it, as
     /// the sandbox's own read route answers it.
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/workspaces/{reference}/file")]

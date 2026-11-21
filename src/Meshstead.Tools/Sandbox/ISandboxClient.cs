@@ -7,7 +7,7 @@ public class SandboxUnavailableException(string message) : Exception(message);
 
 /// <summary>
 /// The sandbox's own 400: the request reached it and its validation refused it (a wrong kind, an unreadable file, an
-/// over-sized export), with its fixed title — the request's badness, not an outage. The title is the sandbox's own words,
+/// over-sized export), with its fixed title - the request's badness, not an outage. The title is the sandbox's own words,
 /// read only when they are one line, short and free of the token. Derived from <see cref="SandboxUnavailableException"/> with
 /// the same message, so every existing catch site still sees exactly what it always did; a caller that distinguishes the two
 /// catches this first.

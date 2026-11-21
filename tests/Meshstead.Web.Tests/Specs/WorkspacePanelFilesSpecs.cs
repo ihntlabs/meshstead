@@ -154,7 +154,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// A chat that is being closed is already 404 to its people: the close commits first, the erase of its records follows,
-    /// and in between the member gate is what refuses — a member of the room is told nothing of the workspace, whichever read
+    /// and in between the member gate is what refuses - a member of the room is told nothing of the workspace, whichever read
     /// they try, and the sandbox is never asked.
     /// </summary>
     [BobcatTheory]
@@ -292,7 +292,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ClaimEqual("the body", body, ProblemBodies.NotFound);
         ThenNone("sandbox reads", SandboxReads());
         // And the one failed record read is spent: the record reads cleanly again (under a mutation that never reads it, this
-        // read is the one that fails — after consuming the armed failure — so the spec is red here and the failure cannot
+        // read is the one that fails - after consuming the armed failure - so the spec is red here and the failure cannot
         // leak into the next spec)
         await TheRecordReadsCleanly();
     }
@@ -301,7 +301,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// A folder asked as a file, a file asked as a folder, an unreadable file: the sandbox's own 400, the request's wrong
-    /// kind — never an outage. Whichever of the two reads it is.
+    /// kind - never an outage. Whichever of the two reads it is.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
@@ -354,7 +354,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// A measured turn whose diff is over the per-kind cap keeps only some of its paths: an omitted path's folder is not
-    /// claimed unchanged — the answer says its marks are incomplete, and Task C shows that as an uncertainty warning.
+    /// claimed unchanged - the answer says its marks are incomplete, and Task C shows that as an uncertainty warning.
     /// </summary>
     [BobcatSpec]
     public async Task a_truncated_diff_marks_an_omitted_paths_folder_unchanged_and_says_it_is_incomplete()
@@ -369,7 +369,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // When Jeff lists the workspace's top folder
         await TheFolderIsListed(_people.Jeff, RefOf(truncated));
 
-        // Then the kept file is marked, the omitted path's folder is not — and the answer says the marks are incomplete
+        // Then the kept file is marked, the omitted path's folder is not - and the answer says the marks are incomplete
         ClaimEqual("truncated", LastFolder.ChangesTruncated, true);
         ThenExactly("the entries", LastFolder.Entries.Select(e => $"{e.Name} changed: {e.Changed}"),
             "dir changed: False", "shown.txt changed: True");
@@ -398,7 +398,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// A turn measured as changing nothing is still the workspace's latest measured turn: it clears the earlier turn's marks
-    /// — nothing reads as changed — so a stale badge is never shown once a later turn settled clean.
+    /// - nothing reads as changed - so a stale badge is never shown once a later turn settled clean.
     /// </summary>
     [BobcatSpec]
     public async Task an_unchanged_measured_turn_clears_the_earlier_turns_marks()
@@ -586,7 +586,7 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
 /// <summary>
 /// One folder as the panel's files endpoint shows it: its entries, whether the sandbox cut the listing, and whether the
-/// latest turn's diff was over the per-kind cap — when it was, an unmarked entry is not "unchanged", the marks are simply
+/// latest turn's diff was over the per-kind cap - when it was, an unmarked entry is not "unchanged", the marks are simply
 /// incomplete (Task C shows that as an uncertainty warning).
 /// </summary>
 public sealed record ShownFolder(List<ShownEntry> Entries, bool Cut, bool ChangesTruncated);
