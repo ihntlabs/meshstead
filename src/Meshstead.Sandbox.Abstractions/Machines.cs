@@ -78,6 +78,8 @@ public enum RestoreOutcome
     NotThere,
     /// <summary>Putting it back started and did not finish: the workspace's files were changed.</summary>
     HalfRestored,
+    /// <summary>Putting it back failed before anything of the workspace was changed: its files are as they were.</summary>
+    Failed,
 }
 
 /// <summary>A restore's outcome, and the exit code of what ran it (for the logs).</summary>
@@ -127,6 +129,25 @@ public interface IWorkspaceStore
     /// (<see cref="HasStorageAsync"/>). Returns 0 when done, else the exit code of what failed.
     /// </summary>
     Task<int> DeleteCheckpointsAsync(string key, IReadOnlyList<string> names, TimeSpan limit, CancellationToken ct);
+}
+
+/// <summary>
+/// A workspace store whose "before undo" undo point can be a hard link of the workspace's own image file, sharing its inode,
+/// instead of a full copy: made with the key's machine off, immediately before the restore replaces the image by rename, so the
+/// link costs no time or space and the redo is the inode the workspace had. A store whose undo points are not image files (a
+/// container backend's archives) keeps a full copy through <see cref="IWorkspaceStore.SnapshotAsync"/>.
+/// </summary>
+public interface IHardLinkBeforeUndo
+{
+    /// <summary>
+    /// Hard-links the workspace's image to undo point <paramref name="name"/>, within <paramref name="limit"/> (the image is
+    /// fsynced first, the link lands by a rename over a name of its own, the folders are fsynced; the image itself is not
+    /// copied). The key's machine must not be running. <see cref="SnapshotOutcome.AlreadyThere"/> when
+    /// <paramref name="name"/> is there and <paramref name="replace"/> is false; <see cref="SnapshotOutcome.Failed"/> when the
+    /// image is missing, the machine is running, or the link could not be made; <see cref="SnapshotOutcome.TimedOut"/> past
+    /// <paramref name="limit"/>. A cancelled <paramref name="ct"/> throws.
+    /// </summary>
+    Task<SnapshotResult> LinkBeforeUndoAsync(string key, string name, bool replace, TimeSpan limit, CancellationToken ct);
 }
 
 /// <summary>

@@ -146,32 +146,42 @@ public sealed class MachineFolders
         if (File.Exists(path)) throw new IOException($"{Path.GetFileName(path)} already exists.");
         var partial = path + ".partial";
         File.Delete(partial);
-        await using (var file = new FileStream(partial, new FileStreamOptions
+        try
         {
-            Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
-        }))
-            file.SetLength((long)gb << 30);
+            await using (var file = new FileStream(partial, new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }))
+                file.SetLength((long)gb << 30);
 
-        var owner = ownerUid.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        var run = await HostCommand.RunAsync(MkfsExt4,
-            ["-q", "-F", "-m", "0", "-E", $"root_owner={owner}:{owner},assume_storage_prezeroed=1", "--", partial],
-            TimeSpan.FromSeconds(60), ct);
-        if (run.ExitCode != 0)
-        {
-            File.Delete(partial);
-            throw new IOException($"mkfs.ext4 failed ({run.ExitCode}): {run.Stderr.Trim()}");
+            var owner = ownerUid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var run = await HostCommand.RunAsync(MkfsExt4,
+                ["-q", "-F", "-m", "0", "-E", $"root_owner={owner}:{owner},assume_storage_prezeroed=1", "--", partial],
+                TimeSpan.FromSeconds(60), ct);
+            if (run.ExitCode != 0)
+            {
+                File.Delete(partial);
+                throw new IOException($"mkfs.ext4 failed ({run.ExitCode}): {run.Stderr.Trim()}");
+            }
+            // No lost+found: mkfs makes it root's and 0700 at the root of the file system, so the workspace's agent could not read its own
+            // workspace whole (a usage walk, a manifest, a zip), and a container's workspace has none. e2fsck makes one when it needs it.
+            // The image is the host's own and no guest has had it, so the host may edit it (and read it to check).
+            await HostCommand.RunAsync(Debugfs, ["-w", "-R", "rmdir lost+found", "--", partial], TimeSpan.FromSeconds(30), ct);
+            var listing = await HostCommand.RunAsync(Debugfs, ["-R", "ls -p /", "--", partial], TimeSpan.FromSeconds(30), ct);
+            if (listing.ExitCode != 0 || listing.Stdout.Contains("/lost+found/", StringComparison.Ordinal))
+            {
+                File.Delete(partial);
+                throw new IOException("The new image's lost+found could not be removed.");
+            }
+            File.Move(partial, path, overwrite: false);
         }
-        // No lost+found: mkfs makes it root's and 0700 at the root of the file system, so the workspace's agent could not read its own
-        // workspace whole (a usage walk, a manifest, a zip), and a container's workspace has none. e2fsck makes one when it needs it.
-        // The image is the host's own and no guest has had it, so the host may edit it (and read it to check).
-        await HostCommand.RunAsync(Debugfs, ["-w", "-R", "rmdir lost+found", "--", partial], TimeSpan.FromSeconds(30), ct);
-        var listing = await HostCommand.RunAsync(Debugfs, ["-R", "ls -p /", "--", partial], TimeSpan.FromSeconds(30), ct);
-        if (listing.ExitCode != 0 || listing.Stdout.Contains("/lost+found/", StringComparison.Ordinal))
+        catch
         {
-            File.Delete(partial);
-            throw new IOException("The new image's lost+found could not be removed.");
+            // Whatever ended the make (a cancellation or a time-out included), no half-made image is left: beside a key's workspace one
+            // would read as a copy cut short (VmWorkspaceStore.HasWorkspaceState).
+            try { File.Delete(partial); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            throw;
         }
-        File.Move(partial, path, overwrite: false);
         FsyncFolder(Path.GetDirectoryName(path)!);
     }
 

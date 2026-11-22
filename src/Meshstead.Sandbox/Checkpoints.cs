@@ -156,15 +156,21 @@ sealed class Checkpoints(
                 if (!id.StartsWith("undo-", StringComparison.Ordinal))
                 {
                     await delays.BeforeSnapshotAsync();
-                    // A copy already there may have been kept by an undo of this checkpoint that did not finish: it holds the
-                    // state from before that undo, and is the only way back to it. It is replaced only when the caller asks
-                    // (the core does when its records show no such undo, so a leftover is never trusted). A redo drops it
-                    // once used, and a restore that changed nothing drops the copy it wrote.
-                    var saved = await store.SnapshotAsync(workspace, CheckpointId.BeforeUndoOf(id), replace: replaceCopy, keep: 0, MaxAgeMinutes,
-                        RestoreStepTimeout, CancellationToken.None);
+                    // The present state is the way back from this undo. A store whose undo points are image files keeps it
+                    // by a hard link of the image itself (no copy; the restore's rename leaves the linked inode as the redo);
+                    // any other store makes a full copy, as it does for a turn's undo point. A copy that is there already may
+                    // have been kept by an undo of this checkpoint that did not finish: it holds the state from before that
+                    // undo, and is the only way back to it. It is replaced only when the caller asks (the core does when its
+                    // records show no such undo, so a leftover is never trusted). A redo drops it once used, and a restore that
+                    // changed nothing drops the point it wrote.
+                    var before = CheckpointId.BeforeUndoOf(id);
+                    var saved = store is IHardLinkBeforeUndo images
+                        ? await images.LinkBeforeUndoAsync(workspace, before, replaceCopy, RestoreStepTimeout, CancellationToken.None)
+                        : await store.SnapshotAsync(workspace, before, replace: replaceCopy, keep: 0, MaxAgeMinutes,
+                            RestoreStepTimeout, CancellationToken.None);
                     if (saved.Outcome is not (SnapshotOutcome.Made or SnapshotOutcome.AlreadyThere))
                     {
-                        log.LogError("Restore in {Workspace}: the before-undo snapshot failed, exit {ExitCode}", workspace, saved.ExitCode);
+                        log.LogError("Restore in {Workspace}: the before-undo point failed, exit {ExitCode}", workspace, saved.ExitCode);
                         throw new CheckpointFailedException(NothingRestored);
                     }
                     copied = saved.Outcome == SnapshotOutcome.Made;
@@ -176,6 +182,13 @@ sealed class Checkpoints(
                 {
                     if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
                     return false;
+                }
+                if (restored.Outcome == RestoreOutcome.Failed)
+                {
+                    // Nothing of the workspace was changed, so the copy this restore wrote holds its files as they are: no way back is needed.
+                    log.LogError("Restore in {Workspace}: putting the checkpoint back failed, exit {ExitCode}; nothing was changed", workspace, restored.ExitCode);
+                    if (copied) await DropAsync(workspace, CheckpointId.BeforeUndoOf(id));
+                    throw new CheckpointFailedException(NothingRestored);
                 }
                 if (restored.Outcome != RestoreOutcome.Restored)
                 {

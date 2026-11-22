@@ -16,6 +16,9 @@ internal interface IMicroVmHost
     BoundsReport Bounds(SandboxSettings settings);
 
     IVmmLauncher Launcher { get; }
+
+    /// <summary>The bytes free to this process on the file system that holds <paramref name="path"/> (the VM folder: the undo points' floor).</summary>
+    long FreeBytes(string path) => new DriveInfo(path).AvailableFreeSpace;
 }
 
 /// <summary>The product's: <see cref="KvmProbe"/>, <see cref="ContainerBounds"/> on this process's own cgroup, and <see cref="VmmLauncher"/>.</summary>
