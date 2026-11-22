@@ -85,5 +85,5 @@ public sealed class VmFileContract(KvmFixture kvm) : FileContract
 public sealed class VmManifestContract(KvmFixture kvm) : ManifestContract
 {
     protected override Task<ContractFixture> StartAsync() => VmContractFixture.StartAsync(kvm);
-    protected override Task<ContractFixture> StartOutOfTimeAsync() => VmContractFixture.StartAsync(kvm, manifestMilliseconds: 40);
+    protected override Task<ContractFixture> StartOutOfTimeAsync() => VmContractFixture.StartAsync(kvm, manifestMilliseconds: 1);
 }

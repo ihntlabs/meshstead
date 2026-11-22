@@ -73,5 +73,5 @@ public sealed class PodmanCheckpointContract(PodmanFixture podman) : CheckpointC
 public sealed class PodmanManifestContract(PodmanFixture podman) : ManifestContract
 {
     protected override Task<ContractFixture> StartAsync() => PodmanContractFixture.StartAsync(podman);
-    protected override Task<ContractFixture> StartOutOfTimeAsync() => PodmanContractFixture.StartAsync(podman, manifestMilliseconds: 40);
+    protected override Task<ContractFixture> StartOutOfTimeAsync() => PodmanContractFixture.StartAsync(podman, manifestMilliseconds: 1);
 }
