@@ -20,8 +20,12 @@ internal enum FreezeOutcome
 /// <summary>A running guest's workspace, frozen and thawed by root execs from its read-only lower (<see cref="MicroVmBackend"/>).</summary>
 internal interface IGuestFreeze
 {
-    /// <summary><c>sync -f</c>, then <c>fsfreeze -f</c> on the workspace, within <see cref="MicroVmBackend.FreezeTimeout"/>.</summary>
-    Task<FreezeOutcome> FreezeAsync();
+    /// <summary>
+    /// <c>sync -f</c>, then <c>fsfreeze -f</c> on the workspace, within the shorter of <paramref name="ct"/> (the caller's
+    /// bound) and <see cref="MicroVmBackend.FreezeTimeout"/> (the separate safety bound). A caller's cancellation throws
+    /// <see cref="OperationCanceledException"/> (the freeze is then NotFrozen-or-never-asked, so there is nothing to thaw).
+    /// </summary>
+    Task<FreezeOutcome> FreezeAsync(CancellationToken ct);
 
     /// <summary>
     /// <c>fsfreeze -u</c> on the workspace, within <see cref="MicroVmBackend.FreezeTimeout"/>. False when it did not answer that it
@@ -51,6 +55,9 @@ internal interface IMachineHold
 /// <see cref="FrozenCopyAsync"/> (the daily backup copy is to reuse it): under the key's machine gate, a running guest's workspace frozen
 /// for the copy and always thawed. No VMM's landlock rules reach <c>host/</c>, so no guest can read, change or delete an undo point. A
 /// restore copies an undo point over the image by a rename, so the key always has a <c>workspace.img</c>, the old one or the new one.
+/// The one undo point a restore makes of the present state, its "before undo" point, is not a copy at all:
+/// <see cref="LinkBeforeUndoAsync"/> hard-links the image itself (the plan's §5 undo), sharing its inode — the rename leaves that inode
+/// as the redo, and undoing it is putting it back.
 /// Every copy is written as <c>&lt;name&gt;.partial</c> first; a <c>.partial</c> is swept at every copy and when the service starts
 /// (<see cref="SweepUnfinishedCopies"/>), and never has the final name. Below <see cref="FreeFloorGb"/> free on the VM folder's file
 /// system no copy is made.
@@ -63,7 +70,7 @@ internal sealed class VmWorkspaceStore(
     IRunnerDelays delays,
     TimeProvider time,
     Func<string, long> freeBytes,
-    ILogger log) : IWorkspaceStore
+    ILogger log) : IWorkspaceStore, IHardLinkBeforeUndo
 {
     public const string DiskMissing = "This workspace's disk is missing; restore an undo point or delete the workspace.";
 
@@ -72,6 +79,9 @@ internal sealed class VmWorkspaceStore(
 
     /// <summary>The program that copies an image: sparse, and a reflink where the file system has them. Absolute: nothing the service runs resolves through PATH.</summary>
     public const string Cp = "/usr/bin/cp";
+
+    /// <summary>The program that hard-links one file to another name (a restore's "before undo" point): absolute, as <see cref="Cp"/>.</summary>
+    public const string Ln = "/usr/bin/ln";
 
     /// <summary>The status's warning below the floor.</summary>
     public static string FloorWarning(long freeBytes) =>
@@ -278,7 +288,7 @@ internal sealed class VmWorkspaceStore(
         {
             if (guest is not null)
             {
-                var frozen = await guest.FreezeAsync();
+                var frozen = await guest.FreezeAsync(ct);
                 // A freeze whose end was not seen may still have frozen the workspace: it is thawed all the same.
                 thaw = frozen != FreezeOutcome.NotFrozen;
                 if (frozen != FreezeOutcome.Frozen)
@@ -368,6 +378,78 @@ internal sealed class VmWorkspaceStore(
         }
     }
 
+    /// <summary>
+    /// The restore's "before undo" point as a hard link of the workspace's own image (the plan's §5 undo), within
+    /// <paramref name="limit"/> — no copy: the point shares the image's inode, which the restore's rename then leaves as the
+    /// redo. The key's machine must not be running (a VMM of it may still write the image, so a link of a moving file is
+    /// refused). Durability: the image is fsynced first, the link lands by a rename of its own <c>.partial</c> name, and the
+    /// checkpoints folder is fsynced; there is never a moment without the image, and none where the point names a half-made
+    /// link. <see cref="SnapshotOutcome.AlreadyThere"/> when <paramref name="name"/> is there and <paramref name="replace"/>
+    /// is false (a copy a crashed restore left is the way back from that undo, and is kept);
+    /// <see cref="SnapshotOutcome.Failed"/> when the image is missing, the machine runs, or the link could not be made;
+    /// <see cref="SnapshotOutcome.TimedOut"/> past <paramref name="limit"/>. A cancelled <paramref name="ct"/> throws.
+    /// </summary>
+    public async Task<SnapshotResult> LinkBeforeUndoAsync(string key, string name, bool replace, TimeSpan limit, CancellationToken ct)
+    {
+        var folders = For(key);
+        var target = CheckpointImage(folders, name);
+        using var bound = new CancellationTokenSource(limit, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+        try
+        {
+            return await machines.HoldAsync(key, async guest =>
+            {
+                // A VMM of the key's (a stuck one included) may still write the image: the link must be of a file at rest.
+                if (guest is not null)
+                {
+                    log.LogError("The before-undo link in {Workspace} was not made: its machine is running", key);
+                    return new SnapshotResult(SnapshotOutcome.Failed, null);
+                }
+                var gate = Gate(folders.Id16);
+                await gate.WaitAsync(linked.Token);
+                try
+                {
+                    if (!File.Exists(folders.WorkspaceImage))
+                    {
+                        log.LogWarning("The before-undo link for {Workspace} was not made: its disk is missing", key);
+                        return new SnapshotResult(SnapshotOutcome.Failed, null);
+                    }
+                    if (!replace && File.Exists(target)) return new SnapshotResult(SnapshotOutcome.AlreadyThere, null);
+                    MakeFolder(folders.Checkpoints);
+                    SweepPartials(folders.Checkpoints);
+                    // The link shares the image's inode, so the image itself is on the disk first.
+                    await using (var image = new FileStream(folders.WorkspaceImage, FileMode.Open, FileAccess.Read, FileShare.Read, 1))
+                        image.Flush(flushToDisk: true);
+                    var partial = target + Partial;
+                    DeleteQuietly(partial);
+                    var link = await HostCommand.RunAsync(Ln, ["--", folders.WorkspaceImage, partial], Timeout.InfiniteTimeSpan, linked.Token);
+                    if (link.ExitCode != 0) throw new CopyFailedException(link.ExitCode);
+                    await RenameAsync(partial, target);
+                    // The link has its own name: a fault in this later step (a test's hold is released, never thrown) is
+                    // logged only, as every post-commit step.
+                    try
+                    {
+                        await delays.AtCopyStepAsync(CopyStep.Linked);
+                    }
+                    catch (Exception e)
+                    {
+                        log.LogWarning("A step after the before-undo link failed, but the link itself is in place: {ExceptionType}", e.GetType().Name);
+                    }
+                    return new SnapshotResult(SnapshotOutcome.Made, 0);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, linked.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("The before-undo link for {Workspace} ran out of time", key);
+            return new SnapshotResult(SnapshotOutcome.TimedOut, null);
+        }
+    }
+
     /// <summary>Whether undo point <paramref name="id"/> is there. A folder that is not the key's is refused; one that cannot be looked at throws.</summary>
     public Task<bool> HasAsync(string key, string id, TimeSpan limit, CancellationToken ct)
     {
@@ -453,8 +535,9 @@ internal sealed class VmWorkspaceStore(
 
     /// <summary>
     /// Renames a whole, synced copy over <paramref name="target"/> (one <c>rename</c>: the target is the old file or the new one, never
-    /// neither), then fsyncs its folder. A rename that fails removes the copy and throws; a folder sync that fails is logged only, since
-    /// either file is a whole one.
+    /// neither). From the rename's commit on nothing may fail this copy: a fault in a later step is logged, the folder sync is tried all
+    /// the same, and no exception is thrown — the copy is in place, and reporting failure (or deleting the only other copy of the
+    /// workspace) would be a lie. A rename that itself fails removes the copy and throws.
     /// </summary>
     private async Task RenameAsync(string partial, string target)
     {
@@ -467,14 +550,15 @@ internal sealed class VmWorkspaceStore(
             DeleteQuietly(partial);
             throw;
         }
-        await delays.AtCopyStepAsync(CopyStep.Renamed);
         try
         {
+            await delays.AtCopyStepAsync(CopyStep.Renamed);
             MachineFolders.FsyncFolder(Path.GetDirectoryName(target)!);
         }
-        catch (IOException e)
+        catch (Exception e)
         {
-            log.LogWarning("Could not sync a workspace folder after a copy: {ExceptionType}", e.GetType().Name);
+            // The rename committed: the copy has its own name. A fault or a failed folder sync here changes nothing of that.
+            log.LogWarning("A step after a copy's rename failed, but the copy itself is in place: {ExceptionType}", e.GetType().Name);
         }
     }
 

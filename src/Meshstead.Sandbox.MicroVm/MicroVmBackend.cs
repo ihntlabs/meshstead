@@ -615,18 +615,22 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
 
     /// <summary>
     /// One running machine's workspace, frozen for a copy and thawed after it, under the machine's gate (<see cref="HoldAsync{T}"/>). A
-    /// thaw that does not answer that it thawed kills the VMM: a frozen guest is never left running.
+    /// thaw that does not answer that it thawed kills the VMM: a frozen guest is never left running. The freeze's bound is the
+    /// shorter of the caller's (a copy's limit counts its freeze, not only its copy) and <see cref="FreezeTimeout"/> (the
+    /// separate safety bound, there whatever the caller); a caller's cancellation is rethrown, so the copy ends TimedOut, not
+    /// "the guest did not freeze it".
     /// </summary>
     private sealed class GuestFreeze(MicroVmBackend backend, Vm vm, Boot boot) : IGuestFreeze
     {
-        public async Task<FreezeOutcome> FreezeAsync()
+        public async Task<FreezeOutcome> FreezeAsync(CancellationToken ct)
         {
-            using var bound = new CancellationTokenSource(FreezeTimeout, backend._time);
+            using var safety = new CancellationTokenSource(MicroVmBackend.FreezeTimeout, backend._time);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(ct, safety.Token);
             try
             {
                 if (await backend.RunRootAsync(vm, boot.Vmm, [Sync, "-f", MachineProfile.WorkspacePath], bound.Token) is not 0) return FreezeOutcome.NotFrozen;
             }
-            catch (Exception e) when (IsExecFailure(e))
+            catch (Exception e) when (IsExecFailure(e) && !ct.IsCancellationRequested)
             {
                 // No freeze was asked for.
                 return FreezeOutcome.NotFrozen;
@@ -640,7 +644,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
                     _ => FreezeOutcome.NotFrozen,
                 };
             }
-            catch (Exception e) when (IsExecFailure(e))
+            catch (Exception e) when (IsExecFailure(e) && !ct.IsCancellationRequested)
             {
                 return FreezeOutcome.Unknown;
             }

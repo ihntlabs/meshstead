@@ -40,6 +40,8 @@ public enum CopyStep
     Synced,
     /// <summary>The copy has its own name.</summary>
     Renamed,
+    /// <summary>A restore's "before undo" hard link has its own name (the workspace image and the undo point share an inode).</summary>
+    Linked,
 }
 
 public sealed class NoRunnerDelays : IRunnerDelays
