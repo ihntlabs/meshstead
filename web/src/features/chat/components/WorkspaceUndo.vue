@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
+import { Spinner } from '@/shared/ui/spinner'
 import { clockTime } from '@/shared/lib/time'
 import { useChat } from '../store'
 import type { Checkpoint } from '../types'
@@ -58,8 +59,11 @@ function ask(open: boolean) {
           </ul>
         </div>
         <div class="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" @click="ask(false)">Keep</Button>
-          <Button type="button" :disabled="chat.undoBusy" @click="chat.undo(checkpoint)">Undo changes</Button>
+          <Button type="button" variant="outline" :disabled="chat.undoBusy" @click="ask(false)">Keep</Button>
+          <Button type="button" :disabled="chat.undoBusy" @click="chat.undo(checkpoint)">
+            <Spinner v-if="chat.undoBusy" data-icon="inline-start" />
+            {{ chat.undoBusy ? 'Undoing…' : 'Undo changes' }}
+          </Button>
         </div>
       </div>
     </div>
@@ -67,7 +71,10 @@ function ask(open: boolean) {
     <p v-else-if="informative(checkpoint)" data-changed class="text-[0.9375rem] break-words text-muted-foreground">{{ chat.agentName(checkpoint.agent) }} {{ changeSummary(checkpoint) }} here at {{ clockTime(checkpoint.createdAt) }}.</p>
     <div v-else-if="redone(checkpoint)" data-redo class="flex items-center justify-between gap-3">
       <p class="min-w-0 text-[0.9375rem] break-words text-muted-foreground">The file changes from {{ clockTime(checkpoint.createdAt) }} were undone.</p>
-      <Button type="button" size="sm" :disabled="chat.undoBusy" @click="chat.redo(checkpoint)">Redo</Button>
+      <Button type="button" size="sm" :disabled="chat.undoBusy" @click="chat.redo(checkpoint)">
+        <Spinner v-if="chat.undoBusy" data-icon="inline-start" />
+        {{ chat.undoBusy ? 'Redoing…' : 'Redo' }}
+      </Button>
     </div>
   </div>
   <p v-if="chat.undoError" data-undo-error role="alert" class="mb-2 rounded-2xl break-words border border-destructive/30 bg-destructive/[0.06] px-4 py-3 text-[0.9375rem] text-destructive dark:bg-destructive/10">

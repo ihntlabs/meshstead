@@ -222,40 +222,50 @@ describe('WorkspaceUndo', () => {
     expect(redone.get('[data-redo] p').text()).toBe(`The file changes from ${clockTime(at)} were undone.`)
   })
 
-  it('undo_is_disabled_while_it_runs_and_a_second_tap_is_ignored', async () => {
-    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } }, 'POST /api/threads/t1/checkpoints/u1/undo')
+  it('undo_shows_progress_and_ignores_a_second_tap_while_it_runs', async () => {
+    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [cp()] } }, 'POST /api/threads/t1/checkpoints/u1/undo')
     const { chat, wrapper } = mountWith([cp()])
 
     await button(wrapper, 'Undo').trigger('click')
     await button(wrapper, 'Undo changes').trigger('click')
     await flush()
-    expect(button(wrapper, 'Undo changes').attributes('disabled')).toBeDefined()
+    const pending = button(wrapper, 'Undoing…')
+    expect(pending.attributes('disabled')).toBeDefined()
+    expect(pending.get('[role="status"]').attributes('aria-label')).toBe('Loading')
+    expect(button(wrapper, 'Keep').attributes('disabled')).toBeDefined()
 
-    await button(wrapper, 'Undo changes').trigger('click')
+    await pending.trigger('click')
     await chat.undo(chat.checkpoints[0]!) // a second tap that slips past the disabled button does nothing
     await flush()
     expect(calls.filter((c) => c === 'POST /api/threads/t1/checkpoints/u1/undo')).toHaveLength(1)
 
-    release({ status: 204 })
+    release({ status: 409, body: { title: 'Something is still changing these files.' } })
     await flush()
     await flush()
+    expect(button(wrapper, 'Undo').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[data-undo-confirm]').exists()).toBe(false)
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
-  it('redo_is_disabled_while_it_runs_and_a_second_tap_is_ignored', async () => {
-    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [] } }, 'POST /api/threads/t1/checkpoints/u1/redo')
+  it('redo_shows_progress_and_ignores_a_second_tap_while_it_runs', async () => {
+    const { calls, release } = stubApiDeferred({ 'GET /api/threads/t1/checkpoints': { status: 200, body: [cp({ undone: true, canRedo: true })] } }, 'POST /api/threads/t1/checkpoints/u1/redo')
     const { chat, wrapper } = mountWith([cp({ undone: true, canRedo: true })])
 
     await button(wrapper, 'Redo').trigger('click')
     await flush()
-    expect(button(wrapper, 'Redo').attributes('disabled')).toBeDefined()
+    const pending = button(wrapper, 'Redoing…')
+    expect(pending.attributes('disabled')).toBeDefined()
+    expect(pending.get('[role="status"]').attributes('aria-label')).toBe('Loading')
 
     await chat.redo(chat.checkpoints[0]!) // a second tap that slips past the disabled button does nothing
     await flush()
     expect(calls.filter((c) => c === 'POST /api/threads/t1/checkpoints/u1/redo')).toHaveLength(1)
 
-    release({ status: 204 })
+    release({ status: 409, body: { title: 'The files changed since the undo.' } })
     await flush()
     await flush()
+    expect(button(wrapper, 'Redo').attributes('disabled')).toBeUndefined()
+    expect(wrapper.find('[role="status"]').exists()).toBe(false)
   })
 
   it('a_failed_redo_shows_its_reason', async () => {
