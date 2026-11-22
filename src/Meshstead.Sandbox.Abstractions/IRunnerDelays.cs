@@ -40,6 +40,8 @@ public enum CopyStep
     Synced,
     /// <summary>The copy has its own name.</summary>
     Renamed,
+    /// <summary>The folder of the copy's own name is on the disk (tried after every rename, a fault at an earlier step never skips it).</summary>
+    Fsynced,
     /// <summary>A restore's "before undo" hard link has its own name (the workspace image and the undo point share an inode).</summary>
     Linked,
 }

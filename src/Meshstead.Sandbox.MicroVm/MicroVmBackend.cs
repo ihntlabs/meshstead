@@ -622,6 +622,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     /// </summary>
     private sealed class GuestFreeze(MicroVmBackend backend, Vm vm, Boot boot) : IGuestFreeze
     {
+        /// <summary>Set as the <c>fsfreeze -f</c> request is issued: from then on its end is never certain, so a cancellation is ambiguous.</summary>
+        private volatile bool _freezeIssued;
+
+        public bool FreezeMayBeInFlight => _freezeIssued;
+
         public async Task<FreezeOutcome> FreezeAsync(CancellationToken ct)
         {
             using var safety = new CancellationTokenSource(MicroVmBackend.FreezeTimeout, backend._time);
@@ -637,6 +642,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
             }
             try
             {
+                _freezeIssued = true;
                 return await backend.RunRootAsync(vm, boot.Vmm, [Fsfreeze, "-f", MachineProfile.WorkspacePath], bound.Token) switch
                 {
                     0 => FreezeOutcome.Frozen,

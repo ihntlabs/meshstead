@@ -23,9 +23,14 @@ internal interface IGuestFreeze
     /// <summary>
     /// <c>sync -f</c>, then <c>fsfreeze -f</c> on the workspace, within the shorter of <paramref name="ct"/> (the caller's
     /// bound) and <see cref="MicroVmBackend.FreezeTimeout"/> (the separate safety bound). A caller's cancellation throws
-    /// <see cref="OperationCanceledException"/> (the freeze is then NotFrozen-or-never-asked, so there is nothing to thaw).
+    /// <see cref="OperationCanceledException"/> (the freeze is then NotFrozen-or-never-asked, so there is nothing to thaw);
+    /// when <see cref="FreezeMayBeInFlight"/> is true the freeze request itself may have reached the guest before the
+    /// cancellation, so the workspace may be frozen even though nothing answered.
     /// </summary>
     Task<FreezeOutcome> FreezeAsync(CancellationToken ct);
+
+    /// <summary>Whether a freeze request was issued to the guest that may still freeze the workspace (its end was never seen).</summary>
+    bool FreezeMayBeInFlight { get; }
 
     /// <summary>
     /// <c>fsfreeze -u</c> on the workspace, within <see cref="MicroVmBackend.FreezeTimeout"/>. False when it did not answer that it
@@ -288,7 +293,19 @@ internal sealed class VmWorkspaceStore(
         {
             if (guest is not null)
             {
-                var frozen = await guest.FreezeAsync(ct);
+                FreezeOutcome frozen;
+                try
+                {
+                    frozen = await guest.FreezeAsync(ct);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    // The caller ran out of time. The freeze request itself may be in flight in the guest and may freeze the
+                    // workspace a moment later: thaw it below before the caller's timeout is reported, so a guest is never
+                    // left frozen (and a later write never hangs on one).
+                    if (guest.FreezeMayBeInFlight) thaw = true;
+                    throw;
+                }
                 // A freeze whose end was not seen may still have frozen the workspace: it is thawed all the same.
                 thaw = frozen != FreezeOutcome.NotFrozen;
                 if (frozen != FreezeOutcome.Frozen)
@@ -550,15 +567,24 @@ internal sealed class VmWorkspaceStore(
             DeleteQuietly(partial);
             throw;
         }
+        // The rename committed: each later step is tried in its own no-fail block — a fault at one of them changes nothing
+        // of the copy (it has its own name), and never skips the other.
         try
         {
             await delays.AtCopyStepAsync(CopyStep.Renamed);
-            MachineFolders.FsyncFolder(Path.GetDirectoryName(target)!);
         }
         catch (Exception e)
         {
-            // The rename committed: the copy has its own name. A fault or a failed folder sync here changes nothing of that.
-            log.LogWarning("A step after a copy's rename failed, but the copy itself is in place: {ExceptionType}", e.GetType().Name);
+            log.LogWarning("A fault after a copy's rename changed nothing of the copy: {ExceptionType}", e.GetType().Name);
+        }
+        try
+        {
+            MachineFolders.FsyncFolder(Path.GetDirectoryName(target)!);
+            await delays.AtCopyStepAsync(CopyStep.Fsynced);
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not sync a workspace folder after a copy: {ExceptionType}", e.GetType().Name);
         }
     }
 

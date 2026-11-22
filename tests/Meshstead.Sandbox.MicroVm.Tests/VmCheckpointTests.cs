@@ -62,9 +62,21 @@ internal sealed class CopyFault : IRunnerDelays
     private const int None = -1, AtBeforeRestore = 100, InRestore = 200;
     private int _armed = None;
     private int _inRestore = None;
+    private readonly List<CopyStep> _seen = new();
+    private readonly object _seenGate = new();
 
     /// <summary>Holds nothing; this seam faults instead of holding, so this is never waited on.</summary>
     public TaskCompletionSource Reached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Whether <paramref name="step"/> was asked for after the last <paramref name="after"/> (e.g. the fsync attempted after the faulted rename).</summary>
+    public bool SawAfter(CopyStep after, CopyStep step)
+    {
+        lock (_seenGate)
+        {
+            var last = _seen.FindLastIndex(s => s == after);
+            return last >= 0 && _seen.Skip(last + 1).Contains(step);
+        }
+    }
 
     public Task BeforeContainerReadyAsync() => Task.CompletedTask;
     public Task BeforeSnapshotAsync() => Task.CompletedTask;
@@ -85,6 +97,7 @@ internal sealed class CopyFault : IRunnerDelays
 
     private Task Hit(int at)
     {
+        lock (_seenGate) _seen.Add((CopyStep)at);
         if (Interlocked.CompareExchange(ref _armed, None, at) != at) return Task.CompletedTask;
         Reached.TrySetResult();
         throw new IOException("A fault at a copy step.");
@@ -203,6 +216,7 @@ public sealed class VmCheckpointDecisionTests
 
         fault.ArmInRestore(CopyStep.Renamed);
         (await rig.Runner.RestoreAsync(key, x, Ct).WaitAsync(Bound, Ct)).ShouldBeTrue("a restore whose rename committed was not Restored");
+        fault.SawAfter(CopyStep.Renamed, CopyStep.Fsynced).ShouldBeTrue("the folder fsync was skipped by the fault at the rename's step");
         (await HashAsync(folders.WorkspaceImage)).ShouldBe(restored, "the workspace is not the undo point");
         File.Exists(Point(folders, CheckpointId.BeforeUndoOf(x))).ShouldBeTrue("the only redo copy was dropped");
         (await HashAsync(Point(folders, CheckpointId.BeforeUndoOf(x)))).ShouldBe(old, "the redo is not what the workspace was");
@@ -458,12 +472,69 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
     private static readonly TimeSpan Bound = TimeSpan.FromSeconds(120);
 
     /// <summary>
+    /// A caller's time running out while the <c>fsfreeze -f</c> request itself is in flight: the freeze may have reached the
+    /// guest, so the workspace is thawed (never a guest left frozen, never a later write hanging on one) before the caller's
+    /// <see cref="SnapshotOutcome.TimedOut"/> is reported. The guest answers the sync and never answers the freeze; the copy
+    /// ends TimedOut at the caller's 5 s (stepped), the thaw request is seen by the guest, and the machine answers afterwards.
+    /// </summary>
+    [Fact]
+    public async Task a_caller_timeout_during_fsfreeze_thaws_the_guest()
+    {
+        var fake = new FakeLauncher();
+        var clock = new SteppedClock();
+        fake.Configure = v => v.Answer = async e =>
+        {
+            if (e.IsGuestBusy)
+            {
+                await e.StdoutAsync("0\n");
+                await e.ExitAsync(0);
+                return;
+            }
+            if (e.Request.User == ExecRequest.RootUser && e.Request.Argv.Contains("-f")
+                && e.Request.Argv.Any(a => a.EndsWith(MicroVmBackend.Fsfreeze, StringComparison.Ordinal)))
+            {
+                // The freeze request arrives and is never answered: only a bound of the copy's can end it.
+                await e.Vmm.Exited;
+                return;
+            }
+            await FakeVmm.DefaultAnswer(e);
+        };
+        await using var rig = await VmRig.FakeAsync(fake, clock, freeBytes: _ => 100L << 30);
+        var key = VmRig.NewKey(MachineKind.Person);
+        (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+
+        var taking = rig.Backend.Workspaces.SnapshotAsync(key, CheckpointId.ForTurn(Guid.NewGuid()),
+            replace: false, keep: 0, maxAgeMinutes: 0, TimeSpan.FromSeconds(5), Ct);
+        var advanced = TimeSpan.Zero;
+        while (!taking.IsCompleted)
+        {
+            advanced += TimeSpan.FromSeconds(1);
+            advanced.ShouldBeLessThan(TimeSpan.FromSeconds(30), "the copy never ended");
+            clock.Advance(TimeSpan.FromSeconds(1));
+            // Let the cancelled continuations run before the next step (the stepped clock itself waits for no one).
+            await Task.Delay(TimeSpan.FromMilliseconds(20), Ct);
+        }
+
+        (await taking.WaitAsync(Bound, Ct)).Outcome.ShouldBe(SnapshotOutcome.TimedOut, "the caller's bound did not end the copy");
+        var vmm = (FakeVmm)rig.Launcher.Spawns.Single().Vmm;
+        vmm.Execs.Any(e => e.Request.Argv.Contains("-u")
+                && e.Request.Argv.Any(a => a.EndsWith(MicroVmBackend.Fsfreeze, StringComparison.Ordinal)))
+            .ShouldBeTrue("the guest was never thawed: a freeze request in flight may leave it frozen");
+        (await rig.RunAsync(key, "echo ok > /workspace/ok && cat /workspace/ok").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited,
+            "the machine was lost or left frozen");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>
     /// Row 1: an undo point taken while a command writes holds what was synced before it and what was written just before it (the
     /// freeze writes it out), is a clean file system by itself, and restored, boots with those files. Deterministic: the writer
-    /// signals ready, waits for the row's go, and its workspace write cannot complete while the frozen copy is held (the control
-    /// that fails when the freeze is skipped) — no fixed sleeps, no copy-speed luck. The disks are checked by the guest's own
-    /// <c>e2fsck -n</c> (the host never parses a guest-written image), and the restored image is the undo point's bytes (a hash,
-    /// not a parse).
+    /// signals ready, then watches for the freeze from inside the guest (a background workspace write that is still running is
+    /// provably blocked — a frozen filesystem blocks writes) and signals that; the copy is the one primitive driven directly (a
+    /// checkpoint run's own exclusive would hold the row's marker reads out), held at its ready step until the writer's marker is
+    /// there, so the frozen window is the row's to control; the writer then cannot complete before the thaw, and after the
+    /// restore its file must be gone (it was written after the copy). A skipped freeze makes the writer give up loud (exit 3).
+    /// No elapsed-time verdicts, no fixed sleeps, no copy-speed luck. The disks are checked by the guest's own <c>e2fsck -n</c>
+    /// (the host never parses a guest-written image), and the restored image is the undo point's bytes (a hash, not a parse).
     /// </summary>
     [Fact]
     public async Task a_checkpoint_taken_while_a_command_writes_restores_cleanly()
@@ -474,21 +545,23 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
         var key = VmRig.NewKey(MachineKind.Person);
         var folders = rig.Folders(key);
         (await rig.RunAsync(key, "echo synced > /workspace/synced && sync")).ExitCode.ShouldBe(0);
-        // The writer signals ready, then watches for the freeze from inside the guest (a probe write that blocks is the frozen
-        // signal — deterministic, no sleeps racing anything); its real workspace write cannot complete until the thaw, which the
-        // row has not allowed when it checks. If no freeze comes it gives up loud instead of hanging the row.
+        // The writer signals ready, then watches for the freeze from inside the guest; a skipped freeze makes it give up loud
+        // (exit 3) before its own budget ends, instead of hanging the row.
         var writer = rig.RunAsync(key, """
             echo ready > /tmp/ready
             frozen=1; n=0
-            while [ $frozen -ne 0 ] && [ $n -lt 40 ]; do
-              if timeout 0.5 sh -c 'echo probe > /workspace/.probe' 2>/dev/null; then
-                rm -f /workspace/.probe; sleep 0.1
+            while [ $frozen -ne 0 ] && [ $n -lt 200 ]; do
+              echo probe > /workspace/.probe.$n && echo done > /tmp/probe-done &
+              sleep 0.5
+              if [ -e /tmp/probe-done ]; then
+                rm -f /tmp/probe-done
               else
                 frozen=0
               fi
               n=$((n+1))
             done
             if [ $frozen -ne 0 ]; then echo NEVER-FROZEN; exit 3; fi
+            echo frozen-seen > /tmp/frozen-seen
             echo during > /workspace/during
             echo done > /tmp/done
             """, seconds: 120);
@@ -497,20 +570,23 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
         (await rig.RunAsync(key, "echo late > /workspace/late")).ExitCode.ShouldBe(0);
         var x = CheckpointId.ForTurn(Guid.NewGuid());
 
+        // The one copy primitive directly (the daily-backup caller's shape): a checkpoint run's own exclusive would hold the
+        // row's marker reads out, and the hold keeps the guest frozen for exactly as long as the row asks.
         hold.Arm(CopyStep.Ready);
-        var taking = rig.Runner.RunAsync(Spec(key) with { Checkpoint = x }, Ct);
+        var taking = rig.Backend.Workspaces.SnapshotAsync(key, x, replace: false, keep: 0, maxAgeMinutes: 0, TimeSpan.FromSeconds(120), Ct);
         await hold.Reached.Task.WaitAsync(Bound, Ct);
         taking.IsCompleted.ShouldBeFalse("control: the held copy ended on its own");
-        // The control: frozen, the writer's write cannot complete until the thaw the row has not allowed. A copy whose freeze was
-        // skipped never blocks the writer, which then finishes (loudly) inside this window.
-        await Should.ThrowAsync<TimeoutException>(() => writer.WaitAsync(TimeSpan.FromSeconds(5), Ct));
+        // The writer itself saw a workspace write block: the guest is frozen, and stays frozen until the row lets the copy go.
+        await UntilAsync(rig, key, "test -e /tmp/frozen-seen");
+        writer.IsCompleted.ShouldBeFalse("the writer completed while the guest was frozen and the copy held");
         hold.Release();
-        var taken = await taking.WaitAsync(Bound, Ct);
 
-        taken.Checkpoint.ShouldBe(CheckpointState.CreatedWhileBusy, "control: the undo point was not taken while the writer ran");
+        (await taking.WaitAsync(Bound, Ct)).Outcome.ShouldBe(SnapshotOutcome.Made);
+        // The writer ran to its end only after the thaw, and saw the freeze; under a skipped freeze it gives up loud instead.
         var wrote = await writer.WaitAsync(Bound, Ct);
-        wrote.ExitCode.ShouldBe(0, "the writer did not finish after the thaw");
+        wrote.ExitCode.ShouldBe(0, "the writer did not finish after the thaw (or never saw a freeze)");
         wrote.Stdout.ShouldNotContain("NEVER-FROZEN", Case.Insensitive, "control: the guest was never frozen");
+        (await rig.RunAsync(key, "test -e /tmp/done")).ExitCode.ShouldBe(0, "the writer's write did not run to its end");
         (await rig.RunAsync(key, "echo after > /workspace/after")).ExitCode.ShouldBe(0);
         var point = await VmCheckpointDecisionTests.HashAsync(VmCheckpointDecisionTests.Point(folders, x));
 
