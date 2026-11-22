@@ -1,7 +1,3 @@
-extern alias sandbox;
-
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Marten;
@@ -11,11 +7,8 @@ using Meshstead.Tools;
 using Meshstead.TestSupport;
 using Meshstead.TestSupport.SandboxContract;
 using Meshstead.Web.Tests.Seal;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 using Npgsql;
-using SandboxHost = sandbox::Meshstead.Sandbox.SandboxHost;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -78,16 +71,17 @@ public static class ProtocolFourSettlement
 /// <summary>
 /// The old-core settlement boundary the review asked for. What is OLD: <see cref="ProtocolFourCore"/> (the deleted
 /// protocol-4 client's fingerprint semantics: the route's 404 is "no fingerprint") and <see cref="ProtocolFourSettlement"/>
-/// (the deleted fingerprint comparison and its bookkeeping). What is CURRENT: a real protocol-5 sandbox host over HTTP, a
-/// real Marten checkpoint record carrying the removed fingerprint key, and the re-read through the current document type.
-/// No production code is involved in the old half at all.
+/// (the deleted fingerprint comparison and its bookkeeping). What is CURRENT: a real protocol-5 sandbox host over HTTP -
+/// the isolated <see cref="RealSandbox"/> fixture, a prefix of its own (<c>mstest-&lt;8 hex&gt;</c>, never the installation's
+/// <c>meshstead-ws</c>), the containers backend chosen explicitly, the suite's image, its containers and volumes removed at
+/// the end - a real Marten checkpoint record carrying the removed fingerprint key, and the re-read through the current
+/// document type. No production code is involved in the old half at all.
 /// </summary>
 [Collection("meshstead")]
-public class ProtocolFourSettlementTests(MeshsteadFixture f) : IAsyncLifetime
+public class ProtocolFourSettlementTests(MeshsteadFixture f, RealSandbox real) : IClassFixture<RealSandbox>, IAsyncLifetime
 {
-    private const string Token = "old-core-token-0123456789abcdef0123456789abcdef";
-
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
 
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -110,14 +104,17 @@ public class ProtocolFourSettlementTests(MeshsteadFixture f) : IAsyncLifetime
         await StoreHistoricalCheckpointAsync(fam, turn, stored);
         var schema = Schema();
 
-        await using var host = await ProtocolFiveHostAsync();
-        var http = new HttpClient(host.Server.CreateHandler()) { BaseAddress = host.Server.BaseAddress, Timeout = Timeout.InfiniteTimeSpan };
-        http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token);
-        // The host under test is protocol 5.
-        var status = await http.GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(5);
+        // The host under test is the real protocol-5 host, in its own prefix; its status says 5.
+        var status = await real.Client.StatusAsync(CancellationToken.None);
+        status.Protocol.ShouldBe(5);
 
-        var core = new ProtocolFourCore(http, Token);
+        // The old core's own client over the host's test server.
+        var http = new HttpClient(real.Host.Server.CreateHandler())
+        {
+            BaseAddress = real.Host.Server.BaseAddress,
+            Timeout = Timeout.InfiniteTimeSpan,
+        };
+        var core = new ProtocolFourCore(http, RealSandbox.Token);
 
         // The old settle, on the stored row read as the old shape, asking the old client: no exception, nothing measured.
         var record = await ReadOldShapeAsync(CheckpointId.ForTurn(turn));
@@ -168,19 +165,6 @@ public class ProtocolFourSettlementTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     // ---- mechanics ----------------------------------------------------------------------------------------------------
-
-    /// <summary>
-    /// A real protocol-5 sandbox host, exactly as <see cref="SandboxEndToEndTests"/> boots it: the deployed host builder on
-    /// this machine's rootless Podman. The old core's fingerprint request meets the missing route and never reaches the
-    /// runner, so nothing else is set up.
-    /// </summary>
-    private static async Task<IAlbaHost> ProtocolFiveHostAsync()
-    {
-        var endpoint = RealSandbox.FindSocket() ?? throw new InvalidOperationException(RealSandbox.NoPodman);
-        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", .. SandboxEgressArgs.For()]);
-        builder.Logging.ClearProviders();
-        return await AlbaHost.For(builder, SandboxHost.Configure);
-    }
 
     private string Schema() => f.Host.DocumentStore().Options.DatabaseSchemaName;
 
@@ -247,5 +231,38 @@ public class ProtocolFourSettlementTests(MeshsteadFixture f) : IAsyncLifetime
         var pair = node.FirstOrDefault(p => p.Key.Equals(name, StringComparison.OrdinalIgnoreCase));
         if (pair.Key is null) node[name] = value;
         else node[pair.Key] = value;
+    }
+}
+
+/// <summary>
+/// A safe, non-starting guard over the old-core boundary host's isolation. The host that fixture boots is the deployed
+/// sandbox service: its startup reaps orphan machines and cleans scratch workspaces OF THE PREFIX IT WAS GIVEN - so a host
+/// that fell back to the installation default <c>meshstead-ws</c> would put that cleanup on real workspaces. Proving the
+/// guard by booting a host without the unique prefix would be that unsafe historical RED, and it is never run: this row
+/// reads the same startup arguments the host binds (<see cref="RealSandbox.HostArgs"/>), with nothing started, and fails if
+/// the unique prefix, the explicit containers backend, or the suite's image is not there.
+/// </summary>
+public class ProtocolFiveHostGuardTests
+{
+    [Fact]
+    public void the_old_core_boundary_host_cannot_fall_back_to_the_default_prefix_or_backend()
+    {
+        var prefix = "mstest-" + Guid.NewGuid().ToString("N")[..8];
+        var bound = Bound(RealSandbox.HostArgs(prefix, "unix:///nowhere/podman.sock"));
+
+        bound.Prefix.ShouldBe(prefix);
+        bound.Prefix.ShouldNotBe(new Meshstead.Sandbox.Abstractions.SandboxSettings().Prefix,
+            "the default meshstead-ws would put the host's startup orphan reaper and scratch cleanup on a real installation's workspaces");
+        bound.Backend.ShouldBe(Meshstead.Sandbox.Abstractions.SandboxSettings.BackendContainers,
+            "the boundary host must run the containers backend whatever this machine's microVM checks say");
+        bound.Image.ShouldBe(RealSandbox.Image, "the suite's own image, not whatever the installation default names");
+    }
+
+    private static Meshstead.Sandbox.Abstractions.SandboxSettings Bound(string[] args)
+    {
+        var settings = new Meshstead.Sandbox.Abstractions.SandboxSettings();
+        new ConfigurationBuilder().AddCommandLine(args).Build()
+            .GetSection(Meshstead.Sandbox.Abstractions.SandboxSettings.Section).Bind(settings);
+        return settings;
     }
 }
