@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- origin/dev: `123e7f2` (microVM backend T1-T9 plus the deploy-15 small fixes; the container backend remains behind the seam).
+- origin/dev: `e71eae1` (microVM backend plus the workspace changes/files panel and sandbox protocol 5; the container backend remains behind the seam).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -46,14 +46,13 @@ passed. The remaining checks are now done:
 - mise `curl` timeout in the runtime image (a PR was started; check the branch list).
 - README threat-model read-through against what is now built.
 
-### 3. What a turn changed, and a files panel (about 1.9M tokens, four small PRs)
+### 3. What a turn changed, and a files panel: DONE and deployed 2026-11-22
 
-Design: `docs/superpowers/specs/2026-11-20-workspace-changes-design.md` (branch `docs/workspace-changes-design`; it may not be
-merged yet: ask for it). Replace the workspace fingerprint hash with a manifest diff taken at a turn's first change and at its
-end; show the changed files on the card; add a read-only files panel; then retire the fingerprint. Order inside:
-(a) manifest route + baseline + diff + card (Sonnet-class implements, reviewed); (b) panel endpoints (reviewed by an agent other than its implementer, security-grade:
-who may read which workspace); (c) panel UI; (d) retire the fingerprint and bump the sandbox
-protocol to 5. Open items are listed at the end of the spec; resolve them in the implementation plan, not by guessing.
+Design: `docs/superpowers/specs/2026-11-20-workspace-changes-design.md`. Plan PR #177; implementation PRs #178-#181. The
+manifest baseline/diff and changed-files card, three authorized read-only endpoints, desktop/phone files panel and protocol-5
+fingerprint retirement are merged and live as deploy 16 (`e71eae1`). Exact-revision backend/frontend gates, real container
+Playwright, live microVM manifests and live desktop/phone UI all passed. Core+sandbox deployed together. The next decision is
+item 4; do not resume its parked branch without Jeff's say-so.
 
 ### 4. Undo on microVMs: decide after item 3
 
@@ -98,6 +97,23 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-22 after deploy 16: revision `e71eae1` (workspace changes/files panel and protocol 5, PRs #178-#181), sandbox still
+  pinned to microVMs with the same 14 GB / 23 CPU shared cap. Core+sandbox built and deployed together. Gate on the exact merged
+  commit: Core 2086/2086, Sandbox 439/439, Sandbox.Containers 456 pass + 6 expected skips, Web 2932/2932, MicroVm 232 pass + 3
+  expected skips, web 690/690 and typecheck clean; all nine reviewed goldens verified. Real container-host Playwright 6/6 passed
+  on the merged revision. Rollback: images `meshstead:123e7f2`, `meshstead-sandbox:123e7f2`, sandbox-account runtime
+  `localhost/meshstead-sandbox-runtime:123e7f2`, tree `~/rollback/porchlight-123e7f2`, dump
+  `/srv/porchlight/backups/meshstead-pre-e71eae1.dump` (323 entries, 802K). Checked: `/` and `/healthz` 200, `/api/rooms` and
+  `/api/jobs` 401, the new thread-workspaces route 401 rather than 404; all three containers healthy with restarts 0; dead
+  letters 0; people/rooms/checkpoints counts 3/4/23; `mt_doc_turnbaseline` exists; jobs-tick started; current core logs clean.
+  Sandbox status says protocol 5, `isolation: microvm`, every check passed and the warning remains exactly
+  `microVM preview: no undo yet.` A throwaway live microVM workspace proved manifest add/read/modify/delete and was deleted
+  (204). Through the real UI as test person Claude in a private Bill chat, one write turn produced "Bill changed 1 file:
+  deploy-e71eae1.txt"; the Files panel showed its Changed badge and current text with no download link at 1280px and in a
+  full-width 360px phone sheet. The test file remains in that private test workspace. No schema/boot-unit change and no reboot.
+  Compose exec/up were run from `/srv/porchlight/deploy` with `--project-directory`; invoking them from `/home/jeff` with the
+  flag alone failed to find compose.yaml, so use the proven working-directory form below.
+  Always run compose from `/srv/porchlight/deploy` with `--project-directory /srv/porchlight/deploy` here.
 - 2026-11-21 after deploy 15: revision `123e7f2` (PRs #173-#175), sandbox still pinned to microVMs with the same 14 GB / 23 CPU
   shared cap. Gate on the exact deployed commit: Core 2061/2061, Sandbox 402/402, Sandbox.Containers 468 pass + 6 skipped,
   Web 2861/2861, MicroVm 227 pass + 3 skipped. All failures were 0; the skips are the existing network/environment-gated rows.

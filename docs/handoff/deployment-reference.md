@@ -31,6 +31,9 @@ and what you saw afterwards. Anything destructive beyond the routine below, or a
 
 Each step is verified before the next. Stop and roll back on any surprise.
 
+Run every compose command from `/srv/porchlight/deploy` and include `--project-directory /srv/porchlight/deploy`. On deploy 16,
+`exec`/`up` invoked from `/home/jeff` with the flag alone failed to find `compose.yaml`; the working-directory form succeeded.
+
 0. **Disk and gate.** `df -h /` on the host (clean old test copies if above ~75%). Make a detached worktree of the exact
    commit (`git worktree add --detach <path> origin/dev`). Run the full suites with the helper scripts, one at a time:
    Core, Sandbox, Sandbox.Containers, Web with `remote-test.sh`; the microVM project with `remote-test-vm.sh`. Run them in
