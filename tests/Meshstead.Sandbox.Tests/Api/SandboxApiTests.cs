@@ -253,7 +253,7 @@ public class SandboxApiTests
     /// <summary>
     /// The protocol's caps are the ceiling whatever the installation sets: an entry or millisecond setting over them is
     /// clamped, so the wire and the core's client bounds can never be exceeded. A setting under them is kept (the
-    /// out-of-time contract rows rely on a 40 ms override).
+    /// out-of-time contract rows rely on a 1 ms override).
     /// </summary>
     [Fact]
     public async Task manifest_limits_over_the_protocol_caps_are_clamped()

@@ -153,7 +153,7 @@ public abstract class ManifestContract : IAsyncLifetime
         using var refused = await _outOfTime.Client.GetAsync($"/v1/workspaces/{key}/manifest");
         refused.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
         (await refused.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.TookTooLong);
-        // The walk was ended with its budget: nothing is left running.
+        // The budget refuses the run before the walk starts: no walk is left running.
         (await _outOfTime.GoneWithinAsync(key, "impor[t] os", TimeSpan.FromSeconds(15))).ShouldBe(0);
 
         // Control: given the usual bound, the same-size workspace answers (over the entry cap, so "too many" - a complete answer, fast).
