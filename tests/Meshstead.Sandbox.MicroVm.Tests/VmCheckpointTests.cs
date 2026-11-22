@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using Meshstead.GuestProtocol;
+using Meshstead.Sandbox;
 using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.MicroVm;
 using Meshstead.Sandbox.Protocol;
@@ -961,6 +962,50 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
 
     /// <summary>The guest's own check of its workspace disk: unmount, <c>e2fsck -fn</c>, mount again, then show what the row expects
     /// in the workspace. The host never mounts or checks an image a guest wrote.</summary>
+    /// <summary>
+    /// Undo, then the next turn: the manifest the route reads (<see cref="ManifestArgv"/>, the same command the API runs)
+    /// after a restore is the restored workspace's — the undo point's content and the manifest agree, entry for entry — and
+    /// the turn after that settles on the restored base: its own change shows, nothing of the undone turn lingers.
+    /// </summary>
+    [Fact]
+    public async Task undo_then_the_next_turns_manifest_agrees_with_the_restored_workspace()
+    {
+        kvm.RequireOrSkip();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.IdleSeconds = 0);
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+        (await rig.RunAsync(key, "echo keep > /workspace/keep && echo drop > /workspace/drop")).ExitCode.ShouldBe(0);
+        var x = CheckpointId.ForTurn(Guid.NewGuid());
+        (await rig.Runner.RunAsync(Spec(key) with { Checkpoint = x }, Ct).WaitAsync(Bound, Ct)).Checkpoint.ShouldBe(CheckpointState.Created);
+
+        var before = await ManifestAsync(rig, key);
+        (await rig.RunAsync(key, "rm /workspace/drop && echo new > /workspace/new")).ExitCode.ShouldBe(0);
+        var after = await ManifestAsync(rig, key);
+        after.Entries.Select(e => e.Path).ShouldNotBe(before.Entries.Select(e => e.Path), "control: the turn changed the workspace");
+
+        (await rig.Runner.RestoreAsync(key, x, Ct)).ShouldBeTrue();
+        var restored = await ManifestAsync(rig, key);
+        restored.Entries.ShouldBe(before.Entries, "the restored workspace's manifest is not the undo point's");
+
+        (await rig.RunAsync(key, "echo changed > /workspace/keep")).ExitCode.ShouldBe(0);
+        var next = await ManifestAsync(rig, key);
+        var changed = next.Entries.Single(e => e.Path == "keep");
+        changed.Size.ShouldBe(8, "the next turn's change to the restored file is not in its manifest");
+        next.Entries.Where(e => e.Path != "keep").ShouldBe(before.Entries.Where(e => e.Path != "keep"),
+            "the next turn's manifest is not the restored tree plus its own change");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>The manifest the route reads, as the API reads it (<see cref="ManifestArgv"/>).</summary>
+    private static async Task<WorkspaceManifest> ManifestAsync(VmRig rig, string key)
+    {
+        var result = await rig.Runner.RunAsync(new RunSpec(key, ManifestArgv.For(), null, TimeSpan.FromSeconds(30), SandboxLimits.MaxOutputBytes, null), Ct)
+            .WaitAsync(Bound, Ct);
+        var manifest = ManifestArgv.Read(result);
+        manifest.ShouldNotBeNull("the manifest command did not answer");
+        return manifest!;
+    }
+
     /// <summary>The guest's own check of its workspace disk: <c>e2fsck -fn</c> on <c>/dev/vdb</c> (read-only: it answers clean or
     /// not on a quiet filesystem), then show what the row expects in the workspace. The host never mounts or checks an image a
     /// guest wrote.</summary>
