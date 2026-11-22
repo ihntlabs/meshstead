@@ -54,29 +54,16 @@ public enum RunEnd { Exited, TimedOut, OutOfMemory, Lost, NotStarted, Unanswered
 
 /// <summary>
 /// A command's exit code, its output, why it ended (<see cref="RunEnd"/>), and what became of the undo point.
-/// <see cref="Fingerprint"/> is the workspace's fingerprint (<see cref="WorkspaceFingerprint"/>) taken just after this call
-/// made the checkpoint, before the command ran; null when this call made none, or the fingerprint could not be taken (and
-/// from a sandbox from before fingerprints).
 /// </summary>
-public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None,
-    string? Fingerprint = null)
+public sealed record RunResult(int ExitCode, string Stdout, string Stderr, RunEnd End, bool OutputCut, CheckpointState Checkpoint = CheckpointState.None)
 {
     /// <summary>The run ran out of its time: the command was stopped at its limit, never started within it, or never got an answer starting.</summary>
     [JsonIgnore]
     public bool TimedOut => End is RunEnd.TimedOut or RunEnd.NotStarted or RunEnd.Unanswered;
 }
 public sealed record WriteFileRequest(string Text, string? Checkpoint = null);
-/// <summary><see cref="Fingerprint"/> as on <see cref="RunResult.Fingerprint"/>: taken after this write made the checkpoint, before it wrote.</summary>
-public sealed record WriteFileResult(CheckpointState Checkpoint, string? Fingerprint = null);
-
-/// <summary>
-/// What the fingerprint route answers: a hash over every entry under /workspace (its path, type, size, modification and
-/// change times, mode and link target), computed in the workspace's container. The same value twice means nothing in the
-/// workspace changed between them, as far as a file's metadata can say; reading a file changes none of it. Null when it
-/// could not be taken: over <see cref="SandboxLimits.MaxFingerprintEntries"/> entries, out of time, a folder it could not
-/// read, or a fault. It says nothing about what the files hold.
-/// </summary>
-public sealed record WorkspaceFingerprint(string? Value);
+/// <summary>What became of the undo point the write may have made (<see cref="RunResult.Checkpoint"/>).</summary>
+public sealed record WriteFileResult(CheckpointState Checkpoint);
 public sealed record FileContent(string Text, long Size, bool Cut, bool Binary);
 public sealed record FileEntry(string Name, string Kind, long Size);   // Kind: "file" | "dir" | "link" | "other"
 /// <summary>At most SandboxLimits.MaxEntries entries, by name. Cut: the folder holds more than these (the entry cap was hit, or the listing output was cut short).</summary>
@@ -115,16 +102,19 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes. 3 added the
 /// <see cref="MachineHeader"/>, which a core of protocol 3 sends on every request for a person's workspace. 4 added
 /// <see cref="SandboxStatus.Isolation"/>, <see cref="SandboxStatus.IsolationReason"/> and <see cref="SandboxStatus.Machines"/>, which a
-/// core of protocol 3 ignores.
+/// core of protocol 3 ignores. 5 removed the workspace fingerprint - the route, and the fingerprint a run or a write answered
+/// with - leaving the manifest as the one measurement of what a turn changed; a core from before 5 reads the missing route's
+/// 404 as "no fingerprint" and leaves the turn unmeasured, and a core of 5 reads a protocol-4 sandbox's missing manifest
+/// route the same way, so the core and the sandbox deploy together (one compose unit) until both are on 5.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 4;
+    public const int Current = 5;
 }
 
 /// <summary>
 /// What the usage route answers: the regular files under a workspace's <c>/workspace</c> and their sizes added up. Links are
-/// never followed or counted. <see cref="Cut"/>: the workspace holds more than <see cref="SandboxLimits.MaxFingerprintEntries"/>
+/// never followed or counted. <see cref="Cut"/>: the workspace holds more than <see cref="SandboxLimits.MaxUsageEntries"/>
 /// entries, so the numbers are of the first ones seen and are a floor, not the whole.
 /// </summary>
 public sealed record WorkspaceUsage(long Files, long Bytes, bool Cut);
@@ -169,10 +159,8 @@ public static class SandboxLimits
     public const int MaxOutputBytes = 1_000_000;
     public const int MaxFileBytes = 1_000_000;
     public const int MaxEntries = 1_000;
-    /// <summary>A workspace with more entries than this has no fingerprint.</summary>
-    public const int MaxFingerprintEntries = 200_000;
-    /// <summary>The longest a fingerprint may take, in milliseconds; past it there is none.</summary>
-    public const int FingerprintMilliseconds = 10_000;
+    /// <summary>A usage count looks at no more than this many entries: past it the count stops and reads <see cref="WorkspaceUsage.Cut"/>.</summary>
+    public const int MaxUsageEntries = 200_000;
     /// <summary>A workspace with more entries than this has no usable manifest (<see cref="WorkspaceManifest"/>): the turn is left unmeasured.</summary>
     public const int MaxManifestEntries = 10_000;
     /// <summary>The longest a manifest may take, in milliseconds; past it there is none.</summary>

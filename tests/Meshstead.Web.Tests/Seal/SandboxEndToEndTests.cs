@@ -9,6 +9,7 @@ using Docker.DotNet.Models;
 using Marten;
 using Meshstead.Artifacts;
 using Meshstead.Rooms;
+using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 using Meshstead.Tools;
@@ -32,7 +33,7 @@ public sealed class RealSandbox : IAsyncLifetime
 {
     /// <summary>Content-addressed, and the same as the sandbox suite's for the same context (one shared helper).</summary>
     public static readonly string Image = SandboxImageBuild.Tag(Path.Combine(RepoRoot(), "deploy"));
-    private const string Token = "e2e-sandbox-token-0123456789abcdef0123456789";
+    internal const string Token = "e2e-sandbox-token-0123456789abcdef0123456789";
     public const string NoPodman =
         "These tests need rootless Podman. Install it (Debian/Ubuntu: sudo apt install podman uidmap passt), then: systemctl --user enable --now podman.socket. On WSL, systemd must be on ([boot] systemd=true in /etc/wsl.conf).";
 
@@ -41,6 +42,8 @@ public sealed class RealSandbox : IAsyncLifetime
 
     public string Prefix { get; } = "mstest-" + Guid.NewGuid().ToString("N")[..8];
     public ISandboxClient Client { get; private set; } = null!;
+    /// <summary>The started host: a test that talks to the service directly (not through <see cref="Client"/>) uses its server.</summary>
+    public IAlbaHost Host => _host ?? throw new InvalidOperationException("The real sandbox has not started.");
     /// <summary>The engine the sandbox runs on (a row copies a nested image into a machine with it).</summary>
     public IDockerClient Docker => _docker ?? throw new InvalidOperationException("The real sandbox has not started.");
     /// <summary>
@@ -65,8 +68,7 @@ public sealed class RealSandbox : IAsyncLifetime
         }
         await SandboxImageBuild.EnsureAsync(_docker, Path.Combine(RepoRoot(), "deploy"));
 
-        var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={Prefix}", .. SandboxEgressArgs.For(core: EgressCore)]);
+        var builder = SandboxHost.CreateBuilder(HostArgs(Prefix, endpoint, core: EgressCore));
         builder.Logging.ClearProviders();
         _host = await AlbaHost.For(builder, SandboxHost.Configure);
 
@@ -116,6 +118,16 @@ public sealed class RealSandbox : IAsyncLifetime
             throw new InvalidOperationException($"Left on Podman after the end-to-end tests ({prefix}): {string.Join("; ", failures)}");
     }
 
+    /// <summary>
+    /// The host's startup arguments: the suite's own image and a prefix of its own, and the containers backend chosen
+    /// explicitly - the seal runs the engine backend whatever this machine's microVM checks say, and a host started any
+    /// other way must not be able to fall back to the installation defaults (see ProtocolFiveHostGuardTests). Shared with
+    /// that guard, which reads the same arguments without starting anything.
+    /// </summary>
+    internal static string[] HostArgs(string prefix, string endpoint, string? core = null) =>
+        [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={endpoint}", $"--Sandbox:Image={Image}",
+         $"--Sandbox:Backend={SandboxSettings.BackendContainers}", $"--Sandbox:Prefix={prefix}", .. SandboxEgressArgs.For(core: core)];
+
     /// <summary>Whatever <see cref="Flags"/> is at the time of each request.</summary>
     private sealed class FlagsOf(RealSandbox sandbox) : IMachineFlags
     {
@@ -123,7 +135,7 @@ public sealed class RealSandbox : IAsyncLifetime
     }
 
     /// <summary>As the seal suite finds it: <c>MESHSTEAD_TEST_PODMAN</c>, else the user's own Podman socket.</summary>
-    private static string? FindSocket()
+    internal static string? FindSocket()
     {
         var configured = Environment.GetEnvironmentVariable("MESHSTEAD_TEST_PODMAN");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;

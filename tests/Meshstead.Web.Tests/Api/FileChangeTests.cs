@@ -1,18 +1,20 @@
 using Marten;
 using Microsoft.Extensions.DependencyInjection;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Npgsql;
 
 namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
-/// Whether a turn changed its workspace's files, measured: the fingerprint its undo point was made with against the one
-/// when the turn ended (<see cref="CheckpointStore.SettleAsync"/>), with <see cref="FakeSandbox"/> hashing its files. A turn
-/// that only read offers no undo and is in no one's way; one that wrote says it changed files; one whose files could not
-/// be measured says only that it ran commands. Unless a test says otherwise, turns run in the family room's workspace,
-/// where Amanda is a member and Jeff the admin.
+/// Whether a turn changed its workspace's files, measured: the workspace's manifest as the turn's first changing call
+/// found it, kept as a baseline, against the one after its last (<see cref="CheckpointStore.SettleAsync"/>), with
+/// <see cref="FakeSandbox"/> manifesting its files. A turn that only read offers no undo and is in no one's way; one
+/// that wrote says it changed files; one whose files could not be measured says only that it ran commands. Unless a
+/// test says otherwise, turns run in the family room's workspace, where Amanda is a member and Jeff the admin.
 /// </summary>
 [Collection("meshstead")]
 public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
@@ -118,7 +120,6 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await WritingTurnAsync(fam, fam.Jeff, "a.txt", "one");
 
         var record = (await f.CheckpointAsync(w))!;
-        record.Fingerprint.ShouldNotBeNull();
         record.Changes.ShouldBe(FileChanges.Changed);
         var shown = (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem();
         shown.ChangedFiles.ShouldBeTrue();
@@ -129,32 +130,101 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task files_that_could_not_be_measured_keep_the_card_and_say_only_that_commands_ran()
     {
         var fam = await f.CheckpointFamilyAsync();
-        // No manifest either (the turn's baseline is no help): nothing can measure these turns.
+        var key = CheckpointTestData.RoomKey(fam.G);
+        // No manifest as the undo point was made (a sandbox from before the route, or one that cannot answer): the turn
+        // commits no baseline, so settling it never asks for an after-manifest and it stays unmeasured.
         Sandbox.ManifestsNone = true;
-
-        // No fingerprint as the undo point was made (a sandbox from before fingerprints, or one that could not take it).
-        Sandbox.FingerprintsFail = true;
         var before = await TurnAsync(fam, fam.Jeff, ("terminal", Ls));
-        Sandbox.FingerprintsFail = false;
-        // One as it was made, and none when the turn ended.
-        var start = Guid.NewGuid();
-        (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), start, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
-        Sandbox.FingerprintsFail = true;
-        await f.SettleAsync(fam.GThread, start);
-        Sandbox.FingerprintsFail = false;
-        // And the sandbox down when the turn ended.
+
+        // A turn whose baseline committed, but whose after-manifest cannot be taken when it ends: the settle asks the
+        // sandbox again, cannot reach it, and leaves the turn unmeasured - keeping the baseline for the hourly sweep.
+        Sandbox.ManifestsNone = false;
         var down = Guid.NewGuid();
         (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), down, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        var takenAfterChange = Sandbox.ManifestsTaken.Count(m => m == key);
         Sandbox.Down = true;
         await f.SettleAsync(fam.GThread, down);
         Sandbox.Down = false;
 
-        foreach (var turn in new[] { before, start, down })
+        foreach (var turn in new[] { before, down })
             (await f.CheckpointAsync(turn))!.Changes.ShouldBe(FileChanges.Unmeasured);
+        // The settle attempted the after-manifest and was refused: the attempt is recorded, the turn stays unmeasured,
+        // and its baseline is retained.
+        Sandbox.ManifestsTaken.Count(m => m == key).ShouldBe(takenAfterChange + 1);
+        await using (var q = f.Host.DocumentStore().QuerySession())
+            (await q.LoadAsync<TurnBaseline>(down)).ShouldNotBeNull("the unmeasured turn keeps its baseline for the sweep");
         var shown = (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints;
-        shown.Select(c => c.TurnId).ShouldBe([down, start, before]);
+        shown.Select(c => c.TurnId).ShouldBe([down, before]);
         shown.ShouldAllBe(c => !c.ChangedFiles && c.CanUndo);
         (await f.UndoAsync(fam.Jeff, fam.GThread, before)).Status.ShouldBe(204);
+    }
+
+    /// <summary>
+    /// The settlement half of the old-core harness (the client half is
+    /// SandboxApiTests.an_old_cores_fingerprint_request_against_protocol_5_is_no_fingerprint_not_an_error): a checkpoint
+    /// record written before fingerprints went away - its stored JSON carries the <c>fingerprint</c> its undo point was
+    /// made with, a key this build's type no longer has - still reads: the unknown key is ignored, and settling the turn
+    /// through the real <see cref="CheckpointStore"/> measures nothing and crashes on nothing, so the card says only that
+    /// commands ran. That unmeasured answer is what a protocol-4 core's fingerprint degradation came to. Control: the same
+    /// record without the old key reads and settles the same.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task a_checkpoint_record_from_before_fingerprints_still_reads_and_stays_unmeasured(bool withTheOldKey)
+    {
+        var fam = await f.CheckpointFamilyAsync();
+        var turn = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        var id = CheckpointId.ForTurn(turn);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new WorkspaceCheckpoint
+            {
+                Id = id,
+                OrgId = (await session.LoadAsync<Person>(fam.Jeff))!.OrgId,
+                Workspace = CheckpointTestData.RoomKey(fam.G),
+                Scope = $"room:{fam.G}",
+                ThreadId = fam.GThread,
+                RoomId = fam.G,
+                TurnId = turn,
+                Speaker = fam.Jeff,
+                Agent = "jules",
+                CreatedAt = now,
+                LastChangedAt = now,
+                UndoPoint = UndoPoint.Ready,
+                Changes = FileChanges.Unmeasured,
+            });
+            await session.SaveChangesAsync();
+        }
+        if (withTheOldKey)
+        {
+            var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
+            await using var connection = new NpgsqlConnection(f.ConnectionString);
+            await connection.OpenAsync();
+            // What a fingerprint-era core wrote, hedged across casings as the suite's other raw-SQL rows do.
+            await using (var give = new NpgsqlCommand(
+                $$"""update {{schema}}.mt_doc_workspacecheckpoint set data = data || '{"fingerprint":"{{new string('a', 64)}}","Fingerprint":"{{new string('a', 64)}}"}'::jsonb where id = @id""", connection))
+            {
+                give.Parameters.AddWithValue("id", id);
+                (await give.ExecuteNonQueryAsync()).ShouldBe(1);
+            }
+            await using var check = new NpgsqlCommand(
+                $"select (data->>'fingerprint') is not null and (data->>'Fingerprint') is not null from {schema}.mt_doc_workspacecheckpoint where id = @id", connection);
+            check.Parameters.AddWithValue("id", id);
+            (await check.ExecuteScalarAsync()).ShouldBe(true, "the stored row carries the old key");
+        }
+
+        // The record of a turn that ended long ago: settling it now reads it fine and, with nothing to measure by
+        // (a fingerprint-era record has no baseline), leaves it unmeasured rather than crashing.
+        (await Store().SettleAsync(turn, CancellationToken.None)).ShouldBeNull();
+        var record = (await f.CheckpointAsync(turn))!;
+        record.Changes.ShouldBe(FileChanges.Unmeasured);
+        record.TurnChanges.ShouldBeNull();
+        record.EndedAt.ShouldNotBeNull();
+
+        typeof(WorkspaceCheckpoint).GetProperty("Fingerprint").ShouldBeNull(
+            "WorkspaceCheckpoint.Fingerprint was removed with fingerprints: the stored key is one this build does not read");
     }
 
     [Fact]
@@ -163,7 +233,7 @@ public class FileChangeTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.CheckpointFamilyAsync();
         var key = CheckpointTestData.RoomKey(fam.G);
         var w = await WritingTurnAsync(fam, fam.Amanda, "a.txt", "amanda's");
-        // Jeff's turn first runs a command that changes nothing: its undo point and fingerprint are recorded.
+        // Jeff's turn first runs a command that changes nothing: its undo point and baseline are recorded.
         var r = Guid.NewGuid();
         (await f.CallAsync(fam.GThread, fam.Jeff, Both(fam), r, "terminal", Ls)).Outcome.ShouldBe(ToolOutcome.Succeeded);
         var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -400,7 +400,7 @@ public sealed class VmStartTests
 
     /// <summary>
     /// A new workspace image holds nothing at its root: no <c>lost+found</c> (root's, 0700), which the agent could not read, so its
-    /// workspace would not fingerprint, measure or zip whole.
+    /// workspace would not measure or zip whole.
     /// </summary>
     [Fact]
     public async Task a_new_image_has_an_empty_root()

@@ -14,8 +14,6 @@ public interface IRunnerDelays
     Task BeforeRestoreAsync() => Task.CompletedTask;
     /// <summary>After a command has found nothing holding new commands out, and before it waits for its workspace's lock.</summary>
     Task BeforeWorkspaceLockAsync() => Task.CompletedTask;
-    /// <summary>Before a fingerprint is taken. Counts against the fingerprint's own time, never a request's.</summary>
-    Task BeforeFingerprintAsync() => Task.CompletedTask;
     /// <summary>After a command that was not timed out has been read as exiting 137, before what killed it is decided.</summary>
     Task AfterKilledExitAsync() => Task.CompletedTask;
     /// <summary>Right after a new workspace container has started, under its key's lock, before a person's own is given its folders.</summary>

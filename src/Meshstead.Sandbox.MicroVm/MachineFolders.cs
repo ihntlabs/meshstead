@@ -162,7 +162,7 @@ public sealed class MachineFolders
             throw new IOException($"mkfs.ext4 failed ({run.ExitCode}): {run.Stderr.Trim()}");
         }
         // No lost+found: mkfs makes it root's and 0700 at the root of the file system, so the workspace's agent could not read its own
-        // workspace whole (a fingerprint, a usage, a zip), and a container's workspace has none. e2fsck makes one when it needs it.
+        // workspace whole (a usage walk, a manifest, a zip), and a container's workspace has none. e2fsck makes one when it needs it.
         // The image is the host's own and no guest has had it, so the host may edit it (and read it to check).
         await HostCommand.RunAsync(Debugfs, ["-w", "-R", "rmdir lost+found", "--", partial], TimeSpan.FromSeconds(30), ct);
         var listing = await HostCommand.RunAsync(Debugfs, ["-R", "ls -p /", "--", partial], TimeSpan.FromSeconds(30), ct);

@@ -5,7 +5,7 @@ namespace Meshstead.Sandbox;
 
 /// <summary>
 /// The argv that lists a workspace: a fixed Python script and the most entries to look at. Run in the workspace's machine as
-/// the sandbox user, like the fingerprint (<see cref="Fingerprints"/>): the service never opens a workspace file itself, and
+/// the sandbox user, like the usage walk (<see cref="UsageArgv"/>): the service never opens a workspace file itself, and
 /// nothing a request carries reaches the script.
 /// <para>
 /// The walk is <see cref="UsageArgv"/>'s isolated dirfd walk (<c>os.scandir</c> on descriptors opened relative to their parent

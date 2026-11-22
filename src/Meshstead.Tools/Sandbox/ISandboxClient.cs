@@ -101,12 +101,6 @@ public interface ISandboxClient
     /// </summary>
     Task<SandboxExport?> ExportAsync(string workspace, string path, long maxBytes, CancellationToken ct);
     /// <summary>
-    /// The workspace's fingerprint now (<see cref="WorkspaceFingerprint"/>), or null when it can't be taken, including by a
-    /// sandbox from before fingerprints. Throws <see cref="SandboxUnavailableException"/> when the sandbox can't be reached.
-    /// </summary>
-    Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => Task.FromResult<string?>(null);
-
-    /// <summary>
     /// The workspace's manifest now (<see cref="WorkspaceManifest"/>): every entry with its metadata, for measuring what a turn
     /// changed. Null when there is none a diff could trust - a sandbox from before the route (its 404), one that is over its
     /// entry or output cap (<see cref="WorkspaceManifest.TooMany"/> is never diffed), or a workspace the answer could not be

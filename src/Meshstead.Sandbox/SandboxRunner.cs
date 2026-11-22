@@ -144,9 +144,6 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     {
         var machines = Machines;
         var start = time.GetTimestamp();
-        // Time spent on the checkpoint's fingerprint, which is not the request's.
-        var aside = TimeSpan.Zero;
-        TimeSpan Spent() => time.GetElapsedTime(start) - aside;
         // Every backend call on the run path is bounded by one of these two, each linked to the core's cancellation:
         // the budget until the command may have started, the budget plus the backstop from then on.
         using var budget = new CancellationTokenSource(spec.Timeout, time);
@@ -159,7 +156,6 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
         var started = false;
         // A checkpoint asked for and not reached is one that was not made.
         var checkpoint = spec.Checkpoint is null ? CheckpointState.None : CheckpointState.Failed;
-        string? fingerprint = null;
         try
         {
             await delays.BeforeContainerReadyAsync().WaitAsync(untilBudget.Token);
@@ -167,34 +163,20 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
             // the command that asked for it). It throws only when the core gives up.
             if (spec.Checkpoint is not null)
                 checkpoint = await Checkpoints.EnsureAsync(spec.Workspace, spec.Checkpoint, spec.Timeout - time.GetElapsedTime(start), ct);
-            // Taken by the call that made the checkpoint, before its command runs: what the turn's files were when its undo
-            // point was. The core compares it with the fingerprint when the turn ends. It has its own budget, outside the
-            // request's: the request's clocks stop while it runs, so a big workspace never costs the command its time.
-            if (checkpoint is CheckpointState.Created or CheckpointState.CreatedWhileBusy)
-            {
-                budget.CancelAfter(Timeout.InfiniteTimeSpan);
-                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-                var measuring = time.GetTimestamp();
-                fingerprint = await FingerprintAsync(spec.Workspace, FingerprintLimit, ct);
-                aside += time.GetElapsedTime(measuring);
-                var remaining = spec.Timeout - Spent();
-                budget.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
-                deadline.CancelAfter(remaining + Backstop > TimeSpan.Zero ? remaining + Backstop : TimeSpan.Zero);
-            }
             var result = await machines.UseAsync(spec.Workspace, id =>
             {
-                var left = spec.Timeout - Spent();
+                var left = spec.Timeout - time.GetElapsedTime(start);
                 if (spec.CommandLimit is { } limit && limit < left) left = limit;
                 if (left < MinimumCommandTime) return Task.FromResult(NotStarted());
                 ct.ThrowIfCancellationRequested();
                 started = true;
                 return ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token, sink);
             }, untilBudget.Token);
-            return result with { Checkpoint = checkpoint, Fingerprint = fingerprint };
+            return result with { Checkpoint = checkpoint };
         }
         catch (OperationCanceledException) when (!started && !ct.IsCancellationRequested && budget.IsCancellationRequested)
         {
-            return NotStarted() with { Checkpoint = checkpoint, Fingerprint = fingerprint };
+            return NotStarted() with { Checkpoint = checkpoint };
         }
     }
 
@@ -205,7 +187,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     public async Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct)
     {
         if (!await MachineBackend.Workspaces.ExistsAsync(workspace, ct)) return new WorkspaceUsage(0, 0, false);
-        var spec = new RunSpec(workspace, UsageArgv.For(_settings.FingerprintEntries), null, TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds), UsageOutputBytes, null);
+        var spec = new RunSpec(workspace, UsageArgv.For(_settings.UsageEntryLimit), null, TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds), UsageOutputBytes, null);
         var result = await RunAsync(spec, ct);
         var usage = UsageArgv.Read(result);
         if (usage is null)
@@ -250,63 +232,18 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) =>
         Checkpoints.DeleteAsync(workspace, ids, ct);
 
-    private TimeSpan FingerprintLimit => TimeSpan.FromMilliseconds(_settings.FingerprintMilliseconds);
-
-    public Task<string?> FingerprintAsync(string workspace, CancellationToken ct) => FingerprintAsync(workspace, FingerprintLimit, ct);
-
-    /// <summary>
-    /// The fingerprint, run as a command is in the workspace's machine (waiting for it, its timeout and its process-group
-    /// kill), all within <paramref name="limit"/>; null when it ran out of time, found too many entries, or failed. Nothing it
-    /// prints is logged.
-    /// </summary>
-    private async Task<string?> FingerprintAsync(string workspace, TimeSpan limit, CancellationToken ct)
-    {
-        if (limit < MinimumCommandTime) return null;
-        var start = time.GetTimestamp();
-        using var budget = new CancellationTokenSource(limit, time);
-        using var deadline = new CancellationTokenSource(limit + Backstop, time);
-        using var untilBudget = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
-        using var untilDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-        var spec = new RunSpec(workspace, Fingerprints.Argv(_settings.FingerprintEntries), null, limit, Fingerprints.MaxOutputBytes, null);
-        try
-        {
-            await delays.BeforeFingerprintAsync().WaitAsync(untilBudget.Token);
-            var result = await Machines.UseAsync(workspace, id =>
-            {
-                var left = limit - time.GetElapsedTime(start);
-                return left < MinimumCommandTime ? Task.FromResult(NotStarted()) : ExecAsync(spec, id, left, ct, untilBudget.Token, untilDeadline.Token);
-            }, untilBudget.Token);
-            var value = Fingerprints.Read(result.Decoded());
-            if (value is null)
-                log.LogInformation("No fingerprint of {Workspace}: exit {ExitCode}, ended {End}", workspace, result.ExitCode, result.End);
-            return value;
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception e)
-        {
-            log.LogWarning("No fingerprint of {Workspace}: {ExceptionType}", workspace, e.GetType().Name);
-            return null;
-        }
-    }
-
-
     /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
     private static Ended NotStarted() => new(null, -1, RunEnd.NotStarted);
 
     /// <summary>
     /// How a run ended, before its output becomes a <see cref="RunResult"/> (stdout decoded) or a <see cref="RawRunResult"/>
     /// (stdout as bytes). No output: nothing was started, or the backend never answered starting it. Made only once the
-    /// output's reader has stopped. <see cref="Fingerprint"/> reaches only the decoded result: a raw run (an export) makes
-    /// no checkpoint, so it never has one.
+    /// output's reader has stopped.
     /// </summary>
-    private readonly record struct Ended(CapturedOutput? Output, int ExitCode, RunEnd End, CheckpointState Checkpoint = CheckpointState.None,
-        string? Fingerprint = null)
+    private readonly record struct Ended(CapturedOutput? Output, int ExitCode, RunEnd End, CheckpointState Checkpoint = CheckpointState.None)
     {
         public RunResult Decoded() =>
-            (Output?.Result(ExitCode, End, Checkpoint) ?? new RunResult(ExitCode, "", "", End, OutputCut: false, Checkpoint)) with { Fingerprint = Fingerprint };
+            Output?.Result(ExitCode, End, Checkpoint) ?? new RunResult(ExitCode, "", "", End, OutputCut: false, Checkpoint);
 
         public RawRunResult Raw() =>
             Output?.Raw(ExitCode, End, Checkpoint) ?? new RawRunResult(ExitCode, ReadOnlyMemory<byte>.Empty, "", End, OutputCut: false, Checkpoint);

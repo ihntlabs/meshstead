@@ -7,7 +7,7 @@ namespace Meshstead.TestSupport.SandboxContract;
 
 /// <summary>
 /// A workspace's files through the file routes: a write, a read and a listing; the zip of the whole workspace; an export of one file
-/// as bytes; its usage; and its fingerprint, which is the same while nothing changes and differs once something does.
+/// as bytes; and its usage.
 /// </summary>
 public abstract class FileContract : IAsyncLifetime
 {
@@ -77,19 +77,5 @@ public abstract class FileContract : IAsyncLifetime
         (await Client.GetFromJsonAsync<WorkspaceUsage>($"/v1/workspaces/{key}/usage")).ShouldBe(new WorkspaceUsage(0, 0, false));
         (await Sandbox.RunAsync(key, "mkdir d && printf 'aaa' > a && printf 'bbbbb' > d/b")).ExitCode.ShouldBe(0);
         (await Client.GetFromJsonAsync<WorkspaceUsage>($"/v1/workspaces/{key}/usage")).ShouldBe(new WorkspaceUsage(2, 8, false));
-    }
-
-    [Fact]
-    public async Task the_fingerprint_changes_only_when_the_files_do()
-    {
-        var key = ContractFixture.NewKey("person");
-        (await Sandbox.RunAsync(key, "printf a > f")).ExitCode.ShouldBe(0);
-        var first = (await Client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{key}/fingerprint"))!.Value;
-        first.ShouldNotBeNull();
-        (await Sandbox.RunAsync(key, "cat f")).ExitCode.ShouldBe(0);
-        (await Client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{key}/fingerprint"))!.Value.ShouldBe(first, "a read changed it");
-
-        (await Sandbox.RunAsync(key, "printf ab > g")).ExitCode.ShouldBe(0);
-        (await Client.GetFromJsonAsync<WorkspaceFingerprint>($"/v1/workspaces/{key}/fingerprint"))!.Value.ShouldNotBe(first);
     }
 }

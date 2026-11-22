@@ -18,7 +18,8 @@ public abstract class ManifestContract : IAsyncLifetime
 
     protected abstract Task<ContractFixture> StartAsync();
 
-    /// <summary>A fixture whose manifest is given a 40 ms bound (the out-of-time row); the container is warm before the row.</summary>
+    /// <summary>A fixture whose manifest is given a 1 ms bound (the out-of-time row): below any machine's time to launch the walk,
+    /// so the run is out of time deterministically rather than by machine speed.</summary>
     protected abstract Task<ContractFixture> StartOutOfTimeAsync();
 
     protected ContractFixture Sandbox => _sandbox;
@@ -144,14 +145,15 @@ public abstract class ManifestContract : IAsyncLifetime
     {
         _outOfTime ??= await StartOutOfTimeAsync();
         var key = ContractFixture.NewKey("person");
-        // 40,000 entries, several times a 40 ms bound even on the workspace's two CPUs.
+        // 40,000 entries; the 1 ms bound is below any machine's time to launch the walk at all, so the run is
+        // out of time deterministically - no machine-speed premise.
         await _outOfTime.RunAsync(key, "mkdir many && cd many && for d in $(seq 1 80); do mkdir $d && (cd $d && touch $(seq 1 500)); done");
-        await _outOfTime.RunAsync(key, "true");   // the machine is warm: the time is the walk's own
+        await _outOfTime.RunAsync(key, "true");
 
         using var refused = await _outOfTime.Client.GetAsync($"/v1/workspaces/{key}/manifest");
         refused.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
         (await refused.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.TookTooLong);
-        // The walk was ended with its budget: nothing is left running.
+        // The budget refuses the run before the walk starts: no walk is left running.
         (await _outOfTime.GoneWithinAsync(key, "impor[t] os", TimeSpan.FromSeconds(15))).ShouldBe(0);
 
         // Control: given the usual bound, the same-size workspace answers (over the entry cap, so "too many" - a complete answer, fast).

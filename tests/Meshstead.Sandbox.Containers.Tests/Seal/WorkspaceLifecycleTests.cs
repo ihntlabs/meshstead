@@ -26,10 +26,10 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     private string CheckpointVolume(string key) => SandboxNames.CheckpointVolume(_prefix, key);
 
     [Fact]
-    public async Task the_runner_reports_protocol_4()
+    public async Task the_runner_reports_protocol_5()
     {
         var status = await _runner.StatusAsync(CancellationToken.None);
-        status.Protocol.ShouldBe(4);
+        status.Protocol.ShouldBe(5);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -71,7 +71,7 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     [Fact]
     public async Task usage_stops_counting_at_the_cap_and_says_so()
     {
-        var capped = await podman.StartRunnerAsync(_prefix, configure: s => s.FingerprintEntries = 10);
+        var capped = await podman.StartRunnerAsync(_prefix, configure: s => s.UsageEntries = 10);
         // Ten entries: exactly the cap, so nothing is left out.
         (await Bash("for i in 1 2 3 4 5 6 7 8 9 10; do printf x > f$i; done")).ExitCode.ShouldBe(0);
         (await capped.UsageAsync(_key, CancellationToken.None)).ShouldBe(new WorkspaceUsage(10, 10, false));

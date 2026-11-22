@@ -197,7 +197,7 @@ internal static class CommandRun
         {
             window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
-            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, answered?.Fingerprint, services);
+            await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, services);
             // A command that connected leaves its row, on every path, a stopped or timed-out command included: the bytes have left.
             if (window is { Record.IsEmpty: false })
                 visibility = await RecordNetworkUseAsync(ctx, workspace, window.Record, services);
