@@ -315,6 +315,156 @@ public sealed class VmCheckpointDecisionTests
         rig.Audit().ShouldBeEmpty();
     }
 
+
+    /// <summary>
+    /// A scripted guest freeze whose transport dies the moment the caller's bound fires: it surfaces an IOException (not
+    /// OperationCanceledException) with the caller's cancellation already in flight, after the freeze request may have reached
+    /// the guest. The copy must still take the ambiguous path — the guest is thawed, never left frozen — and the caller's own
+    /// timeout (TimedOut, not Failed) is what is reported.
+    /// </summary>
+    [Fact]
+    public async Task a_transport_failure_during_fsfreeze_after_caller_timeout_thaws_the_guest()
+    {
+        var guest = new TransportDiesFreeze();
+        var clock = new SteppedClock();
+        var egress = SandboxEgressArgs.NewFolder();
+        try
+        {
+            var store = NewStore(egress, new PassThroughHold(guest), clock, out var key, out var folders);
+            var taking = store.FrozenCopyAsync(key, Point(folders, CheckpointId.ForTurn(Guid.NewGuid())),
+                replace: false, TimeSpan.FromSeconds(5), CancellationToken.None);
+            var advanced = TimeSpan.Zero;
+            while (!taking.IsCompleted)
+            {
+                advanced += TimeSpan.FromSeconds(1);
+                advanced.ShouldBeLessThan(TimeSpan.FromSeconds(30), "the copy never ended");
+                clock.Advance(TimeSpan.FromSeconds(1));
+                // Let the cancelled continuations run before the next step (the stepped clock itself waits for no one).
+                await Task.Delay(TimeSpan.FromMilliseconds(20), Ct);
+            }
+
+            (await taking.WaitAsync(Bound, Ct)).Outcome.ShouldBe(SnapshotOutcome.TimedOut,
+                "a transport failure after the caller's timeout was reported as the copy's failure, not the caller's");
+            guest.Thawed.ShouldBeTrue("a freeze request that may have landed left the guest frozen");
+        }
+        finally
+        {
+            if (Directory.Exists(egress)) Directory.Delete(egress, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The ordering the frozen copy depends on, with the freeze under the row's control: while the freeze is held (its answer
+    /// not given), a running machine's copy must not have begun — no partial, no target. The moment the freeze answers, the copy
+    /// proceeds. A freeze that reports Frozen without ever asking the guest starts the copy at once and fails the row
+    /// deterministically.
+    /// </summary>
+    [Fact]
+    public async Task a_running_disks_copy_waits_for_the_freeze()
+    {
+        var fake = new FakeLauncher();
+        var clock = new SteppedClock();
+        var freezeArrived = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fake.Configure = v => v.Answer = async e =>
+        {
+            if (e.IsGuestBusy)
+            {
+                await e.StdoutAsync("0\n");
+                await e.ExitAsync(0);
+                return;
+            }
+            if (e.Request.User == ExecRequest.RootUser && e.Request.Argv.Contains("-f")
+                && e.Request.Argv.Any(a => a.EndsWith(MicroVmBackend.Fsfreeze, StringComparison.Ordinal)))
+            {
+                // The freeze request arrives and is not answered until the row lets it go.
+                freezeArrived.TrySetResult();
+                await gate.Task;
+                await e.ExitAsync(0);
+                return;
+            }
+            await FakeVmm.DefaultAnswer(e);
+        };
+        await using var rig = await VmRig.FakeAsync(fake, clock, freeBytes: _ => 100L << 30);
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+        (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+
+        var name = CheckpointId.ForTurn(Guid.NewGuid());
+        var target = Point(folders, name);
+        var taking = rig.Backend.Workspaces.SnapshotAsync(key, name, replace: false, keep: 0, maxAgeMinutes: 0,
+            TimeSpan.FromMinutes(10), Ct);
+        var first = await Task.WhenAny(freezeArrived.Task, taking).WaitAsync(Bound, Ct);
+        first.ShouldBe(freezeArrived.Task, "the copy reached its copy phase before the freeze answered");
+        File.Exists(target).ShouldBeFalse("a copy landed before the freeze answered");
+        File.Exists(target + ".partial").ShouldBeFalse("a copy began before the freeze answered");
+        gate.TrySetResult();
+
+        (await taking.WaitAsync(Bound, Ct)).Outcome.ShouldBe(SnapshotOutcome.Made);
+        File.Exists(target).ShouldBeTrue("the copy did not run after the freeze answered");
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    /// <summary>A guest freeze whose request is in flight when the caller's bound fires and whose transport then dies:
+    /// an IOException with the caller's cancellation already in flight — the shape the store must treat as ambiguous.</summary>
+    private sealed class TransportDiesFreeze : IGuestFreeze
+    {
+        public bool Thawed { get; private set; }
+        public bool FreezeMayBeInFlight => true;
+
+        public async Task<FreezeOutcome> FreezeAsync(CancellationToken ct)
+        {
+            try
+            {
+                await Task.Delay(System.Threading.Timeout.Infinite, ct);
+            }
+            catch (OperationCanceledException)
+            {
+                // The caller's bound fired; the request may already be in flight at the guest.
+            }
+            throw new IOException("The transport died as the caller's bound fired.");
+        }
+
+        public Task<bool> ThawAsync()
+        {
+            Thawed = true;
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>The machine hold that hands the scripted guest freeze to the store's copy, nothing else.</summary>
+    private sealed class PassThroughHold(IGuestFreeze guest) : IMachineHold
+    {
+        public Task<T> HoldAsync<T>(string key, Func<IGuestFreeze?, Task<T>> work, CancellationToken ct) => work(guest);
+    }
+
+    /// <summary>A workspace store of its own around one key's folders (its image made), with the given machine hold and clock.</summary>
+    private static VmWorkspaceStore NewStore(string egress, IMachineHold machines, TimeProvider time, out string key, out MachineFolders folders)
+    {
+        var settings = new SandboxSettings
+        {
+            Token = new string('t', SandboxSettings.MinTokenLength),
+            Backend = SandboxSettings.BackendMicroVm,
+            EgressDirectory = egress,
+            EgressToken = SandboxEgressArgs.Token,
+            EgressCore = "127.0.0.1:9",
+            VmDirectory = Path.Join(egress, "vm"),
+            Prefix = VmRig.NewPrefix(),
+            MemoryMb = 512,
+            Cpus = 1,
+            WorkspaceDiskGb = 1,
+            LayerDiskGb = 1,
+            TotalMemoryMb = 0,
+        };
+        key = VmRig.NewKey(MachineKind.Person);
+        folders = MachineFolders.For(settings.VmDirectory, settings.Prefix, key);
+        folders.Create();
+        MachineKeyFile.Write(folders, key);
+        MachineFolders.CreateSparseExt4(folders.WorkspaceImage, 1, GuestUsers.Agent, CancellationToken.None).GetAwaiter().GetResult();
+        return new VmWorkspaceStore(settings, settings.VmDirectory, machines, new NoRunnerDelays(), time, _ => 100L << 30,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+    }
+
     /// <summary>
     /// Row 5: a workspace image missing beside an undo point (or a copy cut short) is the command's error, never an empty disk: when its
     /// kept machine wakes, when its machine is made again, and when only a <c>.partial</c> is beside it. The layer stays.
@@ -526,15 +676,13 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
     }
 
     /// <summary>
-    /// Row 1: an undo point taken while a command writes holds what was synced before it and what was written just before it (the
-    /// freeze writes it out), is a clean file system by itself, and restored, boots with those files. Deterministic: the writer
-    /// signals ready, then watches for the freeze from inside the guest (a background workspace write that is still running is
-    /// provably blocked — a frozen filesystem blocks writes) and signals that; the copy is the one primitive driven directly (a
-    /// checkpoint run's own exclusive would hold the row's marker reads out), held at its ready step until the writer's marker is
-    /// there, so the frozen window is the row's to control; the writer then cannot complete before the thaw, and after the
-    /// restore its file must be gone (it was written after the copy). A skipped freeze makes the writer give up loud (exit 3).
-    /// No elapsed-time verdicts, no fixed sleeps, no copy-speed luck. The disks are checked by the guest's own <c>e2fsck -n</c>
-    /// (the host never parses a guest-written image), and the restored image is the undo point's bytes (a hash, not a parse).
+    /// Row 1 (integration): an undo point taken while a command writes holds what was synced before it and what was written
+    /// just before it — <c>late</c> is written, not synced, and only the freeze's <c>sync -f</c> puts it on the disk before
+    /// the copy — and restored it boots with those files. The copy is the one primitive driven directly and held at its ready
+    /// step, which the freeze completes before (the ordering itself is pinned by
+    /// <see cref="VmCheckpointDecisionTests.a_running_disks_copy_waits_for_the_freeze"/>, not by a probe here). The disks are
+    /// checked by the guest's own <c>e2fsck -n</c> (the host never parses a guest-written image), and the restored image is the
+    /// undo point's bytes (a hash, not a parse).
     /// </summary>
     [Fact]
     public async Task a_checkpoint_taken_while_a_command_writes_restores_cleanly()
@@ -545,48 +693,29 @@ public sealed class VmCheckpointTests(KvmFixture kvm)
         var key = VmRig.NewKey(MachineKind.Person);
         var folders = rig.Folders(key);
         (await rig.RunAsync(key, "echo synced > /workspace/synced && sync")).ExitCode.ShouldBe(0);
-        // The writer signals ready, then watches for the freeze from inside the guest; a skipped freeze makes it give up loud
-        // (exit 3) before its own budget ends, instead of hanging the row.
+        // A writer busy for its own bounded while: the undo point is taken while it runs and holds the churn it synced.
         var writer = rig.RunAsync(key, """
             echo ready > /tmp/ready
-            frozen=1; n=0
-            while [ $frozen -ne 0 ] && [ $n -lt 200 ]; do
-              echo probe > /workspace/.probe.$n && echo done > /tmp/probe-done &
-              sleep 0.5
-              if [ -e /tmp/probe-done ]; then
-                rm -f /tmp/probe-done
-              else
-                frozen=0
-              fi
-              n=$((n+1))
-            done
-            if [ $frozen -ne 0 ]; then echo NEVER-FROZEN; exit 3; fi
-            echo frozen-seen > /tmp/frozen-seen
-            echo during > /workspace/during
-            echo done > /tmp/done
-            """, seconds: 120);
+            end=$((SECONDS+10))
+            i=0
+            while [ $SECONDS -lt $end ]; do i=$((i+1)); echo $i > /workspace/w.$((i % 32)); done
+            echo wrote > /tmp/wrote
+            """, seconds: 60);
         await UntilAsync(rig, key, "test -e /tmp/ready");
         // Written, not synced: only the freeze puts it on the disk before the copy.
         (await rig.RunAsync(key, "echo late > /workspace/late")).ExitCode.ShouldBe(0);
         var x = CheckpointId.ForTurn(Guid.NewGuid());
 
-        // The one copy primitive directly (the daily-backup caller's shape): a checkpoint run's own exclusive would hold the
-        // row's marker reads out, and the hold keeps the guest frozen for exactly as long as the row asks.
+        // The one copy primitive directly (the daily-backup caller's shape), held at its ready step — which the freeze has
+        // completed before — for as long as the row asks.
         hold.Arm(CopyStep.Ready);
         var taking = rig.Backend.Workspaces.SnapshotAsync(key, x, replace: false, keep: 0, maxAgeMinutes: 0, TimeSpan.FromSeconds(120), Ct);
         await hold.Reached.Task.WaitAsync(Bound, Ct);
         taking.IsCompleted.ShouldBeFalse("control: the held copy ended on its own");
-        // The writer itself saw a workspace write block: the guest is frozen, and stays frozen until the row lets the copy go.
-        await UntilAsync(rig, key, "test -e /tmp/frozen-seen");
-        writer.IsCompleted.ShouldBeFalse("the writer completed while the guest was frozen and the copy held");
         hold.Release();
 
         (await taking.WaitAsync(Bound, Ct)).Outcome.ShouldBe(SnapshotOutcome.Made);
-        // The writer ran to its end only after the thaw, and saw the freeze; under a skipped freeze it gives up loud instead.
-        var wrote = await writer.WaitAsync(Bound, Ct);
-        wrote.ExitCode.ShouldBe(0, "the writer did not finish after the thaw (or never saw a freeze)");
-        wrote.Stdout.ShouldNotContain("NEVER-FROZEN", Case.Insensitive, "control: the guest was never frozen");
-        (await rig.RunAsync(key, "test -e /tmp/done")).ExitCode.ShouldBe(0, "the writer's write did not run to its end");
+        (await writer.WaitAsync(Bound, Ct)).ExitCode.ShouldBe(0, "the writer did not finish after the thaw");
         (await rig.RunAsync(key, "echo after > /workspace/after")).ExitCode.ShouldBe(0);
         var point = await VmCheckpointDecisionTests.HashAsync(VmCheckpointDecisionTests.Point(folders, x));
 

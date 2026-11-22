@@ -298,13 +298,16 @@ internal sealed class VmWorkspaceStore(
                 {
                     frozen = await guest.FreezeAsync(ct);
                 }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                catch (Exception) when (ct.IsCancellationRequested)
                 {
-                    // The caller ran out of time. The freeze request itself may be in flight in the guest and may freeze the
-                    // workspace a moment later: thaw it below before the caller's timeout is reported, so a guest is never
-                    // left frozen (and a later write never hangs on one).
+                    // The caller ran out of time. Whatever the transport surfaced the in-flight freeze request as — a
+                    // cancelled read answers OperationCanceledException, a socket dying answers IOException or
+                    // SocketException — the request itself may have reached the guest and may freeze the workspace a
+                    // moment later: thaw it below before the caller's timeout is reported, so a guest is never left
+                    // frozen (and a later write never hangs on one).
                     if (guest.FreezeMayBeInFlight) thaw = true;
-                    throw;
+                    ct.ThrowIfCancellationRequested();
+                    throw; // unreachable: the filter says the caller is cancelled.
                 }
                 // A freeze whose end was not seen may still have frozen the workspace: it is thawed all the same.
                 thaw = frozen != FreezeOutcome.NotFrozen;
