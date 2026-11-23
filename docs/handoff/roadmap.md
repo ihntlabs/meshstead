@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- origin/dev: `e71eae1` (microVM backend plus the workspace changes/files panel and sandbox protocol 5; the container backend remains behind the seam).
+- Code on origin/dev: `0789a26` (microVM backend, workspace changes/files panel, sandbox protocol 5, microVM undo/redo and its busy feedback; the container backend remains behind the seam).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -14,8 +14,9 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 Seam (`IMachineBackend`, `IWorkspaceStore`, `IEgressPlacement`, neutral `SandboxRunner`), `MicroVmBackend` (cloud-hypervisor
 children of the service, block-device root plus a per-workspace sparse ext4 image, own guest agent over vsock), `MicroVmDoctor`
 and `BackendSelection`, `deploy/vm/setup.sh` + `deploy/build-runtime.sh` + `deploy/compose.microvm.yaml`, takeover and
-quarantine of a compromised guest, and egress over hybrid vsock with a forwarder in the guest. Not built: undo, sleep/wake
-beyond what exists, nested containers in a guest, migration and backups, the `auto` default. Read the plan for the why.
+quarantine of a compromised guest, egress over hybrid vsock with a forwarder in the guest, and crash-safe workspace undo/redo.
+Not built: sleep/wake beyond what exists, nested containers in a guest, migration and backups, the `auto` default. Read the plan
+for the why.
 
 ## Work, in order
 
@@ -51,19 +52,20 @@ passed. The remaining checks are now done:
 Design: `docs/superpowers/specs/2026-11-20-workspace-changes-design.md`. Plan PR #177; implementation PRs #178-#181. The
 manifest baseline/diff and changed-files card, three authorized read-only endpoints, desktop/phone files panel and protocol-5
 fingerprint retirement are merged and live as deploy 16 (`e71eae1`). Exact-revision backend/frontend gates, real container
-Playwright, live microVM manifests and live desktop/phone UI all passed. Core+sandbox deployed together. The next decision is
-item 4; do not resume its parked branch without Jeff's say-so.
+Playwright, live microVM manifests and live desktop/phone UI all passed. Core+sandbox deployed together. Item 4 is complete;
+the next feature is item 5.
 
-### 4. Undo on microVMs: decide after item 3
+### 4. Undo on microVMs: DONE and deployed 2026-11-22
 
-Branch `feat/microvm-t10-undo` (worktree `/home/jeff/source/porchlight-wt/microvm-t10`, unpushed; commits 803b6a2, 1236b1a,
-based on bbeedfa) holds a finished-but-unreviewed implementation: freeze the guest filesystem, reflink-or-sparse copy of the
-image, crash-safe restore, a 5 GB floor, `.partial` sweep at start. It needs a strong-model review before it can merge and
-conflicts by one line (the preview-warning text) with dev. The owner asked whether undo is worth the machinery, given the
-card shows no content. Do not resume it, merge it or delete it without his say-so. If kept, a per-file content diff can read
-the pre-turn image; if dropped, a shadow repository outside `/workspace` is the other source for content diffs.
+PR #183 merged as `1d18a17` and shipped in deploy 17. The finished implementation freezes and thaws a running guest, makes a
+reflink-or-sparse image copy under the key lock, restores through fsynced partial/atomic renames, keeps the only redo copy safe,
+enforces the disk floor and sweeps owned partial files. Independent reviews closed the original Critical/Important findings and
+approved the current-dev integration; the exact merge passed the full backend/frontend gate. Jeff confirmed Undo in the real UI
+on APPSVR2. PR #184 then added `Undoing…`/`Redoing…` spinner feedback and disabled the controls during a restore; it merged as
+`0789a26` and shipped in deploy 18 after another exact-merge full gate. Live Undo and Redo both showed their busy state and
+returned to the correct next action.
 
-### 5. Credentials and git without a direct mount (backlog, after the default flip)
+### 5. Credentials and git without a direct mount (next)
 
 Design exists: connections and secrets spec (`docs/superpowers/specs/2026-11-15-connections-and-secrets-design.md`, section
 C6 "placeholder mode") and the egress spec: the egress proxy outside the sandbox swaps the real secret into headers for that
@@ -97,6 +99,26 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-22 after deploy 18: revision `0789a26` (Undo/Redo busy feedback, PR #184), sandbox still pinned to microVMs with the
+  same 14 GB / 23 CPU shared cap. Core+sandbox built and deployed together. Gate on the exact merged commit: Core 2086/2086,
+  Sandbox 439/439, Sandbox.Containers 456 pass + 6 expected skips, Web 2932/2932, MicroVm 259 pass + 3 expected skips, web
+  690/690 and typecheck clean. Independent Pro review found no Critical, Important or Minor issues. Rollback: images
+  `meshstead:1d18a17` and `meshstead-sandbox:1d18a17`, sandbox-account runtime
+  `localhost/meshstead-sandbox-runtime:1d18a17`, tree `~/rollback/porchlight-1d18a17`, dump
+  `/srv/porchlight/backups/meshstead-pre-0789a26.dump` (326 entries, 832K). Checked: `/` and `/healthz` 200, `/api/rooms` and
+  `/api/jobs` 401; all three containers healthy with restarts 0; dead letters 0; people/rooms/checkpoints counts unchanged at
+  3/4/29; jobs-tick and turn-baseline-expiry started; no new core errors beyond the known harmless libgssapi_krb5 line. Sandbox
+  status says protocol 5, `isolation: microvm`, every check passed and `warnings: []`. Through the real UI as test person Claude
+  in the existing private Bill deployment-test conversation, Undo showed `Undoing…`, a visible spinner, disabled Undo changes
+  and disabled Keep, then returned to Redo; Redo showed `Redoing…`, a visible spinner and a disabled button, then returned to
+  Undo. The test file and conversation remain in that private test workspace. No route, schema or boot-unit change and no reboot.
+- 2026-11-22 after deploy 17: revision `1d18a17` (microVM workspace undo/redo, PR #183). Core+sandbox deployed together after
+  the exact merged commit passed Core 2086/2086, Sandbox 439/439, Sandbox.Containers 456 pass + 6 expected skips, Web
+  2932/2932, MicroVm 259 pass + 3 expected skips, web 690/690 and typecheck. Rollback: images `meshstead:e71eae1` and
+  `meshstead-sandbox:e71eae1`, sandbox-account runtime `localhost/meshstead-sandbox-runtime:e71eae1`, tree
+  `~/rollback/porchlight-e71eae1`, dump `/srv/porchlight/backups/meshstead-pre-1d18a17.dump` (326 entries, 822K). The
+  containers were healthy, sandbox status had no preview warning, and Jeff confirmed that Undo works on APPSVR2. Deploy 18's
+  real UI check subsequently proved both Undo and Redo with their busy feedback. No schema/boot-unit change and no reboot.
 - 2026-11-22 after deploy 16: revision `e71eae1` (workspace changes/files panel and protocol 5, PRs #178-#181), sandbox still
   pinned to microVMs with the same 14 GB / 23 CPU shared cap. Core+sandbox built and deployed together. Gate on the exact merged
   commit: Core 2086/2086, Sandbox 439/439, Sandbox.Containers 456 pass + 6 expected skips, Web 2932/2932, MicroVm 232 pass + 3
