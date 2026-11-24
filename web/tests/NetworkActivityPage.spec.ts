@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import type { Room } from '@/features/chat/types'
-import type { NetworkActivity, NetworkActivityBlock, NetworkActivityRow } from '@/features/settings/networkActivityApi'
+import type { NetworkActivity, NetworkActivityBlock, NetworkActivityGitUse, NetworkActivityRow } from '@/features/settings/networkActivityApi'
 import NetworkActivityPage from '@/features/settings/pages/NetworkActivityPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
@@ -21,6 +21,15 @@ const row = (over: Partial<NetworkActivityRow> = {}): NetworkActivityRow => ({
   ...over,
 })
 
+const gitUse = (over: Partial<NetworkActivityGitUse> = {}): NetworkActivityGitUse => ({
+  kind: 'github',
+  account: 'jeffcj',
+  repository: 'octocat/hello',
+  operation: 'push',
+  requests: 2,
+  ...over,
+})
+
 const block = (over: Partial<NetworkActivityBlock> = {}): NetworkActivityBlock => ({
   id: 'b1',
   closedAt: '2030-11-27T14:02:00Z',
@@ -33,6 +42,8 @@ const block = (over: Partial<NetworkActivityBlock> = {}): NetworkActivityBlock =
   more: 0,
   moreUp: 0,
   moreDown: 0,
+  gitUses: [],
+  moreGitUses: 0,
   ...over,
 })
 
@@ -232,6 +243,64 @@ describe('NetworkActivityPage', () => {
     expect(wrapper.get('[data-error]').text()).toBe('Server Error')
     expect(wrapper.find('[data-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-block]').exists()).toBe(false)
+  })
+
+  it('a_git_use_line_names_the_kind_account_operation_and_repository_with_the_request_count', async () => {
+    const { wrapper } = await mountPage({
+      blocks: [block({ gitUses: [gitUse(), gitUse({ operation: 'fetch', requests: 1 })] })],
+      capped: false,
+    })
+
+    const lines = wrapper.findAll('[data-git-use]')
+    expect(norm(lines[0]!.text())).toBe('github · jeffcj · push · octocat/hello · 2 brokered requests')
+    expect(norm(lines[1]!.text())).toBe('github · jeffcj · fetch · octocat/hello · 1 brokered request')
+  })
+
+  it('one_brokered_request_is_said_as_one', async () => {
+    const { wrapper } = await mountPage({ blocks: [block({ gitUses: [gitUse({ requests: 1 })] })], capped: false })
+
+    const line = norm(wrapper.get('[data-git-use]').text())
+    expect(line).toContain(' · 1 brokered request')
+    expect(line).not.toContain('brokered requests')
+  })
+
+  it('the_git_uses_left_out_are_counted_with_an_explicit_line', async () => {
+    const { wrapper } = await mountPage({
+      blocks: [block({ moreGitUses: 3 }), block({ id: 'b2', moreGitUses: 1 })],
+      capped: false,
+    })
+
+    const more = wrapper.findAll('[data-more-git-uses]')
+    expect(norm(more[0]!.text())).toBe('and 3 more Git uses not listed')
+    expect(norm(more[1]!.text())).toBe('and 1 more Git use not listed')
+  })
+
+  it('a_block_with_no_git_use_shows_no_git_lines', async () => {
+    const { wrapper } = await mountPage({ blocks: [block()], capped: false })
+
+    expect(wrapper.find('[data-git-use]').exists()).toBe(false)
+    expect(wrapper.find('[data-more-git-uses]').exists()).toBe(false)
+  })
+
+  it('git_use_text_with_markup_in_it_is_shown_as_text_and_never_as_elements', async () => {
+    const { wrapper } = await mountPage({
+      blocks: [block({ gitUses: [gitUse({ account: '<b>evil</b>', repository: 'octo/<img src=x onerror=alert(1)>' })] })],
+      capped: false,
+    })
+
+    expect(norm(wrapper.get('[data-git-use]').text())).toBe(
+      'github · <b>evil</b> · push · octo/<img src=x onerror=alert(1)> · 2 brokered requests',
+    )
+    expect(wrapper.find('[data-block] b').exists()).toBe(false)
+    expect(wrapper.find('[data-block] img').exists()).toBe(false)
+  })
+
+  it('the_page_says_git_credential_use_is_kept_under_the_same_rules', async () => {
+    const { wrapper } = await mountPage({ blocks: [block()], capped: false })
+
+    const text = norm(wrapper.text())
+    expect(text).toContain('a credentialed Git attempt also names the provider, account, repository and operation')
+    expect(text).toContain('Kept for 30 days.')
   })
 
   it('keeps_the_blocks_in_the_order_the_server_sent_them', async () => {

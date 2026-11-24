@@ -34,10 +34,22 @@
     <Compile Include="..\Shared\SandboxContract\FileContract.cs" Link="Shared\SandboxContract\FileContract.cs" />
     <Compile Include="..\Shared\SandboxContract\ManifestContract.cs" Link="Shared\SandboxContract\ManifestContract.cs" />
     <Compile Include="..\Shared\SandboxContract\CheckpointContract.cs" Link="Shared\SandboxContract\CheckpointContract.cs" />
+    <!-- The credential-brokered Git contract rows (VmGitTests): the loopback smart-HTTP fixture, the real-listener rig over the
+         production broker transport, and the contract both backends run. -->
+    <Compile Include="..\Shared\TestCertificates.cs" Link="Shared\TestCertificates.cs" />
+    <Compile Include="..\Shared\TestGitServer.cs" Link="Shared\TestGitServer.cs" />
+    <Compile Include="..\Shared\GitBrokerRig.cs" Link="Shared\GitBrokerRig.cs" />
+    <Compile Include="..\Shared\GitSandboxContract.cs" Link="Shared\GitSandboxContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Sandbox.MicroVm\Meshstead.Sandbox.MicroVm.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.GuestAgent\Meshstead.GuestAgent.csproj" />
+    <!-- Test-only: the KVM contract's core side is the real listener, windows and broker (and the GitHub kind the catalog
+         validates), exactly as the Web seal rows run them. -->
+    <ProjectReference Include="..\..\src\Meshstead.Tools\Meshstead.Tools.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Plugins.GitHub\Meshstead.Plugins.GitHub.csproj" />
+    <!-- TestGitServer stands a loopback Kestrel HTTPS fixture, as the Web seal suite does through its web reference. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 </Project>

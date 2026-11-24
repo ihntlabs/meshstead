@@ -21,6 +21,7 @@ internal static class ArchitectureModel
         typeof(Meshstead.Tools.ListStore).Assembly,
         typeof(Meshstead.Turns.RunTurnHandler).Assembly,
         typeof(Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin).Assembly,
+        typeof(Meshstead.Plugins.GitHub.GitHubPlugin).Assembly,
         typeof(Program).Assembly,
     ];
 

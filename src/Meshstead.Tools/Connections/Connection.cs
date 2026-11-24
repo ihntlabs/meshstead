@@ -1,6 +1,14 @@
 namespace Meshstead.Connections;
 
 /// <summary>
+/// The one write a connect is: the new <see cref="Connection"/> (whose <see cref="Connection.SecretBlobId"/> names the new
+/// <see cref="SecretBlob"/> the op inserts with it), the id of the connection it replaces (<see cref="ReplacedId"/>, null on a
+/// first connect) and the op that lands both pairs in one commit. Built by <see cref="ConnectionStore.Replacement"/>; the op is
+/// executed by the caller's own transaction (returned from an endpoint, or run by <see cref="ConnectionStore.SaveAsync"/>).
+/// </summary>
+public sealed record ConnectionChange(Connection Connection, Guid? ReplacedId, Wolverine.Marten.IMartenOp Op);
+
+/// <summary>
 /// One person's connection of one kind in one org (a home hub on the person's network, a mail account): what it is, who owns it, where its secret may be
 /// sent, and which <see cref="SecretBlob"/> holds the secret. It holds no secret. One per org, owner and kind
 /// (<see cref="ConnectionStore.UniqueIndex"/>): connecting again replaces it. <see cref="Account"/> and <see cref="Origins"/> are bound into
@@ -29,6 +37,14 @@ public sealed class Connection
     internal SecretBinding Bind() => new(OrgId, Owner, Id, Kind, Account, Origins);
 }
 
-/// <summary>Two connections of one kind were saved for one person at the same moment, and this one lost. The route answers 409 and the card stays.</summary>
+/// <summary>
+/// Two connections of one kind were saved for one person at the same moment, and this one lost. The route answers 409 and the
+/// card stays. <see cref="Race"/> is the fixed sentence the 409 carries (Program's unique-race middleware), never the
+/// exception's text.
+/// </summary>
 public sealed class ConnectionRaceException(Exception inner)
-    : Exception("Another connection of this kind was saved for this person at the same moment.", inner);
+    : Exception(Race, inner)
+{
+    /// <summary>The fixed race sentence: the 409's title, and the message of every <see cref="ConnectionRaceException"/>.</summary>
+    public const string Race = "Another connection of this kind was saved for this person at the same moment.";
+}

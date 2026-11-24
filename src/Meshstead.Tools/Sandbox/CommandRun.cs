@@ -124,12 +124,12 @@ internal static class CommandRun
     }
 
     /// <summary>
-    /// The rules that are never covered along with another: they ask whenever they share a command (the hardline rules and force-push).
+    /// The rules that are never covered along with another: they ask whenever they share a command (the hardline rules, force-push and delete-remote).
     /// This is what keeps yolo's whole-key hardline check sound (approval modes §3.4): a combined key never holds a hardline rule, so
     /// it can never equal, or hide, one of the constants. The third hardline rule, pipe-to-shell, is deleted (on the owner's
     /// confirmation, reversing approval modes Decided 4).
     /// </summary>
-    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push"];
+    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push", "delete-remote"];
 
     /// <summary>
     /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it
@@ -165,6 +165,10 @@ internal static class CommandRun
     /// A command that connected (at least one connection, allowed or refused) also leaves one <see cref="NetworkUse"/> row, labelled with the
     /// very visibility its result gets, after the window is closed and on every path (<see cref="RecordNetworkUseAsync"/>). A command that
     /// never connected leaves none, and a row's failure never changes the result.
+    /// A run whose speaker connected a Git provider opens its window with the speaker's Git transports resolved (Task 5's
+    /// resolver: the speaker's own authority, never a model argument), and the run request carries their non-secret descriptors
+    /// (<see cref="EgressWindow.GitTransports"/>): the sandbox turns them into the command's fixed Git environment, and the
+    /// credential itself stays in core memory, attached to allowlisted requests by the broker alone.
     /// A command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4), in a private
     /// chat or a shared room: the org's one switch is the owner's dial for both (owner ruling, 2026-11-18). The store mark (a workspace
     /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
@@ -185,9 +189,15 @@ internal static class CommandRun
         Visibility? visibility = null;
         try
         {
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct);
+            // The window resolves the speaker's Git transports (Task 5's resolver: the speaker's authority only) before the run
+            // carries their non-secret descriptors: the sandbox turns them into the command's fixed Git environment, and the
+            // broker attaches the credential in core memory. No connection resolves no descriptor and the run is exactly what
+            // it always was, so anonymous Git stays available.
+            var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ct);
             answered = await sandbox.RunAsync(workspace.Key,
-                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds), ct);
+                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
+                    GitTransports: window.GitTransports.Count > 0 ? window.GitTransports : null), ct);
         }
         catch (SandboxUnavailableException e)
         {

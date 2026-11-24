@@ -30,6 +30,8 @@ public class NetworkLineTests
             "Network: files.test:443 ↓ 512 B ↑ 0 B, cut when the command ended"),
         ["cut when switched off"] = (Of(Allowed("files.test", 0, 512, count: 2, cut: EgressEnd.SwitchedOff)),
             "Network: files.test:443 ↓ 512 B ↑ 0 B (2 connections), cut when workspace network was turned off"),
+        ["cut when its Git connection was revoked"] = (Of(Allowed("git.test", 0, 512, cut: EgressEnd.ConnectionRevoked)),
+            "Network: git.test:443 ↓ 512 B ↑ 0 B, cut when its Git connection was revoked"),
         ["closed and idle ends need no note"] = (Of(Allowed("a.test", 1, 1, cut: EgressEnd.Closed), Allowed("b.test", 1, 1, cut: EgressEnd.Idle)),
             "Network: a.test:443 ↓ 1 B ↑ 1 B · b.test:443 ↓ 1 B ↑ 1 B"),
         ["refused, with its figure"] = (Of(Refused("files.test", 80, EgressRefusal.Port, 80), Refused("files.test", 443, EgressRefusal.TooMany, 64, count: 3)),

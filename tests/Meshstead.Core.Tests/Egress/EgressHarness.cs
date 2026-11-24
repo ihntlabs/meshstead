@@ -1,10 +1,13 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Net.Http;
 using System.Net.Sockets;
 using System.Text;
+using Meshstead.Connections;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Meshstead.Tools;
+using Meshstead.Tools.Git;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -44,16 +47,18 @@ internal sealed class EgressHarness : IAsyncDisposable
     private readonly TcpListener _server = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
 
-    private EgressHarness(EgressOptions options, TimeProvider time, EgressPeers? peers, IReadOnlyList<string> held)
+    private EgressHarness(EgressOptions options, TimeProvider time, EgressPeers? peers, IReadOnlyList<string> held, IReadOnlyList<IGitConnectionKind>? git)
     {
         Options = options;
         Peers = peers ?? new(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"),
             TimeProvider.System);
         Time = time;
         Windows = new EgressWindows(Policies, [new EgressTokenSecret(Microsoft.Extensions.Options.Options.Create(options)), new HeldSecrets(held)],
-            WindowsLog, time);
+            WindowsLog, time, git is { Count: > 0 } providers ? new GitProviderCatalog(providers) : null);
+        Upstream = new StubGitUpstream();
         Listener = new EgressListener(Windows, Peers, Resolver, ComposeFloor, new EgressDial(Dial.DialAsync),
-            Microsoft.Extensions.Options.Options.Create(options), time, ListenerLog);
+            Microsoft.Extensions.Options.Options.Create(options), time, ListenerLog,
+            new GitHttpBroker(Upstream, time));
     }
 
     public EgressOptions Options { get; }
@@ -70,14 +75,16 @@ internal sealed class EgressHarness : IAsyncDisposable
     public RecordingLogger<EgressListener> ListenerLog { get; } = new();
     public EgressWindows Windows { get; }
     public EgressListener Listener { get; }
+    /// <summary>The broker's upstream in this harness: a stub the tests queue answers on and inspect requests on; nothing real is reached.</summary>
+    public StubGitUpstream Upstream { get; }
     public IPEndPoint Endpoint => (IPEndPoint)_server.LocalEndpoint;
 
     public static async Task<EgressHarness> StartAsync(Action<EgressOptions>? configure = null, TimeProvider? time = null, EgressPeers? peers = null,
-        params string[] held)
+        IReadOnlyList<IGitConnectionKind>? git = null, params string[] held)
     {
         var options = new EgressOptions { Token = Token };
         configure?.Invoke(options);
-        var harness = new EgressHarness(options, time ?? TimeProvider.System, peers, held);
+        var harness = new EgressHarness(options, time ?? TimeProvider.System, peers, held, git);
         harness.Resolver.Seed("pypi.test", Public);
         await harness.Dial.StartAsync();
         harness._server.Start();
@@ -103,6 +110,14 @@ internal sealed class EgressHarness : IAsyncDisposable
     /// <summary>A window for one command of <paramref name="key"/> in <paramref name="room"/>, as <c>CommandRun</c> opens one.</summary>
     public Task<EgressWindow> OpenAsync(string? key = null, RoomId? room = null, OrgId? org = null) =>
         Windows.OpenAsync(key ?? Person, org ?? Org, room ?? Private, CancellationToken.None);
+
+    /// <summary>
+    /// A window that resolved its Git transports as <paramref name="resolveGit"/> answers, as a command carrying Git transport
+    /// descriptors opens one (Task 5). The resolver may block: the window is registered pending before it runs.
+    /// </summary>
+    public Task<EgressWindow> OpenGitAsync(Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, string? key = null,
+        RoomId? room = null, OrgId? org = null) =>
+        Windows.OpenAsync(key ?? Person, org ?? Org, room ?? Private, resolveGit, CancellationToken.None);
 
     public static string Preamble(string key, string host, int port = 443, string kind = "CONNECT", string token = Token) =>
         $"{EgressWire.Version} {token} {key} {kind} {host} {port}\n";
@@ -205,6 +220,8 @@ internal sealed class LoopbackDial : IAsyncDisposable
 
     public ConcurrentQueue<IPEndPoint> Calls { get; } = new();
     public TaskCompletionSource? Hold { get; set; }
+    /// <summary>When true, a dial waits for its own cancellation and throws with it, as a dial obeying a cut would.</summary>
+    public bool ObeyCancellation { get; set; }
     /// <summary>Upstream connections the gate closed (the upstream read their end).</summary>
     public int Closed => Volatile.Read(ref _closed);
     public long Received => Interlocked.Read(ref _received);
@@ -219,6 +236,7 @@ internal sealed class LoopbackDial : IAsyncDisposable
     public async ValueTask<Stream> DialAsync(IPEndPoint endpoint, CancellationToken ct)
     {
         Calls.Enqueue(endpoint);
+        if (ObeyCancellation) await Task.Delay(Timeout.InfiniteTimeSpan, ct); // throws with the cut's cancellation
         if (Hold is { } hold) await hold.Task;
         if (!endpoint.Equals(new IPEndPoint(EgressHarness.Public, 443))) throw new SocketException((int)SocketError.ConnectionRefused);
         var client = new TcpClient();
@@ -298,5 +316,120 @@ internal static class Eventually
             if (DateTime.UtcNow > until) throw new TimeoutException($"Not true within 10 s: {what}");
             await Task.Delay(10);
         }
+    }
+}
+
+/// <summary>
+/// The broker's upstream in tests: records every request it is given (a header snapshot taken synchronously, before the broker
+/// disposes the request) and answers from a queue the test fills. <see cref="HoldCreate"/> parks the broker between its head's
+/// validation and the signing step (a cut released there is the pre-sign seam). Nothing real is reached.
+/// </summary>
+internal sealed class StubGitUpstream : IGitUpstreamTransport
+{
+    public sealed record Seen(string Method, string Uri, Version Version, HttpVersionPolicy VersionPolicy, IReadOnlyList<string> Headers,
+        string? Authorization, long? ContentLength, string? ContentEncoding);
+
+    private readonly object _gate = new();
+    private readonly List<Seen> _requests = [];
+    private readonly List<Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>> _answers = [];
+    private int _next;
+    private int _sends;
+
+    /// <summary>Set before the connection starts: <see cref="Create"/> signals this, then blocks on <see cref="HoldCreate"/>.</summary>
+    public TaskCompletionSource? Created { get; set; }
+
+    /// <summary>When set, <see cref="Create"/> blocks until it completes (the cut lands while the broker is at the pre-sign seam).</summary>
+    public TaskCompletionSource? HoldCreate { get; set; }
+
+    /// <summary>Set before the connection starts: signalled when a send BEGINS, before its request is recorded - the gate for
+    /// rows that must park the exchange before the upstream sees any request bytes.</summary>
+    public TaskCompletionSource? SendAttempted { get; set; }
+
+    /// <summary>When set, every send blocks on it AFTER <see cref="SendAttempted"/> signals and BEFORE the request is recorded,
+    /// so a cut released while the send is parked proves no signed request ever reaches the upstream.</summary>
+    public TaskCompletionSource? HoldSend { get; set; }
+
+    public int Sends => Volatile.Read(ref _sends);
+
+    public IReadOnlyList<Seen> Requests { get { lock (_gate) return [.. _requests]; } }
+
+    public void Answer(HttpResponseMessage response) => Answer((_, _) => Task.FromResult(response));
+
+    public void Answer(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer)
+    {
+        lock (_gate) _answers.Add(answer);
+    }
+
+    public HttpMessageHandler Create()
+    {
+        Created?.TrySetResult();
+        if (HoldCreate is { } hold) hold.Task.GetAwaiter().GetResult();
+        return new Handler(this);
+    }
+
+    private sealed class Handler(StubGitUpstream owner) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            owner.SendAttempted?.TrySetResult(); // the send began: parked here, before any request byte is recorded
+            // Cooperative like any real transport: a cancelled caller aborts the parked send. The
+            // gate holds until the test releases it or the caller's cancellation fires.
+            if (owner.HoldSend is { } hold) await hold.Task.WaitAsync(cancellationToken);
+            Interlocked.Increment(ref owner._sends);
+            var headers = request.Headers.SelectMany(h => h.Value.Select(v => $"{h.Key}: {v}"))
+                .Concat(request.Content?.Headers.SelectMany(h => h.Value.Select(v => $"{h.Key}: {v}")) ?? [])
+                .ToList();
+            lock (owner._gate)
+                owner._requests.Add(new(request.Method.Method, request.RequestUri!.ToString(), request.Version,
+                    request.VersionPolicy, headers, request.Headers.Authorization?.ToString(),
+                    request.Content?.Headers.ContentLength, request.Content?.Headers.ContentEncoding?.ToString()));
+            Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> answer;
+            lock (owner._gate)
+            {
+                if (owner._next >= owner._answers.Count) throw new InvalidOperationException("the test queued no upstream answer");
+                answer = owner._answers[owner._next++];
+            }
+            return await answer(request, cancellationToken);
+        }
+    }
+}
+
+/// <summary>Two connected loopback streams: <see cref="Served"/> is the side a gate or broker serves, <see cref="Peer"/> the test's side.</summary>
+internal sealed class LoopbackPair : IDisposable
+{
+    private readonly TcpClient _served, _peer;
+
+    private LoopbackPair(TcpClient served, TcpClient peer)
+    {
+        _served = served;
+        _peer = peer;
+        // Each side owns its socket through its stream: whoever disposes the stream closes the connection for the peer.
+        Served = new NetworkStream(served.Client, ownsSocket: true);
+        Peer = new NetworkStream(peer.Client, ownsSocket: true);
+    }
+
+    public NetworkStream Served { get; }
+    public NetworkStream Peer { get; }
+
+    /// <summary>The peer's half of the conversation is done: the served side's reads see an orderly end at once.</summary>
+    public void PeerDone() => _peer.Client.Shutdown(SocketShutdown.Send);
+
+    public static async Task<LoopbackPair> StartAsync()
+    {
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var peer = new TcpClient();
+        await peer.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
+        var served = await listener.AcceptTcpClientAsync();
+        listener.Stop();
+        return new(served, peer);
+    }
+
+    public void Dispose()
+    {
+        Served.Dispose();
+        Peer.Dispose();
+        _served.Dispose();
+        _peer.Dispose();
     }
 }

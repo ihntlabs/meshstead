@@ -40,8 +40,9 @@ public partial class LayoutTests
     [InlineData("Meshstead.Agent", "Meshstead.Core,Meshstead.Messages")]
     [InlineData("Meshstead.Tools", "Meshstead.Core,Meshstead.Messages,Meshstead.SandboxProtocol")]
     [InlineData("Meshstead.Identity", "")]
-    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Plugins.HomeAssistant,Meshstead.Tools")]
+    [InlineData("Meshstead.Web", "Meshstead.Agent,Meshstead.Identity,Meshstead.Plugins.GitHub,Meshstead.Plugins.HomeAssistant,Meshstead.Tools")]
     [InlineData("Meshstead.Plugins.HomeAssistant", "Meshstead.Abstractions")]
+    [InlineData("Meshstead.Plugins.GitHub", "Meshstead.Abstractions")]
     [InlineData("Meshstead.SandboxProtocol", "")]
     [InlineData("Meshstead.Sandbox", "Meshstead.Sandbox.Abstractions,Meshstead.Sandbox.Containers,Meshstead.Sandbox.MicroVm,Meshstead.SandboxProtocol")]
     public void modules_reference_only_what_they_may(string project, string allowed)

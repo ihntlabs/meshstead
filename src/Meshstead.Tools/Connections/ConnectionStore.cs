@@ -30,6 +30,45 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     public async Task<Connection> SaveAsync(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
         CancellationToken ct)
     {
+        // The candidate is prepared and sealed before any session opens: what the store can refuse (a bad kind, secret or
+        // origins, no key) is refused without the database being asked anything, exactly as this method always behaved.
+        var prepared = Prepare(org, owner, kind, account, origins, secret);
+        await using var session = store.LightweightSession();
+        var earlier = await session.Query<Connection>()
+            .Where(c => c.OrgId == org.Value && c.Owner == owner.Value && c.Kind == kind.Id)
+            .SingleOrDefaultAsync(ct);
+        prepared.Op(earlier).Execute(session);
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception e) when (StoreRaces.IsUniqueViolationOn(e, UniqueIndex))
+        {
+            throw new ConnectionRaceException(e);
+        }
+        return prepared.Connection;
+    }
+
+    /// <summary>
+    /// The one write a connect is: seals <paramref name="secret"/> under the new connection and builds the op that deletes
+    /// <paramref name="earlier"/> and its blob (when one is given) and inserts the new pair, so a replacement lands in one commit
+    /// and the unique index still refuses a same-kind race. Pure: it writes nothing; the caller executes the op in its own
+    /// transaction (an endpoint returns it, <see cref="SaveAsync"/> executes it). Everything <see cref="SaveAsync"/> checks and
+    /// seals is checked and sealed here, so the two never disagree, and the candidate is prepared before the earlier row is read.
+    /// </summary>
+    /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical.</exception>
+    /// <exception cref="InvalidOperationException">There is no secrets key, or one of a catalog kind's hosts is not a host.</exception>
+    public ConnectionChange Replacement(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
+        Connection? earlier)
+    {
+        var prepared = Prepare(org, owner, kind, account, origins, secret);
+        return new ConnectionChange(prepared.Connection, earlier?.Id, prepared.Op(earlier));
+    }
+
+    // Everything a save can be refused for, checked and sealed with no database in sight: what SaveAsync and Replacement share,
+    // so the two never disagree about what a candidate is. Throws exactly what SaveAsync always threw, before it asks anything.
+    private Prepared Prepare(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret)
+    {
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(secret);
@@ -47,27 +86,21 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
             Id = connection.SecretBlobId, OrgId = connection.OrgId, Owner = connection.Owner, CreatedAt = connection.ConnectedAt,
             WrapNonce = sealedSecret.WrapNonce, WrappedDek = sealedSecret.WrappedDek, PayloadNonce = sealedSecret.PayloadNonce, Payload = sealedSecret.Payload,
         };
+        return new Prepared(connection, blob);
+    }
 
-        await using var session = store.LightweightSession();
-        var earlier = await session.Query<Connection>()
-            .Where(c => c.OrgId == org.Value && c.Owner == owner.Value && c.Kind == kind.Id)
-            .SingleOrDefaultAsync(ct);
-        if (earlier is not null)
-        {
-            session.Delete(earlier);
-            session.Delete<SecretBlob>(earlier.SecretBlobId);
-        }
-        session.Insert(blob);
-        session.Insert(connection);
-        try
-        {
-            await session.SaveChangesAsync(ct);
-        }
-        catch (Exception e) when (StoreRaces.IsUniqueViolationOn(e, UniqueIndex))
-        {
-            throw new ConnectionRaceException(e);
-        }
-        return connection;
+    /// <summary>A save's candidate: the sealed connection and its blob, and the op that lands the replacement.</summary>
+    private sealed record Prepared(Connection Connection, SecretBlob Blob)
+    {
+        public IMartenOp Op(Connection? earlier) => new ReplacementOp(Connection, Blob, earlier);
+    }
+
+    /// <summary>The owner's connection of <paramref name="connectionId"/> in <paramref name="org"/>, or null: there is none, or it is not the owner's.</summary>
+    public async Task<Connection?> FindAsync(OrgId org, PersonId owner, Guid connectionId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var connection = await q.LoadAsync<Connection>(connectionId, ct);
+        return connection is not null && connection.OrgId == org.Value && connection.Owner == owner.Value ? connection : null;
     }
 
     /// <summary>The owner's connection of <paramref name="kind"/> in <paramref name="org"/>, or null.</summary>
@@ -127,6 +160,22 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
 
     /// <summary>The write an endpoint returns to remove <paramref name="connection"/>: the record and its blob, in the endpoint's one commit.</summary>
     public static IMartenOp RemoveOp(Connection connection) => new Removal(connection.Id, connection.SecretBlobId);
+
+    // What Replacement returns: the earlier pair (when there is one) and the new pair in one unit of work, so a replace is one
+    // commit and a failed one leaves the first pair standing.
+    private sealed class ReplacementOp(Connection connection, SecretBlob blob, Connection? earlier) : IMartenOp
+    {
+        public void Execute(IDocumentSession session)
+        {
+            if (earlier is not null)
+            {
+                session.Delete(earlier);
+                session.Delete<SecretBlob>(earlier.SecretBlobId);
+            }
+            session.Insert(blob);
+            session.Insert(connection);
+        }
+    }
 
     private sealed class Removal(Guid connectionId, Guid blobId) : IMartenOp
     {

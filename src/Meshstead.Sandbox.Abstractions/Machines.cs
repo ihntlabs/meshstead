@@ -274,11 +274,14 @@ public interface IMachineBackend
 
     /// <summary>
     /// Phase one of an exec, under <paramref name="budget"/>: the machine takes the command as <paramref name="user"/> and starts
-    /// nothing. Its environment is the machine's (<see cref="MachineProfile"/>'s variables). A machine that refuses it (not running,
-    /// gone) is <see cref="MachineExecRefusedException"/>; the budget running out is <see cref="OperationCanceledException"/>; anything
+    /// nothing. Its environment is the machine's (<see cref="MachineProfile"/>'s variables); <paramref name="extraEnvironment"/>,
+    /// when given, is fixed text of the service's own making appended to it on this one exec, and null asks for exactly the
+    /// machine's, as every exec before it had. A machine that refuses it (not running, gone) is
+    /// <see cref="MachineExecRefusedException"/>; the budget running out is <see cref="OperationCanceledException"/>; anything
     /// else is the error it was. Phase two is <see cref="IPendingExec.StartAsync"/>, under the request's deadline.
     /// </summary>
-    Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget);
+    Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget,
+        IReadOnlyList<string>? extraEnvironment);
 
     /// <summary>Whether the machine is gone or no longer running. Throws when the backend cannot say within its bound.</summary>
     Task<bool> IsGoneAsync(string id, CancellationToken ct);

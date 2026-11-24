@@ -59,6 +59,21 @@ public enum EgressRefusal
     BadRequest,
     /// <summary>The host, or the core, did not answer in time. Its figure is the seconds waited.</summary>
     Unreachable,
+    /// <summary>
+    /// A connected Git provider's credential is unavailable (its secret no longer opens, its connection was revoked, or the store
+    /// could not be read): the person reconnects it in Settings, Connections. Fixed text only; nothing of the credential or the provider.
+    /// </summary>
+    GitUnavailable,
+    /// <summary>
+    /// Concurrent commands of the workspace disagree about the Git credential (a command is still resolving, a window names no
+    /// descriptor next to one that does, or the windows name different connections): trying again when the other command ends may help.
+    /// </summary>
+    GitAmbiguous,
+    /// <summary>
+    /// A brokered connection carried a request that is not one of the allowlisted Git smart-HTTP operations: nothing was forwarded.
+    /// The broker (not this gate) makes this refusal.
+    /// </summary>
+    GitRefused,
 }
 
 /// <summary>
@@ -207,6 +222,9 @@ public static class EgressWire
             EgressRefusal.TooMany => $"{figure} connections were already open in this workspace",
             EgressRefusal.BadRequest => "the proxy request couldn't be read",
             EgressRefusal.Unreachable => $"it could not be reached within {figure} seconds",
+            EgressRefusal.GitUnavailable => "git credentials are unavailable; reconnect in Settings > Connections",
+            EgressRefusal.GitAmbiguous => "another command makes the git credential ambiguous; try again when it ends",
+            EgressRefusal.GitRefused => "the request is not an allowlisted Git smart-HTTP operation",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

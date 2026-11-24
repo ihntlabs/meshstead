@@ -1,5 +1,8 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.Tools.Git;
 
 namespace Meshstead.Core.Tests.Egress;
 
@@ -49,6 +52,37 @@ public class NetworkUseRowTests
             "pypi.test:443   x4 up 9000 down 3100000 CommandEnded",
             "192.168.1.20:4430 Port 4430 x1 up 0 down 0 ",
         ]);
+    }
+
+    /// <summary>The record's Git uses land on the row as they are, with the overflow count: built, not stored, by the same <see cref="NetworkUseStore.Of"/>.</summary>
+    [Fact]
+    public void the_records_git_uses_land_on_the_row_themselves()
+    {
+        var id = Guid.NewGuid();
+        var record = new EgressRecord(1, 0, 10, 20,
+            [new EgressRow("github.com", 443, EgressAnswer.Ok, 1, 10, 20, null)], 0,
+            [new GitUse("github", id, "octocat", "octo/hello", GitOperation.Push, 2)], 3);
+
+        var use = NetworkUseStore.Of(Ctx, record, Visibility.Of(Scope.Person(Ctx.Speaker)), At);
+
+        use.GitUses.ShouldBe([new GitUse("github", id, "octocat", "octo/hello", GitOperation.Push, 2)]);
+        use.MoreGitUses.ShouldBe(3);
+    }
+
+    /// <summary>A document written before the Git fields existed (neither in its JSON) reads with none: the defaults are the empty list and zero.</summary>
+    [Fact]
+    public void a_network_use_written_before_git_fields_reads_with_none()
+    {
+        var row = NetworkUseStore.Of(Ctx, new EgressRecord(1, 0, 10, 20,
+            [new EgressRow("pypi.test", 443, EgressAnswer.Ok, 1, 10, 20, null)], 0), Visibility.Of(Scope.Person(Ctx.Speaker)), At);
+        var without = JsonNode.Parse(JsonSerializer.Serialize(row))!.AsObject();
+        without.Remove(nameof(NetworkUse.GitUses));
+        without.Remove(nameof(NetworkUse.MoreGitUses));
+
+        var read = JsonSerializer.Deserialize<NetworkUse>(without.ToJsonString())!;
+
+        read.GitUses.ShouldBeEmpty();
+        read.MoreGitUses.ShouldBe(0);
     }
 
     /// <summary>A row names its refusal and its cut by name: the names are what a stored row means, so they never change.</summary>

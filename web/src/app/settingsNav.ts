@@ -1,4 +1,4 @@
-import { Activity, Box, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
+import { Activity, Box, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 import { nouns, sentenceCase } from '@/shared/nouns'
 
@@ -7,6 +7,7 @@ export type SettingsLink = { to: string; label: string; icon: Component }
 /** Settings that belong to the signed-in person only. */
 export const personalLinks: SettingsLink[] = [
   { to: '/settings/approvals', label: 'Always allowed', icon: ShieldCheck },
+  { to: '/settings/connections', label: 'Connections', icon: Cable },
   { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
   { to: '/settings/network', label: 'Network activity', icon: Globe },
 ]

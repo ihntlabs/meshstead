@@ -679,6 +679,37 @@ Requests' paths, query strings and user agents are dropped. Logs are not exporte
 `web_fetch`) and database commands are not traced, and no call out carries a trace id. Treat the collector as holding
 operational data: ids and timings, enough to tell when someone used Meshstead, though not what they said.
 
+## Git through a connected provider
+
+An agent clones, fetches and pushes a private Git repository without the token ever entering the workspace. The person
+the agent is answering, in a shared room as in a private chat, connects the provider in **Settings → Connections**: for GitHub, a fine-grained personal access
+token made in GitHub (Settings → Developer settings → Personal access tokens → Fine-grained tokens). Give it access only
+to the repositories the agent needs: **Contents: Read-only** for clone and fetch, and **Contents: Read and write** when
+push is wanted. The token is stored sealed on the server and never shown again; removing the connection removes it.
+
+- **Ordinary Git.** Commands run as typed (`git clone https://github.com/owner/repo ...`). The workspace rewrites only the
+  transport, to its own proxy; the core attaches the credential to the provider's allowlisted smart-HTTP requests over
+  freshly verified TLS. Saved remotes stay `https://`; the token is never in the workspace's files, environment, commands
+  or output.
+- **The token's scope is the whole grant.** While a command runs, any process in that workspace (another member's too, in
+  a shared room) can use the connection for any repository the token itself reaches. Meshstead does not narrow what the
+  token allows.
+- **What is not covered.** Git LFS is refused while a provider is connected, rather than silently falling back to anonymous
+  access. `sudo git` runs without the connection: sudo drops the command's fixed Git environment, so type plain `git` and
+  use sudo only for the steps that need it. Public repositories keep working anonymously with no connection at all, and
+  every other network rule is unchanged.
+- **The audit.** **Settings → Network activity** records a brokered Git use as the provider, the account, the operation and
+  the repository, with a request count: an attempt the broker made, never proof that Git accepted a ref or a push completed.
+  A command's `Network:` line shows the host and the verdict only. Removing the connection stops new uses at once; the
+  removal itself is not recorded.
+- **Destructive pushes.** A push the command shows as forced, or as deleting branches or tags (`--delete`, `--mirror`,
+  `--prune`, `:branch`), asks first. The card reads the command's text, so a push inside a script or Git configuration is not
+  seen: protect branches at the provider.
+- **Deployment.** Core and sandbox service move together: the sandbox protocol that carries the non-secret Git transport
+  descriptors is versioned, and a core ahead of its sandbox refuses the Git run instead of downgrading it. Deploying this
+  needs no host change, no TLS-intercepting proxy CA, no host folder mount and no host Git binary: the credential stays in
+  core memory and the broker speaks to the provider over verified TLS.
+
 ## The sandbox
 
 A third container, `sandbox`, drives a **rootless Podman** owned by an unprivileged host user. Each workspace gets

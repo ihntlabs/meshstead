@@ -227,6 +227,32 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheInstallHoldsBlobs(0);
     }
 
+    /// <summary>
+    /// A save the store can refuse on its own is refused before the store is asked anything: the candidate is prepared and
+    /// sealed (or refused) before any session opens, so a database that answers nothing changes nothing. Each row saves through
+    /// a store whose database is unreachable and expects the refusal the store documents - a database error, a null reference or
+    /// a slow stall instead means the store asked the database first.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | saving                          | refused                  |
+        | no kind                         | ArgumentNullException    |
+        | an empty secret                 | ArgumentException        |
+        | origins that do not fit the kind| ArgumentException        |
+        | no secrets key                  | InvalidOperationException|
+        """)]
+    public async Task a_save_the_store_refuses_is_refused_before_the_database_is_asked_anything(string saving, string refused)
+    {
+        // Given a member with no connection
+        await AMemberWithNoConnections();
+
+        // When the member saves through a store whose database answers nothing
+        await TheMemberSavesWithOnAStoreThatAnswersNothing(saving);
+
+        // Then the save was refused as the row says, before the database was asked anything
+        TheSaveWasRefusedWith(refused);
+    }
+
     // ---------------------------------------------------------------- Who finds what
 
     /// <summary>A connection is found for its org, its owner and its kind, and for no other combination.</summary>
@@ -526,12 +552,25 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             _ => throw new ArgumentOutOfRangeException(nameof(situation), situation, "no such situation"),
         });
 
-    [When("the member connects on an install with no secrets key")]
+    [When("the member saves on an install with no secrets key")]
     public Task TheMemberConnectsWithNoSecretsKey() =>
         ActAsync("the member connects with no secrets key", async () =>
         {
             var store = new ConnectionStore(F.Host.DocumentStore(), TestKeys.None());
             await store.SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, CancellationToken.None);
+        });
+
+    [When("the member saves with {saving}, on a store whose database answers nothing")]
+    public Task TheMemberSavesWithOnAStoreThatAnswersNothing(string saving) =>
+        ActAsync("the member saves through a store that answers nothing", () => saving switch
+        {
+            // Every row but the last carries a key that passes, so each refusal is the row's own; the dead database can only be
+            // reached by a save that asks it before the candidate is prepared.
+            "no kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), null!, "Home", [OriginOf(Lan)], Token, CancellationToken.None),
+            "an empty secret" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], "", CancellationToken.None),
+            "origins that do not fit the kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan), OriginOf("http://10.0.0.21:8123")], Token, CancellationToken.None),
+            "no secrets key" => new ConnectionStore(DeadStore(), TestKeys.None()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, CancellationToken.None),
+            _ => throw new ArgumentOutOfRangeException(nameof(saving), saving, "no such saving"),
         });
 
     [When("the member saves twice at the same moment, the first held until the second has committed")]
@@ -797,6 +836,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         {
             "none" => null,
             "ArgumentException" => typeof(ArgumentException),
+            "ArgumentNullException" => typeof(ArgumentNullException),
             "InvalidOperationException" => typeof(InvalidOperationException),
             "ConcurrencyException" => typeof(JasperFx.ConcurrencyException),
             _ => throw new ArgumentOutOfRangeException(nameof(refused), refused, "no such refusal"),
@@ -812,6 +852,12 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             try { await act(); }
             catch (Exception e) { _refusal = e; }
         });
+
+    /// <summary>A document store whose database answers nothing (TEST-NET-1, one-second connect timeout): any save that asks it
+    /// anything fails as a database error, so a row that sees the store's own refusal proved it never asked.</summary>
+    private static IDocumentStore DeadStore() =>
+        DocumentStore.For(options => options.Connection(
+            "Host=192.0.2.1;Database=meshstead_unreachable;Username=meshstead;Password=meshstead;Timeout=1;Maximum Pool Size=1"));
 
     private async Task SaveAsync(Guid member, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string token, Guid? org = null) =>
         _ = await UsingStoreAsync(async s => await s.SaveAsync(new OrgId(org ?? _org), new PersonId(member), kind, account, origins, token, CancellationToken.None));

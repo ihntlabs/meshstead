@@ -111,14 +111,15 @@ internal sealed class VmRig : IAsyncDisposable
     /// launcher, the system clock, and the real KVM probe with the account's kvm group.
     /// </summary>
     public static async Task<VmRig> KvmAsync(KvmFixture kvm, IRunnerDelays? delays = null, string? prefix = null, Action<SandboxSettings>? change = null,
-        string? vmDirectory = null, bool cleanUp = true)
+        string? vmDirectory = null, bool cleanUp = true, ILogger<EgressSockets>? egressLog = null)
     {
         var vm = vmDirectory ?? kvm.VmDirectory;
         var settings = NewSettings(Path.GetDirectoryName(vm)!, vm, prefix ?? NewPrefix());
         settings.MemoryMb = 1024;
         settings.KvmGid = KvmGid();
         change?.Invoke(settings);
-        var rig = await StartAsync(settings, new RecordingLauncher(new VmmLauncher()), TimeProvider.System, delays, s => KvmProbe.Check(s.KvmGid), ownFolder: false);
+        var rig = await StartAsync(settings, new RecordingLauncher(new VmmLauncher()), TimeProvider.System, delays, s => KvmProbe.Check(s.KvmGid), ownFolder: false,
+            egressLog: egressLog);
         rig.CleanUp = cleanUp;
         return rig;
     }
@@ -159,11 +160,12 @@ internal sealed class VmRig : IAsyncDisposable
     }
 
     private static async Task<VmRig> StartAsync(SandboxSettings settings, RecordingLauncher launcher, TimeProvider time, IRunnerDelays? delays,
-        Func<SandboxSettings, string?>? kvm, bool ownFolder, BackendChoice? choice = null, Func<string, long>? freeBytes = null)
+        Func<SandboxSettings, string?>? kvm, bool ownFolder, BackendChoice? choice = null, Func<string, long>? freeBytes = null,
+        ILogger<EgressSockets>? egressLog = null)
     {
         MicroVmSettings.Problems(settings).ShouldBeEmpty("the rig's settings");
         var options = Options.Create(settings);
-        var egress = new EgressSockets(options, new VmEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        var egress = new EgressSockets(options, new VmEgressPlacement(settings), TimeProvider.System, egressLog ?? NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var log = new LogLines();
         var runner = new MicroVmSandboxRunner(options, egress, delays ?? new NoRunnerDelays(), time, new TestMicroVmHost(launcher, kvm, freeBytes: freeBytes), log, choice);

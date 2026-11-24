@@ -44,6 +44,8 @@ public sealed class RealSandbox : IAsyncLifetime
     public ISandboxClient Client { get; private set; } = null!;
     /// <summary>The started host: a test that talks to the service directly (not through <see cref="Client"/>) uses its server.</summary>
     public IAlbaHost Host => _host ?? throw new InvalidOperationException("The real sandbox has not started.");
+    /// <summary>Everything the sandbox service logged: the proxy-side sink the seal rows scan (the fixture clears no logs).</summary>
+    public CapturedLogs SandboxLogs { get; } = new();
     /// <summary>The engine the sandbox runs on (a row copies a nested image into a machine with it).</summary>
     public IDockerClient Docker => _docker ?? throw new InvalidOperationException("The real sandbox has not started.");
     /// <summary>
@@ -69,7 +71,7 @@ public sealed class RealSandbox : IAsyncLifetime
         await SandboxImageBuild.EnsureAsync(_docker, Path.Combine(RepoRoot(), "deploy"));
 
         var builder = SandboxHost.CreateBuilder(HostArgs(Prefix, endpoint, core: EgressCore));
-        builder.Logging.ClearProviders();
+        builder.Logging.ClearProviders().AddProvider(SandboxLogs);
         _host = await AlbaHost.For(builder, SandboxHost.Configure);
 
         var http = new HttpClient(new MachineHeaderHandler(new FlagsOf(this)) { InnerHandler = _host.Server.CreateHandler() })

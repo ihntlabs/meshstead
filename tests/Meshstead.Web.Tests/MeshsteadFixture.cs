@@ -38,6 +38,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestWebFetch WebFetch { get; } = new();
     /// <summary>The service on the LAN a connection reaches: the production connection transport over a scripted lookup and a loopback dial.</summary>
     public HomeAssistant.FakeHa Ha { get; } = new();
+    /// <summary>The GitHub API a connection's candidate check reaches in the test host: a scripted arm of the connection transport.</summary>
+    public Connections.GitHubApiStub GitHubApi { get; } = new();
     /// <summary>The search service <c>web_search</c> reaches: every request recorded, every answer scripted.</summary>
     public TestSearch Search { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
@@ -155,8 +157,15 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.ConfigureMarten(o => o.Listeners.Add(OutageGate));
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
-                // A connection's transport: the production one, held to the host's floor, with a scripted lookup and a dial that lands on loopback.
-                services.AddSingleton<Meshstead.Connections.IConnectionTransport>(sp => Ha.TransportOver(sp.GetRequiredService<GuardFloor>()));
+                // A connection's transport: the production one, held to the host's floor, with a scripted lookup and a dial that lands on loopback,
+                // with the scripted GitHub API arm in front of it (the GitHub catalog kind checks over https, which the loopback server
+                // does not terminate).
+                services.AddSingleton<Meshstead.Connections.IConnectionTransport>(sp =>
+                {
+                    // The arm wraps the guarded transport, which exists only once the container builds it.
+                    GitHubApi.Fallback = Ha.TransportOver(sp.GetRequiredService<GuardFloor>()).Create;
+                    return GitHubApi;
+                });
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -237,6 +246,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Transient = false;
         WebFetch.Reset();
         Ha.Reset();
+        GitHubApi.Reset();
         Search.Reset();
         Sandbox.Reset();
         ListGate.Disarm();

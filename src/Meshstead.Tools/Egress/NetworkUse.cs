@@ -1,3 +1,5 @@
+using Meshstead.Tools.Git;
+
 namespace Meshstead.Tools;
 
 /// <summary>
@@ -8,8 +10,10 @@ namespace Meshstead.Tools;
 /// keeps the rows of their own person-scope commands after leaving the room the command ran in (egress design 3.2).
 /// <para>
 /// Never kept: a URL, path, query, header or body (the gate cannot see them under CONNECT), a chat's title, the workspace's key, any
-/// of the command's text or output, and a host name that carries a key (<see cref="NetworkUseRow.Host"/> is null for one). Read and
-/// written only by <see cref="NetworkUseStore"/>; deleted with its chat (<c>ThreadId</c>) or room (<c>RoomId</c>) and by the prune.
+/// of the command's text or output, and a host name that carries a key (<see cref="NetworkUseRow.Host"/> is null for one). A Git-use
+/// entry keeps the provider kind, connection id, account login and owner/repository the request named - never the credential or any
+/// part of it, and never in a console log, span or message. Read and written only by <see cref="NetworkUseStore"/>; deleted with its
+/// chat (<c>ThreadId</c>) or room (<c>RoomId</c>) and by the prune.
 /// </para>
 /// </summary>
 public sealed class NetworkUse
@@ -34,6 +38,15 @@ public sealed class NetworkUse
     public List<NetworkUseRow> Rows { get; set; } = [];
     /// <summary>How many rows the window left out after those (<see cref="EgressRecord.More"/>).</summary>
     public int More { get; set; }
+    /// <summary>
+    /// The command's credentialed Git attempts: one per unique provider kind, connection, repository and operation, at most
+    /// <see cref="EgressRecord.MaxRows"/> of them; an entry is the broker's attempt, never a Git outcome. Kept under this row's
+    /// own scope and tags, exactly like the host rows. A document written before the field existed reads with the default empty
+    /// list.
+    /// </summary>
+    public List<GitUse> GitUses { get; set; } = [];
+    /// <summary>How many unique Git-use entries the window left out after those (<see cref="EgressRecord.MoreGitUses"/>).</summary>
+    public int MoreGitUses { get; set; }
 }
 
 /// <summary>

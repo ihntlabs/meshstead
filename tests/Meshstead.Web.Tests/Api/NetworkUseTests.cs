@@ -3,6 +3,7 @@ using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.Tools.Git;
 using Microsoft.Extensions.Logging;
 using Npgsql;
 using Wolverine.Tracking;
@@ -99,6 +100,26 @@ public class NetworkUseTests(MeshsteadFixture f) : IAsyncLifetime
 
         var rows = await RowsEventuallyAsync(1);
         rows.ShouldHaveSingleItem().Rows.Select(r => $"{r.Host}:{r.Port}").ShouldBe(["pypi.test:443"]);
+    }
+
+    /// <summary>
+    /// The Git uses ride inside the row's own document: written by the store with the row, read back from the database with it,
+    /// no table of their own.
+    /// </summary>
+    [Fact]
+    public async Task git_uses_are_stored_with_the_row_and_read_back_with_it()
+    {
+        var id = Guid.NewGuid();
+        var record = new EgressRecord(1, 0, 10, 20,
+            [new EgressRow("github.com", 443, EgressAnswer.Ok, 1, 10, 20, null)], 0,
+            [new GitUse("github", id, "octocat", "octo/hello", GitOperation.Fetch, 2)], 1);
+
+        await OwnStore(new TestClock()).AddAsync(Ctx(Guid.NewGuid()), record,
+            Visibility.Of(Scope.Person(new PersonId(Guid.NewGuid()))), CancellationToken.None);
+
+        var row = (await RowsAsync()).ShouldHaveSingleItem();
+        row.GitUses.ShouldBe([new GitUse("github", id, "octocat", "octo/hello", GitOperation.Fetch, 2)]);
+        row.MoreGitUses.ShouldBe(1);
     }
 
     /// <summary>

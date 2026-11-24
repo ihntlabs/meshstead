@@ -1,0 +1,194 @@
+using System.Text.Json;
+using Meshstead.Sandbox.Git;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Sandbox.Tests.Git;
+
+/// <summary>
+/// The fixed per-command Git environment (<see cref="GitEnvironment"/>): the request's non-secret transport descriptors become the
+/// spec's exact <c>GIT_CONFIG_*</c> entries plus <c>GIT_TERMINAL_PROMPT=0</c>, nothing else, and nothing of any of it is caller-shaped
+/// beyond the canonical kind and host. Provider-neutral: the sandbox knows no provider name, so a descriptor's kind is carried
+/// through validation only, never into the environment.
+/// </summary>
+public sealed class GitEnvironmentTests
+{
+    private static readonly GitTransport GitHub = new("github", "github.com");
+    private static readonly GitTransport Example = new("example", "git.example.com");
+
+    [Fact]
+    public void no_transports_is_no_environment()
+    {
+        GitEnvironment.For(null).ShouldBeNull();
+        GitEnvironment.For([]).ShouldBeNull();
+    }
+
+    [Fact]
+    public void one_transport_is_the_specs_exact_environment()
+    {
+        GitEnvironment.For([GitHub]).ShouldBe(
+        [
+            "GIT_CONFIG_COUNT=1",
+            "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_0=https://github.com/",
+            "GIT_TERMINAL_PROMPT=0",
+        ]);
+    }
+
+    [Fact]
+    public void two_transports_number_the_pairs_under_one_count_in_the_descriptors_order()
+    {
+        GitEnvironment.For([GitHub, Example]).ShouldBe(
+        [
+            "GIT_CONFIG_COUNT=2",
+            "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_0=https://github.com/",
+            "GIT_CONFIG_KEY_1=url.http://git.example.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_1=https://git.example.com/",
+            "GIT_TERMINAL_PROMPT=0",
+        ]);
+
+        // The descriptors' order is the environment's order.
+        GitEnvironment.For([Example, GitHub])![^5].ShouldBe("GIT_CONFIG_KEY_0=url.http://git.example.com:443/.insteadOf");
+    }
+
+    [Theory]
+    // Kinds: the shape registered connection-kind ids have, nothing else. The kind is never emitted into the environment,
+        // so its grammar is a sanity bound, not a security boundary.
+    [InlineData("")]                       // empty
+    [InlineData("-lead")]                  // a hyphen first
+    [InlineData("Upper")]                  // upper case
+    [InlineData("has space")]              // a space
+    [InlineData("has/slash")]              // a slash
+    [InlineData("has:colon")]              // a colon
+    [InlineData("bad!")]                   // punctuation
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]   // 33 characters
+    public void a_kind_outside_the_kind_id_shape_is_refused(string kind)
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([new GitTransport(kind, "github.com")]));
+    }
+
+    // The one parity matrix, literal for literal the same in Meshstead.Core.Tests' GitProviderCatalogTests: the sandbox
+    // and the catalog read a Git host with ONE grammar (<see cref="GitHost.IsCanonical"/>), so every row below must
+    // carry the same input and the same expected answer on both sides of the wire. The host is interpolated into
+    // fixed environment text, so anything the rule refuses is refused here rather than trusted there.
+    public static readonly TheoryData<string> HostsThatAreNotCanonical = new()
+    {
+        "GitHub.com",                   // upper case
+        "github.com.",                  // a trailing dot
+        "github..com",                  // an empty label
+        "github.com:443",               // a port
+        "",                             // an empty host
+        "github .com",                  // a space
+        "github.com/evil",              // a path
+        "user@github.com",              // user-info
+        "-git.example",                 // a leading hyphen in a part
+        "git-.example",                 // a trailing hyphen in a part
+        "-",                            // a lone hyphen
+        "example.123",                  // a numeric final label
+        "git_hub.example.com",          // an underscore in a part
+        "1.2.3.4",                      // an IPv4 address
+        "[::1]",                        // an IPv6 address
+        "::1",                          // an IPv6 address, bare
+    };
+
+    [Theory]
+    [MemberData(nameof(HostsThatAreNotCanonical))]
+    public void a_host_that_is_not_a_canonical_name_is_refused(string host)
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([new GitTransport("github", host)]));
+    }
+
+    // The accepted half of the same parity matrix, identical in GitProviderCatalogTests.
+    public static readonly TheoryData<string> HostsThatAreCanonical = new()
+    {
+        "github.com",
+        "git.example-site.org",
+        "git.a1.example.org",
+        "gitserver",
+        "a",
+        "xn--bcher-kva.example.org",
+    };
+
+    [Theory]
+    [MemberData(nameof(HostsThatAreCanonical))]
+    public void a_canonical_name_of_any_depth_is_accepted(string host)
+    {
+        GitEnvironment.For([new GitTransport("git", host)])!.ShouldContain($"GIT_CONFIG_VALUE_0=https://{host}/");
+    }
+
+    [Theory]
+    // A descriptor whose member is JSON null is the refusal's own case, not a crash: the fixed sentence, never a 500.
+    // The same two rows are pinned at the API wire in SandboxApiTests.
+    [InlineData("kind")]
+    [InlineData("host")]
+    public void a_null_member_is_the_fixed_refusal_not_a_crash(string member)
+    {
+        var transport = member == "kind" ? new GitTransport(null!, "github.com") : new GitTransport("github", null!);
+        var ex = Should.Throw<ArgumentException>(() => GitEnvironment.For([transport]));
+        ex.Message.ShouldBe(member == "kind"
+            ? "A Git transport's kind is not a kind id."
+            : "A Git transport's host is not a canonical host.");
+    }
+
+    [Fact]
+    public void the_same_kind_twice_is_refused_whatever_its_hosts()
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([GitHub, new GitTransport("github", "git.example.com")]));
+    }
+
+    [Fact]
+    public void the_same_host_twice_is_refused_whatever_its_kinds()
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([GitHub, new GitTransport("other", "github.com")]));
+    }
+
+    [Fact]
+    public void the_same_pair_twice_is_refused()
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([GitHub, GitHub]));
+    }
+
+    [Fact]
+    public void eight_transports_are_the_most()
+    {
+        var eight = Enumerable.Range(0, 8).Select(i => new GitTransport($"k{i}", $"git{i}.example.com")).ToArray();
+        GitEnvironment.For(eight)![0].ShouldBe("GIT_CONFIG_COUNT=8");
+
+        var nine = Enumerable.Range(0, 9).Select(i => new GitTransport($"k{i}", $"git{i}.example.com")).ToArray();
+        Should.Throw<ArgumentException>(() => GitEnvironment.For(nine));
+    }
+
+    [Fact]
+    public void a_null_descriptor_is_refused()
+    {
+        Should.Throw<ArgumentException>(() => GitEnvironment.For([null!]));
+    }
+
+    // ---- the wire: the additive field reads as null from old and new JSON alike -----------------------------
+
+    [Fact]
+    public void old_json_without_the_field_reads_as_no_transports()
+    {
+        var request = JsonSerializer.Deserialize<RunRequest>("""{"command":"git status","timeoutSeconds":30}""", Json);
+        request.ShouldNotBeNull();
+        request.GitTransports.ShouldBeNull();
+
+        // The other way: the field rides the wire as null when there are no descriptors (as every optional field here does),
+        // which a sandbox from before it reads as absent.
+        JsonSerializer.Serialize(new RunRequest("git status", null, 30), Json).ShouldContain("\"gitTransports\":null");
+        JsonSerializer.Serialize(new RunRequest("git status", null, 30, GitTransports: [GitHub]), Json)
+            .ShouldContain(""""gitTransports":[{"kind":"github","host":"github.com"}]"""");
+    }
+
+    [Fact]
+    public void run_spec_carries_the_environment_apart_from_the_machine_profile()
+    {
+        // Additive, and only ever the fixed entries: RunSpec's other callers pass nothing, so a command without descriptors
+        // reaches a backend with no extra environment at all.
+        new RunSpec("r-0123456789abcdef0123456789abcdef", ["true"], null, TimeSpan.FromSeconds(10), 1000, null).ExtraEnvironment.ShouldBeNull();
+        var env = GitEnvironment.For([GitHub]);
+        new RunSpec("r-0123456789abcdef0123456789abcdef", ["true"], null, TimeSpan.FromSeconds(10), 1000, null, ExtraEnvironment: env).ExtraEnvironment.ShouldBe(env);
+    }
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+}

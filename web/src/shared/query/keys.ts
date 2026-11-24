@@ -86,6 +86,12 @@ export const keys = {
     /** Every job in the org, for an admin's table. Under `root`, so the org's switch and a pause refresh it. */
     admin: () => ['jobs', 'admin'] as const,
   },
+  connections: {
+    /** Every Git-connection query. Invalidate this when a connection is connected, replaced or removed. */
+    root: () => ['connections'] as const,
+    /** The signed-in person's own Git provider cards, for the Settings - Connections page. */
+    mine: () => ['connections', 'mine'] as const,
+  },
   networkActivity: {
     /** Every network-activity query. Nothing on the page changes it, so nothing invalidates it. */
     root: () => ['network-activity'] as const,

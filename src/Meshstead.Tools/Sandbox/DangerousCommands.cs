@@ -27,6 +27,8 @@ public static partial class DangerousCommands
             return Array.Empty<DangerFinding>();
         }
 
+        // A backslash at a line's end joins the next line to it, as the shell reads it: a command written over several lines is one.
+        command = command.Replace("\\\n", "", StringComparison.Ordinal);
         var findings = new List<DangerFinding>();
         var reported = new HashSet<string>();
         foreach ((string id, string reason, Regex pattern) in Rules)
@@ -87,6 +89,7 @@ public static partial class DangerousCommands
         ("bulk-delete", "This deletes files in bulk.", BulkDeleteFindRule()),
         ("bulk-delete", "This deletes files in bulk.", BulkDeleteXargsRule()),
         ("force-push", "This overwrites history on the remote.", ForcePushRule()),
+        ("delete-remote", "This can delete branches or tags on the remote.", DeleteRemoteRule()),
         ("reset-hard", "This throws away uncommitted changes.", ResetHardRule()),
         ("clean", "This deletes untracked files.", CleanRule()),
         ("recursive-permissions", "This changes permissions on everything below a folder.", RecursivePermissionsRule()),
@@ -131,6 +134,16 @@ public static partial class DangerousCommands
 
     [GeneratedRegex(ForcePushPattern, RegexOptions.NonBacktracking)]
     private static partial Regex ForcePushRule();
+
+    // `git push` that deletes on the remote: `--delete`, `--mirror`, `--prune`, a short-flag cluster holding `d` (`-d`, `-qd`), or an
+    // empty-source refspec (`:main`, quoted or forced too; a lone `:` pushes matching branches and deletes nothing). A rule of its own,
+    // not force-push's, so an "always" given for a force push never covers it. The words are split as rule 4's are.
+    private const string DeleteRemotePattern =
+        @"\bgit(?:[ \t]+-[^\s;&|]+(?:[ \t]+[^\s;&|-][^\s;&|]*)?)*[ \t]+push(?:[ \t]+[^\s;&|]+)*[ \t]+"
+        + @"(?:--delete|--mirror|--prune|-[A-Za-z]*d[A-Za-z]*|['""]?\+?:[^\s;&|'""]+)(?:[\s;&|)'""`]|$)";
+
+    [GeneratedRegex(DeleteRemotePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex DeleteRemoteRule();
 
     // Rule 5: `git reset --hard`.
     private const string ResetHardPattern = @"\bgit\s+reset\s+--hard\b";

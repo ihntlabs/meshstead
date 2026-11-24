@@ -58,7 +58,8 @@ export Meshstead__Tools__WebFetch__AllowHosts__0="$lan" # so web_fetch can read 
 # A real sandbox beside the core, so the workspace tools (write_file, terminal) exist and the files panel's e2e
 # scenario drives them through the real API. Uses this user's rootless podman and the runtime image under the same
 # content-addressed tag the test fixture builds (tests/Shared/SandboxImageBuild.cs), built here when missing.
-sandbox_port=5190
+# Overridable so a machine with something else on 5190 can still run the suite: MESHSTEAD_E2E_SANDBOX_PORT.
+sandbox_port="${MESHSTEAD_E2E_SANDBOX_PORT:-5190}"
 if [[ -n "$podman_sock" ]]; then
     runtime_tag="localhost/meshstead-sandbox-runtime:$(python3 - "$repo/deploy" <<'PY'
 import hashlib, os, struct, sys

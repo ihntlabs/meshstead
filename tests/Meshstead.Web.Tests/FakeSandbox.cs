@@ -270,7 +270,12 @@ public sealed class FakeSandbox : ISandboxClient
 
     public async Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct)
     {
-        if (_real is { } real) return await real.RunAsync(workspace, request, ct);
+        if (_real is { } real)
+        {
+            // Record the real run request too: the seal rows scan what left for the sandbox, not only what the core logged.
+            lock (Gate) Runs.Add((workspace, request));
+            return await real.RunAsync(workspace, request, ct);
+        }
         await Guard();
         CheckpointState checkpoint;
         lock (Gate)

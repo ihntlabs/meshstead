@@ -92,13 +92,16 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
 
     /// <summary>
     /// Makes the exec in the container: never a tty, where sudo's use_pty would move the command out of the wrapper's process group
-    /// and the group kill would miss it; no environment of its own, since an exec gets the container's, which the seal fixes to exactly
-    /// the profile's variables. The agent is <see cref="SealFlags.User"/> in every profile, so it holds no capability until it runs sudo;
+    /// and the group kill would miss it. Its environment is the container's, which the seal fixes to exactly the profile's
+    /// variables; <paramref name="extraEnvironment"/>, when given, is appended by the engine on this exec alone (a run's fixed
+    /// Git-transport entries), and null asks for no <c>Env</c> on the exec at all, so a run without them is byte-for-byte the call
+    /// it always was. The agent is <see cref="SealFlags.User"/> in every profile, so it holds no capability until it runs sudo;
     /// root is the container's own (<see cref="SealFlags.PrivateContainerUser"/>). A command has its stdin and the workspace folder; a
     /// service exec neither. An engine error (the container is not running, or gone: Podman 5.7 answers 500 for a stopped one) is
     /// <see cref="MachineExecRefusedException"/>, carrying it.
     /// </summary>
-    public async Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    public async Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget,
+        IReadOnlyList<string>? extraEnvironment)
     {
         var parameters = kind == ExecKind.Command
             ? new ContainerExecCreateParameters
@@ -110,6 +113,7 @@ sealed class PodmanBackend(IDockerClient docker, SandboxSettings settings, SealF
                 TTY = false,
                 WorkingDir = SealFlags.WorkspacePath,
                 Cmd = [.. argv],
+                Env = extraEnvironment is { } env ? [.. env] : null!,
             }
             : new ContainerExecCreateParameters
             {

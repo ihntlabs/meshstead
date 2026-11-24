@@ -331,6 +331,12 @@ public class CallerMiddlewareTests(MeshsteadFixture f) : IAsyncLifetime
         // GET /api/me is signed in. The other seven are [AllowAnonymous] (sign-out, the two passkey sign-in and two registration routes,
         // the setup and its status): nobody is signed in to load, so they take no caller and the middleware is on none of them.
         "GET /api/me",                                     // MeEndpoint
+
+        // Credential-brokered Git Task 2 (the caller's Git connections; written with the middleware from the start): the list's
+        // loader takes the caller, the connect's method takes it, and the remove's loader takes it.
+        "DELETE /api/me/git/connections/{id}",   // DeleteGitConnectionEndpoint
+        "GET /api/me/git/connections",           // ListGitConnectionsEndpoint
+        "PUT /api/me/git/connections/{kind}",    // PutGitConnectionEndpoint
     ];
 
     private sealed record Mapped(HttpChain Chain, bool AnonymousByMetadata)

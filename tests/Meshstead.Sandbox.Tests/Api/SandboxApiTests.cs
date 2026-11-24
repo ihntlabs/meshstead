@@ -336,7 +336,7 @@ public class SandboxApiTests
 
     /// <summary>
     /// OLD: <see cref="ProtocolFourCore"/>, a fixture carrying the deleted protocol-4 client's exact fingerprint semantics.
-    /// CURRENT: the protocol-5 host. The old core's fingerprint request against it gets the missing route's 404, reads it
+    /// CURRENT: the protocol-6 host. The old core's fingerprint request against it gets the missing route's 404, reads it
     /// as "no fingerprint", and carries on - no exception, no hash - which is what degrades its turn to unmeasured.
     /// </summary>
     [Fact]
@@ -352,7 +352,7 @@ public class SandboxApiTests
 
     /// <summary>
     /// The fixture is the old client, not a stand-in that returns null: against answers a protocol-4 sandbox gave, it keeps a
-    /// valid hash, drops what is not one, and reads a 404 as none. Against a protocol-5 host its null is therefore the host's.
+    /// valid hash, drops what is not one, and reads a 404 as none. Against a protocol-6 host its null is therefore the host's.
     /// </summary>
     [Fact]
     public async Task the_old_core_fixture_reads_a_route_that_answers_the_old_way()
@@ -536,6 +536,175 @@ public class SandboxApiTests
         spec.Checkpoint.ShouldBe(Ckpt);
         spec.MaxOutputBytes.ShouldBe(SandboxLimits.MaxOutputBytes);
     }
+
+    // ---- protocol 6: the run's non-secret Git transports ------------------------------------------------------
+
+    /// <summary>
+    /// A run's Git transports become the fixed per-command environment on the spec, validated before the runner is called. The exact
+    /// entries are the spec's: <c>GIT_CONFIG_*</c> numbered pairs under one count, then <c>GIT_TERMINAL_PROMPT=0</c>. A run without
+    /// descriptors is byte-for-byte the run it was: no extra environment of any kind.
+    /// </summary>
+    [Fact]
+    public async Task a_runs_git_transports_reach_the_runner_as_the_fixed_environment()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var with = await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs",
+            new RunRequest("git fetch", null, 30, GitTransports: [new GitTransport("github", "github.com")]));
+        with.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.ExtraEnvironment.ShouldBe(
+        [
+            "GIT_CONFIG_COUNT=1",
+            "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_0=https://github.com/",
+            "GIT_TERMINAL_PROMPT=0",
+        ]);
+
+        using var without = await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("git fetch", null, 30));
+        without.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.Count.ShouldBe(2);
+        runner.Runs.Last().ExtraEnvironment.ShouldBeNull();
+    }
+
+    /// <summary>
+    /// The request names kinds and hosts, never environment text: the API validates the descriptors and emits only the fixed entries.
+    /// A body that is old JSON (no field at all) is the same run as ever; one that carries the field is validated, not passed through.
+    /// </summary>
+    [Fact]
+    public async Task old_json_without_the_field_runs_with_no_environment()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/runs")
+        {
+            Content = new StringContent("""{"command":"git fetch","timeoutSeconds":30}""", Encoding.UTF8, "application/json"),
+        };
+        using var old = await client.SendAsync(request);
+        old.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.ExtraEnvironment.ShouldBeNull();
+
+        using var withField = await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs",
+            new RunRequest("git fetch", null, 30, GitTransports: [new GitTransport("github", "github.com")]));
+        withField.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.Count.ShouldBe(2);
+        runner.Runs.Last().ExtraEnvironment.ShouldNotBeNull();
+    }
+
+    [Theory]
+    // The refusal titles are fixed sentences; nothing of the bad value is copied into them.
+    [InlineData("""[{"kind":"github","host":"github..com"}]""", """{"kind":"github","host":"github..com"}""")]
+    [InlineData("""[{"kind":"github","host":"github.com."}]""", """{"kind":"github","host":"github.com."}""")]
+    public async Task a_git_transport_with_a_bad_host_is_a_400_before_anything_runs(string array, string one)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        using var response = await PostRun(client, $$"""{"command":"git fetch","timeoutSeconds":30,"gitTransports":{{array}}}""");
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("A Git transport's host is not a canonical host.");
+        runner.Runs.ShouldBeEmpty();
+
+        // The shape of the descriptor, not its position: one bad transport refuses the whole run.
+        using var single = await PostRun(client, $$"""{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{{one}},{"kind":"ok","host":"git.ok.example.org"}]}""");
+        single.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_git_transport_with_a_bad_kind_is_a_400_before_anything_runs()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var response = await PostRun(Client(host),
+            """{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{"kind":"Not A Kind","host":"github.com"}]}""");
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("A Git transport's kind is not a kind id.");
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Theory]
+    // JSON null members are the refusal's own cases, not a crash: a descriptor with a null kind or host is the fixed
+    // 400 and nothing runs. (A null list entry alone was the only null case before.)
+    [InlineData("kind", "A Git transport's kind is not a kind id.")]
+    [InlineData("host", "A Git transport's host is not a canonical host.")]
+    public async Task a_git_transport_with_a_null_member_is_the_fixed_400_before_anything_runs(string member, string title)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        var body = member == "kind"
+            ? """{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{"kind":null,"host":"github.com"}]}"""
+            : """{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{"kind":"github","host":null}]}""";
+        using var response = await PostRun(Client(host), body);
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe(title);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task the_same_git_transport_twice_is_a_400_before_anything_runs()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var kind = await PostRun(Client(host),
+            """{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{"kind":"github","host":"github.com"},{"kind":"github","host":"git.other.example.org"}]}""");
+        kind.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(kind)).Title.ShouldBe("The same Git transport is named twice.");
+        runner.Runs.ShouldBeEmpty();
+
+        using var sameHost = await PostRun(Client(host),
+            """{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{"kind":"github","host":"github.com"},{"kind":"other","host":"github.com"}]}""");
+        sameHost.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task a_ninth_git_transport_is_a_400_before_anything_runs()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var nine = string.Join(",", Enumerable.Range(0, 9).Select(i => $$"""{"kind":"k{{i}}","host":"git{{i}}.example.com"}"""));
+
+        using var response = await PostRun(Client(host), $$"""{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{{nine}}]}""");
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe("At most 8 Git transports can be named in one run.");
+        runner.Runs.ShouldBeEmpty();
+
+        // Control: eight are taken, and the runner sees them.
+        var eight = string.Join(",", Enumerable.Range(0, 8).Select(i => $$"""{"kind":"k{{i}}","host":"git{{i}}.example.com"}"""));
+        using var ok = await PostRun(Client(host), $$"""{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{{eight}}]}""");
+        ok.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.ExtraEnvironment![0].ShouldBe("GIT_CONFIG_COUNT=8");
+    }
+
+    [Fact]
+    public async Task a_scratch_run_with_git_transports_is_refused_before_anything_runs()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var response = await Client(host).PostAsJsonAsync($"/v1/workspaces/{ScratchKey}/runs",
+            new RunRequest("git fetch", null, 30, GitTransports: [new GitTransport("github", "github.com")]));
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        // The sentence is pinned here, not read from the production constant: editing the constant must turn this row red.
+        (await Problem(response)).Title.ShouldBe("A scratch workspace takes no Git transports.");
+        runner.Runs.ShouldBeEmpty();
+
+        // A scratch run without descriptors is taken, as before (its workspace is deleted with it).
+        using var ok = await Client(host).PostAsJsonAsync($"/v1/workspaces/{ScratchKey}/runs", new RunRequest("echo hi", null, 10));
+        ok.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.Runs.ShouldHaveSingleItem().ExtraEnvironment.ShouldBeNull();
+    }
+
+    private static Task<HttpResponseMessage> PostRun(HttpClient client, string json) =>
+        client.PostAsync($"/v1/workspaces/{Key}/runs", new StringContent(json, Encoding.UTF8, "application/json"));
 
     [Fact]
     public async Task the_commands_own_limit_reaches_the_runner_apart_from_the_budget()
@@ -1144,13 +1313,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_5()
+    public async Task status_reports_protocol_6()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(5);
+        status!.Protocol.ShouldBe(6);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 

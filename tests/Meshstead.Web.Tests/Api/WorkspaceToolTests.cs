@@ -1,3 +1,7 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using Alba;
 using Marten;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -143,6 +147,91 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.Select(r => r.Request.Checkpoint).ShouldBe(
             [CheckpointId.ForTurn(first), CheckpointId.ForTurn(first), CheckpointId.ForTurn(next)]);
         CheckpointId.ForTurn(next).ShouldNotBe(CheckpointId.ForTurn(first));
+    }
+
+    // ---------------------------------------------------------------- Git transports on the run (credential-brokered Git, Task 7)
+
+    private const string GitToken = "ztk-PLAIN-git-task7-7Qf2Lm9XaB4cD8eG1hJ5";
+
+    /// <summary>
+    /// A command of a person who connected a Git provider carries that provider's non-secret transport descriptor on the run
+    /// request (the sandbox turns it into the command's fixed Git environment; the credential itself stays in core memory). The
+    /// descriptor names the provider kind and canonical host, and nothing of the token - raw, as <c>login:token</c>, or as the
+    /// derived Basic value - travels in the request, its printed form, or any span the command produced.
+    /// </summary>
+    [Fact]
+    public async Task a_command_of_a_person_with_a_connected_git_provider_carries_its_transport_descriptor()
+    {
+        var fam = await FamilyAsync();
+        f.GitHubApi.Answer("/user", 200, """{"login": "jeffcj"}""");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { secret = GitToken }).ToUrl("/api/me/git/connections/github");
+            s.StatusCodeShouldBe(200);
+        });
+
+        using var spans = new SpanCapture();
+        await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"git clone https://github.com/octo/repo"}"""));
+
+        var run = Sandbox.Runs.ShouldHaveSingleItem();
+        run.Request.GitTransports.ShouldBe([new GitTransport("github", "github.com")]);
+        var login = $"jeffcj:{GitToken}";
+        var basic = Convert.ToBase64String(Encoding.ASCII.GetBytes(login));
+        var printed = run.Request.ToString()!;
+        printed.ShouldNotContain(GitToken);
+        printed.ShouldNotContain(login);
+        printed.ShouldNotContain(basic);
+        foreach (var span in spans.Captured)
+        {
+            span.ShouldNotContain(GitToken);
+            span.ShouldNotContain(login);
+            span.ShouldNotContain(basic);
+        }
+    }
+
+    /// <summary>Captures every activity the host produces while a command runs, as text with its tags and events.</summary>
+    private sealed class SpanCapture : IDisposable
+    {
+        private readonly ActivityListener _listener;
+        private readonly ConcurrentBag<string> _captured = [];
+
+        public SpanCapture()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = _ => true,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            };
+            _listener.ActivityStopped += activity =>
+            {
+                var text = new StringBuilder(activity.OperationName);
+                foreach (var (key, value) in activity.Tags) text.Append(' ').Append(key).Append('=').Append(value);
+                foreach (var e in activity.Events)
+                {
+                    text.Append(' ').Append(e.Name);
+                    foreach (var (key, value) in e.Tags) text.Append(' ').Append(key).Append('=').Append(value);
+                }
+                _captured.Add(text.ToString());
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public IReadOnlyList<string> Captured => [.. _captured];
+
+        public void Dispose() => _listener.Dispose();
+    }
+
+    /// <summary>A command of a person with no Git connection keeps today's run request: no descriptor at all, so anonymous Git
+    /// stays exactly what it was.</summary>
+    [Fact]
+    public async Task a_command_with_no_git_connection_carries_no_descriptor()
+    {
+        var fam = await FamilyAsync();
+
+        await ExecutedAsync(await PrivateCallAsync(fam, Ls));
+
+        Sandbox.Runs.ShouldHaveSingleItem().Request.GitTransports.ShouldBeNull();
     }
 
     [Fact]

@@ -1,0 +1,252 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Tools.Git;
+
+/// <summary>
+/// The broker's writer for one upstream response: it becomes one honest HTTP/1.1 answer to the workspace. Status and end-to-end
+/// headers pass byte-preserved; hop-by-hop headers never appear; every final response says <c>Connection: close</c> (never the
+/// local interim <c>100 Continue</c>). A declared length is preserved exactly and read exactly - a short upstream end leaves the
+/// response incomplete, never completed. A chunked response is re-chunked, its terminating zero written only after a clean end. A
+/// body with neither framing is refused as a fixed 502, because close-delimited output is not an option: the sandbox relay would
+/// turn the close into a clean workspace end, so an unframed truncation would look complete. A same-provider <c>Location</c> is
+/// rewritten to the workspace transport prefix so Git's follow-up is checked and signed afresh; an off-provider one passes
+/// unchanged and never inherits the credential. After the final response the caller shuts the send side and drains a bounded
+/// amount (see <see cref="DrainAsync"/>).
+/// </summary>
+public sealed class GitResponseWriter
+{
+    /// <summary>The most unread workspace bytes drained after a final response; the guard is a best effort, not a guarantee.</summary>
+    public const int DrainBytes = 16 * 1024;
+
+    /// <summary>The drain's whole budget: one deadline covers every read together, not one second per read.</summary>
+    public static readonly TimeSpan DrainIdle = TimeSpan.FromSeconds(1);
+
+    /// <summary>The fixed sentence of the 502 an upstream failure or unframed response answers; no upstream text is ever echoed.</summary>
+    public const string UpstreamFailed = "the git provider could not be reached";
+
+    private const int BufferBytes = 64 * 1024;
+
+    private static readonly string[] HopByHop =
+        ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"];
+
+    private readonly string _gitHost;
+    private readonly TimeProvider _time;
+    private readonly TimeSpan _idle;
+
+    public GitResponseWriter(string gitHost, TimeProvider time, TimeSpan idle)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(gitHost);
+        ArgumentNullException.ThrowIfNull(time);
+        _gitHost = gitHost;
+        _time = time;
+        _idle = idle;
+    }
+
+    /// <summary>The one local interim: exactly this line, with no <c>Connection</c> header, sent only after validation and signing.</summary>
+    public Task WriteContinueAsync(Stream workspace, CancellationToken ct) =>
+        WriteAllAsync(workspace, "HTTP/1.1 100 Continue\r\n\r\n"u8.ToArray(), ct);
+
+    /// <summary>A fixed final response: the status, a declared-length fixed-text body, and <c>Connection: close</c>.</summary>
+    public async Task RefuseAsync(Stream workspace, string status, string sentence, CancellationToken ct)
+    {
+        var body = Encoding.ASCII.GetBytes(sentence + "\n");
+        var head = Encoding.ASCII.GetBytes(
+            $"HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+        await WriteAllAsync(workspace, [.. head, .. body], ct);
+    }
+
+    /// <summary>
+    /// Writes <paramref name="upstream"/>'s final response to <paramref name="workspace"/>: <see cref="EgressEnd.Closed"/> on a
+    /// clean or truncated completion, <see cref="EgressEnd.Idle"/> when the upstream stalled past the idle limit. A cancellation
+    /// of <paramref name="ct"/> (a cut, the command stopping) propagates: the caller ends the exchange, never a complete response.
+    /// </summary>
+    public async Task<EgressEnd> WriteAsync(HttpResponseMessage upstream, Uri upstreamUri, Stream workspace, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(upstream);
+        ArgumentNullException.ThrowIfNull(upstreamUri);
+        ArgumentNullException.ThrowIfNull(workspace);
+
+        var status = (int)upstream.StatusCode;
+        var bodyless = status is >= 100 and < 200 or 204 or 304;
+        long? declared = bodyless ? null : upstream.Content.Headers.ContentLength;
+        var chunked = !bodyless && declared is null && upstream.Headers.TransferEncodingChunked == true;
+        if (!bodyless && declared is null && !chunked)
+        {
+            // Neither a length nor chunked framing: relaying to the close would look complete at the workspace.
+            await RefuseAsync(workspace, "502 Bad Gateway", UpstreamFailed, ct);
+            return EgressEnd.Closed;
+        }
+
+        var head = new StringBuilder();
+        head.Append($"HTTP/1.1 {status} {upstream.ReasonPhrase ?? upstream.StatusCode.ToString()}\r\n");
+        // A Connection header nominates further header names as hop-by-hop: those names are stripped
+        // from the response headers and the content headers alike, never forwarded to the workspace.
+        HashSet<string>? nominated = null;
+        if (upstream.Headers.TryGetValues("Connection", out var connectionValues))
+        {
+            foreach (var value in connectionValues)
+                foreach (var token in value.Split(','))
+                {
+                    var name = token.Trim();
+                    if (name.Length > 0) (nominated ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase)).Add(name);
+                }
+        }
+        foreach (var (name, values) in upstream.Headers)
+        {
+            if (IsHopByHop(name) || nominated?.Contains(name) == true) continue;
+            foreach (var value in values)
+                head.Append(name).Append(": ").Append(string.Equals(name, "Location", StringComparison.OrdinalIgnoreCase)
+                    ? RewriteLocation(value, upstreamUri)
+                    : value).Append("\r\n");
+        }
+        if (upstream.Content is { } content)
+        {
+            foreach (var (name, values) in content.Headers)
+            {
+                if (IsHopByHop(name) || nominated?.Contains(name) == true ||
+                    name.Equals("Content-Length", StringComparison.OrdinalIgnoreCase)) continue;
+                foreach (var value in values) head.Append(name).Append(": ").Append(value).Append("\r\n");
+            }
+        }
+        if (declared is { } length) head.Append($"Content-Length: {length}\r\n");
+        else if (chunked) head.Append("Transfer-Encoding: chunked\r\n");
+        head.Append("Connection: close\r\n\r\n");
+        await WriteAllAsync(workspace, Encoding.ASCII.GetBytes(head.ToString()), ct);
+        if (bodyless) return EgressEnd.Closed;
+
+        var source = await upstream.Content.ReadAsStreamAsync(ct);
+        return chunked ? await CopyChunkedAsync(source, workspace, ct) : await CopyDeclaredAsync(source, workspace, declared!.Value, ct);
+    }
+
+    /// <summary>
+    /// After the final response: half-close the send side when the workspace is a socket, then drain at most <see cref="DrainBytes"/>
+    /// unread bytes for at most <see cref="DrainIdle"/> of the supplied clock in total (one deadline for the whole drain, not one
+    /// per read), so queued workspace bytes are not turned into a reset that could clobber the response and a trickling peer cannot
+    /// stretch the drain. The drain is a best-effort guard for the core-sandbox hop, not a guarantee for an arbitrarily large unread
+    /// body; complete response framing remains the only success signal.
+    /// </summary>
+    public async Task DrainAsync(Stream workspace, CancellationToken ct)
+    {
+        if (workspace is NetworkStream network)
+        {
+            try
+            {
+                network.Socket.Shutdown(SocketShutdown.Send);
+            }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException)
+            {
+                // The other side is already gone; the drain below ends on its own.
+            }
+        }
+
+        // One deadline for the whole drain: a peer trickling a byte before each read's timeout
+        // must not be able to stretch the drain past the single-second budget.
+        using var deadline = new CancellationTokenSource(DrainIdle, _time);
+        var buffer = new byte[DrainBytes];
+        var left = DrainBytes;
+        while (left > 0)
+        {
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+            int n;
+            try
+            {
+                n = await workspace.ReadAsync(buffer.AsMemory(0, Math.Min(left, buffer.Length)), read.Token);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                return;
+            }
+            if (n <= 0) return;
+            left -= n;
+        }
+    }
+
+    private async Task<EgressEnd> CopyDeclaredAsync(Stream source, Stream workspace, long length, CancellationToken ct)
+    {
+        var left = length;
+        var buffer = new byte[BufferBytes];
+        while (left > 0)
+        {
+            using var idleOut = new CancellationTokenSource(_idle, _time);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+            int n;
+            try
+            {
+                n = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(left, buffer.Length)), read.Token);
+            }
+            catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                return EgressEnd.Idle;
+            }
+            catch (IOException)
+            {
+                return EgressEnd.Closed; // the upstream ended early: the close is not a completion
+            }
+            if (n == 0) return EgressEnd.Closed;
+            await workspace.WriteAsync(buffer.AsMemory(0, n), ct);
+            left -= n;
+        }
+        return EgressEnd.Closed;
+    }
+
+    private async Task<EgressEnd> CopyChunkedAsync(Stream source, Stream workspace, CancellationToken ct)
+    {
+        var buffer = new byte[BufferBytes];
+        while (true)
+        {
+            using var idleOut = new CancellationTokenSource(_idle, _time);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+            int n;
+            try
+            {
+                n = await source.ReadAsync(buffer, read.Token);
+            }
+            catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                return EgressEnd.Idle;
+            }
+            catch (IOException)
+            {
+                return EgressEnd.Closed; // no terminating zero after a failed upstream
+            }
+            if (n == 0)
+            {
+                // Clean end only: the terminating zero chunk is written here and nowhere else.
+                await WriteAllAsync(workspace, "0\r\n\r\n"u8.ToArray(), ct);
+                return EgressEnd.Closed;
+            }
+            var head = Encoding.ASCII.GetBytes($"{n:x}\r\n");
+            await WriteAllAsync(workspace, [.. head, .. buffer.AsMemory(0, n).ToArray(), .. "\r\n"u8.ToArray()], ct);
+        }
+    }
+
+    /// <summary>
+    /// A same-provider <paramref name="location"/>, relative or absolute, as the workspace transport prefix
+    /// (<c>http://host:443/</c>) so Git's follow-up reaches the broker and is checked and signed afresh; anything else -
+    /// another host, another scheme, a userinfo, another port - passes unchanged and never inherits the credential.
+    /// </summary>
+    internal static string RewriteLocation(string location, Uri upstreamUri, string gitHost)
+    {
+        if (!Uri.TryCreate(upstreamUri, location, out var resolved)) return location;
+        if (resolved.Scheme != Uri.UriSchemeHttps) return location;
+        if (!string.Equals(resolved.Host, gitHost, StringComparison.OrdinalIgnoreCase)) return location;
+        if (!string.IsNullOrEmpty(resolved.UserInfo) || resolved.Port != 443) return location;
+        return $"http://{resolved.Host}:443{resolved.PathAndQuery}{resolved.Fragment}";
+    }
+
+    private string RewriteLocation(string location, Uri upstreamUri) =>
+        RewriteLocation(location, upstreamUri, _gitHost);
+
+    private static bool IsHopByHop(string name)
+    {
+        foreach (var hop in HopByHop)
+            if (name.Equals(hop, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static async Task WriteAllAsync(Stream workspace, byte[] bytes, CancellationToken ct) =>
+        await workspace.WriteAsync(bytes, ct);
+}

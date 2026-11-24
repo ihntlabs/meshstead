@@ -1,0 +1,222 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Meshstead.Rooms;
+using Meshstead.Sandbox.Protocol;
+using Meshstead.TestSupport;
+using Meshstead.Tools;
+using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
+using Wolverine.Tracking;
+
+namespace Meshstead.Web.Tests.Seal;
+
+/// <summary>
+/// The real-Git half of the credential-brokered Git contract, on containers: the real sandbox service on this machine's rootless
+/// Podman (<see cref="RealSandbox"/>), the workspace's socket and forwarder, and the core's own <see cref="EgressListener"/> and
+/// <see cref="GitBrokerRig"/> standing in for the hosted gate - the production broker with the production guarded upstream transport,
+/// against a loopback <c>github.com</c> smart-HTTP fixture (<see cref="TestGitServer"/>). The person connects GitHub in Settings (the
+/// test host's scripted API arm answers the account check); every command then runs as the person's own <c>!tool terminal</c> turn, so
+/// the window, the resolver, the lease and the run's Git environment are the production ones. Nothing reaches the internet. The rows
+/// need rootless Podman and fail without it, as <see cref="WorkspaceEndToEndTests"/>'s do.
+/// </summary>
+public sealed class GitBrokerNetwork : IAsyncLifetime
+{
+    public GitBrokerRig Rig { get; private set; } = null!;
+    public RealSandbox Sandbox { get; private set; } = null!;
+
+    public async ValueTask InitializeAsync()
+    {
+        Rig = await GitBrokerRig.StartAsync(GitSandboxContract.Account, GitSandboxContract.Token);
+        Sandbox = new RealSandbox { EgressCore = Rig.Address };
+        await Sandbox.InitializeAsync();
+    }
+
+    /// <summary>The gate over the test host's own <see cref="EgressWindows"/>: the windows <c>CommandRun</c> opens decide under it.</summary>
+    public void Serve(IServiceProvider host) => Rig.Serve(host.GetRequiredService<EgressWindows>());
+
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            if (Sandbox is not null) await Sandbox.DisposeAsync();
+        }
+        finally
+        {
+            if (Rig is not null) await Rig.DisposeAsync();
+        }
+    }
+}
+
+[Collection("meshstead")]
+public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwork net) : IClassFixture<GitBrokerNetwork>, IAsyncLifetime
+{
+    private const string Brokered =
+        @"^Network: github\.com:443 ↓ [\d.]+ [KMG]?B ↑ [\d.]+ [KMG]?B( \(\d+ connections\))?$";
+
+    public async ValueTask InitializeAsync()
+    {
+        await f.ResetAsync();
+        f.Sandbox.Use(net.Sandbox.Client);
+        net.Serve(f.Host.Services);
+    }
+
+    public async ValueTask DisposeAsync() => await f.ResetAsync();
+
+    /// <summary>The person's own workspace through their private chat with jules, with GitHub connected in Settings for them.</summary>
+    private async Task<ChatWorkspace> ConnectedWorkspaceAsync()
+    {
+        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
+        f.GitHubApi.Answer("/user", 200, """{"login": "octocat"}""");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { secret = GitSandboxContract.Token }).ToUrl("/api/me/git/connections/github");
+            s.StatusCodeShouldBe(200);
+        });
+        return new ChatWorkspace(f, fam, net);
+    }
+
+    [Fact]
+    public async Task a_connected_workspace_clones_pushes_pulls_and_follows_a_rename_through_the_broker()
+    {
+        await using var ws = await ConnectedWorkspaceAsync();
+        var x = await GitSandboxContract.ClonePushPullRedirectAsync(ws, net.Rig.Server);
+
+        // The chat's own Network line records the brokered exchange under the provider's host, before any of the command's text.
+        NetworkLineOf(x.Cloned).ShouldMatch(Brokered, x.Cloned.Output);
+        NetworkLineOf(x.Push).ShouldMatch(Brokered, x.Push.Output);
+        NetworkLineOf(x.NegotiationFetch).ShouldMatch(Brokered, x.NegotiationFetch.Output);
+        NetworkLineOf(x.Pull).ShouldMatch(Brokered, x.Pull.Output);
+        NetworkLineOf(x.RedirectFetch).ShouldMatch(Brokered, x.RedirectFetch.Output);
+    }
+
+    [Fact]
+    public async Task a_public_repository_clones_anonymously_with_no_connection()
+    {
+        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
+        await using var ws = new ChatWorkspace(f, fam, net);
+        await GitSandboxContract.PublicCloneAnonymouslyAsync(ws, net.Rig.Server);
+    }
+
+    [Fact]
+    public async Task an_unrelated_plain_http_request_is_refused_while_the_provider_is_connected()
+    {
+        await using var ws = await ConnectedWorkspaceAsync();
+        var asked = await GitSandboxContract.UnrelatedPlainHttpRefusedAsync(ws, net.Rig.Server);
+        NetworkLineOf(asked).ShouldBe(
+            $"Network: {TestGitServer.Host}:443 refused: the request is not an allowlisted Git smart-HTTP operation", asked.Output);
+    }
+
+    [Fact]
+    public async Task a_truncated_upstream_response_fails_real_git_and_curl_through_the_relay()
+    {
+        await using var ws = await ConnectedWorkspaceAsync();
+        var (fetch, _) = await GitSandboxContract.TruncatedUpstreamFailsAsync(ws, net.Rig.Server);
+        NetworkLineOf(fetch).ShouldMatch(Brokered, fetch.Output);
+    }
+
+    [Fact]
+    public async Task no_part_of_the_connection_credential_reaches_the_guest_the_logs_or_any_record()
+    {
+        await using var ws = await ConnectedWorkspaceAsync();
+        await GitSandboxContract.CredentialReachesNothingAsync(ws, net.Rig.Server);
+    }
+
+    /// <summary>A terminal result's Network line: the line right after the exit line.</summary>
+    private static string NetworkLineOf(GitSandboxContract.Result result)
+    {
+        var lines = result.Output.Split('\n');
+        lines.Length.ShouldBeGreaterThanOrEqualTo(2, result.Output);
+        return lines[1];
+    }
+
+    /// <summary><see cref="GitSandboxContract.IWorkspace"/> over the person's real chat turns: each command is one <c>!tool terminal</c>
+    /// call, waited out; the output is the whole tool result (exit line, the core's Network line, then what the command printed), so
+    /// the contract's scans judge exactly what the model and the person can see. The run requests the core sent the sandbox (the
+    /// fixture's FakeSandbox records them even while a real client serves them) and every completed span the host produced join the
+    /// scanned sinks, along with the sandbox service's own logs.</summary>
+    private sealed class ChatWorkspace(MeshsteadFixture f, Family fam, GitBrokerNetwork net) : GitSandboxContract.IWorkspace, IAsyncDisposable
+    {
+        /// <summary>Every completed Activity the host produces while a row runs: the span sink the contract scans.</summary>
+        private readonly SpanCapture _spans = new();
+
+        public async Task<GitSandboxContract.Result> RunAsync(string command, int seconds = 300)
+        {
+            var text = $"!tool terminal {JsonSerializer.Serialize(new { command })}";
+            await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(seconds + 60)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+                await f.Host.Scenario(s =>
+                {
+                    s.AsPerson(fam.Jeff);
+                    s.Post.Json(new { text }).ToUrl($"/api/threads/{fam.PJThread}/messages");
+                    s.StatusCodeShouldBe(202);
+                })));
+            var events = await f.ThreadEventsAsync(fam.PJThread);
+            var turn = events.OfType<TurnStarted>().Last().TurnId;
+            var tool = events.OfType<ToolCallCompleted>().Where(c => c.TurnId == turn).ShouldHaveSingleItem();
+            tool.Outcome.ShouldBe(ToolOutcome.Succeeded, tool.Content);
+            var lines = tool.Content.Split('\n');
+            lines.Length.ShouldBeGreaterThanOrEqualTo(2, tool.Content);
+            return new(int.Parse(lines[0]["exit ".Length..]), tool.Content);
+        }
+
+        public IReadOnlyList<string> CoreLogs() =>
+            [.. net.Rig.LoggedText, .. f.Logs.Entries, .. net.Sandbox.SandboxLogs.Entries];
+
+        public IReadOnlyList<string> RunRequests() => [.. f.Sandbox.Runs.Select(Serialize)];
+
+        /// <summary>The run request field by field, list elements included: a record's own ToString renders list properties as
+        /// their type name only, which would hide a credential riding a descriptor.</summary>
+        private static string Serialize((string Workspace, RunRequest Request) run)
+        {
+            var request = run.Request;
+            var transports = request.GitTransports is null ? "none"
+                : string.Join("|", request.GitTransports.Select(t => $"{{kind={t.Kind},host={t.Host}}}"));
+            return $"workspace={run.Workspace}; command={request.Command}; stdin={request.Stdin ?? "none"};"
+                + $" timeoutSeconds={request.TimeoutSeconds}; checkpoint={request.Checkpoint ?? "none"};"
+                + $" commandSeconds={request.CommandSeconds?.ToString() ?? "none"}; gitTransports={transports}";
+        }
+
+        public IReadOnlyList<string> Spans() => _spans.Captured;
+
+        public ValueTask DisposeAsync()
+        {
+            _spans.Dispose();
+            return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>Captures every activity the host produces while a command runs, as text with its tags and events.</summary>
+    private sealed class SpanCapture : IDisposable
+    {
+        private readonly ActivityListener _listener;
+        private readonly ConcurrentBag<string> _captured = [];
+
+        public SpanCapture()
+        {
+            _listener = new ActivityListener
+            {
+                ShouldListenTo = _ => true,
+                Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllDataAndRecorded,
+            };
+            _listener.ActivityStopped += activity =>
+            {
+                var text = new StringBuilder(activity.OperationName);
+                foreach (var (key, value) in activity.Tags) text.Append(' ').Append(key).Append('=').Append(value);
+                foreach (var e in activity.Events)
+                {
+                    text.Append(' ').Append(e.Name);
+                    foreach (var (key, value) in e.Tags) text.Append(' ').Append(key).Append('=').Append(value);
+                }
+                _captured.Add(text.ToString());
+            };
+            ActivitySource.AddActivityListener(_listener);
+        }
+
+        public IReadOnlyList<string> Captured => [.. _captured];
+
+        public void Dispose() => _listener.Dispose();
+    }
+}

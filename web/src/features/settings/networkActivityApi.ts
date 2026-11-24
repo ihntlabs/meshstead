@@ -16,9 +16,24 @@ export type NetworkActivityRow = {
 }
 
 /**
+ * One command's credentialed Git use: the provider kind, the account login, the owner/repository, the operation, and how many
+ * brokered requests carried it. An entry is the broker's attempt - never that Git accepted a ref or a push completed. At most 32
+ * unique entries per command are kept; the ones left out are counted in `moreGitUses`.
+ */
+export type NetworkActivityGitUse = {
+  kind: string
+  account: string
+  repository: string
+  operation: string
+  requests: number
+}
+
+/**
  * One command window. Ids only: the page names the room from the rooms it already holds ("A room" when it is not there) and opens the
  * chat from `roomId` and `threadId`; the answer carries no title and no room name. `private` is true when the command ran in the
- * person's own workspace. `more` rows were left out after those shown, and `moreUp` / `moreDown` are their bytes.
+ * person's own workspace. `more` rows were left out after those shown, and `moreUp` / `moreDown` are their bytes. `gitUses` are the
+ * command's credentialed Git attempts, kept under the same visibility as the block itself; `moreGitUses` counts the unique entries
+ * the window left out after those.
  */
 export type NetworkActivityBlock = {
   id: string
@@ -33,6 +48,8 @@ export type NetworkActivityBlock = {
   more: number
   moreUp: number
   moreDown: number
+  gitUses: NetworkActivityGitUse[]
+  moreGitUses: number
 }
 
 /** The blocks the person may read, newest first. `capped`: more exist beyond these, so the page says "Showing the newest 200." */

@@ -264,7 +264,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
         {
             try
             {
-                prepared = await backend.PrepareExecAsync(id, ExecUser.Agent, argv, ExecKind.Command, untilBudget);
+                prepared = await backend.PrepareExecAsync(id, ExecUser.Agent, argv, ExecKind.Command, untilBudget, spec.ExtraEnvironment);
                 break;
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -406,7 +406,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     private async Task<long?> MemoryKillsAsync(string id, CancellationToken bound)
     {
         var backend = MachineBackend;
-        await using var pending = await backend.PrepareExecAsync(id, ExecUser.Agent, ["/bin/cat", backend.MemoryEventsPath], ExecKind.Service, bound);
+        await using var pending = await backend.PrepareExecAsync(id, ExecUser.Agent, ["/bin/cat", backend.MemoryEventsPath], ExecKind.Service, bound, null);
         await using var session = await pending.StartAsync(bound);
         return OomKills(Encoding.UTF8.GetString(await ReadToEndAsync(session, bound)));
     }
@@ -480,7 +480,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     {
         var pgid = group.ToString(CultureInfo.InvariantCulture);
         IReadOnlyList<string> argv = afterGrace ? ["/bin/bash", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid];
-        await using var pending = await MachineBackend.PrepareExecAsync(id, MachineProfile.KillerOf(workspace), argv, ExecKind.Service, bound);
+        await using var pending = await MachineBackend.PrepareExecAsync(id, MachineProfile.KillerOf(workspace), argv, ExecKind.Service, bound, null);
         var session = await pending.StartAsync(bound);
         await using (session) await ReadToEndAsync(session, bound);
         return session;

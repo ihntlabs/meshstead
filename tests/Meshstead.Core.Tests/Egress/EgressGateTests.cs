@@ -1,7 +1,11 @@
 using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
 using System.Text;
+using Meshstead.Connections;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
+using Meshstead.Tools.Git;
 
 namespace Meshstead.Core.Tests.Egress;
 
@@ -275,6 +279,345 @@ public class EgressGateTests
             slow.TrySetResult([]);
             foreach (var client in silent) client.Dispose();
         }
+    }
+
+    // ---------------------------------------------------------------- Git leases and revocation (Task 5)
+
+    private const string GitHost = "git.gate.test";
+    private static readonly GitKind Git = new();
+
+    private static GitTransportOption GitOption(Guid id, string secret) =>
+        new(new(Git.Id, GitHost), Git, id, new GitConnectionLease(Git, id, "octocat", secret));
+
+    private static Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> ResolvedGit(Guid id, string secret) =>
+        _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([GitOption(id, secret)]);
+
+    /// <summary>The three Git refusals say what a person does next, with nothing of the credential, the account or the provider in them.</summary>
+    [Fact]
+    public void the_git_refusals_say_what_a_person_does_next()
+    {
+        EgressWire.Says(EgressRefusal.GitUnavailable).ShouldBe("git credentials are unavailable; reconnect in Settings > Connections");
+        EgressWire.Says(EgressRefusal.GitAmbiguous).ShouldBe("another command makes the git credential ambiguous; try again when it ends");
+        EgressWire.Says(EgressRefusal.GitRefused).ShouldBe("the request is not an allowlisted Git smart-HTTP operation");
+    }
+
+    /// <summary>
+    /// A broker request to the provider's host is admitted when every open window of the workspace carries a live lease for the
+    /// same connection id; the transport-level <c>OK</c> then releases the request head the sandbox is holding (answering after
+    /// the head would deadlock it), and the broker checks, signs and relays the exchange: the upstream sees the Basic credential,
+    /// the workspace sees the response with <c>Connection: close</c>, and both windows count it allowed.
+    /// </summary>
+    [Fact]
+    public async Task a_git_connection_every_open_window_agrees_on_is_admitted_and_brokered()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        var id = Guid.NewGuid();
+        GitTransportOption? first = null, second = null;
+        using var a = await gate.OpenGitAsync(_ =>
+        {
+            first = GitOption(id, "one-secret");
+            return Task.FromResult<IReadOnlyList<GitTransportOption>>([first]);
+        });
+        using var b = await gate.OpenGitAsync(_ =>
+        {
+            second = GitOption(id, "two-secret");
+            return Task.FromResult<IReadOnlyList<GitTransportOption>>([second]);
+        });
+        gate.Upstream.Answer(TextResponse("001e# service=git-upload-pack\n"));
+
+        using var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, GitHost, 443, "HTTP") + DiscoveryHead());
+
+        asked.Answer.ShouldBe("OK"); // the head is released before the broker has read or validated anything
+        var bytes = await ReadToEndAsync(asked.Stream);
+        var text = Encoding.ASCII.GetString(bytes);
+        text.ShouldContain("HTTP/1.1 200 OK\r\n");
+        text.ShouldContain("Connection: close\r\n");
+        text.ShouldContain("001e# service=git-upload-pack\n");
+        var seen = gate.Upstream.Requests.ShouldHaveSingleItem();
+        seen.Uri.ShouldBe($"https://{GitHost}/Octo/Repo.git/info/refs?service=git-upload-pack");
+        seen.Authorization.ShouldBe($"Basic {Basic("one-secret")}");
+        (a.Record.Allowed, b.Record.Allowed).ShouldBe((1, 1));
+        // The leases the windows resolved, printed while they are still live: the printed form holds
+        // ids and the provider only, never the secret, its login:secret form, or the derived Basic value.
+        foreach (var secret in new[] { "one-secret", "two-secret" })
+        {
+            var login = $"octocat:{secret}";
+            var basic = Convert.ToBase64String(Encoding.ASCII.GetBytes(login));
+            var option = (secret == "one-secret" ? first : second)!;
+            option.ToString().ShouldNotContain(secret);
+            option.ToString().ShouldNotContain(login);
+            option.ToString().ShouldNotContain(basic);
+        }
+        // The window records are logged at close: only after both windows close has every line been
+        // written. Then nothing anywhere - the formatted logs, the records' printed forms - holds
+        // the secret, the login:secret form, or the derived Basic value.
+        a.Dispose();
+        b.Dispose();
+        foreach (var secret in new[] { "one-secret", "two-secret" })
+        {
+            var login = $"octocat:{secret}";
+            var basic = Convert.ToBase64String(Encoding.ASCII.GetBytes(login));
+            gate.EveryLoggedText().ShouldAllBe(t => !t.Contains(secret) && !t.Contains(login) && !t.Contains(basic));
+            a.Record.ToString()!.ShouldNotContain(secret);
+            a.Record.ToString()!.ShouldNotContain(login);
+            a.Record.ToString()!.ShouldNotContain(basic);
+            b.Record.ToString()!.ShouldNotContain(secret);
+            b.Record.ToString()!.ShouldNotContain(login);
+            b.Record.ToString()!.ShouldNotContain(basic);
+        }
+    }
+
+    /// <summary>
+    /// With no Git descriptor on any window, a broker request to the provider's host keeps today's plain-http refusal: refused
+    /// before any name is looked up, like every other plain-http request.
+    /// </summary>
+    [Fact]
+    public async Task a_git_hosts_request_with_no_lease_keeps_the_plain_http_refusal()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        using var window = await gate.OpenAsync();
+
+        using var asked = await gate.AskAsync(GitHost, kind: "HTTP");
+
+        asked.Answer.ShouldBe("NO HttpNotOpen");
+        gate.Resolver.Lookups.ShouldBeEmpty();
+        window.Record.Rows.ShouldHaveSingleItem().Verdict.Refused.ShouldBe(EgressRefusal.HttpNotOpen);
+    }
+
+    /// <summary>
+    /// A disallowed head after the transport <c>OK</c> is answered with the fixed 403 - the sandbox waits for that <c>OK</c>
+    /// before forwarding the head, so validating first would deadlock it - and nothing of the request reaches an upstream: no
+    /// credential exists for it and the record says <c>GitRefused</c>.
+    /// </summary>
+    [Fact]
+    public async Task a_disallowed_head_after_the_ok_is_the_fixed_403_and_reaches_no_upstream()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenGitAsync(ResolvedGit(id, "lease-secret"));
+
+        using var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, GitHost, 443, "HTTP") +
+            $"GET http://{GitHost}:443/not/a/repository HTTP/1.1\r\nHost: {GitHost}\r\n\r\n");
+
+        asked.Answer.ShouldBe("OK");
+        var bytes = await ReadToEndAsync(asked.Stream);
+        Encoding.ASCII.GetString(bytes).ShouldBe(
+            "HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+            $"Content-Length: {Encoding.ASCII.GetByteCount(GitSmartRequest.NotAllowlisted + "\n")}\r\nConnection: close\r\n\r\n" +
+            GitSmartRequest.NotAllowlisted + "\n");
+        gate.Upstream.Sends.ShouldBe(0);
+        window.Record.Rows.ShouldHaveSingleItem().Verdict.Refused.ShouldBe(EgressRefusal.GitRefused);
+    }
+
+    /// <summary>
+    /// A Git connection revoked after the transport <c>OK</c> but before its head arrives is cut, not answered: the read is
+    /// cancelled and the cut is recorded through <see cref="EgressConnection.Refuse"/> (a dialling broker connection's
+    /// cancellation goes through Refuse, as a dial failure does), so the revocation has a row and nothing reaches an upstream.
+    /// </summary>
+    [Fact]
+    public async Task a_git_connection_revoked_before_its_head_is_read_is_cut_and_recorded()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenGitAsync(ResolvedGit(id, "lease-secret"));
+
+        using var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, GitHost, 443, "HTTP"));
+        asked.Answer.ShouldBe("OK");
+        gate.Windows.CutConnection(id);
+        try
+        {
+            await asked.Stream.WriteAsync(Encoding.ASCII.GetBytes(DiscoveryHead()));
+        }
+        catch (IOException)
+        {
+            // The gate may already have closed the socket; the record below is what the row pins.
+        }
+
+        // Nothing was answered: the cut connection ends empty, however its close arrives.
+        (await ReadToEndAsync(asked.Stream)).ShouldBeEmpty();
+        gate.Upstream.Sends.ShouldBe(0);
+        var row = window.Record.Rows.ShouldHaveSingleItem();
+        row.Verdict.Refused.ShouldBe(EgressRefusal.GitUnavailable);
+    }
+
+    /// <summary>
+    /// A Git connection revoked mid-exchange is cut at once: the response stops mid-body, the workspace sees an end that is not
+    /// a completion, and the <c>OK</c> row the window recorded is marked with <see cref="EgressEnd.ConnectionRevoked"/>.
+    /// </summary>
+    [Fact]
+    public async Task a_git_connection_revoked_mid_exchange_is_cut_and_its_row_marks_it()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenGitAsync(ResolvedGit(id, "lease-secret"));
+        gate.Upstream.Answer((_, _) => Task.FromResult(HoldingResponse()));
+
+        using var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, GitHost, 443, "HTTP") + DiscoveryHead());
+        asked.Answer.ShouldBe("OK");
+        // The response head is exactly known: read it first, so the cut below lands after the head crossed.
+        var head = new byte[Encoding.ASCII.GetByteCount(HoldingHead)];
+        await ReadExactAsync(asked.Stream, head);
+        Encoding.ASCII.GetString(head).ShouldBe(HoldingHead);
+        await Eventually.TrueAsync(() => gate.Upstream.Requests.Count > 0, "the upstream request arrived");
+        gate.Windows.CutConnection(id);
+
+        // Bounded strictly: throws when the cut never ends the exchange; the empty read would
+        // look the same behind a tolerant guard while a defect keeps the response parked forever.
+        var bytes = await ReadToEndBoundedAsync(asked.Stream, TimeSpan.FromSeconds(5));
+        bytes.ShouldBeEmpty(); // the cut stopped the body: the head was all that crossed
+        var row = window.Record.Rows.ShouldHaveSingleItem();
+        row.Verdict.ShouldBe(EgressAnswer.Ok);
+        row.Cut.ShouldBe(EgressEnd.ConnectionRevoked);
+        gate.Upstream.Requests.ShouldHaveSingleItem().Authorization.ShouldBe($"Basic {Basic("lease-secret")}");
+    }
+
+    /// <summary>
+    /// A Git connection revoked while its upstream send is still parked - before the upstream sees a
+    /// single request byte - is cut by the revocation alone: the send is cancelled while the gate is
+    /// held, so no signed request is ever recorded, the exchange ends with nothing answered, and the
+    /// <c>OK</c> row the window recorded is marked with <see cref="EgressEnd.ConnectionRevoked"/>.
+    /// </summary>
+    [Fact]
+    public async Task a_git_connection_revoked_before_its_send_reaches_the_upstream_is_cut_and_records_nothing()
+    {
+        await using var gate = await EgressHarness.StartAsync(git: [Git]);
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenGitAsync(ResolvedGit(id, "lease-secret"));
+        var attempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        gate.Upstream.SendAttempted = attempted; // signalled before the request snapshot
+        gate.Upstream.HoldSend = held;         // parks the send before the upstream sees any byte
+        gate.Upstream.Answer(TextResponse("late-refs")); // released only after the assertions, so the parked send completes quietly
+
+        using var asked = await gate.SendAsync(EgressHarness.Preamble(EgressHarness.Person, GitHost, 443, "HTTP") + DiscoveryHead());
+        try
+        {
+            asked.Answer.ShouldBe("OK");
+            await attempted.Task.WaitAsync(TimeSpan.FromSeconds(10)); // the send began, parked before recording
+            gate.Windows.CutConnection(id); // revoked while no request byte has reached the upstream
+
+            // Bounded strictly: throws when the cut never ends the exchange - a defect that leaves the
+            // parked send un-cancelled would otherwise look identical to an empty read behind a tolerant guard.
+            var bytes = await ReadToEndBoundedAsync(asked.Stream, TimeSpan.FromSeconds(5));
+
+            bytes.ShouldBeEmpty();
+            gate.Upstream.Sends.ShouldBe(0); // asserted while the send is still parked: nothing was ever recorded
+            var row = window.Record.Rows.ShouldHaveSingleItem();
+            row.Verdict.ShouldBe(EgressAnswer.Ok);
+            row.Cut.ShouldBe(EgressEnd.ConnectionRevoked);
+        }
+        finally
+        {
+            // Whatever is parked upstream completes with a sacrificial answer, after every assertion.
+            held.TrySetResult();
+        }
+    }
+
+    /// <summary>A fetch discovery head for <see cref="GitHost"/>, as the sandbox forwards it after the <c>OK</c>.</summary>
+    private static string DiscoveryHead() =>
+        $"GET http://{GitHost}:443/Octo/Repo.git/info/refs?service=git-upload-pack HTTP/1.1\r\n" +
+        $"Host: {GitHost}\r\n" +
+        "User-Agent: git/2.43.0\r\n" +
+        "Accept: */*\r\n" +
+        "Git-Protocol: version=2\r\n" +
+        "\r\n";
+
+    private static string Basic(string secret) =>
+        Convert.ToBase64String(Encoding.ASCII.GetBytes($"octocat:{secret}"));
+
+    private static HttpResponseMessage TextResponse(string body)
+    {
+        var content = new StringContent(body, Encoding.ASCII);
+        content.Headers.TryAddWithoutValidation("Content-Type", "application/x-git-upload-pack-result");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
+    /// <summary>A 200 whose body never yields a byte until the cut cancels the read: the exchange hangs mid-response.</summary>
+    private const string HoldingHead =
+        "HTTP/1.1 200 OK\r\n" +
+        "Content-Length: 10\r\n" +
+        "Connection: close\r\n" +
+        "\r\n";
+
+    private static HttpResponseMessage HoldingResponse()
+    {
+        var content = new StreamContent(new CutWaitingStream());
+        content.Headers.TryAddWithoutValidation("Content-Length", "10");
+        return new HttpResponseMessage(HttpStatusCode.OK) { Content = content };
+    }
+
+    private static async Task ReadExactAsync(Stream stream, byte[] into)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)); // hang guard: the row's own gates decide
+        var at = 0;
+        while (at < into.Length)
+        {
+            var n = await stream.ReadAsync(into.AsMemory(at), timeout.Token);
+            n.ShouldBeGreaterThan(0);
+            at += n;
+        }
+    }
+
+    private sealed class CutWaitingStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return 0;
+        }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>Reads a brokered connection's answer to its end within <paramref name="bound"/>; the cancellation
+    /// propagates, so a connection that never closes fails the row instead of reading as empty.</summary>
+    private static async Task<byte[]> ReadToEndBoundedAsync(Stream stream, TimeSpan bound)
+    {
+        using var timeout = new CancellationTokenSource(bound);
+        var into = new MemoryStream();
+        await stream.CopyToAsync(into, timeout.Token);
+        return into.ToArray();
+    }
+
+    /// <summary>Reads a brokered connection's answer to its end; a cut exchange closes how it closes, the bytes before are the evidence.</summary>
+    private static async Task<byte[]> ReadToEndAsync(Stream stream)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)); // hang guard: the row's own gates decide
+        var into = new MemoryStream();
+        try
+        {
+            await stream.CopyToAsync(into, timeout.Token);
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException)
+        {
+        }
+        return into.ToArray();
+    }
+
+    /// <summary>A Git provider with every knob at its canonical value, as the catalog tests build one.</summary>
+    private sealed class GitKind : IGitConnectionKind
+    {
+        public string Id => "git";
+        public string DisplayName => "";
+        public string SecretLabel => "token";
+        public string SecretHelp => "help";
+        public string? HelpUrl => null;
+        public IReadOnlyList<string> Hosts => [EgressGateTests.GitHost];
+        public string? AddressLabel => null;
+        public string? AddressHelp => null;
+        public ConnectionAuth Auth => ConnectionAuth.Bearer;
+        public string GitHost => EgressGateTests.GitHost;
+        public string HttpsRemotePrefix => $"https://{EgressGateTests.GitHost}/";
+        public GitConnectionAuth GitAuthentication => GitConnectionAuth.BasicAccountPassword;
+        public Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct) => throw new NotSupportedException();
     }
 
     [Fact]

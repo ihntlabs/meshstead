@@ -106,6 +106,13 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // RevokeStandingApprovalEndpoint: only the rule's owner (any other caller is told 404).
         ["DELETE /api/me/standing-approvals/{ruleId}"] = Audience.InlineGate,
 
+        // The caller's Git connections (credential-brokered Git, Task 2): the fallback policy, and the remove's loader answers
+        // only the caller's own connection of a registered Git provider (another member's, a missing id and a kind that is not a
+        // Git provider are the same 404); the list and the connect act only on the caller's own records.
+        ["DELETE /api/me/git/connections/{id}"] = Audience.InlineGate,
+        ["GET /api/me/git/connections"] = Audience.Member,
+        ["PUT /api/me/git/connections/{kind}"] = Audience.Member,
+
         // A person's own jobs (JobGate, behind JobStore.OwnedAsync): only the owner's job: another person's, the admin's view of a
         // member's, another org's and a missing one are the same 404.
         ["POST /api/jobs/{jobId}/pause"] = Audience.InlineGate,

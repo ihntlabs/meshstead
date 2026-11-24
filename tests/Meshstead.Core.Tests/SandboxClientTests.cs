@@ -638,6 +638,101 @@ public class SandboxClientTests
         }
     }
 
+    // ---------- Protocol 6: the Git-transport preflight ----------
+
+    private static readonly RunRequest GitRun = new("git fetch", null, 30, GitTransports: [new GitTransport("github", "github.com")]);
+
+    private static Stub StatusThenRun(int protocol)
+    {
+        var stub = Answering(r => r.RequestUri!.AbsolutePath.EndsWith("/status", StringComparison.Ordinal)
+            ? Json(HttpStatusCode.OK, new SandboxStatus("1", true, [], protocol))
+            : Json(HttpStatusCode.OK, new RunResult(0, "done", "", RunEnd.Exited, false)));
+        return stub;
+    }
+
+    /// <summary>
+    /// A run carrying Git transports is refused before any run request when the sandbox predates protocol 6: the client reads
+    /// <c>/status</c> first, and a sandbox below 6 gets the fixed <c>GitUnsupported</c> sentence, never a silently-downgraded
+    /// anonymous run. A sandbox so old its status names no protocol reads as 1, and is refused the same way.
+    /// </summary>
+    [Theory]
+    [InlineData(5)]
+    [InlineData(1)]
+    public async Task a_git_run_against_a_sandbox_below_6_is_refused_before_any_run_request(int protocol)
+    {
+        var stub = StatusThenRun(protocol);
+        var client = Client(stub);
+
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, GitRun, default));
+        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 6 to use a connected Git provider.");
+        ex.InnerException.ShouldBeNull();
+
+        stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
+    }
+
+    /// <summary>A sandbox whose status is old JSON (no protocol member at all) is below 6, and is refused the same way.</summary>
+    [Fact]
+    public async Task a_git_run_against_a_status_without_a_protocol_is_refused()
+    {
+        var stub = Answering(r => r.RequestUri!.AbsolutePath.EndsWith("/status", StringComparison.Ordinal)
+            ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"version":"1","imagePresent":true,"warnings":[]}""", new MediaTypeHeaderValue("application/json")) }
+            : Json(HttpStatusCode.OK, new RunResult(0, "done", "", RunEnd.Exited, false)));
+        var client = Client(stub);
+
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, GitRun, default));
+        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 6 to use a connected Git provider.");
+        stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
+    }
+
+    [Fact]
+    public async Task a_git_run_against_protocol_6_reads_status_then_runs()
+    {
+        var stub = StatusThenRun(6);
+        var client = Client(stub);
+
+        var result = await client.RunAsync(Workspace, GitRun, default);
+        result.Stdout.ShouldBe("done");
+
+        // One status call, then the run; the descriptors ride the run's body.
+        stub.Requests.Select(r => r.Uri).ShouldBe(["/v1/status", $"/v1/workspaces/{Workspace}/runs"]);
+        var sent = JsonSerializer.Deserialize<RunRequest>(stub.Requests[1].Body!, Web)!;
+        sent.GitTransports.ShouldBe([new GitTransport("github", "github.com")]);
+    }
+
+    [Fact]
+    public async Task a_run_without_git_transports_makes_no_added_status_call()
+    {
+        var stub = StatusThenRun(6);
+        var client = Client(stub);
+
+        (await client.RunAsync(Workspace, Run(), default)).Stdout.ShouldBe("done");
+        stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe($"/v1/workspaces/{Workspace}/runs");
+    }
+
+    /// <summary>
+    /// The preflight is the ordinary status call: a transport failure or timeout is the ordinary unavailable error and no run
+    /// request follows - the client never continues anonymously past a sandbox it could not ask.
+    /// </summary>
+    [Fact]
+    public async Task a_git_run_whose_status_cannot_be_read_sends_no_run()
+    {
+        var throwing = new Stub((_, _) => throw new HttpRequestException("Connection refused", new System.Net.Sockets.SocketException(111)));
+        var refused = Client(throwing);
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => refused.RunAsync(Workspace, GitRun, default));
+        ex.Message.ShouldBe("The sandbox can't be reached.");
+        throwing.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
+
+        var clock = new ManualTime();
+        var stub = Never();
+        var client = Client(stub, clock);
+        var timed = await StartAndWaitUntilSent(stub, () => client.RunAsync(Workspace, GitRun, default));
+        clock.Advance(TimeSpan.FromSeconds(21));
+        var tooLong = await Should.ThrowAsync<SandboxUnavailableException>(() => timed.WaitAsync(TimeSpan.FromSeconds(10)));
+        tooLong.Message.ShouldBe("The sandbox took too long to answer.");
+        // The status request went out; the run never did.
+        stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
+    }
+
     // ---------- Cancellation ----------
 
     [Fact]

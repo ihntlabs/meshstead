@@ -24,6 +24,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/settings/approvals', name: 'settings-approvals', component: () => import('@/features/settings/pages/ApprovalsPage.vue') },
       { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue') },
       { path: '/settings/network', name: 'settings-network', component: () => import('@/features/settings/pages/NetworkActivityPage.vue') },
+      { path: '/settings/connections', name: 'settings-connections', component: () => import('@/features/settings/pages/ConnectionsPage.vue') },
       { path: '/admin/people', name: 'admin-people', component: () => import('@/features/admin/pages/PeoplePage.vue'), meta: { admin: true } },
       { path: '/admin/agents', name: 'admin-agents', component: () => import('@/features/admin/pages/AgentsPage.vue'), meta: { admin: true } },
       { path: '/admin/providers', name: 'admin-providers', component: () => import('@/features/admin/pages/ProvidersPage.vue'), meta: { admin: true } },
