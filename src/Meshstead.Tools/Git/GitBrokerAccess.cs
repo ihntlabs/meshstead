@@ -35,11 +35,13 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
                 // No descriptor at all: the speaker has not connected this provider, so anonymous Git stays available.
                 if (connection is null) continue;
                 var secret = await connections.SecretOfAsync(connection, ct);
-                // A record whose secret no longer opens fails closed for this provider only: the id, no lease.
+                // Only the API hosts the connection recorded: one made before a host was the kind's signs nothing there.
+                var signed = provider.ApiHosts.Where(h => connection.Origins.Contains($"https://{h}:443", StringComparer.Ordinal)).ToList();
+                // A record whose secret no longer opens fails closed for this provider only: the id, no lease and no identity.
                 options.Add(secret is { } s
-                    ? new GitTransportOption(new(provider.Id, provider.GitHost), provider, connection.Id,
-                        new GitConnectionLease(provider, connection.Id, connection.Account, s))
-                    : new GitTransportOption(new(provider.Id, provider.GitHost), provider, connection.Id, null));
+                    ? Option(provider, connection.Id, new GitConnectionLease(provider, connection.Id, connection.Account, s), signed,
+                        connection.CommitName, connection.CommitEmail)
+                    : Option(provider, connection.Id, null, signed));
             }
             return options;
         }
@@ -48,8 +50,18 @@ public sealed class GitBrokerAccess(GitProviderCatalog catalog, ConnectionStore 
             // The type only: what the store said is never logged. Every provider answers unavailable, never "no connection".
             foreach (var option in options) option.Lease?.Dispose();
             log.LogWarning("Git broker: the connections could not be read ({Error}), so every Git provider is unavailable", e.GetType().Name);
-            return [.. catalog.All.Select(provider => new GitTransportOption(new(provider.Id, provider.GitHost), provider, null, null))];
+            return [.. catalog.All.Select(provider => Option(provider, null, null, provider.ApiHosts))];
         }
+    }
+
+    // The option and the descriptor its run carries, which name the same signed hosts. A commit identity is both members or neither.
+    private static GitTransportOption Option(IGitConnectionKind provider, Guid? connection, GitConnectionLease? lease, IReadOnlyList<string> signed,
+        string? commitName = null, string? commitEmail = null)
+    {
+        var identified = commitName is not null && commitEmail is not null;
+        return new GitTransportOption(
+            new(provider.Id, provider.GitHost, signed.Count > 0 ? signed : null, identified ? commitName : null, identified ? commitEmail : null),
+            provider, connection, lease, signed);
     }
 
     // Exactly the speaker's own message, or one job initiator in the speaker's private room with the speaker as its whole

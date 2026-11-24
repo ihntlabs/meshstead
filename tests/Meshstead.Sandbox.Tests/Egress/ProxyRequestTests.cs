@@ -68,7 +68,8 @@ public class ProxyRequestTests
     }
 
     /// <summary>
-    /// <c>CONNECT host:port</c> and an absolute-form <c>http://</c> request are read, with their version 1.1 or 1.0; nothing else is. What the
+    /// <c>CONNECT host:port</c> and an absolute-form <c>http://</c> request are read, with their version 1.1 or 1.0, and a path with its one
+    /// <c>Host</c> (<see cref="an_origin_form_request_is_framed_for_its_one_plain_host_on_443"/>); nothing else is. What the
     /// workspace sent behind the head is kept apart, unread, even when it looks like another request.
     /// </summary>
     [Theory]
@@ -80,7 +81,9 @@ public class ProxyRequestTests
     [InlineData("GET http://pypi.test/simple/ HTTP/1.1", "Http pypi.test 80")]
     [InlineData("POST http://pypi.test:8080?x=1 HTTP/1.1", "Http pypi.test 8080")]
     [InlineData("GET HTTP://Pypi.test#top HTTP/1.0", "Http Pypi.test 80")]
-    [InlineData("GET / HTTP/1.1", null)]
+    [InlineData("GET / HTTP/1.1", "Http x 443")]
+    [InlineData("GET / HTTP/1.0", null)]
+    [InlineData("get / HTTP/1.1", null)]
     [InlineData("GET https://pypi.test/ HTTP/1.1", null)]
     [InlineData("GET ftp://pypi.test/ HTTP/1.1", null)]
     [InlineData("connect pypi.test:443 HTTP/1.1", null)]
@@ -106,6 +109,72 @@ public class ProxyRequestTests
         $"{request.Kind} {request.Host} {request.Port}".ShouldBe(expected);
         Encoding.ASCII.GetString(request.Head.Span).ShouldBe(line + "\r\nHost: x\r\n\r\n");
         Encoding.ASCII.GetString(request.After.Span).ShouldBe("CONNECT other.test:443 HTTP/1.1\r\n\r\n");
+    }
+
+    /// <summary>
+    /// A path with exactly one <c>Host</c> that is a plain host, with no port or <c>:443</c>, is framed as plain HTTP for that host on 443: the
+    /// form a client sends down a Unix socket it was told to use. The head and what is behind it are passed on as they came.
+    /// </summary>
+    [Theory]
+    [InlineData("Host: api.example.com")]
+    [InlineData("Host: api.example.com:443")]
+    [InlineData("host:api.example.com")]
+    [InlineData("HOST: \t api.example.com \t")]
+    [InlineData("Accept: a, b\r\nHost: api.example.com\r\nX-Host: other.example.com\r\nAuthorization: token x")]
+    public async Task an_origin_form_request_is_framed_for_its_one_plain_host_on_443(string headers)
+    {
+        var head = $"POST /user?per_page=1 HTTP/1.1\r\n{headers}\r\n\r\n";
+
+        var request = await ReadHeadAsync(head, behind: "GET /second HTTP/1.1\r\nHost: other.example.com\r\n\r\n");
+
+        request.ShouldNotBeNull();
+        (request.Kind, request.Host, request.Port).ShouldBe((EgressKind.Http, "api.example.com", 443));
+        Encoding.ASCII.GetString(request.Head.Span).ShouldBe(head);
+        Encoding.ASCII.GetString(request.After.Span).ShouldBe("GET /second HTTP/1.1\r\nHost: other.example.com\r\n\r\n");
+    }
+
+    /// <summary>Any other shape of an origin-form request is refused, as an unreadable one is. The last row is the control.</summary>
+    [Theory]
+    [InlineData("GET /user HTTP/1.1", "Accept: x", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nHost: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nhost: evil.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:80", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:0443", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:8443", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: user@api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: [2001:db8::1]", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: [2001:db8::1]:443", false)]
+    [InlineData("GET /user HTTP/1.1", "Host:", false)]
+    [InlineData("GET /user HTTP/1.1", "Host:   ", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: long", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com, evil.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com/x", false)]
+    [InlineData("GET /user HTTP/1.1", "Host : api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host : evil.example.com\r\nHost: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\n folded", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\n folded: with a colon", false)]
+    [InlineData("GET /user HTTP/1.1", "Accept: x\r\n\tfolded: with a colon\r\nHost: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Accept: x\r\n\tfolded\r\nHost: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nno colon here", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\n: no name", false)]
+    [InlineData("GET /user HTTP/1.1", "Accept: x\nHost: evil.example.com\r\nHost: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\rX: y", false)]
+    [InlineData("GET //user HTTP/1.1", "Host: api.example.com", false)]
+    [InlineData("GET * HTTP/1.1", "Host: api.example.com", false)]
+    [InlineData("OPTIONS * HTTP/1.1", "Host: api.example.com", false)]
+    [InlineData("CONNECT /user HTTP/1.1", "Host: api.example.com", false)]
+    [InlineData("GET user HTTP/1.1", "Host: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.0", "Host: api.example.com", false)]
+    [InlineData("GET /user HTTP/1.1", "Host: longest", true)]
+    public async Task an_origin_form_request_of_any_other_shape_is_refused(string line, string headers, bool read)
+    {
+        headers = headers.Replace("longest", new string('a', EgressWire.MaxHostLength), StringComparison.Ordinal)
+            .Replace("long", new string('a', EgressWire.MaxHostLength + 1), StringComparison.Ordinal);
+
+        var request = await ReadHeadAsync($"{line}\r\n{headers}\r\n\r\n", behind: "");
+
+        (request is not null).ShouldBe(read);
     }
 
     /// <summary>
@@ -158,8 +227,11 @@ public class ProxyRequestTests
     }
 
     /// <summary>The request read from a workspace that sent <paramref name="line"/>, one header, the blank line and <paramref name="behind"/> at once.</summary>
-    private static Task<ProxyRequest?> ReadAsync(string line, string behind) =>
-        ProxyRequest.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(line + "\r\nHost: x\r\n\r\n" + behind)), TimeProvider.System, default);
+    private static Task<ProxyRequest?> ReadAsync(string line, string behind) => ReadHeadAsync(line + "\r\nHost: x\r\n\r\n", behind);
+
+    /// <summary>The request read from a workspace that sent the whole <paramref name="head"/> and <paramref name="behind"/> at once.</summary>
+    private static Task<ProxyRequest?> ReadHeadAsync(string head, string behind) =>
+        ProxyRequest.ReadAsync(new MemoryStream(Encoding.UTF8.GetBytes(head + behind)), TimeProvider.System, default);
 
     /// <summary>Two ends of a loopback connection: the workspace's and the service's.</summary>
     private static async Task<(NetworkStream Workspace, NetworkStream Service)> PairAsync()

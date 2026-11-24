@@ -91,6 +91,33 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ThenNone("resolved Git transports", _resolved!.Select(o => o.Provider.Id));
     }
 
+    // ---------------------------------------------------------------- Signed hosts and the commit identity
+
+    /// <summary>
+    /// A connection signs only for the API hosts among the origins it recorded, and carries the commit identity it recorded: each row is a
+    /// connection as it was made - now, or before there were uploads and identities.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | made                                   | signs                              | identity                                                  |
+        | now                                    | api.github.com, uploads.github.com | jeffcj / 583231+jeffcj@users.noreply.github.com           |
+        | before there were uploads or identities | api.github.com                    | none                                                      |
+        """)]
+    public async Task a_connection_signs_for_the_api_hosts_it_recorded_and_carries_the_identity_it_recorded(string made, string signs, string identity)
+    {
+        // Given a person whose connection was made as the row says
+        await AFamilyWithJeffWhoConnectedGitHub();
+        if (made != "now") await JeffsConnectionIsOneMadeBefore();
+
+        // When the speaker's own message resolves
+        await TheTurnsGitBrokerResolves("the speaker's own message", "their room", "the speaker");
+
+        // Then the connection is leased, for those hosts and with that identity
+        ThenExactly("resolved Git transports", _resolved!.Select(Describe), [$"{Kind} {_connection} leased"]);
+        TheOptionSigns(signs);
+        TheIdentityIs(identity);
+    }
+
     // ---------------------------------------------------------------- Fail closed
 
     /// <summary>A connection whose secret no longer opens yields an unavailable descriptor for that provider - its id, no lease.</summary>
@@ -106,6 +133,9 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then the provider resolves unavailable, with the connection's id and no lease, and no other descriptor appears
         ThenExactly("resolved Git transports", _resolved!.Select(Describe), [$"{Kind} {_connection} unavailable"]);
+        // And it still names its hosts, so a command is told they are unavailable, and carries no identity
+        TheOptionSigns("api.github.com, uploads.github.com");
+        TheIdentityIs("none");
     }
 
     /// <summary>A store that cannot be read makes every registered provider unavailable, never an empty list that would read as "no connection".</summary>
@@ -120,6 +150,9 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
         // Then every registered Git provider resolves unavailable, with no connection id and no lease
         ThenExactly("resolved Git transports", _resolved!.Select(Describe), [$"{Kind}  unavailable"]);
+        // And it names the kind's hosts and carries no identity
+        TheOptionSigns("api.github.com, uploads.github.com");
+        TheIdentityIs("none");
     }
 
     // ---------------------------------------------------------------- Steps
@@ -129,7 +162,7 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         _people = await F.FamilyAsync();
         _org = await F.OrgOfAsync(_people.Jeff);
-        F.GitHubApi.Answer("/user", 200, """{"login": "jeffcj"}""");
+        F.GitHubApi.Answer("/user", 200, """{"login": "jeffcj", "id": 583231}""");
         await WhenRequested("Jeff connects GitHub", _people.Jeff, s => s.Put.Json(new { secret = Token }).ToUrl($"/api/me/git/connections/{Kind}"),
             answers: 200);
         await using var session = F.Query();
@@ -158,6 +191,26 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             CancellationToken.None);
     }
 
+    [Given("Jeff's connection is one made before there were uploads or identities")]
+    public async Task JeffsConnectionIsOneMadeBefore()
+    {
+        // What the store wrote before: the two origins there were, no commit members, sealed under that record.
+        await using var session = F.Host.DocumentStore().LightweightSession();
+        var connection = (await session.LoadAsync<Connection>(_connection)).ShouldNotBeNull();
+        connection.Origins = ["https://api.github.com:443", "https://github.com:443"];
+        connection.CommitName = connection.CommitEmail = null;
+        var key = F.Host.Services.GetRequiredService<SecretKey>();
+        var sealedSecret = SecretBox.Seal(Token,
+            new SecretBinding(connection.OrgId, connection.Owner, connection.Id, connection.Kind, connection.Account, connection.Origins), key);
+        var blob = (await session.LoadAsync<SecretBlob>(connection.SecretBlobId)).ShouldNotBeNull();
+        (blob.WrapNonce, blob.WrappedDek, blob.PayloadNonce, blob.Payload) =
+            (sealedSecret.WrapNonce, sealedSecret.WrappedDek, sealedSecret.PayloadNonce, sealedSecret.Payload);
+        session.Store(connection);
+        session.Store(blob);
+        session.QueueSqlCommand($"update {F.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_connection set data = data - 'CommitName' - 'CommitEmail' where id = ?", _connection);
+        await session.SaveChangesAsync();
+    }
+
     [Given("the connection's account was edited in the table")]
     public async Task TheConnectionsAccountWasEditedInTheTable()
     {
@@ -180,6 +233,21 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             $"Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{Login}:{Token}"))}");
         Claim(!option.ToString().Contains(Token, StringComparison.Ordinal), "the option's printed form holds no token");
         Claim(!option.Lease!.ToString()!.Contains(Token, StringComparison.Ordinal), "the lease's printed form holds no token");
+    }
+
+    [Then("the option and its descriptor sign for exactly {hosts}")]
+    public void TheOptionSigns(string hosts)
+    {
+        var option = _resolved!.ShouldHaveSingleItem();
+        ClaimEqual("the option's signed hosts", string.Join(", ", option.SignedHosts), hosts);
+        ClaimEqual("the descriptor's signed hosts", string.Join(", ", option.Transport.SignedHosts ?? []), hosts);
+    }
+
+    [Then("the descriptor's commit identity is {identity}")]
+    public void TheIdentityIs(string identity)
+    {
+        var transport = _resolved!.ShouldHaveSingleItem().Transport;
+        ClaimEqual("the identity", transport.CommitName is null && transport.CommitEmail is null ? "none" : $"{transport.CommitName} / {transport.CommitEmail}", identity);
     }
 
     private static string Describe(GitTransportOption option) =>

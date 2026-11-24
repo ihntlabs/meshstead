@@ -164,6 +164,146 @@ public sealed class GitEnvironmentTests
         Should.Throw<ArgumentException>(() => GitEnvironment.For([null!]));
     }
 
+    // ---- signed hosts and a commit identity (protocol 7) -----------------------------------------------------
+
+    private static readonly string[] GitHubPairs =
+    [
+        "GIT_CONFIG_COUNT=1",
+        "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+        "GIT_CONFIG_VALUE_0=https://github.com/",
+        "GIT_TERMINAL_PROMPT=0",
+    ];
+
+    [Fact]
+    public void a_descriptors_signed_hosts_are_one_variable_more_and_nothing_else()
+    {
+        GitEnvironment.SignedHostsVariable.ShouldBe("MESHSTEAD_SIGNED_HOSTS");
+        GitEnvironment.For([GitHub with { SignedHosts = ["api.example.com", "uploads.example.com"] }]).ShouldBe(
+            [.. GitHubPairs, "MESHSTEAD_SIGNED_HOSTS=api.example.com,uploads.example.com"]);
+    }
+
+    [Fact]
+    public void several_descriptors_signed_hosts_join_in_the_descriptors_order()
+    {
+        GitEnvironment.For([GitHub with { SignedHosts = ["z.example.com"] }, Example, new GitTransport("third", "third.example.com", ["a.example.com"])])![^1]
+            .ShouldBe("MESHSTEAD_SIGNED_HOSTS=z.example.com,a.example.com");
+    }
+
+    [Fact]
+    public void no_signed_hosts_is_no_variable()
+    {
+        GitEnvironment.For([GitHub]).ShouldBe(GitHubPairs);
+        GitEnvironment.For([GitHub with { SignedHosts = [] }]).ShouldBe(GitHubPairs);
+    }
+
+    [Fact]
+    public void a_commit_identity_is_two_more_config_pairs_under_the_one_count()
+    {
+        GitEnvironment.For([GitHub with { CommitName = "octocat", CommitEmail = "1+octocat@users.example.com" }, Example]).ShouldBe(
+        [
+            "GIT_CONFIG_COUNT=4",
+            "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_0=https://github.com/",
+            "GIT_CONFIG_KEY_1=url.http://git.example.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_1=https://git.example.com/",
+            "GIT_CONFIG_KEY_2=user.name",
+            "GIT_CONFIG_VALUE_2=octocat",
+            "GIT_CONFIG_KEY_3=user.email",
+            "GIT_CONFIG_VALUE_3=1+octocat@users.example.com",
+            "GIT_TERMINAL_PROMPT=0",
+        ]);
+    }
+
+    [Fact]
+    public void the_identity_is_the_first_descriptors_that_has_one()
+    {
+        var env = GitEnvironment.For(
+        [
+            Example,
+            GitHub with { CommitName = "first", CommitEmail = "first@example.com" },
+            new GitTransport("third", "third.example.com", CommitName: "second", CommitEmail: "second@example.com"),
+        ])!;
+        env[0].ShouldBe("GIT_CONFIG_COUNT=5");
+        env.ShouldContain("GIT_CONFIG_VALUE_3=first");
+        env.ShouldContain("GIT_CONFIG_VALUE_4=first@example.com");
+        env.ShouldNotContain(e => e.Contains("second", StringComparison.Ordinal));
+    }
+
+    public static readonly TheoryData<string, string?[]> SignedHostsThatAreRefused = new()
+    {
+        { "bad", ["API.example.com"] },
+        { "a comma, which would read as two", ["api.example.com,evil.example.com"] },
+        { "an address", ["127.0.0.1"] },
+        { "a port", ["api.example.com:443"] },
+        { "null", ["api.example.com", null] },
+        { "repeated in one descriptor", ["api.example.com", "api.example.com"] },
+        { "a ninth", ["a1.example.com", "a2.example.com", "a3.example.com", "a4.example.com", "a5.example.com", "a6.example.com", "a7.example.com", "a8.example.com", "a9.example.com"] },
+        { "the descriptor's own Git host", ["github.com"] },
+    };
+
+    [Theory]
+    [MemberData(nameof(SignedHostsThatAreRefused))]
+    public void a_signed_host_that_is_not_one_is_refused(string situation, string?[] hosts)
+    {
+        var ex = Should.Throw<ArgumentException>(() => GitEnvironment.For([GitHub with { SignedHosts = hosts! }]), situation);
+        ex.Message.ShouldBe("A Git transport's signed host is not a canonical host.", situation);
+    }
+
+    [Theory]
+    [InlineData("repeated across descriptors", "api.example.com")]
+    [InlineData("an earlier descriptor's Git host", "git.example.com")]
+    [InlineData("a later descriptor's Git host", "late.example.com")]
+    public void a_signed_host_another_descriptor_names_is_refused(string situation, string host)
+    {
+        var ex = Should.Throw<ArgumentException>(() => GitEnvironment.For(
+            [Example with { SignedHosts = ["api.example.com"] }, GitHub with { SignedHosts = [host] }, new GitTransport("late", "late.example.com")]), situation);
+        ex.Message.ShouldBe("A Git transport's signed host is not a canonical host.", situation);
+    }
+
+    [Fact]
+    public void eight_signed_hosts_are_the_most_of_one_descriptor()
+    {
+        GitEnvironment.MaxSignedHosts.ShouldBe(8);
+        var eight = Enumerable.Range(0, 8).Select(i => $"a{i}.example.com").ToArray();
+        GitEnvironment.For([GitHub with { SignedHosts = eight }])![^1].ShouldBe("MESHSTEAD_SIGNED_HOSTS=" + string.Join(",", eight));
+    }
+
+    [Theory]
+    [InlineData("a name alone", "octocat", null)]
+    [InlineData("an email alone", null, "a@example.com")]
+    [InlineData("a name with a line break", "octo\ncat", "a@example.com")]
+    [InlineData("a name with a bracket", "octo<cat", "a@example.com")]
+    [InlineData("an empty name", "", "a@example.com")]
+    [InlineData("an email with a space", "octocat", "a b@example.com")]
+    [InlineData("an email with no at-sign", "octocat", "example.com")]
+    public void a_commit_identity_that_is_not_one_is_refused_wherever_it_stands(string situation, string? name, string? email)
+    {
+        var bad = GitHub with { CommitName = name, CommitEmail = email };
+        foreach (var transports in new GitTransport[][] { [bad], [Example with { CommitName = "ok", CommitEmail = "ok@example.com" }, bad] })
+        {
+            var ex = Should.Throw<ArgumentException>(() => GitEnvironment.For(transports), situation);
+            ex.Message.ShouldBe("A Git transport's commit identity is not usable.", situation);
+        }
+    }
+
+    [Fact]
+    public void the_new_members_ride_the_wire_only_when_they_are_set()
+    {
+        JsonSerializer.Serialize(GitHub, Json).ShouldBe("""{"kind":"github","host":"github.com"}""");
+        JsonSerializer.Serialize(GitHub with { SignedHosts = ["api.example.com"], CommitName = "o", CommitEmail = "o@x" }, Json)
+            .ShouldBe("""{"kind":"github","host":"github.com","signedHosts":["api.example.com"],"commitName":"o","commitEmail":"o@x"}""");
+        var read = JsonSerializer.Deserialize<GitTransport>("""{"kind":"github","host":"github.com","signedHosts":["api.example.com"],"commitName":"o","commitEmail":"o@x"}""", Json)!;
+        read.SignedHosts.ShouldBe(["api.example.com"]);
+        (read.CommitName, read.CommitEmail).ShouldBe(("o", "o@x"));
+    }
+
+    [Fact]
+    public void a_descriptors_printed_form_holds_no_commit_identity()
+    {
+        (GitHub with { SignedHosts = ["api.example.com"], CommitName = "octocat", CommitEmail = "o@x" }).ToString()
+            .ShouldBe("GitTransport { Kind = github, Host = github.com }");
+    }
+
     // ---- the wire: the additive field reads as null from old and new JSON alike -----------------------------
 
     [Fact]

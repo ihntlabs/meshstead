@@ -29,7 +29,7 @@ public sealed class WorkspaceLifecycleTests(PodmanFixture podman) : IAsyncLifeti
     public async Task the_runner_reports_protocol_6()
     {
         var status = await _runner.StatusAsync(CancellationToken.None);
-        status.Protocol.ShouldBe(6);
+        status.Protocol.ShouldBe(7);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 

@@ -26,11 +26,12 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const string Refused = "The sandbox refused the request.";
     /// <summary>A 404 that is not "nothing at that path": the sandbox has no export route.</summary>
     public const string ExportUnsupported = "The sandbox is older than the core: update it to share files.";
-    /// <summary>The protocol that added the run request's non-secret Git transport descriptors (<see cref="RunRequest.GitTransports"/>):
-    /// a sandbox below it reads them as absent, and a private clone would silently downgrade to anonymous Git.</summary>
-    public const int GitTransportProtocol = 6;
+    /// <summary>The protocol whose sandbox takes the run request's non-secret Git transport descriptors whole
+    /// (<see cref="RunRequest.GitTransports"/>): 6 added them and 7 their signed hosts and commit identity. A sandbox below 6 reads them as
+    /// absent, and a private clone would silently downgrade to anonymous Git.</summary>
+    public const int GitTransportProtocol = 7;
     /// <summary>A run carrying Git transport descriptors against a sandbox below <see cref="GitTransportProtocol"/>: both move together.</summary>
-    public const string GitUnsupported = "The sandbox is older than the core: update both to protocol 6 to use a connected Git provider.";
+    public const string GitUnsupported = "The sandbox is older than the core: update both to protocol 7 to use a connected Git provider.";
     /// <summary>The protocol that added the lifecycle routes (usage, stop, delete workspace, delete checkpoints): a sandbox below it has none.</summary>
     public const int LifecycleProtocol = 2;
     /// <summary>A 404 from a lifecycle route: the sandbox has none of the routes added in protocol 2.</summary>
@@ -88,10 +89,10 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     {
         // The sandbox refuses a timeout above its maximum; the cap only keeps the deadline a valid timer.
         var command = TimeSpan.FromSeconds(Math.Clamp(request.TimeoutSeconds, 0, SandboxLimits.MaxTimeoutSeconds));
-        // A run carrying Git transports needs a sandbox of protocol 6, which turns the descriptors into the command's fixed
-        // Git environment. An older sandbox reads the added JSON field as absent and would run the command with no such
+        // A run carrying Git transports needs a sandbox of protocol 7, which turns the descriptors into the command's fixed
+        // Git environment. An older sandbox reads an added JSON field as absent and would run the command with no such
         // environment - a private clone silently downgraded to anonymous Git - so the protocol is asked first, once per
-        // descriptor-bearing run, with no cache: a sandbox below 6 is the fixed sentence, and a status that cannot be read
+        // descriptor-bearing run, with no cache: a sandbox below 7 is the fixed sentence, and a status that cannot be read
         // is the ordinary unavailable error. No descriptors: the request path is exactly what it always was.
         if (request.GitTransports is { Count: > 0 })
         {

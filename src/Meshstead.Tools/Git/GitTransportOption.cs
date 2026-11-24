@@ -12,8 +12,12 @@ namespace Meshstead.Tools.Git;
 /// option at all, so anonymous Git stays available.
 /// </summary>
 public sealed record GitTransportOption(
-    GitTransport Transport, IGitConnectionKind Provider, Guid? ConnectionId, GitConnectionLease? Lease)
+    GitTransport Transport, IGitConnectionKind Provider, Guid? ConnectionId, GitConnectionLease? Lease, IReadOnlyList<string>? SignedHosts = null)
 {
+    /// <summary>The provider's API hosts this connection's credential may be sent to: those among the origins it recorded. Never null;
+    /// empty signs for none. The descriptor names the same ones.</summary>
+    public IReadOnlyList<string> SignedHosts { get; init; } = SignedHosts ?? [];
+
     /// <summary>Every member; the provider by its kind id and the lease by its own token-free form, so no printed option can
     /// hold anything but ids and the descriptor.</summary>
     private bool PrintMembers(System.Text.StringBuilder builder)
