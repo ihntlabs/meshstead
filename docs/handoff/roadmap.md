@@ -87,13 +87,16 @@ part way in a shared room; the push cards read the command's text, so a push ins
    process has no confinement, and about 2,000 of our lines would go, not 5,000. Undo was equal, large writes 3 to 4 times slower.
    Not tested: a clean-VM install, Docker and its AppArmor profile, macOS, Windows. (Kata and gVisor were tried 2026-11-17 to 19.)
 1. The GitHub loop: open a pull request, read its checks, a commit identity, and a clear message when GitHub is not connected.
-   Found before the design: GitHub's list of what a fine-grained token can call has no Checks group, and people report 403 from
-   check runs on private repositories. Actions runs and commit statuses are on the list. Not tried with a real token yet.
+   Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its
+   requests, not a few fixed tools. Found before the design: GitHub lists the Checks API as a gap of fine-grained tokens (Actions
+   runs and commit statuses work); merging needs Contents write, which a token that pushes already has. Not tried with a real token.
 2. T12: containers inside a VM. Agents need them, and the container backend cannot go before it. An exception to the freeze.
 3. The simple install, before anyone else installs. Target: Docker; one setup script that can run again (makes the secrets, finds
    KVM, writes the settings); `docker compose up -d`. No host account, host Podman, cgroup delegation or boot unit. Open: building
    the 2.4 GB root image during install first (no publishing pipeline exists), moving this install's workspaces and backups,
-   x86_64 only (`setup.sh` refuses others). Also needs `MESHSTEAD_SANDBOX_*`, `MESHSTEAD_PODMAN_DIR` and `MESHSTEAD_EGRESS_*` to
+   x86_64 only (`setup.sh` refuses others). Many people prefer Podman to Docker: keep the install free of Docker-only features, try
+   it with Podman as the engine, and support that if it passes (known hurdles: `podman compose` needs a compose provider, rootless
+   with runc drops the KVM group, and restart after a reboot is `podman-restart.service`). Also needs `MESHSTEAD_SANDBOX_*`, `MESHSTEAD_PODMAN_DIR` and `MESHSTEAD_EGRESS_*` to
    stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
 4. Home Assistant: the plugin has no tools and no way to connect it.
 5. The memory design. Sandbox features are otherwise frozen.
