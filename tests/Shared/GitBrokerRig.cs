@@ -60,14 +60,13 @@ public sealed class GitBrokerRig : IAsyncDisposable
     {
         if (_listener is not null) return;
         var resolver = new OneName(TestGitServer.Host, Public);
+        var options = Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token });
         _listener = new EgressListener(
             windows,
             new EgressPeers(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"),
                 TimeProvider.System),
-            resolver,
-            GuardFloor.None,
-            new EgressDial(DialAsync),
-            Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token }),
+            new EgressDialer(resolver, GuardFloor.None, new EgressDial(DialAsync), options, TimeProvider.System),
+            options,
             TimeProvider.System,
             ListenerLog,
             new GitHttpBroker(new LoopbackGitUpstream(Server, resolver), TimeProvider.System));

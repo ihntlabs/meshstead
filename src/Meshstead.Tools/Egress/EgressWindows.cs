@@ -813,6 +813,10 @@ public sealed class EgressConnection : IDisposable
     /// </summary>
     internal void GitUsed(string? repository, GitOperation operation) => _owner.GitUsed(this, repository, operation);
 
+    /// <summary>A further connection of the same workspace, for a redirect the broker follows: attached to the windows open now, and decided,
+    /// opened, recorded and cut as any connection is.</summary>
+    internal EgressConnection RegisterHop() => _owner.Register(Key);
+
     public void Dispose() => _owner.Detach(this);
 }
 

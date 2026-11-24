@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Net;
 using System.Net.Sockets;
 using Meshstead.Sandbox.Protocol;
@@ -31,7 +30,7 @@ public sealed class EgressDial(Func<IPEndPoint, CancellationToken, ValueTask<Str
 /// its key's shape; a wrong token, a bad line or one connection too many is closed with no answer, and counted;</item>
 /// <item>it registers the connection with its key's windows (the key of the socket it arrived on, which the service wrote), takes one
 /// attempt from the key's <see cref="AttemptCap"/>, and decides (<see cref="EgressDecision.Decide"/>) before anything is looked up;</item>
-/// <item>it dials through <see cref="GuardedConnector"/> with no allowed hosts, IPv4 only, and the <see cref="GuardFloor"/>, so the address
+/// <item>it dials (<see cref="EgressDialer"/>) through <see cref="GuardedConnector"/> with no allowed hosts, IPv4 only, and the <see cref="GuardFloor"/>, so the address
 /// dialled is exactly the one the floor checked;</item>
 /// <item>it checks again that the connection was not cut and its windows still allow it, then answers <c>OK</c> and relays
 /// (<see cref="EgressRelay"/>), or answers <c>NO &lt;code&gt;</c> and closes;</item>
@@ -43,15 +42,13 @@ public sealed class EgressDial(Func<IPEndPoint, CancellationToken, ValueTask<Str
 /// </summary>
 public sealed class EgressListener : BackgroundService
 {
-    private static readonly IReadOnlySet<string> NoAllowedHosts = FrozenSet<string>.Empty;
     private static readonly TimeSpan LogEvery = TimeSpan.FromMinutes(1);
 
     private readonly EgressWindows _windows;
     private readonly EgressPeers _peers;
-    private readonly GuardedConnector _connector;
+    private readonly EgressDialer _dialer;
     private readonly GitHttpBroker _git;
     private readonly EgressOptions _options;
-    private readonly AttemptCap _cap;
     private readonly TimeProvider _time;
     private readonly ILogger<EgressListener> _log;
     private readonly object _unreadableGate = new();
@@ -62,8 +59,8 @@ public sealed class EgressListener : BackgroundService
     internal int WaitingPreambles => Volatile.Read(ref _waiting);
     private DateTimeOffset? _unreadableLoggedAt;
 
-    public EgressListener(EgressWindows windows, EgressPeers peers, IHostResolver resolver, GuardFloor floor, EgressDial dial,
-        IOptions<EgressOptions> options, TimeProvider time, ILogger<EgressListener> logger, GitHttpBroker git)
+    public EgressListener(EgressWindows windows, EgressPeers peers, EgressDialer dialer, IOptions<EgressOptions> options, TimeProvider time,
+        ILogger<EgressListener> logger, GitHttpBroker git)
     {
         _windows = windows;
         _peers = peers;
@@ -71,8 +68,7 @@ public sealed class EgressListener : BackgroundService
         _time = time;
         _log = logger;
         _git = git;
-        _connector = new GuardedConnector(resolver, NoAllowedHosts, dial.OpenAsync, floor, ipv4Only: true);
-        _cap = new AttemptCap(_options.AttemptsPerSecond, _options.AttemptBurst, time);
+        _dialer = dialer;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -138,7 +134,7 @@ public sealed class EgressListener : BackgroundService
             }
 
             using var connection = _windows.Register(preamble.Key);
-            var verdict = connection.Admit(preamble.Kind, preamble.Host, preamble.Port, overRate: !_cap.TryTake(preamble.Key),
+            var verdict = connection.Admit(preamble.Kind, preamble.Host, preamble.Port, overRate: !_dialer.TryTake(preamble.Key),
                 _options.MaxOpenPerWorkspace);
             if (verdict is not null)
             {
@@ -158,7 +154,7 @@ public sealed class EgressListener : BackgroundService
                 return;
             }
 
-            var (upstream, answer) = await DialAsync(connection, preamble, stopping);
+            var (upstream, answer) = await _dialer.DialAsync(connection, preamble.Host, preamble.Port, stopping);
             await using (upstream)
             {
                 await AnswerAsync(client, answer, stopping);
@@ -177,43 +173,6 @@ public sealed class EgressListener : BackgroundService
             _log.LogWarning("Egress connection failed: {Error}", e.GetType().Name);
         }
     }
-
-    /// <summary>
-    /// Dials through the connector and checks again: the upstream and <see cref="EgressAnswer.Ok"/>, or no upstream and the refusal (the
-    /// upstream, if the dial got one, is closed). The dial stops early when the connection is cut, and its time is
-    /// <see cref="EgressOptions.ConnectSeconds"/>.
-    /// </summary>
-    private async Task<(Stream? Upstream, EgressAnswer Answer)> DialAsync(EgressConnection connection, EgressPreamble preamble, CancellationToken stopping)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(_options.ConnectSeconds), _time);
-        using var dial = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, connection.Cut, stopping);
-        Stream upstream;
-        try
-        {
-            upstream = await _connector.ConnectAsync(preamble.Host, preamble.Port, dial.Token);
-        }
-        catch (Exception e) when (!stopping.IsCancellationRequested)
-        {
-            // The dial failed, its own cancellation (the connection's cut, its token is linked, or its time limit) included:
-            // Refuse records it either way - the cut's own answer when the connection was cut (GitUnavailable for a revoked
-            // Git connection, Off for the switch), the failure otherwise - so a dialling cut is never lost.
-            return (null, connection.Refuse(DialRefusal(e)));
-        }
-        var answer = connection.Open();
-        if (answer.Refused is null) return (upstream, answer);
-        await upstream.DisposeAsync();
-        return (null, answer);
-    }
-
-    private EgressAnswer DialRefusal(Exception e) => e switch
-    {
-        FetchRefusedException { Reason: FetchRefusal.Local } => EgressAnswer.No(EgressRefusal.Local),
-        FetchRefusedException { Reason: FetchRefusal.IPv6 } => EgressAnswer.No(EgressRefusal.IPv6),
-        FetchRefusedException { Reason: FetchRefusal.NoAddress } => EgressAnswer.No(EgressRefusal.NoAddress),
-        // A name the resolver could not answer, or one it would not look up (the host rule is a character set, not a grammar).
-        SocketException { SocketErrorCode: SocketError.HostNotFound or SocketError.NoData } or ArgumentException => EgressAnswer.No(EgressRefusal.NoAddress),
-        _ => EgressAnswer.No(EgressRefusal.Unreachable, _options.ConnectSeconds),
-    };
 
     private static async Task AnswerAsync(Stream client, EgressAnswer answer, CancellationToken ct) =>
         await client.WriteAsync(EgressWire.FormatAnswer(answer), ct);

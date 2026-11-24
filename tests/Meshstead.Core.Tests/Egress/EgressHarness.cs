@@ -56,9 +56,9 @@ internal sealed class EgressHarness : IAsyncDisposable
         Windows = new EgressWindows(Policies, [new EgressTokenSecret(Microsoft.Extensions.Options.Options.Create(options)), new HeldSecrets(held)],
             WindowsLog, time, git is { Count: > 0 } providers ? new GitProviderCatalog(providers) : null);
         Upstream = new StubGitUpstream();
-        Listener = new EgressListener(Windows, Peers, Resolver, ComposeFloor, new EgressDial(Dial.DialAsync),
-            Microsoft.Extensions.Options.Options.Create(options), time, ListenerLog,
-            new GitHttpBroker(Upstream, time));
+        var set = Microsoft.Extensions.Options.Options.Create(options);
+        Listener = new EgressListener(Windows, Peers, new EgressDialer(Resolver, ComposeFloor, new EgressDial(Dial.DialAsync), set, time), set, time,
+            ListenerLog, new GitHttpBroker(Upstream, time));
     }
 
     public EgressOptions Options { get; }

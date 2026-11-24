@@ -15,10 +15,15 @@ namespace Meshstead.Tools.Git;
 /// workspace is still holding. The upstream client is rebuilt per request with an infinite timeout; a packfile is never buffered
 /// whole. Bytes count through <see cref="EgressConnection.Moved"/> and the idle limit restarts on every read and write. After the
 /// one response the broker shuts its send side, drains a bounded amount, and closes: trailing or pipelined bytes can never become
-/// a second signed request. Never throws; owns <paramref name="workspace"/> to the close, as the relay path did.
+/// a second signed request. A redirect of an API <c>GET</c> or <c>HEAD</c> is followed here (<see cref="ApiRedirects"/>), each hop a
+/// connection of the workspace of its own under the gate: one to a signed host checked, admitted and signed afresh, any other unsigned
+/// through the ordinary egress decision and dial. Never throws; owns <c>workspace</c> to the close, as the relay path did.
 /// </summary>
-public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time)
+public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time, EgressDialer? dialer = null, IApiHopTransport? hops = null)
 {
+    /// <summary>Whether this broker follows an API's redirects: it was made with the gate's dialer and a hop transport, as the host makes it.</summary>
+    internal bool FollowsRedirects => dialer is not null && hops is not null;
+
     internal const string BadRequest = "400 Bad Request";
     internal const string Forbidden = "403 Forbidden";
     internal const string BadGateway = "502 Bad Gateway";
@@ -133,18 +138,34 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                     responded = true;
                     return;
                 }
-                using (response)
+                if (!api || !FollowsRedirects)
                 {
-                    end = api
+                    using (response) end = api
                         ? await writer.WriteAsync(response, classified.UpstreamUri, io, signed.Method, classified.RewriteLocationTo, bound.Token)
                         : await writer.WriteAsync(response, classified.UpstreamUri, io, bound.Token);
+                    responded = true;
+                    return;
+                }
+                var followed = await FollowAsync(head, admitted, connection, new Answer(response, classified.UpstreamUri), quiet, bound.Token, stopping);
+                if (followed is null)
+                {
+                    await writer.RefuseAsync(io, BadGateway, ApiRedirects.Refused, stopping);
+                    responded = true;
+                    return;
+                }
+                using (followed)
+                {
+                    using var cut = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, followed.Cut);
+                    end = await writer.WriteAsync(followed.Response, followed.Uri, io, signed.Method, classified.RewriteLocationTo, cut.Token);
                     responded = true;
                 }
             }
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
+            // A redirect's host that stayed silent past the idle limit ends the exchange as the provider's own silence does.
             end = EndOf(connection, refusal, stopping, io, headRead, responded);
+            if (api && end == EgressEnd.Closed && quiet.Lapsed && !stopping.IsCancellationRequested) end = EgressEnd.Idle;
         }
         finally
         {
@@ -183,6 +204,90 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             target.OriginForm ? null : uri => signed.Contains(uri.Host, StringComparer.Ordinal));
     }
 
+    /// <summary>An answer and what it answers; of a hop, its own connection, client and request too. Disposing it ends them all.</summary>
+    private sealed record Answer(HttpResponseMessage Response, Uri Uri, EgressConnection? Hop = null, HttpClient? Client = null,
+        HttpRequestMessage? Request = null) : IDisposable
+    {
+        /// <summary>Fires when the hop's own connection is cut.</summary>
+        public CancellationToken Cut => Hop?.Cut ?? CancellationToken.None;
+
+        public void Dispose()
+        {
+            Response.Dispose();
+            Request?.Dispose();
+            Client?.Dispose();
+            Hop?.Ended(EgressEnd.Closed);
+            Hop?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Follows <paramref name="answer"/>'s redirects, at most <see cref="ApiRedirects.Max"/>: the first answer that is not one to follow, or
+    /// null when a hop may not be made or failed, or one redirect too many came. Every answer but the one returned is disposed. A cut, a
+    /// host stop or the idle limit throws the cancellation, as a first send's does.
+    /// </summary>
+    private async Task<Answer?> FollowAsync(GitRequestHead head, GitTransportOption admitted, EgressConnection connection, Answer answer,
+        Quiet quiet, CancellationToken bound, CancellationToken stopping)
+    {
+        var method = new HttpMethod(head.Method);
+        for (var followed = 0; ; followed++)
+        {
+            if (ApiRedirects.Next(method, answer.Response, answer.Uri) is not { } next) return answer;
+            answer.Dispose();
+            if (followed == ApiRedirects.Max) return null;
+            if (await HopAsync(method, head, admitted, connection, next, quiet, bound, stopping) is not { } hop) return null;
+            answer = hop;
+        }
+    }
+
+    /// <summary>One hop to <paramref name="next"/>: its answer, or null when it may not be made or failed.</summary>
+    private async Task<Answer?> HopAsync(HttpMethod method, GitRequestHead head, GitTransportOption admitted, EgressConnection connection, Uri next,
+        Quiet quiet, CancellationToken bound, CancellationToken stopping)
+    {
+        if (ApiRedirects.HopHost(next) is not { } host) return null;
+        ApiTarget? target = null;
+        HttpRequestMessage? request;
+        if (!admitted.SignedHosts.Contains(host, StringComparer.Ordinal)) request = ApiRedirects.Unsigned(method, next, head);
+        else if (!ApiRequest.TryCreate(ApiRedirects.Signed(head, host, next.PathAndQuery), Stream.Null, host, out target, out request)) return null;
+
+        var hop = connection.RegisterHop();
+        HttpClient? client = null;
+        HttpResponseMessage? response = null;
+        try
+        {
+            // The ordinary decision for a host that is not signed; the window intersection, once more, for one that is.
+            if (hop.Admit(target is null ? EgressKind.Connect : EgressKind.Http, host, EgressDecision.HttpsPort, overRate: !dialer!.TryTake(hop.Key),
+                    dialer.MaxOpen) is not null) return null;
+            client = NewClient(target is null ? hops!.Create(hop, stopping) : transport.Create());
+            if (target is not null)
+            {
+                if (hop.Open().Refused is not null || !hop.Sign(request!)) return null;
+                hop.GitUsed(target.Repository, target.Operation);
+            }
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(bound, hop.Cut, quiet.Token);
+            response = await client.SendAsync(request!, HttpCompletionOption.ResponseHeadersRead, wait.Token);
+            return new Answer(response, target?.UpstreamUri ?? next, hop, client, request);
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The whole exchange's end is the caller's; a hop's own failure is the fixed 502.
+            bound.ThrowIfCancellationRequested();
+            quiet.Token.ThrowIfCancellationRequested();
+            return null;
+        }
+        finally
+        {
+            if (response is null)
+            {
+                request!.Dispose();
+                client?.Dispose();
+                // A hop let through and never dialled still leaves its row.
+                RecordRefusal(hop, EgressAnswer.No(EgressRefusal.Unreachable, dialer!.ConnectSeconds));
+                hop.Dispose();
+            }
+        }
+    }
+
     /// <summary>How an exchange that failed on the wire ends: the cut's own reason when the connection was cut (recording the
     /// refusal first, so a dialling cut is never lost from the window's record), nothing more on a host stop, and the idle limit
     /// when the stall, not the peer, ended it.</summary>
@@ -204,11 +309,13 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     }
 
     /// <summary>Records the fixed refusal; the verdict the cut answers with (its own) wins when the connection was cut meanwhile.</summary>
-    private static void RecordRefusal(EgressConnection connection, EgressRefusal refusal)
+    private static void RecordRefusal(EgressConnection connection, EgressRefusal refusal) => RecordRefusal(connection, EgressAnswer.No(refusal));
+
+    private static void RecordRefusal(EgressConnection connection, EgressAnswer refusal)
     {
         try
         {
-            connection.Refuse(EgressAnswer.No(refusal));
+            connection.Refuse(refusal);
         }
         catch (InvalidOperationException)
         {
