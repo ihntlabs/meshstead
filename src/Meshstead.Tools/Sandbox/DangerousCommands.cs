@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 
 namespace Meshstead.Tools;
@@ -18,6 +19,26 @@ public static partial class DangerousCommands
 
     /// <summary>The id of every rule in the table, once each: every <c>danger:</c> key there can be.</summary>
     public static IReadOnlyList<string> RuleIds => [.. Rules.Select(r => r.Id).Distinct()];
+
+    /// <summary>
+    /// What a wider grant of rule <paramref name="id"/> would allow, as an action ("Delete untracked files"): what a card's "allow for
+    /// this reply" and "always allow" say, and the standing rule's line in Settings. The rule's reason is a warning about one command.
+    /// </summary>
+    public static string ActionOf(string id) => Actions[id];
+
+    private static readonly FrozenDictionary<string, string> Actions = new Dictionary<string, string>
+    {
+        ["delete-all"] = "Delete everything in the workspace",
+        ["bulk-delete"] = "Delete files in bulk",
+        ["force-push"] = "Overwrite history on the remote",
+        ["delete-remote"] = "Delete branches or tags on the remote",
+        ["reset-hard"] = "Throw away uncommitted changes",
+        ["clean"] = "Delete untracked files",
+        ["recursive-permissions"] = "Change permissions on everything below a folder",
+        ["settings-file"] = "Change a settings file that other tools trust",
+        ["overwrite-data"] = "Overwrite data in a way that can't be undone",
+        ["fork-bomb"] = "Run a fork bomb",
+    }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Every rule the command matches, in table order, one finding per rule id. Empty when none.</summary>
     public static IReadOnlyList<DangerFinding> Check(string? command)

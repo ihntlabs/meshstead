@@ -2,7 +2,7 @@
 import { ChevronRight, Clock, ShieldCheck } from '@lucide/vue'
 import { computed, useId } from 'vue'
 import type { Approval } from '../types'
-import { prettyArguments, skillArguments } from '../lib/approvalArguments'
+import { prettyArguments, reasonParts, skillArguments } from '../lib/approvalArguments'
 import { Alert } from '@/shared/ui/alert'
 import { Button } from '@/shared/ui/button'
 
@@ -22,6 +22,9 @@ const pretty = computed(() => prettyArguments(props.approval.arguments))
  * person must read before they approve, so each is shown as text with its size, its lines kept, instead of one JSON string.
  */
 const skill = computed(() => (props.approval.tool === 'skill_manage' ? skillArguments(props.approval.arguments) : null))
+
+/** The warning, and apart from it the whole of what will run or be written. */
+const reason = computed(() => reasonParts(props.approval.tool, props.approval.reason))
 
 /** What "Always allow" sets up, in the server's words when it sent them; never an empty "Always allow: ." */
 const alwaysLine = computed(() =>
@@ -58,10 +61,16 @@ const argumentsBlock =
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
         <p data-title class="text-[1.0625rem] leading-snug font-semibold break-words">{{ agentName }} needs your OK</p>
-        <!-- The reason leads, and can hold a whole command or file after its dangers: every line of it stays a line. -->
-        <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ approval.reason }}</p>
+        <!-- The reason leads: the dangers, each on its own line. -->
+        <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ reason.lead }}</p>
       </div>
     </div>
+    <!-- The whole of what will run or be written, once, as code: never folded and never scrolled, so no part of it is out of sight. -->
+    <pre
+      v-if="reason.shown"
+      data-shown
+      class="min-w-0 rounded-xl border border-notice-border/70 bg-card/80 px-3.5 py-3 font-mono text-sm leading-relaxed whitespace-pre-wrap break-words text-card-foreground"
+    ><template v-for="(part, i) in reason.shown" :key="i"><template v-if="i % 2">{{ part }}</template><span v-else-if="part" class="inline-block max-w-full [overflow-wrap:anywhere]">{{ part }}</span></template></pre>
     <!-- Closed, except that a skill save's text is what a person must read before approving it: that stays in view. -->
     <details data-details :open="!!skill" class="group min-w-0">
       <summary
@@ -87,15 +96,25 @@ const argumentsBlock =
       <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
       <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
     </div>
-    <!-- A wider grant is quieter, and says what it covers on the line directly beneath it. -->
-    <div v-if="turnOffered" class="flex min-w-0 flex-col gap-1.5">
-      <Button data-approve-turn type="button" size="lg" variant="secondary" class="w-full min-w-0" :aria-describedby="turnLineId" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
-      <p :id="turnLineId" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
-    </div>
-    <div v-if="alwaysOffered" class="flex min-w-0 flex-col gap-1.5">
-      <Button data-approve-always type="button" size="lg" variant="secondary" class="w-full min-w-0" :aria-describedby="alwaysLineId" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
-      <p :id="alwaysLineId" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
-    </div>
+    <!-- The wider grants wait behind a fold, so the plain answer is the easy one. Each says what it covers on the line beneath it. -->
+    <details v-if="turnOffered || alwaysOffered" data-more class="group min-w-0">
+      <summary
+        class="flex w-fit max-w-full min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-notice-foreground/85 outline-none select-none hover:text-notice-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
+      >
+        <ChevronRight class="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+        <span>More choices</span>
+      </summary>
+      <div class="mt-2 flex min-w-0 flex-col gap-3">
+        <div v-if="turnOffered" class="flex min-w-0 flex-col items-start gap-1.5">
+          <Button data-approve-turn type="button" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="turnLineId" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
+          <p :id="turnLineId" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
+        </div>
+        <div v-if="alwaysOffered" class="flex min-w-0 flex-col items-start gap-1.5">
+          <Button data-approve-always type="button" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="alwaysLineId" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
+          <p :id="alwaysLineId" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
+        </div>
+      </div>
+    </details>
     <p v-if="!approval.canApprove" class="flex min-w-0 items-center gap-2 text-sm break-words text-notice-foreground/80">
       <Clock class="size-4 shrink-0" aria-hidden="true" />
       {{ waiting }}

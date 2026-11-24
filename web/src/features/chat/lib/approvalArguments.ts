@@ -22,6 +22,20 @@ export function visible(text: string): string {
     .replace(/\r(?!\n)/g, '\\u000D')
 }
 
+/** The tools whose reason is the dangers, a blank line, and the whole of what will run or be written (the server's CommandRun.Need). */
+const SHOWS_WHAT_RUNS = new Set(['terminal', 'execute_code', 'write_file'])
+
+/**
+ * A card's reason as it is drawn: what to be warned of, and the whole of what will run or be written, made visible, as words and the
+ * white space between them (odd places), so a line breaks between words and an option stays in one piece. Any other card's reason is
+ * prose, with nothing shown apart from it.
+ */
+export function reasonParts(tool: string, reason: string): { lead: string; shown: string[] | null } {
+  const at = SHOWS_WHAT_RUNS.has(tool) ? reason.indexOf('\n\n') : -1
+  if (at < 0) return { lead: reason, shown: null }
+  return { lead: reason.slice(0, at), shown: visible(reason.slice(at + 2)).split(/(\s+)/) }
+}
+
 /** The generic arguments block: pretty-printed JSON (or the text as sent when it is not JSON), made visible. */
 export function prettyArguments(args: string): string {
   try {

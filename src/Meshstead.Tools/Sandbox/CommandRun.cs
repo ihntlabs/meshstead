@@ -97,7 +97,7 @@ internal static class CommandRun
     /// the rest of the turn runs, not only what the card shows.
     /// </summary>
     public static string TurnLabelFor(DangerFinding finding, string what = "any command") =>
-        $"{finding.Reason.TrimEnd('.')}, for {what} in the rest of this reply";
+        $"{DangerousCommands.ActionOf(finding.Id)}, for {what} in the rest of this reply";
 
     /// <summary>
     /// The card for <paramref name="findings"/> (null when there are none), as <see cref="Danger"/> makes it: what a
@@ -119,7 +119,7 @@ internal static class CommandRun
             TurnKey = key,
             TurnLabel = TurnLabelFor(only, what),
             StandingKey = own ? key : null,
-            StandingLabel = own ? only.Reason + " (in your own workspaces, with any agent)" : null,
+            StandingLabel = own ? DangerousCommands.ActionOf(only.Id) + " (in your own workspaces, with any agent)" : null,
         };
     }
 
@@ -141,15 +141,17 @@ internal static class CommandRun
     {
         if (!own || findings.Any(f => NeverTogether.Contains(f.Id))) return new ApprovalNeed(reason, target);
         var key = ApprovalKeys.Join(findings.Select(f => "danger:" + f.Id));
-        var dangers = string.Join(" ", findings.Select(f => f.Reason));
+        var actions = string.Join(", ", findings.Select((f, i) => i == 0 ? DangerousCommands.ActionOf(f.Id) : Lower(DangerousCommands.ActionOf(f.Id))));
         return new ApprovalNeed(reason, target)
         {
             TurnKey = key,
-            TurnLabel = $"{string.Join(", ", findings.Select((f, i) => i == 0 ? f.Reason.TrimEnd('.') : char.ToLowerInvariant(f.Reason[0]) + f.Reason[1..].TrimEnd('.')))}, all together, for {what} in the rest of this reply",
+            TurnLabel = $"{actions}, all together, for {what} in the rest of this reply",
             StandingKey = key,
-            StandingLabel = dangers + " (all together, in your own workspaces, with any agent)",
+            StandingLabel = actions + " (all together, in your own workspaces, with any agent)",
         };
     }
+
+    private static string Lower(string action) => char.ToLowerInvariant(action[0]) + action[1..];
 
     /// <summary>
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most

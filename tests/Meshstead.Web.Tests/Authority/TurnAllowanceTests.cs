@@ -424,7 +424,7 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         asked.Target.ShouldBe($"room:{fam.G}");
         asked.TurnKey.ShouldBe("danger:clean");
         // The allowance covers that one danger in any later command, not only the command shown.
-        asked.TurnLabel.ShouldBe("This deletes untracked files, for any command in the rest of this reply");
+        asked.TurnLabel.ShouldBe("Delete untracked files, for any command in the rest of this reply");
 
         var his = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
         Flag(his, "canApprove").ShouldBeTrue();
