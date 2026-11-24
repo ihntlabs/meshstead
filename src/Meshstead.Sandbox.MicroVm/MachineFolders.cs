@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Meshstead.Sandbox.Protocol;
+using Microsoft.Win32.SafeHandles;
 
 namespace Meshstead.Sandbox.MicroVm;
 
@@ -200,10 +201,21 @@ public sealed class MachineFolders
         }
     }
 
+    /// <summary>
+    /// Makes a file's contents durable without writing to it. Not <see cref="FileStream.Flush(bool)"/>: on a stream that cannot write, that
+    /// issues no <c>fsync</c> at all, and it drops a refusal (EINVAL).
+    /// </summary>
+    internal static void FsyncFile(string path)
+    {
+        using var file = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        if (Native.fsync(file) != 0) throw new IOException($"Could not sync {path} (errno {Marshal.GetLastPInvokeError()}).");
+    }
+
     private static class Native
     {
         [DllImport("libc", SetLastError = true)] public static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
         [DllImport("libc", SetLastError = true)] public static extern int fsync(int fd);
+        [DllImport("libc", SetLastError = true)] public static extern int fsync(SafeFileHandle fd);
         [DllImport("libc", SetLastError = true)] public static extern int close(int fd);
     }
 }
