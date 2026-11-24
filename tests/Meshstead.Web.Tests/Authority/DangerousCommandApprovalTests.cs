@@ -124,7 +124,8 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         need.Failure.ShouldBeNull();
         need.TurnKey.ShouldBe("danger:delete-all");
         need.StandingKey.ShouldBe("danger:delete-all");
-        need.StandingLabel.ShouldBe($"{DeleteAll} (in your own workspaces, with any agent)");
+        need.TurnLabel.ShouldBe("Delete everything in the workspace, for any command in the rest of this reply");
+        need.StandingLabel.ShouldBe("Delete everything in the workspace (in your own workspaces, with any agent)");
     }
 
     [Fact]
@@ -152,8 +153,8 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         const string tidy = "git reset --hard && git clean -fd";
         var together = (await NeedAsync(own, Command(tidy))).ShouldNotBeNull();
         (together.TurnKey, together.StandingKey).ShouldBe(("danger:clean+danger:reset-hard", "danger:clean+danger:reset-hard"));
-        together.TurnLabel.ShouldBe("This throws away uncommitted changes, this deletes untracked files, all together, for any command in the rest of this reply");
-        together.StandingLabel.ShouldBe("This throws away uncommitted changes. This deletes untracked files. (all together, in your own workspaces, with any agent)");
+        together.TurnLabel.ShouldBe("Throw away uncommitted changes, delete untracked files, all together, for any command in the rest of this reply");
+        together.StandingLabel.ShouldBe("Throw away uncommitted changes, delete untracked files (all together, in your own workspaces, with any agent)");
         // In a room's workspace they are still approved once.
         var inRoom = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command(tidy))).ShouldNotBeNull();
         (inRoom.TurnKey, inRoom.StandingKey).ShouldBe((null, null));

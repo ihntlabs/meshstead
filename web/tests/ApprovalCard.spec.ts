@@ -215,10 +215,62 @@ describe('ApprovalCard', () => {
     // "echo tidy" then "rm -rf ." must not read as one harmless echo under the danger it names.
     const reason = 'This deletes everything in the workspace.\n\necho tidy\nrm -rf .'
     const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason }, agentName: 'Jules' } })
-    const shown = w.get('[data-reason]')
-    expect(shown.text()).toBe(reason)
+    expect(w.get('[data-reason]').text()).toBe('This deletes everything in the workspace.')
+    const shown = w.get('[data-shown]')
+    expect(shown.element.tagName).toBe('PRE')
+    expect(shown.element.textContent).toBe('echo tidy\nrm -rf .')
     // Its newlines are laid out as lines: the element keeps white space as written.
     expect(shown.classes()).toContain('whitespace-pre-wrap')
+  })
+
+  it('what_will_run_is_in_view_whole_never_folded_and_never_scrolled_out_of_sight', () => {
+    const command = `${'echo line\n'.repeat(200)}git push --force`
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason: `This overwrites history on the remote.\n\n${command}` }, agentName: 'Jules' } })
+    const shown = w.get('[data-shown]')
+    expect(shown.element.textContent).toBe(command)
+    expect(shown.element.closest('details')).toBeNull()
+    for (const c of shown.classes()) expect(c).not.toMatch(/^(max-h-|overflow-)/)
+  })
+
+  it('what_will_run_breaks_between_words_so_an_option_stays_in_one_piece', () => {
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason: 'This can delete branches or tags on the remote.\n\ngit push origin \\\n  --delete delete-me' }, agentName: 'Jules' } })
+    const words = w.findAll('[data-shown] span').map((s) => s.text())
+    expect(words).toEqual(['git', 'push', 'origin', '\\', '--delete', 'delete-me'])
+    for (const s of w.findAll('[data-shown] span')) expect(s.classes()).toContain('inline-block')
+    expect(w.get('[data-shown]').element.textContent).toBe('git push origin \\\n  --delete delete-me')
+  })
+
+  it('invisible_characters_in_what_will_run_are_written_out', () => {
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'terminal', reason: 'This deletes files in bulk.\n\nrm a\u202Eb' }, agentName: 'Jules' } })
+    expect(w.get('[data-shown]').element.textContent).toBe('rm a\\u202Eb')
+  })
+
+  it('every_danger_is_named_above_what_will_run', () => {
+    const w = mount(ApprovalCard, { props: { approval: { ...a, tool: 'execute_code', reason: 'This overwrites history on the remote.\nThis deletes untracked files.\n\ngit clean -f' }, agentName: 'Jules' } })
+    expect(w.get('[data-reason]').text()).toBe('This overwrites history on the remote.\nThis deletes untracked files.')
+    expect(w.get('[data-shown]').element.textContent).toBe('git clean -f')
+  })
+
+  it('a_settings_write_shows_its_path_and_text_and_another_tools_reason_stays_prose', () => {
+    const write = mount(ApprovalCard, { props: { approval: { ...a, tool: 'write_file', reason: 'This changes a settings file that other tools trust.\n\n.npmrc\n\nx=1' }, agentName: 'Jules' } })
+    expect(write.get('[data-shown]').element.textContent).toBe('.npmrc\n\nx=1')
+    const prose = mount(ApprovalCard, { props: { approval: { ...a, tool: 'job_manage', reason: 'First.\n\nSecond.' }, agentName: 'Jules' } })
+    expect(prose.find('[data-shown]').exists()).toBe(false)
+    expect(prose.get('[data-reason]').text()).toBe('First.\n\nSecond.')
+  })
+
+  it('the_wider_grants_wait_behind_more_choices_closed', () => {
+    const wide = { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a list' }
+    const w = mount(ApprovalCard, { props: { approval: wide, agentName: 'Jules' } })
+    const more = w.get('[data-more]')
+    expect(more.element.tagName).toBe('DETAILS')
+    expect(more.attributes('open')).toBeUndefined()
+    expect(more.get('summary').text()).toBe('More choices')
+    expect(more.findAll('button').map((b) => b.text())).toEqual(['Allow for this reply', 'Always allow'])
+    expect(more.find('[data-approve]').exists()).toBe(false)
+    // No wider grant is drawn larger than the two plain choices.
+    for (const b of more.findAll('button')) expect(b.classes()).not.toContain('w-full')
+    expect(mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } }).find('[data-more]').exists()).toBe(false)
   })
 
   it('arguments_are_pretty_printed', () => {

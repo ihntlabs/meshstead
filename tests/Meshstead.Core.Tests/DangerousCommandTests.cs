@@ -79,6 +79,25 @@ public class DangerousCommandTests
         DangerousCommands.Check(command).ShouldBe(new[] { new DangerFinding(id, reason) });
     }
 
+    /// <summary>What a wider grant would let the agent do, as an action: the sentence a button's line starts with, never the warning.</summary>
+    [Theory]
+    [InlineData("delete-all", "Delete everything in the workspace")]
+    [InlineData("bulk-delete", "Delete files in bulk")]
+    [InlineData("force-push", "Overwrite history on the remote")]
+    [InlineData("delete-remote", "Delete branches or tags on the remote")]
+    [InlineData("reset-hard", "Throw away uncommitted changes")]
+    [InlineData("clean", "Delete untracked files")]
+    [InlineData("recursive-permissions", "Change permissions on everything below a folder")]
+    [InlineData("settings-file", "Change a settings file that other tools trust")]
+    [InlineData("overwrite-data", "Overwrite data in a way that can't be undone")]
+    [InlineData("fork-bomb", "Run a fork bomb")]
+    public void every_rule_says_what_a_grant_of_it_would_allow(string id, string action) =>
+        DangerousCommands.ActionOf(id).ShouldBe(action);
+
+    [Fact]
+    public void no_rule_is_left_without_an_action() =>
+        DangerousCommands.RuleIds.ShouldAllBe(id => DangerousCommands.ActionOf(id).Length > 0);
+
     [Theory]
     [InlineData("rm -rf . && git push --force", new[] { "delete-all", "force-push" })]
     [InlineData("rm -rf . ; echo x >> .bashrc", new[] { "delete-all", "settings-file" })]
