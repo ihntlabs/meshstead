@@ -27,6 +27,8 @@ public static partial class DangerousCommands
             return Array.Empty<DangerFinding>();
         }
 
+        // A backslash at a line's end joins the next line to it, as the shell reads it: a command written over several lines is one.
+        command = command.Replace("\\\n", "", StringComparison.Ordinal);
         var findings = new List<DangerFinding>();
         var reported = new HashSet<string>();
         foreach ((string id, string reason, Regex pattern) in Rules)

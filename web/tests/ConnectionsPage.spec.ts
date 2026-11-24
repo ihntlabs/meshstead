@@ -259,6 +259,80 @@ describe('ConnectionsPage', () => {
     expect(cardOf(wrapper, 'github').find('button[data-remove]').exists()).toBe(false)
   })
 
+  // A removal that lands while a replacement is still being checked would be undone by it, and the other way round.
+  async function mountHolding(deferredKey: string, card: GitConnectionView, extra: Record<string, Route> = {}) {
+    const stub = stubApiDeferred({ 'GET /api/me/git/connections': { status: 200, body: [card] }, ...shell, ...extra }, deferredKey)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/connections')
+    const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+    return { wrapper, ...stub }
+  }
+  const connected = () => githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })
+  const disabled = (wrapper: VueWrapper, selector: string) => cardOf(wrapper, 'github').get(selector).attributes('disabled') !== undefined
+
+  it('a_connection_cannot_be_removed_while_its_replacement_is_being_checked', async () => {
+    const { wrapper, calls, release } = await mountHolding('PUT /api/me/git/connections/github', connected(), {
+      'DELETE /api/me/git/connections/c1': { status: 204 },
+    })
+    expect(disabled(wrapper, 'button[data-remove]')).toBe(false)
+    await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
+    await submit(cardOf(wrapper, 'github'))
+    await flush()
+
+    expect(disabled(wrapper, 'button[data-remove]')).toBe(true)
+    await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    expect(callsTo(calls, 'DELETE', '/api/me/git/connections/c1')).toHaveLength(0)
+
+    release({ status: 200, body: connected() })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(disabled(wrapper, 'button[data-remove]')).toBe(false)
+  })
+
+  it('a_token_cannot_be_replaced_while_its_connection_is_being_removed', async () => {
+    const { wrapper, calls, release } = await mountHolding('DELETE /api/me/git/connections/c1', connected(), {
+      'PUT /api/me/git/connections/github': { status: 200, body: connected() },
+    })
+    await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
+    await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    await flush()
+
+    expect(disabled(wrapper, 'button[type="submit"]')).toBe(true)
+    await submit(cardOf(wrapper, 'github'))
+    expect(callsTo(calls, 'PUT', '/api/me/git/connections/github')).toHaveLength(0)
+
+    release({ status: 204 })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(disabled(wrapper, 'button[type="submit"]')).toBe(false)
+  })
+
+  it('a_replaced_connection_cannot_be_removed_until_the_list_is_read_again', async () => {
+    const { wrapper, fetchMock, release } = await mountHolding('never', connected())
+    void release
+    const answer = fetchMock.getMockImplementation()!
+    let finish!: (r: Response) => void
+    const held = new Promise<Response>((r) => { finish = r })
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const fresh = githubCard({ id: 'c2', account: 'jeffcj', connectedAt: '2030-11-23T09:00:00Z' })
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+      if (init?.method === 'PUT') return json(fresh)
+      if (url.pathname === '/api/me/git/connections') return held
+      return answer(input, init)
+    })
+    await cardOf(wrapper, 'github').get('input').setValue(NEW_TOKEN)
+    await submit(cardOf(wrapper, 'github'))
+    for (let i = 0; i < 4; i++) await flush()
+    expect(disabled(wrapper, 'button[data-remove]')).toBe(true)
+
+    finish(json([fresh]))
+    for (let i = 0; i < 6; i++) await flush()
+    expect(disabled(wrapper, 'button[data-remove]')).toBe(false)
+  })
+
   it('a_failed_refetch_keeps_the_stale_cards_and_says_why', async () => {
     const { wrapper, routes } = await mountPage([githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })], {
       'DELETE /api/me/git/connections/c1': { status: 204 },

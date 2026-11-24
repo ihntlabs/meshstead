@@ -36,7 +36,7 @@ const connect = useMutation({
   mutationFn: ({ kind }: { kind: string }) => connectGit(kind, (secrets[kind] ?? '').trim()),
   onSuccess: (_data, { kind }) => {
     secrets[kind] = ''
-    queryClient.invalidateQueries({ queryKey: keys.connections.root() })
+    return queryClient.invalidateQueries({ queryKey: keys.connections.root() })
   },
 })
 const remove = useMutation({
@@ -44,10 +44,16 @@ const remove = useMutation({
   onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
 })
 
+// A save and a removal never overlap: one that lands while the other is still going would undo it. Each stays pending until the list
+// is read again (its onSuccess answers that read), so a removal names the connection the list shows now.
+const busy = computed(() => connect.isPending.value || remove.isPending.value)
+
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const date = (iso: string) => day.format(new Date(iso))
 
 function save(card: GitConnectionView) {
+  // Enter submits the form whatever its button says.
+  if (busy.value) return
   const secret = (secrets[card.kind] ?? '').trim()
   if (!secret) {
     blank[card.kind] = true
@@ -116,7 +122,7 @@ function cardError(card: GitConnectionView): string | null {
               v-model="secrets[card.kind]"
               type="password"
               autocomplete="off"
-              :disabled="connect.isPending.value && connect.variables.value?.kind === card.kind"
+              :disabled="busy"
             />
             <FieldDescription v-if="card.account">Enter a new token to replace it.</FieldDescription>
           </Field>
@@ -124,7 +130,7 @@ function cardError(card: GitConnectionView): string | null {
           <Button
             type="submit"
             class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
-            :disabled="connect.isPending.value && connect.variables.value?.kind === card.kind"
+            :disabled="busy"
           >
             {{ card.account ? 'Replace token' : 'Connect' }}
           </Button>
@@ -134,7 +140,7 @@ function cardError(card: GitConnectionView): string | null {
             variant="outline"
             data-remove
             class="min-h-9 shrink-0 pointer-coarse:min-h-11 sm:self-end"
-            :disabled="remove.isPending.value"
+            :disabled="busy"
             @click="remove.mutate(card.id!)"
           >
             Remove
