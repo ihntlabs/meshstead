@@ -154,6 +154,19 @@ internal static class CommandRun
     private static string Lower(string action) => char.ToLowerInvariant(action[0]) + action[1..];
 
     /// <summary>
+    /// What a result says when Git asked for a username at a registered provider's host and the command had no transport for that provider.
+    /// One sentence for the two cases the core does not tell apart here: the person has not connected it, or this message may not use it.
+    /// </summary>
+    public const string GitNotAvailable =
+        "A connected Git account isn't available to this command. The person you're answering may not have connected it (Settings > Connections), or this message can't use it. Don't ask for a token here.";
+
+    // Git's own words for "no account": a registered provider's whole host between the quotes, and no transport for it on the run.
+    private static bool AskedForAnAccount(RunResult result, IReadOnlyList<GitTransport> transports, Git.GitProviderCatalog providers) =>
+        providers.All.Any(p => transports.All(t => t.Host != p.GitHost)
+            && $"could not read Username for 'https://{p.GitHost}'" is var words
+            && (result.Stdout.Contains(words, StringComparison.Ordinal) || result.Stderr.Contains(words, StringComparison.Ordinal)));
+
+    /// <summary>
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
     /// A sandbox that can't be reached is a failed result. Who may see either is read after the sandbox call.
@@ -187,6 +200,7 @@ internal static class CommandRun
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
         EgressWindow? window = null;
+        IReadOnlyList<GitTransport> transports = [];
         string? unavailable = null;
         Visibility? visibility = null;
         try
@@ -197,9 +211,11 @@ internal static class CommandRun
             // it always was, so anonymous Git stays available.
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
             window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ct);
+            // Read while the window is open: closing it drops them.
+            transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
-                    GitTransports: window.GitTransports.Count > 0 ? window.GitTransports : null), ct);
+                    GitTransports: transports.Count > 0 ? transports : null), ct);
         }
         catch (SandboxUnavailableException e)
         {
@@ -222,7 +238,8 @@ internal static class CommandRun
         visibility ??= await Workspaces.VisibilityAsync(workspace, services, ct);
         var line = NetworkLine.Of(network);
         return unavailable is null
-            ? ToolResult.Ok(Describe(answered!, seconds, line), visibility)
+            ? ToolResult.Ok(Describe(answered!, seconds, line,
+                AskedForAnAccount(answered!, transports, services.GetRequiredService<Git.GitProviderCatalog>())), visibility)
             : ToolResult.Fail(unavailable + "\n" + line, visibility);
     }
 
@@ -256,12 +273,14 @@ internal static class CommandRun
 
     /// <summary>
     /// The core's own lines first, then what the command printed: how the command ended (<see cref="Ending"/>), the
-    /// <paramref name="network"/> line, what became of the undo point when it is not what it should be; then stdout, then
+    /// <paramref name="network"/> line, where a person connects a Git account when <paramref name="gitNotAvailable"/>, what became of the undo
+    /// point when it is not what it should be; then stdout, then
     /// <c>[stderr]</c> and stderr when there is any, and <c>[output cut]</c> when the sandbox cut it.
     /// </summary>
-    public static string Describe(RunResult result, int seconds, string network)
+    public static string Describe(RunResult result, int seconds, string network, bool gitNotAvailable = false)
     {
         var lines = new List<string> { Ending(result, seconds), network };
+        if (gitNotAvailable) lines.Add(GitNotAvailable);
         if (UndoNote(result.Checkpoint) is { } note) lines.Add(note);
         var stdout = WithoutFinalNewline(result.Stdout);
         if (stdout.Length > 0) lines.Add(stdout);

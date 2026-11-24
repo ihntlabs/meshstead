@@ -17,6 +17,8 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
     /// <summary>How long one request of a connection may take.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromSeconds(30);
 
+    private const string ConnectIt = "Connect it in Settings > Connections.";
+
     /// <summary>The most bytes of one answer a connection's client reads; a longer answer fails the request.</summary>
     public const int MaxResponseBytes = 5 * 1024 * 1024;
 
@@ -31,8 +33,8 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
         if (call.Context is not { } ctx || !IsOwnPrivateTurn(ctx)) return Refused($"I can only use your {k.DisplayName} in your private chat with me.");
 
         var connection = await store.FindAsync(ctx.Org, ctx.Speaker, k.Id, ct);
-        if (connection is null) return Refused($"You haven't connected {k.DisplayName}. Call ask_for_secret with service \"{k.Id}\" to ask for it.");
-        var unreadable = $"Your {k.DisplayName} connection can't be read any more. Call ask_for_secret with service \"{k.Id}\" to connect it again.";
+        if (connection is null) return Refused($"You haven't connected {k.DisplayName}. {ConnectIt}");
+        var unreadable = $"Your {k.DisplayName} connection can't be read any more. {ConnectIt}";
         if (await store.SecretOfAsync(connection, ct) is not { } secret) return Refused(unreadable);
 
         var origins = new List<Origin>();

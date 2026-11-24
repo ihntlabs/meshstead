@@ -12,7 +12,7 @@ namespace Meshstead.Connections;
 /// </summary>
 public interface IConnectionKind
 {
-    /// <summary>The kind's id, such as <c>fastmail</c>: stored on the connection, the values <c>ask_for_secret</c> takes for its <c>service</c>, and the key tools ask for.</summary>
+    /// <summary>The kind's id, such as <c>fastmail</c>: stored on the connection, and the key tools ask for.</summary>
     string Id { get; }
 
     /// <summary>The name the card, My connections and every sentence the agent gets use.</summary>
