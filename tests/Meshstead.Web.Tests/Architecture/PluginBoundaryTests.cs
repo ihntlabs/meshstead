@@ -199,11 +199,11 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
         // Then its GitHub kind is the Git catalog kind: the API and Git hosts, a bearer check, and the Git descriptor the broker reads
         var kind = kinds.Single(k => k.Id == "github").ShouldBeOfType<GitHubKind>();
         kind.DisplayName.ShouldBe("GitHub");
-        kind.Hosts.ShouldBe(["api.github.com", "github.com"]);
+        kind.Hosts.ShouldBe(["api.github.com", "github.com", "uploads.github.com"]);
         kind.AddressLabel.ShouldBeNull();
         kind.AddressHelp.ShouldBeNull();
         kind.Auth.ShouldBe(ConnectionAuth.Bearer);
-        kind.SecretLabel.ShouldBe("Fine-grained personal access token");
+        kind.SecretLabel.ShouldBe("Personal access token");
         kind.GitHost.ShouldBe("github.com");
         kind.HttpsRemotePrefix.ShouldBe("https://github.com/");
         kind.GitAuthentication.ShouldBe(GitConnectionAuth.BasicAccountPassword);

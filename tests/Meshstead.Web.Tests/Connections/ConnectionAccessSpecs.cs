@@ -578,6 +578,6 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Origin.TryParse(origin, out var o).ShouldBeTrue(origin);
         await using var scope = F.Host.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ConnectionStore>().SaveAsync(new OrgId(_org), new PersonId(member), new HomeAssistantKind(), "Home",
-            [o], token, CancellationToken.None);
+            [o], token, null, null, CancellationToken.None);
     }
 }

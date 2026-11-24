@@ -20,9 +20,9 @@ public sealed class SecretBoxTests : IDisposable
 
     private static SecretBinding Binding(
         Guid? org = null, Guid? owner = null, Guid? connection = null, string kind = "home_assistant", string account = "Home",
-        string[]? origins = null) =>
+        string[]? origins = null, string? commitName = null, string? commitEmail = null) =>
         new(org ?? Org, owner ?? Owner, connection ?? ConnectionId, kind, account,
-            origins ?? ["http://10.0.0.20:8123", "https://ha.example.com:443"]);
+            origins ?? ["http://10.0.0.20:8123", "https://ha.example.com:443"], commitName, commitEmail);
 
     [Fact]
     public void a_sealed_secret_opens_with_its_binding()
@@ -244,6 +244,86 @@ public sealed class SecretBoxTests : IDisposable
             "00000002" +
             "00000015" + "687474703a2f2f31302e302e302e32303a38313233" +
             "0000001a" + "68747470733a2f2f68612e6578616d706c652e636f6d3a343433");
+    }
+
+    [Fact]
+    public void a_secret_sealed_before_identities_still_opens()
+    {
+        // Given the binding of a connection made before identities: the six members there were, and nothing after them
+        var before = new SecretBinding(Org, Owner, ConnectionId, "home_assistant", "Home", ["http://10.0.0.20:8123", "https://ha.example.com:443"]);
+        var key = _files.NewKey();
+        var sealedSecret = SecretBox.Seal(Secret, before, key);
+
+        // When it is opened with the binding the store builds now, whose identity is absent
+        var opened = SecretBox.TryOpen(sealedSecret, Binding(commitName: null, commitEmail: null), key, out var secret);
+
+        // Then it opens, because the encoding is version 1 still, byte for byte (the_encoding_is_pinned holds its bytes)
+        opened.ShouldBeTrue();
+        secret.ShouldBe(Secret);
+        Binding().Encode()[0].ShouldBe((byte)1);
+    }
+
+    [Theory]
+    [InlineData("the same identity", true)]
+    [InlineData("another name", false)]
+    [InlineData("another email", false)]
+    [InlineData("the name removed", false)]
+    [InlineData("the email removed", false)]
+    [InlineData("both removed", false)]
+    [InlineData("the two swapped", false)]
+    public void changing_the_identity_stops_the_secret_opening(string change, bool opens)
+    {
+        // Given a secret sealed under a connection with a commit identity
+        var key = _files.NewKey();
+        var sealedSecret = SecretBox.Seal(Secret, Binding(commitName: "octocat", commitEmail: "1+octocat@x.test"), key);
+
+        // When it is opened under a binding that differs in the identity alone
+        var other = change switch
+        {
+            "the same identity" => Binding(commitName: "octocat", commitEmail: "1+octocat@x.test"),
+            "another name" => Binding(commitName: "octodog", commitEmail: "1+octocat@x.test"),
+            "another email" => Binding(commitName: "octocat", commitEmail: "2+octocat@x.test"),
+            "the name removed" => Binding(commitEmail: "1+octocat@x.test"),
+            "the email removed" => Binding(commitName: "octocat"),
+            "both removed" => Binding(),
+            "the two swapped" => Binding(commitName: "1+octocat@x.test", commitEmail: "octocat"),
+            _ => throw new ArgumentOutOfRangeException(nameof(change)),
+        };
+        var opened = SecretBox.TryOpen(sealedSecret, other, key, out var secret);
+
+        // Then only the same identity opens it
+        opened.ShouldBe(opens, change);
+        secret.ShouldBe(opens ? Secret : "");
+    }
+
+    [Theory]
+    [InlineData("a name added", "octocat", null)]
+    [InlineData("an email added", null, "1+octocat@x.test")]
+    [InlineData("both added", "octocat", "1+octocat@x.test")]
+    [InlineData("an empty name added", "", null)]
+    [InlineData("an empty email added", null, "")]
+    public void adding_an_identity_stops_the_secret_opening(string change, string? name, string? email)
+    {
+        // Given a secret sealed under a connection with no commit identity
+        var key = _files.NewKey();
+        var sealedSecret = SecretBox.Seal(Secret, Binding(), key);
+
+        // Then it does not open once the record has one
+        SecretBox.TryOpen(sealedSecret, Binding(commitName: name, commitEmail: email), key, out _).ShouldBeFalse(change);
+    }
+
+    [Fact]
+    public void the_encoding_with_an_identity_is_pinned()
+    {
+        // Given a binding with a commit name and no email, and one with both
+        var nameOnly = Binding(commitName: "octocat").Encode();
+        var both = Binding(commitName: "octocat", commitEmail: "a@b").Encode();
+
+        // Then each is version 2: version 1's fields, then the name and the email, each a length and its UTF-8, an absent one as
+        // length -1. A change here leaves every secret sealed with an identity unreadable.
+        var fields = Convert.ToHexStringLower(Binding().Encode())[2..];
+        Convert.ToHexStringLower(nameOnly).ShouldBe("02" + fields + "00000007" + "6f63746f636174" + "ffffffff");
+        Convert.ToHexStringLower(both).ShouldBe("02" + fields + "00000007" + "6f63746f636174" + "00000003" + "614062");
     }
 
     [Fact]

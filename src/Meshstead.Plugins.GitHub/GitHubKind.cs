@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json;
 using Meshstead.Connections;
@@ -5,7 +6,7 @@ using Meshstead.Connections;
 namespace Meshstead.Plugins.GitHub;
 
 /// <summary>
-/// A GitHub account the person connects: a fine-grained personal access token, checked against GitHub's API and used by the core's
+/// A GitHub account the person connects: a personal access token, checked against GitHub's API and used by the core's
 /// Git broker as the Basic password with the account's login. The kind never holds the token; the core signs the check and the broker
 /// signs the Git transport.
 /// </summary>
@@ -15,7 +16,7 @@ public sealed class GitHubKind : IGitConnectionKind
     /// able to carry it unchanged, so the check accepts nothing else.</summary>
     internal const int MaxLogin = 39;
 
-    internal const string TokenRefused = "GitHub didn't accept that token. Make a new fine-grained personal access token and try again.";
+    internal const string TokenRefused = "GitHub didn't accept that token. Make a new personal access token and try again.";
     internal const string BadAnswer = "GitHub's answer could not be used. Try again.";
     internal const string BadRead = "GitHub's answer could not be read. Try again.";
     internal const string BadLogin = "GitHub accepted the token, but its account name cannot be used here. Try a token from another account.";
@@ -25,14 +26,14 @@ public sealed class GitHubKind : IGitConnectionKind
 
     public string DisplayName => "GitHub";
 
-    public string SecretLabel => "Fine-grained personal access token";
+    public string SecretLabel => "Personal access token";
 
     public string SecretHelp =>
-        "In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, and choose Generate new token. Give it access only to the repositories the agent needs: Contents Read for clone and fetch, and Contents Read and write when push is wanted.";
+        "In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, and choose Generate new token. Give it only the repositories the agent needs, with Contents and Pull requests (Read and write), Actions and Commit statuses (Read), and Issues (Read and write) if wanted. A token that can push can also merge. A fine-grained token can't call GitHub's Checks API, so gh pr checks may fail where gh run works. A classic token with repo works too, but reaches every repository you can.";
 
     public string? HelpUrl => "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens";
 
-    public IReadOnlyList<string> Hosts => ["api.github.com", "github.com"];
+    public IReadOnlyList<string> Hosts => ["api.github.com", "github.com", "uploads.github.com"];
 
     public string? AddressLabel => null;
 
@@ -46,6 +47,8 @@ public sealed class GitHubKind : IGitConnectionKind
 
     public GitConnectionAuth GitAuthentication => GitConnectionAuth.BasicAccountPassword;
 
+    public IReadOnlyList<string> ApiHosts => ["api.github.com", "uploads.github.com"];
+
     /// <summary>The candidate check's one request. Absolute, because the core gives a catalog kind's checking client no
     /// <c>BaseAddress</c>: the guarded transport reads the origin from the URI itself.</summary>
     internal const string UserEndpoint = "https://api.github.com/user";
@@ -56,7 +59,8 @@ public sealed class GitHubKind : IGitConnectionKind
     /// all says it could not be reached. A success that does not read as one JSON object with a string login is the sentence for an
     /// unreadable answer. A readable login is kept unchanged only when it is the shape
     /// GitHub's account names have - anything hidden, formatted, over-long or otherwise malformed is refused with one fixed sentence,
-    /// never flattened into a different Basic username. Nothing GitHub sent - body, headers, an exception's message - is put in a problem.
+    /// never flattened into a different Basic username. The same answer's account number, when it is usable, makes the account's
+    /// no-reply address, which with the login is the commit identity. Nothing GitHub sent - body, headers, an exception's message - is put in a problem.
     /// </summary>
     public async Task<ConnectionCheck> CheckAsync(HttpClient http, CancellationToken ct)
     {
@@ -80,18 +84,21 @@ public sealed class GitHubKind : IGitConnectionKind
             if (!response.IsSuccessStatusCode)
                 return new ConnectionCheck(null, BadAnswer);
 
-            var login = await LoginAsync(response, ct);
+            var (login, id) = await AccountAsync(response, ct);
             if (login is null)
                 return new ConnectionCheck(null, BadRead);
             if (!IsLoginShape(login))
                 return new ConnectionCheck(null, BadLogin);
-            return new ConnectionCheck(login, null);
+            return id is { } number
+                ? new ConnectionCheck(login, null, login, $"{number.ToString(CultureInfo.InvariantCulture)}+{login}@users.noreply.github.com")
+                : new ConnectionCheck(login, null);
         }
     }
 
     // A success whose login cannot be read as one string - no JSON, not an object, no login, a login that is not text - only leaves
-    // the fixed sentence for an unreadable answer.
-    private static async Task<string?> LoginAsync(HttpResponseMessage response, CancellationToken ct)
+    // the fixed sentence for an unreadable answer. The account's number is wanted for its no-reply address alone, so one that is not
+    // a positive whole number is no number: the account is still good, with no commit identity.
+    private static async Task<(string? Login, long? Id)> AccountAsync(HttpResponseMessage response, CancellationToken ct)
     {
         try
         {
@@ -100,12 +107,14 @@ public sealed class GitHubKind : IGitConnectionKind
             if (json.RootElement.ValueKind != JsonValueKind.Object
                 || !json.RootElement.TryGetProperty("login", out var value)
                 || value.ValueKind != JsonValueKind.String)
-                return null;
-            return value.GetString();
+                return (null, null);
+            long? id = json.RootElement.TryGetProperty("id", out var number) && number.ValueKind == JsonValueKind.Number
+                && number.TryGetInt64(out var read) && read > 0 ? read : null;
+            return (value.GetString(), id);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
         {
-            return null;
+            return (null, null);
         }
     }
 

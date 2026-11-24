@@ -24,14 +24,15 @@ public sealed class GitHubKindTests
         // Then it is GitHub's catalog kind: its API and Git hosts, a bearer check, and the Git descriptor the broker reads
         kind.Id.ShouldBe("github");
         kind.DisplayName.ShouldBe("GitHub");
-        kind.SecretLabel.ShouldBe("Fine-grained personal access token");
-        kind.SecretHelp.ShouldBe("In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, and choose Generate new token. Give it access only to the repositories the agent needs: Contents Read for clone and fetch, and Contents Read and write when push is wanted.");
+        kind.SecretLabel.ShouldBe("Personal access token");
+        kind.SecretHelp.ShouldBe("In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, and choose Generate new token. Give it only the repositories the agent needs, with Contents and Pull requests (Read and write), Actions and Commit statuses (Read), and Issues (Read and write) if wanted. A token that can push can also merge. A fine-grained token can't call GitHub's Checks API, so gh pr checks may fail where gh run works. A classic token with repo works too, but reaches every repository you can.");
         kind.HelpUrl.ShouldBe("https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens");
-        kind.Hosts.ShouldBe(["api.github.com", "github.com"]);
+        kind.Hosts.ShouldBe(["api.github.com", "github.com", "uploads.github.com"]);
         kind.AddressLabel.ShouldBeNull();
         kind.AddressHelp.ShouldBeNull();
         kind.Auth.ShouldBe(ConnectionAuth.Bearer);
         kind.GitHost.ShouldBe("github.com");
+        kind.ApiHosts.ShouldBe(["api.github.com", "uploads.github.com"]);
         kind.HttpsRemotePrefix.ShouldBe("https://github.com/");
         kind.GitAuthentication.ShouldBe(GitConnectionAuth.BasicAccountPassword);
     }
@@ -55,6 +56,40 @@ public sealed class GitHubKindTests
         github.Accepts.ShouldBe(["application/vnd.github+json"]);
     }
 
+    [Fact]
+    public async Task the_login_and_the_account_number_make_the_commit_identity()
+    {
+        // Given GitHub's API, which answers the token's account and its number
+        var github = new StandIn(_ => Json(HttpStatusCode.OK, """{"login":"octocat","id":583231}"""));
+
+        // When the candidate is checked
+        var check = await new GitHubKind().CheckAsync(github.Client, CancellationToken.None);
+
+        // Then the commit name is the login, and the email is the account's own no-reply address, from that one request
+        check.ShouldBe(new ConnectionCheck("octocat", null, "octocat", "583231+octocat@users.noreply.github.com"));
+        github.Requested.ShouldBe(["https://api.github.com/user"]);
+    }
+
+    [Theory]
+    [InlineData("missing", """{"login":"octocat"}""")]
+    [InlineData("text", """{"login":"octocat","id":"583231"}""")]
+    [InlineData("zero", """{"login":"octocat","id":0}""")]
+    [InlineData("negative", """{"login":"octocat","id":-5}""")]
+    [InlineData("over a long", """{"login":"octocat","id":9223372036854775808}""")]
+    [InlineData("a fraction", """{"login":"octocat","id":1.5}""")]
+    [InlineData("null", """{"login":"octocat","id":null}""")]
+    public async Task an_account_number_that_cannot_be_used_gives_no_identity_and_no_problem(string number, string body)
+    {
+        // Given GitHub's API, which answers the account with a number that cannot be used
+        var github = new StandIn(_ => Json(HttpStatusCode.OK, body));
+
+        // When the candidate is checked
+        var check = await new GitHubKind().CheckAsync(github.Client, CancellationToken.None);
+
+        // Then the account is accepted all the same, with no identity
+        check.ShouldBe(new ConnectionCheck("octocat", null, null, null), number);
+    }
+
     [Theory]
     [InlineData("the token is refused", HttpStatusCode.Unauthorized)]
     [InlineData("the token is not allowed", HttpStatusCode.Forbidden)]
@@ -67,7 +102,7 @@ public sealed class GitHubKindTests
         var check = await new GitHubKind().CheckAsync(github.Client, CancellationToken.None);
 
         // Then it is refused with the sentence for a refused token, and no account
-        check.Problem.ShouldBe("GitHub didn't accept that token. Make a new fine-grained personal access token and try again.", situation);
+        check.Problem.ShouldBe("GitHub didn't accept that token. Make a new personal access token and try again.", situation);
         check.Account.ShouldBeNull(situation);
     }
 

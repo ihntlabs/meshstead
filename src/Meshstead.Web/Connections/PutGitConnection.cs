@@ -69,7 +69,7 @@ public static class PutGitConnectionEndpoint
         ConnectionStore connections)
     {
         var change = connections.Replacement(new OrgId(caller.OrgId), new PersonId(caller.Id), plan.Kind, plan.Check.Account!,
-            [], input.Secret, plan.Earlier);
+            [], input.Secret, plan.Check.CommitName, plan.Check.CommitEmail, plan.Earlier);
         OutgoingMessages revoke = change.ReplacedId is { } replaced ? [new GitConnectionRevoked(replaced)] : [];
         return (GitConnectionView.Of(plan.Kind, change.Connection), change.Op, revoke);
     }

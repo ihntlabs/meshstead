@@ -11,7 +11,7 @@ public sealed record ConnectionChange(Connection Connection, Guid? ReplacedId, W
 /// <summary>
 /// One person's connection of one kind in one org (a home hub on the person's network, a mail account): what it is, who owns it, where its secret may be
 /// sent, and which <see cref="SecretBlob"/> holds the secret. It holds no secret. One per org, owner and kind
-/// (<see cref="ConnectionStore.UniqueIndex"/>): connecting again replaces it. <see cref="Account"/> and <see cref="Origins"/> are bound into
+/// (<see cref="ConnectionStore.UniqueIndex"/>): connecting again replaces it. <see cref="Account"/>, <see cref="Origins"/> and the commit identity are bound into
 /// the sealed secret, so a record edited behind the store's back no longer opens its secret. Read and written only by
 /// <see cref="ConnectionStore"/>.
 /// </summary>
@@ -30,11 +30,17 @@ public sealed class Connection
     /// <summary>The canonical origins (<see cref="Origin.ToString"/>) the secret may be sent to, sorted, once each: <c>https://api.fastmail.com:443</c>, <c>http://10.0.0.20:8123</c>.</summary>
     public List<string> Origins { get; set; } = [];
 
+    /// <summary>The name Git records on a commit made with this connection, as the kind's check answered it. Null for none, and on a connection made before there was one.</summary>
+    public string? CommitName { get; set; }
+
+    /// <summary>The email Git records with <see cref="CommitName"/>. Null as that is.</summary>
+    public string? CommitEmail { get; set; }
+
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset ConnectedAt { get; set; }
 
     /// <summary>What this connection's secret is sealed to, built from the record as it stands now.</summary>
-    internal SecretBinding Bind() => new(OrgId, Owner, Id, Kind, Account, Origins);
+    internal SecretBinding Bind() => new(OrgId, Owner, Id, Kind, Account, Origins, CommitName, CommitEmail);
 }
 
 /// <summary>

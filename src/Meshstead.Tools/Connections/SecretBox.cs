@@ -11,9 +11,13 @@ namespace Meshstead.Connections;
 /// </summary>
 /// <param name="Origins">The canonical origins the secret may be sent to (<c>https://api.fastmail.com:443</c>,
 /// <c>http://10.0.0.20:8123</c>). Their order does not matter.</param>
-public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid ConnectionId, string Kind, string Account, IReadOnlyList<string> Origins)
+/// <param name="CommitName">The commit name kept on the connection; null for none.</param>
+/// <param name="CommitEmail">The commit email kept on the connection; null for none.</param>
+public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid ConnectionId, string Kind, string Account, IReadOnlyList<string> Origins,
+    string? CommitName = null, string? CommitEmail = null)
 {
     private const byte Version = 1;
+    private const byte VersionWithIdentity = 2;
 
     // Refuses text that is not valid UTF-16 (a lone surrogate), which a lenient encoder would turn into a replacement
     // character, so two different bindings would encode alike.
@@ -22,8 +26,10 @@ public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid Connectio
     /// <summary>
     /// The associated data a secret is sealed with. Version 1: the version byte, the three ids as 16 bytes each in RFC 4122
     /// byte order, then <see cref="Kind"/>, <see cref="Account"/>, the origin count (4 bytes) and the origins sorted
-    /// ordinal; each text as a 4-byte big-endian length and its UTF-8. A change to this is a new version: every stored
-    /// secret is sealed with it.
+    /// ordinal; each text as a 4-byte big-endian length and its UTF-8. A binding with a commit identity is version 2: the same
+    /// fields, then <see cref="CommitName"/> and <see cref="CommitEmail"/>, an absent one as length -1; one without stays version 1,
+    /// so a secret sealed before there were identities still opens. A change to this is a new version: every stored secret is sealed
+    /// with it.
     /// </summary>
     /// <exception cref="ArgumentException">A text is not valid Unicode.</exception>
     public byte[] Encode()
@@ -34,7 +40,8 @@ public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid Connectio
         var origins = Origins.Order(StringComparer.Ordinal).ToList();
 
         using var buffer = new MemoryStream();
-        buffer.WriteByte(Version);
+        var identity = CommitName is not null || CommitEmail is not null;
+        buffer.WriteByte(identity ? VersionWithIdentity : Version);
         WriteId(buffer, Org);
         WriteId(buffer, Owner);
         WriteId(buffer, ConnectionId);
@@ -42,6 +49,11 @@ public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid Connectio
         WriteText(buffer, Account);
         WriteCount(buffer, origins.Count);
         foreach (var origin in origins) WriteText(buffer, origin ?? throw new ArgumentException("An origin is null.", nameof(Origins)));
+        if (identity)
+        {
+            WriteOptional(buffer, CommitName);
+            WriteOptional(buffer, CommitEmail);
+        }
         return buffer.ToArray();
     }
 
@@ -65,6 +77,12 @@ public readonly record struct SecretBinding(Guid Org, Guid Owner, Guid Connectio
         }
         WriteCount(buffer, bytes.Length);
         buffer.Write(bytes);
+    }
+
+    private static void WriteOptional(Stream buffer, string? text)
+    {
+        if (text is null) WriteCount(buffer, -1);
+        else WriteText(buffer, text);
     }
 
     private static void WriteCount(Stream buffer, int count)
