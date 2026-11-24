@@ -256,6 +256,17 @@ describe('NetworkActivityPage', () => {
     expect(norm(lines[1]!.text())).toBe('github · jeffcj · fetch · octocat/hello · 1 brokered request')
   })
 
+  it('a_git_use_with_no_repository_leaves_out_that_part_and_its_separator', async () => {
+    const { wrapper } = await mountPage({
+      blocks: [block({ gitUses: [gitUse({ repository: '', operation: 'GraphQL', requests: 3 }), gitUse({ operation: 'API write', requests: 1 })] })],
+      capped: false,
+    })
+
+    const lines = wrapper.findAll('[data-git-use]')
+    expect(norm(lines[0]!.text())).toBe('github · jeffcj · GraphQL · 3 brokered requests')
+    expect(norm(lines[1]!.text())).toBe('github · jeffcj · API write · octocat/hello · 1 brokered request')
+  })
+
   it('one_brokered_request_is_said_as_one', async () => {
     const { wrapper } = await mountPage({ blocks: [block({ gitUses: [gitUse({ requests: 1 })] })], capped: false })
 
@@ -299,8 +310,9 @@ describe('NetworkActivityPage', () => {
     const { wrapper } = await mountPage({ blocks: [block()], capped: false })
 
     const text = norm(wrapper.text())
-    expect(text).toContain('a credentialed Git attempt also names the provider, account, repository and operation')
-    expect(text).toContain('Kept for 30 days.')
+    expect(text).toContain(
+      'a credentialed Git provider attempt also names the provider, account, repository when there is one, and operation, under the same visibility. Kept for 30 days.',
+    )
   })
 
   it('keeps_the_blocks_in_the_order_the_server_sent_them', async () => {

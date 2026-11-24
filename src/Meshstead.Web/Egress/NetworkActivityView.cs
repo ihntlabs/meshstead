@@ -14,8 +14,8 @@ public sealed record NetworkActivityRow(string Host, int Port, int Count, long U
 
 /// <summary>
 /// What one command's credentialed Git use did, as the page shows it: the provider <paramref name="Kind"/>, the
-/// <paramref name="Account"/> login, the <paramref name="Operation"/> ("fetch" or "push") and the
-/// <paramref name="Repository"/> the attempt named, with the request count. An entry is the broker's attempt, never a Git
+/// <paramref name="Account"/> login, the <paramref name="Operation"/> ("fetch", "push", "API read", "API write" or "GraphQL") and the
+/// <paramref name="Repository"/> the attempt named (empty when it named none), with the request count. An entry is the broker's attempt, never a Git
 /// outcome.
 /// </summary>
 public sealed record NetworkActivityGitUse(string Kind, string Account, string Repository, string Operation, int Requests);
@@ -49,8 +49,14 @@ public static class NetworkActivityView
             MoreGitUses: use.MoreGitUses);
     }
 
-    /// <summary>The operation as the page writes it, lower case: "fetch" or "push".</summary>
-    private static string Operation(GitOperation operation) => operation.ToString().ToLowerInvariant();
+    /// <summary>The operation as the page writes it.</summary>
+    private static string Operation(GitOperation operation) => operation switch
+    {
+        GitOperation.ApiRead => "API read",
+        GitOperation.ApiWrite => "API write",
+        GitOperation.GraphQl => "GraphQL",
+        _ => operation.ToString().ToLowerInvariant(),
+    };
 
     private static NetworkActivityRow Of(NetworkUseRow row) =>
         new(Host: HostHidden(row) ? EgressRow.HiddenHost : row.Host!, row.Port, row.Count, row.Up, row.Down, Refusal(row), Cut(row));

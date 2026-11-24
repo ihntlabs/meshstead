@@ -78,7 +78,7 @@ function cardError(card: GitConnectionView): string | null {
 <template>
   <AdminPage
     title="Connections"
-    description="Connect a Git provider so your agents can clone, fetch and push its private repositories. The token is stored sealed on this server and never shown again."
+    description="Connect a Git provider so your agents can use its private repositories and, for GitHub, the gh command. The token is stored sealed on this server and never shown again."
   >
     <!-- Outside the chain below, so a message can never hide the cards or the empty state next to it, and a failed refetch never hides the stale cards. -->
     <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
@@ -105,8 +105,9 @@ function cardError(card: GitConnectionView): string | null {
         </a>
 
         <p data-warning class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
-          While a command runs, any process or Git hook in the workspace can use this connection for any repository the token reaches,
-          including another member's process in a shared room. Meshstead does not narrow what the token itself allows.
+          While a command runs, any process or Git hook in the workspace can use this connection for anything the token allows,
+          including another member's process in a shared room. Meshstead does not narrow what the token itself allows. A token that can
+          push can also change or merge into main: only your provider's branch rules can stop that.
         </p>
         <p v-if="card.account" data-lfs class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">
           Git LFS is refused while this connection is active, rather than silently falling back to anonymous access.

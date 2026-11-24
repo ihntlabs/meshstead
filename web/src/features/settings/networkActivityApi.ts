@@ -16,8 +16,8 @@ export type NetworkActivityRow = {
 }
 
 /**
- * One command's credentialed Git use: the provider kind, the account login, the owner/repository, the operation, and how many
- * brokered requests carried it. An entry is the broker's attempt - never that Git accepted a ref or a push completed. At most 32
+ * One command's credentialed Git use: the provider kind, the account login, the owner/repository (empty when the request named none),
+ * the operation in the page's own words, and how many brokered requests carried it. An entry is the broker's attempt - never that Git accepted a ref or a push completed. At most 32
  * unique entries per command are kept; the ones left out are counted in `moreGitUses`.
  */
 export type NetworkActivityGitUse = {
