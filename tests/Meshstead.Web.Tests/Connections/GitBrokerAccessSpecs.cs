@@ -228,9 +228,11 @@ public class GitBrokerAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var option = _resolved.ShouldHaveSingleItem();
         ClaimEqual("the provider's Git host", option.Transport.Host, GitHost);
         using var request = new HttpRequestMessage();
-        Claim(option.Lease is not null && option.Lease.Sign(request), "the lease signs the request");
+        Claim(option.Lease is not null && option.Lease.SignBasic(request), "the lease signs a Git request");
         ClaimEqual("the authorization", request.Headers.Authorization!.ToString(),
             $"Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{Login}:{Token}"))}");
+        Claim(option.Lease is not null && option.Lease.SignBearer(request), "the lease signs an API request");
+        ClaimEqual("the API authorization", request.Headers.Authorization!.ToString(), $"Bearer {Token}");
         Claim(!option.ToString().Contains(Token, StringComparison.Ordinal), "the option's printed form holds no token");
         Claim(!option.Lease!.ToString()!.Contains(Token, StringComparison.Ordinal), "the lease's printed form holds no token");
     }

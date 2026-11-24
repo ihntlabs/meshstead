@@ -158,7 +158,7 @@ public class GitConnectionRevocationSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         using var c = Gate.Register(Key);
         ClaimEqual("the broker request's answer", Says(c.Admit(EgressKind.Http, GitHost, 443, overRate: false, maxOpen: 64)), "NO GitUnavailable");
-        var request = new HttpRequestMessage();
+        var request = new HttpRequestMessage(HttpMethod.Get, $"https://{GitHost}/octo/repo/info/refs");
         Claim(!c.Sign(request) && request.Headers.Authorization is null, "no credential is attached for a revoked connection");
     }
 
@@ -174,7 +174,7 @@ public class GitConnectionRevocationSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         using var c = Gate.Register(Key);
         Claim(c.Admit(EgressKind.Http, GitHost, 443, overRate: false, maxOpen: 64) is null, "the new id's window admits");
         Claim(c.Open().Refused is null, "the connection opens");
-        var request = new HttpRequestMessage();
+        var request = new HttpRequestMessage(HttpMethod.Get, $"https://{GitHost}/octo/repo/info/refs");
         Claim(c.Sign(request), "the new lease signs");
         ClaimEqual("the authorization", request.Headers.Authorization!.ToString(),
             $"Basic {Convert.ToBase64String(Encoding.ASCII.GetBytes($"{Login}:{SecondToken}"))}");

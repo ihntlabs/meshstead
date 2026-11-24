@@ -85,6 +85,31 @@ public class NetworkUseRowTests
         read.MoreGitUses.ShouldBe(0);
     }
 
+    /// <summary>
+    /// A document stored before there were API operations holds its operations as the numbers Fetch and Push had then: it reads unchanged.
+    /// The numbers are what is stored, so they never change; a new operation goes at the end.
+    /// </summary>
+    [Fact]
+    public void a_network_use_written_before_api_operations_reads_unchanged()
+    {
+        var id = Guid.Parse("00112233-4455-6677-8899-aabbccddeeff");
+        var stored = $$"""
+            {"Agent":"helper","Scope":"org:1","Allowed":2,"GitUses":[
+              {"Kind":"github","ConnectionId":"{{id}}","Account":"octocat","Repository":"octo/hello","Operation":0,"Requests":3},
+              {"Kind":"github","ConnectionId":"{{id}}","Account":"octocat","Repository":"octo/hello","Operation":1,"Requests":1}],"MoreGitUses":4}
+            """;
+
+        var read = JsonSerializer.Deserialize<NetworkUse>(stored)!;
+
+        read.GitUses.ShouldBe(
+        [
+            new GitUse("github", id, "octocat", "octo/hello", GitOperation.Fetch, 3),
+            new GitUse("github", id, "octocat", "octo/hello", GitOperation.Push, 1),
+        ]);
+        read.MoreGitUses.ShouldBe(4);
+        Enum.GetValues<GitOperation>().Select(o => $"{(int)o} {o}").ShouldBe(["0 Fetch", "1 Push", "2 ApiRead", "3 ApiWrite", "4 GraphQl"]);
+    }
+
     /// <summary>A row names its refusal and its cut by name: the names are what a stored row means, so they never change.</summary>
     [Fact]
     public void the_names_a_stored_row_holds_never_change()

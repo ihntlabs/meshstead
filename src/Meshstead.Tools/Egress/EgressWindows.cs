@@ -226,24 +226,33 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             _ => EgressRefusal.NoCommand,
         });
 
-    /// <summary>The registered Git provider whose host <paramref name="host"/> is, on its TLS port; else null.</summary>
+    /// <summary>The registered Git provider whose Git host or API host <paramref name="host"/> is, on its TLS port; else null.</summary>
     private IGitConnectionKind? GitProviderFor(string host, int port) =>
         port == EgressDecision.HttpsPort
-            ? _gitProviders.FirstOrDefault(g => g.GitHost.Equals(host, StringComparison.OrdinalIgnoreCase))
+            ? _gitProviders.FirstOrDefault(g => g.GitHost.Equals(host, StringComparison.OrdinalIgnoreCase)
+                || g.ApiHosts.Contains(host, StringComparer.OrdinalIgnoreCase))
             : null;
 
     /// <summary>
     /// The Git intersection (<see cref="EgressDecision.GitAdmission"/>) for a connection whose plain-http request named a Git
     /// provider's host: null (and the connection takes the admitted option) only when every open window carries a live lease for
-    /// the same connection id; otherwise the fixed refusal. Every window with no descriptor at all keeps today's HttpNotOpen.
+    /// the same connection id; otherwise the fixed refusal. Every window with no descriptor at all keeps today's HttpNotOpen. For an
+    /// API host, a window whose connection does not sign that host counts as one whose connection is unavailable.
     /// </summary>
-    private EgressAnswer? GitAdmitLocked(EgressConnection c, IGitConnectionKind provider)
+    private EgressAnswer? GitAdmitLocked(EgressConnection c, IGitConnectionKind provider, string host)
     {
+        var name = host.ToLowerInvariant();
+        var api = !provider.GitHost.Equals(name, StringComparison.Ordinal);
         var windows = OpenWindowsOf(c).ToList();
         var admission = new List<GitWindowAdmission>(windows.Count);
-        foreach (var w in windows) admission.Add(new(w.GitPendingLocked, w.GitOptionForLocked(provider)));
+        foreach (var w in windows)
+        {
+            var option = w.GitOptionForLocked(provider);
+            if (api && option is not null && !option.SignedHosts.Contains(name, StringComparer.Ordinal)) option = option with { Lease = null };
+            admission.Add(new(w.GitPendingLocked, option));
+        }
         var verdict = EgressDecision.GitAdmission(admission, out var admitted);
-        if (verdict is null) c.Git = admitted;
+        if (verdict is null) (c.Git, c.AdmittedHost) = (admitted, name);
         return verdict;
     }
 
@@ -251,8 +260,11 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// Attaches the admitted Git credential to the broker's upstream request, atomically with respect to revocation: under the same
     /// gate as <see cref="CutConnection"/>, the connection must be open, uncut, admitted for a non-tombstoned connection id that every
     /// one of its open windows still leases live - and the secret is taken from any one of those windows' live leases, never by lease
-    /// object identity, so one same-id window closing while another stays open cannot break a signature in flight. False means the
-    /// fixed <see cref="EgressRefusal.GitUnavailable"/>: no header and no upstream send.
+    /// object identity, so one same-id window closing while another stays open cannot break a signature in flight. The request's own
+    /// target says which scheme: Basic for the provider's Git host, on a connection admitted for that host; Bearer for an API host every
+    /// open window's option signs, on a connection admitted for an API host. Any other target - another host, scheme or port, userinfo,
+    /// none, or a <c>Host</c> header of its own - is refused. False means the fixed <see cref="EgressRefusal.GitUnavailable"/>: no header
+    /// and no upstream send.
     /// </summary>
     internal bool Sign(EgressConnection c, HttpRequestMessage request)
     {
@@ -260,16 +272,23 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Stage != Stage.Open || c.CutLocked) return false;
-            var id = c.Git?.ConnectionId;
-            if (id is null || _revoked.Contains(id.Value)) return false;
+            if (c.Git is not { ConnectionId: { } id } admitted || _revoked.Contains(id)) return false;
+            if (request.RequestUri is not { IsAbsoluteUri: true } uri || uri.Scheme != Uri.UriSchemeHttps || uri.Port != EgressDecision.HttpsPort
+                || uri.UserInfo.Length > 0 || request.Headers.Host is not null) return false;
+            var host = uri.Host;
+            var git = host.Equals(admitted.Provider.GitHost, StringComparison.Ordinal);
+            // A Git host is Git only, and Git's connection reaches nothing else.
+            if (git != admitted.Provider.GitHost.Equals(c.AdmittedHost, StringComparison.Ordinal)) return false;
+            if (!git && !admitted.Provider.ApiHosts.Contains(host, StringComparer.Ordinal)) return false;
             GitConnectionLease? signer = null;
-            foreach (var w in c.Windows)
+            foreach (var w in OpenWindowsOf(c))
             {
-                if (w.ClosedLocked) continue;
-                if (w.LiveGitLeaseLocked(id.Value) is not { } lease) return false;
+                if (w.LiveGitOptionLocked(id) is not { Lease: { } lease } option) return false;
+                if (!git && !option.SignedHosts.Contains(host, StringComparer.Ordinal)) return false;
                 signer ??= lease;
             }
-            return signer?.Sign(request) == true;
+            if (signer is null) return false;
+            return git ? signer.SignBasic(request) : signer.SignBearer(request);
         }
     }
 
@@ -280,7 +299,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// connection it was admitted for, so an attempt is never recorded for a request signing could not send. Every open window
     /// takes the entry, as it takes the bytes. It is an attempt, never a Git outcome.
     /// </summary>
-    internal void GitUsed(EgressConnection c, string repository, GitOperation operation)
+    internal void GitUsed(EgressConnection c, string? repository, GitOperation operation)
     {
         lock (_gate)
         {
@@ -288,8 +307,8 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (c.Git is not { ConnectionId: { } id } admitted) return;
             foreach (var w in OpenWindowsOf(c))
             {
-                if (w.LiveGitLeaseLocked(id) is not { } lease) continue;
-                w.GitUseLocked(admitted.Provider.Id, id, lease.Account, repository, operation);
+                if (w.LiveGitOptionLocked(id) is not { Lease: { } lease }) continue;
+                w.GitUseLocked(admitted.Provider.Id, id, lease.Account, repository ?? "", operation);
             }
         }
     }
@@ -309,7 +328,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             // plain-http rule; every window with no descriptor for the provider keeps that refusal.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(host, port) is { } provider)
             {
-                verdict = GitAdmitLocked(c, provider);
+                verdict = GitAdmitLocked(c, provider, host);
                 // The intersection replaced the plain-http refusal, which is where the workspace's open limit sat for plain
                 // http (the limit is the last rule, after the plain-http rule): reapply it, so an admitted Git request keeps
                 // the same bound an ordinary request counts against. TooFast, Off, NoCommand, CarriesKey and Port all still
@@ -335,7 +354,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             var verdict = c.CutLocked ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, PolicyOfLocked(c), 1, NoInternalDestinations);
             // The lease intersection too: a lease revoked or a window changed while the connection dialled is refused here.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(c.Ask!.Host, c.Ask.Port) is { } provider)
-                verdict = GitAdmitLocked(c, provider);
+                verdict = GitAdmitLocked(c, provider, c.Ask.Host);
             if (verdict is not null)
             {
                 RefuseLocked(c, verdict);
@@ -592,10 +611,10 @@ public sealed class EgressWindow : IDisposable
     internal GitTransportOption? GitOptionForLocked(IGitConnectionKind provider) =>
         _git?.FirstOrDefault(o => string.Equals(o.Provider.Id, provider.Id, StringComparison.Ordinal));
 
-    /// <summary>The still-live lease for <paramref name="id"/>, or null: the lease the window holds for that connection, exactly
-    /// what signing may take the secret from while the window is open.</summary>
-    internal GitConnectionLease? LiveGitLeaseLocked(Guid id) =>
-        _git?.FirstOrDefault(o => o.ConnectionId == id && o.Lease is { Live: true })?.Lease;
+    /// <summary>The option whose still-live lease is for <paramref name="id"/>, or null: the lease the window holds for that connection,
+    /// exactly what signing may take the secret from while the window is open, and the hosts it signs.</summary>
+    internal GitTransportOption? LiveGitOptionLocked(Guid id) =>
+        _git?.FirstOrDefault(o => o.ConnectionId == id && o.Lease is { Live: true });
 
     /// <summary>Lands the resolved options (the owner already disposed late revoked leases and a closed window's leases).</summary>
     internal void ArriveGitLocked(IReadOnlyList<GitTransportOption> options) => _git ??= [.. options];
@@ -742,6 +761,12 @@ public sealed class EgressConnection : IDisposable
     /// </summary>
     internal GitTransportOption? Git { get; set; }
 
+    /// <summary>
+    /// The host the gate admitted this connection for, in lower case: a Git provider's Git host or one of its API hosts. Null unless it was
+    /// admitted for one. It is a fact of the admission, not a credential, so a revocation leaves it.
+    /// </summary>
+    internal string? AdmittedHost { get; set; }
+
     internal void ClearGitLocked() => Git = null;
 
     public EgressPolicy? Policy => _owner.PolicyOf(this);
@@ -781,12 +806,12 @@ public sealed class EgressConnection : IDisposable
     internal bool Sign(HttpRequestMessage request) => _owner.Sign(this, request);
 
     /// <summary>
-    /// Records one brokered credentialed attempt for <paramref name="repository"/> and <paramref name="operation"/>, immediately
+    /// Records one brokered credentialed attempt for <paramref name="repository"/> (null for a request that names none) and <paramref name="operation"/>, immediately
     /// before the one upstream send (<see cref="EgressWindows.GitUsed"/> re-checks the open windows and their live leases under
     /// the gate, so a request signing could not send records nothing). Called only after <see cref="Open"/> and a true
     /// <see cref="Sign"/>.
     /// </summary>
-    internal void GitUsed(string repository, GitOperation operation) => _owner.GitUsed(this, repository, operation);
+    internal void GitUsed(string? repository, GitOperation operation) => _owner.GitUsed(this, repository, operation);
 
     public void Dispose() => _owner.Detach(this);
 }

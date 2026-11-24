@@ -209,7 +209,7 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Claim(connection.Admit(EgressKind.Http, _kind.GitHost, 443, overRate: false, maxOpen: 64) is null,
             "the brokered connection was let through");
         Claim(connection.Open() == EgressAnswer.Ok, "the brokered connection opened");
-        using var request = new HttpRequestMessage();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{_kind.GitHost}/octocat/hello/info/refs");
         Claim(connection.Sign(request), "the gate signed the brokered request");
         Claim(request.Headers.Authorization is not null, "the signature attached the credential");
         connection.GitUsed("octocat/hello", operation);
