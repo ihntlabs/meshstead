@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `1c7cca8` (microVM backend, workspace changes/files panel, sandbox protocol 6, microVM undo/redo, credential-brokered Git; the container backend remains behind the seam).
+- Code on origin/dev: `fb2fc26` (microVM backend, workspace changes/files panel, sandbox protocol 6, microVM undo/redo, credential-brokered Git, the calmer approval card; the container backend remains behind the seam). The card (PR #189) is merged and not deployed.
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -80,25 +80,47 @@ Design `docs/superpowers/specs/2026-11-23-credential-brokered-git-design.md`, pl
 Left open: an agent can push but not open a pull request or read checks; another member's overlapping command can refuse a clone
 part way in a shared room; the push cards read the command's text, so a push inside a script or Git config is not seen.
 
-### 5a. Next, in this order (owner, 2026-11-24)
+### 5a. Next, in this order (owner, 2026-11-24; revised the same day after the spike)
 
-1. A one-day microsandbox spike, a report and no merge, before any of item 6's T11 to T14. Judged on: install steps left on a
-   clean VM (easy self-hosting is the point); running unprivileged inside the service container; per-command egress control
-   surviving; disk-backed workspace speed and undo against cloud-hypervisor; being drivable from .NET. Failing the second or
-   third ends it. Kata, gVisor and cloud-hypervisor were tried on 2026-11-17 to 19; libkrun was never run.
-2. The GitHub loop: open a pull request, read its checks, a commit identity.
-3. Home Assistant: the plugin has no tools and no way to connect it.
-4. The memory design. Sandbox features are otherwise frozen.
+0. DONE: the one-day microsandbox spike. Decided: stay on cloud-hypervisor. The install steps that hurt come from rootless Podman
+   on the host, which cloud-hypervisor does not need to run, so changing the VM tool would not remove them; microsandbox's own
+   process has no confinement, and about 2,000 of our lines would go, not 5,000. Undo was equal, large writes 3 to 4 times slower.
+   Not tested: a clean-VM install, Docker and its AppArmor profile, macOS, Windows. (Kata and gVisor were tried 2026-11-17 to 19.)
+1. The GitHub loop: open a pull request, read its checks, a commit identity, and a clear message when GitHub is not connected.
+   Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its
+   requests, not a few fixed tools. Found before the design: GitHub lists the Checks API as a gap of fine-grained tokens (Actions
+   runs and commit statuses work); merging needs Contents write, which a token that pushes already has. Not tried with a real token.
+2. T12: containers inside a VM. Agents need them, and the container backend cannot go before it. An exception to the freeze.
+3. The simple install, before anyone else installs. Target: Docker; one setup script that can run again (makes the secrets, finds
+   KVM, writes the settings); `docker compose up -d`. No host account, host Podman, cgroup delegation or boot unit. Open: building
+   the 2.4 GB root image during install first (no publishing pipeline exists), moving this install's workspaces and backups,
+   x86_64 only (`setup.sh` refuses others). Many people prefer Podman to Docker: keep the install free of Docker-only features, try
+   it with Podman as the engine, and support that if it passes (known hurdles: `podman compose` needs a compose provider, rootless
+   with runc drops the KVM group, and restart after a reboot is `podman-restart.service`). Also needs `MESHSTEAD_SANDBOX_*`, `MESHSTEAD_PODMAN_DIR` and `MESHSTEAD_EGRESS_*` to
+   stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
+4. Home Assistant: the plugin has no tools and no way to connect it.
+5. The memory design. Sandbox features are otherwise frozen.
+
+**No KVM (owner, 2026-11-24).** A server without KVM runs all of Meshstead but the workspace tools, and Admin says why. It never
+falls back to a weaker wall by itself: `auto` picking containers when a VM check fails is to change with item 3. The container
+backend stays as an advanced opt-in, frozen (security fixes only) and out of the main instructions, until VMs have T12 and T13
+(migration and backups); then it is deleted unless a real installation needs it. A sandbox on a second machine with KVM is a later
+option: the core can already be given another address, but the compose file hardcodes it, the egress link between them is plain
+TCP with a token (so it would need a private network), and none of it is tested. Rejected: giving the service the Docker socket
+(root on the host), gVisor (probed earlier), software emulation, two equal backends.
+
+Ride along with the next sandbox PR: `nested=off` in `VmmArgv`'s `--cpus`, for other people's installs (no urgency here).
 
 ### 6. microVM deferred work (do only when needed or asked)
 
 - T6a: measure discard/io_uring disk growth (optional; the decision to accept growth is already made).
 - T7 remainder: wire the rest of the shared contract suite to microVMs.
-- T11: sleep/wake/memory beyond what exists; T12: rooms and nested containers in a guest (there is no root in a room VM).
+- T11: sleep/wake/memory beyond what exists. T12: rooms and nested containers in a guest (there is no root in a room VM); now item
+  2 of 5a. One test proves the mechanism (`BootHarnessTests.nested_podman_runs_in_the_stock_kernel`, host network only).
 - T13: migration (with the service stopped and verified) and backups (freeze, copy, thaw, compressed); it measures the
   undo/backup disk cost the owner asked to see before the default flips.
-- T14: `auto` picks microVM where KVM is usable (x86_64 only). One-way door: once workspaces live in microVMs, a failing
-  doctor under `auto` makes the sandbox refuse to run rather than fall back to stale volumes.
+- T14: `auto` picks microVM where KVM is usable (x86_64 only); see "No KVM" in 5a. One-way door: once workspaces live in
+  microVMs, a failing doctor under `auto` makes the sandbox refuse to run rather than fall back to stale volumes.
 - Doctor check 5 (memory cap) limit: an upgrade must re-run `deploy/build-runtime.sh`.
 
 ### 7. Housekeeping
