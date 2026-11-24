@@ -90,6 +90,11 @@ part way in a shared room; the push cards read the command's text, so a push ins
    Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its
    requests, not a few fixed tools. Found before the design: GitHub lists the Checks API as a gap of fine-grained tokens (Actions
    runs and commit statuses work); merging needs Contents write, which a token that pushes already has. Not tried with a real token.
+   Design approved and merged (PR #191): `docs/superpowers/specs/2026-11-24-github-gh-design.md`; it is an exception to the freeze.
+   Plan: `docs/superpowers/plans/2026-11-24-github-gh.md`. Merging asks first (owner).
+   Later, not now (owner's idea): a GitHub App per installation, so an agent can have an identity of its own (its pull requests can
+   then be approved by a person, and branch rules can stop it and not the person) and people can sign in instead of making a token.
+   Working as the person stays the default. Open: who may use an agent's own identity in a shared room. Not checked against GitHub.
 2. T12: containers inside a VM. Agents need them, and the container backend cannot go before it. An exception to the freeze.
 3. The simple install, before anyone else installs. Target: Docker; one setup script that can run again (makes the secrets, finds
    KVM, writes the settings); `docker compose up -d`. No host account, host Podman, cgroup delegation or boot unit. Open: building
