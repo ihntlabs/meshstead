@@ -570,6 +570,37 @@ public sealed class VmCheckpointDecisionTests
         rig.Audit().ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// The "before undo" link shares the image's inode, so the image is synced before it is linked, and an image that cannot be synced
+    /// is not linked: the restore changes nothing and says so. The image here is a link to a file whose <c>fsync</c> the kernel refuses
+    /// (<c>/proc/version</c>, EINVAL), so a sync that is never issued, or whose failure is dropped, lets the restore through.
+    /// </summary>
+    [Fact]
+    public async Task an_image_that_cannot_be_synced_is_not_linked_and_nothing_is_restored()
+    {
+        await using var rig = await VmRig.FakeAsync(Idle(new FakeLauncher()), new SteppedClock(), freeBytes: Plenty);
+        var key = VmRig.NewKey(MachineKind.Person);
+        var folders = rig.Folders(key);
+        var x = CheckpointId.ForTurn(Guid.NewGuid());
+        (await rig.Runner.RunAsync(Spec(key) with { Checkpoint = x }, Ct).WaitAsync(Bound, Ct)).Checkpoint.ShouldBe(CheckpointState.Created);
+        var kept = folders.WorkspaceImage + ".kept";
+        File.Move(folders.WorkspaceImage, kept);
+        File.CreateSymbolicLink(folders.WorkspaceImage, "/proc/version");
+
+        var failure = await Should.ThrowAsync<CheckpointFailedException>(() => rig.Runner.RestoreAsync(key, x, Ct).WaitAsync(Bound, Ct));
+
+        failure.Message.ShouldBe("The checkpoint could not be restored; the workspace's files were not changed.");
+        failure.HalfRestored.ShouldBeFalse("a restore that changed nothing was said to be half done");
+        new FileInfo(folders.WorkspaceImage).LinkTarget.ShouldBe("/proc/version", "the image was replaced");
+        Directory.EnumerateFiles(folders.Checkpoints).ShouldBe([Point(folders, x)], "an image that was not synced was linked");
+
+        // Control: the same restore of an image that can be synced works.
+        File.Move(kept, folders.WorkspaceImage, overwrite: true);
+        (await rig.Runner.RestoreAsync(key, x, Ct).WaitAsync(Bound, Ct)).ShouldBeTrue("control: the restore did not run");
+        File.Exists(Point(folders, CheckpointId.BeforeUndoOf(x))).ShouldBeTrue("control: no before-undo point was made");
+        rig.Audit().ShouldBeEmpty();
+    }
+
     private static long Plenty(string path) => 100L << 30;
 
     private static RunSpec Spec(string key) => new(key, ["echo", "hi"], null, Timeout, 1000, null);

@@ -438,8 +438,7 @@ internal sealed class VmWorkspaceStore(
                     MakeFolder(folders.Checkpoints);
                     SweepPartials(folders.Checkpoints);
                     // The link shares the image's inode, so the image itself is on the disk first.
-                    await using (var image = new FileStream(folders.WorkspaceImage, FileMode.Open, FileAccess.Read, FileShare.Read, 1))
-                        image.Flush(flushToDisk: true);
+                    MachineFolders.FsyncFile(folders.WorkspaceImage);
                     var partial = target + Partial;
                     DeleteQuietly(partial);
                     var link = await HostCommand.RunAsync(Ln, ["--", folders.WorkspaceImage, partial], Timeout.InfiniteTimeSpan, linked.Token);
