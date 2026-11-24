@@ -143,6 +143,11 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         floor.Reason.ShouldBe(asked.Reason);
         (floor.TurnKey, floor.StandingKey, floor.StandingLabel).ShouldBe((null, null, null));
 
+        // Deleting what is on the remote is a floor rule too: with another danger it is asked each time, however the other is allowed.
+        var remote = (await NeedAsync(own, Command("git clean -fd && git push origin --delete main"))).ShouldNotBeNull();
+        remote.Reason.ShouldStartWith("This can delete branches or tags on the remote.\nThis deletes untracked files.\n\n");
+        (remote.TurnKey, remote.StandingKey, remote.StandingLabel).ShouldBe((null, null, null));
+
         // Two ordinary dangers in his own workspace: the card offers what a one-danger card does, for the two together.
         const string tidy = "git reset --hard && git clean -fd";
         var together = (await NeedAsync(own, Command(tidy))).ShouldNotBeNull();

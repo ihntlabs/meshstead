@@ -331,7 +331,7 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await ThePersonConnectsGitHubOnTheKeylessInstall();
 
         // Then the answer is the fixed 503, the provider was never asked, and the install holds nothing
-        TheRefusalIsA(503, GitConnectionProblems.NoKey);
+        TheRefusalIsA(503, "Meshstead has no secrets key, so no connection can be stored. An administrator must add one and restart the server.");
         TheProviderWasNeverAsked();
         await TheKeylessInstallHoldsConnectionsAndBlobs(0, 0);
     }

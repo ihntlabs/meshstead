@@ -585,7 +585,7 @@ public sealed class GitHttpBrokerTests
     }
 
     [Fact]
-    public async Task an_off_provider_redirect_is_left_unchanged_and_never_inherits_the_credential()
+    public async Task an_off_provider_redirect_is_returned_unchanged_and_not_followed()
     {
         var gate = Gate();
         var id = Guid.NewGuid();
@@ -629,7 +629,7 @@ public sealed class GitHttpBrokerTests
             var bytes = await ReadToEndAsync(pair.Peer);
             await serving.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Encoding.ASCII.GetString(bytes).ShouldBe(ExpectedRefusal("502 Bad Gateway", GitResponseWriter.UpstreamFailed));
+            Encoding.ASCII.GetString(bytes).ShouldBe(ExpectedRefusal("502 Bad Gateway", "the git provider could not be reached"));
             // The OK row means admitted and signed, not reached: the 502 stands beside it, exactly as the design says.
             var row = window.Record.Rows.ShouldHaveSingleItem();
             row.Verdict.ShouldBe(EgressAnswer.Ok);
@@ -657,7 +657,7 @@ public sealed class GitHttpBrokerTests
             var bytes = await ReadToEndAsync(pair.Peer);
             await serving.WaitAsync(TimeSpan.FromSeconds(10));
 
-            Encoding.ASCII.GetString(bytes).ShouldBe(ExpectedRefusal("502 Bad Gateway", GitResponseWriter.UpstreamFailed));
+            Encoding.ASCII.GetString(bytes).ShouldBe(ExpectedRefusal("502 Bad Gateway", "the git provider could not be reached"));
         }
     }
 

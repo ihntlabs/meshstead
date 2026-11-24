@@ -682,7 +682,7 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 ## Git through a connected provider
 
 An agent clones, fetches and pushes a private Git repository without the token ever entering the workspace. The person
-whose workspace it is connects the provider in **Settings → Connections**: for GitHub, a fine-grained personal access
+the agent is answering, in a shared room as in a private chat, connects the provider in **Settings → Connections**: for GitHub, a fine-grained personal access
 token made in GitHub (Settings → Developer settings → Personal access tokens → Fine-grained tokens). Give it access only
 to the repositories the agent needs: **Contents: Read-only** for clone and fetch, and **Contents: Read and write** when
 push is wanted. The token is stored sealed on the server and never shown again; removing the connection removes it.
@@ -698,9 +698,13 @@ push is wanted. The token is stored sealed on the server and never shown again; 
   access. `sudo git` runs without the connection: sudo drops the command's fixed Git environment, so type plain `git` and
   use sudo only for the steps that need it. Public repositories keep working anonymously with no connection at all, and
   every other network rule is unchanged.
-- **The audit.** Each command's `Network:` line, and **Settings → Network activity**, record a brokered Git use as the
-  provider, the account, the operation and the repository, with a request count: an attempt the broker made, never proof
-  that Git accepted a ref or a push completed. Removing the connection stops new uses at once and is itself recorded.
+- **The audit.** **Settings → Network activity** records a brokered Git use as the provider, the account, the operation and
+  the repository, with a request count: an attempt the broker made, never proof that Git accepted a ref or a push completed.
+  A command's `Network:` line shows the host and the verdict only. Removing the connection stops new uses at once; the
+  removal itself is not recorded.
+- **Destructive pushes.** A push the command shows as forced, or as deleting branches or tags (`--delete`, `--mirror`,
+  `--prune`, `:branch`), asks first. The card reads the command's text, so a push inside a script or Git configuration is not
+  seen: protect branches at the provider.
 - **Deployment.** Core and sandbox service move together: the sandbox protocol that carries the non-secret Git transport
   descriptors is versioned, and a core ahead of its sandbox refuses the Git run instead of downgrading it. Deploying this
   needs no host change, no TLS-intercepting proxy CA, no host folder mount and no host Git binary: the credential stays in

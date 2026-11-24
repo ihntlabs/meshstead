@@ -26,7 +26,8 @@ The useful result is ordinary Git work without either compromise:
    edit/add/commit work remains ordinary workspace Git.
 3. **The connection's GitHub permissions are the whole repository scope.** Meshstead adds no repository ACL and no
    per-push card. The person is responsible for choosing the token's repositories and permissions. Existing
-   force-push approval remains unchanged.
+   force-push approval remains unchanged. (Amended by the owner 2026-11-24: a push whose command shows it deletes on the
+   remote - `--delete`, `--mirror`, `--prune`, `:branch` - asks too, under its own rule, since with a credential it is real.)
 4. **Credential-brokered Git is a core capability; GitHub is its first Git provider plugin.** The core owns the
    protocol, leases, authorization boundary, revocation, and audit. The plugin describes and checks a provider. No
    dynamic loader, out-of-process plugin host, or generalized provider SDK is added.

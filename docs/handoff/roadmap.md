@@ -74,7 +74,7 @@ fine-grained PAT (sealed at rest, never shown again), workspace agents run ordin
 egress broker with the credential attached in core memory only, and Network activity records each brokered Git attempt.
 Real-Git contract suites prove it on both backends (containers and real KVM microVMs) against a loopback `github.com`
 smart-HTTP fixture - protocol v2, chunked and gzip negotiation, multi-megabyte packs, same-provider rename redirects,
-truncation failures through the relay, and credential-sink scans. Nothing is committed, merged or deployed yet; the
+truncation failures through the relay, and credential-sink scans. It is PR #186, not merged or deployed; the
 lockstep core+sandbox deploy and the live disposable-PAT acceptance (clone, push, fetch/pull, Network activity, removal,
 public clone still works) remain, and this item is marked done only after that acceptance on the deployed revision.
 

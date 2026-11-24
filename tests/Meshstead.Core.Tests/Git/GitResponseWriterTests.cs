@@ -199,10 +199,10 @@ public sealed class GitResponseWriterTests
         written.ShouldBe(
             "HTTP/1.1 502 Bad Gateway\r\n" +
             "Content-Type: text/plain; charset=utf-8\r\n" +
-            $"Content-Length: {Encoding.ASCII.GetByteCount(GitResponseWriter.UpstreamFailed + "\n")}\r\n" +
+            $"Content-Length: {Encoding.ASCII.GetByteCount("the git provider could not be reached\n")}\r\n" +
             "Connection: close\r\n" +
             "\r\n" +
-            GitResponseWriter.UpstreamFailed + "\n");
+            "the git provider could not be reached\n");
     }
 
     [Fact]
