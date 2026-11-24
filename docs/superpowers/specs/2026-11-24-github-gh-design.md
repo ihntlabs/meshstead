@@ -68,8 +68,8 @@ NOT probed: real GitHub, a workspace, a shared room, large uploads, checks with 
    read-only, so a command cannot replace it. A VM gets one at the same path: the guest agent binds it before any command runs,
    as it does the port, and hands it to the forwarder, which relays it to the same vsock address. The forwarder still reads
    nothing and decides nothing.
-2. **The proxy, as Git does it.** `http://api.github.com:443/...` through the proxy. This is for scripts: `curl` works today with
-   no new code in the workspace.
+2. **The proxy, as Git does it.** `http://api.github.com:443/...` through the proxy. This is for scripts: `curl` needs no
+   new code in the workspace, once the core signs these hosts.
 
 The sandbox service frames one more form: a path (`GET /user HTTP/1.1`) with exactly one `Host` header that is a plain host with
 no port or `:443`. It becomes the existing kind (plain HTTP) for that host on port 443. Any other shape is refused as today. The
