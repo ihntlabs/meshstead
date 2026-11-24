@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `0789a26` (microVM backend, workspace changes/files panel, sandbox protocol 5, microVM undo/redo and its busy feedback; the container backend remains behind the seam).
+- Code on origin/dev: `1c7cca8` (microVM backend, workspace changes/files panel, sandbox protocol 6, microVM undo/redo, credential-brokered Git; the container backend remains behind the seam).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -65,18 +65,30 @@ on APPSVR2. PR #184 then added `Undoing…`/`Redoing…` spinner feedback and di
 `0789a26` and shipped in deploy 18 after another exact-merge full gate. Live Undo and Redo both showed their busy state and
 returned to the correct next action.
 
-### 5. Credentials and git without a direct mount: implemented, not yet deployed
+### 5. Credentials and git without a direct mount: deployed 2026-11-24, accepted on real GitHub
 
-Design: `docs/superpowers/specs/2026-11-23-credential-brokered-git-design.md` and plan
-`docs/superpowers/plans/2026-11-23-credential-brokered-git.md` (ten tasks). Implementation is complete in the
-`feat/credential-brokered-git` worktree (Tasks 1-9; Task 10 is the deploy): a person connects GitHub in Settings with a
-fine-grained PAT (sealed at rest, never shown again), workspace agents run ordinary clone/fetch/pull/push through the
-egress broker with the credential attached in core memory only, and Network activity records each brokered Git attempt.
-Real-Git contract suites prove it on both backends (containers and real KVM microVMs) against a loopback `github.com`
-smart-HTTP fixture - protocol v2, chunked and gzip negotiation, multi-megabyte packs, same-provider rename redirects,
-truncation failures through the relay, and credential-sink scans. It is PR #186, not merged or deployed; the
-lockstep core+sandbox deploy and the live disposable-PAT acceptance (clone, push, fetch/pull, Network activity, removal,
-public clone still works) remain, and this item is marked done only after that acceptance on the deployed revision.
+Design `docs/superpowers/specs/2026-11-23-credential-brokered-git-design.md`, plan
+`docs/superpowers/plans/2026-11-23-credential-brokered-git.md`. PR #186 (and the undo fix, PR #187) merged and shipped as deploy
+19 (`1c7cca8`). The owner ran the acceptance with a disposable private repository and a fine-grained PAT entered only in Settings:
+
+- A real agent turn cloned, committed and pushed; a second clone held the commit. GitHub showed it; Network activity recorded
+  3, 2 and 3 brokered requests. A second push followed, and a `git pull` was asked for; the pull's own output was not recorded.
+- A branch deletion written over two lines raised the `delete-remote` card; denied, and the branch stayed on GitHub.
+- With the connection removed, a private clone failed and a public clone worked; no connection and no sealed secret remained.
+- While connected: 141 database columns and both container logs held no token.
+
+Left open: an agent can push but not open a pull request or read checks; another member's overlapping command can refuse a clone
+part way in a shared room; the push cards read the command's text, so a push inside a script or Git config is not seen.
+
+### 5a. Next, in this order (owner, 2026-11-24)
+
+1. A one-day microsandbox spike, a report and no merge, before any of item 6's T11 to T14. Judged on: install steps left on a
+   clean VM (easy self-hosting is the point); running unprivileged inside the service container; per-command egress control
+   surviving; disk-backed workspace speed and undo against cloud-hypervisor; being drivable from .NET. Failing the second or
+   third ends it. Kata, gVisor and cloud-hypervisor were tried on 2026-11-17 to 19; libkrun was never run.
+2. The GitHub loop: open a pull request, read its checks, a commit identity.
+3. Home Assistant: the plugin has no tools and no way to connect it.
+4. The memory design. Sandbox features are otherwise frozen.
 
 ### 6. microVM deferred work (do only when needed or asked)
 
@@ -106,6 +118,15 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-24 after deploy 19: revision `1c7cca8` (credential-brokered Git, PR #186; undo image sync, PR #187), protocol 6,
+  core+sandbox deployed together, sandbox still pinned to microVMs. Gate on the exact merged commit: Core 2370/2370, Sandbox
+  491/491, Containers 458 + 6 expected skips, Web 3005/3005, MicroVm 266 + 3 expected skips, web 717/717; Playwright not re-run.
+  Copilot reviewed both PRs; its two findings were fixed. Rollback: images `meshstead:0789a26` and `meshstead-sandbox:0789a26`,
+  runtime `localhost/meshstead-sandbox-runtime:0789a26`, tree `~/rollback/porchlight-0789a26`, dump
+  `/srv/porchlight/backups/meshstead-pre-1c7cca8.dump` (326 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`
+  and `/api/me/git/connections` 401, restarts 0, dead letters 0, counts unchanged at 3/4/34, jobs-tick started, sandbox status
+  protocol 6, microvm, no warnings. Host change by the owner: `deploy/keys.sh init` (this install had no secrets key, so
+  connections were off) and a core restart.
 - 2026-11-22 after deploy 18: revision `0789a26` (Undo/Redo busy feedback, PR #184), sandbox still pinned to microVMs with the
   same 14 GB / 23 CPU shared cap. Core+sandbox built and deployed together. Gate on the exact merged commit: Core 2086/2086,
   Sandbox 439/439, Sandbox.Containers 456 pass + 6 expected skips, Web 2932/2932, MicroVm 259 pass + 3 expected skips, web
