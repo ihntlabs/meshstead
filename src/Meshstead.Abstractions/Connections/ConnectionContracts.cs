@@ -59,6 +59,32 @@ public enum ConnectionAuth
     Bearer,
 }
 
+/// <summary>
+/// A connection kind that is also a Git provider: what the Git broker needs to rewrite an ordinary command's Git transport and to
+/// attach the stored credential in core memory. A kind declares the descriptor; the catalog of <see cref="IGitConnectionKind"/>s the
+/// registered kinds make is validated and read by the core, so no provider name or setup literal belongs in the broker.
+/// </summary>
+public interface IGitConnectionKind : IConnectionKind
+{
+    /// <summary>The provider's canonical Git host, such as <c>git.example.com</c>: the host the broker dials and admits.</summary>
+    string GitHost { get; }
+
+    /// <summary>The exact prefix of the provider's ordinary HTTPS remotes, <c>https://{GitHost}/</c>: what the workspace's Git is
+    /// configured to rewrite to the broker.</summary>
+    string HttpsRemotePrefix { get; }
+
+    /// <summary>How the broker attaches the stored credential to an admitted Git request. The core constructs it from the stored
+    /// account and secret; the kind never holds the secret.</summary>
+    GitConnectionAuth GitAuthentication { get; }
+}
+
+/// <summary>How the Git broker attaches a stored credential to an admitted request.</summary>
+public enum GitConnectionAuth
+{
+    /// <summary>HTTP Basic from the stored account name and secret (<c>base64(account:secret)</c>).</summary>
+    BasicAccountPassword,
+}
+
 /// <summary>The answer of <see cref="IConnectionKind.CheckAsync"/>: exactly one of the two is set.</summary>
 /// <param name="Account">What to show for the connection (an address, a name): set when the candidate was accepted.</param>
 /// <param name="Problem">The sentence for the person: set when it was not.</param>

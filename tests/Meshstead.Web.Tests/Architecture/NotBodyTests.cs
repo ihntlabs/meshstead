@@ -106,9 +106,10 @@ public class NotBodyTests
     /// page: the list, pause, resume, run now and delete, and the org's jobs switch, each with a loader, make 51; the admin's table of the
     /// org's jobs makes 52, and the admin's pause of one job 53; the org's search setting, read and saved, makes 55; the tool list's note about
     /// search makes 56; the room settings' save going makes one fewer: 55; the org's workspace network switch, with a loader, makes 56; the network activity read, with a loader, makes 57; an agent's save, with a loader for the
-    /// containers checkbox, makes 58; the workspace panel's three reads, each with a loader, make 61.)
+    /// containers checkbox, makes 58; the workspace panel's three reads, each with a loader, make 61; the caller's Git connections,
+    /// read, connected and removed, each with a loader, make 64.)
     /// </summary>
-    private const int EndpointCount = 61;
+    private const int EndpointCount = 64;
 
     private static Endpoint Named(Type type) =>
         Endpoints.SingleOrDefault(e => e.Type == type).ShouldNotBeNull($"{type.Name} has a LoadAsync but the rule did not find it");

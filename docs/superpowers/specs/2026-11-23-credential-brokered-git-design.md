@@ -35,7 +35,9 @@ The useful result is ordinary Git work without either compromise:
    remote URL unchanged.
 6. **No private-workspace-only fork of the capability.** The authenticated speaker owns the connection in a private
    chat, a shared room, or their own job. No new grant/delegation system is built. A turn with no accountable person
-   gets no connection.
+   gets no lease of its own. A lease belongs to the command window, not an individual process: any process or Git hook
+   already able to run in that workspace during the window can make requests under it. In a shared room this includes
+   other members' processes; the person must choose the token's repository scope with that in mind.
 7. **The existing authenticated-settings bar governs connection management**, as it does model-key management today.
    The unbuilt general passkey step-up system remains C2a work and is not silently recreated here.
 8. **Microsandbox and the deferred microVM work stay deferred.** Both existing machine backends use the same broker.
@@ -70,10 +72,14 @@ Git transports to enable, a content-aware Git broker, connection revocation, and
    guest environment, a workspace file, a log, a span, an event, or an audit record.
 3. The broker signs only recognized Git smart-HTTP requests for the connected provider, with verified upstream TLS.
 4. Connection removal or replacement cuts existing use and closes the stale-lease registration race.
-5. The existing network history shows which account, repository, and operation used the broker, under the command's
-   existing visibility and retention.
+5. The existing network history shows which account, repository, and operation used the broker under each command
+   window, under the command's existing visibility and retention. It attributes the command window, not a nested process
+   or Git hook.
 6. Both container and microVM backends pass the same real-Git contract.
-7. No connection means no behavior change for today's anonymous HTTPS Git path.
+7. A readable store with no connection means no behavior change for today's anonymous HTTPS Git path. A store outage
+   cannot prove that no connection exists: it yields unavailable provider descriptors instead, so even public GitHub
+   transport through that provider fails closed until the store can be read. Other providers and ordinary egress are
+   unaffected.
 
 ## Non-goals and explicit exclusions
 
@@ -137,19 +143,24 @@ The GitHub plugin supplies:
 - kind id `github`, display name, token-entry help, and GitHub's help link;
 - catalog hosts `api.github.com` (candidate validation) and `github.com` (Git);
 - PAT validation through `GET https://api.github.com/user`, using the existing guarded connection transport and Bearer
-  authentication;
-- the returned login as the connection's account;
+  authentication, with `User-Agent: Meshstead` and `Accept: application/vnd.github+json`;
+- the returned login as the connection's account, accepted unchanged only when it matches GitHub's 1–39 ASCII
+  letter/digit/hyphen shape; hidden, formatted, over-long, or otherwise malformed logins are a fixed validation problem,
+  never flattened into a different Basic username;
 - the Git descriptor above.
 
 Provider response bodies, exception messages, and headers are never copied into a stored problem, log, or model-facing
-error. The account login is flattened to one line of at most 100 characters before storage. Before a transport is made,
-the core checks that the descriptor's remote prefix is exactly `https://{GitHost}/` and that its host is canonical.
+error. Before a transport is made, the core checks that the descriptor's remote prefix is exactly
+`https://{GitHost}/` and that its host is canonical.
 
 ### Run resolution and leases
 
 `CommandRun` uses a scoped `IGitBrokerAccess` to resolve Git connections for the authenticated speaker. The resolver:
 
-- accepts a person-rooted turn or the speaker's own job;
+- accepts exactly one initiator that is `Person(ctx.Speaker)`, or exactly one Job initiator in the owner's private
+  room with the owner as the whole audience (`TurnContextBuilder` binds that job's `ActsFor` to `ctx.Speaker`);
+  multiple initiators, an agent root, a job-shaped context outside that owner-private shape, and another person's job
+  get no lease;
 - uses only `ctx.Speaker` and registered provider kinds, never a person, connection id, account, host, or owner from
   model arguments or content;
 - works for private and shared-room commands without changing result visibility;
@@ -167,20 +178,28 @@ a cut landing while the store is read is applied when the lease arrives.
 
 Concurrent commands of one workspace need one explicit rule because an egress connection attaches to every window open
 when it arrives. A broker connection is admitted only when **every** open window carries the same provider and
-connection id. A missing, unavailable, revoked, or different lease in any one refuses the connection; there is no
-"newest window wins" credential selection. The credential use is recorded on every open window, as its network bytes
-already are. Same-person concurrent commands using the same connection work; overlapping commands that would make the
-credential ambiguous get a fixed retryable refusal.
+connection id. A still-resolving, missing, unavailable, revoked, or different lease in any one refuses the connection;
+there is no "newest window wins" credential selection. This Git-pending ambiguity applies once the window's org policy
+has arrived; a window still reading that policy keeps today's ordinary `Off` precedence. If every window has resolved
+with no descriptor for that provider, the request instead keeps today's ordinary `HttpNotOpen` behavior. Existing
+attempt-rate and open-count limits are checked again after a successful Git intersection, so a brokered request can
+still be `TooFast` or `TooMany`. The credential use is recorded on every
+open window, as its network bytes already are. Same-person concurrent commands using the same connection work;
+overlapping commands that would make the credential ambiguous get a fixed retryable refusal.
 
 ### Sandbox protocol 6
 
 `RunRequest` gains an optional, additive list of non-secret Git transport descriptors. Each descriptor identifies the
 provider kind and canonical host; the source and transport prefixes are derived, not arbitrary caller-supplied URLs.
-The list holds at most eight entries, has no duplicate provider or remote prefix, and contains no credential.
+The list holds at most eight entries, has no duplicate provider or remote prefix, and contains no credential. Catalog
+and sandbox use one shared DNS-only Git-host grammar (no underscore or IP-literal providers in this slice), so a
+provider cannot validate in core and then be refused by the sandbox. Null/missing kind or host members get the same
+fixed 400 as other invalid descriptor shapes.
 
 Protocol 6 is a lockstep core+sandbox change. An older sandbox ignores an additive JSON field, so mixed deployment is
 not used: without the environment, an ordinary private clone would become an anonymous HTTPS attempt rather than a
-brokered one.
+brokered one. As a fail-closed backstop, the core's run client checks `/status` before a run carrying Git transports and
+refuses a sandbox below 6 without sending the run; a run with no Git transports keeps today's request path.
 
 The sandbox validates the descriptor shape and converts it to a fixed environment on the exec path. For one provider:
 
@@ -209,9 +228,10 @@ This changes no machine-profile environment, container create flags, runtime ima
 5. `EgressDecision` permits this otherwise-closed HTTP kind only for a registered Git transport shared by every active
    command window on the connection, under the lease-intersection rule above. All other plain HTTP stays refused.
 6. `EgressListener` hands that admitted connection to `GitHttpBroker`, not `EgressRelay`. The ordinary CONNECT path is
-   byte-for-byte unchanged.
-7. The broker validates the smart-Git request, creates the provider authorization in core memory, and sends it through
-   a fresh guarded, verified HTTPS connection.
+   byte-for-byte unchanged. For the broker path, the listener's transport-level `OK` releases the request head that the
+   sandbox is holding; it does not mean the request has passed the smart-Git allowlist or reached upstream.
+7. The broker validates the smart-Git request before opening upstream or attaching authorization, creates the provider
+   authorization in core memory, and sends it through a fresh guarded, verified HTTPS connection.
 8. The response streams back through the existing socket/vsock path. The window's close or a revocation cuts the
    exchange and drops the lease.
 
@@ -231,7 +251,9 @@ fine-grained PAT limited to the repositories and permissions the agent needs:
 - Contents **Read and write** when push is wanted.
 
 The person may intentionally choose broader GitHub permissions; Meshstead does not second-guess them with a second
-repository ACL.
+repository ACL. The card also states the window boundary plainly: any process or Git hook in the workspace during a
+command can use the connection for any repository the token reaches, including another member's process in a shared
+room. Git LFS is refused while the GitHub connection is active rather than silently falling back to anonymous access.
 
 The token field is write-only, cleared after a successful save, and never populated from an existing connection. The
 page shows kind, account login, connected time, and Remove. No token, token suffix, or secret fingerprint is returned.
@@ -246,8 +268,9 @@ records:
 - `DELETE /api/me/git/connections/{id}` — remove the caller's connection by its opaque id.
 
 The caller comes from `CallerMiddleware`, never a route or body person. Connect validates through the provider before
-`ConnectionStore.SaveAsync`; replacement uses the store's existing unique index and one-commit replacement. Connect
-and removal return no provider body or token.
+`ConnectionStore.SaveAsync`; replacement uses the store's existing unique index and one-commit replacement. If the
+install has no usable secrets key, PUT answers one fixed 503 before provider validation, sends no PAT, and writes
+nothing. Connect and removal return no provider body or token.
 
 No admin read of another person's connections, general secret reveal, agent-initiated `ask_for_secret`, or broad
 credential-card system is added. The prompt tells agents that private provider repositories require the person to
@@ -268,9 +291,9 @@ Rules:
 
 - The owner and repository are two non-empty path segments of ordinary GitHub name characters. `.git` is optional.
 - Discovery has exactly one query parameter, `service`, with the exact expected value. Service POSTs have no query.
-- The request target is absolute-form HTTP for the provider's canonical host at 443, with no userinfo or fragment.
-  It is parsed once into the canonical URI used both for these checks and for the upstream request; validation and
-  forwarding cannot disagree about the target.
+- The request is HTTP/1.1 and its target is absolute-form HTTP for the provider's canonical host at 443, with no
+  userinfo or fragment. It is parsed once into the canonical URI used both for these checks and for the upstream
+  request; validation and forwarding cannot disagree about the target.
 - Encoded separators, dot-segment tricks, non-canonical ports/hosts, additional path suffixes, and every other method
   or service are refused.
 - A service POST's content type is exactly the corresponding `application/x-git-*-request` media type.
@@ -279,10 +302,11 @@ Rules:
   forwarded.
 
 The request-header allowlist is limited to Git protocol and representation headers needed by this exchange:
-`Accept`, `Accept-Encoding`, `Content-Type`, `Content-Length` or `Transfer-Encoding`, `Expect`, `Git-Protocol`,
-`User-Agent`, and Git's cache-validation/no-cache headers. Everything else is dropped. `Host` is generated from the
-provider descriptor. `Accept-Encoding: identity` is preferred so the response path need not transparently decode a
-content encoding.
+`Accept`, `Accept-Encoding`, `Content-Type`, `Content-Encoding` (exactly `gzip` or `identity`), `Content-Length` or
+`Transfer-Encoding`, `Git-Protocol`, `User-Agent`, `Cache-Control`, `Pragma`, `If-Modified-Since`, and `If-None-Match`.
+Everything else is dropped. `Content-Encoding` is required for real Git's gzipped upload-pack negotiation; its bytes
+and length pass unchanged. `Expect` is consumed locally and never forwarded. `Host` is generated from the provider
+descriptor. A workspace `Accept-Encoding` passes unchanged and the response is never transparently decoded.
 
 This is a credential-attachment boundary, not a repository ACL. GitHub still decides whether the token may read or
 write the named repository.
@@ -296,12 +320,18 @@ write the named repository.
 - `GuardedConnector` remains below it, including the public-address and host floors. The provider host is fixed by its
   plugin descriptor; no request chooses the dial target.
 - HTTP/1.1 exact is required upstream. HTTP/2, HTTP/3, CONNECT, and Upgrade are not broker paths.
-- For `BasicAccountPassword`, the core constructs `Basic base64(login:token)`, attaches it to the outbound request, and
-  drops the request/lease references in `finally`. The plugin and workspace never see this header.
+- For `BasicAccountPassword`, the core constructs `Basic base64(login:token)` and attaches it to the outbound request.
+  The final cut/connection-id check and attachment run under the same window lock as revocation, so a cut cannot land
+  between them. The lock selects any still-open window's live lease with that id, not a particular lease object: one
+  same-id command may end while another continues. No live lease means `GitUnavailable` and no upstream send, never an
+  unsigned fallback. The broker drops the request/lease references in `finally`. The plugin and workspace never see
+  this header.
 - The upstream request is not retried automatically, whether it is a fetch or a push. Git and the person choose any
   retry.
-- A 3xx is returned without the broker following it. A later same-provider Git request is checked and signed afresh;
-  an off-provider request never inherits the credential.
+- A 3xx is returned without the broker following it. For a relative or absolute same-provider `Location`, the response
+  writer resolves it against the canonical upstream URI and rewrites the `https://{host}/` prefix to the workspace's
+  `http://{host}:443/` transport prefix, so Git's follow-up reaches the broker and is checked and signed afresh. Any
+  off-provider `Location` is returned unchanged and never inherits the credential.
 - GitHub's 401/403 with a lease is passed through unchanged. It can mean an expired token, insufficient permissions,
   or a missing repository; Meshstead does not turn those into an unsupported diagnosis.
 
@@ -318,13 +348,23 @@ pipelined second request received the same checks.
 - Request bodies stream. A Content-Length body uses a bounded stream; a chunked body is decoded and re-chunked by the
   upstream HTTP stack. Bytes after the declared body are never treated as another upstream request.
 - For `Expect: 100-continue`, the broker sends one local `100 Continue` only after the request has passed validation,
-  then streams the body without an upstream Expect deadlock. A later upstream failure still ends the exchange honestly.
-- `HttpClient.SendAsync` uses `ResponseHeadersRead`; a packfile is never buffered wholesale in the core.
-- Response status and end-to-end representation headers are preserved. Hop-by-hop headers are removed. A chunked
-  response is decoded and re-framed, or sent close-delimited with `Connection: close`, never copied with contradictory
-  framing.
-- A declared-length response is read exactly. A short read, decompression/framing failure, cancellation, or cut aborts
-  the workspace connection instead of producing a seemingly complete response.
+  then streams the body. The upstream request has `ExpectContinue = false` and no `Expect` header. A later upstream
+  failure still ends the exchange honestly.
+- `HttpClient.SendAsync` uses `ResponseHeadersRead`; the client's timeout is infinite so its 100-second default cannot
+  cut a large upload. The command window and linked cut/idle tokens bound the exchange. A packfile is never buffered
+  wholesale in the core.
+- Response status and end-to-end representation headers are preserved. Hop-by-hop headers are removed. Every final
+  response carries `Connection: close`. A declared-length response keeps that exact length; a chunked response is
+  decoded and re-chunked, with the terminating zero chunk written only after a clean upstream end. A response with a
+  body but neither declared length nor chunked framing is refused as a bad gateway, because its close cannot prove
+  completeness. Bodyless statuses carry no body or chunk terminator. Close-delimited
+  output is not an option: the sandbox relay turns a core reset into a clean workspace close, so an unframed truncation
+  would look complete.
+- A declared-length response is read exactly. A short read, missing final chunk, decompression/framing failure,
+  cancellation, or cut aborts before a complete length or terminating zero chunk is sent. After a final response the
+  broker shuts down its send side, drains a bounded amount of unread workspace bytes, and closes. The drain is a
+  best-effort 16 KiB/1-second guard on the core↔sandbox hop, not a guarantee for an arbitrarily large unread body;
+  complete response framing remains the success signal, and a second request can never be signed.
 - Existing per-workspace attempt/open limits, idle deadline, byte accounting, command budget, and process cancellation
   apply. There is no second retry or background lifetime after the command window closes.
 
@@ -356,16 +396,25 @@ failure disables only that provider's broker and never downgrades another connec
 
 ## Errors and fixed text
 
-- **No connection:** no rewrite; today's anonymous HTTPS Git and normal authentication failure remain.
+- **No connection (with a readable store):** no rewrite; today's anonymous HTTPS Git and normal authentication failure
+  remain. A store outage is not treated as no connection.
 - **Configured provider unreadable or revoked:** a new `GitUnavailable` wire refusal directs the person to reconnect in
   Settings → Connections. It contains no account, address, token, or provider response.
 - **Concurrent commands with different or missing leases:** a new `GitAmbiguous` wire refusal says that another command
   makes the credential ambiguous and to try again when it ends. It never picks a window by recency.
-- **Malformed/disallowed broker request:** fixed 400/403 before credential attachment; no request text is echoed.
+- **Malformed/disallowed broker request:** fixed 400/403 before credential attachment; no request text is echoed. Its
+  network verdict is `GitRefused`, with fixed text saying the request is not an allowlisted Git smart-HTTP operation,
+  never the misleading `HttpNotOpen` advice.
+- **Protocol-5 sandbox with Git descriptors:** `GitUnsupported` says the core and sandbox must both be updated to
+  protocol 6 before using a connected Git provider. A `/status` transport failure/timeout keeps the existing ordinary
+  sandbox-unavailable behavior and no run request follows.
 - **Upstream dial, DNS, TLS, timeout:** fixed bad-gateway/unreachable behavior, with only exception type and existing
-  non-sensitive workspace metadata logged.
+  non-sensitive workspace metadata logged. On the broker path an `OK` host row means the request was admitted and
+  signed, not that upstream was reached; an upstream failure can therefore have that row alongside its HTTP 502.
 - **Upstream Git status:** returned without rewriting the provider's Git payload or inventing success/failure detail.
-- **Cancellation or truncation:** the connection aborts; no complete response is claimed.
+- **Cancellation or truncation:** the connection aborts; no complete response is claimed. A cancellation before
+  `Open` still calls `Refuse`, so a dialling cut is recorded. `ConnectionRevoked` maps to `GitUnavailable`, never
+  `NoCommand`.
 
 The model's Network line retains its existing host/port/verdict form. Repository and account audit details do not get
 added to that line.
@@ -437,7 +486,8 @@ Absence claims use a real act and the house absence assertion, never an act that
 
 - Descriptor validation and exact non-secret environment generation, including multiple-provider numbering and
   duplicate/shape refusal.
-- Real Git probe proving the remote stored in `.git/config` remains HTTPS.
+- Real Git probe in the runtime image proving the remote stored in `.git/config` remains HTTPS; the real-KVM contract
+  proves the same guest-side behavior rather than relying on the host's Git version.
 - Every allowlist row and a rejection for host, port, method, path, service, query, content type, userinfo, encoded
   separators, dot segments, upgrades, cookies, and caller-supplied auth.
 - Content-Length, chunked, conflicting framing, early EOF, `Expect: 100-continue`, a pipelined second request,
@@ -449,7 +499,8 @@ Absence claims use a real act and the house absence assertion, never an act that
 
 - Real endpoints and Marten: connect, invalid PAT, list, replace, remove, reconnect, cross-person 404/403, anonymous
   refusal, and one-commit connection/blob ownership.
-- No response, record's printed form, log, span, event, or tracked envelope contains the entered token.
+- No response, record/request's printed form, log, span, event, or tracked envelope contains the entered token,
+  `login:token`, or the derived Basic base64 value. Request objects are never logged.
 - Real `EgressListener` and broker against a loopback TLS smart-Git server that requires an exact Basic credential.
   Test-only transport edges map the provider to that server and trust its test certificate; production address and
   certificate floors are not widened.
@@ -470,12 +521,18 @@ smart-HTTP fixture backed by a real Git repository and `git http-backend`:
 1. Clone a credential-required private fixture.
 2. Commit locally and push.
 3. Fetch and pull into a second clone and verify the new commit.
-4. Exercise protocol v2, chunked framing, `100-continue`, and a multi-megabyte pack.
-5. Assert the token is absent from `RunRequest`, guest argv/environment, workspace files, stdout/stderr, proxy/core
-   logs, and captured spans.
-6. Control rows prove public anonymous cloning without a connection, ordinary CONNECT behavior, and refusal of
-   unrelated plain HTTP.
-7. Run the container and real-KVM microVM suites with their documented environment-conditional skips.
+4. Exercise protocol v2, chunked framing, a gzipped upload-pack negotiation over 1 KiB, and a multi-megabyte pack;
+   pass `HTTP_CONTENT_ENCODING` to `git http-backend`. Raw-socket broker tests own `100-continue` unless the image's
+   real Git is observed to emit it.
+5. Assert the token, `login:token`, and derived Basic base64 value are absent from `RunRequest`, guest
+   argv/environment, workspace files, stdout/stderr, proxy/core logs, and captured spans.
+6. Control rows prove public anonymous cloning without a connection, ordinary CONNECT behavior, refusal of unrelated
+   plain HTTP, and a truncated upstream response becoming a real Git/curl error through the sandbox relay rather than
+   a clean complete response.
+7. Run the container and real-KVM microVM suites with their documented environment-conditional skips. The CGI fixture
+   passes both `HTTP_CONTENT_ENCODING` and `GIT_PROTOCOL`; protocol-v2 evidence is the backend receiving
+   `GIT_PROTOCOL=version=2`, not just a client header. Missing Git/http-backend test prerequisites fail the fixture,
+   never become a KVM skip.
 
 A synthetic provider harness alone is not sufficient to claim compatibility with GitHub.
 
@@ -484,8 +541,9 @@ A synthetic provider harness alone is not sufficient to claim compatibility with
 - Component tests cover token entry/clearing, validation failure, connected state, replacement, removal, provider-help
   rendering, and no secret in rendered state.
 - Network activity tests cover fetch/use lines, overflow, historical rows, and visibility-safe text.
-- A real Playwright pass covers the Settings connection flow and Network activity rendering against test provider
-  edges. It does not require or embed a real GitHub token.
+- A real Playwright pass covers the Settings connection flow and Network activity rendering with browser `page.route`
+  API fixtures as the test provider edge. Real endpoint/PAT validation stays in Alba; no production-only e2e hook,
+  real GitHub token, or embedded credential is added.
 
 ### Required mutation scenarios
 
@@ -510,8 +568,9 @@ At minimum, record RED and verified restoration for:
 - Deploy core and sandbox together using the documented backup/rollback routine. No host change, reboot, runtime-image
   rebuild, CA, or golden change is part of the rollout.
 - Existing connections and network history require no data migration. The KEK and backup rules are unchanged.
-- Update README with setup, token-scope responsibility, supported operations/exclusions, audit meaning, and lockstep
-  deployment.
+- Update README with setup, token-scope and shared-workspace responsibility, supported operations/exclusions
+  (including LFS being refused while connected and `sudo git` losing the process-local Git environment), audit meaning,
+  and lockstep deployment.
 - After deploy, use a disposable private GitHub repository and a PAT entered directly into Settings, never chat or an
   agent transcript:
   1. connect GitHub;

@@ -96,6 +96,11 @@ public static class ToolsServices
         services.TryAddSingleton<IConnectionTransport>(sp => new GuardedConnectionTransport(new GuardedConnector(
             sp.GetRequiredService<IHostResolver>(), new HashSet<string>(), GuardedConnector.DialAsync, sp.GetRequiredService<GuardFloor>())));
         services.AddScoped<IConnectionAccess, ConnectionAccess>();
+        // The Git broker's resolver: a command's scoped read of the speaker's Git transports, over the same store and secrets box.
+        services.AddScoped<Meshstead.Tools.Git.IGitBrokerAccess, Meshstead.Tools.Git.GitBrokerAccess>();
+        // The Git broker's provider catalog: every registered kind that is a Git provider, validated once when it is made (canonical
+        // host, exact https://{host}/ prefix, unique kind id and host). Provider-neutral, so it asks a kind for no name.
+        services.AddSingleton<Meshstead.Tools.Git.GitProviderCatalog>();
 
         // The egress gate's windows. A host that registers no policy source gets one that reads everything as off: missing is closed.
         // A setting the gate cannot use stops the host at start; the egress token is a secret no request may carry, always.
@@ -114,6 +119,12 @@ public static class ToolsServices
             // It serves only the sandbox service, at the host of Meshstead:Sandbox:Url.
             services.TryAddSingleton(sp => EgressPeers.ForSandboxUrl(
                 sp.GetRequiredService<IOptions<SandboxOptions>>().Value.Url!, sp.GetRequiredService<TimeProvider>()));
+            // The Git broker's upstream: web_fetch's guarded handler with decompression forced off, every provider request over a
+            // fresh verified HTTPS connection. The broker itself is the listener's plain-http branch for admitted Git transports.
+            services.TryAddSingleton<Meshstead.Tools.Git.IGitUpstreamTransport>(sp => new Meshstead.Tools.Git.GuardedGitUpstreamTransport(
+                new GuardedConnector(sp.GetRequiredService<IHostResolver>(), new HashSet<string>(), GuardedConnector.DialAsync,
+                    sp.GetRequiredService<GuardFloor>())));
+            services.AddSingleton<Meshstead.Tools.Git.GitHttpBroker>();
             services.AddSingleton<EgressListener>();
             services.AddHostedService(sp => sp.GetRequiredService<EgressListener>());
         }

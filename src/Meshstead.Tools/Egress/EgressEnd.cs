@@ -14,6 +14,8 @@ public enum EgressEnd
     CommandEnded,
     /// <summary>Workspace network was turned off.</summary>
     SwitchedOff,
+    /// <summary>The Git connection it was admitted for was revoked (replaced or removed).</summary>
+    ConnectionRevoked,
 }
 
 public static class EgressEnds
@@ -24,6 +26,7 @@ public static class EgressEnds
         EgressEnd.Closed or EgressEnd.Idle => null,
         EgressEnd.CommandEnded => "cut when the command ended",
         EgressEnd.SwitchedOff => "cut when workspace network was turned off",
+        EgressEnd.ConnectionRevoked => "cut when its Git connection was revoked",
         _ => throw new ArgumentOutOfRangeException(nameof(end), end, null),
     };
 }

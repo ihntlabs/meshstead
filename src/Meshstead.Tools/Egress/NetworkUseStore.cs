@@ -136,6 +136,8 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
         Up = record.Up,
         Down = record.Down,
         More = record.More,
+        GitUses = [.. record.GitUses],
+        MoreGitUses = record.MoreGitUses,
         Rows =
         [
             .. record.Rows.Select(r => new NetworkUseRow

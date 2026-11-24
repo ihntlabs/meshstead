@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Meshstead.Plugins.GitHub</RootNamespace>
+  </PropertyGroup>
+  <!-- A plugin references Meshstead.Abstractions and nothing else: no other project, no package (PluginBoundaryTests, LayoutTests). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.Abstractions\Meshstead.Abstractions.csproj" />
+  </ItemGroup>
+</Project>

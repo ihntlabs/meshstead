@@ -468,7 +468,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             "pypi.test:443 x4 up 9000 down 3100000 refused [] cut [] | ssh.test:22 x1 up 0 down 0 refused [port 22 is closed] cut [] | " +
             "cdn.test:443 x1 up 5 down 6 refused [] cut [cut when the command ended] | (a name carrying a key):443 x1 up 0 down 0 refused [refused] cut []");
         ClaimEqual("the block's own properties", string.Join(",", b.EnumerateObject().Select(p => p.Name).Order(StringComparer.Ordinal)),
-            "agent,closedAt,id,more,moreDown,moreUp,private,refused,roomId,rows,threadId");
+            "agent,closedAt,gitUses,id,more,moreDown,moreGitUses,moreUp,private,refused,roomId,rows,threadId");
     }
 
     [Then("the chat's title is nowhere in the answer")]

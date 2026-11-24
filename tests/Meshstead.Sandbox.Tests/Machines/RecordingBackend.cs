@@ -78,7 +78,8 @@ internal sealed class RecordingBackend : IMachineBackend, IWorkspaceStore
     public Task<BackendStatus> StatusAsync(CancellationToken ct) => Task.FromResult(new BackendStatus(true, false, []));
 
     /// <summary>Records <c>prepare &lt;id&gt; &lt;user&gt; &lt;kind&gt; &lt;argv&gt;</c>, then does what <see cref="Exec"/> says.</summary>
-    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget,
+        IReadOnlyList<string>? extraEnvironment)
     {
         Record($"prepare {id} {user.ToString().ToLowerInvariant()} {kind.ToString().ToLowerInvariant()} {string.Join(' ', argv)}");
         var exec = Exec ?? throw new InvalidOperationException("The row expected no exec.");

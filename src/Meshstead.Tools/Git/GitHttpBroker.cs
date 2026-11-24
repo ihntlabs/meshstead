@@ -1,0 +1,335 @@
+using System.Net.Sockets;
+using Meshstead.Sandbox.Protocol;
+
+namespace Meshstead.Tools.Git;
+
+/// <summary>
+/// The streaming Git broker: one admitted workspace connection carries exactly one checked, signed smart-HTTP request. The gate
+/// has already answered the transport-level <c>OK</c> (the sandbox holds the request head until it arrives, so validating first
+/// would deadlock); that <c>OK</c> means admitted, not validated, signed, or reached. The broker reads the bounded head, classifies
+/// it (<see cref="GitSmartRequest"/>), rechecks the cuts and windows with <see cref="EgressConnection.Open"/>, and only then signs:
+/// the final revocation check and the header are one atomic <see cref="EgressConnection.Sign"/> under the window gate, immediately
+/// before the single send - never a check-then-act, never an unsigned fallback. For <c>Expect: 100-continue</c> the order is
+/// validate, Open, sign, one local <c>100 Continue</c>, <c>SendAsync</c>, so the upstream stack never waits for a body the
+/// workspace is still holding. The upstream client is rebuilt per request with an infinite timeout; a packfile is never buffered
+/// whole. Bytes count through <see cref="EgressConnection.Moved"/> and the idle limit restarts on every read and write. After the
+/// one response the broker shuts its send side, drains a bounded amount, and closes: trailing or pipelined bytes can never become
+/// a second signed request. Never throws; owns <paramref name="workspace"/> to the close, as the relay path did.
+/// </summary>
+public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time)
+{
+    internal const string BadRequest = "400 Bad Request";
+    internal const string Forbidden = "403 Forbidden";
+    internal const string BadGateway = "502 Bad Gateway";
+
+    /// <summary>The broker's own client factory: every request gets a fresh handler and an infinite timeout, so the upstream
+    /// cannot be cut by HttpClient's 100-second default while a large packfile streams; the window and the linked cut and idle
+    /// tokens bound the exchange.</summary>
+    internal static HttpClient NewClient(HttpMessageHandler handler) =>
+        new(handler, disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
+
+    public async Task ServeAsync(Stream workspace, EgressConnection connection, TimeSpan idle, CancellationToken stopping)
+    {
+        var end = EgressEnd.Closed;
+        var responded = false;
+        var headRead = false;
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(stopping, connection.Cut);
+        // The response-header wait is idle-bounded like every other step: every workspace read and
+        // write bumps this clock, and when no byte has moved for the idle limit it cancels the
+        // upstream send - a slow upload keeps bumping, so it is never a whole-upload deadline.
+        using var quiet = new Quiet(idle, time);
+        var io = new CountingStream(workspace, connection, idle, time, quiet);
+        // One writer for the exchange, built before anything can clear the admission (the drain in the finally reuses it).
+        // The listener only routes Git-admitted connections here; the fallback host names nothing and is never written.
+        var writer = new GitResponseWriter(connection.Git?.Provider.GitHost ?? "localhost", time, idle);
+        try
+        {
+            // The reader owns the head's idle limit and answers an over-long or stalled head with null: while it reads, this
+            // stream counts only, so the pre-head outcome is the reader's everywhere, never a race of two idle timers.
+            io.ApplyIdle = false;
+            var head = await GitRequestHeadReader.ReadAsync(io, idle, time, bound.Token);
+            io.ApplyIdle = true;
+            headRead = head is not null;
+            if (head is null)
+            {
+                // Malformed, over-long, ended early, or idle before the head: refused before any credential could attach,
+                // with the same fixed accounting a disallowed row gets.
+                RecordRefusal(connection);
+                await writer.RefuseAsync(io, BadRequest, EgressWire.Says(EgressRefusal.BadRequest), stopping);
+                responded = true;
+                return;
+            }
+            if (connection.Git is not { } admitted)
+            {
+                // Only the listener's admitted Git branch reaches here; a connection without its transport is refused like
+                // any disallowed request.
+                RecordRefusal(connection);
+                await writer.RefuseAsync(io, Forbidden, GitSmartRequest.NotAllowlisted, stopping);
+                responded = true;
+                return;
+            }
+            if (!GitSmartRequest.TryCreate(head, io, admitted.Provider, out var target, out var request, out var refusal))
+            {
+                RecordRefusal(connection);
+                await writer.RefuseAsync(io, Forbidden, refusal ?? GitSmartRequest.NotAllowlisted, stopping);
+                responded = true;
+                return;
+            }
+            var signed = request!;
+            using (signed)
+            {
+                var opened = connection.Open();
+                if (opened.Refused is { } why)
+                {
+                    // The OK already went: a cut that landed while the head travelled is a fixed 502 with the cut's own
+                    // sentence, not a wire refusal the sandbox can no longer read.
+                    await writer.RefuseAsync(io, BadGateway, EgressWire.Says(why, opened.Figure), stopping);
+                    responded = true;
+                    end = connection.End ?? EgressEnd.Closed;
+                    return;
+                }
+                io.GoLive();
+                using var client = NewClient(transport.Create());
+                if (!connection.Sign(signed))
+                {
+                    // Revoked or cut at the pre-sign seam: no header was attached and nothing is sent upstream.
+                    await writer.RefuseAsync(io, BadGateway, EgressWire.Says(EgressRefusal.GitUnavailable), stopping);
+                    responded = true;
+                    end = connection.End ?? EgressEnd.Closed;
+                    return;
+                }
+                // Signed, immediately before the one send: the gate re-checks under its lock that every open window still
+                // leases a live credential, and every one of them records the attempt. An attempt is all this is - never
+                // that Git accepted a ref or a push completed.
+                connection.GitUsed(target!.Repository, target.Operation);
+                if (target!.ExpectContinue) await writer.WriteContinueAsync(io, stopping);
+                HttpResponseMessage response;
+                try
+                {
+                    using var headerWait = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, quiet.Token);
+                    response = await client.SendAsync(signed, HttpCompletionOption.ResponseHeadersRead, headerWait.Token);
+                }
+                catch (Exception e) when (e is HttpRequestException or IOException or SocketException or OperationCanceledException
+                                              or ObjectDisposedException)
+                {
+                    if (bound.IsCancellationRequested)
+                    {
+                        end = EndOf(connection, stopping, io, headRead, responded);
+                        return;
+                    }
+                    if (quiet.Lapsed)
+                    {
+                        // The provider took the request and then stayed silent past the idle limit:
+                        // the exchange ends unanswered, exactly like an idle cut.
+                        end = EgressEnd.Idle;
+                        return;
+                    }
+                    await writer.RefuseAsync(io, BadGateway, GitResponseWriter.UpstreamFailed, stopping);
+                    responded = true;
+                    return;
+                }
+                using (response)
+                {
+                    end = await writer.WriteAsync(response, target!.UpstreamUri, io, bound.Token);
+                    responded = true;
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            end = EndOf(connection, stopping, io, headRead, responded);
+        }
+        finally
+        {
+            if (responded)
+            {
+                try
+                {
+                    await writer.DrainAsync(io, bound.Token);
+                }
+                catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+                {
+                    // The drain is a courtesy; whatever it hit, the close below stands.
+                }
+            }
+            connection.Ended(end);
+            io.Dispose();
+        }
+    }
+
+    /// <summary>How an exchange that failed on the wire ends: the cut's own reason when the connection was cut (recording the
+    /// refusal first, so a dialling cut is never lost from the window's record), nothing more on a host stop, and the idle limit
+    /// when the stall, not the peer, ended it.</summary>
+    private static EgressEnd EndOf(EgressConnection connection, CancellationToken stopping, CountingStream io, bool headRead, bool responded)
+    {
+        if (connection.Cut.IsCancellationRequested)
+        {
+            RecordRefusal(connection);
+            return connection.End ?? EgressEnd.Closed;
+        }
+        if (stopping.IsCancellationRequested) return EgressEnd.Closed;
+        if (io.IdleLapsed)
+        {
+            // An idle limit before the head read out is refused like any unreadable head: the row exists either way.
+            if (!headRead && !responded) RecordRefusal(connection);
+            return EgressEnd.Idle;
+        }
+        return EgressEnd.Closed;
+    }
+
+    /// <summary>Records the fixed refusal; the verdict the cut answers with (its own) wins when the connection was cut meanwhile.</summary>
+    private static void RecordRefusal(EgressConnection connection)
+    {
+        try
+        {
+            connection.Refuse(EgressAnswer.No(EgressRefusal.GitRefused));
+        }
+        catch (InvalidOperationException)
+        {
+            // Decided already (the exchange reached Open): there is a row, or the connection is gone.
+        }
+    }
+
+    /// <summary>
+    /// The idle clock for the response-header wait: every workspace read and write bumps it; when no byte has
+    /// moved for the idle limit it fires. The exposed token is stable for the whole exchange - each bump swaps
+    /// the epoch underneath and relays that epoch's cancellation into the one token callers link against.
+    /// </summary>
+    private sealed class Quiet : IDisposable
+    {
+        private readonly object _gate = new();
+        private readonly TimeSpan _idle;
+        private readonly TimeProvider _time;
+        private readonly CancellationTokenSource _fired = new();
+        private CancellationTokenSource _epoch;
+
+        public Quiet(TimeSpan idle, TimeProvider time)
+        {
+            _idle = idle;
+            _time = time;
+            _epoch = new CancellationTokenSource(idle, time);
+            _epoch.Token.Register(static state => ((CancellationTokenSource)state!).Cancel(), _fired);
+        }
+
+        public CancellationToken Token => _fired.Token;
+
+        /// <summary>True when the current quiet spell outlasted the idle limit.</summary>
+        public bool Lapsed => _fired.IsCancellationRequested;
+
+        public void Bump()
+        {
+            CancellationTokenSource old;
+            lock (_gate)
+            {
+                old = _epoch;
+                _epoch = new CancellationTokenSource(_idle, _time);
+                _epoch.Token.Register(static state => ((CancellationTokenSource)state!).Cancel(), _fired);
+            }
+            old.Dispose();
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _epoch.Dispose();
+            _fired.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// The workspace stream with the gate's accounting: every read and write counts into the connection's windows (through
+    /// <see cref="EgressConnection.Moved"/>, so a refused connection's bytes never land on a record) and restarts the idle limit.
+    /// The caller's token is the only cancellation: streaming operations pass the cut-linked token, fixed responses pass the
+    /// host-stop token alone, so a cut connection still receives its fixed sentence. Bytes that move before the connection opens
+    /// are buffered and flushed at <see cref="GoLive"/>, since <see cref="EgressConnection.Moved"/> counts only an open connection.
+    /// Every operation also bumps the broker's <see cref="Quiet"/> clock, so a live upload keeps the response-header wait alive.
+    /// </summary>
+    private sealed class CountingStream(Stream inner, EgressConnection connection, TimeSpan idle, TimeProvider time,
+        Quiet? quiet) : Stream
+    {
+        private long _up, _down;
+        private bool _live;
+
+        /// <summary>False while the head reader owns the idle limit: then this stream counts without adding a second timer.</summary>
+        public bool ApplyIdle { get; set; } = true;
+
+        /// <summary>True when the last operation ended on the idle limit rather than the peer.</summary>
+        public bool IdleLapsed { get; private set; }
+
+        public void GoLive()
+        {
+            var (up, down) = (_up, _down);
+            _live = true;
+            if (up > 0 || down > 0) connection.Moved(up, down);
+        }
+
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => false;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() => inner.Flush();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            if (!ApplyIdle) return await ReadCountedAsync(buffer, ct);
+            using var idleOut = new CancellationTokenSource(idle, time);
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+            int n;
+            try
+            {
+                n = await inner.ReadAsync(buffer, read.Token);
+            }
+            catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                IdleLapsed = true;
+                throw;
+            }
+            Count(n, 0);
+            quiet?.Bump();
+            return n;
+        }
+
+        private async ValueTask<int> ReadCountedAsync(Memory<byte> buffer, CancellationToken ct)
+        {
+            var n = await inner.ReadAsync(buffer, ct);
+            Count(n, 0);
+            quiet?.Bump();
+            return n;
+        }
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken ct = default)
+        {
+            using var idleOut = new CancellationTokenSource(idle, time);
+            using var write = CancellationTokenSource.CreateLinkedTokenSource(ct, idleOut.Token);
+            try
+            {
+                await inner.WriteAsync(buffer, write.Token);
+            }
+            catch (OperationCanceledException) when (idleOut.IsCancellationRequested && !ct.IsCancellationRequested)
+            {
+                IdleLapsed = true;
+                throw;
+            }
+            Count(0, buffer.Length);
+            quiet?.Bump();
+        }
+
+        private void Count(int up, int down)
+        {
+            if (up > 0) _up += up;
+            if (down > 0) _down += down;
+            if (_live) connection.Moved(up, down);
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
+        }
+    }
+}

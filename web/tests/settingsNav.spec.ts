@@ -90,6 +90,7 @@ describe('the settings space', () => {
     expect(wrapper.text()).not.toContain('Riverside Workshop')
     const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
     expect(hrefs).toContain('/settings/approvals')
+    expect(hrefs).toContain('/settings/connections')
     expect(hrefs).toContain('/settings/jobs')
     expect(hrefs).not.toContain('/admin/people')
   })
@@ -101,6 +102,7 @@ describe('the settings space', () => {
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
       '/settings/approvals',
+      '/settings/connections',
       '/settings/jobs',
       '/settings/network',
       '/admin/people',

@@ -533,19 +533,27 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
 
     /// <summary>
     /// Phase one of an exec: a connection to the machine's agent, its <c>CONNECT</c> and the boot's secret, under the budget. The agent's
-    /// commands get the profile's variables with the root image's <c>PATH</c>, in the workspace; a root exec runs its program from the
-    /// guest's read-only lower through the lower's loader (<see cref="LowerHeads"/>), in <c>/</c>, with nothing in its environment. A
-    /// machine with no VMM running, or one whose VMM is gone by the time the connection fails, refuses it
+    /// commands get the profile's variables with the root image's <c>PATH</c>, in the workspace; <paramref name="extraEnvironment"/>,
+    /// when given, is appended after them on this one exec when it is the request's own command (a run's fixed Git-transport
+    /// entries), never on a service exec; and a root exec runs its program
+    /// from the guest's read-only lower through the lower's loader (<see cref="LowerHeads"/>), in <c>/</c>, with nothing in its
+    /// environment, as before. A machine with no VMM running, or one whose VMM is gone by the time the connection fails, refuses it
     /// (<see cref="MachineExecRefusedException"/>, with the cause); so does a quarantined one (a VMM stuck after its quarantine still
     /// runs: nothing is sent to it).
     /// </summary>
-    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget)
+    public Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget,
+        IReadOnlyList<string>? extraEnvironment)
     {
         if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm)
             throw new MachineExecRefusedException("The machine is not running.", new IOException("The workspace's machine is not running."));
+        // The extra environment is a command's alone, as in the container backend's Env: a service exec (the memory read,
+        // the group killer) and a root exec run with none of it, whatever a caller passes - today's runner passes null for
+        // both, and this keeps a direct caller's extras from leaking into the service's execs.
         return user == ExecUser.Root
             ? PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.ForRoot(argv), [], "/", kind, budget)
-            : PrepareAsync(vm, vmm, ExecUser.Agent, argv, MachineProfile.Variables(MachineProfile.KindOf(vm.Key), vm.PathVariable).ToList(),
+            : PrepareAsync(vm, vmm, ExecUser.Agent, argv,
+                MachineProfile.Variables(MachineProfile.KindOf(vm.Key), vm.PathVariable)
+                    .Concat(kind == ExecKind.Command ? extraEnvironment ?? [] : []).ToList(),
                 MachineProfile.WorkspacePath, kind, budget);
     }
 

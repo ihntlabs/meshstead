@@ -10,4 +10,10 @@ public static class CutRelaysHandler
     /// runs after an admin has turned the network on again still cuts (closed is the safe side, and the next command opens a new window).
     /// </summary>
     public static void Handle(WorkspaceNetworkTurnedOff message, EgressWindows windows) => windows.CutOrg(new OrgId(message.OrgId));
+
+    /// <summary>
+    /// Revokes one Git connection id everywhere it is leased: <see cref="EgressWindows.CutConnection"/> tombstones it, disposes its
+    /// leases and cuts its connections. Idempotent, and a message delivered twice (a redelivered outbox row) cuts nothing more.
+    /// </summary>
+    public static void Handle(GitConnectionRevoked message, EgressWindows windows) => windows.CutConnection(message.ConnectionId);
 }

@@ -1,4 +1,6 @@
+using Meshstead.Connections;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools.Git;
 
 namespace Meshstead.Tools;
 
@@ -60,4 +62,63 @@ public static class EgressDecision
         if (ask.OpenNow >= maxOpen) return EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
         return null;
     }
+
+    /// <summary>
+    /// The Git intersection rule (pure; it reads nothing): a broker (plain-http) request to a registered Git provider's host is
+    /// admitted only when <em>every</em> open window of the connection carries a live lease for the same connection id. There is
+    /// no newest-window selection: a credential two commands disagree about is refused, and retried when the other command ends.
+    /// The verdicts:
+    /// <list type="bullet">
+    /// <item>every window resolved with no descriptor for the provider: <see cref="EgressRefusal.HttpNotOpen"/>, today's ordinary
+    /// plain-http refusal, so a workspace with no connection keeps anonymous Git's behavior;</item>
+    /// <item>any window still resolving: <see cref="EgressRefusal.GitAmbiguous"/>;</item>
+    /// <item>every descriptor present but none usable: <see cref="EgressRefusal.GitUnavailable"/>;</item>
+    /// <item>anything mixed - a missing descriptor next to a present one, an unavailable one next to a live one, or two different
+    /// connection ids: <see cref="EgressRefusal.GitAmbiguous"/>;</item>
+    /// <item>every descriptor a live lease for the same connection id: null (admitted), with <paramref name="admitted"/> set to
+    /// one of the window's options.</item>
+    /// </list>
+    /// </summary>
+    public static EgressAnswer? GitAdmission(IReadOnlyList<GitWindowAdmission> windows, out GitTransportOption? admitted)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        admitted = null;
+        if (windows.Count == 0) return EgressAnswer.No(EgressRefusal.HttpNotOpen);
+        if (windows.Any(w => w.Pending)) return EgressAnswer.No(EgressRefusal.GitAmbiguous);
+
+        var sawMissing = false;
+        var sawUnavailable = false;
+        Guid? shared = null;
+        foreach (var window in windows)
+        {
+            if (window.Option is not { } option) { sawMissing = true; continue; }
+            if (option.Lease is not { Live: true }) { sawUnavailable = true; continue; }
+            if (shared is null)
+            {
+                shared = option.Lease.ConnectionId;
+                admitted = option;
+            }
+            else if (option.Lease.ConnectionId != shared.Value)
+            {
+                admitted = null;
+                return EgressAnswer.No(EgressRefusal.GitAmbiguous);
+            }
+        }
+
+        return (sawMissing, sawUnavailable, shared) switch
+        {
+            // Every window resolved with no descriptor for the provider: today's ordinary plain-http refusal.
+            (true, false, null) or (false, false, null) => EgressAnswer.No(EgressRefusal.HttpNotOpen),
+            (false, true, null) => EgressAnswer.No(EgressRefusal.GitUnavailable),
+            (false, false, not null) => null,
+            _ => EgressAnswer.No(EgressRefusal.GitAmbiguous),
+        };
+    }
 }
+
+/// <summary>
+/// One open window's Git state, as <see cref="EgressDecision.GitAdmission"/> reads it: whether the window's Git transports are
+/// still resolving, and its descriptor for the provider the request named (null when the window resolved with none, so anonymous
+/// Git stays available).
+/// </summary>
+public readonly record struct GitWindowAdmission(bool Pending, GitTransportOption? Option);

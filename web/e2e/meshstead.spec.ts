@@ -174,6 +174,99 @@ test('a_model_key_is_saved_and_never_shown', async () => {
   expect(await page.content()).not.toContain('SECRET')
 })
 
+test('a_git_connection_is_connected_shown_and_removed_and_network_activity_renders_it', async () => {
+  const page = jeff.page
+  // The provider edge and the activity read are fixtures: page.route answers them, so the browser drives the real page against a
+  // scripted provider, exactly as the task's UI acceptance describes. No token a real service would take: this string only ever
+  // reaches the route fixture, never GitHub.
+  const fixtureToken = 'github_pat_e2e_fixture_TOKEN_0123456789abcdef0123456789abcdef0123456789'
+  let connected = false
+  let savedSecret = ''
+  const card = (id: string | null) => ({
+    id,
+    kind: 'github',
+    displayName: 'GitHub',
+    secretLabel: 'Fine-grained personal access token',
+    secretHelp: 'In GitHub, open Settings, then Developer settings, then Personal access tokens.',
+    helpUrl: 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens',
+    account: id ? 'octocat' : null,
+    connectedAt: id ? '2026-11-23T12:00:00.000Z' : null,
+  })
+  await page.route('**/api/me/git/connections**', async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    if (request.method() === 'GET' && url.pathname === '/api/me/git/connections') {
+      await route.fulfill({ json: [card(connected ? 'conn-e2e-1' : null)] })
+    } else if (request.method() === 'PUT') {
+      savedSecret = (request.postDataJSON() as { secret: string }).secret
+      connected = true
+      await route.fulfill({ json: card('conn-e2e-1') })
+    } else if (request.method() === 'DELETE' && url.pathname === '/api/me/git/connections/conn-e2e-1') {
+      connected = false
+      await route.fulfill({ status: 204 })
+    } else {
+      await route.fallback()
+    }
+  })
+  await page.route('**/api/network-activity', async (route) => {
+    await route.fulfill({
+      json: {
+        capped: false,
+        blocks: [
+          {
+            id: 'block-e2e-1',
+            closedAt: '2026-11-23T12:05:00.000Z',
+            agent: 'jules',
+            private: true,
+            roomId: '00000000-0000-0000-0000-000000000000',
+            threadId: '00000000-0000-0000-0000-000000000000',
+            refused: 0,
+            rows: [{ host: 'github.com', port: 443, count: 2, up: 800, down: 4096, refused: null, cut: null }],
+            more: 0,
+            moreUp: 0,
+            moreDown: 0,
+            gitUses: [{ kind: 'github', account: 'octocat', repository: 'octo/work', operation: 'fetch', requests: 2 }],
+            moreGitUses: 0,
+          },
+        ],
+      },
+    })
+  })
+
+  await openSettings(page, 'Connections')
+  const githubCard = page.locator('[data-connection="github"]')
+  await expect(githubCard).toBeVisible()
+  await expect(githubCard.locator('[data-connected]')).toHaveCount(0) // nobody connected yet
+
+  const tokenInput = page.getByLabel('Fine-grained personal access token', { exact: true })
+  await tokenInput.fill(fixtureToken)
+  await githubCard.getByRole('button', { name: 'Connect', exact: true }).click()
+  await expect(githubCard.locator('[data-connected]')).toContainText('Connected as octocat') // the list re-read and shows it
+  expect(savedSecret).toBe(fixtureToken) // the PUT carried the typed token, write-only
+  await expect(tokenInput).toHaveValue('') // and the field is cleared after the save
+
+  // The token never appears in the page's markup: not in the input, not in the connected card, not anywhere rendered.
+  expect(await page.content()).not.toContain(fixtureToken)
+
+  // A reload re-reads the list (the fixture still says connected): the token field stays empty and the token stays unrendered.
+  await page.reload()
+  await expect(githubCard.locator('[data-connected]')).toContainText('Connected as octocat')
+  await expect(tokenInput).toHaveValue('')
+  expect(await page.content()).not.toContain(fixtureToken)
+
+  // Removal asks the endpoint by the card's opaque id and the card falls back to unconnected.
+  await githubCard.getByRole('button', { name: 'Remove', exact: true }).click()
+  await expect(githubCard.locator('[data-connected]')).toHaveCount(0)
+
+  // Network activity renders the brokered Git use with the server's own words: an attempt count, never a claim Git accepted a ref.
+  await openSettings(page, 'Network activity')
+  const activity = page.locator('[data-block]')
+  await expect(activity).toBeVisible()
+  await expect(activity.locator('[data-git-use]')).toContainText('github · octocat · fetch · octo/work · 2 brokered requests')
+  await expect(activity.locator('[data-row]')).toContainText('github.com:443')
+  expect(await page.content()).not.toContain(fixtureToken)
+})
+
 test('jules_fetches_a_page', async () => {
   // Through this machine's own non-loopback address, which start-host.sh lists and has the host listen on: web_fetch
   // never connects to loopback, even for a listed host.

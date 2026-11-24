@@ -27,6 +27,13 @@ public sealed class VmDecisionTests
     /// <summary>Who ends a command's group: root (from the lower) only in a person's own machine; the agent in a room's and a scratch one.</summary>
     private static readonly (MachineKind Kind, string User)[] Killers = [(MachineKind.Person, "root"), (MachineKind.Room, "agent"), (MachineKind.Scratch, "agent")];
 
+    /// <summary>
+    /// One command's extra environment (the fixed Git-transport entries a Git descriptor makes, <see cref="RunSpec.ExtraEnvironment"/>):
+    /// appended after the profile's variables on the agent's command execs, never on a service exec or a root one, so a per-command
+    /// environment changes nothing the machine itself was made with.
+    /// </summary>
+    private static readonly string[] GitEnv = ["GIT_CONFIG_COUNT=1", "GIT_TERMINAL_PROMPT=0"];
+
     [Theory]
     [InlineData("phase one runs under the budget")]
     [InlineData("phase two runs under the deadline")]
@@ -36,6 +43,7 @@ public sealed class VmDecisionTests
     [InlineData("an exit 137 with more memory kills is out of memory, read from the guest's work cgroup")]
     [InlineData("a service exec gets no stdin, a command gets its stdin")]
     [InlineData("the agent gets the profile's variables in the workspace; root runs from the lower, in /, with none")]
+    [InlineData("a command's extra environment rides after the profile's variables; a service exec and root get none")]
     public async Task the_host_runs_it_in_a_microvm(string row)
     {
         switch (row)
@@ -52,6 +60,7 @@ public sealed class VmDecisionTests
             case "an exit 137 with more memory kills is out of memory, read from the guest's work cgroup": await OutOfMemory(); break;
             case "a service exec gets no stdin, a command gets its stdin": await ServiceGetsNoStdin(); break;
             case "the agent gets the profile's variables in the workspace; root runs from the lower, in /, with none": await Environments(); break;
+            case "a command's extra environment rides after the profile's variables; a service exec and root get none": await ExtraEnvironment(); break;
             default: throw new ArgumentOutOfRangeException(nameof(row), row, "no such row");
         }
     }
@@ -354,6 +363,62 @@ public sealed class VmDecisionTests
         count.Request.Argv[0].ShouldBe(LowerHeads.Loader);
         count.Request.Cwd.ShouldBe("/");
         count.Request.Env.ShouldBeEmpty();
+        rig.Audit().ShouldBeEmpty();
+    }
+
+    private static async Task ExtraEnvironment()
+    {
+        var fake = new FakeLauncher
+        {
+            Configure = v => v.Answer = async e =>
+            {
+                if (e.IsGuestBusy)
+                {
+                    await e.StdoutAsync("0\n");
+                    await e.ExitAsync(0);
+                    return;
+                }
+                await FakeVmm.DefaultAnswer(e);
+            },
+        };
+        await using var rig = await VmRig.FakeAsync(fake, new SteppedClock());
+        var person = VmRig.NewKey(MachineKind.Person);
+
+        // A command with the fixed Git environment (what a Git-transport descriptor made): the guest sees the profile's
+        // variables, then the extra entries, in the descriptor's order.
+        (await rig.Runner.RunAsync(Spec(person) with { ExtraEnvironment = GitEnv }, Ct).WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+        var command = fake.Spawned[^1].Execs.First(e => e.IsCommand);
+        command.Request.Env.ShouldBe([.. MachineProfile.Variables(MachineKind.Person, VmRig.FakePath), .. GitEnv],
+            "the command's environment is the profile's with the extra entries appended");
+
+        // A command without one is exactly the profile's: the extra environment is per exec, not a machine change.
+        await rig.Runner.RunAsync(Spec(person), Ct).WaitAsync(Bound, Ct);
+        fake.Spawned[^1].Execs.Last(e => e.IsCommand).Request.Env
+            .ShouldBe(MachineProfile.Variables(MachineKind.Person, VmRig.FakePath).ToList());
+
+        // Asking directly, with a non-null extra environment of the service's own: only the command exec takes it. A
+        // service exec as the agent gets exactly the profile's variables, and a root exec gets none at all - the same
+        // rule the container backend's Env follows (extras on a command exec only), so a caller that passes extras
+        // where the runner never does leaks nothing.
+        var id = rig.Folders(person).Id16;
+        await using (var service = await rig.Backend.PrepareExecAsync(id, ExecUser.Agent, ["/bin/true"], ExecKind.Service, Ct, GitEnv))
+        {
+            var session = await service.StartAsync(Ct).WaitAsync(Bound, Ct);
+            await session.ExitCodeAsync(Ct).WaitAsync(Bound, Ct);
+        }
+        var serviceEnv = fake.Spawned[^1].Execs.Last(e => e.Request.Argv is ["/bin/true"]);
+        serviceEnv.Request.User.ShouldBe("agent");
+        serviceEnv.Request.Env.ShouldBe(MachineProfile.Variables(MachineKind.Person, VmRig.FakePath).ToList(),
+            "a service exec took the command's extra environment");
+
+        await using (var root = await rig.Backend.PrepareExecAsync(id, ExecUser.Root, ["/bin/true"], ExecKind.Command, Ct, GitEnv))
+        {
+            var session = await root.StartAsync(Ct).WaitAsync(Bound, Ct);
+            await session.ExitCodeAsync(Ct).WaitAsync(Bound, Ct);
+        }
+        var rootEnv = fake.Spawned[^1].Execs.Last(e => e.Request.User == "root");
+        rootEnv.Request.Env.ShouldBeEmpty("a root exec took an extra environment");
+
         rig.Audit().ShouldBeEmpty();
     }
 
@@ -1196,7 +1261,7 @@ public sealed class VmDecisionTests
             var connects = vmm.Connections;
 
             var refused = await Should.ThrowAsync<MachineExecRefusedException>(() =>
-                rig.Backend.PrepareExecAsync(rig.Folders(key).Id16, ExecUser.Agent, ["true"], ExecKind.Command, Ct));
+                rig.Backend.PrepareExecAsync(rig.Folders(key).Id16, ExecUser.Agent, ["true"], ExecKind.Command, Ct, null));
             refused.InnerException.ShouldBeOfType<InvalidOperationException>().Message.ShouldBe(MicroVmBackend.TakenOver);
             vmm.Connections.ShouldBe(connects, "an exec was sent to a quarantined machine");
 

@@ -65,11 +65,18 @@ on APPSVR2. PR #184 then added `Undoing…`/`Redoing…` spinner feedback and di
 `0789a26` and shipped in deploy 18 after another exact-merge full gate. Live Undo and Redo both showed their busy state and
 returned to the correct next action.
 
-### 5. Credentials and git without a direct mount (next)
+### 5. Credentials and git without a direct mount: implemented, not yet deployed
 
-Design exists: connections and secrets spec (`docs/superpowers/specs/2026-11-15-connections-and-secrets-design.md`, section
-C6 "placeholder mode") and the egress spec: the egress proxy outside the sandbox swaps the real secret into headers for that
-secret's allowed hosts, so a machine never holds a token. A git write path rides on it. Not started.
+Design: `docs/superpowers/specs/2026-11-23-credential-brokered-git-design.md` and plan
+`docs/superpowers/plans/2026-11-23-credential-brokered-git.md` (ten tasks). Implementation is complete in the
+`feat/credential-brokered-git` worktree (Tasks 1-9; Task 10 is the deploy): a person connects GitHub in Settings with a
+fine-grained PAT (sealed at rest, never shown again), workspace agents run ordinary clone/fetch/pull/push through the
+egress broker with the credential attached in core memory only, and Network activity records each brokered Git attempt.
+Real-Git contract suites prove it on both backends (containers and real KVM microVMs) against a loopback `github.com`
+smart-HTTP fixture - protocol v2, chunked and gzip negotiation, multi-megabyte packs, same-provider rename redirects,
+truncation failures through the relay, and credential-sink scans. Nothing is committed, merged or deployed yet; the
+lockstep core+sandbox deploy and the live disposable-PAT acceptance (clone, push, fetch/pull, Network activity, removal,
+public clone still works) remain, and this item is marked done only after that acceptance on the deployed revision.
 
 ### 6. microVM deferred work (do only when needed or asked)
 

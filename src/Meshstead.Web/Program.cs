@@ -27,6 +27,7 @@ using Meshstead.Secrets;
 using Meshstead.Jobs;
 using Meshstead.Skills;
 using Meshstead.Tools;
+using Meshstead.Connections;
 using Meshstead.Turns;
 using Meshstead.Web;
 using Meshstead.Web.Admin;
@@ -130,6 +131,7 @@ builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
+builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());
 // The egress gate reads the org's switch and the room's kind from the store: AddSingleton, so it replaces the tools module's closed
 // default (which TryAdd'ed one that reads everything as off). A singleton with a query session of its own per read.
 builder.Services.AddSingleton<IEgressPolicySource, Meshstead.Web.Egress.MartenEgressPolicySource>();
@@ -403,6 +405,10 @@ builder.Host.UseWolverine(opts =>
     // runtime by WorkspaceNetworkTests.the_cut_message_goes_to_the_egress_queue.
     opts.PublishMessage<WorkspaceNetworkTurnedOff>().ToLocalQueue(WorkspaceNetworkTurnedOff.Queue);
     opts.LocalQueue(WorkspaceNetworkTurnedOff.Queue).UseDurableInbox().MaximumParallelMessages(1);
+    // Replacing or removing a Git connection revokes its id in the commit that stores the change, on the cut's own queue: a
+    // revoked credential is cut behind no tool call. Checked on the live runtime by
+    // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
+    opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
     // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were
@@ -451,7 +457,10 @@ app.UseForwardedHeaders();
 // checks cannot see it (it is no ConcurrencyException). The filter declines every other exception, a unique violation on any other
 // index included, so nothing else is caught, logged or rethrown here: it reaches the host exactly as with no middleware. The race
 // itself is logged once, at Information. The skill acts commit before they write their response, so it has not started; one that
-// has is left to the host too.
+// has is left to the host too. The same one-failure-is-a-409 holds for two connects of one person's connection of a kind racing in
+// the connections' unique index (credential-brokered Git): the connect endpoint returns its store op instead of calling
+// ConnectionStore.SaveAsync, so the unique violation a lost op raises never passes through SaveAsync's catch - this branch is its
+// 409. The fixed sentence is ConnectionRaceException.Race; the log line never names the person, the kind or a token.
 app.Use(async (context, next) =>
 {
     try
@@ -465,6 +474,14 @@ app.Use(async (context, next) =>
             context.Request.Method, context.Request.Path);
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SkillCopy.NameTakenNow).ExecuteAsync(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, ConnectionStore.UniqueIndex))
+    {
+        // One line, no stack trace, and never the person, the kind or a token: so an operator can see how often connects race.
+        app.Logger.LogInformation("Two writes raced for one person's connection of a kind; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: ConnectionRaceException.Race).ExecuteAsync(context);
     }
 });
 

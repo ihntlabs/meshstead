@@ -37,11 +37,21 @@ public static class SandboxNames
 public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed }
 
 /// <summary>
+/// A non-secret Git transport descriptor, protocol 6: which provider kind the run's Git transports are for, and that provider's
+/// canonical host. Nothing else - no URL, no path, no credential - and at most eight of them on one run (<see cref="SandboxLimits"/>).
+/// The sandbox derives the environment from the host alone; the kind is carried for validation and matching only.
+/// </summary>
+public sealed record GitTransport(string Kind, string Host);
+
+/// <summary>
 /// <c>TimeoutSeconds</c> is the request's whole budget: the wait for the workspace, its checkpoint and the command.
 /// <c>CommandSeconds</c>, when given (1 to <c>TimeoutSeconds</c>), is the longest the command itself may run; without it
-/// the command may use whatever is left of the budget.
+/// the command may use whatever is left of the budget. <see cref="GitTransports"/>, protocol 6, names the run's non-secret Git
+/// transport descriptors; absent (a core from before it, or a run with no Git connection) there are none and the command's
+/// environment is unchanged.
 /// </summary>
-public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null);
+public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null,
+    IReadOnlyList<GitTransport>? GitTransports = null);
 /// <summary>
 /// Why a command ended. Exited: it ended by itself, and <see cref="RunResult.ExitCode"/> is its code. TimedOut: it was
 /// stopped at its time limit (124 when TERM ended it, 137 when KILL was needed). OutOfMemory: it ended 137 while the
@@ -105,11 +115,14 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// core of protocol 3 ignores. 5 removed the workspace fingerprint - the route, and the fingerprint a run or a write answered
 /// with - leaving the manifest as the one measurement of what a turn changed; a core from before 5 reads the missing route's
 /// 404 as "no fingerprint" and leaves the turn unmeasured, and a core of 5 reads a protocol-4 sandbox's missing manifest
-/// route the same way, so the core and the sandbox deploy together (one compose unit) until both are on 5.
+/// route the same way, so the core and the sandbox deploy together (one compose unit) until both are on 5. 6 added the run
+/// request's optional non-secret Git transport descriptors (<see cref="RunRequest.GitTransports"/>): a core of 6 asks a sandbox's
+/// protocol with /status before a run carrying them, and refuses a sandbox below 6 rather than let a private clone downgrade to
+/// anonymous Git; an older sandbox reads the added JSON field as absent, so the core and sandbox deploy together here too.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 5;
+    public const int Current = 6;
 }
 
 /// <summary>
@@ -175,6 +188,8 @@ public static class SandboxLimits
     public const int ZipSeconds = 600;
     /// <summary>The most checkpoints one delete-checkpoints call names.</summary>
     public const int MaxCheckpointIds = 500;
+    /// <summary>The most non-secret Git transport descriptors one run names (<see cref="RunRequest.GitTransports"/>).</summary>
+    public const int MaxGitTransports = 8;
 }
 
 /// <summary>The titles of the lifecycle routes' refusals, as the sandbox's problems carry them.</summary>

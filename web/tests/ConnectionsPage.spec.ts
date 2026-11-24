@@ -1,0 +1,348 @@
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import type { GitConnectionView } from '@/features/settings/connectionsApi'
+import ConnectionsPage from '@/features/settings/pages/ConnectionsPage.vue'
+import { keys } from '@/shared/query/keys'
+import { flush, queryPlugin, stubApiDeferred, type Route, stubApi, testQueryClient } from './helpers'
+
+const mounted: VueWrapper[] = []
+
+// Made-up tokens, shaped like no well-known key. They never appear in a fixture the server could answer with.
+const TOKEN = 'ztk-PLAIN-git-task3-9Kx3Wv7Lm2Qp8R'
+const NEW_TOKEN = 'ztk-PLAIN-git-task3-4Mn8Bv2Cx6Yz1Q'
+
+const githubHelp =
+  'In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, ' +
+  'and choose Generate new token. Give it access only to the repositories the agent needs: Contents Read for clone and fetch, ' +
+  'and Contents Read and write when push is wanted.'
+const githubUrl = 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens'
+
+const githubCard = (over: Partial<GitConnectionView> = {}): GitConnectionView => ({
+  id: null,
+  kind: 'github',
+  displayName: 'GitHub',
+  secretLabel: 'Fine-grained personal access token',
+  secretHelp: githubHelp,
+  helpUrl: githubUrl,
+  account: null,
+  connectedAt: null,
+  ...over,
+})
+
+/** A second provider proves the page is provider-neutral: everything on the card comes from the server's view. */
+const gitlabCard = (over: Partial<GitConnectionView> = {}): GitConnectionView => ({
+  id: null,
+  kind: 'gitlab',
+  displayName: 'GitLab',
+  secretLabel: 'Project access token',
+  secretHelp: 'In GitLab, make a project access token.',
+  helpUrl: 'https://docs.gitlab.com/user/project/settings/project_access_tokens/',
+  account: null,
+  connectedAt: null,
+  ...over,
+})
+
+const shell: Record<string, Route> = {
+  // The page sits inside the app shell, which loads the room directory.
+  'GET /api/rooms': { status: 200, body: [] },
+  'GET /api/people': { status: 200, body: [] },
+  'GET /api/agents': { status: 200, body: [] },
+}
+
+async function mountPage(cards: GitConnectionView[], extra: Record<string, Route> = {}) {
+  const routes: Record<string, Route> = {
+    'GET /api/me/git/connections': { status: 200, body: cards },
+    ...shell,
+    ...extra,
+  }
+  const stub = stubApi(routes)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/settings/connections')
+  const client = testQueryClient()
+  const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(client)] }, attachTo: document.body })
+  mounted.push(wrapper)
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, router, client, routes, ...stub }
+}
+
+const cardOf = (wrapper: VueWrapper, kind: string) => wrapper.get(`[data-connection="${kind}"]`)
+const submit = (card: ReturnType<typeof cardOf>) => card.get('form').trigger('submit')
+const inputOf = (card: ReturnType<typeof cardOf>) => card.get('input')?.element as HTMLInputElement
+const callsTo = (calls: string[], method: string, path: string) => calls.filter((c) => c === `${method} ${path}`)
+
+describe('ConnectionsPage', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('shows_skeletons_while_the_list_loads', async () => {
+    const deferred = stubApiDeferred({ ...shell }, 'GET /api/me/git/connections')
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/connections')
+    const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+
+    const busy = wrapper.get('[aria-busy="true"]')
+    expect(busy.attributes('aria-label')).toBe('Loading your connections')
+    expect(wrapper.find('[data-connection]').exists()).toBe(false)
+
+    deferred.release({ status: 200, body: [githubCard()] })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.find('[aria-busy="true"]').exists()).toBe(false)
+    expect(wrapper.find('[data-connection="github"]').exists()).toBe(true)
+  })
+
+  it('a_failed_first_load_shows_the_servers_sentence_and_no_cards_or_empty_state', async () => {
+    const { wrapper } = await mountPage([], { 'GET /api/me/git/connections': { status: 403, body: { title: 'Forbidden' } } })
+
+    expect(wrapper.get('[data-error]').text()).toBe('Forbidden')
+    expect(wrapper.find('[data-empty]').exists()).toBe(false)
+    expect(wrapper.find('[data-connection]').exists()).toBe(false)
+  })
+
+  it('an_install_with_no_providers_says_so', async () => {
+    const { wrapper } = await mountPage([])
+
+    expect(wrapper.get('[data-empty]').text()).toContain('No Git providers are registered.')
+    expect(wrapper.find('[data-connection]').exists()).toBe(false)
+  })
+
+  it('a_card_shows_the_servers_name_label_help_and_link_as_they_came', async () => {
+    const { wrapper } = await mountPage([githubCard()])
+
+    const card = cardOf(wrapper, 'github')
+    expect(card.text()).toContain('GitHub')
+    expect(card.get('label').text()).toBe('Fine-grained personal access token')
+    // The setup help is the server's sentence, verbatim, never the page's own.
+    expect(card.text()).toContain(githubHelp)
+
+    const help = card.get('a[data-help]')
+    expect(help.attributes('href')).toBe(githubUrl)
+    expect(help.attributes('rel')).toContain('noopener')
+    expect(help.attributes('target')).toBe('_blank')
+  })
+
+  it('warns_that_a_connected_token_reaches_everything_it_can_during_a_command', async () => {
+    const { wrapper } = await mountPage([githubCard()])
+
+    const warning = cardOf(wrapper, 'github').get('[data-warning]').text()
+    expect(warning).toContain('any process or Git hook in the workspace')
+    expect(warning).toContain('any repository the token reaches')
+    expect(warning).toContain('shared room')
+  })
+
+  it('a_connected_card_shows_account_and_time_and_a_way_to_remove_it', async () => {
+    const { wrapper } = await mountPage([
+      githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' }),
+      gitlabCard(),
+    ])
+
+    const connected = cardOf(wrapper, 'github')
+    expect(connected.get('[data-connected]').text()).toContain('jeffcj')
+    expect(connected.get('[data-connected]').text()).toContain('Nov 20, 2030')
+    expect(connected.find('button[data-remove]').exists()).toBe(true)
+
+    // The unconnected provider shows neither the connected state nor a Remove.
+    const unconnected = cardOf(wrapper, 'gitlab')
+    expect(unconnected.find('[data-connected]').exists()).toBe(false)
+    expect(unconnected.find('button[data-remove]').exists()).toBe(false)
+  })
+
+  it('git_lfs_is_refused_while_a_connection_is_active', async () => {
+    const { wrapper } = await mountPage([
+      githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' }),
+      gitlabCard(),
+    ])
+
+    const lfs = cardOf(wrapper, 'github').get('[data-lfs]').text()
+    expect(lfs).toContain('Git LFS is refused')
+    expect(lfs).toContain('anonymous')
+    expect(cardOf(wrapper, 'gitlab').find('[data-lfs]').exists()).toBe(false)
+  })
+
+  it('connect_sends_the_token_once_clears_it_and_reads_the_list_again', async () => {
+    const { wrapper, calls, fetchMock } = await mountPage([githubCard()], {
+      'PUT /api/me/git/connections/github': { status: 200, body: githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' }) },
+    })
+
+    const card = cardOf(wrapper, 'github')
+    await card.get('input').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(callsTo(calls, 'PUT', '/api/me/git/connections/github')).toHaveLength(1)
+    const put = fetchMock.mock.calls.find((c) => String(c[1]?.method) === 'PUT')!
+    expect(JSON.parse(String(put[1]?.body))).toEqual({ secret: TOKEN })
+    // A successful save reads the list again, through the connections root.
+    expect(callsTo(calls, 'GET', '/api/me/git/connections')).toHaveLength(2)
+
+    // The field is write-only: cleared after the save, and the token is nowhere in the page.
+    expect(inputOf(cardOf(wrapper, 'github')).value).toBe('')
+    expect(wrapper.html()).not.toContain(TOKEN)
+  })
+
+  it('a_blank_token_is_refused_without_asking_the_server', async () => {
+    const { wrapper, calls } = await mountPage([githubCard()])
+
+    const card = cardOf(wrapper, 'github')
+    await card.get('input').setValue('   ')
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(card.get('[data-error]').text()).toBe('Enter a token first.')
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+  })
+
+  it('a_declined_token_shows_the_servers_fixed_sentence_and_stores_nothing', async () => {
+    const refused = "GitHub didn't accept that token. Make a new fine-grained personal access token and try again."
+    const { wrapper, calls } = await mountPage([githubCard()], {
+      'PUT /api/me/git/connections/github': { status: 400, body: { title: refused } },
+    })
+
+    const card = cardOf(wrapper, 'github')
+    await card.get('input').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // The refusal's own sentence, as it is; a refusal reads nothing again and the token stays for another try.
+    expect(card.get('[data-error]').text()).toBe(refused)
+    expect(callsTo(calls, 'GET', '/api/me/git/connections')).toHaveLength(1)
+    expect(inputOf(card).value).toBe(TOKEN)
+  })
+
+  it('replacing_a_connection_sends_the_new_token_and_reads_the_list_again', async () => {
+    const { wrapper, calls } = await mountPage([githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })], {
+      'PUT /api/me/git/connections/github': { status: 200, body: githubCard({ id: 'c2', account: 'jeffcj', connectedAt: '2030-11-23T09:00:00Z' }) },
+    })
+
+    const card = cardOf(wrapper, 'github')
+    expect(card.get('button[type="submit"]').text()).toBe('Replace token')
+    await card.get('input').setValue(NEW_TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(callsTo(calls, 'PUT', '/api/me/git/connections/github')).toHaveLength(1)
+    expect(callsTo(calls, 'GET', '/api/me/git/connections')).toHaveLength(2)
+    expect(inputOf(cardOf(wrapper, 'github')).value).toBe('')
+    expect(wrapper.html()).not.toContain(NEW_TOKEN)
+  })
+
+  it('remove_deletes_the_connection_and_reads_the_list_again', async () => {
+    const routes: Record<string, Route> = {
+      'GET /api/me/git/connections': { status: 200, body: [githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })] },
+      ...shell,
+      'DELETE /api/me/git/connections/c1': { status: 204 },
+    }
+    const stub = stubApi(routes)
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/connections')
+    const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // The removal lands and the list is read again: this time the server answers with the card unconnected.
+    routes['GET /api/me/git/connections'] = { status: 200, body: [githubCard()] }
+    await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(stub.calls.filter((c) => c === 'DELETE /api/me/git/connections/c1')).toHaveLength(1)
+    expect(stub.calls.filter((c) => c === 'GET /api/me/git/connections')).toHaveLength(2)
+    expect(cardOf(wrapper, 'github').find('button[data-remove]').exists()).toBe(false)
+  })
+
+  it('a_failed_refetch_keeps_the_stale_cards_and_says_why', async () => {
+    const { wrapper, routes } = await mountPage([githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })], {
+      'DELETE /api/me/git/connections/c1': { status: 204 },
+    })
+
+    // The server goes wrong after the first read: a refetch (here, the removal's) now fails.
+    routes['GET /api/me/git/connections'] = { status: 500, body: { title: 'The connections could not be read again.' } }
+    await cardOf(wrapper, 'github').get('button[data-remove]').trigger('click')
+    for (let i = 0; i < 6; i++) await flush()
+
+    // The stale card stays, and the error line above it says why.
+    expect(cardOf(wrapper, 'github').get('[data-connected]').text()).toContain('jeffcj')
+    expect(wrapper.get('[data-error]').text()).toBe('The connections could not be read again.')
+  })
+
+  it('the_token_never_lands_in_query_state', async () => {
+    const { wrapper, client } = await mountPage([githubCard()], {
+      'PUT /api/me/git/connections/github': { status: 200, body: githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' }) },
+    })
+
+    const card = cardOf(wrapper, 'github')
+    await card.get('input').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // The query cache holds only what the server answered with; the typed token is not part of it.
+    expect(JSON.stringify(client.getQueryData(keys.connections.mine()))).not.toContain(TOKEN)
+    expect(wrapper.html()).not.toContain(TOKEN)
+  })
+
+  it('the_token_is_not_retained_in_any_query_or_mutation_state_after_a_save', async () => {
+    const { wrapper, client } = await mountPage([githubCard()], {
+      'PUT /api/me/git/connections/github': { status: 200, body: githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' }) },
+    })
+
+    const card = cardOf(wrapper, 'github')
+    await card.get('input').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Clearing the field is not clearing TanStack's caches: scan every query's data and every mutation's variables and data.
+    // A mutation keeps its variables after success, so a secret that rode in as variables would still be readable here.
+    const cached = [
+      ...client.getQueryCache().getAll().map((q) => JSON.stringify(q.state.data)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.variables)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.data)),
+    ].join('\n')
+    expect(cached).not.toContain(TOKEN)
+    expect(inputOf(cardOf(wrapper, 'github')).value).toBe('')
+    expect(wrapper.html()).not.toContain(TOKEN)
+  })
+
+  it('the_token_field_is_a_password_input_autocomplete_never_remembers', async () => {
+    const { wrapper } = await mountPage([githubCard(), gitlabCard()])
+
+    for (const kind of ['github', 'gitlab']) {
+      const input = cardOf(wrapper, kind).get('input')
+      expect(input.attributes('type')).toBe('password')
+      expect(input.attributes('autocomplete')).toBe('off')
+    }
+  })
+
+  it('controls_stay_usable_on_a_phone', async () => {
+    const { wrapper } = await mountPage([githubCard({ id: 'c1', account: 'jeffcj', connectedAt: '2030-11-20T08:00:00Z' })])
+
+    const card = cardOf(wrapper, 'github')
+    for (const button of [card.get('button[type="submit"]'), card.get('button[data-remove]')]) {
+      expect(button.classes()).toContain('pointer-coarse:min-h-11')
+    }
+  })
+
+  it('one_card_per_provider_and_a_failure_on_one_leaves_the_other_alone', async () => {
+    const refused = "GitHub didn't accept that token. Make a new fine-grained personal access token and try again."
+    const { wrapper } = await mountPage([githubCard(), gitlabCard()], {
+      'PUT /api/me/git/connections/github': { status: 400, body: { title: refused } },
+    })
+
+    const github = cardOf(wrapper, 'github')
+    await github.get('input').setValue(TOKEN)
+    await submit(github)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // The declined sentence sits on the declined provider's card only.
+    expect(github.get('[data-error]').text()).toBe(refused)
+    expect(cardOf(wrapper, 'gitlab').find('[data-error]').exists()).toBe(false)
+  })
+})

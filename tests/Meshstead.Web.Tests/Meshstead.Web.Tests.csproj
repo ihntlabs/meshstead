@@ -35,6 +35,12 @@
     <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
     <Compile Include="..\Shared\SandboxContract\ProtocolFourCore.cs" Link="Shared\SandboxContract\ProtocolFourCore.cs" />
     <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
+    <!-- The credential-brokered Git seal rows: the loopback smart-HTTP fixture, the real-listener rig over the production
+         broker transport, and the contract both backends run. -->
+    <Compile Include="..\Shared\TestCertificates.cs" Link="Shared\TestCertificates.cs" />
+    <Compile Include="..\Shared\TestGitServer.cs" Link="Shared\TestGitServer.cs" />
+    <Compile Include="..\Shared\GitBrokerRig.cs" Link="Shared\GitBrokerRig.cs" />
+    <Compile Include="..\Shared\GitSandboxContract.cs" Link="Shared\GitSandboxContract.cs" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Web\Meshstead.Web.csproj" />

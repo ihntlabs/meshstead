@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Net;
 using System.Net.Sockets;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Tools.Git;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -33,7 +34,10 @@ public sealed class EgressDial(Func<IPEndPoint, CancellationToken, ValueTask<Str
 /// <item>it dials through <see cref="GuardedConnector"/> with no allowed hosts, IPv4 only, and the <see cref="GuardFloor"/>, so the address
 /// dialled is exactly the one the floor checked;</item>
 /// <item>it checks again that the connection was not cut and its windows still allow it, then answers <c>OK</c> and relays
-/// (<see cref="EgressRelay"/>), or answers <c>NO &lt;code&gt;</c> and closes.</item>
+/// (<see cref="EgressRelay"/>), or answers <c>NO &lt;code&gt;</c> and closes;</item>
+/// <item>one admitted plain-http request to a registered Git provider's host is not dialled but brokered
+/// (<see cref="GitHttpBroker"/>): the transport-level <c>OK</c> releases the head the sandbox is holding, and the broker reads,
+/// checks, opens, signs, and relays exactly one smart-HTTP request.</item>
 /// </list>
 /// Nothing it logs holds a host it was not allowed to keep, a byte of content, or the token.
 /// </summary>
@@ -45,6 +49,7 @@ public sealed class EgressListener : BackgroundService
     private readonly EgressWindows _windows;
     private readonly EgressPeers _peers;
     private readonly GuardedConnector _connector;
+    private readonly GitHttpBroker _git;
     private readonly EgressOptions _options;
     private readonly AttemptCap _cap;
     private readonly TimeProvider _time;
@@ -58,13 +63,14 @@ public sealed class EgressListener : BackgroundService
     private DateTimeOffset? _unreadableLoggedAt;
 
     public EgressListener(EgressWindows windows, EgressPeers peers, IHostResolver resolver, GuardFloor floor, EgressDial dial,
-        IOptions<EgressOptions> options, TimeProvider time, ILogger<EgressListener> logger)
+        IOptions<EgressOptions> options, TimeProvider time, ILogger<EgressListener> logger, GitHttpBroker git)
     {
         _windows = windows;
         _peers = peers;
         _options = options.Value;
         _time = time;
         _log = logger;
+        _git = git;
         _connector = new GuardedConnector(resolver, NoAllowedHosts, dial.OpenAsync, floor, ipv4Only: true);
         _cap = new AttemptCap(_options.AttemptsPerSecond, _options.AttemptBurst, time);
     }
@@ -140,6 +146,18 @@ public sealed class EgressListener : BackgroundService
                 return;
             }
 
+            // A plain-http request to a registered Git provider's host that the lease intersection admitted is brokered, not
+            // dialled: the transport-level OK releases the request head the sandbox is holding (validating before it would
+            // deadlock, since the sandbox waits for the answer before forwarding the head), and the broker reads, checks, opens,
+            // signs, and relays one smart-HTTP request. The OK means admitted, not validated, signed, or reached. CONNECT and
+            // everything else keep the dial/answer/relay path below, byte for byte.
+            if (connection.Git is not null)
+            {
+                await AnswerAsync(client, EgressAnswer.Ok, stopping);
+                await _git.ServeAsync(client, connection, TimeSpan.FromSeconds(_options.IdleSeconds), stopping);
+                return;
+            }
+
             var (upstream, answer) = await DialAsync(connection, preamble, stopping);
             await using (upstream)
             {
@@ -176,6 +194,9 @@ public sealed class EgressListener : BackgroundService
         }
         catch (Exception e) when (!stopping.IsCancellationRequested)
         {
+            // The dial failed, its own cancellation (the connection's cut, its token is linked, or its time limit) included:
+            // Refuse records it either way - the cut's own answer when the connection was cut (GitUnavailable for a revoked
+            // Git connection, Off for the switch), the failure otherwise - so a dialling cut is never lost.
             return (null, connection.Refuse(DialRefusal(e)));
         }
         var answer = connection.Open();

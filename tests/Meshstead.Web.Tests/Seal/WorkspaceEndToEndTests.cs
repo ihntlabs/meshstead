@@ -72,7 +72,21 @@ public sealed class WorkspaceNetwork : IAsyncLifetime
         new EgressDial(DialAsync),
         Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token }),
         TimeProvider.System,
-        NullLogger<EgressListener>.Instance);
+        NullLogger<EgressListener>.Instance,
+        new Meshstead.Tools.Git.GitHttpBroker(new UnreachedGitUpstream(), TimeProvider.System));
+
+    private sealed class RefusingHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            throw new HttpRequestException("the test upstream is never reached");
+    }
+
+    /// <summary>The broker's upstream for this rig: nothing here connects a Git provider, so the broker path never activates;
+    /// if it ever did, the exchange fails closed as an unreachable upstream rather than reaching anything real.</summary>
+    private sealed class UnreachedGitUpstream : Meshstead.Tools.Git.IGitUpstreamTransport
+    {
+        public HttpMessageHandler Create() => new RefusingHandler();
+    }
 
     private async ValueTask<Stream> DialAsync(IPEndPoint endpoint, CancellationToken ct)
     {
@@ -187,38 +201,14 @@ public sealed class TestIndex : IAsyncDisposable
     }
 
     /// <summary>
-    /// A CA and a server certificate for the index's name, with the extensions Python's strict verification (3.13) asks for: a critical
-    /// CA basic constraint and key usage on the CA, and on the server a subject alternative name, an authority key identifier and the
-    /// server-auth usage.
+    /// A CA and a server certificate for the index's name (the shared helper <see cref="TestCertificates"/>), with the extensions
+    /// Python's strict verification (3.13) asks for: a critical CA basic constraint and key usage on the CA, and on the server a
+    /// subject alternative name, an authority key identifier and the server-auth usage.
     /// </summary>
     private static (X509Certificate2 Server, string CaPem) Certificates()
     {
-        var from = DateTimeOffset.UtcNow.AddDays(-1);
-        var until = DateTimeOffset.UtcNow.AddDays(2);
-        using var caKey = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var caRequest = new CertificateRequest("CN=Meshstead test CA", caKey, HashAlgorithmName.SHA256);
-        caRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-        caRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, true));
-        caRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(caRequest.PublicKey, false));
-        using var ca = caRequest.CreateSelfSigned(from, until);
-
-        using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest("CN=" + WorkspaceNetwork.IndexHost, key, HashAlgorithmName.SHA256);
-        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
-        var names = new SubjectAlternativeNameBuilder();
-        names.AddDnsName(WorkspaceNetwork.IndexHost);
-        request.CertificateExtensions.Add(names.Build());
-        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
-        request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, true, false));
-        var serial = RandomNumberGenerator.GetBytes(16);
-        serial[0] &= 0x7f;
-        using var issued = request.Create(ca, from, until, serial);
-        using var withKey = issued.CopyWithPrivateKey(key);
-        // Through PKCS#12, so the key is one Kestrel's TLS can use on every platform.
-        var server = X509CertificateLoader.LoadPkcs12(withKey.Export(X509ContentType.Pkcs12), null);
-        return (server, ca.ExportCertificatePem());
+        var issued = TestCertificates.For(WorkspaceNetwork.IndexHost);
+        return (issued.Server, issued.CaPem);
     }
 
     /// <summary>A pure-Python wheel with a full RECORD, as a build tool writes one.</summary>
