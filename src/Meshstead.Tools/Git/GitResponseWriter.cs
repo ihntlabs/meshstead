@@ -11,8 +11,8 @@ namespace Meshstead.Tools.Git;
 /// local interim <c>100 Continue</c>). A declared length is preserved exactly and read exactly - a short upstream end leaves the
 /// response incomplete, never completed. A chunked response is re-chunked, its terminating zero written only after a clean end. A
 /// body with neither framing is refused as a fixed 502, because close-delimited output is not an option: the sandbox relay would
-/// turn the close into a clean workspace end, so an unframed truncation would look complete. A same-provider <c>Location</c> is
-/// rewritten to the workspace transport prefix so Git's follow-up is checked and signed afresh; an off-provider one passes
+/// turn the close into a clean workspace end, so an unframed truncation would look complete. A <c>Location</c> at a host the caller
+/// names is rewritten to the workspace transport prefix so the follow-up is checked and signed afresh; any other passes
 /// unchanged and never inherits the credential. After the final response the caller shuts the send side and drains a bounded
 /// amount (see <see cref="DrainAsync"/>).
 /// </summary>
@@ -58,12 +58,19 @@ public sealed class GitResponseWriter
         await WriteAllAsync(workspace, [.. head, .. body], ct);
     }
 
+    /// <summary>The final response of a Git request: a <c>Location</c> at the provider's Git host is rewritten to the workspace's transport.</summary>
+    public Task<EgressEnd> WriteAsync(HttpResponseMessage upstream, Uri upstreamUri, Stream workspace, CancellationToken ct) =>
+        WriteAsync(upstream, upstreamUri, workspace, HttpMethod.Get, uri => string.Equals(uri.Host, _gitHost, StringComparison.OrdinalIgnoreCase), ct);
+
     /// <summary>
     /// Writes <paramref name="upstream"/>'s final response to <paramref name="workspace"/>: <see cref="EgressEnd.Closed"/> on a
     /// clean or truncated completion, <see cref="EgressEnd.Idle"/> when the upstream stalled past the idle limit. A cancellation
     /// of <paramref name="ct"/> (a cut, the command stopping) propagates: the caller ends the exchange, never a complete response.
+    /// <paramref name="method"/> is the request's: a <c>HEAD</c>'s answer has no body, whatever framing it names.
+    /// <paramref name="rewriteLocationTo"/> says which hosts a <c>Location</c> is rewritten for; null rewrites none.
     /// </summary>
-    public async Task<EgressEnd> WriteAsync(HttpResponseMessage upstream, Uri upstreamUri, Stream workspace, CancellationToken ct)
+    public async Task<EgressEnd> WriteAsync(HttpResponseMessage upstream, Uri upstreamUri, Stream workspace, HttpMethod method,
+        Func<Uri, bool>? rewriteLocationTo, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(upstream);
         ArgumentNullException.ThrowIfNull(upstreamUri);
@@ -71,7 +78,9 @@ public sealed class GitResponseWriter
 
         var status = (int)upstream.StatusCode;
         var bodyless = status is >= 100 and < 200 or 204 or 304;
+        // A HEAD's length is the one its GET would have: it stays in the head, and no body follows it.
         long? declared = bodyless ? null : upstream.Content.Headers.ContentLength;
+        bodyless |= method == HttpMethod.Head;
         var chunked = !bodyless && declared is null && upstream.Headers.TransferEncodingChunked == true;
         if (!bodyless && declared is null && !chunked)
         {
@@ -99,7 +108,8 @@ public sealed class GitResponseWriter
             if (IsHopByHop(name) || nominated?.Contains(name) == true) continue;
             foreach (var value in values)
                 head.Append(name).Append(": ").Append(string.Equals(name, "Location", StringComparison.OrdinalIgnoreCase)
-                    ? RewriteLocation(value, upstreamUri)
+                    && rewriteLocationTo is not null
+                    ? RewriteLocation(value, upstreamUri, rewriteLocationTo)
                     : value).Append("\r\n");
         }
         if (upstream.Content is { } content)
@@ -224,21 +234,18 @@ public sealed class GitResponseWriter
     }
 
     /// <summary>
-    /// A same-provider <paramref name="location"/>, relative or absolute, as the workspace transport prefix
-    /// (<c>http://host:443/</c>) so Git's follow-up reaches the broker and is checked and signed afresh; anything else -
+    /// A <paramref name="location"/> at a host <paramref name="rewriteTo"/> takes, relative or absolute, as the workspace transport prefix
+    /// (<c>http://host:443/</c>) so the follow-up reaches the broker and is checked and signed afresh; anything else -
     /// another host, another scheme, a userinfo, another port - passes unchanged and never inherits the credential.
     /// </summary>
-    internal static string RewriteLocation(string location, Uri upstreamUri, string gitHost)
+    internal static string RewriteLocation(string location, Uri upstreamUri, Func<Uri, bool> rewriteTo)
     {
         if (!Uri.TryCreate(upstreamUri, location, out var resolved)) return location;
         if (resolved.Scheme != Uri.UriSchemeHttps) return location;
-        if (!string.Equals(resolved.Host, gitHost, StringComparison.OrdinalIgnoreCase)) return location;
         if (!string.IsNullOrEmpty(resolved.UserInfo) || resolved.Port != 443) return location;
+        if (!rewriteTo(resolved)) return location;
         return $"http://{resolved.Host}:443{resolved.PathAndQuery}{resolved.Fragment}";
     }
-
-    private string RewriteLocation(string location, Uri upstreamUri) =>
-        RewriteLocation(location, upstreamUri, _gitHost);
 
     private static bool IsHopByHop(string name)
     {
