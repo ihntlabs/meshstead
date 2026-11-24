@@ -373,8 +373,8 @@ public sealed class VmEgressTests(KvmFixture kvm, ITestOutputHelper output)
     /// No command the agent starts holds the listener on 127.0.0.1:3128: a 10001 command and a root command each look at their own
     /// descriptors (<c>/proc/$$/fd</c>) for the socket of the LISTEN entry of port 3128. A command that held it could <c>accept()</c>
     /// the proxy connections of every other command (in a room, other people's). This is the production path whole: the agent's first
-    /// descriptor made at boot is 3, the forwarder's, so the listener is moved to 4 as a close-on-exec copy and handed on only to the
-    /// forwarder (which the row's control shows: the agent holds it on 4, and the forwarder's pid holds it on 3).
+    /// descriptor made at boot is 3, the forwarder's, so the listener is moved to 5 as a close-on-exec copy and handed on only to the
+    /// forwarder (which the row's control shows: the agent holds it on 5, past both of the forwarder's numbers, and the forwarder's pid holds it on 3).
     /// </summary>
     [Fact]
     public async Task no_command_inherits_the_listener()
@@ -392,6 +392,17 @@ public sealed class VmEgressTests(KvmFixture kvm, ITestOutputHelper output)
             await Task.Delay(100);
         }
         var root = await vm.ShAsync(ExecUser.Root, Probe);
+        // The same for the socket file's listener: its inode is the one /proc/net/unix lists at the path in the listening state.
+        const string SocketProbe = "inode=$(awk '$8 == \"/run/meshstead/egress.sock\" && $4 == \"00010000\" { print $7 }' /proc/net/unix); echo \"inode $inode\"; "
+            + "echo \"held $(ls -l /proc/$$/fd | grep -c \"socket:\\[$inode\\]\")\"; ";
+        var agentSocket = await vm.ShAsync(ExecUser.Agent, SocketProbe);
+        var rootSocket = await vm.ShAsync(ExecUser.Root, SocketProbe
+            + "for p in /proc/[0-9]*; do for f in $p/fd/*; do [ \"$(readlink \"$f\")\" = \"socket:[$inode]\" ] && echo \"holder $(stat -c %u $p) ${f##*/}\"; done; done 2>/dev/null | sort");
+        Parse.After(agentSocket.Stdout, "inode").ShouldNotBeEmpty("the precondition: the socket file is listening");
+        Parse.After(agentSocket.Stdout, "held").ShouldBe("0", "a 10001 command inherited the socket's listener");
+        Parse.After(rootSocket.Stdout, "held").ShouldBe("0", "a root command inherited the socket's listener");
+        rootSocket.Stdout.Split('\n').Where(l => l.StartsWith("holder ", StringComparison.Ordinal)).ToList().ShouldBe(["holder 0 6", "holder 10002 4"],
+            "the precondition: the agent holds the socket's listener off the forwarder's numbers, and the forwarder has it on 4");
         var holders = await vm.ShAsync(ExecUser.Root, "inode=$(awk '$2 == \"0100007F:0C38\" && $4 == \"0A\" { print $10 }' /proc/net/tcp); "
             + "for p in /proc/[0-9]*; do for f in $p/fd/*; do [ \"$(readlink \"$f\")\" = \"socket:[$inode]\" ] && echo \"holder $(stat -c %u $p) ${f##*/}\"; done; done 2>/dev/null | sort");
 
@@ -399,10 +410,78 @@ public sealed class VmEgressTests(KvmFixture kvm, ITestOutputHelper output)
         Parse.After(agent.Stdout, "inode").ShouldNotBeEmpty("the precondition: the forwarder's port is listening");
         Parse.After(agent.Stdout, "held").ShouldBe("0", "a 10001 command inherited the listener");
         Parse.After(root.Stdout, "held").ShouldBe("0", "a root command inherited the listener");
-        // The control: the agent (root) holds the listener on 4, the forwarder (10002) on 3, and nothing else does. A boot where the
+        // The control: the agent (root) holds the listener on 5, the forwarder (10002) on 3, and nothing else does. A boot where the
         // agent's listener is not made on 3 would no longer take the move path this row is for.
-        holders.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList().ShouldBe(["holder 0 4", "holder 10002 3"],
+        holders.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).ToList().ShouldBe(["holder 0 5", "holder 10002 3"],
             "the precondition: the listener is moved off descriptor 3 in the agent, and the forwarder has it on 3");
+    }
+
+    /// <summary>
+    /// A container has the workspace's network socket as a file, and so has a VM: the agent's own, at the same path, in a person's machine and
+    /// a room's. It is root's, and a room's command can neither remove nor replace it; a request down it reaches the core with the machine's
+    /// key, before and after the forwarder is killed; and what a client is connected to is always the agent's listener, never a command's.
+    /// </summary>
+    [Theory]
+    [InlineData(MachineKind.Person)]
+    [InlineData(MachineKind.Room)]
+    public async Task a_vm_has_the_network_socket_a_container_has(MachineKind kind)
+    {
+        kvm.RequireOrSkip();
+        await using var core = new StubCore();
+        await using var rig = await VmRig.KvmAsync(kvm, change: s => s.EgressCore = core.Address);
+        var key = VmRig.NewKey(kind);
+        const string Ask = "curl -s -S --max-time 30 --unix-socket /run/meshstead/egress.sock -w '\\nstatus %{http_code}\\n'";
+
+        var run = await rig.RunAsync(key, $$"""
+            stat -c '%a %U %F' /run/meshstead/egress.sock
+            stat -c '%a %U %F' /run/meshstead
+            {{Ask}} http://before.test/x
+            python3 -I -c '
+            import socket, struct
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect("/run/meshstead/egress.sock")
+            pid, uid, gid = struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+            print("peer", uid, open("/proc/%d/comm" % pid).read().strip())
+            '
+            rm -f /run/meshstead/egress.sock 2>/dev/null && echo removed
+            mv /run/meshstead/egress.sock /tmp/x 2>/dev/null && echo moved
+            ln -sf /tmp/x /run/meshstead/egress.sock 2>/dev/null && echo linked
+            chmod 0600 /run/meshstead/egress.sock 2>/dev/null && echo chmodded
+            python3 -I -c '
+            import socket
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            try:
+                s.bind("/run/meshstead/egress.sock")
+                print("bound")
+            except OSError as e:
+                print("bind", e.errno)
+            '
+            stat -c '%a %U %F' /run/meshstead/egress.sock
+            """);
+
+        Fact($"socket {kind}: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
+        run.Stdout.ShouldBe("666 root socket\n755 root directory\nreached before.test\nstatus 200\npeer 0 guest-agent\nbind 98\n666 root socket\n", run.Stderr);
+
+        // A room's command has no root of its own to kill the forwarder with: the host does it in both machines, the service's own way.
+        var killed = await rig.RootAsync("""
+            old=$(pgrep -u 10002 -o)
+            kill -9 "$old"
+            for t in $(seq 200); do
+              new=$(pgrep -u 10002 -o)
+              [ -n "$new" ] && [ "$new" != "$old" ] && break
+              sleep 0.05
+            done
+            echo "pids $old $new"
+            """);
+        var pids = Parse.After(killed, "pids").Split(' ');
+        pids.Length.ShouldBe(2, "control: a forwarder ran after the kill: " + killed);
+        pids[1].ShouldNotBe(pids[0], "control: the forwarder was started again");
+        var after = await rig.RunAsync(key, $"{Ask} http://after.test/; {Curl} http://proxied.test/");
+
+        after.Stdout.ShouldBe("reached after.test\nstatus 200\nreached proxied.test\nstatus 200\n", after.Stderr);
+        core.Preambles.Select(p => (p.Key, p.Kind, p.Host, p.Port)).ToList().ShouldBe(
+            [(key, EgressKind.Http, "before.test", 443), (key, EgressKind.Http, "after.test", 443), (key, EgressKind.Http, "proxied.test", 80)]);
+        rig.Audit().ShouldBeEmpty();
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -540,8 +619,8 @@ internal sealed class StubCore : IAsyncDisposable
 /// (<see cref="Forwarder.Listen"/>, here on a port of the kernel's choosing), so the rows see what production makes: close-on-exec,
 /// and never on the forwarder's descriptor. What each row pins:
 /// <list type="bullet">
-/// <item>The spawn row: the child finds the listener on descriptor 3 (the <c>dup2</c>), and the agent's own number is closed in it: the
-/// listener is close-on-exec from <c>socket()</c> (not the move). Its environment is exactly the forwarder's three variables, its
+/// <item>The spawn row: the child finds the listeners on descriptors 3 and 4 (the <c>dup2</c>s), and the agent's own numbers are closed in it:
+/// each is close-on-exec from <c>socket()</c> (not the move). Its environment is exactly the forwarder's four variables, its
 /// cwd is <c>/</c>, no signal is blocked or ignored.</item>
 /// <item>The move row: a listener that is on the forwarder's descriptor is moved off it as a close-on-exec copy. This is the path the
 /// agent takes at boot, where the first descriptor made is 3, which a test process cannot arrange: the move is tested on its own
@@ -556,38 +635,45 @@ public sealed class ForwarderSpawnTests
     private const int FD_CLOEXEC = 1;
 
     [Fact]
-    public void the_forwarder_gets_the_listener_on_descriptor_3_and_only_its_variables()
+    public void the_forwarder_gets_its_listeners_on_descriptors_3_and_4_and_only_its_variables()
     {
         var fd = Forwarder.Listen(0);
+        var path = Path.Combine(Path.GetTempPath(), "mstest-sock-" + Guid.NewGuid().ToString("N")[..8]);
+        var socket = Forwarder.ListenUnix(path);
         try
         {
-            fd.ShouldNotBe(Forwarder.ListenerFd, "the precondition: the listener is not on the forwarder's descriptor already");
-            SpawnAndRead(fd);
+            fd.ShouldNotBeOneOf(Forwarder.ListenerFd, Forwarder.SocketFd);
+            socket.ShouldNotBeOneOf(Forwarder.ListenerFd, Forwarder.SocketFd);
+            SpawnAndRead(fd, socket);
         }
         finally
         {
             _ = Native.close(fd);
+            _ = Native.close(socket);
+            File.Delete(path);
         }
     }
 
-    private static void SpawnAndRead(int fd)
+    private static void SpawnAndRead(int fd, int socket)
     {
         var output = Path.Combine(Path.GetTempPath(), "mstest-spawn-" + Guid.NewGuid().ToString("N")[..8]);
         try
         {
             var script = $"exec > {output} 2>&1; echo \"cwd $(pwd)\"; tr '\\0' '\\n' < /proc/$$/environ | sed 's/^/env /'; "
-                + $"echo \"fd3 $(readlink /proc/$$/fd/3)\"; [ -e /proc/$$/fd/{fd} ] && echo 'own open' || echo 'own closed'; "
+                + $"echo \"fd3 $(readlink /proc/$$/fd/3)\"; echo \"fd4 $(readlink /proc/$$/fd/4)\"; "
+                + $"[ -e /proc/$$/fd/{fd} ] || [ -e /proc/$$/fd/{socket} ] && echo 'own open' || echo 'own closed'; "
                 + "awk '/^Sig(Blk|Ign):/ { print $1, $2 }' /proc/$$/status";
 
-            var pid = Forwarder.Spawn(["/bin/sh", "-c", script], Forwarder.Environment, fd);
+            var pid = Forwarder.Spawn(["/bin/sh", "-c", script], Forwarder.Environment, fd, socket);
             pid.ShouldBeGreaterThan(0, "the child did not start");
             Forwarder.Wait(pid);
 
             var text = File.ReadAllText(output);
             Parse.After(text, "fd3").ShouldBe(new FileInfo($"/proc/self/fd/{fd}").LinkTarget, "the child's descriptor 3 is not the listener: " + text);
-            Parse.After(text, "own").ShouldBe("closed", "the listener is open in the child on the agent's own number too");
+            Parse.After(text, "fd4").ShouldBe(new FileInfo($"/proc/self/fd/{socket}").LinkTarget, "the child's descriptor 4 is not the socket's listener: " + text);
+            Parse.After(text, "own").ShouldBe("closed", "a listener is open in the child on the agent's own number too");
             text.Split('\n').Where(l => l.StartsWith("env ", StringComparison.Ordinal)).Select(l => l[4..]).ToList()
-                .ShouldBe(["MESHSTEAD_EGRESS_LISTEN_FD=3", "MESHSTEAD_EGRESS_VSOCK=2:3128", "LC_ALL=C"], "the child's environment is not exactly the forwarder's");
+                .ShouldBe(["MESHSTEAD_EGRESS_LISTEN_FD=3", "MESHSTEAD_EGRESS_SOCKET_FD=4", "MESHSTEAD_EGRESS_VSOCK=2:3128", "LC_ALL=C"], "the child's environment is not exactly the forwarder's");
             Parse.After(text, "cwd").ShouldBe("/");
             Parse.After(text, "SigBlk:").ShouldBe("0000000000000000", "the child starts with signals blocked");
             Parse.After(text, "SigIgn:").ShouldBe("0000000000000000", "the child starts with signals ignored");
@@ -635,6 +721,49 @@ public sealed class ForwarderSpawnTests
         finally
         {
             _ = Native.close(moved >= 0 ? moved : fd);
+        }
+    }
+
+    /// <summary>
+    /// The socket file's listener, as the agent makes it: a listening stream socket at the path, anyone's to connect to, close-on-exec, and a
+    /// path that is taken ends the agent rather than being replaced or retried.
+    /// </summary>
+    [Fact]
+    public void the_socket_is_made_for_everyone_close_on_exec_and_a_taken_path_ends_the_agent()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "mstest-sock-" + Guid.NewGuid().ToString("N")[..8]);
+        var fd = Forwarder.ListenUnix(path);
+        try
+        {
+            File.GetUnixFileMode(path).ShouldBe((UnixFileMode)Convert.ToInt32("666", 8));
+            (Native.fcntl(fd, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC, "a command the agent starts would inherit the socket's listener");
+            using (var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
+                client.Connect(new UnixDomainSocketEndPoint(path));
+            Should.Throw<IOException>(() => Forwarder.ListenUnix(path), "control: the path is taken");
+            Should.Throw<IOException>(() => Forwarder.Start(Heads.ForThisMachine(), 0, path), "the agent went on without its socket");
+            Should.Throw<IOException>(() => Forwarder.ListenUnix("/tmp/" + new string('x', 108)), "a path longer than an address holds was cut short");
+        }
+        finally
+        {
+            _ = Native.close(fd);
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>A listener on either of the forwarder's descriptors is moved past both, so neither <c>dup2</c> can take the other's source.</summary>
+    [Fact]
+    public void a_listener_is_moved_past_every_descriptor_it_must_not_be_on()
+    {
+        var fd = Forwarder.Listen(0);
+        var moved = Forwarder.OffTarget(fd, fd, fd + 7);
+        try
+        {
+            moved.ShouldBeGreaterThan(fd + 7);
+            (Native.fcntl(moved, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC);
+        }
+        finally
+        {
+            _ = Native.close(moved);
         }
     }
 

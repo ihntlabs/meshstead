@@ -807,4 +807,155 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
         Fact($"row S6: the forwarder held 3128 again {clock.ElapsedMilliseconds} ms after the kill ({after})");
         after.ShouldBe("holder 10002", "the forwarder was not started again within 3 s");
     }
+
+    /// <summary>The image's own forwarder, in a process of the test's: another port and upstream, the listeners handed over as the agent hands them.</summary>
+    private const string ForwarderHarness = """
+        import atexit, importlib.util, os, signal, socket, sys, threading, time
+        spec = importlib.util.spec_from_file_location("egress", "/usr/local/libexec/meshstead/egress.py")
+        egress = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(egress)
+        base = "/tmp/fwd-%d" % os.getpid()
+        os.mkdir(base)
+        egress.LISTEN_ADDRESS = ("127.0.0.1", 3999)
+        egress.UPSTREAM_PATH = base + "/up.sock"
+        accepted = []
+        up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        up.bind(egress.UPSTREAM_PATH)
+        up.listen(128)
+        def serve(c):
+            while True:
+                data = c.recv(4096)
+                if not data:
+                    break
+                c.sendall(data)
+            c.close()
+        def accept():
+            while True:
+                c, _ = up.accept()
+                accepted.append(1)
+                threading.Thread(target=serve, args=(c,), daemon=True).start()
+        threading.Thread(target=accept, daemon=True).start()
+        def tcp_listener():
+            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(egress.LISTEN_ADDRESS)
+            s.listen(128)
+            return s
+        def unix_listener(listen=True, kind=socket.SOCK_STREAM):
+            path = base + "/in-%d.sock" % time.monotonic_ns()
+            s = socket.socket(socket.AF_UNIX, kind)
+            s.bind(path)
+            if listen:
+                s.listen(128)
+            return s, path
+        def start(**variables):
+            pid = os.fork()
+            if pid == 0:
+                for name in list(os.environ):
+                    if name.startswith("MESHSTEAD_EGRESS"):
+                        del os.environ[name]
+                os.environ.update({k: str(v) for k, v in variables.items()})
+                sys.stderr.flush()
+                os._exit(egress.main())
+            # A forwarder left running would hold this command's output open.
+            atexit.register(end, pid)
+            return pid
+        def end(pid):
+            try:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            except OSError:
+                pass
+        def tcp():
+            return socket.create_connection(egress.LISTEN_ADDRESS, timeout=10)
+        def unix(path):
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.settimeout(10)
+            s.connect(path)
+            return s
+        def echo(s, what=b"x"):
+            try:
+                s.sendall(what)
+                return s.recv(len(what))
+            except OSError:
+                return b""
+
+        """;
+
+    /// <summary>
+    /// Given a second listener (<c>MESHSTEAD_EGRESS_SOCKET_FD</c>), a Unix stream socket's, the forwarder relays its clients to the same
+    /// upstream as the port's, and counts both in the same 64: the 65th is closed whichever it came by. Without the variable it serves the
+    /// port alone, as it did.
+    /// </summary>
+    [Fact]
+    public async Task the_forwarder_relays_a_handed_sockets_clients_and_counts_them_in_the_same_64()
+    {
+        kvm.RequireOrSkip();
+        await using var vm = await AgentMachine.BootedAsync(kvm);
+
+        var run = await vm.PythonAsync(ExecUser.Agent, ForwarderHarness + """
+            port, (sock, path) = tcp_listener(), unix_listener()
+            start(MESHSTEAD_EGRESS_LISTEN_FD=port.fileno(), MESHSTEAD_EGRESS_SOCKET_FD=sock.fileno())
+            held = [unix(path), tcp()]
+            print("unix", echo(held[0], b"hello"))
+            print("tcp", echo(held[1], b"there"))
+            print("upstreams", len(accepted))
+            while len(held) < 64:
+                c = unix(path) if len(held) % 2 else tcp()
+                assert echo(c) == b"x", len(held)
+                held.append(c)
+            print("65th unix", echo(unix(path)))
+            print("65th tcp", echo(tcp()))
+            print("held", echo(held[0]), echo(held[-1]), len(accepted))
+            """, TimeSpan.FromSeconds(60));
+
+        Fact($"forwarder socket: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
+        run.Stdout.ShouldBe("unix b'hello'\ntcp b'there'\nupstreams 2\n65th unix b''\n65th tcp b''\nheld b'x' b'x' 64\n", run.Stderr);
+
+        var without = await vm.PythonAsync(ExecUser.Agent, ForwarderHarness + """
+            port = tcp_listener()
+            start(MESHSTEAD_EGRESS_LISTEN_FD=port.fileno())
+            print("tcp", echo(tcp(), b"there"))
+            """, TimeSpan.FromSeconds(60));
+        without.Stdout.ShouldBe("tcp b'there'\n", without.Stderr);
+    }
+
+    /// <summary>A descriptor that is not a listening Unix stream socket ends the forwarder with exit 1 and a sentence, and nothing is relayed.</summary>
+    [Fact]
+    public async Task a_handed_socket_that_is_not_a_listening_unix_stream_ends_the_forwarder()
+    {
+        kvm.RequireOrSkip();
+        await using var vm = await AgentMachine.BootedAsync(kvm);
+
+        var run = await vm.PythonAsync(ExecUser.Agent, ForwarderHarness + """
+            port = tcp_listener()
+            made = [unix_listener()[0], unix_listener(listen=False)[0], unix_listener(listen=False, kind=socket.SOCK_DGRAM)[0]]
+            rows = {
+                "listening unix stream": made[0].fileno(),
+                "not listening": made[1].fileno(),
+                "a datagram socket": made[2].fileno(),
+                "a tcp listener": port.fileno(),
+                "a file": os.open("/etc/hostname", os.O_RDONLY),
+                "no descriptor": 250,
+                "not a number": "x",
+            }
+            for name, fd in rows.items():
+                pid = start(MESHSTEAD_EGRESS_LISTEN_FD=port.fileno(), MESHSTEAD_EGRESS_SOCKET_FD=fd)
+                for _ in range(100):
+                    done, status = os.waitpid(pid, os.WNOHANG)
+                    if done:
+                        break
+                    time.sleep(0.02)
+                print(name, "exit %d" % os.waitstatus_to_exitcode(status) if done else "running")
+                if not done:
+                    os.kill(pid, 9)
+                    os.waitpid(pid, 0)
+            """, TimeSpan.FromSeconds(60));
+
+        Fact($"forwarder bad socket: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
+        run.Stdout.ShouldBe(
+            "listening unix stream running\nnot listening exit 1\na datagram socket exit 1\na tcp listener exit 1\na file exit 1\nno descriptor exit 1\nnot a number exit 1\n",
+            run.Stderr);
+        run.Stderr.ShouldContain("meshstead-egress: descriptor 250 is not a listening Unix socket");
+    }
 }

@@ -1,0 +1,41 @@
+#!/bin/sh
+# The workspace's gh. The real one is /usr/local/libexec/meshstead/gh; this stands before it on PATH and decides only which settings it
+# runs with. No real credential is here or in anything it writes: with a connected GitHub account the core signs gh's requests, which gh
+# sends as plain HTTP down the workspace's own network socket, and the token gh needs to start is one constant placeholder for everyone.
+# Root's, read-only to the agent; it is a convenience and no wall: the core decides every request whatever runs here.
+real=/usr/local/libexec/meshstead/gh
+
+# 1. The caller brought a token of their own.
+if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then exec "$real" "$@"; fi
+
+# 2. This command may use the connected account: the core signs these hosts for it.
+case ",${MESHSTEAD_SIGNED_HOSTS:-}," in
+*,api.github.com,*)
+  socket='http_unix_socket: /run/meshstead/egress.sock'
+  # A settings folder of its own, so the caller's stays as it is and always names the socket.
+  folder=${HOME:-/workspace}/.cache/meshstead-gh
+  if ! [ -d "$folder" ]; then mkdir -p "${folder%/*}" 2>/dev/null; mkdir -m 0700 "$folder" 2>/dev/null; fi
+  # A whole new file in one step: another gh may be reading this one.
+  if ! grep -q -x "$socket" "$folder/config.yml" 2>/dev/null || [ "$(grep -c '^http_unix_socket' "$folder/config.yml")" != 1 ]; then
+    new=$folder/config.yml.$$
+    { { [ ! -f "$folder/config.yml" ] || sed -e '/^http_unix_socket/d' -e '$a\' "$folder/config.yml"; } && printf '%s\n' "$socket"; } > "$new" 2>/dev/null \
+      && mv -f "$new" "$folder/config.yml" 2>/dev/null || {
+        echo "gh's settings folder $folder can't be used." >&2
+        exit 1
+      }
+  fi
+  GH_TOKEN=meshstead-placeholder GH_CONFIG_DIR=$folder GH_NO_UPDATE_NOTIFIER=1 GH_TELEMETRY=false
+  export GH_TOKEN GH_CONFIG_DIR GH_NO_UPDATE_NOTIFIER GH_TELEMETRY
+  exec "$real" "$@"
+  ;;
+esac
+
+# 3. A login of the caller's own, or a command that needs no account.
+if [ -s "${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/workspace}/.config}/gh}/hosts.yml" ]; then exec "$real" "$@"; fi
+case "${1:-help}" in
+--version | version | --help | help | auth | config | alias | completion) exec "$real" "$@" ;;
+esac
+
+# 4. There is no account for this command. One sentence for the two cases the sandbox cannot tell apart.
+echo "GitHub isn't available to this command. The person you're answering may not have connected it (Settings > Connections), or this message can't use it. Don't ask for a token here." >&2
+exit 4

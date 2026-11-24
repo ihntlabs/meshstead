@@ -75,6 +75,27 @@ RUN set -eu; \
     chmod 0755 /usr/local/bin/mise; \
     mise --version
 
+# gh, GitHub's command line, as a release archive checked against its published SHA-256 (the release's gh_<version>_checksums.txt, trust on
+# first use as above). It is not on PATH: workspace/gh, copied below, stands there and runs it with the settings a workspace needs.
+ARG GH_VERSION=2.105.0
+ARG GH_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+ARG GH_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) sum="$GH_SHA256_AMD64" ;; \
+      arm64) sum="$GH_SHA256_ARM64" ;; \
+      *) echo "no gh build for this architecture" >&2; exit 1 ;; \
+    esac; \
+    mkdir /tmp/gh; \
+    curl -fsSL -o /tmp/gh/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+    echo "${sum}  /tmp/gh/gh.tar.gz" | sha256sum -c -; \
+    tar -C /tmp/gh -xzf /tmp/gh/gh.tar.gz --strip-components=2 "gh_${GH_VERSION}_linux_${arch}/bin/gh"; \
+    install -D -o 0 -g 0 -m 0755 /tmp/gh/gh /usr/local/libexec/meshstead/gh; \
+    rm -rf /tmp/gh; \
+    GH_NO_UPDATE_NOTIFIER=1 GH_TELEMETRY=false GH_CONFIG_DIR=/tmp/gh-config /usr/local/libexec/meshstead/gh --version; \
+    rm -rf /tmp/gh-config /root/.local /root/.config /root/.cache
+
 # Rootless Podman, for containers inside a person's machine: nothing runs it unless an admin turns containers on for the agent,
 # and the sandbox service then makes that machine with the flags it needs. After the toolchains and the downloads above, so a
 # change here rebuilds none of them; before the package list below, which must follow every install. netavark is one of podman's own Depends, named so apt
@@ -116,6 +137,7 @@ COPY workspace/hosts /etc/hosts
 COPY workspace/hostname /etc/hostname
 COPY workspace/npmrc /usr/local/etc/npmrc
 COPY workspace/pip.conf /etc/pip.conf
+COPY --chown=0:0 --chmod=0755 workspace/gh /usr/local/bin/gh
 RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
       /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \

@@ -106,6 +106,40 @@ public sealed class ExecEnvironmentTests(PodmanFixture podman) : IAsyncLifetime
         _core.Preambles.ShouldBeEmpty();
     }
 
+    /// <summary>
+    /// The workspace's own network socket takes a request as a client sends it down a socket - a path and its Host - in a room's container and
+    /// in a person's: it reaches the core as plain HTTP for that host on 443, its head passed on as it came. The folder it is in is
+    /// read-only, so a command cannot remove or replace it; a person's, who has root there, cannot either.
+    /// </summary>
+    [Theory]
+    [InlineData("shared", "")]
+    [InlineData("private", "sudo -n ")]
+    public async Task a_request_down_the_workspaces_socket_reaches_the_core_and_its_folder_cannot_be_written(string kind, string root)
+    {
+        var key = PodmanFixture.NewKey(kind);
+
+        var run = PostRun(key, $$"""
+            curl -s -S --max-time 30 --unix-socket /run/meshstead/egress.sock -H 'X-Marker: kept' http://api.example.com/user?per_page=1
+            echo "status $?"
+            {{root}}rm -f /run/meshstead/egress.sock 2>/dev/null && echo removed
+            {{root}}touch /run/meshstead/x 2>/dev/null && echo written
+            stat -c '%a %F' /run/meshstead/egress.sock
+            """);
+
+        var core = await _core.Tunnels.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(90));
+        var head = await ReadHeadAsync(core);
+        await core.WriteAsync("HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\nok\n"u8.ToArray());
+        await core.DisposeAsync();
+
+        head.ShouldStartWith("GET /user?per_page=1 HTTP/1.1\r\nHost: api.example.com\r\n");
+        head.ShouldContain("\r\nX-Marker: kept\r\n");
+        _core.Preambles.ShouldHaveSingleItem().ShouldEndWith($" {key} HTTP api.example.com 443\n");
+        using var response = await run.WaitAsync(TimeSpan.FromSeconds(90));
+        response.StatusCode.ShouldBe(System.Net.HttpStatusCode.OK, await response.Content.ReadAsStringAsync());
+        var result = await response.Content.ReadFromJsonAsync<RunResult>();
+        result.Stdout.ShouldBe("ok\nstatus 0\n666 socket\n", result.Stderr);
+    }
+
     private Task<HttpResponseMessage> PostRun(string key, string command) =>
         _client.PostAsJsonAsync($"/v1/workspaces/{key}/runs",
             new RunRequest(command, null, 120, GitTransports: [new GitTransport("github", "github.com")]));
