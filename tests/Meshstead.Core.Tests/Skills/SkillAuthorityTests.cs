@@ -78,17 +78,21 @@ public class SkillAuthorityTests
         {
             SkillAuthority.MayUndo(skill, change, room, inRoom).ShouldBeTrue("undo, a person in the room");
             SkillAuthority.MayErase(skill, room, inRoom).ShouldBeTrue("erase, a person in the room");
+            SkillAuthority.MayEdit(skill, room, inRoom).ShouldBeTrue("edit, a person in the room");
         }
 
         foreach (var outside in new[] { AdminPerson, OutsiderPerson })
         {
             SkillAuthority.MayUndo(skill, change, room, outside).ShouldBeFalse($"undo, {outside.Role} not in the room");
             SkillAuthority.MayErase(skill, room, outside).ShouldBeFalse($"erase, {outside.Role} not in the room");
+            SkillAuthority.MayEdit(skill, room, outside).ShouldBeFalse($"edit, {outside.Role} not in the room");
         }
 
         // The agent's own skill is erased by an admin only.
         SkillAuthority.MayErase(Own(), null, AdminPerson).ShouldBeTrue("an admin erases an agent's own skill");
         SkillAuthority.MayErase(Own(), null, MemberPerson).ShouldBeFalse("a member does not");
+        SkillAuthority.MayEdit(Own(), null, AdminPerson).ShouldBeTrue("an admin edits an agent's own skill");
+        SkillAuthority.MayEdit(Own(), null, MemberPerson).ShouldBeFalse("a member does not");
     }
 
     [Fact]

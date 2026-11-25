@@ -6,7 +6,7 @@ using Meshstead.Rooms;
 namespace Meshstead.Skills;
 
 /// <summary>The act a gate is asked about. (Undo has its own gate: <see cref="SkillStore.ChangeTargetAsync"/>.)</summary>
-public enum SkillAct { Share, Erase }
+public enum SkillAct { Share, Erase, Edit }
 
 /// <summary>What a gate decided about a person acting on a skill: a 404 (they may not see it), a 403 (they may see it and not act), or on.</summary>
 public enum SkillGate { Allowed, Forbidden, NotFound }
@@ -29,17 +29,24 @@ public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Ro
 public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous, Skill? Holder, SkillVersion? HolderCurrent, int Count)
 {
     public static SkillActReads None { get; } = new(null, null, null, null, 0);
+
+    /// <summary>The display names of the org's people, for the specifics check of an Edit.</summary>
+    public IReadOnlyCollection<string> People { get; init; } = [];
 }
 
-/// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, or is a conflict.</summary>
-public enum SkillActResult { Done, NotFound, Conflict }
+/// <summary>What a person's Edit changes: null leaves a thing as it is. <see cref="Files"/> are the files it changes, each by a path the skill has.</summary>
+public sealed record SkillEdit(string? Description, string? Body, string? Note, IReadOnlyList<SkillFile>? Files);
 
-/// <summary>An act's answer. <see cref="Title"/> is the conflict's sentence (a <see cref="SkillCopy"/> constant).</summary>
+/// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, is a conflict, or breaks a rule.</summary>
+public enum SkillActResult { Done, NotFound, Conflict, Invalid }
+
+/// <summary>An act's answer. <see cref="Title"/> is the conflict's or the rule's sentence (a <see cref="SkillCopy"/> constant).</summary>
 public sealed record SkillActAnswer(SkillActResult Result, string? Title = null)
 {
     public static SkillActAnswer Done { get; } = new(SkillActResult.Done);
     public static SkillActAnswer NotFound { get; } = new(SkillActResult.NotFound);
     public static SkillActAnswer Conflict(string title) => new(SkillActResult.Conflict, title);
+    public static SkillActAnswer Invalid(string title) => new(SkillActResult.Invalid, title);
 }
 
 /// <summary>

@@ -742,6 +742,22 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_review_over_an_edit_says_it_replaced_a_correction()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { version = 1, body = "1. Mine." }).ToUrl($"/api/skills/{skill.Id}");
+            s.StatusCodeShouldBe(204);
+        });
+        var review = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, body: "1. Its own.", evidence: SkillEvidence.AgentConclusion);
+
+        Change(await ChangesAsync(w.MemberA), review.Id).GetProperty("replacedCorrection").GetBoolean().ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task a_change_row_says_which_tier_it_came_from()
     {
         var w = await f.SkillWorldAsync();

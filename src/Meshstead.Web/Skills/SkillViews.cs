@@ -11,7 +11,7 @@ namespace Meshstead.Web.Skills;
 /// (else null), and the kinds of specifics its last check found, in words.
 /// </summary>
 public sealed record SkillRow(Guid Id, string Name, string Description, string Reach, Guid? RoomId, string? RoomName, bool Private, bool Imported,
-    int Version, DateTimeOffset LastChangeAt, bool CanShare, bool CanDelete, int? SharedVersion, IReadOnlyList<string> Kinds);
+    int Version, DateTimeOffset LastChangeAt, bool CanShare, bool CanDelete, bool CanEdit, int? SharedVersion, IReadOnlyList<string> Kinds);
 
 /// <summary>A skill shipped with Meshstead: its name and description (no page of its own).</summary>
 public sealed record BundledRow(string Name, string Description);
@@ -74,6 +74,7 @@ internal static class SkillViews
         return new SkillRow(skill.Id, skill.Name, skill.Description, inRoom ? "room" : "agent", inRoom ? reach.Room : null,
             room is { Kind: Meshstead.Rooms.RoomKind.Shared } ? room.Name : null, room is { Kind: Meshstead.Rooms.RoomKind.Private }, skill.Imported,
             skill.Version, skill.UpdatedAt, SkillAuthority.MayShare(skill, room, caller), SkillAuthority.MayErase(skill, room, caller),
+            SkillAuthority.MayEdit(skill, room, caller),
             listed.SharedVersion, [.. skill.FindingKinds.Distinct().Select(k => SkillSpecifics.Words([k]))]);
     }
 

@@ -189,6 +189,19 @@ public static class SkillCopy
     /// <summary>The Share route's 409 when the skill is no longer at the version the person looked at.</summary>
     public const string ChangedSinceShown = "This skill changed since you looked at it. Look again before sharing.";
 
+    // ---- the Edit route's (a person's sentences: the tools' say "Send the call again") ----
+
+    /// <summary>The 409 when the skill is no longer at the version the person opened.</summary>
+    public const string ChangedSinceOpened = "This skill changed since you opened it. Look again before saving.";
+
+    public const string EditDescription = "A description is one line of up to 200 characters.";
+
+    public const string EditBody = "The steps can't be empty, and can be at most 100 KB.";
+
+    public const string EditNote = "A note can be at most 8 KB, and only a room's skill has one.";
+
+    public const string EditFiles = "A skill's files can be at most 2 MB in all, and only the files it has can be changed.";
+
     /// <summary>
     /// The Undo route's 409 when the version before the change is no longer kept (only the newest <see cref="SkillLimits.MaxVersions"/>
     /// are). Not in the plan's copy list: written for this task, for the owner to read.

@@ -274,7 +274,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     // already has, and refuses to bring a removed shared skill back.
 
     /// <summary>
-    /// The gate of Share and Delete: reads the skill, the org as it is now and, for a room's skill, the room, and nothing else. A skill
+    /// The gate of Share, Edit and Delete: reads the skill, the org as it is now and, for a room's skill, the room, and nothing else. A skill
     /// the caller may not see (<see cref="SkillReach.Visible"/>: not in its room, off a tag rule, deleted, another org's) is
     /// <see cref="SkillGate.NotFound"/>; one they may see and may not <paramref name="act"/> on is <see cref="SkillGate.Forbidden"/>.
     /// A person's Delete is for good, so it also erases a skill the agent already removed: for Delete, a removed skill is judged as if
@@ -294,7 +294,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (!seen) return (SkillGate.NotFound, SkillActTarget.None);
 
         var room = await RoomOfAsync(q, skill, ct);
-        var may = act == SkillAct.Share ? SkillAuthority.MayShare(skill, room, caller) : SkillAuthority.MayErase(skill, room, caller);
+        var may = act switch
+        {
+            SkillAct.Share => SkillAuthority.MayShare(skill, room, caller),
+            SkillAct.Edit => SkillAuthority.MayEdit(skill, room, caller),
+            _ => SkillAuthority.MayErase(skill, room, caller),
+        };
         // A removed skill is never "forbidden", only not there (as Undo's gate answers).
         if (may) return (SkillGate.Allowed, new SkillActTarget(skill, null, room, org));
         return (skill.DeletedAt is null ? SkillGate.Forbidden : SkillGate.NotFound, SkillActTarget.None);
@@ -487,6 +492,47 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
         source.SharedVersion = source.Version;
         return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = source, Version = version, PruneThrough = Oldest(version) });
+    }
+
+    /// <summary>What an allowed Edit needs: the skill's current version, and the people's names for the check.</summary>
+    public static async Task<SkillActReads> EditReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct) =>
+        SkillActReads.None with { Current = await CurrentOfAsync(q, t.Skill!, ct), People = await NamesAsync(q, t.Skill!.OrgId, ct) };
+
+    /// <summary>
+    /// Edit: the skill with the person's words, as a new version of kind <see cref="SkillChangeKind.Patched"/> by them, checked for
+    /// specifics. The version they opened must still be the skill's. The name, the tags, the outside mark and the files' paths stay, and
+    /// an edit that changes nothing writes no version (the head is stored unchanged, so its version check still runs). This is, with
+    /// Share and Undo, the only code that writes the agent's own skills; an agent's own never has a note.
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Edit(SkillActTarget t, SkillActReads r, SkillEdit edit, int shownVersion,
+        Person by, DateTimeOffset now)
+    {
+        var skill = t.Skill!;
+        if (shownVersion != skill.Version) return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceOpened), null);
+        if (r.Current is not { } current || current.SkillId != skill.Id) return (SkillActAnswer.NotFound, null);
+        if (EditRefusal(skill, current, edit) is { } why) return (SkillActAnswer.Invalid(why), null);
+
+        var version = Built(skill, SkillChangeKind.Patched, current, edit.Note ?? current.Note, [], by, now);
+        version.Description = edit.Description?.Trim() ?? current.Description;
+        version.Body = edit.Body ?? current.Body;
+        version.Files = [.. current.Files.Select(f => edit.Files?.FirstOrDefault(e => e.Path == f.Path) ?? f)];
+        if (SameContent(version, current) && version.Note == current.Note) return (SkillActAnswer.Done, new SkillChange { Head = skill });
+
+        version.Findings = [.. SkillSpecifics.Check(version.Description, version.Body, version.Note, version.Files, r.People, version.Name)];
+        Stamp(skill, version, removed: false, now);
+        return (SkillActAnswer.Done, new SkillChange { Head = skill, Version = version, PruneThrough = Oldest(version) });
+    }
+
+    // Only what the edit says is asked of: a limit lowered since does not keep the rest from being changed.
+    private static string? EditRefusal(Skill skill, SkillVersion current, SkillEdit e)
+    {
+        static bool TooLong(string text, int bytes) => text.Contains('\0') || Encoding.UTF8.GetByteCount(text) > bytes;
+        if (e.Description is { } description && DescriptionRefusal(description) is not null) return SkillCopy.EditDescription;
+        if (e.Body is { } body && (string.IsNullOrWhiteSpace(body) || TooLong(body, SkillLimits.MaxBodyBytes))) return SkillCopy.EditBody;
+        if (e.Note is { Length: > 0 } note && (IsAgentsOwn(skill) || TooLong(note, SkillLimits.MaxNoteBytes))) return SkillCopy.EditNote;
+        if (e.Files is not { } files) return null;
+        if (files.Any(f => f?.Text is null || f.Text.Contains('\0') || current.Files.All(c => c.Path != f.Path))) return SkillCopy.EditFiles;
+        return FilesBytes(current.Files.Select(c => files.FirstOrDefault(f => f.Path == c.Path) ?? c)) > SkillLimits.MaxFilesBytes ? SkillCopy.EditFiles : null;
     }
 
     /// <summary>
@@ -735,11 +781,11 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         })];
     }
 
-    // The (skill, number) of every version backed by a person's correction among these and the versions just before the reviewer's
+    // The (skill, number) of every version that is a person's correction (one the reviewer cited, or a person's own edit) among these and the versions just before the reviewer's
     // others (Ruling 27 asks of the version before), read only for those not already here.
     private static async Task<HashSet<(Guid, int)>> CorrectionsAsync(IQuerySession q, IReadOnlyList<SkillVersion> versions, CancellationToken ct)
     {
-        var corrections = versions.Where(v => v.Evidence == SkillEvidence.PersonCorrection).Select(v => (v.SkillId, v.Number)).ToHashSet();
+        var corrections = versions.Where(v => v.Evidence == SkillEvidence.PersonCorrection || (v.By == SkillAuthor.Person && v.Kind == SkillChangeKind.Patched)).Select(v => (v.SkillId, v.Number)).ToHashSet();
         var here = versions.Select(v => (v.SkillId, v.Number)).ToHashSet();
         var missing = versions
             .Where(v => v.By == SkillAuthor.Reviewer && v.Evidence != SkillEvidence.PersonCorrection && v.Number > 1 && !here.Contains((v.SkillId, v.Number - 1)))
@@ -749,7 +795,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (missing.Length > 0)
         {
             var found = await q.Query<SkillVersion>()
-                .Where(v => v.SkillId.IsOneOf(missing) && v.Evidence == SkillEvidence.PersonCorrection)
+                .Where(v => v.SkillId.IsOneOf(missing)
+                    && (v.Evidence == SkillEvidence.PersonCorrection || (v.By == SkillAuthor.Person && v.Kind == SkillChangeKind.Patched)))
                 .ToListAsync(ct);
             corrections.UnionWith(found.Select(v => (v.SkillId, v.Number)));
         }

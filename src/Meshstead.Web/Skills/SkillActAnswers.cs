@@ -32,6 +32,7 @@ internal static class SkillActAnswers
         SkillActResult.Done => WolverineContinue.NoProblems,
         // SkillActAnswer.Conflict always carries its sentence (were it null, the writer would fill in "Conflict", as Results.Problem did).
         SkillActResult.Conflict => Refusals.Conflict(answer.Title!),
+        SkillActResult.Invalid => Refusals.BadRequest(answer.Title!),
         _ => Refusals.NotFound(),
     };
 }
