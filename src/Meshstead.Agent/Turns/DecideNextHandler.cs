@@ -3,6 +3,7 @@ using System.Text.Json;
 using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Jobs;
 using Meshstead.Messages;
@@ -214,10 +215,18 @@ public static class DecideNextHandler
                 await using var q = store.QuerySession();
                 skills = await SkillStore.IndexAsync(q, bundled, SkillUse.Of(ctx), org, timeout.Token);
             }
+            // What was remembered for this conversation's one scope, read at every step like the skills.
+            IReadOnlyList<Memory> memories = [];
+            if (agent.Tools.Contains(MemoryTools.Search))
+            {
+                await using var q = store.QuerySession();
+                memories = await MemoryStore.ForPromptAsync(q, ctx, org, timeout.Token);
+            }
             // What the step reads includes the summary and the head's skills index, so their tags go on the step (and on any approval
             // card it makes). The index leaves readPrivate as it is: a skill usable here is the room's or the agent's own (SkillReach.Usable).
-            sourceTags = SourceTags(history, steps, context.Summary, skills?.Tags);
-            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true;
+            sourceTags = SourceTags(history, steps, context.Summary, [.. skills?.Tags ?? [], .. memories.SelectMany(m => m.Tags)]);
+            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true
+                || memories.Any(m => TurnOutputs.IsPrivate(m.Scope, ctx));
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
@@ -235,7 +244,7 @@ public static class DecideNextHandler
                     trigger.Id, loaded.OnTrigger),
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
-                skills: skills?.Lines);
+                skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)]);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
@@ -697,6 +706,8 @@ public static class DecideNextHandler
             .Concat(steps.SelectMany(s => s.Calls)
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags))
+            // What a step said may carry what its own prompt held.
+            .Concat(steps.SelectMany(s => s.SourceTags))
             .Concat(summary?.SourceTags ?? [])
             .Concat(skillTags ?? [])
             .Distinct(StringComparer.Ordinal).ToList();

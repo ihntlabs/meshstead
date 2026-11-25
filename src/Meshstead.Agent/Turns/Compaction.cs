@@ -244,7 +244,9 @@ public static class CompactionInput
         return woven.Where(e => version(e) <= upTo)
             .SelectMany(e => e.Message?.Tags ?? e.Step!.Calls
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
-                .SelectMany(c => c.Tags))
+                .SelectMany(c => c.Tags)
+                // What a step said may carry what its own prompt held.
+                .Concat(e.Step.SourceTags))
             .Concat(previous ?? [])
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)
