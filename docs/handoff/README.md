@@ -32,7 +32,7 @@ The sandbox backend you will meet most is described in
 - Keep tests proportionate: test what could really break, one or two cases per rule. A weak test is a finding only where it guards
   secrets, privacy, authorization, persistence or concurrency; elsewhere it is a nit. Fix one by tightening or deleting it, not by
   adding more. Mutation proofs (make the line wrong, see red, restore, compare a checksum) are for those areas; for plain code try
-  one or two, and note a surviving mutant instead of adding a row for it. (Owner, 2026-11-25.)
+  one or two, and note a surviving mutant instead of adding a row for it. (Owner, 2026-11-24.)
 - Self-hosting must stay simple (one compose stack, an installer, a doctor). Avoid new concepts; one primitive over special
   cases. A review must also ask what can be deleted.
 - Neutral words in product text and code: org, circle, room, person, team. Never "household".

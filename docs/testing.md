@@ -83,7 +83,7 @@ messages, tool calls, the turn's steps).
 
 ## A spec must be able to fail
 
-Tests are proportionate (owner, 2026-11-25): one or two cases per rule, for what could really break. A spec that guards secrets,
+Tests are proportionate (owner, 2026-11-24): one or two cases per rule, for what could really break. A spec that guards secrets,
 privacy, authorization, persistence or concurrency is seen red before it counts:
 
 - Break the rule it names in a scratch copy, see the spec fail, restore it. The rendered spec in the failure output shows which step

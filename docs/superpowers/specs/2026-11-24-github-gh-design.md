@@ -154,7 +154,7 @@ another danger, they ask each time.
 |---|---|
 | `gh-merge` | `gh pr merge`; `gh api` to a path ending in `/merge`, `/merge-async` or `/merges`; `gh api graphql` naming a merge mutation |
 | `gh-delete` | a `gh` subcommand that deletes one thing (release, issue, run, secret, ...); `gh pr close --delete-branch`. `gh pr merge --delete-branch` is `gh-merge` alone |
-| `gh-delete-repo` | `gh repo delete`; `gh repo archive`; `gh api` with `DELETE`, which may name a repository. Apart from `gh-delete` so that an "always allow" for a small delete never covers it (owner, 2026-11-25) |
+| `gh-delete-repo` | `gh repo delete`; `gh repo archive`; `gh api` with `DELETE`, which may name a repository. Apart from `gh-delete` so that an "always allow" for a small delete never covers it (owner, 2026-11-24) |
 | `gh-public` | making a repository public: `gh repo edit --visibility public`, `gh repo create --public`, the `gh api` form |
 
 They are a guard against a mistake, not a wall. A script, an alias, `curl`, or a body from a file is not seen. And a plain

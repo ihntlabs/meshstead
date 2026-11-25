@@ -107,7 +107,7 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
 
         // Then the plugin's own files name it (the control: the pattern finds what it looks for)
         naming.Where(x => x.File.StartsWith(pluginFolder, StringComparison.Ordinal)).ShouldNotBeEmpty();
-        // And outside the plugin, but for the platform prompt's one sentence about gh, which is GitHub's own command (owner, 2026-11-25),
+        // And outside the plugin, but for the platform prompt's one sentence about gh, which is GitHub's own command (owner, 2026-11-24),
         // only the lines that named GitHub before this plugin existed - the secret-key shape that
         // recognizes a GitHub PAT, and a source attribution - plus the one in Program.cs that adds the plugin
         naming.Where(x => !x.File.StartsWith(pluginFolder, StringComparison.Ordinal))
