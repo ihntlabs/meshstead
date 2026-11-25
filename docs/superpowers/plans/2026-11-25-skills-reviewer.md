@@ -23,6 +23,7 @@
   - **in a shared room** the agent's and other agents' messages and calls after that moment are left out of the transcript. The review still learns from what people wrote, and from everything before. Nothing a page said reaches it, so nothing there is marked.
   - A skill marked `FromOutside`: a private review that views it marks what it writes after; a shared room's review has it neither in its index nor by `skill_view` (not found).
 - Memory exists: the reviewer is given none.
+- Job runs stay out for now (Jeff, 2026-11-25: "we can revisit. it's less important"). The reason jobs save no skills was partly the approval card, which a review never shows; adding them later means private chat only, marked, no deletes.
 
 ## Codex review (2026-11-25, verdict: revise)
 
