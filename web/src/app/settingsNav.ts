@@ -1,4 +1,4 @@
-import { Activity, Box, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
+import { Activity, BookOpen, Box, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 import { nouns, sentenceCase } from '@/shared/nouns'
 
@@ -10,6 +10,7 @@ export const personalLinks: SettingsLink[] = [
   { to: '/settings/connections', label: 'Connections', icon: Cable },
   { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
   { to: '/settings/network', label: 'Network activity', icon: Globe },
+  { to: '/settings/skills', label: 'Skills', icon: BookOpen },
 ]
 
 /** Settings that belong to the whole org; only admins can see this section. */
