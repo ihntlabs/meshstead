@@ -17,7 +17,7 @@ namespace Meshstead.Web.Tests.Specs;
 /// <para>
 /// Every claim goes through <see cref="Claim"/> or <see cref="ClaimEqual{T}"/>: inside a recording it is a gathered wrong on the
 /// open step, and outside one (a plain test) it throws. Bobcat's own <see cref="SpecAssert"/> records nothing and throws nothing
-/// outside a recording, so nothing else in the suite calls it (<c>SpecWiringTests</c>).
+/// outside a recording, so nothing else in the suite may call it.
 /// </para>
 /// </summary>
 [Collection("meshstead")]
