@@ -161,7 +161,7 @@ Updated at each deploy by whoever deploys.
   tagged `c43642a` too), tree `~/rollback/porchlight-c43642a`, dump `/srv/porchlight/backups/meshstead-pre-7e1c6b5.dump` (335 entries).
   Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`, `/api/me/memories`, `/api/skills/unread` and `/api/me/git/connections`
   401, restarts 0, dead letters 0, people 3, agents 2, rooms 4 and one memory unchanged, jobs-tick started, sandbox `Seccomp: 2`, no new
-  core errors. Skills went from 4 to 6 in between: two room skills were shared to their agent on the old core (19:33 UTC), after
+  core errors. Skills went from 4 to 6 in between: the owner shared two private ones (his word) on the old core (19:33 UTC), after
   the dump and before the restart (19:34:13), so the dump does not hold the shared copies. No route was added, so none was tried. NOT checked: the pages in a browser.
 - 2026-11-25 after deploy 24: revision `c43642a` (the skills reviewer, PR #204). Core only; the sandbox, runtime image and VM root are
   deploy 23's. Same tree as `6051ae9`: Web 2988 there; Core 2474 and Vue 739 on `5d74ae1`, one test file earlier; MicroVm, Sandbox and
