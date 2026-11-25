@@ -67,6 +67,9 @@ public class SkillReviewTranscriptTests
         var messages = new[] { 1L, 2L, 3L }.Select(v => Message(v, AuthorKind.Person, Here.ToString(), $"message {v}")).ToList();
 
         Build(messages, reviewedTo: 2).Text.ShouldContain($"message 2\n{SkillReviewTranscript.ReviewedLine}\n#3");
-        Build(messages, maxChars: 50).Text.ShouldBe("#1 [Sam] (person) message 3\n");
+        Build(messages, maxChars: 60).Text.ShouldBe("#1 [Sam] (person) message 3\n");
+        // A long message is shortened, never left out with the review's mark moved past it.
+        Build([Message(1, AuthorKind.Person, Here.ToString(), new string('x', 900)), Message(2, AuthorKind.Agent, "helper", "ok")], maxChars: 400)
+            .Text.ShouldStartWith("#1 [Sam] (person) xxxx");
     }
 }
