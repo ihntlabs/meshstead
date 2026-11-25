@@ -216,9 +216,9 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <ul v-if="shown.found.length" class="flex flex-col gap-1 text-sm text-muted-foreground">
             <li v-for="(f, i) in shown.found" :key="i" data-found class="break-words">{{ found(f) }}</li>
           </ul>
-          <p v-if="copyOf(shown.row)" class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+          <p v-if="copied(shown.row)" data-copied class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span class="min-w-0 break-words">{{ where(shown.row) }}</span>
-            <Button variant="outline" size="sm" data-view-copy @click="show(copyOf(shown.row)!.id)">View the shared copy</Button>
+            <Button v-if="copyOf(shown.row)" variant="outline" size="sm" data-view-copy @click="show(copyOf(shown.row)!.id)">View the shared copy</Button>
           </p>
           <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
           <p v-if="shown.note" class="text-sm break-words whitespace-pre-wrap">{{ shown.note }}</p>
