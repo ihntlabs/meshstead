@@ -51,6 +51,10 @@ Run every compose command from `/srv/porchlight/deploy` and include `--project-d
 4. **Sync for real** (the same rsync without `-n`), `printf <shortsha> > /srv/porchlight/REVISION`, then build detached:
    `nohup sh -c "docker compose build core sandbox > ~/deploy-build-<NEW>.log 2>&1; echo BUILD_EXIT=\$? >> ~/deploy-build-<NEW>.log" &`
    and watch for `BUILD_EXIT=0`. The live containers keep serving the old build meanwhile.
+   A deploy that moves the sandbox protocol or the runtime image also rebuilds that image and the microVMs' root before step 5
+   (`deploy/build-runtime.sh`), and core and sandbox go up together. Protocol 7 (`gh` in the workspace) is one: a core of 7 refuses a
+   connected person's command on a sandbox below 7. After it: `gh --version` in a workspace says 2.105.0, and a connection made before
+   it is connected again for uploads and for the commit identity.
 5. **Up.** `docker compose up -d`; wait for `core` healthy; run the smoke list below.
 6. **Clean up and record.** Remove `~/deploy-stage`. Update the "Live" section of `roadmap.md`: revision, rollback images,
    rollback tree and dump names, what was checked.
