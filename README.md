@@ -699,7 +699,7 @@ people tell it. What is said in a person's private chat is kept for that person 
 or by all their agents once they say so; what is said in a shared room is kept for that room and every agent in it. Nobody else's
 chats use it, and tag rules apply. Each chat starts with the newest notes, given to the model as data and not as instructions; the
 rest is found by searching for words. After a turn read something from outside (a web page), saving or forgetting asks the person
-first. A scheduled job reads its owner's memory and never changes it.
+first. A scheduled job reads what its agent may use of its owner's memory and never changes it.
 
 People see, change and forget their own under Settings → Memory, and share one with all their agents there. This separates what
 agents know; it is not a wall between a person's own agents, which share their lists and files. A person's limit of 300 counts all
