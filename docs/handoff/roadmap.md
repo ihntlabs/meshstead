@@ -106,6 +106,8 @@ part way in a shared room; the push cards read the command's text, so a push ins
    stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
 4. Home Assistant: the plugin has no tools and no way to connect it.
 5. The memory design. Sandbox features are otherwise frozen.
+6. A wider cut of unnecessary tests (owner, 2026-11-24), as a plan of its own; the owner decides which go. Keep those that guard
+   credentials, privacy, authorization, persistence, concurrency or money.
 
 **No KVM (owner, 2026-11-24).** A server without KVM runs all of Meshstead but the workspace tools, and Admin says why. It never
 falls back to a weaker wall by itself: `auto` picking containers when a VM check fails is to change with item 3. The container
@@ -151,8 +153,10 @@ Updated at each deploy by whoever deploys.
   merge's, Core 2756, Sandbox 548, Web 3062, MicroVm 282 + 3 skips; Containers 463 + 6 skips on `c94fd22`, one comment line earlier;
   web 725 on `72befe1`, nothing under `web/` changed since. Two independent reviews before the last fixes; those were not re-reviewed.
   Playwright not re-run. Rollback: images `meshstead:1c7cca8` and `meshstead-sandbox:1c7cca8`, runtime
-  `localhost/meshstead-sandbox-runtime:1c7cca8`, guest root `localhost/meshstead-guest-root:1c7cca8` (after tagging it back, run
-  `deploy/vm/build-root.sh` on it: the old `root.img` was replaced), tree `~/rollback/porchlight-1c7cca8`, dump
+  `localhost/meshstead-sandbox-runtime:1c7cca8`, guest root `localhost/meshstead-guest-root:1c7cca8` (the old `root.img`
+  was replaced: tag the runtime image back to `:local`, then, not run yet:
+  `cd / && sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/1002 bash /srv/porchlight/deploy/vm/build-root.sh localhost/meshstead-guest-root:1c7cca8 /home/meshstead-sandbox/.local/share/meshstead/egress/vm`
+  ), tree `~/rollback/porchlight-1c7cca8`, dump
   `/srv/porchlight/backups/meshstead-pre-753fc10.dump` (326 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs` and
   `/api/me/git/connections` 401, restarts 0, dead letters 0, counts unchanged at 3/4/38, jobs-tick started, sandbox status protocol 7,
   microvm, no warnings; in a throwaway workspace, since deleted, `gh --version` says 2.105.0, unconnected `gh pr list` is refused
