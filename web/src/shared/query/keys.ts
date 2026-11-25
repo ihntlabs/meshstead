@@ -97,6 +97,7 @@ export const keys = {
     root: () => ['memories'] as const,
     /** What agents remember about the signed-in person, for Settings → Memory. */
     mine: () => ['memories', 'mine'] as const,
+  },
   skills: {
     /** Every skill query. Invalidate this when one is undone, shared or deleted. */
     root: () => ['skills'] as const,
