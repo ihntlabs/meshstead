@@ -942,7 +942,7 @@ and a change there go together.
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
   package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
   `/workspace` is the way: it works through the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
-  A workspace runs no containers unless an admin turns them on for its agent (see "Containers in an agent's machine" below). A shared room without sudo can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
+  With the container backend a workspace runs no containers unless an admin turns them on for its agent (see "Containers in an agent's machine" below). A shared room without sudo can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
   `redislite`); a database on another machine cannot be reached, because a workspace has no network interface and no DNS.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
@@ -981,7 +981,8 @@ and a change there go together.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
   refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
   (10240 MB) each, measured when they go to sleep. Deleting a chat or a room deletes its machine.
-- **Containers in an agent's machine.** Off for every agent until an admin ticks it on that agent (the agent's
+- **Containers in an agent's machine.** With microVMs a machine whose commands have sudo can run them whatever the box says. With the
+  container backend: off for every agent until an admin ticks it on that agent (the agent's
   `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
   service on `network_mode: host`; `-p` publishing is ignored), and so can every command in a shared room whose agents include

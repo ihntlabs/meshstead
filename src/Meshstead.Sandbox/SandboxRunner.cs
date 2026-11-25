@@ -203,7 +203,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
 
     public async Task StopAsync(string workspace, CancellationToken ct)
     {
-        await Machines.PreemptAsync(workspace, () => Task.FromResult(0), ct);
+        await Machines.PreemptAsync(workspace, () => Task.FromResult(0), ct, flush: true);
         log.LogInformation("Stopped the container for {Workspace}", workspace);
     }
 

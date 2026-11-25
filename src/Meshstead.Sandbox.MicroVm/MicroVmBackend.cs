@@ -493,6 +493,9 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
         }
     }
 
+    /// <summary>A kill takes what the guest has not written out yet with it, so the machine is put to sleep first (<see cref="StopConfirmedAsync"/>).</summary>
+    public Task FlushAsync(string id, string key) => StopConfirmedAsync(id, key);
+
     /// <summary>
     /// Removes the machine and its layer, never its workspace: a running VMM is killed (and its reap waited for within
     /// <see cref="ReapWait"/>), then its layer and its record are deleted. False when its VMM is not reaped in time (stuck). Asked

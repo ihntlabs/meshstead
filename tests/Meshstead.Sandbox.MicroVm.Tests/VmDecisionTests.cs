@@ -24,8 +24,8 @@ public sealed class VmDecisionTests
     /// <summary>Real time a row gives something that must not happen, to show it did not; and the host to take in a piece of output.</summary>
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Who ends a command's group: root (from the lower) only in a person's own machine; the agent in a room's and a scratch one.</summary>
-    private static readonly (MachineKind Kind, string User)[] Killers = [(MachineKind.Person, "root"), (MachineKind.Room, "agent"), (MachineKind.Scratch, "agent")];
+    /// <summary>Who ends a command's group: root (from the lower) where commands have root (a person's machine, and a room's as installed); the agent elsewhere.</summary>
+    private static readonly (MachineKind Kind, string User)[] Killers = [(MachineKind.Person, "root"), (MachineKind.Room, "root"), (MachineKind.Scratch, "agent")];
 
     /// <summary>
     /// One command's extra environment (the fixed Git-transport entries a Git descriptor makes, <see cref="RunSpec.ExtraEnvironment"/>):

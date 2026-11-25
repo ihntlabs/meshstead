@@ -32,7 +32,7 @@ public static class ResetRoomMachineEndpoint
         {
             return (Results.Problem(WorkspacePanelAccess.Unavailable(e)), null, null);
         }
-        return (Results.NoContent(), RoomChange.Of(room).Noted(RoomEventKind.MachineReset, caller.Id, null, clock.GetUtcNow()),
+        return (Results.NoContent(), RoomChange.NoteOnly(room).Noted(RoomEventKind.MachineReset, caller.Id, null, clock.GetUtcNow()),
             LifecycleNotice.RoomChanged(room, room.People));
     }
 }

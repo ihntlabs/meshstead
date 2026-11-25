@@ -54,17 +54,27 @@ public sealed class VmLifecycleTests(KvmFixture kvm)
                 sudo -n id -u
                 echo "venv ${"{PIP_REQUIRE_VIRTUALENV:-not required}"}"
                 {PipFolders}
-                echo kept > /workspace/kept && sync
-                sudo sh -c 'cp /usr/bin/id /usr/local/bin/rootid && chmod 4755 /usr/local/bin/rootid && echo "10001:x:0:0::/:/bin/sh" >> /etc/passwd'
                 """);
             rooted.Stdout.ShouldBe("0\nvenv not required\nwritable\nwritable\n", rooted.Stderr);
 
-            // A command past its timeout whose root child ignores TERM: the group killer is root's, so it goes, and the machine stays up.
+            // A command past its timeout that leaves a root process: the group killer is root's, so it goes, and the machine stays up. (A
+            // command that is itself the sudo is out of the timeout's reach: the machine is stopped, in a person's too.)
             var vmm = on.Launcher.Spawns[^1].Vmm;
-            var stuck = await on.RunAsync(key, "sudo sh -c 'trap \"\" TERM; while :; do sleep 111; done'", seconds: 3);
+            var stuck = await on.RunAsync(key, "sudo sleep 111 & wait", seconds: 3);
             stuck.End.ShouldBe(RunEnd.TimedOut);
             (await on.RunAsync(key, "pgrep -xc sleep; true")).Stdout.ShouldBe("0\n", "a root process outlived its command");
             on.Launcher.Spawns[^1].Vmm.ShouldBeSameAs(vmm);
+
+            // A reset: a new system, and a file written the moment before (with no sync) kept.
+            (await on.RunAsync(key, "sudo touch /usr/local/bin/old; echo recent > /workspace/recent")).ExitCode.ShouldBe(0);
+            await on.Runner.StopAsync(key, Ct);
+            (await on.RunAsync(key, "cat /workspace/recent; ls /usr/local/bin/old 2>/dev/null || echo new system")).Stdout.ShouldBe("recent\nnew system\n");
+
+            (await on.RunAsync(key, """
+                echo kept > /workspace/kept
+                sudo sh -c 'cp /usr/bin/id /usr/local/bin/rootid && chmod 4755 /usr/local/bin/rootid && echo "10001:x:0:0::/:/bin/sh" >> /etc/passwd'
+                sync
+                """)).ExitCode.ShouldBe(0);
         }
 
         await using var off = await VmRig.KvmAsync(kvm, prefix: prefix, change: s => s.RoomRoot = false);

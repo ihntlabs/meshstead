@@ -269,6 +269,12 @@ public interface IMachineBackend
     /// <summary>Stops the machine, within the backend's own bound; true only when it is confirmed not running (or gone).</summary>
     Task<bool> StopConfirmedAsync(string id, string key);
 
+    /// <summary>
+    /// Before a running machine is removed and its workspace kept: what its commands wrote and the guest still holds in memory is on the
+    /// workspace's disk after this, as far as the guest answers; it may be stopped by it. A container writes through the host, so it needs none.
+    /// </summary>
+    Task FlushAsync(string id, string key) => Task.CompletedTask;
+
     /// <summary>Removes the machine and its writable layer, never the workspace, within the backend's own bound; true when it is gone.</summary>
     Task<bool> RemoveAsync(string id, string? key);
 
