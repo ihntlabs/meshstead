@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `753fc10` (microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 20).
+- Code on origin/dev: `31a5625` (microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 21).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -148,6 +148,15 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-24 after deploy 21: revision `31a5625` (the review findings on `gh` in the workspace, PR #195; docs, PR #194). Core alone was
+  rebuilt and restarted; sandbox, runtime image and VM root are deploy 20's. Gate on `08c3d1b`, from which the merge differs by three
+  docs: Core 2761, Sandbox 548, MicroVm 283 + 3 skips, Web 3062; Containers and Vue not re-run (nothing they test changed).
+  Rollback: images `meshstead:753fc10` and `meshstead-sandbox:753fc10`, runtime `localhost/meshstead-sandbox-runtime:753fc10`, guest
+  root `localhost/meshstead-guest-root:753fc10` (unchanged by this deploy), tree `~/rollback/porchlight-753fc10`, dump
+  `/srv/porchlight/backups/meshstead-pre-31a5625.dump` (326 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs` and
+  `/api/me/git/connections` 401, restarts 0, dead letters 0, counts unchanged at 3/4/38, jobs-tick started, no new core errors,
+  sandbox status protocol 7, microvm, no warnings. NOT checked: an approval card in a real chat turn, a networked command, real
+  GitHub, and `build-runtime.sh`, which this deploy did not run. No boot-unit change and no reboot.
 - 2026-11-24 after deploy 20: revision `753fc10` (`gh` in the workspace, PR #193; the calmer approval card, PR #189), protocol 7,
   core+sandbox deployed together, runtime image and VM root rebuilt, sandbox still on microVMs. Gate: on `318d074`, whose tree is the
   merge's, Core 2756, Sandbox 548, Web 3062, MicroVm 282 + 3 skips; Containers 463 + 6 skips on `c94fd22`, one comment line earlier;
