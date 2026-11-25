@@ -163,7 +163,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         // A page's addresses come from outside: an address in what it read is one the turn has seen.
         ProvidesAddresses: true,
         // And so does its text: a turn that has read a page saves no skill (skills plan, Ruling 25).
-        BringsOutsideContent: true);
+        BringsOutsideContent: true, Group: ToolGroups.Web);
 
     /// <summary>
     /// The handler every request goes through. It never uses a proxy (with one, the guard would be asked to vet the

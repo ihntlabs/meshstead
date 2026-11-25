@@ -13,7 +13,7 @@ namespace Meshstead.Tools;
 public sealed class SkillViewTool : ITool
 {
     public ToolDefinition Definition { get; } =
-        new(SkillTools.View, SkillTools.ViewDescription, SkillTools.ViewSchema, ToolEffect.Read, TimeSpan.FromSeconds(10));
+        new(SkillTools.View, SkillTools.ViewDescription, SkillTools.ViewSchema, ToolEffect.Read, TimeSpan.FromSeconds(10), Group: ToolGroups.Skills);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

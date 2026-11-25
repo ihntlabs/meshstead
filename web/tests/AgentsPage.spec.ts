@@ -1,10 +1,17 @@
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
+import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+
+// A signed-in person's chat store connects its hub; these specs are about the page, so the hub is a stand-in.
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
+}))
 
 /** The sandbox view of a current sandbox whose image can run containers. */
 const capableSandbox = {
@@ -46,7 +53,7 @@ async function mountPage(models: { models: string[] | null; error?: string | nul
   return { wrapper, ...stub }
 }
 
-const installedTools: Array<{ name: string; description: string; effect: string; note?: string | null }> = [
+const installedTools: Array<{ name: string; description: string; effect: string; note?: string | null; group?: string; automatic?: boolean }> = [
   { name: 'web_fetch', description: 'Read a web page.', effect: 'Read' },
   { name: 'list_clear', description: 'Delete a list.', effect: 'Destructive' },
   { name: 'calendar_read', description: 'Read the calendar.', effect: 'Read' },
@@ -281,18 +288,18 @@ describe('AgentsPage containers', () => {
     expect((await save()).containers).toBe(false)
   })
 
-  it('a_save_that_lands_after_switching_agents_does_not_change_the_other_agents_box', async () => {
+  it('another_agent_cannot_be_opened_while_a_save_is_on_its_way_and_its_box_is_its_own_after', async () => {
     const { wrapper, box, checked, save, release } = await mountContainers(false, undefined, { second: true, deferred: 'PUT /api/agents/carlos' })
+    const ada = () => wrapper.findAll('button[aria-pressed]').find((b) => b.text().includes('Ada'))!
 
-    // Carlos is ticked and saved, and the answer is held back while the admin moves on to Ada.
     await box().setValue(true)
     await wrapper.get('form').trigger('submit')
     await flush()
-    // The page's own agent chips (the app shell's sidebar also lists Ada, and its buttons open a chat).
-    await wrapper.findAll('button[aria-pressed]').find((b) => b.text().includes('Ada'))!.trigger('click')
-    await flush()
+    expect((ada().element as HTMLButtonElement).disabled).toBe(true)
     release({ status: 204 })
     for (let i = 0; i < 4; i++) await flush()
+    await ada().trigger('click')
+    await flush()
 
     // Ada's box is hers: off, and a save that left it alone does not send it (it would otherwise send `false` over another admin's tick).
     expect(checked()).toBe(false)
@@ -352,7 +359,7 @@ describe('AgentsPage containers', () => {
     await flush()
 
     // The server's sentence is shown as it is, and the box stays ticked.
-    expect(wrapper.get('[data-error]').text()).toBe(UNREACHABLE)
+    expect(wrapper.get('[data-save-error]').text()).toBe(UNREACHABLE)
     expect(checked()).toBe(true)
     // A failed save did not become the saved value: the next save asks again.
     expect((await save()).containers).toBe(true)
@@ -463,6 +470,36 @@ describe('AgentsPage', () => {
     expect(checked()).toEqual(['web_fetch', 'list_clear', 'calendar_read'])
     const saved = await savedTools()
     expect(saved.tools).toEqual(['calendar_read', 'list_clear', 'retired_tool', 'web_fetch'])
+  })
+
+  it('tools_stand_in_groups_with_counts_and_a_switch_and_automatic_ones_are_not_shown', async () => {
+    const { wrapper, savedTools } = await mountToolsPage({
+      agentTools: ['artifact_read', 'memory_save', 'retired_tool'],
+      tools: [
+        { name: 'artifact_read', description: 'Always.', effect: 'Read', group: 'Basics', automatic: true },
+        { name: 'ha_lights', description: 'Lights.', effect: 'Write', group: 'Home Assistant' },
+        { name: 'memory_save', description: 'Save.', effect: 'Write', group: 'Memory' },
+        { name: 'memory_search', description: 'Search.', effect: 'Read', group: 'Memory' },
+        { name: 'terminal', description: 'Run.', effect: 'Write', group: 'Workspace' },
+      ],
+    })
+    const groups = () => wrapper.findAll('[data-tool-group]')
+    expect(groups().map((g) => g.attributes('data-tool-group'))).toEqual(['Workspace', 'Memory', 'Home Assistant'])
+    const memory = () => wrapper.get('[data-tool-group="Memory"]')
+    expect(memory().get('[data-group-count]').text()).toBe('1 of 2 on')
+    expect(memory().get('[data-group-open]').attributes('aria-expanded')).toBe('false')
+    await memory().get('[data-group-open]').trigger('click')
+    expect(memory().get('[data-group-open]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('input#agent-tool-artifact_read').exists()).toBe(false)
+
+    await memory().get('[data-group-switch]').trigger('click')
+    expect(memory().get('[data-group-count]').text()).toBe('2 of 2 on')
+    await wrapper.get('[data-uninstalled] button').trigger('click')
+    expect((await savedTools()).tools).toEqual(['artifact_read', 'memory_save', 'memory_search'])
+    await memory().get('[data-group-switch]').trigger('click')
+    await wrapper.get('[data-tools-on-all]').trigger('click')
+    await wrapper.get('[data-tools-off-all]').trigger('click')
+    expect((await savedTools()).tools).toEqual(['artifact_read'])
   })
 
   it('turn_off_all_clears_every_tool_and_saving_sends_none', async () => {
@@ -731,7 +768,7 @@ describe('AgentsPage', () => {
     await flush()
     await flush()
 
-    expect(wrapper.get('[data-error]').text()).toBe('A role is one line of up to 160 characters.')
+    expect(wrapper.get('[data-save-error]').text()).toBe('A role is one line of up to 160 characters.')
   })
 
   it('picking_a_template_fills_a_blank_role_and_keeps_a_written_one', async () => {
@@ -779,5 +816,137 @@ describe('AgentsPage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
     expect(wrapper.text()).not.toContain(carlos.displayName) // no agent chip, not an empty list dressed up as loaded
+  })
+})
+
+describe('AgentsPage unsaved changes', () => {
+  const mounted: VueWrapper[] = []
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    vi.unstubAllGlobals()
+  })
+  const ada = { ...carlos, id: 'ada', displayName: 'Ada' }
+  const chip = (wrapper: VueWrapper, name: string) => wrapper.findAll('button[aria-pressed]').find((b) => b.text().includes(name))!
+  const name = (wrapper: VueWrapper) => (wrapper.get('input#agent-name').element as HTMLInputElement).value
+  const press = async (selector: string) => {
+    document.querySelector<HTMLElement>(selector)!.click()
+    for (let i = 0; i < 4; i++) await flush()
+  }
+
+  async function mountRouted(deferPut = false) {
+    const routes = {
+      'GET /api/agents': { status: 200, body: [carlos, ada] },
+      'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
+      'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
+      'GET /api/admin/tools': { status: 200, body: installedTools },
+      'PUT /api/agents/carlos': { status: 204 },
+      'GET /api/admin/soul-templates': { status: 200, body: [] },
+      'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: '', blocks: [], tailExample: '', listeningExample: '' } },
+      'GET /api/agents/ada/platform-prompt': { status: 200, body: { nameLine: '', blocks: [], tailExample: '', listeningExample: '' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/skills/unread': { status: 200, body: [] },
+      'GET /api/admin/sandbox': { status: 200, body: capableSandbox },
+    }
+    const stub = deferPut ? stubApiDeferred(routes, 'PUT /api/agents/carlos') : { ...stubApi(routes), release: (_r: { status: number; body?: unknown }) => {} }
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Owner', role: 'Admin', orgName: 'Home' }
+    const client = testQueryClient()
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/agents', component: AgentsPage }, { path: '/:rest(.*)*', component: { template: '<p>elsewhere</p>' } }] })
+    await router.push('/agents')
+    const wrapper = mount({ template: '<RouterView />' }, { global: { plugins: [pinia, router, queryPlugin(client)] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 6; i++) await flush()
+    return { wrapper, router, client, ...stub }
+  }
+
+  it('a_change_shows_the_bar_and_discard_takes_it_back', async () => {
+    const { wrapper } = await mountRouted()
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    await wrapper.get('input#agent-tool-list_clear').setValue(true)
+    expect(wrapper.get('[data-save-bar]').text()).toContain('Unsaved changes')
+    await wrapper.get('[data-discard]').trigger('click')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    expect((wrapper.get('input#agent-tool-list_clear').element as HTMLInputElement).checked).toBe(false)
+  })
+
+  it('a_refetch_neither_resets_nor_marks_the_form', async () => {
+    const { wrapper, client } = await mountRouted()
+    client.setQueryData(keys.agents.all(), [{ ...carlos, displayName: 'Renamed elsewhere' }, ada])
+    await flush()
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    await wrapper.get('input#agent-name').setValue('Mine')
+    client.setQueryData(keys.agents.all(), [{ ...carlos, displayName: 'Again' }, ada])
+    await flush()
+    expect(name(wrapper)).toBe('Mine')
+  })
+
+  it('leaving_while_a_save_is_on_its_way_waits_for_it_and_asks_about_what_is_unsaved_then', async () => {
+    const { wrapper, router, release } = await mountRouted(true)
+    await wrapper.get('input#agent-name').setValue('Sent')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await wrapper.get('input#agent-name').setValue('Carlos')
+    const leaving = router.push('/elsewhere')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(document.querySelector('[data-leave]')).toBeNull()
+    release({ status: 204 })
+    for (let i = 0; i < 6; i++) await flush()
+    await press('[data-keep-editing]')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/agents')
+  })
+
+  it('a_number_put_back_is_no_change_and_a_refused_save_put_back_can_be_discarded', async () => {
+    const { wrapper, fetchMock } = await mountRouted()
+    await wrapper.get('input#agent-context-window').setValue('1234')
+    await wrapper.get('input#agent-context-window').setValue('64000')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ title: 'No.' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } }))
+    await wrapper.get('input#agent-name').setValue('Mine')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-save-error]').text()).toBe('No.')
+    await wrapper.get('input#agent-name').setValue('Carlos')
+    await wrapper.get('[data-discard]').trigger('click')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+  })
+
+  it('what_is_typed_while_a_save_is_on_its_way_stays_unsaved', async () => {
+    const { wrapper, release } = await mountRouted(true)
+    await wrapper.get('input#agent-name').setValue('Sent')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await wrapper.get('input#agent-name').setValue('Typed after')
+    release({ status: 204 })
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-save-bar]').text()).toContain('Unsaved changes')
+    await wrapper.get('[data-discard]').trigger('click')
+    expect(name(wrapper)).toBe('Sent')
+  })
+
+  it('switching_agents_or_leaving_the_page_with_a_change_asks_first', async () => {
+    const { wrapper, router } = await mountRouted()
+    await wrapper.get('input#agent-name').setValue('Mine')
+
+    await chip(wrapper, 'Ada').trigger('click')
+    await flush()
+    await press('[data-keep-editing]')
+    expect(name(wrapper)).toBe('Mine')
+
+    const leaving = router.push('/elsewhere')
+    for (let i = 0; i < 4; i++) await flush()
+    await press('[data-keep-editing]')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/agents')
+
+    await chip(wrapper, 'Ada').trigger('click')
+    await flush()
+    await press('[data-leave]')
+    expect(name(wrapper)).toBe('Ada')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    await router.push('/elsewhere')
+    expect(router.currentRoute.value.path).toBe('/elsewhere')
   })
 })

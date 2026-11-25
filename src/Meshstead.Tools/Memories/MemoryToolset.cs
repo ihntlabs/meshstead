@@ -44,7 +44,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
         + "kept for that person; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
         """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
-        ToolEffect.Write, MemoryToolset.Timeout);
+        ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult(Refusal(call, ctx) is { } refusal ? ApprovalNeed.Fails(refusal)
@@ -77,7 +77,7 @@ public sealed class MemorySearchTool : ITool
     public ToolDefinition Definition { get; } = new(MemoryTools.Search,
         "Search what was remembered for this conversation's person or room. Finds memories that hold every word given; leave query empty for the newest.",
         """{"type":"object","properties":{"query":{"type":"string","maxLength":200,"description":"Words to look for."}},"additionalProperties":false}""",
-        ToolEffect.Read, MemoryToolset.Timeout);
+        ToolEffect.Read, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);
@@ -97,7 +97,7 @@ public sealed class MemoryForgetTool : ITool
     public ToolDefinition Definition { get; } = new(MemoryTools.Forget,
         "Forget one memory, by the id memory_search shows.",
         """{"type":"object","properties":{"id":{"type":"string","description":"The memory's id."}},"required":["id"],"additionalProperties":false}""",
-        ToolEffect.Write, MemoryToolset.Timeout);
+        ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult(MemoryToolset.ByJob(ctx) ? ApprovalNeed.Fails(MemoryToolset.NotInAJob)

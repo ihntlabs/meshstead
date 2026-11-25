@@ -15,7 +15,7 @@ const backTo = props.back === 'chats' ? '/' : '/settings'
 
 <template>
   <AppShell>
-    <div class="min-h-0 flex-1 overflow-y-auto">
+    <div class="min-h-0 flex-1 scroll-pb-24 overflow-y-auto">
       <div class="page-in mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10">
         <header class="flex flex-col gap-3">
           <div class="-mx-2 flex items-center justify-between lg:hidden">

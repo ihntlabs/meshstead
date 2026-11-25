@@ -196,7 +196,7 @@ public sealed class ListReadTool : ITool
         + "that belong to this conversation; the answer also says how many other lists can be read by name.",
         ListTools.OptionalNameSchema,
         ToolEffect.Read,
-        ListTools.Timeout);
+        ListTools.Timeout, Group: ToolGroups.Lists);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);
@@ -244,7 +244,7 @@ public sealed class ListAddTool(TimeProvider clock) : ITool
         + "to this conversation: to the person, in a private conversation, or to the room.",
         ListTools.NameAndItemsSchema,
         ToolEffect.Write,
-        ListTools.Timeout);
+        ListTools.Timeout, Group: ToolGroups.Lists);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -297,7 +297,7 @@ public sealed class ListDoneTool(TimeProvider clock) : ITool
         "Marks items on a list as done (ticks them off). The items are matched by their text, ignoring case.",
         ListTools.NameAndItemsSchema,
         ToolEffect.Write,
-        ListTools.Timeout);
+        ListTools.Timeout, Group: ToolGroups.Lists);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -341,7 +341,7 @@ public sealed class ListClearTool : ITool
         "Deletes a list and everything on it. It can't be undone, so it is always approved first.",
         ListTools.NameSchema,
         ToolEffect.Destructive,
-        ListTools.Timeout);
+        ListTools.Timeout, Group: ToolGroups.Lists);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
