@@ -23,6 +23,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/settings', name: 'settings', component: () => import('@/features/settings/pages/SettingsIndexPage.vue') },
       { path: '/settings/approvals', name: 'settings-approvals', component: () => import('@/features/settings/pages/ApprovalsPage.vue') },
       { path: '/settings/jobs', name: 'settings-jobs', component: () => import('@/features/settings/pages/JobsPage.vue') },
+      { path: '/settings/memory', name: 'settings-memory', component: () => import('@/features/settings/pages/MemoriesPage.vue') },
       { path: '/settings/network', name: 'settings-network', component: () => import('@/features/settings/pages/NetworkActivityPage.vue') },
       { path: '/settings/skills', name: 'settings-skills', component: () => import('@/features/settings/pages/SkillsPage.vue') },
       { path: '/settings/connections', name: 'settings-connections', component: () => import('@/features/settings/pages/ConnectionsPage.vue') },

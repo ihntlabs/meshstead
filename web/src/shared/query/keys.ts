@@ -92,6 +92,12 @@ export const keys = {
     /** The signed-in person's own Git provider cards, for the Settings - Connections page. */
     mine: () => ['connections', 'mine'] as const,
   },
+  memories: {
+    /** Every memory query. Invalidate this when one is edited or forgotten. */
+    root: () => ['memories'] as const,
+    /** What agents remember about the signed-in person, for Settings → Memory. */
+    mine: () => ['memories', 'mine'] as const,
+  },
   skills: {
     /** Every skill query. Invalidate this when one is undone, shared or deleted. */
     root: () => ['skills'] as const,

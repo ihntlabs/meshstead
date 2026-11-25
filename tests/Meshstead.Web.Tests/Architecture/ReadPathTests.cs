@@ -48,6 +48,8 @@ public class ReadPathTests
             "Network use is read only through NetworkUseStore, which reads a person's own workspaces and the rooms they are in, and applies VisibilityPolicy to each row's label."),
         new(typeof(InternalDestination), typeof(InternalDestinations), StoreReads.AnyRead,
             "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds. (The admin's remove also has Wolverine load one by id, to delete it: the next test pins that as the only such load.)"),
+        new(typeof(Meshstead.Memories.Memory), typeof(Meshstead.Memories.MemoryStore), StoreReads.AnyRead,
+            "Memories are read only through MemoryStore, which keeps a turn to its one scope and applies VisibilityPolicy."),
         new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
             "Connections are read only through ConnectionStore, which finds one by org, owner and kind, and opens its secret only for the record it was sealed for."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,

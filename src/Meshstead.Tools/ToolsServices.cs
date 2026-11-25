@@ -79,6 +79,10 @@ public static class ToolsServices
         services.AddSingleton<ITool, ListAddTool>();
         services.AddSingleton<ITool, ListDoneTool>();
         services.AddSingleton<ITool, ListClearTool>();
+        services.AddScoped<Meshstead.Memories.MemoryStore>();
+        services.AddSingleton<ITool, MemorySaveTool>();
+        services.AddSingleton<ITool, MemorySearchTool>();
+        services.AddSingleton<ITool, MemoryForgetTool>();
 
         // The org's internal destinations, read (the addresses on its network Meshstead may reach). It needs a Marten session from the host.
         services.AddScoped<InternalDestinations>();

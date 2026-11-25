@@ -1,0 +1,28 @@
+namespace Meshstead.Memories;
+
+/// <summary>
+/// One thing an agent was asked to remember: a person's own (<c>person:</c>, from their private chats, shared by all their agents) or a
+/// shared room's (<c>room:</c>). Read only through <see cref="MemoryStore"/>.
+/// </summary>
+public sealed class Memory
+{
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+
+    /// <summary>Whose it is, in the canonical text form of a <see cref="Meshstead.Scope"/>. Set when it is saved and never changed.</summary>
+    public string Scope { get; set; } = "";
+
+    /// <summary>One line of at most <see cref="MemoryStore.MaxChars"/> characters.</summary>
+    public string Text { get; set; } = "";
+
+    /// <summary>The tags of what the turn that saved it had read: a read of it carries them.</summary>
+    public List<string> Tags { get; set; } = [];
+
+    /// <summary>Who was speaking when it was saved.</summary>
+    public Guid SavedBy { get; set; }
+
+    /// <summary>The agent that saved it. Only a record: a person's agents share their memory.</summary>
+    public string Agent { get; set; } = "";
+
+    public DateTimeOffset At { get; set; }
+}

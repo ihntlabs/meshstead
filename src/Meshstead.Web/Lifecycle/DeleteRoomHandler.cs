@@ -73,6 +73,7 @@ public static class DeleteRoomHandler
         if (!firstTime && room is null) return [];
 
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
+        session.DeleteWhere<Meshstead.Memories.Memory>(x => x.OrgId == deletion.OrgId && x.Scope == scope);
         session.Delete<WorkspaceTaint>(workspace);
         // The room's workspace goes whole: its checkpoints' records and their baselines, in one statement, in this unit of work.
         checkpoints.DeleteCheckpointsOfWorkspace(session, workspace);

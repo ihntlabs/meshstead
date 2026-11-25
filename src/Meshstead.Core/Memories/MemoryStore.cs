@@ -1,0 +1,121 @@
+using System.Text.RegularExpressions;
+using Marten;
+using Meshstead.Jobs;
+using Meshstead.Orgs;
+
+namespace Meshstead.Memories;
+
+/// <summary>What a save did.</summary>
+public enum MemorySave
+{
+    Saved,
+
+    /// <summary>The same words are already there.</summary>
+    Same,
+
+    /// <summary>There are <see cref="MemoryStore.MaxPerScope"/> already.</summary>
+    Full,
+
+    /// <summary>The turn read something narrower than the room, so it is not kept for the whole room.</summary>
+    Private,
+
+    /// <summary>Not everyone the turn speaks to belongs to its scope any more.</summary>
+    NotHere,
+}
+
+/// <summary>
+/// The one place memories are read and written. A turn saves, searches and recalls in one scope (<see cref="ScopeOf"/>), and uses only
+/// the memories there that everyone in its audience may see, tags included (<see cref="VisibilityPolicy.UsableFor"/>).
+/// </summary>
+public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSource snapshots)
+{
+    public const int MaxChars = 500;
+    public const int MaxPerScope = 300;
+    public const int MaxFound = 20;
+    public const int MaxInPrompt = 30;
+    public const int MaxPromptChars = 4000;
+
+    /// <summary>
+    /// A turn's one scope: its speaker's own in their private chat with the agent, else the room's. Never by how many people are
+    /// listening: a shared room with one person in it is still a room.
+    /// </summary>
+    public static Scope ScopeOf(TurnContext ctx) => JobTools.InPrivateChat(ctx) ? Scope.Person(ctx.Speaker) : Scope.Room(ctx.Room);
+
+    /// <summary>Who may see <paramref name="memory"/>: its scope and its tags. A scope that can't be read is nobody's.</summary>
+    public static Visibility VisibilityOf(Memory memory) => new(
+        Scope.TryParse(memory.Scope, out var scope) ? scope : Scope.Person(new PersonId(Guid.Empty)),
+        memory.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
+
+    /// <summary><paramref name="text"/> as it is kept: one line, trimmed.</summary>
+    public static string Line(string text) => Spaces().Replace(text, " ").Trim();
+
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
+    {
+        var scope = ScopeOf(ctx);
+        if (readPrivate && scope.Kind != ScopeKind.Person) return MemorySave.Private;
+        var line = Line(text);
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
+        if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org)) return MemorySave.NotHere;
+        if ((await UsableAsync(session, ctx, org, ct)).Any(m => string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
+        var key = scope.ToString();
+        if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
+        session.Insert(new Memory
+        {
+            Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = now,
+            Tags = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+        });
+        await session.SaveChangesAsync(ct);
+        return MemorySave.Saved;
+    }
+
+    /// <summary>The turn's memories that hold every word of <paramref name="query"/> (any case), newest first; all of them for no words.</summary>
+    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, CancellationToken ct)
+    {
+        var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct);
+        return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
+    }
+
+    /// <summary>Deletes one of the turn's memories; false when it has none of that id.</summary>
+    public async Task<bool> ForgetAsync(TurnContext ctx, Guid id, CancellationToken ct)
+    {
+        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct);
+        if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return false;
+        session.Delete(memory);
+        await session.SaveChangesAsync(ct);
+        return true;
+    }
+
+    /// <summary>What a turn's prompt shows: the newest, within <see cref="MaxInPrompt"/> and <see cref="MaxPromptChars"/>.</summary>
+    public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
+    {
+        var shown = new List<Memory>();
+        var chars = 0;
+        foreach (var memory in (await UsableAsync(query, ctx, org, ct)).Take(MaxInPrompt))
+        {
+            if ((chars += memory.Text.Length) > MaxPromptChars) break;
+            shown.Add(memory);
+        }
+        return shown;
+    }
+
+    /// <summary>A person's own memories that they may see, newest first.</summary>
+    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct)
+    {
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var key = Scope.Person(person).ToString();
+        var all = await session.Query<Memory>().Where(m => m.OrgId == org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
+        return [.. all.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
+    }
+
+    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
+    {
+        var key = ScopeOf(ctx).ToString();
+        var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
+        return [.. all.Where(m => VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
+    }
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Spaces();
+}
