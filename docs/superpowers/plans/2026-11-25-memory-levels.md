@@ -54,7 +54,7 @@ Second round, on this smaller plan (five points, checked against the code, all t
 
 **Files:** `src/Meshstead.Web/Memories/{ListMyMemories,PutMyMemory}.cs`, `web/src/features/settings/{memoriesApi.ts,pages/MemoriesPage.vue}`, `README.md`, `docs/handoff/roadmap.md`; `MemoryTests.cs`, `web/tests/MemoriesPage.spec.ts`.
 
-**Interfaces (produces):** `MemoryView.AllAgents`; `PUT /api/me/memories/{id}` takes `{ text?, allAgents? }`; each is left as it is when absent, and neither is 400. Only what was given is written (`Marten.Patching`), so the switch in one tab does not undo another's edit, and a forgotten memory does not come back.
+**Interfaces (produces):** `MemoryView.AllAgents`; `PUT /api/me/memories/{id}` takes `{ text?, allAgents? }`; each is left as it is when absent, and neither is 400. The switch sends no text, so a page that is out of date does not undo another tab's edit. The update stays as it is (`Memory` has optimistic concurrency already, and a forgotten memory does not come back).
 
 - [ ] Failing tests: the flag is stored by its owner alone, an edit that does not say leaves it, the switch alone leaves the text. Web: each memory shows `Only {agent}` or `All my agents`, a switch changes it, a refusal shows why.
 - [ ] Page description, README "Memory", roadmap. Core, Web and Vue suites. Commit.
