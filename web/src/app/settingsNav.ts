@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-import { Activity, Box, Brain, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
-=======
-import { Activity, BookOpen, Box, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
->>>>>>> origin/dev
+import { Activity, BookOpen, Box, Brain, Cable, CalendarClock, Globe, KeyRound, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 import { nouns, sentenceCase } from '@/shared/nouns'
 
