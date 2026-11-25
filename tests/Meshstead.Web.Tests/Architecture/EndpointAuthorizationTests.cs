@@ -129,6 +129,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/skill-changes/{changeId}/undo"] = Audience.Member,
         ["POST /api/skills/{skillId}/share"] = Audience.Member,
         ["DELETE /api/skills/{skillId}"] = Audience.Member,
+        ["PUT /api/skills/{skillId}"] = Audience.Member,
         // What people read of skills: the fallback policy, and the loader answers only what the caller may see (SkillReach.Visible,
         // behind SkillStore's reads; an agent of another org, a hidden skill and a chat the caller is not in are a 404).
         ["GET /api/agents/{agentId}/skills"] = Audience.Member,

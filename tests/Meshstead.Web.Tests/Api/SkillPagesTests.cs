@@ -293,6 +293,44 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task the_page_says_what_was_found()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "mail-steps", "1. Mail bob@example.com.", note: "Ask Member B.");
+
+        var found = (await OkAsync(w.MemberA, $"/api/skills/{skill.Id}")).GetProperty("found").EnumerateArray()
+            .Select(x => (x.GetProperty("kind").GetString(), x.GetProperty("place").GetString(), x.GetProperty("text").GetString()));
+
+        found.ShouldBe([("an email address", "body", "bob@example.com"), ("a person's name", "note", "Member B")]);
+    }
+
+    [Fact]
+    public async Task a_note_someone_may_not_read_gives_no_matches()
+    {
+        var w = await f.SkillWorldAsync();
+        // As another path could leave it: an agent's own skill never shows a note.
+        var skill = await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-steps", "the steps", note: "Mail marker@example.com.");
+
+        (await GetAsync(w.MemberA, $"/api/skills/{skill.Id}")).Body.ShouldNotContain("marker@example.com");
+    }
+
+    [Fact]
+    public async Task a_skill_the_name_rule_now_clears_no_longer_stays()
+    {
+        var w = await f.SkillWorldAsync();
+        await f.AddPersonAsync(w.Admin, "Test Tester");
+        var cleared = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "backup-steps", "Then test a restore.", privateTo: w.MemberA);
+        var named = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "named-steps", "Ask Tester.", privateTo: w.MemberA);
+        foreach (var skill in new[] { cleared, named })
+            await f.UpdateSkillAsync(skill.Id, s => (s.FindingKinds, s.ReviewedAt) = ([SpecificKind.PersonName], DateTimeOffset.UtcNow));
+
+        var changes = await ChangesAsync(w.MemberA);
+
+        changes.GetProperty("ready").EnumerateArray().Select(r => r.GetProperty("name").GetString()).ShouldBe(["backup-steps"]);
+        changes.GetProperty("stays").EnumerateArray().Select(r => r.GetProperty("name").GetString()).ShouldBe(["named-steps"]);
+    }
+
+    [Fact]
     public async Task a_note_is_shown_only_to_people_in_the_skills_own_room()
     {
         var w = await f.SkillWorldAsync();
@@ -701,6 +739,22 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         Replaced(Change(changes, agents.Id)).ShouldBeFalse();
         var history = (await OkAsync(w.MemberA, $"/api/skills/{skill.Id}")).GetProperty("history");
         Replaced(history.EnumerateArray().Single(h => h.GetProperty("changeId").GetGuid() == later.Id)).ShouldBe(!laterIsACorrection);
+    }
+
+    [Fact]
+    public async Task a_review_over_an_edit_says_it_replaced_a_correction()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { version = 1, body = "1. Mine." }).ToUrl($"/api/skills/{skill.Id}");
+            s.StatusCodeShouldBe(204);
+        });
+        var review = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, body: "1. Its own.", evidence: SkillEvidence.AgentConclusion);
+
+        Change(await ChangesAsync(w.MemberA), review.Id).GetProperty("replacedCorrection").GetBoolean().ShouldBeTrue();
     }
 
     [Fact]

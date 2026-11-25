@@ -5,7 +5,7 @@ using Meshstead.Rooms;
 namespace Meshstead.Skills;
 
 /// <summary>
-/// Who may Share, Undo and Erase a skill. Pure: the caller loads the skill, the room and the caller. These ask who is in
+/// Who may Share, Undo, Erase and Edit a skill. Pure: the caller loads the skill, the room and the caller. These ask who is in
 /// the room, never <see cref="SkillReach.Visible"/> (which an agent's own skill passes for everyone in the org). Every act also checks
 /// that what it was handed belongs together (the caller and the room are of the skill's org, the room is the skill's own, the
 /// change is a version of the skill) and fails closed on a room that is gone (null, or being deleted) or a reach it cannot read.
@@ -53,6 +53,9 @@ public static class SkillAuthority
             _ => false,
         };
     }
+
+    /// <summary>Whoever may <see cref="MayErase">erase</see> a skill may change its words: in a room, its people; the agent's own, an admin.</summary>
+    public static bool MayEdit(Skill skill, Room? room, Person caller) => MayErase(skill, room, caller);
 
     private static bool SameOrg(Skill skill, Person caller) => caller.OrgId == skill.OrgId;
 

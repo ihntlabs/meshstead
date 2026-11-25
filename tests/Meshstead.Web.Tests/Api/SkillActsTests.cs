@@ -62,6 +62,8 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
     private Task<Reply> UndoAsync(Guid person, Guid change) => SendAsync(person, s => s.Post.Url($"/api/skill-changes/{change}/undo"));
 
+    private Task<Reply> EditAsync(Guid person, Guid skill, object body) => SendAsync(person, s => s.Put.Json(body).ToUrl($"/api/skills/{skill}"));
+
     private Task<Reply> EraseAsync(Guid person, Guid skill) => SendAsync(person, s => s.Delete.Url($"/api/skills/{skill}"));
 
     // ---- the store, as a tool call or the reviewer would write ----
@@ -677,6 +679,8 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("delete a removed skill", "a member on the rule", 204)]
     [InlineData("undo a removal", "a member off the rule", 404)]
     [InlineData("undo a removal", "a member on the rule", 204)]
+    [InlineData("edit", "a member off the rule", 404)]
+    [InlineData("edit", "a member on the rule", 204)]
     public async Task someone_in_the_room_the_skill_is_hidden_from_is_told_it_is_not_there(string act, string caller, int expected)
     {
         var w = await f.SkillWorldAsync();
@@ -698,6 +702,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         {
             "delete" or "delete a removed skill" => await EraseAsync(person, skill.Id),
             "undo" or "undo a removal" => await UndoAsync(person, change),
+            "edit" => await EditAsync(person, skill.Id, new { version = 1, body = "1. Theirs." }),
             _ => await ShareAsync(person, skill.Id, 1),
         };
 
@@ -991,6 +996,87 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     // ---- Delete ----
+
+    // ---- Edit ----
+
+    [Fact]
+    public async Task an_edit_is_the_persons_version_and_can_be_undone()
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        var skill = (await CreateAsync(write, "mail-steps", "1. Mail bob@example.com.")).Skill!;
+        skill.FindingKinds.ShouldBe([SpecificKind.Email]);
+
+        (await EditAsync(w.MemberA, skill.Id, new { version = 1, body = "1. Mail the team.", description = "How to mail" })).Status.ShouldBe(204);
+
+        var head = await HeadAsync(skill.Id);
+        (head.Version, head.Description, head.FindingKinds.Count).ShouldBe((2, "How to mail", 0));
+        var edit = (await VersionsAsync(skill.Id)).Single(v => v.Number == 2);
+        (edit.Kind, edit.By, edit.Person, edit.Body).ShouldBe((SkillChangeKind.Patched, SkillAuthor.Person, w.MemberA, "1. Mail the team."));
+
+        (await UndoAsync(w.MemberA, edit.Id)).Status.ShouldBe(204);
+        (await VersionsAsync(skill.Id)).Single(v => v.Number == 3).Body.ShouldBe("1. Mail bob@example.com.");
+    }
+
+    [Fact]
+    public async Task an_edit_over_a_newer_version_is_refused()
+    {
+        var w = await f.SkillWorldAsync();
+        var write = Write(w, w.PrivateA, w.MemberA);
+        var skill = (await CreateAsync(write, "ship-steps")).Skill!;
+        await PatchAsync(write, "ship-steps", body: "1. Newer.");
+
+        var reply = await EditAsync(w.MemberA, skill.Id, new { version = 1, body = "1. Over it." });
+
+        (reply.Status, reply.Title).ShouldBe((409, SkillCopy.ChangedSinceOpened));
+        (await VersionsAsync(skill.Id)).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task someone_outside_the_room_cannot_edit_and_a_member_cannot_edit_the_agents_own()
+    {
+        var w = await f.SkillWorldAsync();
+        var mine = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+        var own = await f.SeedSkillAsync(w.Org, Agent, AgentReach, "own-steps", "1. Own.");
+        var edit = new { version = 1, body = "1. Theirs." };
+
+        (await EditAsync(w.MemberB, mine.Id, edit)).Status.ShouldBe(404);
+        (await EditAsync(w.Admin, mine.Id, edit)).Status.ShouldBe(404);
+        (await EditAsync(w.MemberA, own.Id, edit)).Status.ShouldBe(403);
+        (await f.AllSkillVersionsAsync()).Count.ShouldBe(2);
+        (await EditAsync(w.Admin, own.Id, edit)).Status.ShouldBe(204);
+    }
+
+    [Fact]
+    public async Task an_edit_leaves_what_it_does_not_say()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", note: "Mine.", tags: ["work"], privateTo: w.MemberA,
+            files: [new SkillFile("references/a.md", "one"), new SkillFile("references/b.md", "two")]);
+        await f.UpdateSkillAsync(skill.Id, s => s.FromOutside = true);
+
+        (await EditAsync(w.MemberA, skill.Id, new { version = 1, files = new[] { new { path = "references/b.md", text = "three" } } })).Status.ShouldBe(204);
+
+        var head = await HeadAsync(skill.Id);
+        (head.Tags.Single(), head.FromOutside, head.Name).ShouldBe(("work", true, "a-steps"));
+        var now = (await VersionsAsync(skill.Id)).Single(v => v.Number == 2);
+        (now.Body, now.Note).ShouldBe(("1. A.", "Mine."));
+        now.Files.ShouldBe([new SkillFile("references/a.md", "one"), new SkillFile("references/b.md", "three")]);
+        // Saying nothing new writes nothing.
+        (await EditAsync(w.MemberA, skill.Id, new { version = 2, body = "1. A." })).Status.ShouldBe(204);
+        (await VersionsAsync(skill.Id)).Count.ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task an_edit_that_breaks_a_rule_is_refused()
+    {
+        var w = await f.SkillWorldAsync();
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA);
+
+        (await EditAsync(w.MemberA, skill.Id, new { version = 1, body = "  " })).Title.ShouldBe(SkillCopy.EditBody);
+        (await EditAsync(w.MemberA, skill.Id, new { version = 1, files = new[] { new { path = "references/new.md", text = "x" } } })).Title.ShouldBe(SkillCopy.EditFiles);
+        (await VersionsAsync(skill.Id)).Count.ShouldBe(1);
+    }
 
     [Fact]
     public async Task a_person_deleting_a_skill_erases_every_version()
