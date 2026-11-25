@@ -95,27 +95,24 @@ public static partial class SkillSpecifics
 
     /// <summary>
     /// The whole table for a check: the patterns for the names of the people, then the fixed ones. A display name is looked for as
-    /// the phrase (its words with any whitespace between them) and by each of its words of three or more characters, so
-    /// <c>Will Member</c> is found in <c>ask Will</c> and in <c>Member approved</c>. That errs toward flagging: a name that is also
-    /// an ordinary word (<c>Will</c>) is a false positive wherever the word is used. Each pattern has a match timeout.
+    /// the phrase (its words with any whitespace between them), in any case, and, when it has more than one, by each of its words of
+    /// three or more characters written with a capital: <c>Test Tester</c> is found in <c>ask Test</c> and not in <c>test a restore</c>.
+    /// A name that is also an ordinary word is still a false positive where a sentence starts with it. Each pattern has a match timeout.
     /// </summary>
     internal static IReadOnlyList<(SpecificKind Kind, Regex Pattern)> Patterns(IReadOnlyCollection<string> peopleNames)
     {
-        var table = new List<(SpecificKind, Regex)>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var name in peopleNames)
-        {
-            var words = Regex.Split(name ?? "", @"\s+").Where(w => w.Length > 0).ToList();
-            if (string.Join(" ", words).Length < MinNameChars) continue;
-
-            var forms = new List<string> { string.Join(@"\s+", words.Select(Regex.Escape)) };
-            forms.AddRange(words.Where(w => w.Length >= MinNameChars).Select(Regex.Escape));
-            foreach (var form in forms)
-                if (seen.Add(form)) table.Add((SpecificKind.PersonName, NamePattern(form)));
-        }
+        var names = peopleNames.Select(n => Regex.Split(n ?? "", @"\s+").Where(w => w.Length > 0).ToList())
+            .Where(words => string.Join(" ", words).Length >= MinNameChars).ToList();
+        // Every whole name before any part of one, so what matched is shown as the longest there is.
+        var forms = names.Select(words => string.Join(@"\s+", words.Select(Regex.Escape)))
+            .Concat(names.Where(words => words.Count > 1).SelectMany(words => words).Where(w => w.Length >= MinNameChars).Select(Capital));
+        var table = forms.Distinct(StringComparer.OrdinalIgnoreCase).Select(form => (SpecificKind.PersonName, NamePattern(form))).ToList();
         table.AddRange(Fixed);
         return table;
     }
+
+    // A word whose first letter is a capital, the rest in any case.
+    private static string Capital(string word) => $"(?-i:{Regex.Escape(char.ToUpperInvariant(word[0]).ToString())}){Regex.Escape(word[1..])}";
 
     /// <summary>A name (already escaped, words joined by <c>\s+</c>) as a whole word or phrase, ignoring case.</summary>
     internal static Regex NamePattern(string escapedName) =>
@@ -139,17 +136,8 @@ public static partial class SkillSpecifics
         string description, string body, string note, IReadOnlyList<SkillFile> files, IReadOnlyList<(SpecificKind Kind, Regex Pattern)> patterns,
         string name = "")
     {
-        var places = new List<(string Place, string Text)>
-        {
-            ("name", name),
-            ("description", description),
-            ("body", body),
-            ("note", note),
-        };
-        foreach (var file in files) places.Add((file.Path, file.Path + "\n" + file.Text));
-
         var findings = new List<SpecificFinding>();
-        foreach (var (place, text) in places)
+        foreach (var (place, text) in Places(description, body, note, files, name))
         {
             var kinds = new HashSet<SpecificKind>();
             foreach (var (kind, pattern) in patterns)
@@ -165,6 +153,55 @@ public static partial class SkillSpecifics
             .ThenBy(f => f.Kind)
             .ToList();
     }
+
+    /// <summary>
+    /// What <see cref="Check(string, string, string, IReadOnlyList{SkillFile}, IReadOnlyCollection{string}, string)"/> finds, with the text
+    /// found, for a person reading that content: at most <see cref="MaxMatches"/>, each text once per kind and place, cut to
+    /// <see cref="MaxMatchChars"/> characters. Nothing stores it.
+    /// </summary>
+    public static IReadOnlyList<SpecificMatch> Matches(string description, string body, string note, IReadOnlyList<SkillFile> files,
+        IReadOnlyCollection<string> peopleNames, string name)
+    {
+        var table = Patterns(peopleNames);
+        var matches = new List<SpecificMatch>();
+        foreach (var (place, text) in Places(description, body, note, files, name))
+        {
+            // A name's words inside the whole name already listed, or two patterns of a kind on the same text, are one match.
+            var taken = new List<(SpecificKind Kind, int Start, int End)>();
+            foreach (var (kind, pattern) in table)
+            {
+                try
+                {
+                    for (var m = pattern.Match(text); m.Success; m = m.NextMatch())
+                    {
+                        var (start, end) = (m.Index, m.Index + m.Length);
+                        if (taken.Any(t => t.Kind == kind && start < t.End && t.Start < end)) continue;
+                        taken.Add((kind, start, end));
+                        Add(new SpecificMatch(kind, place, m.Length <= MaxMatchChars ? m.Value : m.Value[..Meshstead.Tools.TextCuts.End(m.Value, MaxMatchChars - 1)] + "…"));
+                        if (matches.Count == MaxMatches) return matches;
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    Add(new SpecificMatch(kind, place, null));
+                    if (matches.Count == MaxMatches) return matches;
+                }
+            }
+        }
+        return matches;
+
+        void Add(SpecificMatch match)
+        {
+            if (!matches.Contains(match)) matches.Add(match);
+        }
+    }
+
+    internal const int MaxMatches = 20;
+    internal const int MaxMatchChars = 80;
+
+    private static IEnumerable<(string Place, string Text)> Places(string description, string body, string note, IReadOnlyList<SkillFile> files, string name) =>
+        [("name", name), ("description", description), ("body", body), ("note", note), .. files.Select(f => (f.Path, f.Path + "\n" + f.Text))];
+
 
     private static bool Found(Regex pattern, string text)
     {

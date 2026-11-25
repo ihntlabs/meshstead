@@ -73,6 +73,18 @@ public class SkillSpecificsTests
         ShouldFind(SpecificKind.PersonName, text, "Will Member");
 
     [Theory]
+    [InlineData("ask Test first", true)]
+    [InlineData("TESTER said so", true)]
+    [InlineData("test tester", true)]
+    [InlineData("test a restore, then schedule", false)]
+    [InlineData("- write test in the working directory", false)]
+    public void one_word_of_a_longer_name_counts_only_with_a_capital(string text, bool found)
+    {
+        if (found) ShouldFind(SpecificKind.PersonName, text, "Test Tester");
+        else ShouldNotFind(SpecificKind.PersonName, text, "Test Tester");
+    }
+
+    [Theory]
     [InlineData("a willing helper")]
     [InlineData("the members agreed")]
     [InlineData("remember this")]
@@ -227,6 +239,19 @@ public class SkillSpecificsTests
         var shown = string.Join("\n", findings.Select(f => f.ToString())) + "\n" + JsonSerializer.Serialize(findings);
         foreach (var leak in new[] { "hidden.person", "secret-host", "Other", "Member", "hiddenuser", "vault", "192.168.77.5", "nasbox", "987654321098765" })
             shown.ShouldNotContain(leak);
+    }
+
+    [Fact]
+    public void matches_say_what_and_where()
+    {
+        var files = new[] { new SkillFile("scripts/run.sh", "echo 'hand this to Other Member, then Other Member again'") };
+
+        SkillSpecifics.Matches("", "Mail bob@example.com, then BOB@example.com.", "", files, ["Other Member"], "tidy-steps").ShouldBe(
+        [
+            new SpecificMatch(SpecificKind.Email, "body", "bob@example.com"),
+            new SpecificMatch(SpecificKind.Email, "body", "BOB@example.com"),
+            new SpecificMatch(SpecificKind.PersonName, "scripts/run.sh", "Other Member"),
+        ], ignoreOrder: true);
     }
 
     [Fact]

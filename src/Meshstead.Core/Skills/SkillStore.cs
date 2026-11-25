@@ -559,7 +559,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var shared = own is not null && SkillReach.Visible(own, me, org) ? new HashSet<string>(StringComparer.Ordinal) { own.Name } : [];
         var rooms = room is null ? new Dictionary<Guid, Room>() : new Dictionary<Guid, Room> { [room.Id] = room };
         var changes = await SeenAsync(q, reader, history, new Dictionary<Guid, Skill> { [skill.Id] = skill }, rooms, me, org, ct);
-        return new ShownSkill(Listed(skill, room, shared), current, changes);
+        // From what is shown: a note left empty above gives nothing here.
+        var matches = SkillSpecifics.Matches(current.Description, current.Body, current.Note, current.Files, await NamesAsync(q, skill.OrgId, ct), current.Name);
+        return new ShownSkill(Listed(skill, room, shared), current, changes, matches);
     }
 
     /// <summary>
@@ -623,8 +625,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             .Where(s => s.DeletedAt is null && s.ReviewedAt is not null && RoomReach(s) is not null && SkillReach.Visible(s, me, org))
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
-        var stays = reviewed.Where(s => s.FindingKinds.Count > 0).ToList();
-        var mayShare = reviewed.Where(s => s.FindingKinds.Count == 0 && !s.FromOutside && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
+        var kinds = await KindsNowAsync(q, reviewed, ct);
+        var stays = reviewed.Where(s => kinds[s.Id].Count > 0).Select(s => new StayingSkill(s, kinds[s.Id])).ToList();
+        var mayShare = reviewed.Where(s => kinds[s.Id].Count == 0 && !s.FromOutside && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
         return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct), stays);
     }
 
@@ -652,6 +655,29 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return [.. versions.Where(v => skills.ContainsKey(v.SkillId))
             .Select(v => new SeenChange(skills[v.SkillId], Metadata(v), RoomOf(rooms, skills[v.SkillId]), CitedLine: null, ReplacedCorrection: false))];
     }
+
+    // The kinds stored on each skill, less a person's name the rule no longer finds (a flag from before it asked for a capital). A skill
+    // whose version is gone keeps what is stored.
+    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<SpecificKind>>> KindsNowAsync(IQuerySession q, IReadOnlyList<Skill> skills,
+        CancellationToken ct)
+    {
+        var named = skills.Where(s => s.FindingKinds.Contains(SpecificKind.PersonName)).ToList();
+        var cleared = new HashSet<Guid>();
+        if (named.Count > 0)
+        {
+            var current = (await q.LoadManyAsync<SkillVersion>(ct, named.Select(s => s.CurrentVersion))).ToDictionary(v => v.Id);
+            var people = await NamesAsync(q, named[0].OrgId, ct);
+            foreach (var s in named)
+                if (current.TryGetValue(s.CurrentVersion, out var v) && v.SkillId == s.Id
+                    && SkillSpecifics.Check(v.Description, v.Body, v.Note, v.Files, people, v.Name).All(f => f.Kind != SpecificKind.PersonName))
+                    cleared.Add(s.Id);
+        }
+        return skills.ToDictionary(s => s.Id, IReadOnlyList<SpecificKind> (s) =>
+            cleared.Contains(s.Id) ? [.. s.FindingKinds.Where(k => k != SpecificKind.PersonName)] : s.FindingKinds);
+    }
+
+    private static async Task<IReadOnlyCollection<string>> NamesAsync(IQuerySession q, Guid orgId, CancellationToken ct) =>
+        [.. await q.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct)];
 
     // Of the reviewed, clean skills a person may share, the ones a Share would change something with: an empty note, and not shared as
     // it is (Ruling 33: decided by the agent's own skill of the name, never by the source's SharedVersion, which an undone share leaves).
@@ -950,10 +976,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
 
             IReadOnlyCollection<string> people = [];
             if (kind != SkillChangeKind.Deleted)
-            {
-                var orgId = w.Use.Org.Value;
-                people = await session.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct);
-            }
+                people = await NamesAsync(session, w.Use.Org.Value, ct);
             await PurgeRemovedAsync(session, w.Use.Agent, reach, now, ct);
             return Stage(w, head, isNew, made, draft, people, now);
         }, ct);

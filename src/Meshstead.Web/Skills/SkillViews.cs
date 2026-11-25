@@ -29,9 +29,12 @@ public sealed record SkillChangeRow(Guid ChangeId, Guid SkillId, string Name, Sk
 /// <summary>A skill's file, by path and size (its text is read with its version).</summary>
 public sealed record SkillFileRow(string Path, long Bytes);
 
-/// <summary>A skill's page: its row, its current content (the note only for someone in its own room), what an import left out, and its history, newest first.</summary>
+/// <summary>One thing the specifics check found in a skill: its kind in words, where, and the text (null when looking took too long).</summary>
+public sealed record SkillFound(string Kind, string Place, string? Text);
+
+/// <summary>A skill's page: its row, its current content (the note only for someone in its own room), what an import left out, its history, newest first, and what was found in it.</summary>
 public sealed record SkillPage(SkillRow Row, string Body, string Note, IReadOnlyList<SkillFileRow> Files, IReadOnlyList<string> Dropped,
-    IReadOnlyList<SkillChangeRow> History);
+    IReadOnlyList<SkillChangeRow> History, IReadOnlyList<SkillFound> Found);
 
 /// <summary>One version in full (the note only for someone in the skill's own room).</summary>
 public sealed record SkillVersionView(int Number, string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files);
@@ -78,7 +81,8 @@ internal static class SkillViews
         Row(shown.Listed, caller), shown.Current.Body, shown.Current.Note,
         [.. shown.Current.Files.Select(f => new SkillFileRow(f.Path, Encoding.UTF8.GetByteCount(f.Text)))],
         [.. shown.Listed.Skill.Dropped],
-        [.. shown.History.Select(c => Change(c, names, caller))]);
+        [.. shown.History.Select(c => Change(c, names, caller))],
+        [.. shown.Matches.Select(m => new SkillFound(SkillSpecifics.Words([m.Kind]), m.Place, m.Text))]);
 
     public static SkillVersionView Version(SkillVersion v) => new(v.Number, v.Name, v.Description, v.Body, v.Note, v.Files);
 
@@ -97,7 +101,7 @@ internal static class SkillViews
         new(
             [.. digest.Changes.Where(c => c.Change.At >= since).Select(c => Change(c, names, caller))],
             [.. digest.Ready.Select(s => new ReadyToShare(s.Id, s.Name, s.Version))],
-            [.. digest.Stays.Select(s => new StaysHere(s.Id, s.Name, SkillSpecifics.Words(s.FindingKinds)))],
+            [.. digest.Stays.Select(s => new StaysHere(s.Skill.Id, s.Skill.Name, SkillSpecifics.Words(s.Kinds)))],
             digest.Unread(seenAt),
             seenAt,
             digest.Newest);

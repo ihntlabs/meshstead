@@ -76,6 +76,12 @@ public sealed record SkillFile(string Path, string Text);
 public sealed record SpecificFinding(SpecificKind Kind, string Place);
 
 /// <summary>
+/// What the specifics check found, with the text: only for someone shown the content it is in, worked out as they read it and never
+/// stored. <paramref name="Text"/> is null when a pattern ran out of time.
+/// </summary>
+public sealed record SpecificMatch(SpecificKind Kind, string Place, string? Text);
+
+/// <summary>
 /// One change to a skill, with the skill as it stood after the change. <see cref="Id"/> is the change id. The history
 /// of a skill is its versions; Undo writes a new one.
 /// </summary>
