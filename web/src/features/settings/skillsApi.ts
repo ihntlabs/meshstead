@@ -13,6 +13,8 @@ export type SkillRow = {
   canShare: boolean
   canDelete: boolean
   canEdit: boolean
+  /** The version last shared, while a shared copy of its name is there and the reader may see it. */
+  sharedVersion: number | null
 }
 
 export type SkillChange = {
