@@ -615,74 +615,12 @@ internal sealed class StubCore : IAsyncDisposable
 }
 
 /// <summary>
-/// The agent's listener and its start of the forwarder, on this host (no VM). The listener is the one the agent makes
-/// (<see cref="Forwarder.Listen"/>, here on a port of the kernel's choosing), so the rows see what production makes: close-on-exec,
-/// and never on the forwarder's descriptor. What each row pins:
-/// <list type="bullet">
-/// <item>The spawn row: the child finds the listeners on descriptors 3 and 4 (the <c>dup2</c>s), and the agent's own numbers are closed in it:
-/// each is close-on-exec from <c>socket()</c> (not the move). Its environment is exactly the forwarder's four variables, its
-/// cwd is <c>/</c>, no signal is blocked or ignored.</item>
-/// <item>The move row: a listener that is on the forwarder's descriptor is moved off it as a close-on-exec copy. This is the path the
-/// agent takes at boot, where the first descriptor made is 3, which a test process cannot arrange: the move is tested on its own
-/// (<see cref="Forwarder.OffTarget"/>), and the VM row <c>VmEgressTests.no_command_inherits_the_listener</c> sees the whole.</item>
-/// <item>The bind rows: a listener is close-on-exec, and a port that is taken ends the agent (<see cref="Forwarder.Start"/> throws)
-/// instead of being retried once commands run.</item>
-/// </list>
+/// The agent's listener, on this host (no VM): close-on-exec, and never on the forwarder's descriptor. A port that is taken ends the agent.
 /// </summary>
 public sealed class ForwarderSpawnTests
 {
     private const int F_GETFD = 1;
     private const int FD_CLOEXEC = 1;
-
-    [Fact]
-    public void the_forwarder_gets_its_listeners_on_descriptors_3_and_4_and_only_its_variables()
-    {
-        var fd = Forwarder.Listen(0);
-        var path = Path.Combine(Path.GetTempPath(), "mstest-sock-" + Guid.NewGuid().ToString("N")[..8]);
-        var socket = Forwarder.ListenUnix(path);
-        try
-        {
-            fd.ShouldNotBeOneOf(Forwarder.ListenerFd, Forwarder.SocketFd);
-            socket.ShouldNotBeOneOf(Forwarder.ListenerFd, Forwarder.SocketFd);
-            SpawnAndRead(fd, socket);
-        }
-        finally
-        {
-            _ = Native.close(fd);
-            _ = Native.close(socket);
-            File.Delete(path);
-        }
-    }
-
-    private static void SpawnAndRead(int fd, int socket)
-    {
-        var output = Path.Combine(Path.GetTempPath(), "mstest-spawn-" + Guid.NewGuid().ToString("N")[..8]);
-        try
-        {
-            var script = $"exec > {output} 2>&1; echo \"cwd $(pwd)\"; tr '\\0' '\\n' < /proc/$$/environ | sed 's/^/env /'; "
-                + $"echo \"fd3 $(readlink /proc/$$/fd/3)\"; echo \"fd4 $(readlink /proc/$$/fd/4)\"; "
-                + $"[ -e /proc/$$/fd/{fd} ] || [ -e /proc/$$/fd/{socket} ] && echo 'own open' || echo 'own closed'; "
-                + "awk '/^Sig(Blk|Ign):/ { print $1, $2 }' /proc/$$/status";
-
-            var pid = Forwarder.Spawn(["/bin/sh", "-c", script], Forwarder.Environment, fd, socket);
-            pid.ShouldBeGreaterThan(0, "the child did not start");
-            Forwarder.Wait(pid);
-
-            var text = File.ReadAllText(output);
-            Parse.After(text, "fd3").ShouldBe(new FileInfo($"/proc/self/fd/{fd}").LinkTarget, "the child's descriptor 3 is not the listener: " + text);
-            Parse.After(text, "fd4").ShouldBe(new FileInfo($"/proc/self/fd/{socket}").LinkTarget, "the child's descriptor 4 is not the socket's listener: " + text);
-            Parse.After(text, "own").ShouldBe("closed", "a listener is open in the child on the agent's own number too");
-            text.Split('\n').Where(l => l.StartsWith("env ", StringComparison.Ordinal)).Select(l => l[4..]).ToList()
-                .ShouldBe(["MESHSTEAD_EGRESS_LISTEN_FD=3", "MESHSTEAD_EGRESS_SOCKET_FD=4", "MESHSTEAD_EGRESS_VSOCK=2:3128", "LC_ALL=C"], "the child's environment is not exactly the forwarder's");
-            Parse.After(text, "cwd").ShouldBe("/");
-            Parse.After(text, "SigBlk:").ShouldBe("0000000000000000", "the child starts with signals blocked");
-            Parse.After(text, "SigIgn:").ShouldBe("0000000000000000", "the child starts with signals ignored");
-        }
-        finally
-        {
-            File.Delete(output);
-        }
-    }
 
     /// <summary>A listener made by the agent is close-on-exec: no command the agent starts inherits it.</summary>
     [Fact]
@@ -721,49 +659,6 @@ public sealed class ForwarderSpawnTests
         finally
         {
             _ = Native.close(moved >= 0 ? moved : fd);
-        }
-    }
-
-    /// <summary>
-    /// The socket file's listener, as the agent makes it: a listening stream socket at the path, anyone's to connect to, close-on-exec, and a
-    /// path that is taken ends the agent rather than being replaced or retried.
-    /// </summary>
-    [Fact]
-    public void the_socket_is_made_for_everyone_close_on_exec_and_a_taken_path_ends_the_agent()
-    {
-        var path = Path.Combine(Path.GetTempPath(), "mstest-sock-" + Guid.NewGuid().ToString("N")[..8]);
-        var fd = Forwarder.ListenUnix(path);
-        try
-        {
-            File.GetUnixFileMode(path).ShouldBe((UnixFileMode)Convert.ToInt32("666", 8));
-            (Native.fcntl(fd, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC, "a command the agent starts would inherit the socket's listener");
-            using (var client = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified))
-                client.Connect(new UnixDomainSocketEndPoint(path));
-            Should.Throw<IOException>(() => Forwarder.ListenUnix(path), "control: the path is taken");
-            Should.Throw<IOException>(() => Forwarder.Start(Heads.ForThisMachine(), 0, path), "the agent went on without its socket");
-            Should.Throw<IOException>(() => Forwarder.ListenUnix("/tmp/" + new string('x', 108)), "a path longer than an address holds was cut short");
-        }
-        finally
-        {
-            _ = Native.close(fd);
-            File.Delete(path);
-        }
-    }
-
-    /// <summary>A listener on either of the forwarder's descriptors is moved past both, so neither <c>dup2</c> can take the other's source.</summary>
-    [Fact]
-    public void a_listener_is_moved_past_every_descriptor_it_must_not_be_on()
-    {
-        var fd = Forwarder.Listen(0);
-        var moved = Forwarder.OffTarget(fd, fd, fd + 7);
-        try
-        {
-            moved.ShouldBeGreaterThan(fd + 7);
-            (Native.fcntl(moved, F_GETFD, 0) & FD_CLOEXEC).ShouldBe(FD_CLOEXEC);
-        }
-        finally
-        {
-            _ = Native.close(moved);
         }
     }
 

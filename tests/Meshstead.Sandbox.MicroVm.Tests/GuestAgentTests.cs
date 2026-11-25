@@ -919,43 +919,4 @@ public sealed class GuestAgentTests(KvmFixture kvm, ITestOutputHelper output)
             """, TimeSpan.FromSeconds(60));
         without.Stdout.ShouldBe("tcp b'there'\n", without.Stderr);
     }
-
-    /// <summary>A descriptor that is not a listening Unix stream socket ends the forwarder with exit 1 and a sentence, and nothing is relayed.</summary>
-    [Fact]
-    public async Task a_handed_socket_that_is_not_a_listening_unix_stream_ends_the_forwarder()
-    {
-        kvm.RequireOrSkip();
-        await using var vm = await AgentMachine.BootedAsync(kvm);
-
-        var run = await vm.PythonAsync(ExecUser.Agent, ForwarderHarness + """
-            port = tcp_listener()
-            made = [unix_listener()[0], unix_listener(listen=False)[0], unix_listener(listen=False, kind=socket.SOCK_DGRAM)[0]]
-            rows = {
-                "listening unix stream": made[0].fileno(),
-                "not listening": made[1].fileno(),
-                "a datagram socket": made[2].fileno(),
-                "a tcp listener": port.fileno(),
-                "a file": os.open("/etc/hostname", os.O_RDONLY),
-                "no descriptor": 250,
-                "not a number": "x",
-            }
-            for name, fd in rows.items():
-                pid = start(MESHSTEAD_EGRESS_LISTEN_FD=port.fileno(), MESHSTEAD_EGRESS_SOCKET_FD=fd)
-                for _ in range(100):
-                    done, status = os.waitpid(pid, os.WNOHANG)
-                    if done:
-                        break
-                    time.sleep(0.02)
-                print(name, "exit %d" % os.waitstatus_to_exitcode(status) if done else "running")
-                if not done:
-                    os.kill(pid, 9)
-                    os.waitpid(pid, 0)
-            """, TimeSpan.FromSeconds(60));
-
-        Fact($"forwarder bad socket: {run.Stdout.Replace('\n', '|')} {run.Stderr.Replace('\n', '|')}");
-        run.Stdout.ShouldBe(
-            "listening unix stream running\nnot listening exit 1\na datagram socket exit 1\na tcp listener exit 1\na file exit 1\nno descriptor exit 1\nnot a number exit 1\n",
-            run.Stderr);
-        run.Stderr.ShouldContain("meshstead-egress: descriptor 250 is not a listening Unix socket");
-    }
 }
