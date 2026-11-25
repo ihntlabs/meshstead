@@ -15,10 +15,14 @@
 ## Global Constraints
 
 - Nothing about what is saved changes: one PUT with the same body, and `containers` and `skillReview` only when changed.
-- A tool the agent holds that is not listed (uninstalled, or one of the two below) is kept by a save and cleared only by "Turn off all", as today.
-- Not listed, because ticking them changes nothing: the always-offered tools (`IToolCatalog.AlwaysOffered`, `artifact_read`) and `job_check` (`JobTools.OfferedTo`). An agent that has them stored keeps them, and a save with them is still accepted.
+- Not shown, because ticking them does not change what the agent may call: the always-offered tools (`IToolCatalog.AlwaysOffered`, `artifact_read`) and `job_check` (`JobTools.OfferedTo`). The server still lists them, marked `Automatic`; an agent that has them stored keeps them.
+- A tool the agent holds that is not installed makes the server refuse every save (400, today too). It is shown as `No longer installed: {name}` with Remove.
 - The page works by keyboard and with a screen reader: a group is a button with `aria-expanded`; its boxes stay in the page while closed.
 - Tests: what a person would write.
+
+## Codex review (2026-11-25, verdict: revise)
+
+Taken: "does not change what it may call" rather than "changes nothing"; hidden tools told from uninstalled ones, which get a Remove; suggestions from a persona only turn on what is shown; while a save is on its way the fields stay editable and switching, Discard and the id are locked; one baseline for what is unsaved and for the two flags; placement, names and focus said; fewer tests. Not taken: the groups as a map in `AdminTools` (each tool says its own, so a plugin's lands right: told to the owner).
 
 ## Review Focus
 
@@ -37,19 +41,19 @@
 **Interfaces (produces):**
 - `ToolDefinition(…, string Group = ToolGroups.Other)`, trailing; `static class ToolGroups { Workspace, Web, Memory, Skills, Jobs, Lists, Basics, Other }` (constant names as shown).
   Workspace: `terminal`, `execute_code`, `read_file`, `write_file`, `list_files`, `share_file`. Web: `web_search`, `web_fetch`. Memory, Skills, Jobs, Lists: theirs. Basics: `current_time`.
-- `ToolListing(Name, Description, Effect, Note, Group)`; the endpoint leaves out `catalog.AlwaysOffered` and `JobTools.Check`.
+- `ToolListing(Name, Description, Effect, Note, Group, Automatic)`; `Automatic` for `catalog.AlwaysOffered` and `JobTools.Check`.
 - `ToolGroups.vue`: props `tools`, `modelValue: string[]`; emits `update:modelValue`. Groups in the order above, unknown ones after them by name, `Other` last. Each: a button `{group}` with `{n} of {m} on` and `aria-expanded`, closed at first; "Turn on"/"Turn off" for the group ("Turn off" when all its tools are on); its tools as today (name, "asks first", description, note).
 
-- [ ] Failing tests. Server: the two tools are not listed, and every listed tool of the product has a group other than `Other`; saving an agent that holds them still answers 204. Web: groups in order with counts; a group opens; its switch turns on and off exactly its tools and nothing is saved by it; an unknown group is shown.
+- [ ] Failing tests. Server: the two are `Automatic` and no other is, and every tool of the product has a group other than `Other`. Web: groups in order with counts; a group opens; its switch turns on and off exactly its tools; an unknown group is shown; an automatic tool is not, and is kept by a save; an uninstalled one is removed by its button.
 - [ ] Implement. "Turn on all" and "Turn off all" stay above. Web (server) and Vue suites. Commit.
 
 ### Task 2: the save bar and the question
 
 **Files:** Modify `AgentsPage.vue`, `web/tests/AgentsPage.spec.ts`.
 
-**Interfaces:** `snapshot` (the form as loaded or last saved, as JSON with the tools sorted), `dirty` (the form is not it).
-- The bar: sticky at the bottom, outside the card, shown when `dirty`, saving, or the last save of this agent failed, and always for a new agent: `Unsaved changes` (for a new agent `Not created yet`), the failure's sentence (`data-save-error`, `role="alert"`; the page's top line keeps only what could not be loaded), Discard (an existing agent's, back to `snapshot`) and Save changes / Create agent (`form="agent-form"`, disabled as today).
-- A successful save sets `snapshot` to what was sent, when the same agent is still shown.
+**Interfaces:** `baseline` (the form as loaded or last saved; also what `containers` and `skillReview` are compared with), `dirty` (the form, its tools sorted, is not it). Only `edit`, `startNew`, a successful save and Discard set it.
+- The bar: sticky at the bottom, outside the card, shown when `dirty`, saving, or the last save of this agent failed, and always for a new agent: `Unsaved changes` (for a new agent `Not created yet`), the failure's sentence (`data-save-error`, `role="alert"`; the page's top line keeps only what could not be loaded), Discard (an existing agent's, back to `baseline`, off while saving) and Save changes / Create agent (`form="agent-form"`, disabled as today).
+- The bar is the last thing in `AdminPage`'s scroll column, `sticky bottom-0` with the safe area's padding; the page's column gives it room. A save in flight disables it, the agent buttons and the new agent's id, and a second submit is ignored. A successful save sets `baseline` to what was sent; what was typed since stays unsaved. A failure's sentence goes on the next save, Discard or switch.
 - Switching agents or "New agent" while `dirty` opens a dialog: `Leave without saving?` · `Your changes to {name} are not saved.` · Keep editing · Discard changes. Leaving the route asks the same (`onBeforeRouteLeave`); closing the tab uses `beforeunload`.
 
 - [ ] Failing tests: nothing changed shows no bar; a tick shows it and Discard removes it; a refused save keeps the bar with the server's sentence beside the button and the change; typing during a save stays unsaved; a switch while dirty asks, Keep editing keeps the form and the agent, Discard changes switches; leaving the route asks (with a router); a background refetch neither resets nor marks the form.
