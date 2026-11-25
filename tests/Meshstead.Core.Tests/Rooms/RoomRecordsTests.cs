@@ -8,7 +8,7 @@ public class RoomRecordsTests
     private static readonly DateTimeOffset At = new(2026, 3, 4, 5, 6, 7, TimeSpan.Zero);
 
     private static readonly RoomEventKind[] Announced =
-        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined];
+        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined, RoomEventKind.MachineReset];
 
     public static TheoryData<RoomEventKind> Kinds() => [.. Enum.GetValues<RoomEventKind>()];
 

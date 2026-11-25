@@ -125,7 +125,7 @@ Ride along with the next sandbox PR: `nested=off` in `VmmArgv`'s `--cpus`, for o
 
 - T6a: measure discard/io_uring disk growth (optional; the decision to accept growth is already made).
 - T7 remainder: wire the rest of the shared contract suite to microVMs.
-- T11: sleep/wake/memory beyond what exists. T12: rooms and nested containers in a guest (there is no root in a room VM); now item
+- T11: sleep/wake/memory beyond what exists. T12: rooms and nested containers in a guest (a room VM has root again by the owner's ruling of 2026-11-25, `MESHSTEAD_SANDBOX_ROOM_ROOT`); now item
   2 of 5a. One test proves the mechanism (`BootHarnessTests.nested_podman_runs_in_the_stock_kernel`, host network only).
 - T13: migration (with the service stopped and verified) and backups (freeze, copy, thaw, compressed); it measures the
   undo/backup disk cost the owner asked to see before the default flips.

@@ -105,6 +105,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/rooms",
         "POST /api/rooms/{roomId}/archive",
         "POST /api/rooms/{roomId}/leave",
+        "POST /api/rooms/{roomId}/machine/reset",
         "POST /api/rooms/{roomId}/restore",
         "POST /api/rooms/{roomId}/threads",
         "POST /api/setup",

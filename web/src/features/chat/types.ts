@@ -25,7 +25,7 @@ export type Thread = { id: string; title: string; startedAt: string; listening: 
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }
 /** One line of a room's notices, ids read as names: a person no longer in the org reads "Someone". */
-export type RoomNotice = { at: string; kind: 'Created' | 'OwnerChanged' | 'Archived' | 'Restored' | 'AdminJoined' | 'Renamed' | 'PeopleChanged' | 'AgentsChanged' | 'Deleted'; actorName: string; subjectName: string | null }
+export type RoomNotice = { at: string; kind: 'Created' | 'OwnerChanged' | 'Archived' | 'Restored' | 'AdminJoined' | 'Renamed' | 'PeopleChanged' | 'AgentsChanged' | 'Deleted' | 'MachineReset'; actorName: string; subjectName: string | null }
 export type ListeningChangedEvent = { threadId: string; listening: Listening[] }
 /** A shared room changed (renamed, its people or agents, its owner handed on, or archived or restored): the ids alone. */
 export type RoomChangedEvent = { roomId: string; threadId: string | null }

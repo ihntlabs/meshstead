@@ -53,6 +53,7 @@ export const transferRoom = (roomId: string, personId: string) =>
   api(`/api/rooms/${roomId}/owner`, { method: 'PUT', body: { personId } })
 export const leaveRoom = (roomId: string) => api(`/api/rooms/${roomId}/leave`, { method: 'POST' })
 export const archiveRoom = (roomId: string) => api(`/api/rooms/${roomId}/archive`, { method: 'POST' })
+export const resetRoomMachine = (roomId: string) => api(`/api/rooms/${roomId}/machine/reset`, { method: 'POST' })
 export const restoreRoom = (roomId: string) => api(`/api/rooms/${roomId}/restore`, { method: 'POST' })
 export const deleteRoom = (roomId: string) =>
   api<{ roomId: string; requestedAt: string; completedAt: string | null }>(`/api/rooms/${roomId}`, { method: 'DELETE' })

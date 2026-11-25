@@ -10,7 +10,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteRoom, leaveRoom, renameRoom, roomDownloadUrl, roomLoss, setRoomPeople, transferRoom } from '../api'
+import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomPeople, transferRoom } from '../api'
 import { useArchiveRestore } from '../lib/roomActions'
 import { useChat } from '../store'
 import type { Room } from '../types'
@@ -21,7 +21,7 @@ import RoomPeopleDialog from './RoomPeopleDialog.vue'
 
 /**
  * The actions on one shared room, each only for someone allowed it: whoever looks after the room (`canManage`) may rename it,
- * change its people, hand it on, archive or restore it and delete it; every member may leave. The owner's Leave asks who
+ * change its people, hand it on, reset its computer, archive or restore it and delete it; every member may leave. The owner's Leave asks who
  * should look after the room first. Leaving tells the store, which sends the page
  * home even when the hub has already taken this menu off the page.
  */
@@ -45,7 +45,7 @@ function refresh() {
   void chat.loadDirectory().catch(() => {}) // a failed read is corrected by the next event; it is not an error to show
 }
 
-type Asking = 'rename' | 'people' | 'hand' | 'leave' | 'delete' | null
+type Asking = 'rename' | 'people' | 'hand' | 'reset' | 'leave' | 'delete' | null
 const asking = ref<Asking>(null)
 const close = () => (asking.value = null)
 
@@ -79,6 +79,17 @@ const changePeople = useMutation({
     toast.success('People updated. Anyone removed can no longer see this room.')
   },
   onError: (e) => toast.error(message(e, 'The people were not updated.')),
+})
+
+// --- the room's computer ------------------------------------------------------------------------
+const reset = useMutation({
+  mutationFn: () => resetRoomMachine(props.room.id),
+  onSuccess: () => {
+    refresh()
+    close()
+    toast.success("The room's computer was reset.")
+  },
+  onError: (e) => toast.error(message(e, "The room's computer was not reset.")),
 })
 
 // --- hand on, and leave -----------------------------------------------------------------------
@@ -199,6 +210,7 @@ function archiveInstead() {
           <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'people'">People</DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
+          <DropdownMenuItem @select="asking = 'reset'">Reset the room's computer</DropdownMenuItem>
           <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
           <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
         </template>
@@ -238,6 +250,19 @@ function archiveInstead() {
       @save="(people) => changePeople.mutate(people)"
       @cancel="close"
     />
+
+    <Dialog v-if="asking === 'reset'" :open="true" @update:open="(open) => { if (!open) close() }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle>Reset the room's computer?</DialogTitle>
+          <DialogDescription>Everything running in it stops, and what was installed goes. Files in /workspace stay.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="close">Cancel</Button>
+          <Button type="button" :disabled="reset.isPending.value" @click="reset.mutate()">Reset</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <HandOnDialog
       v-if="asking === 'hand' || asking === 'leave'"

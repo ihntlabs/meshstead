@@ -1,7 +1,7 @@
 namespace Meshstead.Rooms;
 
 /// <summary>What happened to a room, for its notices and its audit trail.</summary>
-public enum RoomEventKind { Created, OwnerChanged, Archived, Restored, AdminJoined, Renamed, PeopleChanged, AgentsChanged, Deleted }
+public enum RoomEventKind { Created, OwnerChanged, Archived, Restored, AdminJoined, Renamed, PeopleChanged, AgentsChanged, Deleted, MachineReset }
 
 /// <summary>
 /// A one-line notice shown to the room ("{name} now looks after this room"). Ids only: names are filled in when it is
@@ -37,12 +37,12 @@ public static class RoomRecords
 {
     /// <summary>The kinds the room is shown as a notice; every kind goes to the audit.</summary>
     private static readonly HashSet<RoomEventKind> Announced =
-        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined];
+        [RoomEventKind.OwnerChanged, RoomEventKind.Archived, RoomEventKind.Restored, RoomEventKind.AdminJoined, RoomEventKind.MachineReset];
 
     /// <summary>
     /// The records of one change to <paramref name="room"/>, built and not stored: always a <see cref="RoomAudit"/>, and a
     /// <see cref="RoomNotice"/> too for <see cref="RoomEventKind.OwnerChanged"/>, <see cref="RoomEventKind.Archived"/>,
-    /// <see cref="RoomEventKind.Restored"/> and <see cref="RoomEventKind.AdminJoined"/>.
+    /// <see cref="RoomEventKind.Restored"/>, <see cref="RoomEventKind.AdminJoined"/> and <see cref="RoomEventKind.MachineReset"/>.
     /// </summary>
     public static (RoomAudit Audit, RoomNotice? Notice) For(Room room, RoomEventKind kind, Guid actor, Guid? subject, DateTimeOffset at) =>
         (new RoomAudit { Id = Guid.NewGuid(), OrgId = room.OrgId, RoomId = room.Id, Kind = kind, Actor = actor, Subject = subject, At = at },

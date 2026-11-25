@@ -11,6 +11,8 @@ export function noticeText(n: RoomNotice): string | null {
       return `${n.actorName} restored this room`
     case 'AdminJoined':
       return `${n.actorName} joined to look after this room`
+    case 'MachineReset':
+      return `${n.actorName} reset this room's computer`
     default:
       return null
   }

@@ -93,6 +93,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/rooms/{roomId}/owner"] = Audience.InlineGate,
         ["PUT /api/rooms/{roomId}/people"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/archive"] = Audience.InlineGate,
+        ["POST /api/rooms/{roomId}/machine/reset"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/restore"] = Audience.InlineGate,
         ["DELETE /api/rooms/{roomId}"] = Audience.InlineGate,
         // ThreadDeleteAuthority: the chat's starter, the room's owner, or any admin (who need not be in a shared room).
