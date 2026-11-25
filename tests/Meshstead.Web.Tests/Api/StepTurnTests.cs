@@ -179,7 +179,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldHaveSingleItem()
             .ShouldBe(new TurnFailed(TurnFor(other), "interrupted"));
-        tracked.Scheduled.Envelopes().ShouldBeEmpty();
+        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills, "nothing of the turn's is left to come");
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Failed);
         await using (var q = f.Query())
             (await q.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn.ShouldBeNull();
-        tracked.Scheduled.Envelopes().ShouldBeEmpty();
+        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills, "nothing of the turn's is left to come");
     }
 
     [Fact]

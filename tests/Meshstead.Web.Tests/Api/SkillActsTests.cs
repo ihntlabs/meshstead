@@ -972,7 +972,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
             var id = (await CreateAsync(write, "deploy-checks", "1. Build.")).Skill!.Id;
             var reverted = Change(await PatchAsync(write, "deploy-checks", body: "2. Changed."));
             Change(await PatchAsync(write, "deploy-checks", body: "1. Build."));
-            var hold = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<SkillVersion>().Any(v => v.Id == reverted));
+            var hold = f.CommitFailure.HoldNextCommit(u => u.UpdatesFor<Skill>().Any(s => s.Id == id));
             quiet = UndoAsync(w.MemberA, reverted);
             await hold.Reached;
             Change(await PatchAsync(write, "deploy-checks", body: "3. Newer."));

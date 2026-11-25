@@ -13,8 +13,11 @@ public static class TurnOutputs
     /// Whether a record the turn read is scoped to something other than the turn's own room or org. A scope that
     /// can't be read counts as one: when in doubt, the output stays with the turn's audience.
     /// </summary>
-    public static bool IsPrivate(string? scope, TurnContext ctx) =>
-        !Scope.TryParse(scope, out var s) || (s != Scope.Room(ctx.Room) && s != Scope.Org(ctx.Org));
+    public static bool IsPrivate(string? scope, TurnContext ctx) => IsPrivate(scope, ctx.Room, ctx.Org);
+
+    /// <summary>The same, for a reader that is not a turn.</summary>
+    public static bool IsPrivate(string? scope, RoomId room, OrgId org) =>
+        !Scope.TryParse(scope, out var s) || (s != Scope.Room(room) && s != Scope.Org(org));
 
     /// <summary>
     /// <paramref name="own"/>, the visibility the output has by itself, with <paramref name="read"/> (the tags of what

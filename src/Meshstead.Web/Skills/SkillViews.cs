@@ -44,7 +44,7 @@ public sealed record StaysHere(Guid SkillId, string Name, string Holds);
 
 /// <summary>An agent's recent changes as the reader may see them, with what is ready to share, what stays, and how much is unread.</summary>
 public sealed record SkillChangesView(IReadOnlyList<SkillChangeRow> Changes, IReadOnlyList<ReadyToShare> Ready, IReadOnlyList<StaysHere> Stays,
-    int Unread, DateTimeOffset? SeenAt);
+    int Unread, DateTimeOffset? SeenAt, DateTimeOffset? Newest);
 
 /// <summary>A chat's in-turn notice, read back after a reload: the turn and call it came from, and what it did (<see cref="SkillChangePartData"/>'s action).</summary>
 public sealed record ThreadSkillChange(Guid ChangeId, Guid TurnId, string? CallId, DateTimeOffset At, Guid SkillId, string Name, string Action,
@@ -84,8 +84,13 @@ internal static class SkillViews
 
     public static SkillChangeRow Change(SeenChange c, AuthorNames names, Person caller) => new(
         c.Change.Id, c.Change.SkillId, c.Change.Name, c.Change.Kind, c.Change.By, c.Change.Person is { } p ? names.Person(p) : null, c.Change.At,
-        c.Change.Number, c.Change.UndoneAt is not null, SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller), c.Change.Evidence, c.CitedLine,
+        c.Change.Number, c.Change.UndoneAt is not null, MayUndo(c, caller), c.Change.Evidence, c.CitedLine,
         c.ReplacedCorrection);
+
+    // An agent's own skill that was removed is brought back by sharing again, never by Undo (SkillStore.Undo).
+    private static bool MayUndo(SeenChange c, Person caller) =>
+        !(c.Change.Kind == SkillChangeKind.Deleted && c.Skill.Reach == SkillReach.Agent.ToString())
+        && SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller);
 
     /// <summary>The changes from <paramref name="since"/> on; the unread count is the whole digest's.</summary>
     public static SkillChangesView Changes(SkillDigest digest, DateTimeOffset? seenAt, AuthorNames names, Person caller, DateTimeOffset since) =>
@@ -94,7 +99,8 @@ internal static class SkillViews
             [.. digest.Ready.Select(s => new ReadyToShare(s.Id, s.Name, s.Version))],
             [.. digest.Stays.Select(s => new StaysHere(s.Id, s.Name, SkillSpecifics.Words(s.FindingKinds)))],
             digest.Unread(seenAt),
-            seenAt);
+            seenAt,
+            digest.Newest);
 
     public static ThreadSkillChange Notice(SeenChange c, Person caller) => new(
         c.Change.Id, c.Change.TurnId ?? Guid.Empty, c.Change.CallId, c.Change.At, c.Change.SkillId, c.Change.Name,

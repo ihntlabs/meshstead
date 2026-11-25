@@ -198,6 +198,19 @@ public static class SkillCopy
     /// <summary>Reviewer only: its write budget is spent.</summary>
     public const string EnoughChanges = "That is enough changes for one review. Stop now: answer without calling a tool.";
 
+    /// <summary>Reviewer only: a change to a skill it has not read in this review.</summary>
+    public static string ReadFirst(string name) => $"Read '{name}' with skill_view before changing it.";
+
+    /// <summary>Reviewer only: a delete after the conversation read outside content, which a turn would ask a person about.</summary>
+    public const string NoDeleteAfterOutside =
+        "This conversation has read outside content, so a review can't remove a skill. Leave it, or patch it.";
+
+    /// <summary>A file or a split that would leave the skill as it is: no version is written.</summary>
+    public const string ChangesNothing = "The skill holds exactly that already, so nothing was changed.";
+
+    /// <summary>Reviewer only: a call that holds one of the secrets the server keeps.</summary>
+    public const string HoldsSecret = "That holds a key the server keeps, so nothing was saved. Leave it out.";
+
     /// <summary>Reviewer only: a tool it does not have.</summary>
     public static string NoSuchTool(string name) => $"There is no tool named '{name}'. You can use skill_view and skill_manage.";
 

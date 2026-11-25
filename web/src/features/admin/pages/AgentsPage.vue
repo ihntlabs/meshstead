@@ -35,10 +35,12 @@ const tools = computed(() => toolsQuery.data.value ?? [])
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false })
+const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true })
 // The container flag as the server last gave it (or as this form last saved it): the form sends `containers` only when the box differs from it,
 // because an agent has no version to check, so a save that did not touch the box must not overwrite another admin's change to it.
 const loadedContainers = ref(false)
+// Whether the agent reviews its chats, the same way: sent only when the box differs, so a save never undoes another tab's.
+const loadedSkillReview = ref(true)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -70,8 +72,8 @@ const commandSecondsInvalid = computed(() => {
 })
 
 const pristine = () => {
-  const { tools, containers, ...text } = form.value
-  return tools.length === 0 && !containers && Object.values(text).every((v) => v === '')
+  const { tools, containers, skillReview, ...text } = form.value
+  return tools.length === 0 && !containers && skillReview && Object.values(text).every((v) => v === '')
 }
 
 // When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
@@ -94,8 +96,9 @@ watch(
 
 function startNew() {
   editing.value = null
-  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '', containers: false }
+  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '', containers: false, skillReview: true }
   loadedContainers.value = false
+  loadedSkillReview.value = true
 }
 
 function edit(agent: AgentSummary) {
@@ -111,8 +114,10 @@ function edit(agent: AgentSummary) {
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
     commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
     containers: agent.containers === true,
+    skillReview: agent.skillReview !== false,
   }
   loadedContainers.value = agent.containers === true
+  loadedSkillReview.value = agent.skillReview !== false
 }
 
 // Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
@@ -178,6 +183,7 @@ const saveAgent = useMutation({
     // The form may show another agent by now (a save does not block switching): its state is not this save's to change.
     const showing = form.value.id === id
     if (showing && input.containers !== undefined) loadedContainers.value = input.containers
+    if (showing && input.skillReview !== undefined) loadedSkillReview.value = input.skillReview
     void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
     void chat.loadDirectory()
     toast.success(`${input.displayName} saved.`)
@@ -200,6 +206,7 @@ function save() {
   const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && form.value.containers !== loadedContainers.value) input.containers = form.value.containers
+  if (!isNew.value && form.value.skillReview !== loadedSkillReview.value) input.skillReview = form.value.skillReview
   saveAgent.mutate({ id, input, create: isNew.value })
 }
 </script>
@@ -330,6 +337,13 @@ function save() {
                 </label>
               </div>
             </FieldSet>
+            <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
+              <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
+                <input type="checkbox" class="check mt-px" id="agent-skill-review" v-model="form.skillReview" aria-describedby="agent-skill-review-about" />
+                <span class="font-semibold">Reviews its quiet chats and improves its skills</span>
+              </label>
+              <FieldDescription id="agent-skill-review-about">Half an hour after a chat goes quiet, at most once a day for each chat, with this agent's model. Its changes are listed under Settings, Skills, where they can be undone.</FieldDescription>
+            </Field>
             <Field v-if="!isNew" data-containers>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
                 <input

@@ -42,6 +42,7 @@ public static class SweepDeletedThreadHandler
         // The late checkpoints and their baselines go as one statement, as in the erase.
         checkpoints.DeleteCheckpointsOfThread(session, m.ThreadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == m.ThreadId);
+        Meshstead.Skills.SkillStore.ForgetThread(session, m.ThreadId);
         return [.. DeleteThreadHandler.RemoveFiles([.. m.Checkpoints ?? [], .. late])];
     }
 }

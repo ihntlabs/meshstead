@@ -139,6 +139,62 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.RowsHoldingAsync(marker)).ShouldBe(0);
     }
 
+    /// <summary>A room's skills go with it, a late one by the sweep; another room's and the agent's own stay.</summary>
+    [Fact]
+    public async Task a_deleted_rooms_skills_are_in_no_table()
+    {
+        var w = await f.SkillWorldAsync();
+        var marker = "marker-" + Guid.NewGuid().ToString("N");
+        var gone = SkillTestData.ReachOf(w.Shared);
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, gone, "ship", $"steps {marker}", note: $"note {marker}");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.OtherShared), "ship", "other room");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "ship-everywhere", "agent's own");
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Insert(new Meshstead.Skills.SkillReview { Id = "a-review", RoomId = w.Shared, ThreadId = Guid.NewGuid(), Agent = SkillWorld.Agent });
+            await session.SaveChangesAsync();
+        }
+        (await f.RowsHoldingAsync(marker)).ShouldBe(1, "control");
+
+        var deleted = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Delete.Url($"/api/rooms/{w.Shared}"); s.StatusCodeShouldBe(202); })));
+
+        (await f.RowsHoldingAsync(marker)).ShouldBe(0);
+        (await f.AllSkillsAsync()).Select(s => s.Name).ShouldBe(["ship", "ship-everywhere"], ignoreOrder: true);
+        await using (var q = f.Query()) (await q.LoadAsync<Meshstead.Skills.SkillReview>("a-review")).ShouldBeNull();
+
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, gone, "late", $"steps {marker}");
+        await deleted.PlayScheduledMessagesAsync(TimeSpan.FromSeconds(60));
+        (await f.RowsHoldingAsync(marker)).ShouldBe(0, "a skill saved as the room went");
+    }
+
+    /// <summary>What was learned in a chat outlives it, with none of its ids or its messages'.</summary>
+    [Fact]
+    public async Task a_deleted_chat_leaves_its_skills_and_none_of_its_ids()
+    {
+        var w = await f.SkillWorldAsync();
+        var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
+        var message = Guid.NewGuid();
+        var skill = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.PrivateA), "ship", "steps", privateTo: w.MemberA);
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var version = (await session.LoadAsync<Meshstead.Skills.SkillVersion>(skill.CurrentVersion))!;
+            (version.ThreadId, version.TurnId, version.CallId, version.EvidenceMessages) = (thread, Guid.NewGuid(), "c1", [message]);
+            session.Store(version);
+            session.Insert(new Meshstead.Skills.SkillReview { Id = "a-review", RoomId = w.PrivateA, ThreadId = thread, Agent = SkillWorld.Agent });
+            await session.SaveChangesAsync();
+        }
+
+        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(60)).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+            await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Delete.Url($"/api/threads/{thread}"); s.StatusCodeShouldBe(202); })));
+
+        var left = (await f.AllSkillVersionsAsync(skill.Id)).ShouldHaveSingleItem();
+        (left.Body, left.ThreadId, left.TurnId, left.CallId, left.EvidenceMessages.Count).ShouldBe(("steps", null, null, null, 0));
+        (await f.RowsHoldingAsync(message.ToString())).ShouldBe(0);
+        await using var q = f.Query();
+        (await q.LoadAsync<Meshstead.Skills.SkillReview>("a-review")).ShouldBeNull();
+    }
+
     [Fact]
     public async Task a_list_in_a_room_being_deleted_is_not_visible_to_a_members_turn_elsewhere()
     {
