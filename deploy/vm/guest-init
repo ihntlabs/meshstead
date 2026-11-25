@@ -111,8 +111,12 @@ case $profile in
 esac
 run /usr/bin/chmod 0700 /run/meshstead/upper
 run /usr/bin/mkdir -p /run/meshstead/upper/upper /run/meshstead/upper/work || off
+# Only a person's own machine gives root. Everywhere else the merged root is nosuid (sudo, file capabilities and whatever set-user-id
+# file a layer holds gain nothing) and nodev.
+limits=
+[ "$profile" = person ] || limits=nosuid,nodev,
 run /usr/bin/mount -n -t overlay overlay \
-  -o lowerdir="$RO",upperdir=/run/meshstead/upper/upper,workdir=/run/meshstead/upper/work /mnt || off
+  -o "$limits"lowerdir="$RO",upperdir=/run/meshstead/upper/upper,workdir=/run/meshstead/upper/work /mnt || off
 # The overlay holds the layer on its own; the layer's mount point is no way in.
 run /usr/bin/umount -n /run/meshstead/upper || off
 
@@ -151,6 +155,16 @@ run /usr/bin/mount -n --bind /dev/null /mnt/etc/ld.so.preload || off
 [ -f /mnt/etc/nsswitch.conf ] && [ ! -L /mnt/etc/nsswitch.conf ] || off
 run /usr/bin/mount -n --bind /etc/nsswitch.conf /mnt/etc/nsswitch.conf || off
 run /usr/bin/mount -n -o remount,bind,ro /mnt/etc/nsswitch.conf || off
+
+# 5d. Outside a person's machine, the accounts are the lower's, read-only: setpriv looks a number up as a name first, so a planted line
+#     could turn the drop to 10001 into root.
+if [ "$profile" != person ]; then
+  for f in passwd group; do
+    [ -f "/mnt/etc/$f" ] && [ ! -L "/mnt/etc/$f" ] || { run /usr/bin/rm -rf "/mnt/etc/$f"; : > "/mnt/etc/$f"; } || off
+    run /usr/bin/mount -n --bind "/etc/$f" "/mnt/etc/$f" || off
+    run /usr/bin/mount -n -o remount,bind,ro "/mnt/etc/$f" || off
+  done
+fi
 
 # 6. Move the kernel's file systems and /run under the new root and pivot. The old root is detached; it stays at $RO.
 run /usr/bin/mount -n --make-rprivate / || off

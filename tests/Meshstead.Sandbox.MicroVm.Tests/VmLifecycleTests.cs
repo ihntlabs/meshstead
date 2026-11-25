@@ -37,6 +37,29 @@ public sealed class VmLifecycleTests(KvmFixture kvm)
         rig.Audit().ShouldBeEmpty();
     }
 
+    /// <summary>Sudo is a person's own; a shared room's machine gives no command root, also not with a planted line in its passwd.</summary>
+    [Fact]
+    public async Task a_room_has_no_root_and_a_person_has()
+    {
+        kvm.RequireOrSkip();
+        await using var rig = await VmRig.KvmAsync(kvm);
+
+        (await rig.RunAsync(VmRig.NewKey(MachineKind.Person), "sudo -n id -u")).Stdout.ShouldBe("0\n");
+
+        var room = await rig.RunAsync(VmRig.NewKey(MachineKind.Room), """
+            sudo -n id -u 2>/dev/null || echo no sudo
+            id -u
+            grep -E '^(NoNewPrivs|CapEff):' /proc/self/status
+            awk '$5 == "/" { print $6 }' /proc/self/mountinfo
+            echo x >> /etc/passwd 2>/dev/null || echo passwd kept
+            """);
+        room.Stdout.ShouldStartWith("no sudo\n10001\n");
+        room.Stdout.ShouldContain("NoNewPrivs:\t1");
+        room.Stdout.ShouldContain("CapEff:\t0000000000000000");
+        room.Stdout.ShouldContain("nosuid,nodev");
+        room.Stdout.ShouldContain("passwd kept");
+    }
+
     /// <summary>Row 2: a package installed with sudo and a workspace file survive a sleep, and the machine is the same one (its record's time).</summary>
     [Fact]
     public async Task a_sleeping_machine_keeps_its_files_and_installs()
