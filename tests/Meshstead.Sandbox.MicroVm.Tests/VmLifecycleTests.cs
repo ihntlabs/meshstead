@@ -37,25 +37,50 @@ public sealed class VmLifecycleTests(KvmFixture kvm)
         rig.Audit().ShouldBeEmpty();
     }
 
-    /// <summary>Sudo is a person's own; a shared room's machine gives no command root, also not with a planted line in its passwd.</summary>
+    /// <summary>
+    /// A shared room's machine gives its commands root, as a person's does, unless the installation turns it off: then the room gets a new
+    /// machine with none, and nothing root left in the old one's system is there, also not a line in its passwd.
+    /// </summary>
     [Fact]
-    public async Task a_room_has_no_root_and_a_person_has()
+    public async Task a_room_has_root_unless_it_is_turned_off()
     {
         kvm.RequireOrSkip();
-        await using var rig = await VmRig.KvmAsync(kvm);
+        var prefix = VmRig.NewPrefix();
+        var key = VmRig.NewKey(MachineKind.Room);
+        const string PipFolders = "for d in /usr/local/bin $(python3 -c 'import sysconfig; print(sysconfig.get_path(\"purelib\"))'); do [ -w $d ] && echo writable; done";
+        await using (var on = await VmRig.KvmAsync(kvm, prefix: prefix, cleanUp: false))
+        {
+            var rooted = await on.RunAsync(key, $"""
+                sudo -n id -u
+                echo "venv ${"{PIP_REQUIRE_VIRTUALENV:-not required}"}"
+                {PipFolders}
+                echo kept > /workspace/kept && sync
+                sudo sh -c 'cp /usr/bin/id /usr/local/bin/rootid && chmod 4755 /usr/local/bin/rootid && echo "10001:x:0:0::/:/bin/sh" >> /etc/passwd'
+                """);
+            rooted.Stdout.ShouldBe("0\nvenv not required\nwritable\nwritable\n", rooted.Stderr);
 
-        (await rig.RunAsync(VmRig.NewKey(MachineKind.Person), "sudo -n id -u")).Stdout.ShouldBe("0\n");
+            // A command past its timeout whose root child ignores TERM: the group killer is root's, so it goes, and the machine stays up.
+            var vmm = on.Launcher.Spawns[^1].Vmm;
+            var stuck = await on.RunAsync(key, "sudo sh -c 'trap \"\" TERM; while :; do sleep 111; done'", seconds: 3);
+            stuck.End.ShouldBe(RunEnd.TimedOut);
+            (await on.RunAsync(key, "pgrep -xc sleep; true")).Stdout.ShouldBe("0\n", "a root process outlived its command");
+            on.Launcher.Spawns[^1].Vmm.ShouldBeSameAs(vmm);
+        }
 
-        var room = await rig.RunAsync(VmRig.NewKey(MachineKind.Room), """
+        await using var off = await VmRig.KvmAsync(kvm, prefix: prefix, change: s => s.RoomRoot = false);
+        await off.StartPassAsync();
+        var room = await off.RunAsync(key, $"""
             sudo -n id -u 2>/dev/null || echo no sudo
             id -u
+            cat /workspace/kept
+            [ -e /usr/local/bin/rootid ] || echo new system
+            echo "venv $PIP_REQUIRE_VIRTUALENV"
+            {PipFolders}
             grep -E '^(NoNewPrivs|CapEff):' /proc/self/status
-            awk '$5 == "/" { print $6 }' /proc/self/mountinfo
+            awk '$5 == "/" {"{ print $6 }"}' /proc/self/mountinfo
             echo x >> /etc/passwd 2>/dev/null || echo passwd kept
             """);
-        room.Stdout.ShouldStartWith("no sudo\n10001\n");
-        room.Stdout.ShouldContain("NoNewPrivs:\t1");
-        room.Stdout.ShouldContain("CapEff:\t0000000000000000");
+        room.Stdout.ShouldStartWith("no sudo\n10001\nkept\nnew system\nvenv 1\nCapEff:\t0000000000000000\nNoNewPrivs:\t1\n", customMessage: room.Stderr);
         room.Stdout.ShouldContain("nosuid,nodev");
         room.Stdout.ShouldContain("passwd kept");
     }

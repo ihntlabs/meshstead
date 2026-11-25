@@ -348,7 +348,7 @@ public sealed class VmDecisionTests
             var command = fake.Spawned[^1].Execs.First(e => e.IsCommand);
             command.Request.User.ShouldBe("agent");
             command.Request.Cwd.ShouldBe("/workspace");
-            command.Request.Env.ShouldBe(MachineProfile.Variables(kind, VmRig.FakePath).ToList(), $"a {kind} command's environment is not the profile's with the root image's PATH");
+            command.Request.Env.ShouldBe(MachineProfile.Variables(kind, VmRig.FakePath, root: kind != MachineKind.Scratch).ToList(), $"a {kind} command's environment is not the profile's with the root image's PATH");
         }
 
         var person = VmRig.NewKey(MachineKind.Person);

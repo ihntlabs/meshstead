@@ -29,6 +29,8 @@
 
 Taken: the per-room switch dropped for a service setting (1, 2, and 3's reuse of a key across profiles); `room-root` accepted by the record's validation; what a rooted room can falsify, the real Git window, and that a reset keeps `/workspace` are said (4, 5, 6); tests trimmed; the existing record-bearing look reused (7). Not taken: a host-side cap on a zip (any room process can shape a zip today, and nothing of it is kept on the host); an error from Reset for a quarantined room (its commands and Admin → Sandbox say so already); dropping Task 2 (a group cannot `pip install` without it), which now refuses a link in any part of the path. Noted: nightly backups cover Podman volumes only (roadmap, unchanged here).
 
+Second pass: the compose file's name, the timeout test's same-VM assertion and the upgrade note taken.
+
 ## Review Focus
 
 1. A kept room machine of the other kind, asleep or running at the service's start: replaced, `/workspace` kept. (Task 1)
@@ -39,11 +41,11 @@ Taken: the per-room switch dropped for a service setting (1, 2, and 3's reuse of
 
 ### Task 1: the sandbox
 
-**Files:** Modify `src/Meshstead.Sandbox.Abstractions/{SandboxSettings,MachineProfile,Machines}.cs`, `src/Meshstead.Sandbox/SandboxRunner.cs`, `src/Meshstead.Sandbox.MicroVm/{MicroVmBackend,MachineState}.cs`, `deploy/docker-compose.yml`, `deploy/.env.example`. Test `tests/Meshstead.Sandbox.MicroVm.Tests/VmLifecycleTests.cs`.
+**Files:** Modify `src/Meshstead.Sandbox.Abstractions/{SandboxSettings,MachineProfile,Machines}.cs`, `src/Meshstead.Sandbox/SandboxRunner.cs`, `src/Meshstead.Sandbox.MicroVm/{MicroVmBackend,MachineState}.cs`, `deploy/compose.yaml`, `deploy/.env.example` (if it has one). Test `tests/Meshstead.Sandbox.MicroVm.Tests/VmLifecycleTests.cs`.
 
 **Interfaces (produces):** `SandboxSettings.RoomRoot` (`bool`, default true; `MESHSTEAD_SANDBOX_ROOM_ROOT`); `IMachineBackend.KillerOf(string key)` (default: `MachineProfile.KillerOf`; microVM: root for a room when `RoomRoot`); `MachineProfile.Variables(kind, imagePath, bool roomRoot = false)`.
 
-- [ ] Failing KVM test `a_room_has_root_unless_it_is_turned_off`, replacing `a_room_has_no_root_and_a_person_has`: in a room `sudo -n id -u` prints 0, `PIP_REQUIRE_VIRTUALENV` is unset, and root leaves a set-user-id copy of `id` in `/usr/local/bin` and a file in `/workspace`; a second service on the same folder with `RoomRoot` off finds the file, not the copy, and has what the replaced test asserted (no sudo, `NoNewPrivs: 1`, no capabilities, `nosuid,nodev`, passwd kept). And a room's `sudo sleep` that times out is gone afterwards.
+- [ ] Failing KVM test `a_room_has_root_unless_it_is_turned_off`, replacing `a_room_has_no_root_and_a_person_has`: in a room `sudo -n id -u` prints 0, `PIP_REQUIRE_VIRTUALENV` is unset, and root leaves a set-user-id copy of `id` in `/usr/local/bin` and a file in `/workspace`; a second service on the same folder with `RoomRoot` off finds the file, not the copy, and has what the replaced test asserted (no sudo, `NoNewPrivs: 1`, no capabilities, `nosuid,nodev`, passwd kept). And a room's `sudo sleep` that times out is gone afterwards in the same boot of the VM (best effort against guest root: the VM's end is what ends a process that will not go).
 - [ ] Implement: one mapping from kind and setting to (guest profile, record kind), used by compare, create and wake. Sandbox and MicroVm suites. Commit.
 
 ### Task 2: `pip install` as typed in a VM
@@ -64,6 +66,6 @@ Found 2026-11-25 on the live server: in a person's VM `/usr/local/bin` and Pytho
 
 ### Task 4: words
 
-- [ ] The prompt's workspace block: a shared room's machine has sudo too unless it was turned off (`sudo -n true` shows); everyone in the room shares it, so install what the task needs, and ask before removing or replacing what others may use; where sudo is refused, a venv under `/workspace`. README: the sudo, pip, room-machine and Git-window paragraphs, the setting, and an upgrade note (every room's machine is replaced once; `/workspace` stays). Roadmap: D2 reversed. Core and Web suites (prompt tests). Commit.
+- [ ] The prompt's workspace block: a shared room's machine has sudo too unless it was turned off (`sudo -n true` shows); everyone in the room shares it, so install what the task needs, and ask before removing or replacing what others may use; where sudo is refused, a venv under `/workspace`. README: the sudo, pip, room-machine and Git-window paragraphs, the setting, and an upgrade note (every machine, a person's too, is replaced once by the new guest image: packages outside `/workspace` go; changing the setting needs the sandbox container recreated). Roadmap: D2 reversed. Core and Web suites (prompt tests). Commit.
 
 Deploy: core, sandbox, runtime image and VM root; then on the live server a room's `sudo -n id` and `podman info`, and a person's and a room's pip folders.

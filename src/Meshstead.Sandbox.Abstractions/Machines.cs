@@ -283,6 +283,9 @@ public interface IMachineBackend
     Task<IPendingExec> PrepareExecAsync(string id, ExecUser user, IReadOnlyList<string> argv, ExecKind kind, CancellationToken budget,
         IReadOnlyList<string>? extraEnvironment);
 
+    /// <summary>Who ends a command's process group in the key's machine: its root where a command can have root processes, else the agent.</summary>
+    ExecUser KillerOf(string key) => MachineProfile.KillerOf(key);
+
     /// <summary>Whether the machine is gone or no longer running. Throws when the backend cannot say within its bound.</summary>
     Task<bool> IsGoneAsync(string id, CancellationToken ct);
 

@@ -111,7 +111,8 @@ case $profile in
 esac
 run /usr/bin/chmod 0700 /run/meshstead/upper
 run /usr/bin/mkdir -p /run/meshstead/upper/upper /run/meshstead/upper/work || off
-# Only a person's own machine gives root. Everywhere else the merged root is nosuid (sudo, file capabilities and whatever set-user-id
+# The person profile gives root: a person's own machine and, unless the installation turned it off, a room's (the host boots it with that
+# profile). Everywhere else the merged root is nosuid (sudo, file capabilities and whatever set-user-id
 # file a layer holds gain nothing) and nodev.
 limits=
 [ "$profile" = person ] || limits=nosuid,nodev,
@@ -156,7 +157,17 @@ run /usr/bin/mount -n --bind /dev/null /mnt/etc/ld.so.preload || off
 run /usr/bin/mount -n --bind /etc/nsswitch.conf /mnt/etc/nsswitch.conf || off
 run /usr/bin/mount -n -o remount,bind,ro /mnt/etc/nsswitch.conf || off
 
-# 5d. Outside a person's machine, the accounts are the lower's, read-only: setpriv looks a number up as a name first, so a planted line
+# 5d. Where commands have root, the agent may write the two folders `pip install` writes as typed (the folders, not what is in them), as
+#     agent-dirs gives them in a container. A path with a link in it, which only that machine's root can have made, is left alone.
+if [ "$profile" = person ]; then
+  for found in /mnt/usr/local/bin /mnt/usr/local/lib/python3.*/dist-packages; do
+    part=$found
+    while [ "$part" != /mnt ] && [ -d "$part" ] && [ ! -L "$part" ]; do part=${part%/*}; done
+    [ "$part" = /mnt ] && run /usr/bin/chown -h 10001:10001 "$found"
+  done
+fi
+
+# 5e. Outside such a machine, the accounts are the lower's, read-only: setpriv looks a number up as a name first, so a planted line
 #     could turn the drop to 10001 into root.
 if [ "$profile" != person ]; then
   for f in passwd group; do

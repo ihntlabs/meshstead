@@ -211,7 +211,8 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     }
 
     /// <summary>
-    /// <c>machine record</c> for a record that cannot be read, <c>profile</c> for another kind, and for a kept machine
+    /// <c>machine record</c> for a record that cannot be read, <c>profile</c> for another kind (a room's machine made with root is another
+    /// kind than one made without), and for a kept machine
     /// <c>root image</c> when it was made from another root image than the current one (never <c>containers</c>: a microVM has no such
     /// flag). A pass that cannot read the root image compares the rest only.
     /// </summary>
@@ -219,7 +220,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     {
         var record = (machine as VmLook)?.Record ?? throw new ArgumentException("Only a machine this backend looked at can be compared.", nameof(machine));
         if (ReferenceEquals(record, MachineRecord.Invalid)) return "machine record";
-        if (record.Kind != MachineRecord.KindName(want.Kind)) return "profile";
+        if (record.Kind != MachineRecord.KindName(want.Kind, _settings.RoomRoot)) return "profile";
         if (!want.Kept) return null;
         return await Root(decision).GetAsync(ct) is { } root && root.ImageId != record.ImageId ? "root image" : null;
     }
@@ -255,7 +256,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
                 var boot = await BootAsync(vm, Spec(folders, want.Kind), root, wake: false, ct);
                 try
                 {
-                    new MachineRecord(root.ImageId, MachineRecord.KindName(want.Kind), _time.GetUtcNow()).Write(folders);
+                    new MachineRecord(root.ImageId, MachineRecord.KindName(want.Kind, _settings.RoomRoot), _time.GetUtcNow()).Write(folders);
                 }
                 catch
                 {
@@ -552,7 +553,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
         return user == ExecUser.Root
             ? PrepareAsync(vm, vmm, ExecUser.Root, LowerHeads.ForRoot(argv), [], "/", kind, budget)
             : PrepareAsync(vm, vmm, ExecUser.Agent, argv,
-                MachineProfile.Variables(MachineProfile.KindOf(vm.Key), vm.PathVariable)
+                MachineProfile.Variables(MachineProfile.KindOf(vm.Key), vm.PathVariable, HasRoot(MachineProfile.KindOf(vm.Key)))
                     .Concat(kind == ExecKind.Command ? extraEnvironment ?? [] : []).ToList(),
                 MachineProfile.WorkspacePath, kind, budget);
     }
@@ -586,6 +587,8 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
             throw;
         }
     }
+
+    public ExecUser KillerOf(string key) => HasRoot(MachineProfile.KindOf(key)) ? ExecUser.Root : ExecUser.Agent;
 
     public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(!IsRunning(id));
 
@@ -821,10 +824,16 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
 
     private VmmSpec Spec(MachineFolders folders, MachineKind kind) => new(folders, kind switch
     {
-        MachineKind.Person => GuestProfile.Person,
+        _ when HasRoot(kind) => GuestProfile.Person,
         MachineKind.Room => GuestProfile.Room,
         _ => GuestProfile.Scratch,
     }, _settings.Cpus, _settings.MemoryMb, _settings.PidsLimit, _settings.TmpfsMb, Layer: HasLayer(kind));
+
+    /// <summary>
+    /// Whether the kind's commands have root: a person's do, and a room's unless the installation turned it off
+    /// (<see cref="SandboxSettings.RoomRoot"/>). Such a machine boots the guest's person profile, whoever's it is.
+    /// </summary>
+    private bool HasRoot(MachineKind kind) => kind == MachineKind.Person || (kind == MachineKind.Room && _settings.RoomRoot);
 
     /// <summary>A person's and a room's machine keep a layer (the overlay upper of <c>/</c>); a scratch machine's is a tmpfs.</summary>
     private static bool HasLayer(MachineKind kind) => kind != MachineKind.Scratch;

@@ -41,14 +41,14 @@ public sealed record Heads(string Loader, string LibraryPath)
     /// The whole argv of a command: the lower's <c>sh</c> moves itself into the command's cgroup (<c>work</c> for the agent,
     /// <c>infra</c> for root), then becomes the lower's <c>setsid</c> (a session and process group of its own, which the group killer
     /// ends) and, for the agent, the lower's <c>setpriv</c> as 10001 with no supplementary groups (<c>--clear-groups</c>: no
-    /// group file is read) and no capabilities (and no new privileges anywhere but in a person's own machine), which runs <paramref name="argv"/>.
+    /// group file is read) and no capabilities (and no new privileges in a guest of any profile but person), which runs <paramref name="argv"/>.
     /// No head is looked up through PATH.
     /// <para>
     /// Not name-free: util-linux setpriv resolves <c>--reuid=10001</c> and <c>--regid=10001</c> with getpwnam and
     /// getgrnam first and only then as numbers, so a line <c>10001:x:0:0:…</c> in the layer's /etc/passwd would make every agent
     /// exec uid 0 with every capability, and one in /etc/group gid 0. guest-init binds the image's nsswitch.conf (files and dns
-    /// only), which keeps planted name service modules out, but <c>files</c> still reads the layer's passwd and group. Outside a
-    /// person's own machine guest-init binds the lower's /etc/passwd and /etc/group read-only.
+    /// only), which keeps planted name service modules out, but <c>files</c> still reads the layer's passwd and group. Outside
+    /// that profile guest-init binds the lower's /etc/passwd and /etc/group read-only.
     /// </para>
     /// </summary>
     public IReadOnlyList<string> Command(bool asRoot, Profile profile, IReadOnlyList<string> argv)
