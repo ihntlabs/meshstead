@@ -7,7 +7,7 @@ import { createAppRouter } from '@/app/router'
 import SettingsNav from '@/app/SettingsNav.vue'
 import { isSettingsPath } from '@/app/settingsNav'
 import { useSession } from '@/features/auth/store'
-import { flush, stubApi, type Route } from './helpers'
+import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
 // A signed-in person's chat store connects its hub; these specs are about navigation, so the hub is a stand-in.
 vi.mock('@/shared/realtime/hub', () => ({
@@ -30,14 +30,15 @@ function signIn(role: Role, orgName: string) {
   return pinia
 }
 
-async function mountNav(role: Role, orgName = 'Riverside Workshop') {
+async function mountNav(role: Role, orgName = 'Riverside Workshop', unread: unknown[] = []) {
+  stubApi({ 'GET /api/skills/unread': { status: 200, body: unread } })
   const pinia = signIn(role, orgName)
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
   })
   await router.push('/')
-  return mount(SettingsNav, { global: { plugins: [pinia, router] } })
+  return mount(SettingsNav, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] } })
 }
 
 async function mountSidebar(path: string, role: Role) {
@@ -52,12 +53,13 @@ async function mountSidebar(path: string, role: Role) {
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
+    'GET /api/skills/unread': { status: 200, body: [] },
   } satisfies Record<string, Route>)
   const router = createAppRouter(createMemoryHistory())
   await router.push(path)
   const wrapper = mount(AppSidebar, {
     global: {
-      plugins: [pinia, router],
+      plugins: [pinia, router, queryPlugin(testQueryClient())],
       stubs: { RoomList: { template: '<div data-room-list />' } },
     },
     attachTo: document.body,
@@ -93,6 +95,13 @@ describe('the settings space', () => {
     expect(hrefs).toContain('/settings/connections')
     expect(hrefs).toContain('/settings/jobs')
     expect(hrefs).not.toContain('/admin/people')
+  })
+
+  it('the_skills_entry_shows_how_much_is_new', async () => {
+    const nav = await mountNav('Member', 'Riverside Workshop', [{ agent: 'a', agentName: 'A', count: 2 }, { agent: 'b', agentName: 'B', count: 1 }])
+    await flush()
+    await flush()
+    expect(nav.get('[data-unread-skills]').text()).toBe('3')
   })
 
   it('an_admin_sees_the_org_section_headed_by_its_name_in_order', async () => {

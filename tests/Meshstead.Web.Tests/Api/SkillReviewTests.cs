@@ -206,6 +206,22 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task an_admin_turns_an_agents_reviews_off_and_a_save_that_does_not_say_leaves_them()
+    {
+        var w = await WorldAsync();
+        async Task<bool> OffAsync(object body)
+        {
+            await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Put.Json(body).ToUrl($"/api/agents/{SkillWorld.Agent}"); s.StatusCodeShouldBe(204); });
+            await using var q = f.Query();
+            return (await q.LoadAsync<AgentDefinition>(SkillWorld.Agent))!.SkillReviewOff;
+        }
+
+        (await OffAsync(new { displayName = "Helper", soul = "", provider = "fake", model = "fake-1", tools = Tools, skillReview = false })).ShouldBeTrue();
+        (await OffAsync(new { displayName = "Helper", soul = "", provider = "fake", model = "fake-1", tools = Tools })).ShouldBeTrue();
+        (await OffAsync(new { displayName = "Helper", soul = "", provider = "fake", model = "fake-1", tools = Tools, skillReview = true })).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task a_claim_a_crash_left_is_not_run_again_and_a_later_turn_is_reviewed()
     {
         var w = await WorldAsync();

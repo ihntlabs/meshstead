@@ -703,6 +703,28 @@ page), saving or forgetting asks the person first. A scheduled job reads its own
 People see, change and forget their own under Settings → Memory. Forgetting removes the note, not what a chat already said or read of it.
 Deleting a chat keeps what was remembered in it; deleting a room deletes the room's. Downloads do not include memory.
 
+## Skills
+
+An agent with `skill_view` and `skill_manage` (an admin ticks them per agent) saves procedures it worked out and reads them when they are
+needed. A skill saved in a chat is used in that room only (a private chat's, in that person's chats with that agent) until a person shares
+it under Settings → Skills, where every change is listed with Undo. A skill is instructions only: it gives no access.
+
+**The review.** Half an hour after a chat goes quiet, at most once a day for each chat and agent, the agent looks back over it and may
+create, change or remove its own skills there. Nobody is asked, nothing is posted, and each change is listed under Settings → Skills. It
+runs with the agent's own provider and model (Usage counts it), up to six calls a review, and only when there is something to learn: a tool call that ran,
+or a person's message after something the agent said. It reads what everyone in the room may read: the messages, and the agent's own tool
+calls by name, shortened arguments and whether they worked. It never sees what a tool returned, and it never shares a skill: only a person
+does. It does not review a scheduled job's turn (a job uses its owner's skills and saves none), and it never overwrites a skill someone
+changed while it ran.
+
+After a chat has read outside content (a web page), a review in a private chat marks what it keeps as from outside and removes nothing; a
+shared room's leaves out what agents said from then on and learns from what people wrote. Known gaps: in a private chat the agent's own
+words can repeat a page's text; what a long chat's summary covers is not reviewed; a restart in the middle ends that day's review of that
+chat. Turn it off per agent (Admin → Agents, "Reviews its quiet chats and improves its skills"). `Meshstead__Skills__ReviewQuietMinutes`
+(1 to 1440, default 30) sets how long a chat must be quiet.
+
+Deleting a room deletes its skills. Deleting a chat keeps what was learned in it, and nothing that names the chat or its messages.
+
 ## Git through a connected provider
 
 An agent clones, fetches and pushes a private Git repository without the token ever entering the workspace. The person

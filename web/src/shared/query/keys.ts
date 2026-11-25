@@ -103,6 +103,10 @@ export const keys = {
     root: () => ['skills'] as const,
     /** One agent's skills, as the signed-in person may see them. */
     of: (agent: string) => ['skills', 'of', agent] as const,
+    /** One agent's recent skill changes. */
+    changes: (agent: string) => ['skills', 'changes', agent] as const,
+    /** How much of each agent's skill changes the signed-in person has not read. */
+    unread: () => ['skills', 'unread'] as const,
     /** One skill's page. */
     one: (id: string) => ['skills', 'one', id] as const,
     /** One version of a skill in full. */

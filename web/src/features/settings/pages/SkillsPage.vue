@@ -10,7 +10,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { deleteSkill, getSkill, getSkillVersion, listSkills, shareSkill, type SkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
+import { deleteSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
 
 const queryClient = useQueryClient()
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
@@ -20,6 +20,18 @@ watch(agents.data, (list) => {
 }, { immediate: true })
 
 const list = useQuery({ queryKey: computed(() => keys.skills.of(agent.value)), queryFn: () => listSkills(agent.value), enabled: computed(() => agent.value !== '') })
+
+// What changed lately, and, once it has been shown, that the person has seen it (as far as it was shown: what came since stays new).
+const recent = useQuery({ queryKey: computed(() => keys.skills.changes(agent.value)), queryFn: () => listSkillChanges(agent.value), enabled: computed(() => agent.value !== '') })
+watch(recent.data, async (now) => {
+  if (!now?.newest || now.unread === 0) return
+  await markSkillsSeen(agent.value, now.newest).catch(() => {}) // it stays new until a read of the page is marked
+  void queryClient.invalidateQueries({ queryKey: keys.skills.unread() })
+})
+const did = (c: RecentSkillChange) =>
+  ({ Deleted: 'Removed', Shared: 'Shared', Restored: 'Restored', Created: 'Saved', Imported: 'Saved', Forked: 'Saved' })[c.kind] ?? 'Updated'
+/** Undo puts back what was there before a change, so only a skill's newest change offers it. */
+const newestOf = (c: RecentSkillChange) => (recent.data.value?.changes ?? []).every((o) => o.skillId !== c.skillId || o.number <= c.number)
 
 const openId = ref<string | null>(null)
 const step = ref<'read' | 'share' | 'delete'>('read')
@@ -37,6 +49,10 @@ function show(id: string) {
   act.reset()
   step.value = 'read'
   openId.value = id
+}
+function share(id: string) {
+  show(id)
+  step.value = 'share'
 }
 function close() {
   openId.value = null
@@ -61,7 +77,7 @@ const undoable = (c: SkillChange, all: SkillChange[]) =>
 
 const where = (row: SkillRow) =>
   row.reach === 'agent' ? "Shared with this agent's chats" : row.private ? 'Your private chat' : `In ${row.roomName ?? 'a room'}`
-const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by)
+const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
 const error = computed(() => (list.error.value ? message(list.error.value) : null))
@@ -103,6 +119,22 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <p class="text-sm text-muted-foreground">{{ b.description }} · comes with Meshstead</p>
         </li>
       </ul>
+      <section v-if="recent.data.value && (recent.data.value.changes.length || recent.data.value.ready.length || recent.data.value.stays.length)" data-recent class="flex flex-col gap-2">
+        <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Recent changes</h2>
+        <p v-for="r in recent.data.value.ready" :key="`ready-${r.skillId}`" data-ready class="flex items-center justify-between gap-3 text-sm">
+          <span class="min-w-0 break-words">{{ r.name }} looks safe to share with everyone.</span>
+          <Button variant="outline" size="sm" @click="share(r.skillId)">Share</Button>
+        </p>
+        <p v-for="s in recent.data.value.stays" :key="`stays-${s.skillId}`" data-stays class="text-sm break-words text-muted-foreground">{{ s.name }} stays in its conversation: it holds {{ s.holds }}.</p>
+        <p v-for="c in recent.data.value.changes" :key="c.changeId" data-recent-change class="flex items-center justify-between gap-3 text-sm">
+          <span class="min-w-0 break-words">
+            {{ c.name }}: {{ did(c) }} by {{ who(c) }}, {{ date(c.at) }}{{ c.undone ? ' · undone' : '' }}<template v-if="c.evidence === 'PersonCorrection'">, citing a person's message</template><template v-if="c.replacedCorrection">, replacing a person's correction</template>
+            <span v-if="c.citedLine" class="block text-muted-foreground">“{{ c.citedLine }}”</span>
+          </span>
+          <Button v-if="c.canUndo && !c.undone && newestOf(c)" variant="outline" size="sm" data-recent-undo :disabled="act.isPending.value" @click="act.mutate({ run: () => undoSkillChange(c.changeId) })">Undo</Button>
+        </p>
+        <p v-if="act.error.value && openId === null" data-recent-error role="alert" class="text-sm font-semibold text-destructive">{{ message(act.error.value) }}</p>
+      </section>
       <p v-if="list.data.value.hiddenCount" data-hidden class="text-sm text-muted-foreground">{{ list.data.value.hiddenCount }} more room skills you can't see.</p>
     </template>
 

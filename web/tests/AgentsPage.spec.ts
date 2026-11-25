@@ -112,11 +112,11 @@ const ada = { ...carlos, id: 'ada', displayName: 'Ada', containers: false }
 async function mountContainers(
   containers: boolean | undefined,
   sandbox: { status: number; body?: unknown } = { status: 200, body: capableSandbox },
-  options: { second?: boolean; put?: { status: number; body?: unknown }; deferred?: string } = {},
+  options: { second?: boolean; put?: { status: number; body?: unknown }; deferred?: string; agent?: typeof carlos } = {},
 ) {
-  const { second = false, put = { status: 204 }, deferred } = options
+  const { second = false, put = { status: 204 }, deferred, agent = carlos } = options
   const routes = {
-    'GET /api/agents': { status: 200, body: [containers === undefined ? carlos : { ...carlos, containers }, ...(second ? [ada] : [])] },
+    'GET /api/agents': { status: 200, body: [containers === undefined ? agent : { ...agent, containers }, ...(second ? [ada] : [])] },
     'GET /api/admin/providers': { status: 200, body: ['deepseek'] },
     'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
     'GET /api/admin/tools': { status: 200, body: [] },
@@ -152,6 +152,14 @@ async function mountContainers(
 describe('AgentsPage containers', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('reviewing_its_chats_is_on_and_can_be_turned_off_for_an_agent_that_keeps_skills', async () => {
+    const agent = { ...carlos, tools: ['skill_manage'] }
+    const { wrapper, save } = await mountContainers(false, { status: 200, body: capableSandbox }, { agent })
+    expect((wrapper.get('input#agent-skill-review').element as HTMLInputElement).checked).toBe(true)
+    await wrapper.get('input#agent-skill-review').setValue(false)
+    expect((await save()).skillReview).toBe(false)
   })
 
   it('the_checkbox_sends_containers_and_shows_the_line', async () => {
