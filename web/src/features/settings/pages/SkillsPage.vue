@@ -109,8 +109,30 @@ watch(open.error, (e) => {
 const undoable = (c: SkillChange, all: SkillChange[]) =>
   c.canUndo && !c.undone && c.kind !== 'Deleted' && (c.number === 1 || all.some((o) => o.number === c.number - 1))
 
+const agentName = computed(() => agents.data.value?.find((a) => a.id === agent.value)?.displayName ?? 'this agent')
+const allChats = computed(() => `all of ${agentName.value}'s chats`)
+// A copy is there; whether it is the same is not said (an admin may have edited it, or another chat shared one of the name).
+const copied = (row: SkillRow) =>
+  row.sharedVersion === null ? '' : ` · a copy is in ${allChats.value}${row.sharedVersion < row.version ? ' · changed since' : ''}`
 const where = (row: SkillRow) =>
-  row.reach === 'agent' ? "Shared with this agent's chats" : row.private ? 'Your private chat' : `In ${row.roomName ?? 'a room'}`
+  row.reach === 'agent' ? `In ${allChats.value}` : `${row.private ? 'Your private chat' : `In ${row.roomName ?? 'a room'}`}${copied(row)}`
+const copyOf = (row: SkillRow) =>
+  row.reach === 'room' && row.sharedVersion !== null ? list.data.value?.skills.find((s) => s.reach === 'agent' && s.name === row.name) : undefined
+const isCopy = computed(() => shown.value?.row.reach === 'agent')
+const describes = computed(() => {
+  switch (step.value) {
+    case 'share':
+      return `Everyone who talks with ${agentName.value} gets it, in their private chats and in shared rooms, unless a tag rule hides it, and people in the organization can read it here. Other agents never get it. The note stays here. It replaces a copy already there, and later changes here need this again. This is all of what is copied:`
+    case 'delete':
+      return isCopy.value
+        ? `It and its history are gone from ${allChats.value} for good. Chats with their own copy keep it.`
+        : 'It and its history are removed. This cannot be undone.'
+    case 'edit':
+      return 'The agent has what you save the next time it reads this skill. You can undo it.'
+    default:
+      return shown.value?.row.description
+  }
+})
 const places: Record<string, string> = { name: 'the name', description: 'the description', body: 'the steps', note: 'the note' }
 const found = (f: SkillDetail['found'][number]) =>
   `${f.kind[0]!.toUpperCase()}${f.kind.slice(1)}: ${f.text === null ? 'looking took too long' : `“${f.text}”`}, in ${places[f.place] ?? f.place}`
@@ -148,7 +170,7 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <button type="button" class="flex w-full flex-col gap-0.5 rounded-2xl border bg-card p-4 text-left shadow-soft" @click="show(row.id)">
             <span class="text-[0.9375rem] font-semibold break-words text-foreground">{{ row.name }}</span>
             <span class="text-sm break-words text-muted-foreground">{{ row.description }}</span>
-            <span class="text-sm text-muted-foreground">{{ where(row) }} · changed {{ date(row.lastChangeAt) }}</span>
+            <span data-where class="text-sm text-muted-foreground">{{ where(row) }} · changed {{ date(row.lastChangeAt) }}</span>
           </button>
         </li>
         <li v-for="b in list.data.value.bundled" :key="b.name" data-bundled class="rounded-2xl border bg-card p-4 shadow-soft">
@@ -162,8 +184,8 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
     <section v-if="recent.data.value && (recent.data.value.changes.length || recent.data.value.ready.length || recent.data.value.stays.length)" data-recent class="flex flex-col gap-2">
       <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Recent changes</h2>
       <p v-for="r in recent.data.value.ready" :key="`ready-${r.skillId}`" data-ready class="flex items-center justify-between gap-3 text-sm">
-        <span class="min-w-0 break-words">{{ r.name }} looks safe to share with everyone.</span>
-        <Button variant="outline" size="sm" @click="share(r.skillId)">Share</Button>
+        <span class="min-w-0 break-words">{{ r.name }} looks safe to use in {{ allChats }}.</span>
+        <Button variant="outline" size="sm" @click="share(r.skillId)">Use in {{ allChats }}</Button>
       </p>
       <p v-for="s in recent.data.value.stays" :key="`stays-${s.skillId}`" data-stays class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
         <span class="min-w-0 break-words">{{ s.name }} stays in its conversation: it holds {{ s.holds }}.</span>
@@ -182,9 +204,9 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
     <Dialog :open="openId !== null" @update:open="(value) => { if (!value) close() }">
       <DialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl" @interact-outside="(e) => { if (step === 'edit') e.preventDefault() }">
         <DialogHeader>
-          <DialogTitle>{{ step === 'share' ? 'Share this skill?' : step === 'delete' ? 'Delete this skill?' : step === 'edit' ? `Edit ${draft?.was.name}` : (shown?.row.name ?? 'Skill') }}</DialogTitle>
+          <DialogTitle>{{ step === 'share' ? `Use it in ${allChats}?` : step === 'delete' ? 'Delete this skill?' : step === 'edit' ? `Edit ${draft?.was.name}` : (shown?.row.name ?? 'Skill') }}</DialogTitle>
           <DialogDescription>
-            {{ step === 'share' ? 'Every chat of this agent will use it, with everyone in them. This is all of what is copied:' : step === 'delete' ? 'It and its history are removed. This cannot be undone.' : step === 'edit' ? 'The agent has what you save the next time it reads this skill. You can undo it.' : shown?.row.description }}
+            {{ describes }}
           </DialogDescription>
         </DialogHeader>
         <p v-if="act.error.value" data-act-error role="alert" class="text-sm font-semibold text-destructive">{{ message(act.error.value) }}</p>
@@ -194,6 +216,10 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <ul v-if="shown.found.length" class="flex flex-col gap-1 text-sm text-muted-foreground">
             <li v-for="(f, i) in shown.found" :key="i" data-found class="break-words">{{ found(f) }}</li>
           </ul>
+          <p v-if="copied(shown.row)" data-copied class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+            <span class="min-w-0 break-words">{{ where(shown.row) }}</span>
+            <Button v-if="copyOf(shown.row)" variant="outline" size="sm" data-view-copy @click="show(copyOf(shown.row)!.id)">View the shared copy</Button>
+          </p>
           <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
           <p v-if="shown.note" class="text-sm break-words whitespace-pre-wrap">{{ shown.note }}</p>
           <ul v-if="shown.files.length" class="text-sm text-muted-foreground">
@@ -206,9 +232,9 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
             </li>
           </ul>
           <DialogFooter>
-            <Button v-if="shown.row.canDelete" variant="outline" data-delete :disabled="act.isPending.value" @click="step = 'delete'">Delete</Button>
+            <Button v-if="shown.row.canDelete" variant="outline" data-delete :disabled="act.isPending.value" @click="step = 'delete'">{{ isCopy ? 'Delete the shared copy' : 'Delete' }}</Button>
             <Button v-if="shown.row.canEdit" variant="outline" data-edit :disabled="act.isPending.value || opening.isPending.value" @click="act.reset(); opening.mutate({ id: shown.row.id, version: shown.row.version })">Edit</Button>
-            <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="step = 'share'">Share</Button>
+            <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="step = 'share'">Use in {{ allChats }}</Button>
           </DialogFooter>
         </template>
 
@@ -246,7 +272,7 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <p v-if="sharing.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(sharing.error.value) }}</p>
           <DialogFooter>
             <Button variant="outline" @click="step = 'read'">Back</Button>
-            <Button data-share-confirm :disabled="!sharing.data.value || act.isPending.value" @click="sharing.data.value && act.mutate({ run: () => shareSkill(openId!, sharing.data.value!.number) })">Share</Button>
+            <Button data-share-confirm :disabled="!sharing.data.value || act.isPending.value" @click="sharing.data.value && act.mutate({ run: () => shareSkill(openId!, sharing.data.value!.number) })">Use in {{ allChats }}</Button>
           </DialogFooter>
         </template>
 
