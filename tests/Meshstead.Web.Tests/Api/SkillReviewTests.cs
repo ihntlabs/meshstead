@@ -72,6 +72,12 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     private IReadOnlyList<IList<ChatMessage>> Prompts => [.. f.Model.Calls.Skip(_chatCalls)];
     private string Shown => Prompts[0].Last(m => m.Role == ChatRole.User).Text;
 
+    private async Task<Skill> HeadAsync(Guid id)
+    {
+        await using var q = f.Query();
+        return (await q.LoadAsync<Skill>(id))!;
+    }
+
     private async Task<int> UnreadAsync(Guid person)
     {
         var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url("/api/skills/unread"); });
@@ -281,7 +287,9 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         (await UnreadAsync(w.MemberA)).ShouldBeGreaterThan(0, "what came after what they read stays unread");
         await SeenAsync(w.MemberA, newest);
         (await UnreadAsync(w.MemberA)).ShouldBe(0);
+        (await HeadAsync(skill.Id)).ReviewedAt.ShouldNotBeNull();
         await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Url($"/api/skill-changes/{change.Id}/undo"); s.StatusCodeShouldBe(204); });
+        (await HeadAsync(skill.Id)).ReviewedAt.ShouldBeNull("what it holds now was not reviewed");
         (await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA), "ship"))!.Body.ShouldBe("1. Ship.");
     }
 

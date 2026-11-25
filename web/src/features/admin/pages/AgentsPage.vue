@@ -39,6 +39,8 @@ const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', s
 // The container flag as the server last gave it (or as this form last saved it): the form sends `containers` only when the box differs from it,
 // because an agent has no version to check, so a save that did not touch the box must not overwrite another admin's change to it.
 const loadedContainers = ref(false)
+// Whether the agent reviews its chats, the same way: sent only when the box differs, so a save never undoes another tab's.
+const loadedSkillReview = ref(true)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -96,6 +98,7 @@ function startNew() {
   editing.value = null
   form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '', containers: false, skillReview: true }
   loadedContainers.value = false
+  loadedSkillReview.value = true
 }
 
 function edit(agent: AgentSummary) {
@@ -114,6 +117,7 @@ function edit(agent: AgentSummary) {
     skillReview: agent.skillReview !== false,
   }
   loadedContainers.value = agent.containers === true
+  loadedSkillReview.value = agent.skillReview !== false
 }
 
 // Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
@@ -179,6 +183,7 @@ const saveAgent = useMutation({
     // The form may show another agent by now (a save does not block switching): its state is not this save's to change.
     const showing = form.value.id === id
     if (showing && input.containers !== undefined) loadedContainers.value = input.containers
+    if (showing && input.skillReview !== undefined) loadedSkillReview.value = input.skillReview
     void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
     void chat.loadDirectory()
     toast.success(`${input.displayName} saved.`)
@@ -201,7 +206,7 @@ function save() {
   const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && form.value.containers !== loadedContainers.value) input.containers = form.value.containers
-  if (!isNew.value) input.skillReview = form.value.skillReview
+  if (!isNew.value && form.value.skillReview !== loadedSkillReview.value) input.skillReview = form.value.skillReview
   saveAgent.mutate({ id, input, create: isNew.value })
 }
 </script>

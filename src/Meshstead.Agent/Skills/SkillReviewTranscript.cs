@@ -34,10 +34,10 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
         bool Outside(DateTimeOffset at) => outsideFrom is { } from && at >= from;
         var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person || !Outside(m.At)).ToList();
         var calls = Calls(messages, steps, agent, outsideFrom)
-            .Select(s => (s.Step.Version, Lines: s.Calls.Select(c => CallLine(c, knownTools, held)).ToList()));
+            .SelectMany(s => s.Calls.Select(c => (s.Step.Version, Line: CallLine(c, knownTools, held))));
 
         var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(SecretForms.ScrubText(m.Text, held), Math.Min(MaxMessageChars, maxChars / 4)))}\n"))
-            .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, Text: string.Concat(c.Lines.Select(l => l + "\n")))))
+            .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, Text: c.Line + "\n")))
             .OrderBy(e => e.Version)
             .ToList();
 

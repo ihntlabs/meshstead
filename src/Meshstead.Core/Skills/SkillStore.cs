@@ -830,6 +830,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.FindingKinds = [.. v.Findings.Select(f => f.Kind).Distinct().Order()];
         head.Version = v.Number;
         head.CurrentVersion = v.Id;
+        head.ReviewedAt = null; // a review looked at the version before
         head.UpdatedAt = now;
     }
 
@@ -1025,6 +1026,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
+        head.ReviewedAt = null; // a review looked at the version before; one that wrote this marks it as it ends
         head.UpdatedAt = now;
 
         var version = new SkillVersion

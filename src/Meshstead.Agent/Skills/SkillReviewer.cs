@@ -63,8 +63,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             || context.Steps.Any(s => s.ReadPrivate && StepWithholding.Speaks(s));
         if (use.RefusesPrivateRead(readPrivate)) return SkillReview.ReadPrivate;
 
-        var held = new List<string>();
-        foreach (var source in secrets) held.AddRange(await source.ListAsync(ct));
+        var held = await HeldAsync(ct);
 
         SkillReviewIndex index;
         Dictionary<Guid, string> people;
@@ -99,10 +98,13 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             ToolMode = ChatToolMode.Auto,
         };
         var prompt = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, transcript.Text);
-        var size = prompt.Sum(m => m.Text.Length);
+        var size = prompt.Sum(m => m.Text.Length) + SkillTools.ViewSchema.Length + SkillTools.ReviewManageSchema.Length
+            + SkillTools.ViewDescription.Length + SkillTools.ManageDescription.Length;
+        // Three quarters of the model's window at most, so there is room for its answer.
+        var most = Math.Min(MaxPromptChars, window * 3L);
 
         // The first call is always made: an agent's list of skills alone never keeps its conversations from being reviewed.
-        for (var call = 1; call <= SkillLimits.ReviewModelCalls && (call == 1 || size <= MaxPromptChars); call++)
+        for (var call = 1; call <= SkillLimits.ReviewModelCalls && (call == 1 || size <= most); call++)
         {
             if (!await StillAsync(run, ct)) return SkillReview.Stopped;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -114,6 +116,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             var asked = DecideNextHandler.Calls(response);
             if (asked.Count == 0 || response.FinishReason == ChatFinishReason.Length) break;
             prompt.AddRange(response.Messages);
+            // Read again: a key saved while the model was working is held back too. One that can't be read ends the review.
+            held = await HeldAsync(ct);
             size += asked.Sum(c => DecideNextHandler.ArgumentsJson(c).Length) + response.Text.Length;
             foreach (var c in asked)
             {
@@ -173,6 +177,13 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         run.Changes++;
         run.Viewed[name] = answer.ChangeId;
         return string.Join(" ", new[] { answer.Text + "." }.Concat(evidence.Where(n => !run.Citable.ContainsKey(n)).Distinct().Select(SkillCopy.NotAPersonsMessage)));
+    }
+
+    private async Task<IReadOnlyList<string>> HeldAsync(CancellationToken ct)
+    {
+        var held = new List<string>();
+        foreach (var source in secrets) held.AddRange(await source.ListAsync(ct));
+        return held;
     }
 
     /// <summary>The call's skill name and the whole numbers in its <c>evidence</c>; whatever else is there is ignored.</summary>

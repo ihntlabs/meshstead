@@ -158,6 +158,7 @@ describe('AgentsPage containers', () => {
     const agent = { ...carlos, tools: ['skill_manage'] }
     const { wrapper, save } = await mountContainers(false, { status: 200, body: capableSandbox }, { agent })
     expect((wrapper.get('input#agent-skill-review').element as HTMLInputElement).checked).toBe(true)
+    expect(await save()).not.toHaveProperty('skillReview')
     await wrapper.get('input#agent-skill-review').setValue(false)
     expect((await save()).skillReview).toBe(false)
   })

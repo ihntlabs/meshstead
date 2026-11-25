@@ -84,8 +84,13 @@ internal static class SkillViews
 
     public static SkillChangeRow Change(SeenChange c, AuthorNames names, Person caller) => new(
         c.Change.Id, c.Change.SkillId, c.Change.Name, c.Change.Kind, c.Change.By, c.Change.Person is { } p ? names.Person(p) : null, c.Change.At,
-        c.Change.Number, c.Change.UndoneAt is not null, SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller), c.Change.Evidence, c.CitedLine,
+        c.Change.Number, c.Change.UndoneAt is not null, MayUndo(c, caller), c.Change.Evidence, c.CitedLine,
         c.ReplacedCorrection);
+
+    // An agent's own skill that was removed is brought back by sharing again, never by Undo (SkillStore.Undo).
+    private static bool MayUndo(SeenChange c, Person caller) =>
+        !(c.Change.Kind == SkillChangeKind.Deleted && c.Skill.Reach == SkillReach.Agent.ToString())
+        && SkillAuthority.MayUndo(c.Skill, c.Change, c.Room, caller);
 
     /// <summary>The changes from <paramref name="since"/> on; the unread count is the whole digest's.</summary>
     public static SkillChangesView Changes(SkillDigest digest, DateTimeOffset? seenAt, AuthorNames names, Person caller, DateTimeOffset since) =>
