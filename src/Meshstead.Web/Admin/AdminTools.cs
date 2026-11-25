@@ -8,8 +8,11 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-/// <summary>One registered tool, as the agent editor's picker shows it. <c>Note</c> is a line under the tool's name, or null for none.</summary>
-public sealed record ToolListing(string Name, string Description, ToolEffect Effect, string? Note);
+/// <summary>
+/// One registered tool, as the agent editor's picker shows it. <c>Note</c> is a line under the tool's name, or null for none.
+/// <c>Automatic</c>: whether an agent may call it is not for an admin to tick (every agent may, or only a turn a job's check woke).
+/// </summary>
+public sealed record ToolListing(string Name, string Description, ToolEffect Effect, string? Note, string Group, bool Automatic);
 
 public static class AdminToolsEndpoint
 {
@@ -28,6 +31,7 @@ public static class AdminToolsEndpoint
     [WolverineGet("/api/admin/tools")]
     public static IReadOnlyList<ToolListing> Get(IToolCatalog catalog, [NotBody] SearchSetting? search) =>
         catalog.All
-            .Select(t => new ToolListing(t.Name, t.Description, t.Effect, t.Name == SearchSetting.ToolName && search is null ? SearchNotSetUp : null))
+            .Select(t => new ToolListing(t.Name, t.Description, t.Effect, t.Name == SearchSetting.ToolName && search is null ? SearchNotSetUp : null,
+                t.Group, catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))
             .ToList();
 }

@@ -40,7 +40,7 @@ public sealed class ArtifactReadTool : ITool
         + "to read on, call again with offset b.",
         Schema,
         ToolEffect.Read,
-        TimeSpan.FromSeconds(10));
+        TimeSpan.FromSeconds(10), Group: ToolGroups.Basics);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

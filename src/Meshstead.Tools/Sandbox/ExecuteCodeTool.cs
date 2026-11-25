@@ -35,7 +35,7 @@ public sealed class ExecuteCodeTool : ITool
         + "then its output, then anything it wrote to stderr.",
         """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["language","code"]}""",
         ToolEffect.Write,
-        CommandRun.Timeout);
+        CommandRun.Timeout, Group: ToolGroups.Workspace);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {

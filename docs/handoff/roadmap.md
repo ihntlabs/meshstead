@@ -109,6 +109,8 @@ part way in a shared room; the push cards read the command's text, so a push ins
    downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
    Codex) and waits for the owner: which cards, and whether the Meshstead machine itself may be a host (recommended: no).
    The skills reviewer is built (plan `2026-11-25-skills-reviewer.md`); reviews of scheduled jobs' turns are left for later (owner).
+   Wanted (owner, 2026-11-25): memory by how sensitive it is. A memory saved in a private chat is never used in a shared room, so an agent
+   does not know there what its person told it alone ("it breaks the 'one person' thing a bit"). Not designed.
 6. A wider cut of unnecessary tests (owner, 2026-11-24), as a plan of its own; the owner decides which go. Keep those that guard
    credentials, privacy, authorization, persistence, concurrency or money.
 

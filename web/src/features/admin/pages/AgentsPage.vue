@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { Plus } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
@@ -9,9 +10,9 @@ import { ApiError } from '@/shared/api/client'
 import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
-import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -22,6 +23,7 @@ import { createAgent, getSandbox, listAgents, listProviderModels, listProviders,
 import AdminPage from '../components/AdminPage.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
+import ToolGroups from '../components/ToolGroups.vue'
 
 const queryClient = useQueryClient()
 
@@ -31,16 +33,24 @@ const providerNamesQuery = useQuery({ queryKey: keys.providers.names(), queryFn:
 const toolsQuery = useQuery({ queryKey: keys.tools.all(), queryFn: listTools })
 const agents = computed(() => agentsQuery.data.value ?? [])
 const providers = computed(() => providerNamesQuery.data.value ?? [])
-const tools = computed(() => toolsQuery.data.value ?? [])
+const installed = computed(() => toolsQuery.data.value ?? [])
+/** What an admin decides: a tool every agent may use, or one only a job's check hands out, is not shown (an agent that has it stored keeps it). */
+const tools = computed(() => installed.value.filter((t) => !t.automatic))
+/** Names the agent holds that no tool has any more: the server refuses a save that still lists one. */
+const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.filter((name) => !installed.value.some((t) => t.name === name)) : []))
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const form = ref({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true })
-// The container flag as the server last gave it (or as this form last saved it): the form sends `containers` only when the box differs from it,
-// because an agent has no version to check, so a save that did not touch the box must not overwrite another admin's change to it.
-const loadedContainers = ref(false)
-// Whether the agent reviews its chats, the same way: sent only when the box differs, so a save never undoes another tab's.
-const loadedSkillReview = ref(true)
+const blank = () => ({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true })
+type Draft = ReturnType<typeof blank>
+const form = ref<Draft>(blank())
+// The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
+// sent only when they differ, because an agent has no version to check, so a save that did not touch a box must not overwrite another
+// admin's change to it. Only opening an agent, a save that succeeded and Discard set it: a refetch of the list changes nothing here.
+const baseline = ref<Draft>(blank())
+const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort() })
+const dirty = computed(() => JSON.stringify(copy(form.value)) !== JSON.stringify(copy(baseline.value)))
+const loadedContainers = computed(() => baseline.value.containers)
 const chat = useChat()
 
 const isNew = computed(() => editing.value === null)
@@ -76,6 +86,21 @@ const pristine = () => {
   return tools.length === 0 && !containers && skillReview && Object.values(text).every((v) => v === '')
 }
 
+// Saving changes what the list and the chat's directory of agents show, so both are refetched.
+const saveAgent = useMutation({
+  mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean; draft: Draft }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
+  onSuccess: (_result, { id, input, draft }) => {
+    // What was sent is what is saved; what was typed since stays unsaved. (Another agent can't be opened while a save is on its way.)
+    baseline.value = draft
+    editing.value = id
+    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
+    void chat.loadDirectory()
+    toast.success(`${input.displayName} saved.`)
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
+})
+const busy = computed(() => saveAgent.isPending.value)
+
 // When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
 // empty, so someone who started typing before they did is never reset.
 const initialized = ref(false)
@@ -85,25 +110,28 @@ watch(
     if (initialized.value || !agentList || !providerList) return
     initialized.value = true
     if (!pristine()) {
+      // The default provider is the form's own, not something the person changed.
+      baseline.value.provider ||= providerList[0] ?? ''
       form.value.provider ||= providerList[0] ?? ''
       return
     }
-    if (agentList[0]) edit(agentList[0])
-    else startNew()
+    if (agentList[0]) open(agentList[0])
+    else openNew()
   },
   { immediate: true },
 )
 
-function startNew() {
-  editing.value = null
-  form.value = { id: '', displayName: '', role: '', provider: providerNamesQuery.data.value?.[0] ?? '', model: '', soul: '', tools: [], contextWindow: '', commandSeconds: '', containers: false, skillReview: true }
-  loadedContainers.value = false
-  loadedSkillReview.value = true
+function show(id: string | null, draft: Draft) {
+  editing.value = id
+  baseline.value = copy(draft)
+  form.value = copy(draft)
+  saveAgent.reset()
 }
-
-function edit(agent: AgentSummary) {
-  editing.value = agent.id
-  form.value = {
+function openNew() {
+  show(null, { ...blank(), provider: providerNamesQuery.data.value?.[0] ?? '' })
+}
+function open(agent: AgentSummary) {
+  show(agent.id, {
     id: agent.id,
     displayName: agent.displayName,
     role: agent.role ?? '',
@@ -115,10 +143,39 @@ function edit(agent: AgentSummary) {
     commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
     containers: agent.containers === true,
     skillReview: agent.skillReview !== false,
-  }
-  loadedContainers.value = agent.containers === true
-  loadedSkillReview.value = agent.skillReview !== false
+  })
 }
+
+// Leaving a form with unsaved changes asks first: another agent, a new one, another page (the browser itself asks for a closed tab).
+const asking = ref<((leave: boolean) => void) | null>(null)
+async function mayLeave(): Promise<boolean> {
+  if (!dirty.value) return true
+  if (asking.value) return false // a question is already up
+  return new Promise((resolve) => (asking.value = resolve))
+}
+function answer(leave: boolean) {
+  asking.value?.(leave)
+  asking.value = null
+}
+async function edit(agent: AgentSummary) {
+  if (agent.id !== editing.value && (await mayLeave())) open(agent)
+}
+async function startNew() {
+  if (!isNew.value && (await mayLeave())) openNew()
+}
+function discard() {
+  form.value = copy(baseline.value)
+  saveAgent.reset()
+}
+onBeforeRouteLeave(() => mayLeave())
+function beforeUnload(e: BeforeUnloadEvent) {
+  if (dirty.value || busy.value) e.preventDefault()
+}
+onMounted(() => window.addEventListener('beforeunload', beforeUnload))
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', beforeUnload)
+  answer(true)
+})
 
 // Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
 // status can't be read), then too old to honour the flag, then a runtime image without the containers label. Null once it can, and while
@@ -142,15 +199,9 @@ const containersLocked = computed(() => !loadedContainers.value && !form.value.c
 // The sentence shows whenever turning containers on would be refused, so a ticked box also says why its save will be.
 const showRefusal = computed(() => !loadedContainers.value && refusal.value !== null)
 
-function toggleTool(name: string) {
-  const i = form.value.tools.indexOf(name)
-  if (i === -1) form.value.tools.push(name)
-  else form.value.tools.splice(i, 1)
-}
-
-// The soul picker's suggested tools: add the given names to the form, keeping it sorted and free of duplicates.
+// The soul picker's suggested tools: add the given names that can be chosen to the form, keeping it sorted and free of duplicates.
 function addSuggestedTools(names: string[]) {
-  form.value.tools = [...new Set([...form.value.tools, ...names])].sort()
+  form.value.tools = [...new Set([...form.value.tools, ...names.filter((n) => tools.value.some((t) => t.name === n))])].sort()
 }
 
 // Every installed tool is on, including those that ask first (each use of those still waits for a person).
@@ -165,7 +216,7 @@ function turnOnAllTools() {
   addSuggestedTools(tools.value.map((t) => t.name))
   void focusAllToolsButton('[data-tools-off-all]')
 }
-// Deliberately enabled while the form holds a name that is not installed: it has no checkbox, and this is the one way to clear it.
+// Deliberately enabled while the form holds a name that is not shown: it has no checkbox, and this clears it too.
 function turnOffAllTools() {
   form.value.tools = []
   void focusAllToolsButton('[data-tools-on-all]')
@@ -176,38 +227,27 @@ function suggestRole(summary: string) {
   if (form.value.role.trim() === '') form.value.role = summary
 }
 
-// Saving changes what the list and the chat's directory of agents show, so both are refetched.
-const saveAgent = useMutation({
-  mutationFn: ({ id, input, create }: { id: string; input: AgentInput; create: boolean }) => (create ? createAgent(id.trim(), input) : updateAgent(id, input)),
-  onSuccess: (_result, { id, input }) => {
-    // The form may show another agent by now (a save does not block switching): its state is not this save's to change.
-    const showing = form.value.id === id
-    if (showing && input.containers !== undefined) loadedContainers.value = input.containers
-    if (showing && input.skillReview !== undefined) loadedSkillReview.value = input.skillReview
-    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
-    void chat.loadDirectory()
-    toast.success(`${input.displayName} saved.`)
-    if (showing) editing.value = id
-  },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
-})
-const busy = computed(() => saveAgent.isPending.value)
 
+const saveError = computed(() => {
+  const e = saveAgent.error.value
+  return e ? (e instanceof ApiError ? e.message : 'The agent was not saved.') : null
+})
+// What could not be loaded; a save that failed says so beside its button.
 const error = computed(() => {
-  if (saveAgent.error.value) return saveAgent.error.value instanceof ApiError ? saveAgent.error.value.message : 'The agent was not saved.'
   const failed = [agentsQuery, providerNamesQuery, toolsQuery].find((q) => q.error.value)
   return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
 })
 
 function save() {
   // The disabled button stops a click; this stops an Enter-key submit too.
-  if (commandSecondsInvalid.value) return
-  const { id, ...rest } = form.value
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: [...form.value.tools].sort(), contextWindow: form.value.contextWindow === '' ? null : Number(form.value.contextWindow), commandSeconds: form.value.commandSeconds === '' ? null : Number(form.value.commandSeconds) }
+  if (commandSecondsInvalid.value || busy.value || !form.value.provider) return
+  const draft = copy(form.value)
+  const { id, ...rest } = draft
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
-  if (!isNew.value && form.value.containers !== loadedContainers.value) input.containers = form.value.containers
-  if (!isNew.value && form.value.skillReview !== loadedSkillReview.value) input.skillReview = form.value.skillReview
-  saveAgent.mutate({ id, input, create: isNew.value })
+  if (!isNew.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
+  if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
+  saveAgent.mutate({ id, input, create: isNew.value, draft: { ...draft, id: draft.id.trim() } })
 }
 </script>
 
@@ -225,12 +265,13 @@ function save() {
         :variant="editing === agent.id ? 'secondary' : 'ghost'"
         :class="cn('h-11 gap-2 pl-1.5', editing === agent.id && 'border-border shadow-soft')"
         :aria-pressed="editing === agent.id"
+        :disabled="busy"
         @click="edit(agent)"
       >
         <SpeakerAvatar :name="agent.displayName" agent size="sm" />
         {{ agent.displayName }}
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" @click="startNew">
+      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" :disabled="busy" @click="startNew">
         <Plus data-icon="inline-start" />
         New agent
       </Button>
@@ -241,7 +282,7 @@ function save() {
         <CardTitle>{{ isNew ? 'New agent' : form.displayName }}</CardTitle>
       </CardHeader>
       <CardContent>
-        <form @submit.prevent="save">
+        <form id="agent-form" @submit.prevent="save">
           <FieldGroup>
             <div class="grid gap-4 sm:grid-cols-2">
               <Field>
@@ -250,7 +291,7 @@ function save() {
               </Field>
               <Field>
                 <FieldLabel for="agent-id">Id</FieldLabel>
-                <Input id="agent-id" v-model="form.id" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                <Input id="agent-id" v-model="form.id" :disabled="!isNew || busy" pattern="[a-z][a-z0-9\-]{1,31}" required />
                 <FieldDescription>Lowercase letters, digits and dashes. It can't change later.</FieldDescription>
               </Field>
               <Field class="sm:col-span-2">
@@ -313,29 +354,11 @@ function save() {
                 <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
               </div>
               <p v-else-if="!tools.length" class="text-muted-foreground">No tools are installed.</p>
-              <div v-else class="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
-                <label
-                  v-for="tool in tools"
-                  :key="tool.name"
-                  class="flex min-h-12 cursor-pointer items-start gap-3.5 px-3.5 py-3 transition-colors hover:bg-muted/60 has-[:checked]:bg-primary/[0.06] has-[:focus-visible]:bg-muted/60"
-                >
-                  <input
-                    type="checkbox"
-                    class="check mt-px"
-                    :id="`agent-tool-${tool.name}`"
-                    :checked="form.tools.includes(tool.name)"
-                    @change="toggleTool(tool.name)"
-                  />
-                  <span class="flex min-w-0 flex-1 flex-col gap-1">
-                    <span class="flex flex-wrap items-center gap-2">
-                      <span class="font-mono text-[0.9375rem] font-semibold break-all">{{ tool.name }}</span>
-                      <Badge v-if="tool.effect === 'Destructive'" variant="outline" class="border-notice-border bg-notice text-notice-foreground">asks first</Badge>
-                    </span>
-                    <span class="text-sm leading-snug text-muted-foreground">{{ tool.description }}</span>
-                    <span v-if="tool.note" data-tool-note class="text-sm leading-snug font-medium text-notice-foreground">{{ tool.note }}</span>
-                  </span>
-                </label>
-              </div>
+              <ToolGroups v-else v-model="form.tools" :tools="tools" />
+              <p v-for="name in uninstalled" :key="name" data-uninstalled class="flex items-center justify-between gap-3 text-sm">
+                <span class="min-w-0 break-words">No longer installed: <span class="font-mono">{{ name }}</span></span>
+                <Button type="button" size="sm" variant="outline" :aria-label="`Remove ${name}`" @click="form.tools = form.tools.filter((n) => n !== name)">Remove</Button>
+              </p>
             </FieldSet>
             <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
@@ -366,10 +389,32 @@ function save() {
               <FieldDescription>Optional. With no persona the agent is plain and still follows every platform rule.</FieldDescription>
             </Field>
             <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
-            <Button type="submit" size="lg" class="self-start" :disabled="busy || !form.provider || commandSecondsInvalid">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
           </FieldGroup>
         </form>
       </CardContent>
     </Card>
+
+    <!-- The page's last thing, held at the bottom of what scrolls: a change looks unsaved until it is saved, wherever it was made. -->
+    <div v-if="isNew || dirty || busy || saveError" data-save-bar class="sticky bottom-0 z-10 -mx-4 flex flex-wrap items-center gap-3 border-t bg-background/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur sm:mx-0 sm:rounded-t-2xl sm:border-x">
+      <p class="min-w-0 flex-1 text-sm">
+        <span v-if="saveError" data-save-error role="alert" class="font-semibold break-words text-destructive">{{ saveError }}</span>
+        <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
+      </p>
+      <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy || !dirty" @click="discard">Discard</Button>
+      <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+    </div>
+
+    <Dialog :open="asking !== null" @update:open="(now) => { if (!now) answer(false) }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle>Leave without saving?</DialogTitle>
+          <DialogDescription>Your changes to {{ form.displayName || 'the new agent' }} are not saved.</DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" data-keep-editing @click="answer(false)">Keep editing</Button>
+          <Button type="button" variant="destructive" data-leave @click="answer(true)">Discard changes</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </AdminPage>
 </template>

@@ -41,7 +41,7 @@ public sealed class ShareFileTool : ITool
         + "gets a preview, and anything else can be downloaded. Don't link to it or describe where it is: it shows by itself.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The file's path inside the workspace, such as plot.png or outputs/plot.png."},"title":{"type":"string","description":"What to call it in the chat. Leave it out to use the file's name."}},"required":["path"]}""",
         ToolEffect.Write,
-        ToolLimits.Ordinary);
+        ToolLimits.Ordinary, Group: ToolGroups.Workspace);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

@@ -18,7 +18,7 @@ public sealed partial class CurrentTimeTool(TimeProvider clock) : ITool
         "to get it in that zone; the \"This turn\" note says each person's zone. Without one it is UTC.",
         """{"type":"object","properties":{"time_zone":{"type":"string","description":"An IANA time zone name, such as America/New_York. UTC if left out."}}}""",
         ToolEffect.Read,
-        TimeSpan.FromSeconds(5));
+        TimeSpan.FromSeconds(5), Group: ToolGroups.Basics);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

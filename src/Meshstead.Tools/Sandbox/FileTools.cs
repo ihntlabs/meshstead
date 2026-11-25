@@ -101,7 +101,7 @@ public sealed class ReadFileTool : ITool
         + "lines these are and how many there are. Read the next page with start_line.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"start_line":{"type":"integer","minimum":1,"description":"The first line to read. Leave it out to start at the top."},"max_lines":{"type":"integer","minimum":1,"maximum":2000,"description":"How many lines to read. 400 when left out."}},"required":["path"]}""",
         ToolEffect.Read,
-        FileRun.Timeout);
+        FileRun.Timeout, Group: ToolGroups.Workspace);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);
@@ -226,7 +226,7 @@ public sealed class WriteFileTool : ITool
         + "part of a file, read it first and write all of it back.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The file's path, such as notes/todo.txt."},"content":{"type":"string","description":"The whole text of the file, at most 1,000,000 bytes."}},"required":["path","content"]}""",
         ToolEffect.Write,
-        FileRun.WriteTimeout);
+        FileRun.WriteTimeout, Group: ToolGroups.Workspace);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -324,7 +324,7 @@ public sealed class ListFilesTool : ITool
         + "folders first, ending in a slash, then files with their size in bytes. Leave out the path to list the top folder.",
         """{"type":"object","properties":{"path":{"type":"string","description":"The folder's path, such as notes. Leave it out for the top folder."}}}""",
         ToolEffect.Read,
-        FileRun.Timeout);
+        FileRun.Timeout, Group: ToolGroups.Workspace);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult<ApprovalNeed?>(null);

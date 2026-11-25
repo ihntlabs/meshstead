@@ -22,7 +22,7 @@ public sealed class SkillManageTool : ITool
         ". It was kept after outside content in this reply, so tell the person what you saved; they can ask you to change or remove it.";
 
     public ToolDefinition Definition { get; } =
-        new(SkillTools.Manage, SkillTools.ManageDescription, SkillTools.ManageSchema, ToolEffect.Write, TimeSpan.FromSeconds(10));
+        new(SkillTools.Manage, SkillTools.ManageDescription, SkillTools.ManageSchema, ToolEffect.Write, TimeSpan.FromSeconds(10), Group: ToolGroups.Skills);
 
     /// <summary>
     /// Ruling 32: a call from a turn that has read content from outside (<see cref="ToolCallScope.ReadOutside"/>) waits for its

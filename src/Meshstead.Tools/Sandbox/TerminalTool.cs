@@ -24,7 +24,7 @@ public sealed class TerminalTool : ITool
         + "Commands that could destroy work are put to a person first.",
         """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["command"]}""",
         ToolEffect.Write,
-        CommandRun.Timeout);
+        CommandRun.Timeout, Group: ToolGroups.Workspace);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {

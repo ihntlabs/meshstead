@@ -24,7 +24,7 @@ public sealed class JobsListTool : ITool
 
     private static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public ToolDefinition Definition { get; } = new(JobTools.List, Description, NoArgs, ToolEffect.Read, TimeSpan.FromSeconds(10));
+    public ToolDefinition Definition { get; } = new(JobTools.List, Description, NoArgs, ToolEffect.Read, TimeSpan.FromSeconds(10), Group: ToolGroups.Jobs);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult(JobManageTool.PlaceRefusal(ctx) is { } refusal ? ApprovalNeed.Fails(refusal) : null);

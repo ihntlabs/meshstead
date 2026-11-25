@@ -78,7 +78,7 @@ public sealed class WebSearchTool(IEnumerable<ISearchProvider> providers, ISearc
         ProvidesAddresses: true,
         // And so does every word of a result: a turn whose search succeeded has read outside content. A failure is one of the fixed
         // sentences above, and read nothing.
-        BringsOutsideContent: true);
+        BringsOutsideContent: true, Group: ToolGroups.Web);
 
     /// <summary>Null, or a failing need: a search asks nobody, and one that won't do is declined before anything is sent.</summary>
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>

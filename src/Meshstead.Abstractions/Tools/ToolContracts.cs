@@ -16,9 +16,23 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 /// read nothing, unless the tool says it carries outside words (<see cref="ToolResult.FromOutside"/>). An exception the tool throws is
 /// not the server's own sentence, so its answer is from outside too. A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
 /// commands does not.
+/// <see cref="Group"/>: where it stands in an admin's list, and nothing else.
 /// </summary>
 public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout,
-    bool ProvidesAddresses = false, bool BringsOutsideContent = false);
+    bool ProvidesAddresses = false, bool BringsOutsideContent = false, string Group = ToolGroups.Other);
+
+/// <summary>Where a tool stands in an admin's list (<see cref="ToolDefinition.Group"/>). A plugin may name one of its own.</summary>
+public static class ToolGroups
+{
+    public const string Workspace = "Workspace";
+    public const string Web = "Web";
+    public const string Memory = "Memory";
+    public const string Skills = "Skills";
+    public const string Jobs = "Jobs";
+    public const string Lists = "Lists";
+    public const string Basics = "Basics";
+    public const string Other = "Other";
+}
 
 /// <summary>
 /// Where an ordinary tool ends and a long one begins. A long tool (a command, say) is given a budget per call from its
