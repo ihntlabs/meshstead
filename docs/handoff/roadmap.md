@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `31a5625` (microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 21).
+- Code on origin/dev: `f3ce02b` (memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 22).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -105,7 +105,9 @@ part way in a shared room; the push cards read the command's text, so a push ins
    with runc drops the KVM group, and restart after a reboot is `podman-restart.service`). Also needs `MESHSTEAD_SANDBOX_*`, `MESHSTEAD_PODMAN_DIR` and `MESHSTEAD_EGRESS_*` to
    stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
 4. Home Assistant: the plugin has no tools and no way to connect it.
-5. The memory design. Sandbox features are otherwise frozen.
+5. Memory: DONE 2026-11-25 (PR #200, deploy 22), in Postgres with search by words. Next for it: the Hindsight provider, memory in
+   downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
+   Codex) and waits for the owner: which cards, and whether the Meshstead machine itself may be a host (recommended: no).
 6. A wider cut of unnecessary tests (owner, 2026-11-24), as a plan of its own; the owner decides which go. Keep those that guard
    credentials, privacy, authorization, persistence, concurrency or money.
 
@@ -148,6 +150,17 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-25 after deploy 22: revision `f3ce02b` (the first test cut, PR #197; Settings → Skills, PR #198; no root in a room's VM, PR
+  #199; memory, PR #200). Core, sandbox, runtime image and VM root; `build-runtime.sh` ran as `jeff` and built the root. On `f3ce02b`:
+  Sandbox 512, MicroVm 280 + 3 skips, Vue 734; Core 2466 and Web 2956 on `c84b655`, the same tree; Containers not run. Rollback:
+  images `meshstead:31a5625` and `meshstead-sandbox:31a5625`, runtime `localhost/meshstead-sandbox-runtime:31a5625`, guest root
+  `localhost/meshstead-guest-root:31a5625`, tree `~/rollback/porchlight-31a5625`, dump
+  `/srv/porchlight/backups/meshstead-pre-f3ce02b.dump` (326 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`,
+  `/api/me/memories` and `/api/me/git/connections` 401, restarts 0, dead letters 0, counts unchanged at 3/4/38, jobs-tick started, no
+  new core errors, sandbox protocol 7, microvm, no warnings. In throwaway workspaces, since deleted: a room's `sudo` is refused and
+  `NoNewPrivs` is 1; a person's `sudo` is root; files persist; `gh` 2.105.0. NOT checked: memory and the skills page with a real model
+  and a browser, real GitHub, a networked command. Before this deploy a room's VM on the microVM backend gave root (found
+  2026-11-25 on this server; since the first microVM deploy, 2026-11-20).
 - 2026-11-24 after deploy 21: revision `31a5625` (the review findings on `gh` in the workspace, PR #195; docs, PR #194). Core alone was
   rebuilt and restarted; sandbox, runtime image and VM root are deploy 20's. Gate on `08c3d1b`, from which the merge differs by three
   docs: Core 2761, Sandbox 548, MicroVm 283 + 3 skips, Web 3062; Containers and Vue not re-run (nothing they test changed).
