@@ -41,14 +41,14 @@ public sealed record Heads(string Loader, string LibraryPath)
     /// The whole argv of a command: the lower's <c>sh</c> moves itself into the command's cgroup (<c>work</c> for the agent,
     /// <c>infra</c> for root), then becomes the lower's <c>setsid</c> (a session and process group of its own, which the group killer
     /// ends) and, for the agent, the lower's <c>setpriv</c> as 10001 with no supplementary groups (<c>--clear-groups</c>: no
-    /// group file is read) and no capabilities (and no new privileges in a scratch machine), which runs <paramref name="argv"/>.
+    /// group file is read) and no capabilities (and no new privileges anywhere but in a person's own machine), which runs <paramref name="argv"/>.
     /// No head is looked up through PATH.
     /// <para>
-    /// NOT name-free (a T12 item): util-linux setpriv resolves <c>--reuid=10001</c> and <c>--regid=10001</c> with getpwnam and
+    /// Not name-free: util-linux setpriv resolves <c>--reuid=10001</c> and <c>--regid=10001</c> with getpwnam and
     /// getgrnam first and only then as numbers, so a line <c>10001:x:0:0:…</c> in the layer's /etc/passwd would make every agent
     /// exec uid 0 with every capability, and one in /etc/group gid 0. guest-init binds the image's nsswitch.conf (files and dns
-    /// only), which keeps planted name service modules out, but <c>files</c> still reads the layer's passwd and group. For rooms
-    /// and scratch machines, T12 binds the lower's /etc/passwd and /etc/group read-only or makes the drop name-free.
+    /// only), which keeps planted name service modules out, but <c>files</c> still reads the layer's passwd and group. Outside a
+    /// person's own machine guest-init binds the lower's /etc/passwd and /etc/group read-only.
     /// </para>
     /// </summary>
     public IReadOnlyList<string> Command(bool asRoot, Profile profile, IReadOnlyList<string> argv)
@@ -57,7 +57,7 @@ public sealed record Heads(string Loader, string LibraryPath)
         var script = asRoot
             ? "echo 0 > /sys/fs/cgroup/infra/cgroup.procs && exec " + RunWords(Setsid) + " \"$@\""
             : "echo 0 > /sys/fs/cgroup/work/cgroup.procs && exec " + RunWords(Setsid) + " " + RunWords(Setpriv)
-              + $" --reuid={agent} --regid={agent} --clear-groups" + (profile == Profile.Scratch ? " --no-new-privs" : "") + " -- \"$@\"";
+              + $" --reuid={agent} --regid={agent} --clear-groups" + (profile == Profile.Person ? "" : " --no-new-privs") + " -- \"$@\"";
         return [.. Run(Shell), "-c", script, "sh", .. argv];
     }
 
