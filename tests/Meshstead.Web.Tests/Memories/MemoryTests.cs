@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Alba;
 using Marten;
 using Meshstead.Memories;
 using Microsoft.Extensions.AI;
@@ -6,6 +7,7 @@ using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
+using Meshstead.Web.Memories;
 using Wolverine;
 using Wolverine.Tracking;
 using static Meshstead.Web.Tests.ListTestData;
@@ -138,4 +140,35 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(_fam.Jeff, _fam.GThread, "@jules hello");
         f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("truck", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task a_person_reads_changes_and_forgets_only_their_own()
+    {
+        await FamilyAsync();
+        await SaveAsync(Jeffs, "Jeff's truck is blue");
+        var id = (await MineAsync(_fam.Jeff)).ShouldHaveSingleItem().Id;
+        (await MineAsync(_fam.Amanda)).ShouldBeEmpty();
+
+        await SendAsync(_fam.Amanda, s => s.Put.Json(new { text = "hers" }).ToUrl($"/api/me/memories/{id}"), 404);
+        await SendAsync(_fam.Amanda, s => s.Delete.Url($"/api/me/memories/{id}"), 404);
+        await SendAsync(_fam.Jeff, s => s.Put.Json(new { text = "Jeff's truck is red" }).ToUrl($"/api/me/memories/{id}"), 200);
+        (await SearchAsync(Jeffs, "truck")).ShouldContain("red");
+
+        await SendAsync(_fam.Jeff, s => s.Delete.Url($"/api/me/memories/{id}"), 204);
+        (await MineAsync(_fam.Jeff)).ShouldBeEmpty();
+    }
+
+    private Task SendAsync(Guid person, Action<Scenario> request, int status) => f.Host.Scenario(s =>
+    {
+        s.AsPerson(person);
+        request(s);
+        s.StatusCodeShouldBe(status);
+    });
+
+    private async Task<IReadOnlyList<MemoryView>> MineAsync(Guid person) =>
+        (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Get.Url("/api/me/memories");
+        })).ReadAsJson<List<MemoryView>>()!;
 }

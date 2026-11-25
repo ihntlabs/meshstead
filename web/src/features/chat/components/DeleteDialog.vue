@@ -117,6 +117,7 @@ function submit() {
           <p v-if="loss && tooLarge" data-too-large>The workspace is too large to download here. You can download the shared files alone.</p>
           <p v-if="loss?.workspace === 'unknown'" data-unknown>The workspace's size couldn't be read.</p>
           <p data-fixed class="text-muted-foreground">Files shared only with other people aren't counted or included.</p>
+          <p data-memory class="text-muted-foreground">{{ isRoom ? "What agents remember for this room is deleted with it, and isn't in the download." : 'What agents remember stays. You can forget it in Settings, under Memory.' }}</p>
         </div>
 
         <label v-if="canClearWorkspace" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">
