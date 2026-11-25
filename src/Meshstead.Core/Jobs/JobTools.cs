@@ -1,3 +1,4 @@
+using Meshstead.Memories;
 using Meshstead.Skills;
 using Meshstead.Tools;
 
@@ -44,7 +45,7 @@ public static class JobTools
     /// <summary>
     /// The tools a job's turn is never offered: a job cannot make or widen jobs, and skills are learned from a person's own turns.
     /// </summary>
-    public static readonly IReadOnlySet<string> NotForJobs = new HashSet<string>(StringComparer.Ordinal) { Manage, SkillTools.Manage };
+    public static readonly IReadOnlySet<string> NotForJobs = new HashSet<string>(StringComparer.Ordinal) { Manage, SkillTools.Manage, MemoryTools.Save, MemoryTools.Forget };
 
     /// <summary>
     /// What a turn may be offered from <paramref name="tools"/>: all of them, unless a job set it going
