@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `941165f` (root in shared rooms, memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 23).
+- Code on origin/dev: `c43642a` (the skills reviewer, root in shared rooms, memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 24).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -151,6 +151,15 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-25 after deploy 24: revision `c43642a` (the skills reviewer, PR #204). Core only; the sandbox, runtime image and VM root are
+  deploy 23's. Same tree as `6051ae9`: Web 2988 there; Core 2474 and Vue 739 on `5d74ae1`, one test file earlier; MicroVm, Sandbox and
+  Containers not run (no sandbox code changed). Rollback: image `meshstead:941165f`, tree `~/rollback/porchlight-941165f`, dump
+  `/srv/porchlight/backups/meshstead-pre-c43642a.dump` (330 entries), `.env` as it was at `~/rollback/env-before-c43642a`; an older core does not know the message
+  `meshstead.skills.review.v1` (look at the dead letters). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`,
+  `/api/me/memories`, `/api/skills/unread` and the new seen route 401, restarts 0, dead letters 0, counts unchanged at 3/4/38 and 2
+  skills, `mt_doc_skillreview` there (0 rows), jobs-tick started, no new core errors. No skill of a deleted room existed.
+  `Meshstead__Skills__ReviewQuietMinutes=2` is in `deploy/.env` for the owner's try-out: remove it after (the default is 30). NOT
+  checked: a review with a real model, the pages in a browser.
 - 2026-11-25 after deploy 23: revision `941165f` (root in shared rooms, with a reset, PR #202, the owner's ruling; reverses PR #199's
   default). Core, sandbox, runtime image and VM root (`build-runtime.sh` as `jeff`). Same tree as `de05be6`. On `6261d8e`: Sandbox 512,
   MicroVm 280 + 3 skips, Core 2467, Web 2958 and 1 failed (`TelemetryEndpointHostTests`, a flake: 1 of 29 alone on `f3ce02b`, 4 of 21
