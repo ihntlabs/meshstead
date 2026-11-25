@@ -694,14 +694,17 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 
 ## Memory
 
-An agent with the memory tools (`memory_save`, `memory_search`, `memory_forget`; an admin ticks them per agent) remembers what people
-tell it. What is said in a person's private chat is kept for that person and used by every agent they talk with in private; what is said
-in a shared room is kept for that room. Nobody else's chats use it, and tag rules apply. Each chat starts with the newest notes, given to
-the model as data and not as instructions; the rest is found by searching for words. After a turn read something from outside (a web
-page), saving or forgetting asks the person first. A scheduled job reads its owner's memory and never changes it.
+An agent with the memory tools (`memory_save`, `memory_search`, `memory_forget`; an admin ticks them per agent) remembers what
+people tell it. What is said in a person's private chat is kept for that person and used, alone with them, by the agent they told,
+or by all their agents once they say so; what is said in a shared room is kept for that room and every agent in it. Nobody else's
+chats use it, and tag rules apply. Each chat starts with the newest notes, given to the model as data and not as instructions; the
+rest is found by searching for words. After a turn read something from outside (a web page), saving or forgetting asks the person
+first. A scheduled job reads what its agent may use of its owner's memory and never changes it.
 
-People see, change and forget their own under Settings → Memory. Forgetting removes the note, not what a chat already said or read of it.
-Deleting a chat keeps what was remembered in it; deleting a room deletes the room's. Downloads do not include memory.
+People see, change and forget their own under Settings → Memory, and share one with all their agents there. This separates what
+agents know; it is not a wall between a person's own agents, which share their lists and files. A person's limit of 300 counts all
+their agents'. Forgetting removes the note, and no longer sharing one stops new lookups; neither changes what a chat already said or
+read of it. Deleting a chat keeps what was remembered in it; deleting a room deletes the room's. Downloads do not include memory.
 
 ## Skills
 

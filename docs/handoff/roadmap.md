@@ -109,6 +109,8 @@ part way in a shared room; the push cards read the command's text, so a push ins
    downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
    Codex) and waits for the owner: which cards, and whether the Meshstead machine itself may be a host (recommended: no).
    The skills reviewer is built (plan `2026-11-25-skills-reviewer.md`); reviews of scheduled jobs' turns are left for later (owner).
+   Memory is separate per agent by default, as the owner ruled 2026-11-25, with a person's own switch to share one with all their agents
+   (plan `2026-11-25-memory-levels.md`). Memory in shared rooms and labels are one later design; that plan lists what it must answer.
    Wanted (owner, 2026-11-25): memory by how sensitive it is. A memory saved in a private chat is never used in a shared room, so an agent
    does not know there what its person told it alone ("it breaks the 'one person' thing a bit"). Not designed.
    Wanted (owner, 2026-11-25): commands reaching an outside service such as a database, host and port, behind an approval. The gate takes

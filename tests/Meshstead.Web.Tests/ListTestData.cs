@@ -14,9 +14,9 @@ namespace Meshstead.Web.Tests;
 public static class ListTestData
 {
     /// <summary>A turn's context: the org, the room, the speaker and who the turn speaks to.</summary>
-    public sealed record Where(Guid Org, Guid Room, Guid Speaker, Guid[] Audience)
+    public sealed record Where(Guid Org, Guid Room, Guid Speaker, Guid[] Audience, string Agent = "jules")
     {
-        public TurnContextWire Wire(Guid thread, Guid turn) => new(Org, Room, thread, Speaker, [.. Audience], "jules", turn);
+        public TurnContextWire Wire(Guid thread, Guid turn) => new(Org, Room, thread, Speaker, [.. Audience], Agent, turn);
         public TurnContext Context() => Wire(Guid.NewGuid(), Guid.NewGuid()).ToContext();
     }
 

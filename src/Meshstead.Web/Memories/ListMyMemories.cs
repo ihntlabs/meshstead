@@ -6,9 +6,9 @@ using Wolverine.Http;
 namespace Meshstead.Web.Memories;
 
 /// <summary>One thing agents remember about the caller.</summary>
-public sealed record MemoryView(Guid Id, string Text, string Agent, DateTimeOffset At)
+public sealed record MemoryView(Guid Id, string Text, string Agent, bool AllAgents, DateTimeOffset At)
 {
-    public static MemoryView Of(Memory m) => new(m.Id, m.Text, m.Agent, m.At);
+    public static MemoryView Of(Memory m) => new(m.Id, m.Text, m.Agent, m.AllAgents, m.At);
 }
 
 public static class ListMyMemoriesEndpoint

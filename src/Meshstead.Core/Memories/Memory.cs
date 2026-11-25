@@ -1,8 +1,8 @@
 namespace Meshstead.Memories;
 
 /// <summary>
-/// One thing an agent was asked to remember: a person's own (<c>person:</c>, from their private chats, shared by all their agents) or a
-/// shared room's (<c>room:</c>). Read only through <see cref="MemoryStore"/>.
+/// One thing an agent was asked to remember: a person's own (<c>person:</c>, from their private chats) or a shared room's
+/// (<c>room:</c>). Read only through <see cref="MemoryStore"/>.
 /// </summary>
 public sealed class Memory
 {
@@ -21,8 +21,11 @@ public sealed class Memory
     /// <summary>Who was speaking when it was saved.</summary>
     public Guid SavedBy { get; set; }
 
-    /// <summary>The agent that saved it. Only a record: a person's agents share their memory.</summary>
+    /// <summary>The agent that saved it. A person's own memory is that agent's alone unless <see cref="AllAgents"/>; a room's is every agent's in it.</summary>
     public string Agent { get; set; } = "";
+
+    /// <summary>Set by its person alone: every agent they talk with in private may use it, not only <see cref="Agent"/>.</summary>
+    public bool AllAgents { get; set; }
 
     public DateTimeOffset At { get; set; }
 }

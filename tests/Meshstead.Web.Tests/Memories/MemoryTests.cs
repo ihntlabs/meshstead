@@ -26,6 +26,7 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
 
     private Where Private(Guid person, Guid room) => new(_org, room, person, [person]);
     private Where Jeffs => Private(_fam.Jeff, _fam.PJ);
+    private Where JeffsWithScout => new(_org, Room.PrivateRoomId(new PersonId(_fam.Jeff), new AgentId("scout")), _fam.Jeff, [_fam.Jeff], "scout");
     private Where SharedRoom => new(_org, _fam.G, _fam.Jeff, [_fam.Jeff, _fam.Amanda]);
 
     private async Task FamilyAsync()
@@ -184,6 +185,136 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await Should.ThrowAsync<Exception>(() => editing.SaveChangesAsync());
 
         (await MineAsync(_fam.Jeff)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_agent_knows_what_it_was_told_and_another_of_the_persons_agents_does_not()
+    {
+        _fam = await f.FamilyAsync(provider: "fake", tools: ["memory_save", "memory_search"]);
+        _org = await f.OrgOfAsync(_fam.Jeff);
+        await SaveAsync(JeffsWithScout, "Jeff's team is the Tigers");
+        (await SearchAsync(JeffsWithScout, "team")).ShouldContain("Tigers");
+        (await SearchAsync(Jeffs, "team")).ShouldNotContain("Tigers");
+        (await JulesIsShownAsync("Tigers")).ShouldBeFalse();
+
+        var memory = (await MineAsync(_fam.Jeff)).ShouldHaveSingleItem();
+        memory.AllAgents.ShouldBeFalse();
+        await SwitchAsync(memory.Id, true);
+        (await SearchAsync(Jeffs, "team")).ShouldContain("Tigers");
+        (await JulesIsShownAsync("Tigers")).ShouldBeTrue();
+        // A wider memory is all of one person's agents', never another person's or a room's.
+        (await SearchAsync(SharedRoom, "team")).ShouldNotContain("Tigers");
+        (await SearchAsync(Private(_fam.Amanda, await f.PrivateRoomAsync(_fam.Amanda)), "team")).ShouldNotContain("Tigers");
+
+        await SwitchAsync(memory.Id, false);
+        (await SearchAsync(Jeffs, "team")).ShouldNotContain("Tigers");
+        (await JulesIsShownAsync("Tigers")).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task a_job_knows_what_its_own_agent_was_told()
+    {
+        await FamilyAsync();
+        await SaveAsync(Jeffs, "Jeff's truck is blue");
+        await SaveAsync(JeffsWithScout, "Jeff's boat is green");
+
+        var call = Jeffs.ListCall("memory_search", Query(""));
+        var found = (await f.ExecutedListAsync(call with { Context = call.Context with { InitiatedBy = [Initiators.Job(Guid.NewGuid())] } })).Content;
+
+        found.ShouldContain("truck");
+        found.ShouldNotContain("boat");
+    }
+
+    [Fact]
+    public async Task an_agent_forgets_only_what_it_may_use()
+    {
+        await FamilyAsync();
+        await SaveAsync(JeffsWithScout, "Jeff likes espresso");
+        var id = (await MineAsync(_fam.Jeff)).ShouldHaveSingleItem().Id;
+        var forget = Jeffs.ListCall("memory_forget", JsonSerializer.Serialize(new { id }));
+
+        (await f.ExecutedListAsync(forget)).Outcome.ShouldBe(ToolOutcome.Failed);
+        await SwitchAsync(id, true);
+        (await f.ExecutedListAsync(Jeffs.ListCall("memory_forget", JsonSerializer.Serialize(new { id })))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await MineAsync(_fam.Jeff)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task two_agents_may_keep_the_same_words()
+    {
+        await FamilyAsync();
+        await SaveAsync(JeffsWithScout, "Jeff likes tea");
+
+        (await SaveAsync(Jeffs, "Jeff likes tea")).Content.ShouldContain("Remembered.");
+        (await SaveAsync(Jeffs, "Jeff likes tea")).Content.ShouldContain("Already remembered.");
+        (await MineAsync(_fam.Jeff)).Count.ShouldBe(2);
+
+        await SaveAsync(JeffsWithScout, "Jeff likes cake");
+        await SwitchAsync((await MineAsync(_fam.Jeff)).Single(m => m.Text == "Jeff likes cake").Id, true);
+        (await SaveAsync(Jeffs, "Jeff likes cake")).Content.ShouldContain("Already remembered.");
+    }
+
+    [Fact]
+    public async Task a_memory_stored_before_is_its_agents_alone_and_one_with_no_agent_is_nobodys_until_given()
+    {
+        await FamilyAsync();
+        await SaveAsync(Jeffs, "Jeff's truck is blue");
+        await SaveAsync(JeffsWithScout, "Jeff's boat is green");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var table = $"{f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_memory";
+            s.QueueSqlCommand($"update {table} set data = data - 'AllAgents'");
+            s.QueueSqlCommand($"update {table} set data = data - 'Agent' where data->>'Agent' = 'scout'");
+            await s.SaveChangesAsync();
+        }
+
+        (await SearchAsync(Jeffs, "")).ShouldContain("truck");
+        (await SearchAsync(Jeffs, "")).ShouldNotContain("boat");
+        (await SearchAsync(JeffsWithScout, "")).ShouldBe("Nothing remembered about that.");
+        await SwitchAsync((await MineAsync(_fam.Jeff)).Single(m => m.Agent == "").Id, true);
+        (await SearchAsync(JeffsWithScout, "")).ShouldContain("boat");
+    }
+
+    [Fact]
+    public async Task a_full_memory_says_where_to_make_room()
+    {
+        await FamilyAsync();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            for (var i = 0; i < MemoryStore.MaxPerScope; i++)
+                s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = _org, Scope = Scope.Person(new PersonId(_fam.Jeff)).ToString(), Text = $"note {i}", Agent = "scout" });
+            await s.SaveChangesAsync();
+        }
+
+        (await SaveAsync(Jeffs, "one more")).Content.ShouldContain("Forget some in Settings, Memory.");
+    }
+
+    [Fact]
+    public async Task the_switch_is_its_persons_and_neither_it_nor_the_words_change_the_other()
+    {
+        await FamilyAsync();
+        await SaveAsync(Jeffs, "Jeff's truck is blue");
+        var id = (await MineAsync(_fam.Jeff)).ShouldHaveSingleItem().Id;
+        var url = $"/api/me/memories/{id}";
+
+        await SendAsync(_fam.Amanda, s => s.Put.Json(new { allAgents = true }).ToUrl(url), 404);
+        await SendAsync(_fam.Jeff, s => s.Put.Json(new { }).ToUrl(url), 400);
+        (await MineAsync(_fam.Jeff)).Single().AllAgents.ShouldBeFalse();
+
+        await SwitchAsync(id, true);
+        (await MineAsync(_fam.Jeff)).Single().Text.ShouldBe("Jeff's truck is blue");
+        await SendAsync(_fam.Jeff, s => s.Put.Json(new { text = "Jeff's truck is red" }).ToUrl(url), 200);
+        var now = (await MineAsync(_fam.Jeff)).Single();
+        (now.Text, now.AllAgents).ShouldBe(("Jeff's truck is red", true));
+    }
+
+    private Task SwitchAsync(Guid id, bool allAgents) => SendAsync(_fam.Jeff, s => s.Put.Json(new { allAgents }).ToUrl($"/api/me/memories/{id}"), 200);
+
+    /// <summary>Whether a fresh private chat of Jeff's with Jules starts with a note holding <paramref name="text"/>.</summary>
+    private async Task<bool> JulesIsShownAsync(string text)
+    {
+        await f.PostAndWaitAsync(_fam.Jeff, await f.StartThreadAsync(_fam.Jeff, _fam.PJ), "hello");
+        return f.Model.Calls[^1].Any(m => m.Text.Contains(text, StringComparison.Ordinal));
     }
 
     private Task SendAsync(Guid person, Action<Scenario> request, int status) => f.Host.Scenario(s =>
