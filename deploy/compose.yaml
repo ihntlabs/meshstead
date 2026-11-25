@@ -144,6 +144,8 @@ services:
       # Optional: auto (the default) runs microVMs where deploy/vm/setup.sh has set them up and every check passes, else containers;
       # microvm refuses to start while a check fails; containers runs containers (README, "microVMs").
       Sandbox__Backend: "${MESHSTEAD_SANDBOX_BACKEND:-auto}"
+      # Optional. false: agents in a shared room have no sudo in the room's microVM (README, "sudo").
+      Sandbox__RoomRoot: "${MESHSTEAD_SANDBOX_ROOM_ROOT:-true}"
       ASPNETCORE_URLS: "http://+:8090"
     cpus: 1
     mem_limit: 512m

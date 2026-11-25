@@ -105,6 +105,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/rooms",
         "POST /api/rooms/{roomId}/archive",
         "POST /api/rooms/{roomId}/leave",
+        "POST /api/rooms/{roomId}/machine/reset",
         "POST /api/rooms/{roomId}/restore",
         "POST /api/rooms/{roomId}/threads",
         "POST /api/setup",
@@ -143,7 +144,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(99);
+        Routes.Length.ShouldBe(100);
         actual.ShouldBe(Routes);
     }
 

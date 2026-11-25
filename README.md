@@ -303,6 +303,13 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
 neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
 
+**Upgrading to the version where shared rooms have sudo.** Rebuild the runtime image and, with microVMs, the machines' root
+(`deploy/build-runtime.sh`), then deploy the core and the sandbox. Every workspace's machine, a person's too, is replaced once at its
+next command: what was installed outside `/workspace` goes, `/workspace` stays. With microVMs a shared room's machine then has sudo,
+as a person's does (see "sudo" below for what that means). To turn it off for the installation, put
+`MESHSTEAD_SANDBOX_ROOM_ROOT=false` in `deploy/.env` and recreate the sandbox container (`docker compose up -d sandbox`; a restart keeps
+the old value): each room's machine is then replaced by one with no sudo. A room's container never has sudo.
+
 **Upgrading to the version with `gh` in the workspace.** Rebuild the runtime image, and with microVMs the machines' root, with
 `deploy/build-runtime.sh`; then start the core and the sandbox together (`docker compose up -d` with both): they speak protocol 7, and a
 core of 7 refuses a connected person's command on an older sandbox rather than run it without the connection. A GitHub connection made
@@ -385,7 +392,7 @@ has a public address (see "The connector floor" above): workspaces reach the int
 
 **Upgrading to the version where shared rooms have network.** After this update, a shared room's commands reach the internet
 whenever Workspace network is on (Admin → Sandbox), as a private chat's do: the one switch governs both, and it is on unless an
-admin turned it off. Nothing is asked of you at the deploy, and no room is told. A room's workspace still has no `sudo` and a
+admin turned it off. Nothing is asked of you at the deploy, and no room is told. At that version a room's workspace still had no `sudo` and a
 read-only system. An agent in a shared room that reads a hostile page can be made to send the room's messages and files, other
 people's words included, to any site. If that is not what you want for your org, turn Workspace network off before you deploy.
 
@@ -720,8 +727,9 @@ connection removes it.
   `gh` says where the person connects one and exits 4.
 - **Commits** made by a connected person's command carry their GitHub name and no-reply address, over the repository's and the global
   setting; `git -c` and `GIT_AUTHOR_*` still win.
-- **The token's scope is the whole grant.** While a command runs, any process in that workspace (another member's too, in
-  a shared room) can use the connection for anything the token itself allows. Meshstead does not narrow it: there is no list of
+- **The token's scope is the whole grant.** From just before a command starts until it ends, any process in that workspace (another
+  member's too, in a shared room) can use the connection for anything the token itself allows. In a room with sudo, something a member's
+  agent left running as root can wait for that, and read or change what the command sends and gets through the machine's proxy. Meshstead does not narrow it: there is no list of
   operations or repositories. Two people's commands at once in a shared room are both refused until one ends.
 - **What is not covered.** Git LFS is refused while a provider is connected, rather than silently falling back to anonymous
   access. `sudo git` runs without the connection: sudo drops the command's fixed Git environment, so type plain `git` and
@@ -919,16 +927,22 @@ and a change there go together.
   workspace) work; ssh, ping, plain http, other ports and the local network do not. Each command's result starts with its exit
   line, and the next line is a `Network:` line written by the server, naming what the command connected to and what was
   refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
-- **sudo.** Passwordless, in a person's own workspace only (key `p-`), wherever it is used from: sudo follows whose workspace
-  it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
-  the agent has sudo and network. A shared room's own workspace and a scheduled check's run as a user with no sudo; a scheduled
+- **sudo.** Passwordless, in a person's own workspace (key `p-`) wherever it is used from, and, with microVMs, in a shared room's unless
+  `MESHSTEAD_SANDBOX_ROOM_ROOT=false`. In a room that has it, `sudo apt install`, `pip install` as typed and `podman` work as they do in
+  a person's. Each room is a machine of its own with no token in it, and the people in it already share its files and its user; with
+  root, what one member's agent (or a web page it was made to obey) does can also change the system under everyone else's commands, and
+  what those commands, the room's file list, downloads and new undo points show, until the machine is reset or replaced. Whoever looks
+  after the room can reset it (the room's menu → "Reset the room's computer"): a new system, the same `/workspace`. A reset does not
+  lift a quarantine.
+- **Where there is no sudo.** Sudo follows whose workspace it is, the network follows the switch. A shared room with one person present runs in that person's own workspace, so there
+  the agent has sudo and network. A shared room's own workspace without sudo and a scheduled check's run as a user with none; a scheduled
   check's and a room's without containers also have no new privileges (a room's machine with containers turns that off for
   `newuidmap`, see "Containers in an agent's machine"); a scheduled check's system is read-only, and a room's belongs to root (its root is writable on an image built from
-  this version, which says so, and read-only on an older one). In a room's workspace pip refuses to install outside a venv (both a plain
+  this version, which says so, and read-only on an older one). In a room's workspace without sudo pip refuses to install outside a venv (both a plain
   `pip install` and `pip install --user` stop with "Could not find an activated virtualenv"; `--user` used to report success for a
   package Python could never import; `pip download`, `pip wheel` and `--target` need a venv there too), and a venv under
   `/workspace` is the way: it works through the proxy, as do `npm install` into the project, `npm install -g` (it lands in `/workspace/.npm-global`) and `git clone`.
-  A workspace runs no containers unless an admin turns them on for its agent (see "Containers in an agent's machine" below). A shared room can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
+  With the container backend a workspace runs no containers unless an admin turns them on for its agent (see "Containers in an agent's machine" below). A shared room without sudo can run a real Postgres with `pixeltable-pgserver` in a venv (or `duckdb`,
   `redislite`); a database on another machine cannot be reached, because a workspace has no network interface and no DNS.
   A dev server in a person's workspace may listen below port 1024; the agent is told to use 1024 and up, which works everywhere.
   Everyone in a room shares its `/workspace` and `$HOME`, so a setting one person's agent leaves there (`.gitconfig`,
@@ -940,13 +954,13 @@ and a change there go together.
   folder for nested containers' images (`/var/lib/meshstead-containers`), and any program it leaves running, which can watch the
   others' commands while they run. Treat it like a computer you share with the
   people in the room. The system itself is everything else: the installed programs, Python's and Node's own packages, and
-  `/etc`. It belongs to root (on an image from before this version, the room's root is read-only instead), and no member's
-  agent can change it, so a system command and the sandbox's own commands are always the image's. A room's machine is shared by its members: what one member's agent installs or leaves running
+  `/etc`. It belongs to root (on an image from before this version, the room's root is read-only instead), and where the room has no sudo no
+  member's agent can change it, so a system command and the sandbox's own commands are always the image's. A room's machine is shared by its members: what one member's agent installs or leaves running
   there, the others' commands see and use. It is kept like a person's (see "What persists"): what is in `/var/tmp`, a
   machine's nested images and the rest of its layer stay until the machine is replaced, and an undo restores `/workspace` only.
 - **Toolchains.** One image for every workspace: .NET 10 SDK, Node 24 with npm and pnpm, Python 3 with pip, venv and uv,
   mise, git, curl, jq, ripgrep, sqlite3, socat and the usual build tools (`build-essential`). `pip install` and
-  `npm install -g` work as typed in a person's own workspace (in a room's, use a venv for pip); a package that installs data files outside `/workspace`
+  `npm install -g` work as typed where there is sudo (elsewhere, use a venv for pip); a package that installs data files outside `/workspace`
   (Jupyter, ipykernel) needs a venv under `/workspace` or `sudo pip install`, and a venv is the better habit for any project.
   `execute_code` runs Python with `-P`, so the current directory is not on the import path and a planted `struct.py` cannot
   stand in for the standard library.
@@ -958,8 +972,8 @@ and a change there go together.
   keeps them. An undo ends what is running in the machine, keeps what was installed, and restores `/workspace`. The machine
   is replaced (removed and made again, so only `/workspace` is kept) when its image changes (a rebuilt or retagged runtime
   image: the seal compares the image's id) or the sandbox's container settings change, when it cannot start (once), and it
-  is removed with its workspace. A shared room's machine is kept the same way (sleep and wake, a restart, an undo); it has
-  no sudo, so what lasts there is what its agents can write as themselves (`/var/tmp`, nested images, the room's `/workspace`).
+  is removed with its workspace. A shared room's machine is kept the same way (sleep and wake, a restart, an undo); where it has
+  no sudo, what lasts there is what its agents can write as themselves (`/var/tmp`, nested images, the room's `/workspace`).
   Archiving a room removes its machine and keeps its files (if the sandbox can't be reached then, the machine sleeps and keeps
   its layer until the room is deleted or the image is rebuilt); deleting it removes both. Undo and backups restore or cover `/workspace` only, so the agent is told
   to keep its install commands in a setup script there; the apt hook records what was installed by hand in
@@ -967,7 +981,8 @@ and a change there go together.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
   refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
   (10240 MB) each, measured when they go to sleep. Deleting a chat or a room deletes its machine.
-- **Containers in an agent's machine.** Off for every agent until an admin ticks it on that agent (the agent's
+- **Containers in an agent's machine.** With microVMs a machine whose commands have sudo can run them whatever the box says. With the
+  container backend: off for every agent until an admin ticks it on that agent (the agent's
   `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every
   service on `network_mode: host`; `-p` publishing is ignored), and so can every command in a shared room whose agents include
@@ -1012,7 +1027,7 @@ and a change there go together.
 
 **A person's own workspace has `sudo`.** Its commands still run as the user `agent` (uid 10001) with no capability,
 but `sudo` works without a password, so the agent can `sudo apt install`, edit `/etc` or run a service. Shared rooms'
-workspaces and scheduled checks' scratch workspaces have no `sudo`: their agent can write no system path (a scratch
+containers and scheduled checks' scratch workspaces have no `sudo` (a shared room's microVM has: see "sudo" above): their agent can write no system path (a scratch
 workspace's root filesystem is read-only; a room's system paths belong to root, and its root filesystem is read-only on an
 image from before the system-paths label), and their commands hold no capability. In a scheduled check's and a room's
 workspace without containers no process can gain privileges; in a room's machine with containers `sudo` cannot be run and no
@@ -1035,7 +1050,8 @@ port, 80 included (the agent is told to use 1024 and up, which works in every wo
   command timeout, the kill of what is left of a command, the file listings, the undo check of whether a turn changed files,
   and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
   turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
-  because the workspace has one person; a shared room's workspace has no `sudo`, and its system belongs to root.
+  because the workspace has one person; a shared room's container has no `sudo`, and its system belongs to root. In a shared room's
+  microVM with sudo the same holds between its members.
 - **The machine is kept, `/workspace` is what is safe.** What `sudo` changes outside `/workspace` (installed packages,
   `/etc`) lasts while the machine exists: it sleeps and wakes with it, and an undo or a restart of the sandbox service keeps
   it, but a new runtime image, a change to the sandbox's container settings, a machine that cannot start, or deleting the

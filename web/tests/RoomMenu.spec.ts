@@ -150,21 +150,35 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
     stubFetch({})
     const { w } = mountMenu(managed({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', 'Restore', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
   })
 
   it('an_admin_who_is_not_in_the_room_manages_it_but_has_no_leave', async () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Rename', 'People', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+  })
+
+  it('resetting_the_rooms_computer_asks_first', async () => {
+    const { mutations } = stubFetch({ 'POST /api/rooms/r1/machine/reset': { status: 204 } })
+    const { w } = mountMenu(managed(), 'p-owner')
+    await openMenu(w)
+    menuItem("Reset the room's computer").click()
+    await settle()
+    expect(dialog()!.textContent).toContain('Files in /workspace stay.')
+    expect(mutations()).toEqual([])
+    dialogButton('Reset').click()
+    await settle()
+    expect(mutations()).toEqual(['POST /api/rooms/r1/machine/reset'])
+    expect(dialog()).toBeNull()
   })
 
   it('a_private_room_has_no_menu', () => {

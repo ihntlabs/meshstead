@@ -24,8 +24,8 @@ public sealed class VmDecisionTests
     /// <summary>Real time a row gives something that must not happen, to show it did not; and the host to take in a piece of output.</summary>
     private static readonly TimeSpan Quiet = TimeSpan.FromMilliseconds(500);
 
-    /// <summary>Who ends a command's group: root (from the lower) only in a person's own machine; the agent in a room's and a scratch one.</summary>
-    private static readonly (MachineKind Kind, string User)[] Killers = [(MachineKind.Person, "root"), (MachineKind.Room, "agent"), (MachineKind.Scratch, "agent")];
+    /// <summary>Who ends a command's group: root (from the lower) where commands have root (a person's machine, and a room's as installed); the agent elsewhere.</summary>
+    private static readonly (MachineKind Kind, string User)[] Killers = [(MachineKind.Person, "root"), (MachineKind.Room, "root"), (MachineKind.Scratch, "agent")];
 
     /// <summary>
     /// One command's extra environment (the fixed Git-transport entries a Git descriptor makes, <see cref="RunSpec.ExtraEnvironment"/>):
@@ -348,7 +348,7 @@ public sealed class VmDecisionTests
             var command = fake.Spawned[^1].Execs.First(e => e.IsCommand);
             command.Request.User.ShouldBe("agent");
             command.Request.Cwd.ShouldBe("/workspace");
-            command.Request.Env.ShouldBe(MachineProfile.Variables(kind, VmRig.FakePath).ToList(), $"a {kind} command's environment is not the profile's with the root image's PATH");
+            command.Request.Env.ShouldBe(MachineProfile.Variables(kind, VmRig.FakePath, root: kind != MachineKind.Scratch).ToList(), $"a {kind} command's environment is not the profile's with the root image's PATH");
         }
 
         var person = VmRig.NewKey(MachineKind.Person);

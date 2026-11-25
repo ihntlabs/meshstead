@@ -203,7 +203,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
 
     public async Task StopAsync(string workspace, CancellationToken ct)
     {
-        await Machines.PreemptAsync(workspace, () => Task.FromResult(0), ct);
+        await Machines.PreemptAsync(workspace, () => Task.FromResult(0), ct, flush: true);
         log.LogInformation("Stopped the container for {Workspace}", workspace);
     }
 
@@ -470,7 +470,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     }
 
     /// <summary>
-    /// Runs the killer as the key's killer (<see cref="MachineProfile.KillerOf"/>): in a person's own machine its root, the one user
+    /// Runs the killer as the key's killer (<see cref="IMachineBackend.KillerOf"/>): where a command can have root processes the machine's root, the one user
     /// that can signal both the agent's processes and those it started through <c>sudo</c> (an agent killer's <c>kill -0</c> reads
     /// a group of root processes as gone; root without <c>KILL</c> cannot signal the agent's). Its text is fixed; the group id is
     /// its only argument.
@@ -480,7 +480,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     {
         var pgid = group.ToString(CultureInfo.InvariantCulture);
         IReadOnlyList<string> argv = afterGrace ? ["/bin/bash", "-c", GroupKiller, pgid] : ["/usr/bin/kill", "-KILL", "--", "-" + pgid];
-        await using var pending = await MachineBackend.PrepareExecAsync(id, MachineProfile.KillerOf(workspace), argv, ExecKind.Service, bound, null);
+        await using var pending = await MachineBackend.PrepareExecAsync(id, MachineBackend.KillerOf(workspace), argv, ExecKind.Service, bound, null);
         var session = await pending.StartAsync(bound);
         await using (session) await ReadToEndAsync(session, bound);
         return session;

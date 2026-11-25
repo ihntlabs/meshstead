@@ -156,10 +156,11 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
     /// <paramref name="keepMachine"/> (a restore's): a kept machine (<see cref="Persists"/>) is stopped instead, which ends what
     /// runs in it just as surely, and <paramref name="work"/> runs only once the backend confirms it is not running; it starts again,
     /// with its writable layer, at the next command. All a restore needs is that nothing can write the workspace. A key that is
-    /// not kept is removed either way.
+    /// not kept is removed either way. <paramref name="flush"/> (a stop's): the files stay, so they are written out before the removal
+    /// (<see cref="IMachineBackend.FlushAsync"/>).
     /// </para>
     /// </summary>
-    public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct, TimeSpan wait = default, bool keepMachine = false)
+    public async Task<T> PreemptAsync<T>(string workspace, Func<Task<T>> work, CancellationToken ct, TimeSpan wait = default, bool keepMachine = false, bool flush = false)
     {
         var w = For(workspace);
         HoldOut(w);
@@ -190,6 +191,7 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
                         else
                         {
                             log.LogInformation("Removing the container for {Workspace}, ending what runs in it", workspace);
+                            if (flush) await backend.FlushAsync(existing.Id, workspace);
                             if (!await backend.RemoveAsync(existing.Id, workspace)) throw new InvalidOperationException(PreemptFailed);
                             Gone(workspace, w);
                         }

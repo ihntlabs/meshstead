@@ -127,15 +127,18 @@ public sealed record MachineRecord(string ImageId, string Kind, DateTimeOffset C
 {
     private const int MaxBytes = 4096;
 
-    /// <summary>The kind's name in the record.</summary>
-    public static string KindName(MachineKind kind) => kind switch
+    /// <summary>
+    /// The kind's name in the record. A room's machine that gives root (<paramref name="roomRoot"/>) has a name of its own, so a layer root
+    /// may have written is never a machine's that gives none.
+    /// </summary>
+    public static string KindName(MachineKind kind, bool roomRoot) => kind switch
     {
         MachineKind.Person => "person",
-        MachineKind.Room => "room",
+        MachineKind.Room => roomRoot ? "room-root" : "room",
         _ => "scratch",
     };
 
-    public bool IsValid() => RootImage.IsImageId(ImageId) && Kind is "person" or "room" or "scratch";
+    public bool IsValid() => RootImage.IsImageId(ImageId) && Kind is "person" or "room" or "room-root" or "scratch";
 
     /// <summary>The folder's record; null when it has none; <see cref="Invalid"/> when it has one that cannot be read.</summary>
     public static MachineRecord? Read(MachineFolders folders)

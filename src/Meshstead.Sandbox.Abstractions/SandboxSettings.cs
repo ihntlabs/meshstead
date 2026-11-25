@@ -78,6 +78,12 @@ public sealed class SandboxSettings
     /// </summary>
     public bool KeepStopped { get; set; } = true;
     /// <summary>
+    /// A shared room's microVM gives its commands root (passwordless sudo), as a person's own does. False: it gives none. Read at the
+    /// service's start, and every room's machine made under the other value is replaced (<c>/workspace</c> stays). A room's container never
+    /// gives root. Compose sets it from <c>MESHSTEAD_SANDBOX_ROOM_ROOT</c>.
+    /// </summary>
+    public bool RoomRoot { get; set; } = true;
+    /// <summary>
     /// The longest a kept machine with processes of its own still running stays up after its last use, in hours. One with only
     /// its own init and forwarder sleeps after <see cref="IdleSeconds"/>.
     /// </summary>

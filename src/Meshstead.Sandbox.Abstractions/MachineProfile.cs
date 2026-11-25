@@ -33,7 +33,7 @@ public static class MachineProfile
     public static bool HasNetworkSocket(string key) => KindOf(key) != MachineKind.Scratch;
 
     /// <summary>
-    /// Who ends a command's process group: in a person's own machine its root, since a command's group may hold root processes
+    /// Who ends a command's process group, unless the backend says otherwise (<see cref="IMachineBackend.KillerOf"/>): in a person's own machine its root, since a command's group may hold root processes
     /// (through <c>sudo</c>) and the agent's own; elsewhere a command's processes are the agent's, so the agent is the one that can.
     /// </summary>
     public static ExecUser KillerOf(string key) => KindOf(key) == MachineKind.Person ? ExecUser.Root : ExecUser.Agent;
@@ -41,13 +41,13 @@ public static class MachineProfile
     /// <summary>
     /// Exactly these, nothing from the service: eight for a scratch machine, fifteen for a room's, fourteen for a person's (the seven,
     /// the proxy variables where there is a socket, and <c>PIP_REQUIRE_VIRTUALENV=1</c> where the system folders cannot be written:
-    /// scratch and rooms). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry. Why each one is there: the container
+    /// scratch and rooms, but not a room's machine that gives root, <paramref name="root"/>). <paramref name="imagePath"/> is the image's own <c>PATH=</c> entry. Why each one is there: the container
     /// seal's <c>Environment</c>.
     /// </summary>
-    public static IList<string> Variables(MachineKind kind, string imagePath)
+    public static IList<string> Variables(MachineKind kind, string imagePath, bool root = false)
     {
         List<string> env = ["HOME=" + WorkspacePath, imagePath, "LANG=C.UTF-8", "TZ=UTC", "PYTHONNOUSERSITE=1", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "DOTNET_NOLOGO=1"];
-        if (kind != MachineKind.Person) env.Add("PIP_REQUIRE_VIRTUALENV=1");
+        if (kind != MachineKind.Person && !root) env.Add("PIP_REQUIRE_VIRTUALENV=1");
         if (kind != MachineKind.Scratch)
             env.AddRange(["HTTP_PROXY=" + Proxy, "HTTPS_PROXY=" + Proxy, "http_proxy=" + Proxy, "https_proxy=" + Proxy,
                 "NO_PROXY=" + NoProxy, "no_proxy=" + NoProxy, "NODE_USE_ENV_PROXY=1"]);
