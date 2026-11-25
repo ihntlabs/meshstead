@@ -471,6 +471,57 @@ public sealed class GitWindowTests
         Signed(c, $"https://{ApiHost}/user").ShouldBe("refused");
     }
 
+    [Fact]
+    public async Task a_hop_counts_for_its_parents_open_commands_alone()
+    {
+        var gate = ApiGate();
+        var id = Guid.NewGuid();
+        var first = await ApiWindow(gate, ApiLease(id));
+        using var second = await ApiWindow(gate, ApiLease(id));
+        using var parent = AdmittedApi(gate);
+        first.Dispose();
+        using var later = await ApiWindow(gate, ApiLease(Guid.NewGuid()));
+
+        using var hop = parent.RegisterHop();
+
+        hop.Windows.ShouldBe([second]);
+        hop.Admit(EgressKind.Http, "uploads.example.test", 443, overRate: false, maxOpen: 64).ShouldBeNull();
+        hop.Open().ShouldBe(EgressAnswer.Ok);
+        Signed(hop, "https://uploads.example.test/x").ShouldBe($"Bearer {Secret}");
+        hop.GitUsed(null, GitOperation.ApiRead);
+        second.Record.GitUses.ShouldHaveSingleItem().ConnectionId.ShouldBe(id);
+        later.Record.GitUses.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData("before registering", "NoCommand")]
+    [InlineData("before admitting", "NoCommand")]
+    [InlineData("before opening", "NoCommand")]
+    [InlineData("before signing", null)]
+    [InlineData("before recording", null)]
+    public async Task a_hop_is_refused_at_every_step_once_its_parent_is_cut(string when, string? refused)
+    {
+        // The parent alone is cut: its own command still leases live, as it does in the moment before a cut reaches everything.
+        var gate = ApiGate();
+        using var window = await ApiWindow(gate, ApiLease(Guid.NewGuid()));
+        using var parent = AdmittedApi(gate);
+        void Cut() => parent.CutLocked = true;
+        if (when == "before registering") Cut();
+        using var hop = parent.RegisterHop();
+        if (when == "before admitting") Cut();
+        var verdict = hop.Admit(EgressKind.Http, ApiHost, 443, overRate: false, maxOpen: 64);
+        if (when == "before opening") Cut();
+        verdict ??= hop.Open() is { Refused: not null } no ? no : null;
+        (verdict?.Refused.ToString()).ShouldBe(refused);
+        if (refused is not null) return;
+
+        if (when == "before signing") Cut();
+        Signed(hop, $"https://{ApiHost}/user").ShouldBe(when == "before signing" ? "refused" : $"Bearer {Secret}");
+        if (when == "before recording") Cut();
+        hop.GitUsed(null, GitOperation.ApiRead);
+        window.Record.GitUses.ShouldBeEmpty();
+    }
+
     [Theory]
     [InlineData("the connection removed", "before opening", "GitUnavailable")]
     [InlineData("the connection removed", "before signing", "")]

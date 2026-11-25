@@ -83,9 +83,11 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await using var host = await StartHost(FreePort(), new Names(), EgressDial.Tcp);
 
-        host.Services.GetRequiredService<Meshstead.Tools.Git.GitHttpBroker>().FollowsRedirects.ShouldBeTrue();
+        var broker = host.Services.GetRequiredService<Meshstead.Tools.Git.GitHttpBroker>();
+        broker.FollowsRedirects.ShouldBeTrue();
         host.Services.GetRequiredService<Meshstead.Tools.Git.IApiHopTransport>().ShouldBeOfType<Meshstead.Tools.Git.EgressHopTransport>();
-        host.Services.GetRequiredService<EgressDialer>().ShouldBeSameAs(host.Services.GetRequiredService<EgressDialer>());
+        // One dialer, so one attempt cap per workspace: a hop spends what the listener's connections spend.
+        broker.Dialer.ShouldBeSameAs(host.Services.GetRequiredService<EgressListener>().Dialer);
     }
 
     /// <summary>

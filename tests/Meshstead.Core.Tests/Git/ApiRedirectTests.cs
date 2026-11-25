@@ -13,7 +13,7 @@ namespace Meshstead.Core.Tests.Git;
 /// The redirects of an API download (gh in the workspace, Task 5), through the real gate, the real dialer and its floor: the broker follows
 /// up to three for a GET or a HEAD, each hop a connection of the workspace of its own. A hop to a host that is not signed carries no
 /// credential and no workspace header but three, and passes the ordinary egress decision; one to a signed host is checked, admitted and
-/// signed afresh. A hop that may not be made is one fixed 502 with nothing sent, every hop leaves its row, and the command's end cuts the
+/// signed afresh, unless the chain has left the signed hosts. A hop counts for its own request's commands alone and dies with it. A hop that may not be made is one fixed 502 with nothing sent, every hop leaves its row, and the command's end cuts the
 /// download.
 /// </summary>
 public sealed class ApiRedirectTests
@@ -220,38 +220,101 @@ public sealed class ApiRedirectTests
     }
 
     [Fact]
-    public async Task a_hop_to_a_signed_host_is_refused_when_another_command_now_makes_the_credential_ambiguous()
+    public async Task a_hop_never_signs_with_the_credential_of_a_command_that_opened_after_its_own_ended()
     {
+        // Another person's command opens in the same workspace, and this one's ends, between the answer and the hop.
         await using var rig = new Rig();
-        using var window = await rig.WindowAsync();
-        EgressWindow? other = null;
+        var mine = await rig.WindowAsync();
+        EgressWindow? theirs = null;
         rig.Upstream.Answer(async (_, _) =>
         {
-            other = await rig.WindowAsync(Guid.NewGuid());
-            return Redirect(302, $"https://{UploadsHost}/x");
+            theirs = await rig.WindowAsync(Guid.NewGuid());
+            mine.Dispose();
+            return Redirect(302, $"https://{UploadsHost}/repos/o/r/x");
         });
+        rig.Upstream.Answer(Text("signed as someone else"));
 
-        var answer = await rig.ExchangeAsync("GET", "/x");
+        await rig.ExchangeAsync("GET", "/x");
 
-        answer.ShouldBe(BadGateway);
+        rig.Upstream.Sends.ShouldBe(1, "a second request was sent");
+        theirs!.Record.GitUses.ShouldBeEmpty("another person's command was recorded as having used their credential");
+        theirs.Record.Rows.ShouldBeEmpty("another person's command was given the hop's row");
+        theirs.Dispose();
+    }
+
+    [Theory]
+    [InlineData(UploadsHost)]
+    [InlineData(LogsHost)]
+    public async Task a_command_that_opened_meanwhile_neither_breaks_a_hop_nor_is_given_its_row(string host)
+    {
+        await using var rig = new Rig();
+        using var mine = await rig.WindowAsync();
+        EgressWindow? theirs = null;
+        rig.Upstream.Answer(async (_, _) =>
+        {
+            theirs = await rig.WindowAsync(Guid.NewGuid());
+            return Redirect(302, $"https://{host}/x");
+        });
+        rig.Upstream.Answer(Text("there"));
+        rig.Hops.Answer(LogsHost, _ => Text("there"));
+
+        (await rig.ExchangeAsync("GET", "/x")).ShouldEndWith("there");
+
+        mine.Record.Rows.ShouldContain(r => r.Host == host && r.Verdict == EgressAnswer.Ok);
+        theirs!.Record.Rows.ShouldBeEmpty();
+        theirs.Record.GitUses.ShouldBeEmpty();
+        theirs.Dispose();
+    }
+
+    [Theory]
+    [InlineData("the command ended", UploadsHost)]
+    [InlineData("the command ended", LogsHost)]
+    [InlineData("the connection removed", UploadsHost)]
+    [InlineData("the connection removed", LogsHost)]
+    [InlineData("the switch off", UploadsHost)]
+    [InlineData("the switch off", LogsHost)]
+    public async Task a_hop_whose_own_request_was_cut_is_never_made(string cut, string host)
+    {
+        await using var rig = new Rig();
+        var window = await rig.WindowAsync();
+        rig.Upstream.Answer((_, _) =>
+        {
+            switch (cut)
+            {
+                case "the command ended": window.Dispose(); break;
+                case "the connection removed": rig.Windows.CutConnection(rig.Id); break;
+                default: rig.Windows.CutOrg(Egress.EgressHarness.Org); break;
+            }
+            return Task.FromResult(Redirect(302, $"https://{host}/x"));
+        });
+        rig.Upstream.Answer(Text("never"));
+        rig.Hops.Answer(LogsHost, _ => Text("never"));
+
+        // Ended unanswered, as any exchange that was cut is, with no row for a hop that never was.
+        (await rig.ExchangeAsync("GET", "/x")).ShouldBe("");
+
         rig.Upstream.Sends.ShouldBe(1);
-        window.Record.Rows.ShouldContain(r => r.Host == UploadsHost && r.Verdict == EgressAnswer.No(EgressRefusal.GitAmbiguous));
-        other!.Dispose();
+        rig.Hops.Seen.ShouldBeEmpty();
+        rig.Dial.Calls.ShouldBeEmpty();
+        window.Record.Rows.ShouldHaveSingleItem().Host.ShouldBe(ApiHost);
+        window.Record.GitUses.Sum(u => u.Requests).ShouldBe(1);
+        window.Dispose();
     }
 
     [Fact]
-    public async Task a_hop_back_from_a_host_that_is_not_signed_is_signed_afresh_and_the_other_host_never_saw_the_credential()
+    public async Task a_chain_that_left_the_signed_hosts_is_never_signed_again()
     {
         await using var rig = new Rig();
         using var window = await rig.WindowAsync();
         rig.Upstream.Answer(Redirect(302, $"https://{LogsHost}/x"));
         rig.Hops.Answer(LogsHost, _ => Redirect(302, $"https://{ApiHost}/back"));
-        rig.Upstream.Answer(Text("back"));
+        rig.Upstream.Answer(Text("signed again"));
 
-        (await rig.ExchangeAsync("GET", "/x")).ShouldEndWith("back");
+        (await rig.ExchangeAsync("GET", "/x")).ShouldBe(BadGateway);
 
-        rig.Hops.Seen.ShouldHaveSingleItem().Headers.ShouldNotContain(h => h.Contains(Secret, StringComparison.Ordinal));
-        rig.Upstream.Requests[1].Authorization.ShouldBe($"Bearer {Secret}");
+        rig.Upstream.Sends.ShouldBe(1);
+        rig.Hops.Seen.ShouldHaveSingleItem();
+        window.Record.GitUses.ShouldHaveSingleItem().Requests.ShouldBe(1);
     }
 
     // ---------------------------------------------------------------- Refused
@@ -271,7 +334,6 @@ public sealed class ApiRedirectTests
     [InlineData("an IPv6 literal", "https://[2001:db8::1]/x", null)]
     [InlineData("a name with no address", "https://nowhere.hop.test/x", "nowhere.hop.test NO NoAddress")]
     [InlineData("a host carrying a held secret", $"https://{Held}.hop.test/x", " NO CarriesKey")]
-    [InlineData("the switch off", $"https://{LogsHost}/x", $"{LogsHost} NO Off")]
     [InlineData("over the attempt rate", $"https://{LogsHost}/x", $"{LogsHost} NO TooFast")]
     [InlineData("over the attempt rate, a signed host", $"https://{UploadsHost}/x", $"{UploadsHost} NO TooFast")]
     [InlineData("over the open limit", $"https://{LogsHost}/x", $"{LogsHost} NO TooMany 1")]
@@ -283,16 +345,7 @@ public sealed class ApiRedirectTests
             burst: situation.StartsWith("over the attempt rate", StringComparison.Ordinal) ? 1 : 100);
         using var window = await rig.WindowAsync();
         if (situation.StartsWith("over the attempt rate", StringComparison.Ordinal)) rig.Dialer.TryTake(Egress.EgressHarness.Person).ShouldBeTrue();
-        EgressWindow? off = null;
-        rig.Upstream.Answer(async (_, _) =>
-        {
-            if (situation == "the switch off")
-            {
-                rig.Policies.Policy = new(OrgOn: false);
-                off = await rig.WindowAsync();
-            }
-            return Redirect(302, location);
-        });
+        rig.Upstream.Answer(Redirect(302, location));
 
         var answer = await rig.ExchangeAsync("GET", "/x");
 
@@ -301,7 +354,6 @@ public sealed class ApiRedirectTests
         rig.Hops.Seen.ShouldBeEmpty(situation);
         rig.Dial.Calls.ShouldBeEmpty(situation);
         window.Record.Rows.Where(r => r.Verdict.Refused is not null).Select(r => $"{r.Host} {Wire(r.Verdict)}").ShouldBe(row is null ? [] : [row], situation);
-        off?.Dispose();
     }
 
     private static string Wire(EgressAnswer answer) => Encoding.ASCII.GetString(EgressWire.FormatAnswer(answer)).TrimEnd('\n');
@@ -337,9 +389,9 @@ public sealed class ApiRedirectTests
     {
         await using var rig = new Rig();
         using var window = await rig.WindowAsync();
-        rig.Upstream.Answer(Redirect(302, $"https://{LogsHost}/1"));
-        rig.Hops.Answer(LogsHost, _ => Redirect(302, $"https://{UploadsHost}/2"));
-        rig.Upstream.Answer(Redirect(302, $"https://{GitHost}/3"));
+        rig.Upstream.Answer(Redirect(302, $"https://{UploadsHost}/1"));
+        rig.Upstream.Answer(Redirect(302, $"https://{LogsHost}/2"));
+        rig.Hops.Answer(LogsHost, _ => Redirect(302, $"https://{GitHost}/3"));
         rig.Hops.Answer(GitHost, _ => Text(new string('x', 5000)));
 
         var answer = await rig.ExchangeAsync("GET", "/x");
@@ -348,8 +400,8 @@ public sealed class ApiRedirectTests
         window.Record.Rows.Select(r => (r.Host, r.Port, r.Verdict, r.Count, r.Up > 0, r.Down)).ShouldBe(
         [
             (ApiHost, 443, EgressAnswer.Ok, 1, true, answer.Length),
-            (LogsHost, 443, EgressAnswer.Ok, 1, false, 0),
             (UploadsHost, 443, EgressAnswer.Ok, 1, false, 0),
+            (LogsHost, 443, EgressAnswer.Ok, 1, false, 0),
             (GitHost, 443, EgressAnswer.Ok, 1, false, 0),
         ]);
         window.Record.Down.ShouldBe(answer.Length);
@@ -470,10 +522,33 @@ public sealed class ApiRedirectTests
         handler.SslOptions.RemoteCertificateValidationCallback.ShouldBeNull();
         handler.ActivityHeadersPropagator.ShouldBeNull();
         handler.MaxResponseDrainSize.ShouldBe(0);
+        handler.ConnectTimeout.ShouldBe(TimeSpan.FromSeconds(10));
         using var client = new HttpClient(handler, disposeHandler: false);
         await Should.ThrowAsync<HttpRequestException>(() => client.GetAsync("https://lan.hop.test/x"));
         window.Record.Rows.ShouldHaveSingleItem().Verdict.ShouldBe(EgressAnswer.No(EgressRefusal.Local));
         rig.Dial.Calls.ShouldBeEmpty();
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task a_dial_that_outlives_its_connection_is_a_refusal_and_its_upstream_is_closed(bool connects)
+    {
+        await using var rig = new Rig();
+        using var window = await rig.WindowAsync();
+        var hop = rig.Windows.Register(Egress.EgressHarness.Person);
+        hop.Admit(EgressKind.Connect, connects ? LogsHost : "nowhere.hop.test", 443, overRate: false, maxOpen: 64).ShouldBeNull();
+        rig.Dial.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var dialling = connects ? rig.Dialer.DialAsync(hop, LogsHost, 443, CancellationToken.None) : null;
+        if (connects) await Egress.Eventually.TrueAsync(() => rig.Dial.Calls.Count == 1, "the hop dials");
+
+        hop.Dispose();
+        rig.Dial.Hold.SetResult();
+
+        var (upstream, answer) = await (dialling ?? rig.Dialer.DialAsync(hop, "nowhere.hop.test", 443, CancellationToken.None)).WaitAsync(TimeSpan.FromSeconds(10));
+        upstream.ShouldBeNull();
+        answer.Refused.ShouldNotBeNull();
+        if (connects) await Egress.Eventually.TrueAsync(() => rig.Dial.Closed == 1, "the upstream is closed");
     }
 
     // ---------------------------------------------------------------- Mechanics

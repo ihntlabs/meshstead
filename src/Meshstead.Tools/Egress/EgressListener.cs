@@ -55,6 +55,8 @@ public sealed class EgressListener : BackgroundService
     private int _unreadable;
     private int _waiting;
 
+    internal EgressDialer Dialer => _dialer;
+
     /// <summary>Connections accepted and still sending their preamble (for the tests of the cap).</summary>
     internal int WaitingPreambles => Volatile.Read(ref _waiting);
     private DateTimeOffset? _unreadableLoggedAt;

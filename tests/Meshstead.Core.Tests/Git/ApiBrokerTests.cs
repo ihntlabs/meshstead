@@ -269,6 +269,22 @@ public sealed class ApiBrokerTests
         _upstream.Requests.ShouldBeEmpty();
     }
 
+    [Fact]
+    public async Task a_connection_revoked_as_its_head_was_read_is_told_where_to_reconnect()
+    {
+        // The revocation takes the admission away between the head and its rules: it is the credential's own refusal, not a bad request.
+        var gate = Gate();
+        using var window = await WindowAsync(gate);
+        using var connection = Admit(gate);
+        connection.ClearGitLocked();
+
+        var answer = await ExchangeAsync(connection, Get("/user"));
+
+        answer.ShouldBe(ExpectedRefusal("502 Bad Gateway", "git credentials are unavailable; reconnect in Settings > Connections"));
+        _upstream.Requests.ShouldBeEmpty();
+        window.Record.Rows.ShouldHaveSingleItem().Verdict.ShouldBe(EgressAnswer.No(EgressRefusal.GitUnavailable));
+    }
+
     // ---------------------------------------------------------------- One request, one record
 
     [Fact]
@@ -397,6 +413,12 @@ public sealed class ApiBrokerTests
         using (var connection = Admit(gate)) answers.Add(await ExchangeAsync(connection, Get("/broken")));
         ApiRequest.TryCreate(new GitRequestHead("GET", "/user", "HTTP/1.1", [new("Host", ApiHost)], default), Stream.Null, ApiHost, out var target, out _);
         answers.Add(target!.ToString());
+        // The broker's own holders of a signed request: nothing prints them, and their printed form would hold nothing if something did.
+        using var signed = new HttpRequestMessage(HttpMethod.Get, $"https://{ApiHost}/user");
+        new GitConnectionLease(Kind, _id, Account, Secret).SignBearer(signed).ShouldBeTrue();
+        signed.ToString().ShouldContain(Secret, Case.Sensitive, "control: a signed request prints its credential");
+        answers.Add(new GitHttpBroker.Classified(signed, signed.RequestUri!, null, GitOperation.ApiRead, false, null).ToString()!);
+        answers.Add(new GitHttpBroker.Answer(new HttpResponseMessage { RequestMessage = signed }, signed.RequestUri!, null, null, signed).ToString()!);
 
         var record = window.Record;
         window.Dispose();

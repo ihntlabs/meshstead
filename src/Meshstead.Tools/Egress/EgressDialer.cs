@@ -44,18 +44,24 @@ public sealed class EgressDialer(IHostResolver resolver, GuardFloor floor, Egres
             // The dial failed, its own cancellation (the connection's cut, its token is linked, or its time limit) included:
             // Refuse records it either way - the cut's own answer when the connection was cut (GitUnavailable for a revoked
             // Git connection, Off for the switch), the failure otherwise - so a dialling cut is never lost.
-            return (null, connection.Refuse(DialRefusal(e)));
+            return (null, Decided(() => connection.Refuse(DialRefusal(e))));
         }
-        EgressAnswer? answer = null;
+        var answer = Decided(connection.Open);
+        if (answer.Refused is null) return (upstream, answer);
+        await upstream.DisposeAsync();
+        return (null, answer);
+    }
+
+    // A connection that ended while it dialled (a redirect's hop that was given up on) has had its answer: there is nothing left to open.
+    private static EgressAnswer Decided(Func<EgressAnswer> step)
+    {
         try
         {
-            answer = connection.Open();
-            return answer.Refused is null ? (upstream, answer) : (null, answer);
+            return step();
         }
-        finally
+        catch (InvalidOperationException)
         {
-            // Refused, or a connection that ended while it dialled (which is not opened at all): the upstream is not left open.
-            if (answer is not { Refused: null }) await upstream.DisposeAsync();
+            return EgressAnswer.No(EgressRefusal.NoCommand);
         }
     }
 

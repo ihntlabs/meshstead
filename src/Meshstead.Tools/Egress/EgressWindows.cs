@@ -36,7 +36,6 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     private readonly Dictionary<string, KeyState> _keys = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Unlogged> _unlogged = new(StringComparer.Ordinal);
     private readonly IKnownSecrets[] _secretSources = [.. secrets ?? []];
-    private readonly IReadOnlyList<IGitConnectionKind> _gitProviders = git?.All ?? [];
     private readonly HashSet<Guid> _revoked = [];
     private readonly ILogger _log = logger ?? NullLogger<EgressWindows>.Instance;
     private readonly TimeProvider _time = time ?? TimeProvider.System;
@@ -100,6 +99,21 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             var connection = new EgressConnection(this, key, [.. state.Windows]);
             state.Live.Add(connection);
             return connection;
+        }
+    }
+
+    /// <summary>
+    /// A further connection of <paramref name="parent"/>'s workspace, for a redirect the broker follows on its behalf: it counts for the
+    /// windows its parent counts for that are still open, and for no other, so a command that opened since is neither charged for it nor
+    /// lends it a credential; and it is refused at every step once its parent is cut (<see cref="IsCut"/>).
+    /// </summary>
+    internal EgressConnection RegisterHop(EgressConnection parent)
+    {
+        lock (_gate)
+        {
+            var hop = new EgressConnection(this, parent.Key, [.. OpenWindowsOf(parent)]) { Parent = parent };
+            StateOf(parent.Key).Live.Add(hop);
+            return hop;
         }
     }
 
@@ -217,8 +231,11 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
 
     private static IEnumerable<EgressWindow> OpenWindowsOf(EgressConnection c) => c.Windows.Where(w => !w.ClosedLocked);
 
+    /// <summary>Whether <paramref name="c"/> was cut, or the connection it is a hop of was.</summary>
+    private static bool IsCut(EgressConnection c) => c.CutLocked || c.Parent is { CutLocked: true };
+
     private static EgressAnswer CutAnswer(EgressConnection c) =>
-        EgressAnswer.No(c.EndLocked switch
+        EgressAnswer.No((c.EndLocked ?? c.Parent?.EndLocked) switch
         {
             EgressEnd.SwitchedOff => EgressRefusal.Off,
             // A cut by revocation is the credential's own refusal: reconnecting is the sentence, never "no command".
@@ -228,10 +245,8 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
 
     /// <summary>The registered Git provider whose Git host or API host <paramref name="host"/> is, on its TLS port; else null.</summary>
     private IGitConnectionKind? GitProviderFor(string host, int port) =>
-        port == EgressDecision.HttpsPort
-            ? _gitProviders.FirstOrDefault(g => g.GitHost.Equals(host, StringComparison.OrdinalIgnoreCase)
-                || g.ApiHosts.Contains(host, StringComparer.OrdinalIgnoreCase))
-            : null;
+        git is null || port != EgressDecision.HttpsPort ? null
+            : host.ToLowerInvariant() is var name ? git.ForHost(name) ?? git.ForApiHost(name) : null;
 
     /// <summary>
     /// The Git intersection (<see cref="EgressDecision.GitAdmission"/>) for a connection whose plain-http request named a Git
@@ -252,7 +267,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             admission.Add(new(w.GitPendingLocked, option));
         }
         var verdict = EgressDecision.GitAdmission(admission, out var admitted);
-        if (verdict is null) (c.Git, c.AdmittedHost) = (admitted, name);
+        if (verdict is null) (c.Git, c.AdmittedHost, c.AdmittedForApi) = (admitted, name, api);
         return verdict;
     }
 
@@ -271,7 +286,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         ArgumentNullException.ThrowIfNull(request);
         lock (_gate)
         {
-            if (c.Stage != Stage.Open || c.CutLocked) return false;
+            if (c.Stage != Stage.Open || IsCut(c)) return false;
             if (c.Git is not { ConnectionId: { } id } admitted || _revoked.Contains(id)) return false;
             if (request.RequestUri is not { IsAbsoluteUri: true } uri || uri.Scheme != Uri.UriSchemeHttps || uri.Port != EgressDecision.HttpsPort
                 || uri.UserInfo.Length > 0 || request.Headers.Host is not null) return false;
@@ -303,7 +318,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     {
         lock (_gate)
         {
-            if (c.Stage != Stage.Open || c.CutLocked) return;
+            if (c.Stage != Stage.Open || IsCut(c)) return;
             if (c.Git is not { ConnectionId: { } id } admitted) return;
             foreach (var w in OpenWindowsOf(c))
             {
@@ -323,7 +338,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (c.Stage != Stage.Registered) throw new InvalidOperationException("A connection is decided once.");
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
-            var verdict = c.CutLocked ? CutAnswer(c) : EgressDecision.Decide(c.Ask, PolicyOfLocked(c), maxOpen, NoInternalDestinations);
+            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask, PolicyOfLocked(c), maxOpen, NoInternalDestinations);
             // A plain-http request to a registered Git provider's host is judged by the window intersection instead of the
             // plain-http rule; every window with no descriptor for the provider keeps that refusal.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(host, port) is { } provider)
@@ -351,7 +366,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is opened.");
             // Checked again after the dial: a cut, or its windows closing or turning off, while it dialled is never relayed.
-            var verdict = c.CutLocked ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, PolicyOfLocked(c), 1, NoInternalDestinations);
+            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, PolicyOfLocked(c), 1, NoInternalDestinations);
             // The lease intersection too: a lease revoked or a window changed while the connection dialled is refused here.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(c.Ask!.Host, c.Ask.Port) is { } provider)
                 verdict = GitAdmitLocked(c, provider, c.Ask.Host);
@@ -373,7 +388,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is refused after its dial.");
-            var verdict = c.CutLocked ? CutAnswer(c) : refusal;
+            var verdict = IsCut(c) ? CutAnswer(c) : refusal;
             RefuseLocked(c, verdict);
             return verdict;
         }
@@ -744,6 +759,9 @@ public sealed class EgressConnection : IDisposable
     /// <summary>Never disposed: a cut may cancel it after the connection is gone, and a source with no timer holds nothing to free.</summary>
     internal CancellationTokenSource CutSource { get; } = new();
 
+    /// <summary>The connection this one is a redirect's hop of; null for a workspace's own.</summary>
+    internal EgressConnection? Parent { get; init; }
+
     internal EgressWindows.Stage Stage { get; set; }
 
     internal EgressAsk? Ask { get; set; }
@@ -766,6 +784,9 @@ public sealed class EgressConnection : IDisposable
     /// admitted for one. It is a fact of the admission, not a credential, so a revocation leaves it.
     /// </summary>
     internal string? AdmittedHost { get; set; }
+
+    /// <summary>Whether <see cref="AdmittedHost"/> is an API host rather than the Git host; a fact of the admission, as that is.</summary>
+    internal bool AdmittedForApi { get; set; }
 
     internal void ClearGitLocked() => Git = null;
 
@@ -813,9 +834,8 @@ public sealed class EgressConnection : IDisposable
     /// </summary>
     internal void GitUsed(string? repository, GitOperation operation) => _owner.GitUsed(this, repository, operation);
 
-    /// <summary>A further connection of the same workspace, for a redirect the broker follows: attached to the windows open now, and decided,
-    /// opened, recorded and cut as any connection is.</summary>
-    internal EgressConnection RegisterHop() => _owner.Register(Key);
+    /// <summary>A further connection, for a redirect the broker follows on this one's behalf (<see cref="EgressWindows.RegisterHop"/>).</summary>
+    internal EgressConnection RegisterHop() => _owner.RegisterHop(this);
 
     public void Dispose() => _owner.Detach(this);
 }

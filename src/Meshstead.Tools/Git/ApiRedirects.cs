@@ -30,6 +30,7 @@ public sealed class EgressHopTransport(EgressDialer dialer) : IApiHopTransport
         PreAuthenticate = false,
         AutomaticDecompression = DecompressionMethods.None,
         PooledConnectionLifetime = TimeSpan.Zero,
+        ConnectTimeout = TimeSpan.FromSeconds(dialer.ConnectSeconds),
         // A redirect's own body is closed, not read to its end.
         MaxResponseDrainSize = 0,
         ActivityHeadersPropagator = null,
