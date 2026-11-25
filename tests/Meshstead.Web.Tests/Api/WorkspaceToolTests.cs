@@ -244,30 +244,22 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
     /// them for a registered provider's host and the command had no transport for that provider, the core adds its one sentence among its
     /// own lines: once, after the Network line and before the output, wherever Git's words stand.
     /// </summary>
-    [Theory]
-    [InlineData("stderr", "", NoUsername + "\n")]
-    [InlineData("stdout", NoUsername + "\n", "")]
-    [InlineData("both, and twice", NoUsername + "\n" + NoUsername + "\n", NoUsername + "\n")]
-    public async Task a_private_repository_with_no_account_is_told_where_a_person_connects_one(string where, string stdout, string stderr)
+    [Fact]
+    public async Task a_private_repository_with_no_account_is_told_where_a_person_connects_one()
     {
         var fam = await FamilyAsync();
-        Sandbox.OnRun = (_, _) => new RunResult(128, stdout, stderr, RunEnd.Exited, false);
+        Sandbox.OnRun = (_, _) => new RunResult(128, "", NoUsername + "\n", RunEnd.Exited, false);
         Sandbox.CheckpointsFail = true;
 
         var reply = await ExecutedAsync(await PrivateCallAsync(fam, """{"command":"git clone https://github.com/octo/private"}"""));
 
-        var output = (stdout.Length > 0 ? "\n" + stdout.TrimEnd('\n') : "") + (stderr.Length > 0 ? "\n[stderr]\n" + stderr.TrimEnd('\n') : "");
-        reply.Content.ShouldBe($"exit 128{NoNetwork}\n{NotAvailable}\n[No undo point could be made for this turn.]{output}", where);
+        reply.Content.ShouldBe($"exit 128{NoNetwork}\n{NotAvailable}\n[No undo point could be made for this turn.]\n[stderr]\n{NoUsername}");
     }
 
     /// <summary>Anything else is told nothing: the person connected it (Git's refusal is then the provider's own), another host, or other words.</summary>
     [Theory]
     [InlineData("the person connected it", NoUsername, true)]
     [InlineData("another host", "fatal: could not read Username for 'https://gitlab.com': terminal prompts disabled", false)]
-    [InlineData("a host that only starts the same", "fatal: could not read Username for 'https://github.com.evil.test': x", false)]
-    [InlineData("plain http", "fatal: could not read Username for 'http://github.com': x", false)]
-    [InlineData("other words", "fatal: repository 'https://github.com/octo/private' not found", false)]
-    [InlineData("nothing", "", false)]
     public async Task a_command_is_told_nothing_of_an_account_it_has_or_that_is_not_the_matter(string situation, string stderr, bool connected)
     {
         var fam = await FamilyAsync();

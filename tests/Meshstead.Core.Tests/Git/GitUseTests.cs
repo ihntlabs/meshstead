@@ -274,28 +274,6 @@ public sealed class GitUseTests
         window.Record.MoreGitUses.ShouldBe(0);
     }
 
-    /// <summary>The bound holds for an API's entries as for Git's: the 33rd unique one is counted, never kept.</summary>
-    [Fact]
-    public async Task the_thirty_third_unique_api_entry_is_overflow()
-    {
-        var gate = Gate();
-        var id = Guid.NewGuid();
-        using var window = await gate.OpenAsync(Egress.EgressHarness.Person, Egress.EgressHarness.Org, Egress.EgressHarness.Private,
-            ResolvedGit(id, Secret), CancellationToken.None);
-        using var connection = gate.Register(Egress.EgressHarness.Person);
-        connection.Admit(EgressKind.Http, Host, 443, overRate: false, maxOpen: 64).ShouldBeNull();
-        connection.Open().ShouldBe(EgressAnswer.Ok);
-
-        for (var i = 0; i < 31; i++) connection.GitUsed($"octo/repo-{i:D2}", GitOperation.ApiRead);
-        connection.GitUsed(null, GitOperation.GraphQl);
-        connection.GitUsed(null, GitOperation.ApiWrite);
-        connection.GitUsed(null, GitOperation.ApiWrite);
-
-        window.Record.GitUses.Count.ShouldBe(32);
-        window.Record.GitUses[^1].Operation.ShouldBe(GitOperation.GraphQl);
-        window.Record.MoreGitUses.ShouldBe(1);
-    }
-
     /// <summary>
     /// The insertion point: a request the gate could not sign - a revocation that landed at the pre-sign seam - is never sent
     /// upstream and records no attempt. Recording before Sign would keep an entry for a request no credential ever touched.

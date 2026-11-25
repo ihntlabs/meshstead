@@ -12,8 +12,8 @@ namespace Meshstead.Web.Auth;
 /// <summary>
 /// Loads the caller's <see cref="Person"/> once per request and hands it to the endpoint: its own <c>LoadAsync</c>, its
 /// <c>Validate</c> and its method take it as a <c>[NotBody] Person caller</c> parameter (skill wolverine-handlers-middleware, "Static
-/// middleware" and "Passing data from middleware to handlers"). It is the only reader of the caller: no endpoint takes the principal
-/// (<c>ReturnTypeTests</c>), and no before-method of an endpoint returns a <see cref="Person"/> (<c>CallerMiddlewareTests</c>).
+/// middleware" and "Passing data from middleware to handlers"). It is the only reader of the caller: no endpoint takes the principal,
+/// and no before-method of an endpoint returns a <see cref="Person"/>.
 /// Registered once, in <c>MapWolverineEndpoints</c>, with <see cref="AppliesTo"/> as its predicate (same skill, "Applying middleware /
 /// For HTTP endpoints", by predicate). It runs first in the endpoint's delegate, which runs only once ASP.NET's authorization has
 /// passed, so the person exists unless it was removed in between; that throws (a 500), as the hand load always did.
@@ -38,8 +38,7 @@ public static class CallerMiddleware
     /// <remarks>
     /// Leaving a chain out is not a loud failure: a chain that takes a <c>[NotBody] Person</c> that nothing supplies compiles,
     /// starts and runs with a blank caller (<c>new Meshstead.Orgs.Person()</c>, empty ids). The guard is
-    /// <c>CallerMiddlewareTests</c>: every chain that takes a Person has this middleware, no anonymous route takes one, no
-    /// before-method supplies one of its own, and no generated chain builds a blank one.
+    /// <c>CallerMiddlewareTests</c>: every chain that takes a Person is handed one, and no anonymous route takes one.
     /// </remarks>
     public static bool AppliesTo(HttpChain chain) => !IsAnonymous(chain) && TakesTheCaller(chain);
 

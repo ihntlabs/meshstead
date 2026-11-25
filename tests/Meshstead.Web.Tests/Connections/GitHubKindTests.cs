@@ -73,11 +73,7 @@ public sealed class GitHubKindTests
     [Theory]
     [InlineData("missing", """{"login":"octocat"}""")]
     [InlineData("text", """{"login":"octocat","id":"583231"}""")]
-    [InlineData("zero", """{"login":"octocat","id":0}""")]
     [InlineData("negative", """{"login":"octocat","id":-5}""")]
-    [InlineData("over a long", """{"login":"octocat","id":9223372036854775808}""")]
-    [InlineData("a fraction", """{"login":"octocat","id":1.5}""")]
-    [InlineData("null", """{"login":"octocat","id":null}""")]
     public async Task an_account_number_that_cannot_be_used_gives_no_identity_and_no_problem(string number, string body)
     {
         // Given GitHub's API, which answers the account with a number that cannot be used

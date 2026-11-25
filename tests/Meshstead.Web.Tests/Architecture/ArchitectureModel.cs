@@ -63,7 +63,7 @@ internal static class StoreReads
     /// <summary>
     /// The generic calls to <paramref name="methods"/> made from <paramref name="callers"/>. ArchUnitNET records each call as a
     /// <see cref="MethodCallDependency"/> whose <c>TargetMemberGenericArguments</c> are the call site's real type arguments,
-    /// so Query&lt;A&gt; and Query&lt;B&gt; are different reads (see GenericInstantiationTests).
+    /// so Query&lt;A&gt; and Query&lt;B&gt; are different reads.
     /// </summary>
     public static IEnumerable<StoreRead> In(IEnumerable<IType> callers, IReadOnlyCollection<string> methods) =>
         callers.SelectMany(caller => caller.Members.SelectMany(member => member.Dependencies

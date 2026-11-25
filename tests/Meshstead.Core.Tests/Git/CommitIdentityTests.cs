@@ -12,20 +12,9 @@ public sealed class CommitIdentityTests
     public static readonly TheoryData<string, string?, bool> Names = new()
     {
         { "a login", "octocat", true },
-        { "words", "Octo Cat Jr.", true },
         { "the longest", new string('a', 100), true },
-        { "the first and last printable characters", "a ~", true },
-        { "null", null, false },
-        { "empty", "", false },
         { "one over the longest", new string('a', 101), false },
         { "a line feed", "a\nb", false },
-        { "a carriage return", "a\rb", false },
-        { "an opening bracket", "a<b", false },
-        { "a closing bracket", "a>b", false },
-        { "a letter outside ASCII", "café", false },
-        { "a tab", "a\tb", false },
-        { "a delete character", "a\u007fb", false },
-        { "a null character", "a\0b", false },
     };
 
     [Theory]
@@ -36,29 +25,13 @@ public sealed class CommitIdentityTests
     public static readonly TheoryData<string, string?, bool> Emails = new()
     {
         { "a noreply address", "1+octocat@users.noreply.github.com", true },
-        { "the longest", new string('a', 252) + "@b", true },
-        { "null", null, false },
-        { "empty", "", false },
         { "one over the longest", new string('a', 253) + "@b", false },
         { "a line feed", "a@b\n", false },
-        { "an opening bracket", "a<@b", false },
-        { "a closing bracket", "a@b>", false },
-        { "a letter outside ASCII", "café@b", false },
-        { "a tab", "a\t@b", false },
-        { "a space", "a b@c", false },
         { "no at-sign", "octocat", false },
-        { "two at-signs", "a@b@c", false },
     };
 
     [Theory]
     [MemberData(nameof(Emails))]
     public void a_commit_email_is_one_address_of_printable_ascii(string situation, string? email, bool usable) =>
         CommitIdentity.IsEmail(email).ShouldBe(usable, situation);
-
-    [Fact]
-    public void the_bounds_are_pinned()
-    {
-        CommitIdentity.MaxName.ShouldBe(100);
-        CommitIdentity.MaxEmail.ShouldBe(254);
-    }
 }

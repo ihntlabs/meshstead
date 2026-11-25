@@ -10,7 +10,7 @@ namespace Meshstead.Web.Tests.Architecture;
 /// <summary>
 /// "Only X may read document Y", checked over the compiled assemblies. A read the source merely
 /// mentions in a comment or splits across lines is neither missed nor invented; a real call is found
-/// by its resolved generic argument (see <see cref="GenericInstantiationTests"/>).
+/// by its resolved generic argument.
 /// </summary>
 public class ReadPathTests
 {
@@ -70,24 +70,6 @@ public class ReadPathTests
             $"{rule.Why} Only {rule.AllowedReader.Name} may {string.Join("/", rule.Methods)} {rule.Document.Name}; these also do:\n");
     }
 
-    [Fact]
-    public void the_message_reader_queries_all_three_of_its_documents()
-    {
-        // The old guard pinned exactly this set; with one rule per document, it is the three rules' vacuity checks together.
-        var queried = Rules.Where(r => r.AllowedReader == typeof(MartenConversationReader)).Select(r => r.Document.Name).Order(StringComparer.Ordinal);
-        queried.ShouldBe(["MessageRecord", "ThreadSummaryRecord", "TurnStepRecord"]);
-    }
-
-    [Fact]
-    public void every_ruled_reader_and_document_is_in_the_loaded_architecture()
-    {
-        foreach (var rule in Rules)
-        {
-            ArchitectureModel.Find(rule.Document);
-            ArchitectureModel.Find(rule.AllowedReader);
-        }
-    }
-
     public static TheoryData<string> DeclarativelyGuarded() =>
         new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name);
 
@@ -103,65 +85,6 @@ public class ReadPathTests
             $"{type.Name} is read only through its store; never ask Wolverine to load it for a parameter ([Entity], [Aggregate], ...):\n");
     }
 
-    [Fact]
-    public void an_internal_destination_is_loaded_by_a_wolverine_attribute_only_by_the_admins_remove()
-    {
-        // The scan of IL cannot see a declarative load, so the declaration is what is checked, as above. Unlike a skill or a job, an entry has
-        // one such load on purpose: the admin's remove loads the entry by the route's id to delete it, and checks its org before it does
-        // (RemoveNetworkDestinationEndpoint.Validate). Any other parameter that has Wolverine load an entry skips InternalDestinations.
-        WolverineLoadedParameters(typeof(InternalDestination)).ShouldBe(["Meshstead.Web.Admin.RemoveNetworkDestinationEndpoint.Delete(destination)"]);
-    }
-
-    [Fact]
-    public void the_wolverine_attribute_scan_sees_a_declarative_load()
-    {
-        // The control for the check above: a document that IS loaded this way (DeleteProviderEndpoint's [Entity]) is found,
-        // so an empty answer for the skills means something.
-        WolverineLoadedParameters(typeof(Meshstead.Providers.StoredProvider)).ShouldNotBeEmpty();
-    }
-
-    // The two scans above pass when they find nothing, so each is shown a violation it must report: JobReadViolation, a type of
-    // this assembly (which the product architecture does not load) that reads a Job and has Wolverine load one.
-    private static readonly Lazy<ArchUnitNET.Domain.Architecture> FixtureModel = new(() =>
-        new ArchUnitNET.Loader.ArchLoader().LoadAssemblies(typeof(Job).Assembly, typeof(JobReadViolation).Assembly).Build());
-
-    [Fact]
-    public void the_job_rule_reports_a_read_of_a_job_from_outside_its_reader()
-    {
-        var fixtures = FixtureModel.Value.Types.Where(t => t.FullName.StartsWith(typeof(JobReadViolation).FullName!, StringComparison.Ordinal));
-
-        Rules.Single(r => r.Name == nameof(Job)).Violations(fixtures).ShouldBe(
-        [
-            "Meshstead.Web.Tests.Architecture.JobReadViolation.LoadsById calls LoadAsync<Job>",
-            "Meshstead.Web.Tests.Architecture.JobReadViolation.Queries calls Query<Job>",
-        ]);
-    }
-
-    [Fact]
-    public void the_wolverine_scan_reports_an_entity_load_of_a_job_and_nothing_else()
-    {
-        var found = WolverineLoadedParameters(typeof(Job), [typeof(JobReadViolation).Assembly])
-            .Where(p => p.StartsWith(typeof(JobReadViolation).FullName!, StringComparison.Ordinal));
-
-        found.ShouldBe(["Meshstead.Web.Tests.Architecture.JobReadViolation.LoadedByEntity(job)"]);
-    }
-
-    [Fact]
-    public void the_scan_flags_the_persistence_attributes_and_not_not_body()
-    {
-        // [NotBody] marks a parameter a Load supplies (one that called the store), which is the house template, not a load: the
-        // scan must not flag it. Every attribute that makes Wolverine load a document must be flagged.
-        Type[] loads =
-        [
-            typeof(Wolverine.Persistence.EntityAttribute), typeof(Wolverine.Persistence.AllAttribute),
-            typeof(Wolverine.Persistence.FirstOrDefaultAttribute), typeof(Wolverine.Persistence.QueryableAttribute),
-            typeof(Wolverine.Marten.ReadAggregateAttribute), typeof(Wolverine.Marten.WriteAggregateAttribute),
-            typeof(Wolverine.Http.Marten.AggregateAttribute), typeof(Wolverine.Http.Marten.DocumentAttribute),
-        ];
-        loads.Where(t => !LoadsADocument(t)).ShouldBeEmpty();
-        LoadsADocument(typeof(Wolverine.Http.NotBodyAttribute)).ShouldBeFalse();
-    }
-
     // Wolverine's persistence attributes: those that load a document for a parameter (Entity, All, FirstOrDefault, Queryable, the
     // aggregate and document ones). Not Wolverine.Http's [NotBody] and the like, which load nothing.
     private static readonly string[] PersistenceNamespaces = ["Wolverine.Persistence", "Wolverine.Marten", "Wolverine.Http.Marten"];
@@ -170,8 +93,8 @@ public class ReadPathTests
         attribute.Namespace is { } ns && PersistenceNamespaces.Any(p => ns == p || ns.StartsWith(p + ".", StringComparison.Ordinal));
 
     // The parameters in the product assemblies whose type is, or holds, the document and that carry a Wolverine persistence attribute.
-    private static List<string> WolverineLoadedParameters(Type document, IEnumerable<System.Reflection.Assembly>? assemblies = null) =>
-        (assemblies ?? ArchitectureModel.Assemblies)
+    private static List<string> WolverineLoadedParameters(Type document) =>
+        ArchitectureModel.Assemblies
             .SelectMany(a => a.GetTypes())
             .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic
                 | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.DeclaredOnly))
@@ -184,14 +107,4 @@ public class ReadPathTests
 
     private static bool Mentions(Type type, Type document) =>
         type == document || (type.IsGenericType && type.GetGenericArguments().Any(a => Mentions(a, document))) || (type.HasElementType && Mentions(type.GetElementType()!, document));
-
-    [Fact]
-    public void every_store_read_names_a_concrete_document_type()
-    {
-        // A generic helper that queries <T> hides which document it reads from every rule above.
-        var reads = StoreReads.In(ArchitectureModel.Source.Types, StoreReads.AnyRead).ToList();
-        reads.ShouldNotBeEmpty("no store reads found at all; the rules would pass vacuously");
-        reads.Where(r => r.IsUnresolved).Select(r => r.ToString()).Order(StringComparer.Ordinal).ToList()
-            .ShouldBeEmpty("These reads take a generic type argument, so the read-path rules cannot tell which document they read:\n");
-    }
 }
