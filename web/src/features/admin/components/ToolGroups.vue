@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ChevronRight } from '@lucide/vue'
-import { computed, reactive } from 'vue'
+import { computed, reactive, useId } from 'vue'
 import { cn } from '@/shared/lib/utils'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
@@ -24,6 +24,7 @@ const groups = computed(() => {
     .sort((a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name))
 })
 
+const id = useId()
 const open = reactive(new Set<string>())
 const toggleOpen = (group: string) => (open.has(group) ? open.delete(group) : open.add(group))
 
@@ -38,14 +39,14 @@ function setGroup(group: { tools: ToolInfo[]; count: number }) {
 
 <template>
   <div class="flex flex-col divide-y overflow-hidden rounded-xl border bg-card">
-    <div v-for="group in groups" :key="group.name" :data-tool-group="group.name">
+    <div v-for="(group, i) in groups" :key="group.name" :data-tool-group="group.name">
       <div class="flex items-center gap-2 pr-3">
         <button
           type="button"
           data-group-open
           class="flex min-h-12 flex-1 items-center gap-2 px-3.5 py-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:bg-muted/60"
           :aria-expanded="open.has(group.name)"
-          :aria-controls="`tool-group-${group.name.replace(/\W+/g, '-')}`"
+          :aria-controls="`${id}-${i}`"
           @click="toggleOpen(group.name)"
         >
           <ChevronRight :class="cn('size-4 shrink-0 text-muted-foreground transition-transform', open.has(group.name) && 'rotate-90')" aria-hidden="true" />
@@ -56,7 +57,7 @@ function setGroup(group: { tools: ToolInfo[]; count: number }) {
           {{ group.count === group.tools.length ? 'Turn off' : 'Turn on' }}
         </Button>
       </div>
-      <div v-show="open.has(group.name)" :id="`tool-group-${group.name.replace(/\W+/g, '-')}`" class="flex flex-col divide-y border-t">
+      <div v-show="open.has(group.name)" :id="`${id}-${i}`" class="flex flex-col divide-y border-t">
         <label
           v-for="tool in group.tools"
           :key="tool.name"

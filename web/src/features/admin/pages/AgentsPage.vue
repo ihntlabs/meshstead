@@ -157,7 +157,7 @@ async function mayLeave(): Promise<boolean> {
   // A save on its way is let finish: only then is it known what is unsaved.
   if (busy.value) await new Promise<void>((done) => { const stop = watch(busy, (now) => { if (!now) { stop(); done() } }) })
   if (!dirty.value) return true
-  if (asking.value) return false // a question is already up
+  answer(false) // a later way out takes over the question of an earlier one
   return new Promise((resolve) => (asking.value = resolve))
 }
 function answer(leave: boolean) {
