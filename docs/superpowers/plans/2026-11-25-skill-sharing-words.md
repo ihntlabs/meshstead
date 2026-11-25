@@ -29,11 +29,15 @@ It copies the name, description, steps and files, never the note, to a skill of 
 **Interfaces:** `SkillRow` gains `sharedVersion: number | null` in TypeScript.
 
 - [ ] Failing tests:
-  - the button reads `Use in all of {agent}'s chats`; its step says who will have it (everyone who talks with {agent}, in their private chats too), that other agents will not, that the note stays here, and that later changes need sharing again;
-  - an original with `sharedVersion` equal to `version` reads `Your private chat · also in all of {agent}'s chats`, a lower one `... · changed since it was shared`, and null neither;
-  - the original's dialog has `View the shared copy`, which opens the copy's row;
-  - the copy's row reads `In all of {agent}'s chats`, its Delete button `Stop using it everywhere`, and its confirm that the chats with their own copy keep it;
-  - the "ready" line's button reads the same as the dialog's.
+  - the button, in the dialog and on the "ready" line, reads `Use in all of {agent}'s chats`; the ready line says `looks safe to use in all of {agent}'s chats`;
+  - its step says: everyone who talks with {agent} gets it, in their private chats and in shared rooms, unless a tag rule hides it, and people in the organization can read it here; other agents never get it; the note stays; a copy already there is replaced; later changes need this again;
+  - an original with a `sharedVersion` reads `Your private chat · a copy is in all of {agent}'s chats`, and with one below `version` also `· changed since`; with null neither;
+  - that original's dialog has `View the shared copy`, which opens the list's row of that name with `reach: 'agent'` (no button when the list has none);
+  - the copy's row reads `In all of {agent}'s chats`, its Delete button `Delete the shared copy`, and the confirm says it and its history are gone from all of {agent}'s chats for good and that chats with their own copy keep it. Undo on it is as it was.
 - [ ] Implement. README "Skills" says what sharing does, in the words above. Vue suite and typecheck. Commit.
+
+## Codex review (2026-11-25, verdict: revise)
+
+Taken: what is said is true of tags, of people who only read, of a copy already there, and of `sharedVersion` as history (an admin may have edited the copy: the line says a copy is there, not that they are equal); Delete's words. Not taken: "Share for {agent}" (the owner liked "Use in all of Bill's chats").
 
 Deploy: core only (the page is in it).
