@@ -1050,7 +1050,7 @@ port, 80 included (the agent is told to use 1024 and up, which works in every wo
   and the download zip. There they are cooperative, and what holds the agent is the container's limits and its removal: a
   turn's undo may say nothing changed when it did, and a download is what the agent's tools made. This is acceptable only
   because the workspace has one person; a shared room's container has no `sudo`, and its system belongs to root. In a shared room's
-  microVM with sudo the same holds between its members: the owner of this installation accepted that (2026-11-25).
+  microVM with sudo the same holds between its members.
 - **The machine is kept, `/workspace` is what is safe.** What `sudo` changes outside `/workspace` (installed packages,
   `/etc`) lasts while the machine exists: it sleeps and wakes with it, and an undo or a restart of the sandbox service keeps
   it, but a new runtime image, a change to the sandbox's container settings, a machine that cannot start, or deleting the
