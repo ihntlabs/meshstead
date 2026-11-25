@@ -68,6 +68,12 @@ function edited({ was, now }: { was: SkillVersion; now: SkillVersion }) {
   }
 }
 
+type Draft = NonNullable<typeof draft.value>
+function save(d: Draft) {
+  const edit = edited(d)
+  act.mutate({ run: () => editSkill(d.id, edit), saves: d })
+}
+
 function show(id: string) {
   act.reset()
   opening.reset()
@@ -86,10 +92,10 @@ function close() {
 
 // One act at a time. Each reads the list and the open skill again; one that removed the skill, or a reader who may no longer see it, closes it.
 const act = useMutation({
-  mutationFn: ({ run }: { run: () => Promise<unknown>; closes?: boolean }) => run(),
-  onSuccess: (_data, { closes }) => {
+  mutationFn: ({ run }: { run: () => Promise<unknown>; closes?: boolean; saves?: unknown }) => run(),
+  onSuccess: (_data, { closes, saves }) => {
     if (closes) close()
-    else {
+    else if (draft.value === null || draft.value === saves) { // a save that answers late leaves a newer draft alone
       step.value = 'read'
       draft.value = null
     }
@@ -178,7 +184,7 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
         <DialogHeader>
           <DialogTitle>{{ step === 'share' ? 'Share this skill?' : step === 'delete' ? 'Delete this skill?' : step === 'edit' ? `Edit ${draft?.was.name}` : (shown?.row.name ?? 'Skill') }}</DialogTitle>
           <DialogDescription>
-            {{ step === 'share' ? 'Every chat of this agent will use it, with everyone in them. This is all of what is copied:' : step === 'delete' ? 'It and its history are removed. This cannot be undone.' : step === 'edit' ? 'The agent uses what you save from its next reply. You can undo it.' : shown?.row.description }}
+            {{ step === 'share' ? 'Every chat of this agent will use it, with everyone in them. This is all of what is copied:' : step === 'delete' ? 'It and its history are removed. This cannot be undone.' : step === 'edit' ? 'The agent has what you save the next time it reads this skill. You can undo it.' : shown?.row.description }}
           </DialogDescription>
         </DialogHeader>
         <p v-if="act.error.value" data-act-error role="alert" class="text-sm font-semibold text-destructive">{{ message(act.error.value) }}</p>
@@ -206,7 +212,8 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           </DialogFooter>
         </template>
 
-        <form v-else-if="shown && step === 'edit' && draft" class="flex flex-col gap-4" @submit.prevent="act.mutate({ run: () => editSkill(draft!.id, edited(draft!)) })">
+        <form v-else-if="shown && step === 'edit' && draft" class="flex flex-col gap-4" @submit.prevent="save(draft)">
+          <fieldset data-edit-fields class="flex min-w-0 flex-col gap-4" :disabled="act.isPending.value">
           <label class="flex flex-col gap-1.5 text-sm font-semibold">Description
             <Input v-model="draft.now.description" data-edit-description maxlength="200" required />
           </label>
@@ -219,8 +226,9 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <label v-for="file in draft.now.files" :key="file.path" class="flex flex-col gap-1.5 text-sm font-semibold">{{ file.path }}
             <Textarea v-model="file.text" :data-edit-file="file.path" class="min-h-32 font-mono text-sm" />
           </label>
+          </fieldset>
           <DialogFooter>
-            <Button type="button" variant="outline" @click="step = 'read'; draft = null; act.reset()">Cancel</Button>
+            <Button type="button" variant="outline" data-edit-cancel @click="step = 'read'; draft = null; act.reset()">Cancel</Button>
             <Button type="submit" data-edit-save :disabled="act.isPending.value || !draft.now.body.trim() || !draft.now.description.trim()">Save</Button>
           </DialogFooter>
         </form>

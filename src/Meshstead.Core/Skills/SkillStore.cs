@@ -712,10 +712,10 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (named.Count > 0)
         {
             var current = (await q.LoadManyAsync<SkillVersion>(ct, named.Select(s => s.CurrentVersion))).ToDictionary(v => v.Id);
-            var people = await NamesAsync(q, named[0].OrgId, ct);
+            var names = SkillSpecifics.Patterns(await NamesAsync(q, named[0].OrgId, ct)).Where(p => p.Kind == SpecificKind.PersonName).ToList();
             foreach (var s in named)
                 if (current.TryGetValue(s.CurrentVersion, out var v) && v.SkillId == s.Id
-                    && SkillSpecifics.Check(v.Description, v.Body, v.Note, v.Files, people, v.Name).All(f => f.Kind != SpecificKind.PersonName))
+                    && SkillSpecifics.Check(v.Description, v.Body, v.Note, v.Files, names, v.Name).Count == 0)
                     cleared.Add(s.Id);
         }
         return skills.ToDictionary(s => s.Id, IReadOnlyList<SpecificKind> (s) =>

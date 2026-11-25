@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import SkillsPage from '@/features/settings/pages/SkillsPage.vue'
 import type { SkillRow } from '@/features/settings/skillsApi'
-import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
 const row: SkillRow = {
@@ -17,8 +17,8 @@ const detail = (over: Partial<SkillRow> = {}) => ({
   found: [{ kind: "a person's name", place: 'body', text: 'Jeff' }, { kind: 'an id', place: 'run.sh', text: null }],
 })
 
-async function mountPage(extra: Record<string, Route> = {}) {
-  const stub = stubApi({
+async function mountPage(extra: Record<string, Route> = {}, deferred?: string) {
+  const routes: Record<string, Route> = {
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
@@ -27,7 +27,8 @@ async function mountPage(extra: Record<string, Route> = {}) {
     'GET /api/skills/s1': { status: 200, body: detail() },
     'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', note: 'n', files: [{ path: 'run.sh', text: 'echo hello' }] } },
     ...extra,
-  })
+  }
+  const stub = deferred ? stubApiDeferred(routes, deferred) : { ...stubApi(routes), release: (_: Route) => {} }
   setActivePinia(createPinia())
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }] })
   const wrapper = mount(SkillsPage, { global: { plugins: [router, queryPlugin(testQueryClient())] }, attachTo: document.body })
@@ -154,5 +155,21 @@ describe('the skills page', () => {
     await click('[data-edit-save]')
     expect(document.querySelector('[data-act-error]')!.textContent).toContain('This skill changed since you opened it.')
     expect(document.querySelector<HTMLTextAreaElement>('[data-edit-body]')!.value).toBe('Better steps')
+  })
+
+  it('keeps a newer draft when an earlier save answers late', async () => {
+    const { stub } = await mountPage({}, 'PUT /api/skills/s1')
+    await click('[data-skill] button')
+    await click('[data-edit]')
+    await type('[data-edit-body]', 'First')
+    await click('[data-edit-save]')
+    expect(document.querySelector<HTMLFieldSetElement>('[data-edit-fields]')!.disabled).toBe(true)
+    await click('[data-edit-cancel]')
+    await click('[data-edit]')
+    await type('[data-edit-body]', 'Second')
+    stub.release({ status: 204 })
+    await flush()
+    await flush()
+    expect(document.querySelector<HTMLTextAreaElement>('[data-edit-body]')!.value).toBe('Second')
   })
 })

@@ -172,7 +172,9 @@ public static partial class SkillSpecifics
             {
                 try
                 {
-                    for (var m = pattern.Match(text); m.Success; m = m.NextMatch())
+                    // So many of a pattern are looked at in one place and no more: a file may hold one address on every line.
+                    var looks = 0;
+                    for (var m = pattern.Match(text); m.Success && looks++ < MaxLooks; m = m.NextMatch())
                     {
                         var (start, end) = (m.Index, m.Index + m.Length);
                         if (taken.Any(t => t.Kind == kind && start < t.End && t.Start < end)) continue;
@@ -198,6 +200,7 @@ public static partial class SkillSpecifics
 
     internal const int MaxMatches = 20;
     internal const int MaxMatchChars = 80;
+    private const int MaxLooks = 50;
 
     private static IEnumerable<(string Place, string Text)> Places(string description, string body, string note, IReadOnlyList<SkillFile> files, string name) =>
         [("name", name), ("description", description), ("body", body), ("note", note), .. files.Select(f => (f.Path, f.Path + "\n" + f.Text))];

@@ -255,6 +255,15 @@ public class SkillSpecificsTests
     }
 
     [Fact]
+    public void one_text_many_times_over_is_one_match_soon()
+    {
+        var file = new SkillFile("references/log.md", string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)));
+
+        Should.CompleteIn(() => SkillSpecifics.Matches("", "", "", [file], [], "tidy-steps"), TimeSpan.FromSeconds(5))
+            .ShouldBe([new SpecificMatch(SpecificKind.Email, "references/log.md", "bob@example.com")]);
+    }
+
+    [Fact]
     public void a_name_inside_a_file_is_found_in_that_file()
     {
         var files = new[]
