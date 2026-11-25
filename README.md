@@ -767,8 +767,10 @@ in use and removed after five idle minutes ("The workspace" below says what each
    deploy/build-runtime.sh
    ```
 
-   Run it again after every upgrade that changes the Dockerfile. On an install that has not set up microVMs (below) that is all it
-   does; where the microVM folder exists it also fetches and builds what microVMs boot from.
+   Run it again after every upgrade that changes the Dockerfile. The runtime image is built first.
+   Then, where the microVM folder exists (below), it also fetches and builds what microVMs boot from. Where it is not there: if
+   `deploy/.env` configures microVMs (`compose.microvm.yaml` in `COMPOSE_FILE`, or `MESHSTEAD_SANDBOX_BACKEND=microvm`) it fails,
+   with the runtime image already replaced; otherwise it is done.
 
 5. Memory and process limits need cgroup v2 with the `memory` and `pids` controllers delegated to users (the default
    on current Debian and Ubuntu). For the CPU limit, also delegate `cpu`: if it is missing (check

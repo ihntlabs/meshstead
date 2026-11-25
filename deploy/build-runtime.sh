@@ -7,8 +7,9 @@
 #    so the files the build reads are copied into a temporary folder it owns, and built from there.
 # 2. Only where the microVM folder exists (<MESHSTEAD_EGRESS_DIR>/vm, which deploy/vm/setup.sh makes), also what microVMs boot from: the
 #    pinned cloud-hypervisor and kernel (deploy/vm/fetch.sh; --from <dir> takes them from a folder instead of the network), the guest
-#    image (the runtime image plus the guest agent) and the root image built from it (deploy/vm/build-root.sh). An install without
-#    that folder builds the runtime image and nothing more.
+#    image (the runtime image plus the guest agent) and the root image built from it (deploy/vm/build-root.sh). The runtime image
+#    is built first. Then, where that folder is not there: if deploy/.env configures microVMs (compose.microvm.yaml in COMPOSE_FILE, or
+#    MESHSTEAD_SANDBOX_BACKEND=microvm) it fails, with the runtime image already replaced; otherwise it is done.
 #
 # Run as a user that may `sudo -u <the sandbox account>`; the account comes from MESHSTEAD_SANDBOX_UID in deploy/.env.
 set -euo pipefail
