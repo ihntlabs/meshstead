@@ -194,9 +194,11 @@ public static partial class DangerousCommands
     [GeneratedRegex(GhMergePattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhMergeRule();
 
-    // `gh api graphql` naming a merge mutation. The one gh rule that reads past a newline: a query is usually written over several lines.
+    // `gh api graphql` naming a merge mutation: the words, then at most one still-open quote up to the name. A query is usually written over
+    // several lines, inside its quotes.
     private const string GhMergeGraphQlPattern =
-        Gh + "api" + GhWords + @"[ \t]+graphql\b(?:""[^""]*""|'[^']*'|[^;&|""'])*(?:""[^""]*|'[^']*|[^;&|""']*)\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
+        Gh + "api" + GhWords + @"[ \t]+graphql" + GhWords + @"[ \t]+" + GhPart + @"*(?:""(?:\\[\s\S]|[^""\\])*|'[^']*)?"
+        + @"\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
 
     [GeneratedRegex(GhMergeGraphQlPattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhMergeGraphQlRule();
