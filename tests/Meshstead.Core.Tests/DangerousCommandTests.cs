@@ -91,6 +91,7 @@ public class DangerousCommandTests
     [InlineData("gh pr close 1 --comment 'done; see #2' -d", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh pr close 1 --comment 'done\nthanks' --delete-branch", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh pr close 1 --comment \"a \\\" b\" -d", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("bash -c \"gh pr close 1 --comment \\\"a; b\\\" -d\"", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh api graphql -f \"query=mutation {\n # \\\"ready; now\\\"\n mergePullRequest(input: {})\n}\"", "gh-merge", "This merges into a branch on the remote.")]
     [InlineData("gh repo delete o/r --yes", "gh-delete-repo", "This deletes or archives a repository, or can.")]
     [InlineData("gh repo archive o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
