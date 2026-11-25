@@ -7,14 +7,14 @@ import MemoriesPage from '@/features/settings/pages/MemoriesPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
-const truck: Memory = { id: 'm1', text: 'Jeff drives a blue truck', agent: 'jules', at: '2026-11-25T12:00:00Z' }
+const truck: Memory = { id: 'm1', text: 'Jeff drives a blue truck', agent: 'jules', allAgents: false, at: '2026-11-25T12:00:00Z' }
 
 async function mountPage(memories: Memory[], extra: Record<string, Route> = {}) {
   const stub = stubApi({
     'GET /api/me/memories': { status: 200, body: memories },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
-    'GET /api/agents': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
     ...extra,
   })
   setActivePinia(createPinia())
@@ -55,5 +55,28 @@ describe('the memory page', () => {
     document.querySelector<HTMLElement>('[data-confirm]')!.click()
     await flush()
     expect(stub.calls).toContain('DELETE /api/me/memories/m1')
+  })
+
+  it('says which agents use each memory', async () => {
+    const { wrapper } = await mountPage([truck, { ...truck, id: 'm2', allAgents: true }, { ...truck, id: 'm3', agent: '' }])
+    const rows = wrapper.findAll('[data-memory]').map((row) => row.find('[data-who]').text())
+    expect(rows[0]).toContain('Only Jules')
+    expect(rows[1]).toContain('All my agents')
+    expect(rows[2]).toContain('No agent')
+  })
+
+  it('gives a memory to all my agents, and sends no words with it', async () => {
+    const { wrapper, stub } = await mountPage([truck], { 'PUT /api/me/memories/m1': { status: 200, body: { ...truck, allAgents: true } } })
+    await wrapper.find('[data-all-agents] [role="checkbox"]').trigger('click')
+    await flush()
+    const put = stub.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ allAgents: true })
+  })
+
+  it('says why a change was refused', async () => {
+    const { wrapper } = await mountPage([truck], { 'PUT /api/me/memories/m1': { status: 404, body: { detail: 'It is gone.' } } })
+    await wrapper.find('[data-all-agents] [role="checkbox"]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-error]').text()).toContain('It is gone.')
   })
 })
