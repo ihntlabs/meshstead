@@ -38,16 +38,15 @@ public static class ReviewSkillsHandler
 
         // Only the agent's latest turn keeps a review waiting: an earlier one's message ends here, so a busy chat piles none up.
         var mine = turns.Where(t => t.Agent == found.Agent.Id && t.Status != TurnStatus.Skipped && !Initiators.ByJob(t.InitiatedBy)).ToList();
-        var self = mine.First(t => t.Id == cmd.TurnId);
+        // Erased between the two reads, or a job's after all: nothing to review.
+        if (mine.FirstOrDefault(t => t.Id == cmd.TurnId) is not { } self) return [];
         if (mine.Any(t => t.Id != self.Id && Began(t) > Began(self))) return [];
 
         var context = await reader.ReadContextAsync(new ThreadId(cmd.ThreadId), found.Use.Audience, found.Org, ct);
         var triggers = context.Messages.ToDictionary(m => m.Id, m => m.At);
-        if (turns.Any(t => Open(t) && (triggers.TryGetValue(t.TriggerMessageId, out var at) ? at : t.StartedAt ?? DateTimeOffset.MinValue) > now - OpenTurnCounts))
-            return [cmd.ScheduledAt(now + settings.Quiet)];
-
-        var quietAt = context.Messages.Count == 0 ? now : context.Messages.Max(m => m.At) + settings.Quiet;
-        var dueAt = last is null ? quietAt : Later(quietAt, last.LastRunAt + SkillLimits.ReviewInterval);
+        var busy = turns.Any(t => Open(t) && (triggers.TryGetValue(t.TriggerMessageId, out var at) ? at : t.StartedAt ?? DateTimeOffset.MinValue) > now - OpenTurnCounts);
+        var dueAt = busy ? now + settings.Quiet : context.Messages.Count == 0 ? now : context.Messages.Max(m => m.At) + settings.Quiet;
+        if (last is not null) dueAt = Later(dueAt, last.LastRunAt + SkillLimits.ReviewInterval);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
         if (!HasSomethingToLearn(context, found.Agent.Id, last?.UpToVersion ?? 0)) return [];
 
@@ -115,8 +114,13 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
             new SkillUse(org.Id, agentId, new RoomId(room.Id), room.People.Select(p => new PersonId(p)).ToHashSet()));
     }
 
-    /// <summary>Whether <paramref name="later"/> is the same conversation for the same people and the same agent.</summary>
-    public bool SameAs(SkillReviewCase? later) =>
+    /// <summary>
+    /// Whether <paramref name="later"/> is the same conversation, for the same people, who may all still see what was read (its
+    /// <paramref name="tags"/>), with the same agent, and has not read outside content since.
+    /// </summary>
+    public bool SameAs(SkillReviewCase? later, IReadOnlySet<string> tags) =>
         later is not null && later.Room.Id == Room.Id && later.Use.Audience.SetEquals(Use.Audience)
+        && VisibilityPolicy.UsableFor(Use.Audience, new Visibility(Scope.Org(Use.Org), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>()), later.Org)
+        && later.Thread.ReadOutside == Thread.ReadOutside
         && later.Agent.Provider == Agent.Provider && later.Agent.Model == Agent.Model;
 }

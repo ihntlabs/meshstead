@@ -19,6 +19,8 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
 {
     public const string ReviewedLine = "--- already reviewed above this line ---";
     public const int MaxArgumentChars = 500;
+    public const int MaxMessageChars = 20_000;
+    private const int NumberChars = 8;
 
     /// <param name="outsideFrom">
     /// From when agents' messages and calls are left out (a shared room whose chat has read outside content: the agent's own words can repeat
@@ -39,16 +41,16 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
                 .Select(c => CallLine(c, knownTools, held)).ToList()))
             .Where(s => s.Lines.Count > 0);
 
-        var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Lines: new List<string>()))
-            .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, c.Lines)))
+        var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(m.Text, MaxMessageChars))}\n"))
+            .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, Text: string.Concat(c.Lines.Select(l => l + "\n")))))
             .OrderBy(e => e.Version)
             .ToList();
 
-        // Cut from the front to the newest that fit; the numbers are those of what is kept.
+        // Cut from the front to the newest that fit, as they are shown; the numbers are those of what is kept.
         var first = entries.Count;
         for (var size = 0; first > 0; first--)
         {
-            size += (entries[first - 1].Message is { } m ? m.Text.Length + 100 : 0) + entries[first - 1].Lines.Sum(l => l.Length + 1);
+            size += entries[first - 1].Text.Length + NumberChars;
             if (size > maxChars) break;
         }
 
@@ -57,7 +59,7 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
         var number = 0;
         var line = false;
         var upTo = reviewedTo;
-        foreach (var (version, message, lines) in entries.Skip(first))
+        foreach (var (version, message, shownAs) in entries.Skip(first))
         {
             if (version > reviewedTo && !line && text.Length > 0) text.Append(ReviewedLine).Append('\n');
             line |= version > reviewedTo;
@@ -65,11 +67,10 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
             if (message is not null)
             {
                 number++;
-                var mark = Mark(message, people);
-                if (mark == "person") citable[number] = message;
-                text.Append($"#{number} [{Name(author(message))}] ({mark}) {Indented(message.Text)}\n");
+                if (Mark(message, people) == "person") citable[number] = message;
+                text.Append('#').Append(number).Append(' ');
             }
-            foreach (var l in lines) text.Append(l).Append('\n');
+            text.Append(shownAs);
         }
         return new SkillReviewTranscript(text.ToString(), citable, upTo);
     }
@@ -84,7 +85,7 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     private static string CallLine(StepCall call, IReadOnlySet<string> knownTools, IReadOnlyList<string> held)
     {
         var arguments = Compact(SecretForms.Scrub(call.ArgumentsJson, held));
-        if (arguments.Length > MaxArgumentChars) arguments = arguments[..MaxArgumentChars] + "…";
+        arguments = Cut(arguments, MaxArgumentChars);
         var outcome = call.Outcome switch
         {
             ToolOutcome.Succeeded => "ok",
@@ -95,6 +96,8 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
         // A name that is no tool's is the model's own text.
         return $"→ {(knownTools.Contains(call.Tool) ? call.Tool : "unknown tool")} {Indented(arguments)}: {outcome}";
     }
+
+    private static string Cut(string text, int max) => text.Length <= max ? text : text[..max] + "…";
 
     // Stored arguments are indented JSON; a review is shown them on as few lines as they allow.
     private static string Compact(string json)

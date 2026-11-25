@@ -31,8 +31,8 @@ public sealed record SkillText(string Name, string Description, string Body, str
 /// <summary>One skill as a review is shown it: its line, and the kinds of specifics the last check found in it.</summary>
 public sealed record SkillReviewLine(string Name, string Description, IReadOnlyList<SpecificKind> Holds);
 
-/// <summary>The skills a review may use, and the tags of the stored ones (the review reads their lines).</summary>
-public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines, IReadOnlyList<string> Tags);
+/// <summary>The skills a review may use, the tags of the stored ones (the review reads their lines), and whether any is marked as from outside.</summary>
+public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines, IReadOnlyList<string> Tags, bool FromOutside);
 
 /// <summary>
 /// The one place <see cref="Skill"/> and <see cref="SkillVersion"/> are read. A skill is found, listed or shown only when
@@ -89,7 +89,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values.Where(s => !withoutOutside || !s.FromOutside).ToList();
         return new SkillReviewIndex(
             [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description, s.FindingKinds))],
-            [.. skills.SelectMany(s => s.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+            [.. skills.SelectMany(s => s.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)], skills.Any(s => s.FromOutside));
     }
 
     /// <summary>
@@ -257,10 +257,11 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// </summary>
     public static void ForgetThread(IDocumentSession session, Guid threadId)
     {
-        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Set(v => v.EvidenceMessages, new List<Guid>());
-        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.TurnId!);
-        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.CallId!);
-        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.ThreadId!);
+        session.Patch<SkillVersion>(v => v.ThreadId == threadId)
+            .Set(v => v.EvidenceMessages, new List<Guid>())
+            .Delete(v => v.TurnId!)
+            .Delete(v => v.CallId!)
+            .Delete(v => v.ThreadId!);
         session.DeleteWhere<SkillReview>(r => r.ThreadId == threadId);
     }
 

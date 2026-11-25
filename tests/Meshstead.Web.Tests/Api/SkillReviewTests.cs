@@ -420,10 +420,13 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     [Theory]
     [InlineData("joined")]
     [InlineData("closed")]
-    public async Task someone_joining_or_the_chat_closing_during_a_call_ends_it_unsaved(string row)
+    [InlineData("tag rule")]
+    public async Task a_change_in_who_may_read_the_chat_during_a_call_ends_it_unsaved(string row)
     {
         var w = await WorldAsync();
         var thread = await ChatAsync(w.MemberA, w.Shared);
+        await f.SeedMessageAsync(thread, w.MemberA, "a tagged remark", tags: ["work"]);
+        f.Clock.Advance(Past);
         Mark();
         var (reached, release) = (new TaskCompletionSource(), new TaskCompletionSource());
         f.Model.HoldCall(_chatCalls + 1, reached, release);
@@ -438,9 +441,10 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
                 room.People.Add(w.Guest);
                 session.Store(room);
             }
-            else session.Events.Append(thread, new ThreadClosed(w.MemberA, DateTimeOffset.UtcNow));
+            if (row == "closed") session.Events.Append(thread, new ThreadClosed(w.MemberA, DateTimeOffset.UtcNow));
             await session.SaveChangesAsync();
         }
+        if (row == "tag rule") await f.TagRuleAsync(w.Admin, "work", w.MemberA);
         release.SetResult();
         await running;
 

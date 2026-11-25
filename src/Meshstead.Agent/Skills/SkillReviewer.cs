@@ -68,7 +68,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         // A shared room's chat that has read outside content: what agents said from then on is left out, for their words can repeat it.
         // A private chat's is read whole, and what the review keeps is marked.
         DateTimeOffset? outsideFrom = shared && thread.ReadOutside ? (thread.OutsideTracked ? thread.ReadOutsideAt : null) ?? DateTimeOffset.MinValue : null;
-        run.FromOutside = !shared && thread.ReadOutside;
 
         SkillReviewIndex index;
         Dictionary<Guid, string> people;
@@ -79,6 +78,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             people = (await q.Query<Person>().Where(p => p.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
             agents = (await q.Query<AgentDefinition>().Where(a => a.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(a => a.Id, a => a.DisplayName);
         }
+        // A description kept from outside is read with the list, so it marks what is written as the conversation's own mark does.
+        run.FromOutside = !shared && (thread.ReadOutside || index.FromOutside);
         run.Tags.UnionWith(DecideNextHandler.SourceTags(context.Messages, context.Steps, summary: null, index.Tags));
 
         // Four characters to a token, as CompactionInput counts.
@@ -104,7 +105,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
 
         for (var call = 1; call <= SkillLimits.ReviewModelCalls && size <= MaxPromptChars; call++)
         {
-            if (!await StillAsync(found, ct)) return SkillReview.Stopped;
+            if (!await StillAsync(run, ct)) return SkillReview.Stopped;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
             var response = await client.GetResponseAsync(prompt, options, timeout.Token);
@@ -138,7 +139,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var arguments = DecideNextHandler.ArgumentsJson(call);
         if (SecretForms.Scrub(arguments, held) != arguments) return SkillCopy.HoldsSecret;
         var (name, evidence) = Read(arguments);
-        if (!await StillAsync(run.Found, ct)) return null;
+        if (!await StillAsync(run, ct)) return null;
 
         await using var scope = scopes.CreateAsyncScope();
         var skills = scope.ServiceProvider.GetRequiredService<SkillStore>();
@@ -159,7 +160,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         Guid? expected = null;
         if (!SkillCommands.IsCreate(arguments))
         {
-            if (!run.Viewed.TryGetValue(name, out expected)) return SkillCopy.ReadFirst(PromptBuilder.OneLine(name));
+            // A bundled skill has no version, and is not changed from here: a stored one that takes its name meanwhile was not read.
+            if (!run.Viewed.TryGetValue(name, out expected) || expected is null) return SkillCopy.ReadFirst(PromptBuilder.OneLine(name));
         }
         var cited = evidence.Where(run.Citable.ContainsKey).Distinct().ToList();
         var write = new SkillWrite(run.Found.Use, SkillAuthor.Reviewer, Person: null, new ThreadId(run.Found.Thread.Id), Turn: null, SecretForms.ScrubText(call.CallId, held),
@@ -193,11 +195,12 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         }
     }
 
-    private async Task<bool> StillAsync(SkillReviewCase found, CancellationToken ct)
+    private async Task<bool> StillAsync(Run run, CancellationToken ct)
     {
+        var found = run.Found;
         await using var scope = scopes.CreateAsyncScope();
         await using var q = store.QuerySession();
-        return found.SameAs(await SkillReviewCase.LoadAsync(q, scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(), found.Thread.Id, found.Agent.Id, ct));
+        return found.SameAs(await SkillReviewCase.LoadAsync(q, scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(), found.Thread.Id, found.Agent.Id, ct), run.Tags);
     }
 
     // The call was bought whatever the database does: its record has an id of its own, so a repeat stores it once.

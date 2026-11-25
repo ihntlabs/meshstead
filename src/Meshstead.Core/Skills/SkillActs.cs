@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Patching;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -79,7 +80,8 @@ public sealed class SkillChange
         }
         if (Source is { } source) session.Update(source);
         if (Version is { } version) session.Insert(version);
-        if (Undone is { } undone) session.Update(undone);
+        // Its mark alone: a whole row loaded before its chat was erased would bring the chat's ids back.
+        if (Undone is { } undone) session.Patch<SkillVersion>(undone.Id).Set(v => v.UndoneAt, undone.UndoneAt);
         if (PruneThrough is { } through && Head is { } owner && Version is { } added)
         {
             var skill = owner.Id;

@@ -707,7 +707,7 @@ Deleting a chat keeps what was remembered in it; deleting a room deletes the roo
 
 An agent with `skill_view` and `skill_manage` (an admin ticks them per agent) saves procedures it worked out and reads them when they are
 needed. A skill saved in a chat is used in that room only (a private chat's, in that person's chats with that agent) until a person shares
-it under Settings → Skills, where every change is listed with Undo. A skill is instructions only: it gives no access.
+it under Settings → Skills, which lists the last thirty days' changes; a skill's newest change can be undone there while the version before it is kept. A skill is instructions only: it gives no access.
 
 **The review.** Half an hour after a chat goes quiet, at most once a day for each chat and agent, the agent looks back over it and may
 create, change or remove its own skills there. Nobody is asked, nothing is posted, and each change is listed under Settings → Skills. It
@@ -723,7 +723,8 @@ words can repeat a page's text; what a long chat's summary covers is not reviewe
 chat. Turn it off per agent (Admin → Agents, "Reviews its quiet chats and improves its skills"). `Meshstead__Skills__ReviewQuietMinutes`
 (1 to 1440, default 30) sets how long a chat must be quiet.
 
-Deleting a room deletes its skills. Deleting a chat keeps what was learned in it, and nothing that names the chat or its messages.
+Deleting a room deletes its skills. Deleting a chat keeps what was learned in it; no skill then names the chat or its messages (usage
+counts keep the chat's id, as every model call's do).
 
 ## Git through a connected provider
 

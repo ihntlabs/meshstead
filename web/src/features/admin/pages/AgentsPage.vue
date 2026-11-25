@@ -337,7 +337,7 @@ function save() {
                 <input type="checkbox" class="check mt-px" id="agent-skill-review" v-model="form.skillReview" aria-describedby="agent-skill-review-about" />
                 <span class="font-semibold">Reviews its quiet chats and improves its skills</span>
               </label>
-              <FieldDescription id="agent-skill-review-about">Half an hour after a chat goes quiet, at most once a day for each chat, with this agent's model. Every change is under Settings, Skills, with Undo.</FieldDescription>
+              <FieldDescription id="agent-skill-review-about">Half an hour after a chat goes quiet, at most once a day for each chat, with this agent's model. Its changes are listed under Settings, Skills, where they can be undone.</FieldDescription>
             </Field>
             <Field v-if="!isNew" data-containers>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">

@@ -67,6 +67,6 @@ public class SkillReviewTranscriptTests
         var messages = new[] { 1L, 2L, 3L }.Select(v => Message(v, AuthorKind.Person, Here.ToString(), $"message {v}")).ToList();
 
         Build(messages, reviewedTo: 2).Text.ShouldContain($"message 2\n{SkillReviewTranscript.ReviewedLine}\n#3");
-        Build(messages, maxChars: 150).Text.ShouldBe("#1 [Sam] (person) message 3\n");
+        Build(messages, maxChars: 50).Text.ShouldBe("#1 [Sam] (person) message 3\n");
     }
 }
