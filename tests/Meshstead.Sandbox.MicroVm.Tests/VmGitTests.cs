@@ -73,7 +73,8 @@ public sealed class VmGitTests(KvmFixture kvm)
 
     private static readonly string[] Signed = [TestGitServer.ApiHost, TestGitServer.UploadsHost];
     private static readonly Speaker Octocat = new(Connection, Live: true, Signed, "octocat", "583231+octocat@users.noreply.github.com");
-    private static readonly Speaker Hubot = new(Guid.Parse("0c000000-0000-0000-0000-0000000000bb"), Live: true, Signed, "hubot", "7+hubot@users.noreply.github.com");
+    private static readonly Speaker Hubot = new(Guid.Parse("0c000000-0000-0000-0000-0000000000bb"), Live: true, Signed, "hubot", "7+hubot@users.noreply.github.com",
+        TestGitHubApi.SecondToken);
 
     [Fact]
     public async Task gh_asks_opens_and_reads_a_pull_request_signed_by_the_core()
@@ -162,7 +163,8 @@ public sealed class VmGitTests(KvmFixture kvm)
     }
 
     /// <summary>Whose command a run is: the connection its window leases (or cannot, when not <paramref name="Live"/>), the hosts it signs, and its commit identity.</summary>
-    private sealed record Speaker(Guid Connection, bool Live, IReadOnlyList<string>? Signed = null, string? Name = null, string? Email = null);
+    private sealed record Speaker(Guid Connection, bool Live, IReadOnlyList<string>? Signed = null, string? Name = null, string? Email = null,
+        string Token = GitSandboxContract.Token);
 
     /// <summary>A row's live pieces: the broker side, the microVM service, the egress-socket log recorder, and the workspace.</summary>
     private sealed record Row(GitBrokerRig Broker, VmRig Vm, EgressLog Egress, EgressWindows Windows, VmWorkspace Workspace) : IAsyncDisposable
@@ -266,7 +268,7 @@ public sealed class VmGitTests(KvmFixture kvm)
         {
             if (_speaker is not { } s) return Task.FromResult<IReadOnlyList<GitTransportOption>>([]);
             var kind = new GitHubKind();
-            var lease = s.Live ? TestLease.Create(kind, s.Connection, GitSandboxContract.Account, GitSandboxContract.Token) : null;
+            var lease = s.Live ? TestLease.Create(kind, s.Connection, GitSandboxContract.Account, s.Token) : null;
             return Task.FromResult<IReadOnlyList<GitTransportOption>>([new(Transport(s), kind, s.Connection, lease, s.Signed)]);
         }
 

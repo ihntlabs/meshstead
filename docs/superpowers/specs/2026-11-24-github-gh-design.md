@@ -147,13 +147,14 @@ one person's command does not commit as another by accident; `git -c` and `GIT_A
 ### Cards
 
 More rules in the danger table, each with its own id, reading the command's text as today. "Always allow" is offered as it is for
-every danger rule: in a person's own workspace, never in a shared room. All three join `NeverTogether`: sharing a command with
+every danger rule: in a person's own workspace, never in a shared room. All four join `NeverTogether`: sharing a command with
 another danger, they ask each time.
 
 | Rule | Asks for |
 |---|---|
 | `gh-merge` | `gh pr merge`; `gh api` to a path ending in `/merge`, `/merge-async` or `/merges`; `gh api graphql` naming a merge mutation |
-| `gh-delete` | a `gh` subcommand `delete` (repository, release, issue, run, secret, ...); `gh pr close --delete-branch`; `gh api` with `DELETE`; `gh repo archive`. `gh pr merge --delete-branch` is `gh-merge` alone |
+| `gh-delete` | a `gh` subcommand that deletes one thing (release, issue, run, secret, ...); `gh pr close --delete-branch`. `gh pr merge --delete-branch` is `gh-merge` alone |
+| `gh-delete-repo` | `gh repo delete`; `gh repo archive`; `gh api` with `DELETE`, which may name a repository. Apart from `gh-delete` so that an "always allow" for a small delete never covers it (owner, 2026-11-25) |
 | `gh-public` | making a repository public: `gh repo edit --visibility public`, `gh repo create --public`, the `gh api` form |
 
 They are a guard against a mistake, not a wall. A script, an alias, `curl`, or a body from a file is not seen. And a plain

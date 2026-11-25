@@ -39,7 +39,8 @@ public static partial class DangerousCommands
         ["overwrite-data"] = "Overwrite data in a way that can't be undone",
         ["fork-bomb"] = "Run a fork bomb",
         ["gh-merge"] = "Merge on the remote",
-        ["gh-delete"] = "Delete or archive on the remote",
+        ["gh-delete"] = "Delete on the remote",
+        ["gh-delete-repo"] = "Delete or archive repositories, or delete with gh api",
         ["gh-public"] = "Make a repository public",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -116,8 +117,9 @@ public static partial class DangerousCommands
         ("delete-remote", "This can delete branches or tags on the remote.", DeleteRemoteRule()),
         ("gh-merge", "This merges into a branch on the remote.", GhMergeRule()),
         ("gh-merge", "This merges into a branch on the remote.", GhMergeGraphQlRule()),
-        ("gh-delete", "This deletes or archives something on the remote.", GhDeleteRule()),
-        ("gh-delete", "This deletes or archives something on the remote.", GhApiDeleteRule()),
+        ("gh-delete", "This deletes something on the remote.", GhDeleteRule()),
+        ("gh-delete-repo", "This deletes or archives a repository, or can.", GhDeleteRepoRule()),
+        ("gh-delete-repo", "This deletes or archives a repository, or can.", GhApiDeleteRule()),
         ("gh-public", "This makes a repository public.", GhPublicRule()),
         ("reset-hard", "This throws away uncommitted changes.", ResetHardRule()),
         ("clean", "This deletes untracked files.", CleanRule()),
@@ -175,9 +177,11 @@ public static partial class DangerousCommands
     private static partial Regex DeleteRemoteRule();
 
     // gh, on the remote (docs/superpowers/specs/2026-11-24-github-gh-design.md, Cards). A guard against a mistake, not a wall: a script, an
-    // alias, curl or a body from a file is not seen. Words are split as rule 4's are, so nothing past `;`, `&`, `|` or a newline is gh's.
-    private const string GhOptions = @"(?:[ \t]+-[^\s;&|]+(?:[ \t]+[^\s;&|-][^\s;&|]*)?)*";
-    private const string GhWords = @"(?:[ \t]+[^\s;&|]+)*";
+    // alias, curl or a body from a file is not seen. Words are split as rule 4's are, so nothing past `;`, `&`, `|` or a newline is gh's; one inside quotes
+    // is part of its word.
+    private const string GhPart = @"(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'])";
+    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'-])" + GhPart + "*)?)*";
+    private const string GhWords = @"(?:[ \t]+" + GhPart + "+)*";
     private const string GhEnd = @"(?:[\s;&|)'""`]|$)";
     private const string Gh = @"\bgh" + GhOptions + @"[ \t]+";
 
@@ -191,20 +195,27 @@ public static partial class DangerousCommands
 
     // `gh api graphql` naming a merge mutation. The one gh rule that reads past a newline: a query is usually written over several lines.
     private const string GhMergeGraphQlPattern =
-        Gh + "api" + GhWords + @"[ \t]+graphql\b[^;&|]*\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
+        Gh + "api" + GhWords + @"[ \t]+graphql\b(?:""[^""]*""|'[^']*'|[^;&|""'])*(?:""[^""]*|'[^']*|[^;&|""']*)\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
 
     [GeneratedRegex(GhMergeGraphQlPattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhMergeGraphQlRule();
 
-    // A gh subcommand that deletes (`release delete`, `release delete-asset`, `project item-delete`, `repo deploy-key delete`), `gh pr close`
-    // that deletes its branch, and `gh repo archive`.
+    // A gh subcommand that deletes one thing (`release delete`, `release delete-asset`, `project item-delete`, `repo deploy-key delete`), and
+    // `gh pr close` that deletes its branch.
     private const string GhDeletePattern =
-        Gh + "(?:(?:repo" + GhOptions + @"[ \t]+(?:deploy-key|autolink)|[a-z][a-z-]*)" + GhOptions + @"[ \t]+(?:[a-z]+-)?delete(?:-[a-z]+)?" + GhEnd
-        + "|pr" + GhOptions + @"[ \t]+close" + GhWords + @"[ \t]+(?:--delete-branch(?:=[^\s;&|]*)?|-[A-Za-z]*d[A-Za-z]*)" + GhEnd
-        + "|repo" + GhOptions + @"[ \t]+archive" + GhEnd + ")";
+        Gh + "(?:(?:repo" + GhOptions + @"[ \t]+(?:deploy-key|autolink)|release|issue|run|secret|variable|label|cache|gist|project|ssh-key|gpg-key|codespace)" + GhOptions
+        + @"[ \t]+(?:[a-z]+-)?delete(?:-[a-z]+)?" + GhEnd
+        + "|pr" + GhOptions + @"[ \t]+close" + GhWords + @"[ \t]+(?:--delete-branch(?:=[^\s;&|]*)?|-[A-Za-z]*d[A-Za-z]*)" + GhEnd + ")";
 
     [GeneratedRegex(GhDeletePattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhDeleteRule();
+
+    // A repository itself. A rule of its own, with `gh api`'s DELETE (which may name one), so an "always" given for a small delete never
+    // covers it.
+    private const string GhDeleteRepoPattern = Gh + "repo" + GhOptions + @"[ \t]+(?:delete|archive)" + GhEnd;
+
+    [GeneratedRegex(GhDeleteRepoPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhDeleteRepoRule();
 
     // `gh api` with the DELETE method, as any of the ways a flag is written.
     private const string GhApiDeletePattern =

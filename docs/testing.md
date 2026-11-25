@@ -83,11 +83,11 @@ messages, tool calls, the turn's steps).
 
 ## A spec must be able to fail
 
-The rule for every test applies to specs unchanged: **a test that cannot fail on the bug it is named for is a finding, not a
-nit.** For a spec that means:
+Tests are proportionate (owner, 2026-11-25): one or two cases per rule, for what could really break. A spec that guards secrets,
+privacy, authorization, persistence or concurrency is seen red before it counts:
 
-- Each spec is seen red under the mutation of the rule it names (in a scratch copy, never the worktree), and the mutation
-  and the red are recorded with the work. The rendered spec in the failure output shows which step failed and why.
+- Break the rule it names in a scratch copy, see the spec fail, restore it. The rendered spec in the failure output shows which step
+  failed and why. For other specs, trying one or two is enough; a weak one is tightened or deleted, not joined by more.
 - Rendering is not evidence. A spec that renders every step green has proved nothing until it has been seen red.
 - A data-driven spec is red on the rows the mutation breaks: the outside-mark theory is red on the succeeded row alone when
   `web_search` stops declaring outside content, and on the service-down row alone when the handler marks a failed result
@@ -126,7 +126,7 @@ A reviewer of a spec checks, besides everything a test is checked for:
    `ThenEvents` (the act's own events) or `ThenExactly` (anything else), or replaced by them.
 6. **The class is a `[BobcatFeature]`**, each spec renders steps, and claims go through `MeshsteadSpec`, never `SpecAssert`
    directly (`SpecWiringTests` is green).
-7. **The spec was seen red** under the mutation of its rule, and the mutation is recorded with the work.
+7. **A spec on secrets, privacy, authorization, persistence or concurrency was seen red** when its rule was broken.
 8. **Given / When / Then read as the rule**, in the order the code runs, and no comment that is prose starts with a marker
    word (`Given`, `When`, `Then`, `And`, `But`), which would turn it into a step.
 9. **A theory's rows each say what they arrange and what they expect**, as a `[BobcatExamples]` table whose columns name

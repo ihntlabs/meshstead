@@ -174,7 +174,8 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var (gh, reason) in new[]
                  {
                      ("gh pr merge 1", "This merges into a branch on the remote."),
-                     ("gh release delete v1", "This deletes or archives something on the remote."),
+                     ("gh release delete v1", "This deletes something on the remote."),
+                     ("gh repo delete o/r", "This deletes or archives a repository, or can."),
                      ("gh repo edit --visibility public", "This makes a repository public."),
                  })
         {

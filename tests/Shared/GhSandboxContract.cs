@@ -99,14 +99,15 @@ internal static class GhSandboxContract
     {
         two.Count.ShouldBe(2);
         var placeholders = new List<string>();
-        foreach (var ws in two)
+        foreach (var (ws, login) in new[] { (two[0], "octocat"), (two[1], "hubot") })
         {
-            (await ws.RunAsync("gh api user --jq .login 2>&1")).OkLine("gh api user").ShouldBe("octocat");
+            (await ws.RunAsync("gh api user --jq .login 2>&1")).OkLine("gh api user").ShouldBe(login);
             // Each pattern holds a character class, so the command that carries them cannot match itself.
             string[] forms =
             [
                 Pattern(GitSandboxContract.Token[4..]), Pattern(GitSandboxContract.Account + ":ztk"), Pattern(GitSandboxContract.ExpectedBasic()[..20]),
-                Pattern(Convert.ToBase64String(Encoding.ASCII.GetBytes(GitSandboxContract.Token))[..20]),
+                Pattern(Convert.ToBase64String(Encoding.ASCII.GetBytes(GitSandboxContract.Token))[..20]), Pattern(TestGitHubApi.SecondToken[4..]),
+                Pattern(Convert.ToBase64String(Encoding.ASCII.GetBytes(TestGitHubApi.SecondToken))[..20]),
             ];
             var patterns = string.Join(" ", forms.Select(p => $"-e '{p}'"));
             var env = await ws.RunAsync($"env | grep -cE {patterns}; env | grep -c MESHSTEAD_SIGNED_HOSTS");
@@ -185,9 +186,10 @@ internal static class GhSandboxContract
         }
         server.Api.Requests.Count.ShouldBe(from, "a request was signed while two people's commands were open");
 
-        foreach (var (ws, email) in new[] { (a, emailOfA), (b, emailOfB) })
+        foreach (var (ws, login, email) in new[] { (a, "octocat", emailOfA), (b, "hubot", emailOfB) })
         {
-            (await ws.RunAsync("gh api user --jq .login 2>&1")).OkLine("gh alone").ShouldBe("octocat");
+            // Each account's token is its own, so the API's answer says whose credential signed the request.
+            (await ws.RunAsync("gh api user --jq .login 2>&1")).OkLine("gh alone").ShouldBe(login);
             var commit = await ws.RunAsync("rm -rf /workspace/mine && git init -q /workspace/mine && cd /workspace/mine && git commit -q --allow-empty -m x && git log -1 --format=%ae");
             commit.OkLine("the commit").ShouldBe(email);
             Scan(ws, server, [commit]);
@@ -249,6 +251,9 @@ internal static class GhSandboxContract
         {
             if (request.Host == TestGitServer.LogsHost) request.Authorization.ShouldBeNull("a host that is not signed saw a credential");
             request.Target.ShouldNotContain(GitSandboxContract.Token);
+            request.Target.ShouldNotContain(TestGitHubApi.SecondToken);
         }
+        foreach (var sink in results.Select(r => r.Output).Concat(ws.CoreLogs()).Concat(ws.RunRequests()).Concat(ws.Spans()))
+            sink.ShouldNotContain(TestGitHubApi.SecondToken, Case.Insensitive, "the second account's token reached a sink");
     }
 }

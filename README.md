@@ -701,7 +701,8 @@ connection removes it.
   or output.
 - **`gh`.** The real `gh` is in every workspace and works as documented, for what the token allows: pull requests, issues, Actions runs
   and their logs, releases and uploads. It needs no login there: it sends its requests down the workspace's own network socket, and the
-  core signs them for `api.github.com` and `uploads.github.com` only. GitHub's download redirects are followed by the core, with no
+  core signs them for `api.github.com` and `uploads.github.com` only; a `gh` command that asks another host directly (an extension's
+  install, say) is refused. GitHub's download redirects are followed by the core, with no
   credential. A script can use the same route through the proxy (`curl http://api.github.com:443/...`); `https://` from the workspace is
   its own and is never signed. A fine-grained token can't call GitHub's Checks API, so `gh pr checks` may be refused where `gh run`
   works. A caller's own `GH_TOKEN` is left alone, and so is a `gh auth login` of their own while nothing is connected. With no connection,
@@ -720,7 +721,7 @@ connection removes it.
   A command's `Network:` line shows the host and the verdict only. Removing the connection stops new uses at once; the
   removal itself is not recorded.
 - **What asks first.** A push the command shows as forced, or as deleting branches or tags (`--delete`, `--mirror`, `--prune`,
-  `:branch`); merging with `gh`; deleting or archiving with `gh`; making a repository public with `gh`. The cards read the command's
+  `:branch`); merging with `gh`; deleting with `gh`, and apart from that deleting or archiving a repository; making a repository public with `gh`. The cards read the command's
   text and are a guard against a mistake, not a wall: a script, an alias, `curl` or a body from a file is not seen, and a plain
   `git push origin main` needs no card. A token that can push can also merge. Only your provider's branch rules stop that: protect
   branches there.

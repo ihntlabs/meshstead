@@ -260,6 +260,7 @@ public sealed class ApiRedirectTests
 
         (await rig.ExchangeAsync("GET", "/x")).ShouldEndWith("there");
 
+        rig.Upstream.Requests.ShouldAllBe(r => r.Authorization == $"Bearer {Secret}");
         mine.Record.Rows.ShouldContain(r => r.Host == host && r.Verdict == EgressAnswer.Ok);
         theirs!.Record.Rows.ShouldBeEmpty();
         theirs.Record.GitUses.ShouldBeEmpty();
@@ -367,6 +368,23 @@ public sealed class ApiRedirectTests
         rig.Hops.Answer(LogsHost, _ => throw new HttpRequestException("the certificate is not valid"));
 
         (await rig.ExchangeAsync("GET", "/x")).ShouldBe(BadGateway);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task a_hop_leaves_nothing_registered_on_the_hosts_stop_once_it_is_over(bool answered)
+    {
+        await using var rig = new Rig();
+        using var window = await rig.WindowAsync();
+        rig.Upstream.Answer(Redirect(302, $"https://{LogsHost}/x"));
+        if (answered) rig.Hops.Answer(LogsHost, _ => Text("ok"));
+        else rig.Hops.FailsBeforeDial = true;
+
+        await rig.ExchangeAsync("GET", "/x");
+
+        // A linked source that is disposed has let go of the token it was linked to; its own token can no longer be waited on.
+        Should.Throw<ObjectDisposedException>(() => rig.Hops.Stopping.ShouldHaveSingleItem().WaitHandle);
     }
 
     [Fact]
@@ -607,7 +625,7 @@ public sealed class ApiRedirectTests
             var connection = id ?? Id;
             return Windows.OpenAsync(Egress.EgressHarness.Person, Egress.EgressHarness.Org, Egress.EgressHarness.Private,
                 _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([new(new(Kind.Id, GitHost), Kind, connection,
-                    new GitConnectionLease(Kind, connection, Account, Secret), [ApiHost, UploadsHost])]), CancellationToken.None);
+                    new GitConnectionLease(Kind, connection, Account, id is null ? Secret : "another-persons-" + Secret), [ApiHost, UploadsHost])]), CancellationToken.None);
         }
 
         public EgressConnection Admit()
@@ -659,6 +677,9 @@ public sealed class ApiRedirectTests
 
         public List<Request> Seen { get; } = [];
         public List<EgressConnection> Made { get; } = [];
+
+        /// <summary>The stop each hop was made with.</summary>
+        public List<CancellationToken> Stopping { get; } = [];
         public int Closed => Volatile.Read(ref _closed);
 
         /// <summary>Each request fails before anything is dialled.</summary>
@@ -675,7 +696,11 @@ public sealed class ApiRedirectTests
 
         public HttpMessageHandler Create(EgressConnection hop, CancellationToken stopping)
         {
-            lock (Made) Made.Add(hop);
+            lock (Made)
+            {
+                Made.Add(hop);
+                Stopping.Add(stopping);
+            }
             return new Handler(this, hop, stopping);
         }
 

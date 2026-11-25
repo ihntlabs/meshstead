@@ -86,7 +86,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    on the host, which cloud-hypervisor does not need to run, so changing the VM tool would not remove them; microsandbox's own
    process has no confinement, and about 2,000 of our lines would go, not 5,000. Undo was equal, large writes 3 to 4 times slower.
    Not tested: a clean-VM install, Docker and its AppArmor profile, macOS, Windows. (Kata and gVisor were tried 2026-11-17 to 19.)
-1. BUILT on branch `feat/github-gh`, not merged and not deployed (it ships with PR #189): `gh` in the workspace, protocol 7. Left for
+1. BUILT on branch `feat/github-gh`, not merged and not deployed (PR #189, merged and held, deploys with it): `gh` in the workspace, protocol 7. Left for
    after the deploy: the real-GitHub run the plan lists, owner and agent together. Below is what was decided.
    The GitHub loop: open a pull request, read its checks, a commit identity, and a clear message when GitHub is not connected.
    Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its

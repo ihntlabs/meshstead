@@ -76,13 +76,13 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
     }
 
     /// <summary>The person connects GitHub in Settings, whose API answers <paramref name="user"/> for the token.</summary>
-    private async Task ConnectAsync(Guid person, string user)
+    private async Task ConnectAsync(Guid person, string user, string token = GitSandboxContract.Token)
     {
         f.GitHubApi.Answer("/user", 200, user);
         await f.Host.Scenario(s =>
         {
             s.AsPerson(person);
-            s.Put.Json(new { secret = GitSandboxContract.Token }).ToUrl("/api/me/git/connections/github");
+            s.Put.Json(new { secret = token }).ToUrl("/api/me/git/connections/github");
             s.StatusCodeShouldBe(200);
         });
     }
@@ -131,7 +131,7 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
         await ConnectAsync(fam.Jeff, Octocat);
-        await ConnectAsync(fam.Amanda, """{"login": "hubot", "id": 7}""");
+        await ConnectAsync(fam.Amanda, """{"login": "hubot", "id": 7}""", TestGitHubApi.SecondToken);
         var room = await f.PrivateRoomAsync(fam.Amanda);
         await using var hers = await DirectAsync(fam.Amanda, room, await f.StartThreadAsync(fam.Amanda, room), [fam.Amanda]);
         await using var his = await DirectAsync(fam.Jeff, fam.PJ, fam.PJThread, [fam.Jeff]);
@@ -168,7 +168,7 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
         await ConnectAsync(fam.Jeff, Octocat);
-        await ConnectAsync(fam.Amanda, """{"login": "hubot", "id": 7}""");
+        await ConnectAsync(fam.Amanda, """{"login": "hubot", "id": 7}""", TestGitHubApi.SecondToken);
         await using var his = await DirectAsync(fam.Jeff, fam.G, fam.GThread, [fam.Jeff, fam.Amanda]);
         await using var hers = await DirectAsync(fam.Amanda, fam.G, await f.StartThreadAsync(fam.Amanda, fam.G), [fam.Jeff, fam.Amanda]);
         await GhSandboxContract.TwoPeopleAtOnceAsync(his, hers, OctocatEmail, "7+hubot@users.noreply.github.com", net.Rig.Server);

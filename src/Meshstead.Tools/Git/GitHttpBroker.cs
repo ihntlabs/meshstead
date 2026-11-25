@@ -21,10 +21,10 @@ namespace Meshstead.Tools.Git;
 /// </summary>
 public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time, EgressDialer? dialer = null, IApiHopTransport? hops = null)
 {
-    /// <summary>Whether this broker follows an API's redirects: it was made with the gate's dialer and a hop transport, as the host makes it.</summary>
     /// <summary>The dialer whose attempt cap a redirect's hop takes from.</summary>
     internal EgressDialer? Dialer => dialer;
 
+    /// <summary>Whether this broker follows an API's redirects: it was made with the gate's dialer and a hop transport, as the host makes it.</summary>
     internal bool FollowsRedirects => dialer is not null && hops is not null;
 
     internal const string BadRequest = "400 Bad Request";
@@ -225,7 +225,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
     /// <summary>An answer and what it answers; of a hop, its own connection, client and request too. Disposing it ends them all. A class, as
     /// <see cref="Classified"/> is.</summary>
     internal sealed class Answer(HttpResponseMessage response, Uri uri, EgressConnection? hop = null, HttpClient? client = null,
-        HttpRequestMessage? request = null) : IDisposable
+        HttpRequestMessage? request = null, CancellationTokenSource? abandoned = null) : IDisposable
     {
         public HttpResponseMessage Response => response;
         public Uri Uri => uri;
@@ -238,6 +238,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             response.Dispose();
             request?.Dispose();
             client?.Dispose();
+            abandoned?.Dispose();
             hop?.Ended(EgressEnd.Closed);
             hop?.Dispose();
         }
@@ -296,7 +297,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             }
             using var wait = CancellationTokenSource.CreateLinkedTokenSource(bound, hop.Cut, quiet.Token);
             response = await client.SendAsync(request!, HttpCompletionOption.ResponseHeadersRead, wait.Token);
-            return new Answer(response, target?.UpstreamUri ?? next, hop, client, request);
+            return new Answer(response, target?.UpstreamUri ?? next, hop, client, request, abandoned);
         }
         catch (Exception e) when (e is HttpRequestException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
@@ -312,6 +313,8 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                 abandoned.Cancel();
                 request!.Dispose();
                 client?.Dispose();
+                // It is linked to the host's own stop, which would hold it for as long as the core runs.
+                abandoned.Dispose();
                 // A hop let through and never dialled still leaves its row.
                 RecordRefusal(hop, EgressAnswer.No(EgressRefusal.Unreachable, dialer!.ConnectSeconds));
                 hop.Dispose();

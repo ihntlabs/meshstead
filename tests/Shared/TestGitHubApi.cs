@@ -9,13 +9,16 @@ namespace Meshstead.TestSupport;
 
 /// <summary>
 /// The provider's API as <c>gh</c> 2.105.0 asks it, behind <see cref="TestGitServer"/>'s one listener. The two API hosts answer only
-/// <c>Bearer</c> the one made-up token; every other credential is a 401. The GraphQL answers are canned by operation name, recorded from a
+/// <c>Bearer</c> one of two made-up tokens, each its own account's; every other credential is a 401. The GraphQL answers are canned by operation name, recorded from a
 /// run of that <c>gh</c> against a fake server; an operation it has no answer for is a 404, so a newer <c>gh</c> that asks something else
 /// fails here. A job's log answers a 302 to a host of no provider's, which serves it and wants no credential. Every request is recorded with
 /// the credential it carried and the names of its headers.
 /// </summary>
 public sealed class TestGitHubApi(string token)
 {
+    /// <summary>A second made-up token, another account's: whose credential signed a request shows in what the API answers.</summary>
+    public const string SecondToken = "ztk-PLAIN-git-second-4Mn8Bv2Cx6Yz1Qk3Wd5E";
+
     /// <summary>The size of a job's log and of the largest upload: 64 MiB.</summary>
     public const int LogBytes = 64 * 1024 * 1024;
 
@@ -38,8 +41,11 @@ public sealed class TestGitHubApi(string token)
     private TaskCompletionSource? _hold;
     private TaskCompletionSource _reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>The one credential the API hosts take.</summary>
+    /// <summary>The first account's credential, as the API hosts take it.</summary>
     public string ExpectedAuthorization => $"Bearer {token}";
+
+    private string? LoginOf(string authorization) =>
+        authorization == ExpectedAuthorization ? "octocat" : authorization == $"Bearer {SecondToken}" ? "hubot" : null;
 
     /// <summary>Every request in arrival order.</summary>
     public IReadOnlyList<Seen> Requests
@@ -133,7 +139,7 @@ public sealed class TestGitHubApi(string token)
             await LogAsync(ctx);
             return;
         }
-        if (authorization != ExpectedAuthorization)
+        if (LoginOf(authorization) is not { } login)
         {
             await JsonAsync(ctx, StatusCodes.Status401Unauthorized, new { message = "Bad credentials" });
             return;
@@ -142,7 +148,7 @@ public sealed class TestGitHubApi(string token)
         switch (host, ctx.Request.Method, path)
         {
             case (TestGitServer.ApiHost, "GET", "/user"):
-                await JsonAsync(ctx, StatusCodes.Status200OK, new { login = "octocat", id = 583231 });
+                await JsonAsync(ctx, StatusCodes.Status200OK, new { login, id = 583231 });
                 break;
             case (TestGitServer.ApiHost, "POST", "/graphql") when GraphQl.TryGetValue(operation!, out var data):
                 await JsonAsync(ctx, StatusCodes.Status200OK, new { data });
