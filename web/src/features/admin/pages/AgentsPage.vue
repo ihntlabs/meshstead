@@ -6,6 +6,7 @@ import { onBeforeRouteLeave } from 'vue-router'
 import { toast } from 'vue-sonner'
 import type { AgentSummary } from '@/features/chat/types'
 import { useChat } from '@/features/chat/store'
+import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { nouns } from '@/shared/nouns'
 import { keys } from '@/shared/query/keys'
@@ -48,10 +49,12 @@ const form = ref<Draft>(blank())
 // sent only when they differ, because an agent has no version to check, so a save that did not touch a box must not overwrite another
 // admin's change to it. Only opening an agent, a save that succeeded and Discard set it: a refetch of the list changes nothing here.
 const baseline = ref<Draft>(blank())
-const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort() })
+// A number field gives a number once it is edited and text until then: the same value either way.
+const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
 const dirty = computed(() => JSON.stringify(copy(form.value)) !== JSON.stringify(copy(baseline.value)))
 const loadedContainers = computed(() => baseline.value.containers)
 const chat = useChat()
+const session = useSession()
 
 const isNew = computed(() => editing.value === null)
 
@@ -149,6 +152,10 @@ function open(agent: AgentSummary) {
 // Leaving a form with unsaved changes asks first: another agent, a new one, another page (the browser itself asks for a closed tab).
 const asking = ref<((leave: boolean) => void) | null>(null)
 async function mayLeave(): Promise<boolean> {
+  // Signed out: there is nothing to save with, and the page must go.
+  if (!session.me) return true
+  // A save on its way is let finish: only then is it known what is unsaved.
+  if (busy.value) await new Promise<void>((done) => { const stop = watch(busy, (now) => { if (!now) { stop(); done() } }) })
   if (!dirty.value) return true
   if (asking.value) return false // a question is already up
   return new Promise((resolve) => (asking.value = resolve))
@@ -216,9 +223,9 @@ function turnOnAllTools() {
   addSuggestedTools(tools.value.map((t) => t.name))
   void focusAllToolsButton('[data-tools-off-all]')
 }
-// Deliberately enabled while the form holds a name that is not shown: it has no checkbox, and this clears it too.
+// Only what is shown: a tool that is not for an admin to tick is kept, and one no longer installed has a Remove of its own.
 function turnOffAllTools() {
-  form.value.tools = []
+  form.value.tools = form.value.tools.filter((name) => !tools.value.some((t) => t.name === name))
   void focusAllToolsButton('[data-tools-on-all]')
 }
 
@@ -348,7 +355,7 @@ function save() {
               <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use, even when it is turned on.</FieldDescription>
               <div ref="allToolsButtons" class="flex flex-wrap gap-2" role="group" aria-label="All tools">
                 <Button type="button" size="sm" variant="outline" data-tools-on-all :disabled="loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
-                <Button type="button" size="sm" variant="outline" data-tools-off-all :disabled="loading || !tools.length || !form.tools.length" @click="turnOffAllTools">Turn off all</Button>
+                <Button type="button" size="sm" variant="outline" data-tools-off-all :disabled="loading || !tools.some((t) => form.tools.includes(t.name))" @click="turnOffAllTools">Turn off all</Button>
               </div>
               <div v-if="loading" class="flex flex-col gap-2" aria-busy="true" aria-label="Loading tools">
                 <Skeleton v-for="n in 3" :key="n" class="h-16 rounded-xl" />
@@ -400,7 +407,7 @@ function save() {
         <span v-if="saveError" data-save-error role="alert" class="font-semibold break-words text-destructive">{{ saveError }}</span>
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
-      <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy || !dirty" @click="discard">Discard</Button>
+      <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy" @click="discard">Discard</Button>
       <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 

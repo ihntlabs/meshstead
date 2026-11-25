@@ -3,9 +3,15 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
+import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+
+// A signed-in person's chat store connects its hub; these specs are about the page, so the hub is a stand-in.
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
+}))
 
 /** The sandbox view of a current sandbox whose image can run containers. */
 const capableSandbox = {
@@ -491,6 +497,8 @@ describe('AgentsPage', () => {
     await wrapper.get('[data-uninstalled] button').trigger('click')
     expect((await savedTools()).tools).toEqual(['artifact_read', 'memory_save', 'memory_search'])
     await memory().get('[data-group-switch]').trigger('click')
+    await wrapper.get('[data-tools-on-all]').trigger('click')
+    await wrapper.get('[data-tools-off-all]').trigger('click')
     expect((await savedTools()).tools).toEqual(['artifact_read'])
   })
 
@@ -843,6 +851,7 @@ describe('AgentsPage unsaved changes', () => {
     const stub = deferPut ? stubApiDeferred(routes, 'PUT /api/agents/carlos') : { ...stubApi(routes), release: (_r: { status: number; body?: unknown }) => {} }
     const pinia = createPinia()
     setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Owner', role: 'Admin', orgName: 'Home' }
     const client = testQueryClient()
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/agents', component: AgentsPage }, { path: '/:rest(.*)*', component: { template: '<p>elsewhere</p>' } }] })
     await router.push('/agents')
@@ -871,6 +880,37 @@ describe('AgentsPage unsaved changes', () => {
     client.setQueryData(keys.agents.all(), [{ ...carlos, displayName: 'Again' }, ada])
     await flush()
     expect(name(wrapper)).toBe('Mine')
+  })
+
+  it('leaving_while_a_save_is_on_its_way_waits_for_it_and_asks_about_what_is_unsaved_then', async () => {
+    const { wrapper, router, release } = await mountRouted(true)
+    await wrapper.get('input#agent-name').setValue('Sent')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+    await wrapper.get('input#agent-name').setValue('Carlos')
+    const leaving = router.push('/elsewhere')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(document.querySelector('[data-leave]')).toBeNull()
+    release({ status: 204 })
+    for (let i = 0; i < 6; i++) await flush()
+    await press('[data-keep-editing]')
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/agents')
+  })
+
+  it('a_number_put_back_is_no_change_and_a_refused_save_put_back_can_be_discarded', async () => {
+    const { wrapper, fetchMock } = await mountRouted()
+    await wrapper.get('input#agent-context-window').setValue('1234')
+    await wrapper.get('input#agent-context-window').setValue('64000')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
+    fetchMock.mockImplementationOnce(async () => new Response(JSON.stringify({ title: 'No.' }), { status: 400, headers: { 'Content-Type': 'application/problem+json' } }))
+    await wrapper.get('input#agent-name').setValue('Mine')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(wrapper.get('[data-save-error]').text()).toBe('No.')
+    await wrapper.get('input#agent-name').setValue('Carlos')
+    await wrapper.get('[data-discard]').trigger('click')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false)
   })
 
   it('what_is_typed_while_a_save_is_on_its_way_stays_unsaved', async () => {
