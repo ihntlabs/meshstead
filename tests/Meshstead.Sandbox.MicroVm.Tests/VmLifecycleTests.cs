@@ -57,10 +57,10 @@ public sealed class VmLifecycleTests(KvmFixture kvm)
                 """);
             rooted.Stdout.ShouldBe("0\nvenv not required\nwritable\nwritable\n", rooted.Stderr);
 
-            // A command past its timeout that leaves a root process: the group killer is root's, so it goes, and the machine stays up. (A
+            // A command past its timeout that leaves a root process that ignores TERM: the group killer is root's, so it goes, and the machine stays up. (A
             // command that is itself the sudo is out of the timeout's reach: the machine is stopped, in a person's too.)
             var vmm = on.Launcher.Spawns[^1].Vmm;
-            var stuck = await on.RunAsync(key, "sudo sleep 111 & wait", seconds: 3);
+            var stuck = await on.RunAsync(key, "sudo sh -c 'trap \"\" TERM; sleep 111' > /dev/null 2>&1 & wait", seconds: 3);
             stuck.End.ShouldBe(RunEnd.TimedOut);
             (await on.RunAsync(key, "pgrep -xc sleep; true")).Stdout.ShouldBe("0\n", "a root process outlived its command");
             on.Launcher.Spawns[^1].Vmm.ShouldBeSameAs(vmm);
