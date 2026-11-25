@@ -380,6 +380,27 @@ describe('a room the directory no longer lists', () => {
   })
 })
 
+describe('a question about a room', () => {
+  it('goes away when another room is opened, so it is never answered for that one', async () => {
+    const { router, wrapper, chat, calls } = await mountPage('/rooms/r1/threads/t1', {
+      'GET /api/rooms/r2/threads': { status: 200, body: [] },
+      'GET /api/rooms/r2/notices': { status: 200, body: [] },
+    })
+    chat.rooms = serverRooms = [sharedRoom(), sharedRoom({ id: 'r2', name: 'Kitchen' })]
+    await openMenu(wrapper, 'Actions for Garden')
+    menuItem("Reset the room's computer").click()
+    await settle()
+    expect(dialog()!.textContent).toContain("Reset the room's computer?")
+
+    await router.push('/rooms/r2')
+    await settle()
+
+    wrapper.get('button[aria-label="Actions for Kitchen"]')
+    expect(dialog()).toBeNull()
+    expect(calls.filter((c) => !c.startsWith('GET'))).toEqual([])
+  })
+})
+
 describe('what this person deleted is told apart per room and per chat', () => {
   // The marker is for one id: another room or chat going at the same time is not this person's doing.
   it('another_rooms_departure_is_still_told_while_this_persons_delete_is_pending', async () => {
