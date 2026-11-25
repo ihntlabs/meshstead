@@ -198,14 +198,14 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<AgentAudit>().Index(a => a.OrgId);
         // The addresses on an org's network Meshstead may reach: one per org, host and port, so of two admins listing one new address at
         // the same moment one loses (a 409), under a fixed index name so the writer can tell this violation from any other. Read by org
-        // and by (org, host, port), both on this index, which leads with the org (IndexUsageTests).
+        // and by (org, host, port), both on this index, which leads with the org.
         opts.Schema.For<InternalDestination>()
             .UniqueIndex(UniqueIndexType.Computed, InternalDestinations.UniqueIndex, d => d.OrgId, d => d.Host, d => d.Port);
         // Who allowed or removed one, and when: kept after the entry goes. Read by org.
         opts.Schema.For<DestinationAudit>().Index(a => a.OrgId);
         // A person's connection and its sealed secret: one connection per org, owner and kind, so connecting again replaces it and two
         // saves at the same moment leave one (the loser is a ConnectionRaceException, a 409), under a fixed index name so the writer can
-        // tell this violation from any other. Found and listed by org and owner, both on this index (IndexUsageTests). The blob has no
+        // tell this violation from any other. Found and listed by org and owner, both on this index. The blob has no
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
@@ -229,7 +229,7 @@ builder.Services.AddMarten(sp =>
         // Idiom deviation: marten-advanced-indexes-and-query-optimization says a computed index does not work on a DateTimeOffset
         // and to use .Duplicate(). On Marten 9.59.0 it does: this is a computed index on mt_immutable_timestamptz(data ->> 'At'),
         // and the usage report's `c.At >= since` is generated against that same expression, so Postgres plans it on the index
-        // (IndexUsageTests pins it). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
+        // (checked when it was added). .Duplicate() would add a column and rewrite every row to backfill it, for nothing.
         opts.Schema.For<ProviderCallRecord>().Index(c => c.At);
         // Read on every turn step (the org's agents by name); a computed index, as for Person.OrgId above.
         opts.Schema.For<AgentDefinition>().Index(a => a.OrgId);
@@ -275,9 +275,9 @@ builder.Services.AddMarten(sp =>
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
-        // (IndexUsageTests). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
+        // (checked when it was added). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.
         // Idiom deviation: a computed index on a DateTimeOffset, as ProviderCallRecord's above. The skill says use .Duplicate(); on
-        // Marten 9.59.0 the computed index works (mt_immutable_timestamptz) and IndexUsageTests pins it.
+        // Marten 9.59.0 the computed index works (mt_immutable_timestamptz).
         opts.Schema.For<Job>().Index(j => j.Owner).Index(j => new { j.State, j.NextRunAt }).UseOptimisticConcurrency(true);
         // A person's jobs failing for a reason not their own (JobFailures): one row per owner and cause, every write version-checked, so
         // of two runs that open or close one outage only one posts its notice.

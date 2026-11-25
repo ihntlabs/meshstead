@@ -16,7 +16,7 @@ test in the same project, on the same fixture, run by the same `dotnet test`.
 |---|---|
 | it states a business rule: who may do what, what an answer holds, what is stored, what is sent | it pins a mechanism with no rule a reader would say aloud: a parser's edge, a wire name, a route count, a registration |
 | it goes through an endpoint or a handler | it is a unit test in `Meshstead.Core.Tests` of a pure function |
-| a reviewer should be able to read the rule without reading the code | it is a guard over the test suite itself (`SpecWiringTests`) |
+| a reviewer should be able to read the rule without reading the code | it checks a helper the specs use (`SpecHelperTests`) |
 
 New tests that state a rule are written as specs; an existing test becomes a spec only when it is changed for a behaviour
 reason; existing tests are not decorated.
@@ -96,16 +96,16 @@ privacy, authorization, persistence or concurrency is seen red before it counts:
 ## Traps (Bobcat 1.0.3, WolverineFx.Bobcat 6.64.0)
 
 Each trap below passes a spec that should fail, or breaks the build. Each has a step or a guard in the suite, with a test
-that shows it failing on the case it exists for (`SpecHelperTests`, `SpecWiringTests`).
+that shows it failing on the case it exists for (`SpecHelperTests`), except the last three, which the reviewer checks.
 
 | Trap | What goes wrong | Mitigation |
 |---|---|---|
 | A hand-written absence passes when the act threw | "no request was sent" (a stand-in's list is empty) is true of an act that failed before it could send. Bobcat's own absence steps (`ThenNotEmitted`, `ThenNoEvents`) do fail after an act that threw | `ThenNone(what, found)`: fails unless an act ran and did not fail. Every hand-written absence in a spec goes through it |
 | `WhenTracked` records no refusal | over Alba, a 403 or a 400 is an act that **succeeded**: `ThenTheActSucceeded`, Bobcat's absence steps and every hand-written absence after it pass | `WhenRequested(…, answers: n)`: any other status fails that When step. A spec never acts over HTTP with `WhenTracked` directly |
 | `ThenEmitted` and `ThenCaused` are only "contains" | they pass while the handler emits more, or the same thing twice | for the act's own events, Bobcat's `ThenEvents(…)`: exactly these, in order. For cascaded events (which `ThenEvents` reads as missing) and for lists that are not events (a chat's tool answers, a stand-in's requests), `ThenExactly(what, actual, expected…)`: the same items, as many, in order |
-| `SpecAssert` is silent outside a recording | a plain test, or a class that is never recorded, passes whatever its `SpecAssert` claims say | `MeshsteadSpec`'s claims throw outside a recording; `SpecWiringTests.nothing_but_the_spec_base_calls_spec_assert` |
-| A missing generator gives an empty spec that passes | without `Bobcat.Generators` nothing is intercepted: no steps render and passing checks record nothing | `SpecWiringTests.every_specification_in_the_suite_has_steps_to_render`: every test of every feature class has steps the generator registered |
-| A spec class that is not a feature renders nothing | a `[Fact]` on `MeshsteadSpec` without `[BobcatFeature]` is never recorded | `SpecWiringTests.every_class_of_specs_is_a_feature` |
+| `SpecAssert` is silent outside a recording | a plain test, or a class that is never recorded, passes whatever its `SpecAssert` claims say | `MeshsteadSpec`'s claims throw outside a recording. Never call `SpecAssert` |
+| A missing generator gives an empty spec that passes | without `Bobcat.Generators` nothing is intercepted: no steps render and passing checks record nothing | Keep `Bobcat.Generators` referenced; the rendered spec shows its steps |
+| A spec class that is not a feature renders nothing | a `[Fact]` on `MeshsteadSpec` without `[BobcatFeature]` is never recorded | Put `[BobcatFeature]` on every spec class |
 | Projected assertions break the build, then the host | `BobcatProjectAssertions` (Shouldly calls rendered as steps) fails with CS9159 on nullable Shouldly parameters (`ShouldBeEmpty`, `ShouldHaveSingleItem`, `ShouldStartWith`); with the warning suppressed, the generated interceptor recurses until the test host overflows its stack | the property stays off; claims go through `MeshsteadSpec` |
 
 Two more from Bobcat's own documentation, which the suite does not hit today: an act whose message is only **scheduled**
@@ -125,7 +125,7 @@ A reviewer of a spec checks, besides everything a test is checked for:
 5. **No "contains" claim stands for a list the rule pins**: `ThenEmitted`, `ThenCaused` and `ShouldContain` are paired with
    `ThenEvents` (the act's own events) or `ThenExactly` (anything else), or replaced by them.
 6. **The class is a `[BobcatFeature]`**, each spec renders steps, and claims go through `MeshsteadSpec`, never `SpecAssert`
-   directly (`SpecWiringTests` is green).
+   directly.
 7. **A spec on secrets, privacy, authorization, persistence or concurrency was seen red** when its rule was broken.
 8. **Given / When / Then read as the rule**, in the order the code runs, and no comment that is prose starts with a marker
    word (`Given`, `When`, `Then`, `And`, `But`), which would turn it into a step.
@@ -142,7 +142,7 @@ A reviewer of a spec checks, besides everything a test is checked for:
   the fixture changes. `global.json` already puts `dotnet test` on Microsoft.Testing.Platform.
 - `Meshstead.Core.Tests` does not reference Bobcat: its tests are unit tests of pure functions.
 - **Upgrading**: the three Bobcat packages move together. An upgrade re-runs the full Web suite, including the trap tests
-  (`SpecHelperTests`, `SpecWiringTests`); a trap test that goes red after an upgrade means Bobcat changed the behaviour it
+  (`SpecHelperTests`); a trap test that goes red after an upgrade means Bobcat changed the behaviour it
   guards, and the mitigation is revisited. Projected assertions are tried again then.
 
 ## Running

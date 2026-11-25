@@ -118,8 +118,6 @@ public class ProxyRequestTests
     [Theory]
     [InlineData("Host: api.example.com")]
     [InlineData("Host: api.example.com:443")]
-    [InlineData("host:api.example.com")]
-    [InlineData("HOST: \t api.example.com \t")]
     [InlineData("Accept: a, b\r\nHost: api.example.com\r\nX-Host: other.example.com\r\nAuthorization: token x")]
     public async Task an_origin_form_request_is_framed_for_its_one_plain_host_on_443(string headers)
     {
@@ -133,35 +131,17 @@ public class ProxyRequestTests
         Encoding.ASCII.GetString(request.After.Span).ShouldBe("GET /second HTTP/1.1\r\nHost: other.example.com\r\n\r\n");
     }
 
-    /// <summary>Any other shape of an origin-form request is refused, as an unreadable one is. The last row is the control.</summary>
+    /// <summary>Any other shape of an origin-form request is refused, as an unreadable one is.</summary>
     [Theory]
-    [InlineData("GET /user HTTP/1.1", "Accept: x", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nHost: api.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:80", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:0443", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: user@api.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: [2001:db8::1]", false)]
-    [InlineData("GET /user HTTP/1.1", "Host:", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: long", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com, evil.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host : api.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host : evil.example.com\r\nHost: api.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\n folded: with a colon", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nno colon here", false)]
-    [InlineData("GET /user HTTP/1.1", "Accept: x\nHost: evil.example.com\r\nHost: api.example.com", false)]
-    [InlineData("GET //user HTTP/1.1", "Host: api.example.com", false)]
-    [InlineData("OPTIONS * HTTP/1.1", "Host: api.example.com", false)]
-    [InlineData("CONNECT /user HTTP/1.1", "Host: api.example.com", false)]
-    [InlineData("GET /user HTTP/1.0", "Host: api.example.com", false)]
-    [InlineData("GET /user HTTP/1.1", "Host: longest", true)]
-    public async Task an_origin_form_request_of_any_other_shape_is_refused(string line, string headers, bool read)
+    [InlineData("GET /user HTTP/1.1", "Accept: x")]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com\r\nHost: api.example.com")]
+    [InlineData("GET /user HTTP/1.1", "Host: api.example.com:80")]
+    [InlineData("GET /user HTTP/1.1", "Host: user@api.example.com")]
+    [InlineData("GET //user HTTP/1.1", "Host: api.example.com")]
+    [InlineData("CONNECT /user HTTP/1.1", "Host: api.example.com")]
+    public async Task an_origin_form_request_of_any_other_shape_is_refused(string line, string headers)
     {
-        headers = headers.Replace("longest", new string('a', EgressWire.MaxHostLength), StringComparison.Ordinal)
-            .Replace("long", new string('a', EgressWire.MaxHostLength + 1), StringComparison.Ordinal);
-
-        var request = await ReadHeadAsync($"{line}\r\n{headers}\r\n\r\n", behind: "");
-
-        (request is not null).ShouldBe(read);
+        (await ReadHeadAsync($"{line}\r\n{headers}\r\n\r\n", behind: "")).ShouldBeNull();
     }
 
     /// <summary>

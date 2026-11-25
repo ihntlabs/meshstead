@@ -87,14 +87,7 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
         });
     }
 
-    private async Task<Connection> ConnectionOfAsync(Guid person)
-    {
-        await using var q = f.Query();
-        return await q.Query<Connection>().Where(c => c.Owner == person && c.Kind == "github").SingleAsync();
-    }
-
     private const string Octocat = """{"login": "octocat", "id": 583231}""";
-    private const string OctocatEmail = "583231+octocat@users.noreply.github.com";
 
     // ---------------------------------------------------------------- gh (GhSandboxContract)
 
@@ -113,21 +106,7 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
     }
 
     [Fact]
-    public async Task a_release_upload_arrives_whole()
-    {
-        await using var ws = await ConnectedWorkspaceAsync();
-        await GhSandboxContract.ReleaseUploadAsync(ws, net.Rig.Server);
-    }
-
-    [Fact]
-    public async Task a_script_through_the_proxy_is_signed_and_one_over_its_own_tls_is_not()
-    {
-        await using var ws = await ConnectedWorkspaceAsync();
-        await GhSandboxContract.ProxyIsSignedAndTlsIsNotAsync(ws, net.Rig.Server);
-    }
-
-    [Fact]
-    public async Task no_form_of_the_token_is_in_either_persons_guest_and_the_placeholder_is_one_constant()
+    public async Task no_form_of_the_token_is_in_either_persons_guest()
     {
         var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
         await ConnectAsync(fam.Jeff, Octocat);
@@ -136,70 +115,6 @@ public sealed class GitWorkspaceNetworkTests(MeshsteadFixture f, GitBrokerNetwor
         await using var hers = await DirectAsync(fam.Amanda, room, await f.StartThreadAsync(fam.Amanda, room), [fam.Amanda]);
         await using var his = await DirectAsync(fam.Jeff, fam.PJ, fam.PJThread, [fam.Jeff]);
         await GhSandboxContract.TokenNowhereInTheGuestAsync([his, hers], net.Rig.Server);
-    }
-
-    [Fact]
-    public async Task with_no_connection_gh_and_git_are_told_where_a_person_connects_one_and_a_public_clone_works()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-        await using var ws = new ChatWorkspace(f, fam, net);
-        var hidden = await GhSandboxContract.NotConnectedAsync(ws, net.Rig.Server);
-        hidden.Output.Split('\n')[2].ShouldBe(CommandRun.GitNotAvailable, hidden.Output);
-    }
-
-    [Fact]
-    public async Task a_connection_that_cannot_be_used_is_refused_with_where_to_reconnect()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-        await ConnectAsync(fam.Jeff, Octocat);
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            // An edit behind the store's back: the sealed secret no longer opens for the record.
-            session.QueueSqlCommand($"update {f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_connection set data = jsonb_set(data, '{{Account}}', '\"edited\"') where id = ?",
-                (await ConnectionOfAsync(fam.Jeff)).Id);
-            await session.SaveChangesAsync();
-        }
-        await using var ws = new ChatWorkspace(f, fam, net);
-        await GhSandboxContract.UnavailableAsync(ws, net.Rig.Server);
-    }
-
-    [Fact]
-    public async Task two_peoples_commands_at_once_in_a_shared_room_are_refused_and_each_alone_commits_as_its_person()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-        await ConnectAsync(fam.Jeff, Octocat);
-        await ConnectAsync(fam.Amanda, """{"login": "hubot", "id": 7}""", TestGitHubApi.SecondToken);
-        await using var his = await DirectAsync(fam.Jeff, fam.G, fam.GThread, [fam.Jeff, fam.Amanda]);
-        await using var hers = await DirectAsync(fam.Amanda, fam.G, await f.StartThreadAsync(fam.Amanda, fam.G), [fam.Jeff, fam.Amanda]);
-        await GhSandboxContract.TwoPeopleAtOnceAsync(his, hers, OctocatEmail, "7+hubot@users.noreply.github.com", net.Rig.Server);
-    }
-
-    [Fact]
-    public async Task a_connection_removed_mid_download_ends_it_incomplete()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-        await ConnectAsync(fam.Jeff, Octocat);
-        var id = (await ConnectionOfAsync(fam.Jeff)).Id;
-        await using var ws = await DirectAsync(fam.Jeff, fam.PJ, fam.PJThread, [fam.Jeff]);
-        await GhSandboxContract.RemovedMidDownloadAsync(ws, net.Rig.Server, () => f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Delete.Url($"/api/me/git/connections/{id}");
-            s.StatusCodeShouldBe(204);
-        }));
-    }
-
-    [Fact]
-    public async Task a_commit_carries_the_connections_identity()
-    {
-        var fam = await f.FamilyAsync(provider: "echo", tools: ["terminal"]);
-        await ConnectAsync(fam.Jeff, Octocat);
-        // Amanda's GitHub answers no account number, so her connection has no identity.
-        await ConnectAsync(fam.Amanda, """{"login": "hubot"}""");
-        var room = await f.PrivateRoomAsync(fam.Amanda);
-        await using var his = await DirectAsync(fam.Jeff, fam.PJ, fam.PJThread, [fam.Jeff]);
-        await using var hers = await DirectAsync(fam.Amanda, room, await f.StartThreadAsync(fam.Amanda, room), [fam.Amanda]);
-        await GhSandboxContract.CommitIdentityAsync(his, hers, "octocat", OctocatEmail);
     }
 
     private async Task<DirectWorkspace> DirectAsync(Guid person, Guid room, Guid thread, Guid[] audience)

@@ -97,6 +97,15 @@ export const keys = {
     root: () => ['memories'] as const,
     /** What agents remember about the signed-in person, for Settings → Memory. */
     mine: () => ['memories', 'mine'] as const,
+  skills: {
+    /** Every skill query. Invalidate this when one is undone, shared or deleted. */
+    root: () => ['skills'] as const,
+    /** One agent's skills, as the signed-in person may see them. */
+    of: (agent: string) => ['skills', 'of', agent] as const,
+    /** One skill's page. */
+    one: (id: string) => ['skills', 'one', id] as const,
+    /** One version of a skill in full. */
+    version: (id: string, number: number) => ['skills', 'version', id, number] as const,
   },
   networkActivity: {
     /** Every network-activity query. Nothing on the page changes it, so nothing invalidates it. */

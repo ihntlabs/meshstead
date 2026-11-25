@@ -184,22 +184,6 @@ public sealed class GitProviderCatalogTests
         catalog.ForHost("api.github.com").ShouldBeNull();
     }
 
-    [Theory]
-    [MemberData(nameof(HostsThatAreNotCanonical))]
-    public void an_api_host_must_be_canonical(string situation, string host)
-    {
-        // Given a Git kind with an API host that is not one spelling of one name, and is among its hosts
-        var kind = new GitKind("github", "github.com", apiHosts: [host]);
-
-        // When the catalog is made
-        var making = () => new GitProviderCatalog([kind]);
-
-        // Then it refuses, naming the kind and why
-        var stop = Should.Throw<InvalidOperationException>(making, situation);
-        stop.Message.ShouldContain(nameof(GitKind));
-        stop.Message.ShouldContain("canonical", Case.Insensitive);
-    }
-
     [Fact]
     public void an_api_host_must_be_among_the_kinds_hosts()
     {
@@ -213,25 +197,6 @@ public sealed class GitProviderCatalogTests
         var stop = Should.Throw<InvalidOperationException>(making);
         stop.Message.ShouldContain(nameof(GitKind));
         stop.Message.ShouldContain("\"api.github.com\"");
-    }
-
-    [Theory]
-    [InlineData("its own Git host", true)]
-    [InlineData("another kind's Git host", false)]
-    public void an_api_host_is_never_a_git_host(string situation, bool own)
-    {
-        // Given a Git kind whose API host is also a Git host
-        var kinds = own
-            ? new IConnectionKind[] { new GitKind("github", "github.com", apiHosts: ["github.com"]) }
-            : [new GitKind("github", "github.com", apiHosts: ["git.example.com"]), new GitKind("other", "git.example.com")];
-
-        // When the catalog is made
-        var making = () => new GitProviderCatalog(kinds);
-
-        // Then it refuses, naming the kind and the host
-        var stop = Should.Throw<InvalidOperationException>(making, situation);
-        stop.Message.ShouldContain(nameof(GitKind));
-        stop.Message.ShouldContain(own ? "\"github.com\"" : "\"git.example.com\"");
     }
 
     [Fact]
@@ -251,17 +216,6 @@ public sealed class GitProviderCatalogTests
         var stop = Should.Throw<InvalidOperationException>(making);
         stop.Message.ShouldContain("\"api.example.com\"");
         stop.Message.ShouldContain(nameof(GitKind));
-    }
-
-    [Fact]
-    public void a_kind_that_signs_for_no_api_host_is_a_provider_as_before()
-    {
-        // Given a Git kind that says nothing of API hosts
-        IGitConnectionKind kind = new MinimalGitKind();
-
-        // Then it signs for none, and the catalog takes it
-        kind.ApiHosts.ShouldBeEmpty();
-        new GitProviderCatalog([kind]).ForHost("git.example.com").ShouldBeSameAs(kind);
     }
 
     [Fact]

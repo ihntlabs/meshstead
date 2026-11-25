@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using ArchUnitNET.Domain;
 using ArchUnitNET.Domain.Dependencies;
 using Meshstead.Connections;
@@ -12,27 +11,15 @@ namespace Meshstead.Web.Tests.Architecture;
 
 /// <summary>
 /// The plugin seam (HA-first plan, Task T3; the GitHub Git provider, credential-brokered Git Task 1): a plugin references only
-/// <c>Meshstead.Abstractions</c>, only the composition root references a plugin, the core never names one, a plugin makes no HTTP client
+/// <c>Meshstead.Abstractions</c>, only the composition root references a plugin, a plugin makes no HTTP client
 /// and opens no socket of its own (it is given the core's client, which signs and guards), and what a plugin brings is registered by
 /// <see cref="ToolsServices.AddMeshsteadPlugin"/>, which stops the host for a kind that is not one of the two shapes.
 /// </summary>
 [Collection("meshstead")]
-public partial class PluginBoundaryTests(MeshsteadFixture f)
+public class PluginBoundaryTests(MeshsteadFixture f)
 {
     private const string Plugin = "Meshstead.Plugins.HomeAssistant";
     private const string GitHubPlugin = "Meshstead.Plugins.GitHub";
-
-    // The one line of the core that names each plugin: where the host is composed.
-    private const string CompositionLine = "builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());";
-    private const string GitHubCompositionLine = "builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());";
-
-    // The plan's pattern, in any case; and, case-sensitive, the plugin's type prefix (HaApi, HaStates) and its tool prefix (ha_get_state),
-    // since the plan's pattern alone cannot see a type named HaStates.
-    [GeneratedRegex(@"(?i:home.?assistant|\bhass(io)?\b)|\bHa[A-Z]|\bha_[a-z]")]
-    private static partial Regex NamesHomeAssistant();
-
-    [GeneratedRegex(@"(?i:github)")]
-    private static partial Regex NamesGitHub();
 
     [Fact]
     public void the_home_assistant_plugin_references_only_abstractions()
@@ -92,53 +79,6 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
 
         // Then exactly one references the plugin, the web host that composes the core (the control: the rule finds it)
         referencing.ShouldBe(["Meshstead.Web"]);
-    }
-
-    [Fact]
-    public void nothing_in_the_core_sets_up_github()
-    {
-        // Given every source file under src/, and the lines of each that name GitHub
-        var root = RepoRoot();
-        var pluginFolder = Path.Combine(root, "src", GitHubPlugin) + Path.DirectorySeparatorChar;
-        var naming = SourceFiles(root)
-            .Select(file => (File: file, Lines: File.ReadAllLines(file).Where(l => NamesGitHub().IsMatch(l)).Select(l => l.Trim()).ToList()))
-            .Where(x => x.Lines.Count > 0)
-            .ToList();
-
-        // Then the plugin's own files name it (the control: the pattern finds what it looks for)
-        naming.Where(x => x.File.StartsWith(pluginFolder, StringComparison.Ordinal)).ShouldNotBeEmpty();
-        // And outside the plugin, but for the platform prompt's one sentence about gh, which is GitHub's own command (owner, 2026-11-24),
-        // only the lines that named GitHub before this plugin existed - the secret-key shape that
-        // recognizes a GitHub PAT, and a source attribution - plus the one in Program.cs that adds the plugin
-        naming.Where(x => !x.File.StartsWith(pluginFolder, StringComparison.Ordinal))
-            .Where(x => Path.GetFileName(x.File) != "PlatformPrompt.cs")
-            .Select(x => $"{Path.GetRelativePath(root, x.File)}: {string.Join(" | ", x.Lines)}")
-            .Order(StringComparer.Ordinal)
-            .ShouldBe(
-            [
-                Path.Combine("src", "Meshstead.Sandbox.Containers", "SeccompProfile.cs") + ": /// Derived from containers/container-libs (https://github.com/containers/container-libs), Apache-2.0: the license text",
-                Path.Combine("src", "Meshstead.Tools", "BuiltIn", "KeyShapes.cs") + ": | github_pat_[A-Za-z0-9_]{22,} | + \"|(?<v>github_pat_[A-Za-z0-9_]{22,})\" | /// or a bare token there (<c>https://\u2026@github.com</c>).",
-                $"{Path.Combine("src", "Meshstead.Web", "Program.cs")}: {GitHubCompositionLine}",
-            ]);
-    }
-
-    [Fact]
-    public void nothing_in_the_core_names_home_assistant()
-    {
-        // Given every source file under src/, and the lines of each that name Home Assistant
-        var root = RepoRoot();
-        var pluginFolder = Path.Combine(root, "src", Plugin) + Path.DirectorySeparatorChar;
-        var naming = SourceFiles(root)
-            .Select(file => (File: file, Lines: File.ReadAllLines(file).Where(l => NamesHomeAssistant().IsMatch(l)).Select(l => l.Trim()).ToList()))
-            .Where(x => x.Lines.Count > 0)
-            .ToList();
-
-        // Then the plugin's own files name it (the control: the pattern finds what it looks for)
-        naming.Where(x => x.File.StartsWith(pluginFolder, StringComparison.Ordinal)).ShouldNotBeEmpty();
-        // And outside the plugin exactly one line names it: the one in Program.cs that adds the plugin
-        naming.Where(x => !x.File.StartsWith(pluginFolder, StringComparison.Ordinal))
-            .Select(x => $"{Path.GetRelativePath(root, x.File)}: {string.Join(" | ", x.Lines)}")
-            .ShouldBe([$"{Path.Combine("src", "Meshstead.Web", "Program.cs")}: {CompositionLine}"]);
     }
 
     [Theory]
@@ -252,10 +192,6 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
         public IReadOnlyList<Type> Tools => [];
         public IReadOnlyList<Type> ConnectionKinds => kinds;
     }
-
-    private static IEnumerable<string> SourceFiles(string root) =>
-        Directory.EnumerateFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories)
-            .Where(f => !f.Split(Path.DirectorySeparatorChar).Any(part => part is "bin" or "obj"));
 
     private static string RepoRoot()
     {

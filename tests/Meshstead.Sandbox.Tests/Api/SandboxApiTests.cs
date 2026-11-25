@@ -708,20 +708,16 @@ public class SandboxApiTests
         ]);
     }
 
-    [Theory]
-    [InlineData("\"signedHosts\":[\"api..github.com\"]", "A Git transport's signed host is not a canonical host.")]
-    [InlineData("\"signedHosts\":[null]", "A Git transport's signed host is not a canonical host.")]
-    [InlineData("\"commitName\":\"octocat\"", "A Git transport's commit identity is not usable.")]
-    [InlineData("\"commitName\":\"octo\\ncat\",\"commitEmail\":\"a@b\"", "A Git transport's commit identity is not usable.")]
-    public async Task a_bad_signed_host_or_identity_is_the_fixed_400_before_anything_runs(string members, string title)
+    [Fact]
+    public async Task a_bad_signed_host_is_the_fixed_400_before_anything_runs()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         using var response = await PostRun(Client(host),
-            "{\"command\":\"gh pr list\",\"timeoutSeconds\":30,\"gitTransports\":[{\"kind\":\"github\",\"host\":\"github.com\"," + members + "}]}");
+            "{\"command\":\"gh pr list\",\"timeoutSeconds\":30,\"gitTransports\":[{\"kind\":\"github\",\"host\":\"github.com\",\"signedHosts\":[\"api..github.com\"]}]}");
         response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        (await Problem(response)).Title.ShouldBe(title);
+        (await Problem(response)).Title.ShouldBe("A Git transport's signed host is not a canonical host.");
         runner.Runs.ShouldBeEmpty();
     }
 

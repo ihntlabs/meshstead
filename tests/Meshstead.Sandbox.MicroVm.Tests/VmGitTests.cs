@@ -109,7 +109,7 @@ public sealed class VmGitTests(KvmFixture kvm)
     }
 
     [Fact]
-    public async Task no_form_of_the_token_is_in_either_persons_guest_and_the_placeholder_is_one_constant()
+    public async Task no_form_of_the_token_is_in_either_persons_guest()
     {
         kvm.RequireOrSkip();
         await using var row = await RowAsync(Octocat);

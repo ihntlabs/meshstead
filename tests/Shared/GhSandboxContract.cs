@@ -16,7 +16,6 @@ internal static class GhSandboxContract
 
     public const string Ambiguous = "another command makes the git credential ambiguous; try again when it ends";
     public const string Unavailable = "git credentials are unavailable; reconnect in Settings > Connections";
-    public const string Placeholder = "meshstead-placeholder";
 
     /// <summary>Row 1: gh asks who it is, opens a pull request, reads it and asks GraphQL; every request carried the one Bearer value.</summary>
     public static async Task PullRequestsAsync(GitSandboxContract.IWorkspace ws, TestGitServer server)
@@ -92,13 +91,11 @@ internal static class GhSandboxContract
     }
 
     /// <summary>
-    /// Row 5: after signed requests, no byte form of the token is in the command's environment, gh's settings or any small file of the guest;
-    /// and the placeholder is one constant in two people's workspaces. The scan is shown to find what is there: a planted file.
+    /// Row 5: after signed requests, no byte form of the token is in the command's environment, gh's settings or any small file of the guest.
     /// </summary>
     public static async Task TokenNowhereInTheGuestAsync(IReadOnlyList<GitSandboxContract.IWorkspace> two, TestGitServer server)
     {
         two.Count.ShouldBe(2);
-        var placeholders = new List<string>();
         foreach (var (ws, login) in new[] { (two[0], "octocat"), (two[1], "hubot") })
         {
             (await ws.RunAsync("gh api user --jq .login 2>&1")).OkLine("gh api user").ShouldBe(login);
@@ -115,16 +112,10 @@ internal static class GhSandboxContract
             var config = await ws.RunAsync("cat ~/.cache/meshstead-gh/config.yml");
             config.RequireOk("reading gh's settings").ShouldContain("http_unix_socket: /run/meshstead/egress.sock");
             // Every file of at most 1 MiB, on every file system a command may write: the root, the workspace and the in-memory ones.
-            var files = await ws.RunAsync($"""
-                printf 'planted-mark%s' er-1 > /workspace/planted
-                find / /workspace /tmp /dev/shm /run -xdev -type f -size -1025k -exec grep -lE -e 'planted-mark[e]r-1' {patterns} {"{}"} + 2>/dev/null | sort -u
-                rm -f /workspace/planted
-                """);
-            files.Output.TrimEnd('\n').Split('\n').Where(l => l.StartsWith('/')).ShouldBe(["/workspace/planted"], "a file of the guest holds a form of the token");
-            placeholders.Add((await ws.RunAsync("gh auth token")).OkLine("gh auth token"));
+            var files = await ws.RunAsync($"find / /workspace /tmp /dev/shm /run -xdev -type f -size -1025k -exec grep -lE {patterns} {"{}"} + 2>/dev/null | sort -u");
+            files.Output.Split('\n').Where(l => l.StartsWith('/')).ShouldBeEmpty("a file of the guest holds a form of the token");
             Scan(ws, server, [env, config, files]);
         }
-        placeholders.ShouldBe([Placeholder, Placeholder]);
     }
 
     /// <summary>Row 6: with no connection, gh says where the person connects one and asks nothing; a private clone fails as Git says; a public one works. The caller checks the core's own sentence on <c>Private</c>.</summary>

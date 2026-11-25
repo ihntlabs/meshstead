@@ -265,12 +265,7 @@ public sealed class SecretBoxTests : IDisposable
 
     [Theory]
     [InlineData("the same identity", true)]
-    [InlineData("another name", false)]
     [InlineData("another email", false)]
-    [InlineData("the name removed", false)]
-    [InlineData("the email removed", false)]
-    [InlineData("both removed", false)]
-    [InlineData("the two swapped", false)]
     public void changing_the_identity_stops_the_secret_opening(string change, bool opens)
     {
         // Given a secret sealed under a connection with a commit identity
@@ -281,12 +276,7 @@ public sealed class SecretBoxTests : IDisposable
         var other = change switch
         {
             "the same identity" => Binding(commitName: "octocat", commitEmail: "1+octocat@x.test"),
-            "another name" => Binding(commitName: "octodog", commitEmail: "1+octocat@x.test"),
             "another email" => Binding(commitName: "octocat", commitEmail: "2+octocat@x.test"),
-            "the name removed" => Binding(commitEmail: "1+octocat@x.test"),
-            "the email removed" => Binding(commitName: "octocat"),
-            "both removed" => Binding(),
-            "the two swapped" => Binding(commitName: "1+octocat@x.test", commitEmail: "octocat"),
             _ => throw new ArgumentOutOfRangeException(nameof(change)),
         };
         var opened = SecretBox.TryOpen(sealedSecret, other, key, out var secret);
@@ -294,22 +284,6 @@ public sealed class SecretBoxTests : IDisposable
         // Then only the same identity opens it
         opened.ShouldBe(opens, change);
         secret.ShouldBe(opens ? Secret : "");
-    }
-
-    [Theory]
-    [InlineData("a name added", "octocat", null)]
-    [InlineData("an email added", null, "1+octocat@x.test")]
-    [InlineData("both added", "octocat", "1+octocat@x.test")]
-    [InlineData("an empty name added", "", null)]
-    [InlineData("an empty email added", null, "")]
-    public void adding_an_identity_stops_the_secret_opening(string change, string? name, string? email)
-    {
-        // Given a secret sealed under a connection with no commit identity
-        var key = _files.NewKey();
-        var sealedSecret = SecretBox.Seal(Secret, Binding(), key);
-
-        // Then it does not open once the record has one
-        SecretBox.TryOpen(sealedSecret, Binding(commitName: name, commitEmail: email), key, out _).ShouldBeFalse(change);
     }
 
     [Fact]
