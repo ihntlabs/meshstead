@@ -1,6 +1,6 @@
 # Meshstead: `gh` in the workspace, signed by the core (design)
 
-Status: approved by the owner, 2026-11-24 (PR #191); built on branch `feat/github-gh`, not deployed. Builds on
+Status: approved by the owner, 2026-11-24 (PR #191); built (PR #193) and deployed 2026-11-24 (deploy 20); the real-GitHub run is left. Builds on
 `2026-11-23-credential-brokered-git-design.md` ("the Git design"), whose rules hold unless this page changes one.
 
 ## Why
