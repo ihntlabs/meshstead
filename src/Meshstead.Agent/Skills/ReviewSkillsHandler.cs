@@ -48,7 +48,7 @@ public static class ReviewSkillsHandler
         var dueAt = busy ? now + settings.Quiet : context.Messages.Count == 0 ? now : context.Messages.Max(m => m.At) + settings.Quiet;
         if (last is not null) dueAt = Later(dueAt, last.LastRunAt + SkillLimits.ReviewInterval);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
-        if (!HasSomethingToLearn(context, found.Agent.Id, last?.UpToVersion ?? 0)) return [];
+        if (!HasSomethingToLearn(context, found.Agent.Id, found.OutsideFrom, last?.UpToVersion ?? 0)) return [];
 
         SkillReview claim;
         try
@@ -80,10 +80,10 @@ public static class ReviewSkillsHandler
     /// Since the last review: a call of the agent's that ran, or a person's message that follows something the agent said (a correction
     /// does). A question and its answer alone teach nothing.
     /// </summary>
-    internal static bool HasSomethingToLearn(ConversationContext context, string agent, long reviewedTo)
+    internal static bool HasSomethingToLearn(ConversationContext context, string agent, DateTimeOffset? outsideFrom, long reviewedTo)
     {
-        if (context.Steps.Any(s => s.Agent == agent && s.Version > reviewedTo
-                && s.Calls.Any(c => c is { Withheld: false, State: StepCallState.Done, Outcome: Tools.ToolOutcome.Succeeded or Tools.ToolOutcome.Failed })))
+        if (SkillReviewTranscript.Calls(context.Messages, context.Steps, agent, outsideFrom)
+            .Any(s => s.Step.Version > reviewedTo && s.Calls.Any(c => c.Outcome is Tools.ToolOutcome.Succeeded or Tools.ToolOutcome.Failed)))
             return true;
         var said = context.Messages.Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent).Select(m => (long?)m.Version).Min();
         return said is { } first && context.Messages.Any(m => m.AuthorKind == AuthorKind.Person && m.Version > reviewedTo && m.Version > first);
@@ -97,6 +97,13 @@ public static class ReviewSkillsHandler
 /// <summary>A conversation an agent may review now, read in one session: its thread, its room, the agent, and who is in the room.</summary>
 public sealed record SkillReviewCase(ConversationThread Thread, Room Room, AgentDefinition Agent, OrgSnapshot Org, SkillUse Use)
 {
+    /// <summary>
+    /// From when agents' words and calls are left out: a shared room's chat that has read outside content, since they can repeat it. Null
+    /// when nothing is left out; a private chat's is read whole, and what its review keeps is marked.
+    /// </summary>
+    public DateTimeOffset? OutsideFrom =>
+        Use.PrivatePerson is null && Thread.ReadOutside ? (Thread.OutsideTracked ? Thread.ReadOutsideAt : null) ?? DateTimeOffset.MinValue : null;
+
     /// <summary>
     /// Null when there is none: the thread is closed or gone, the room is archived, gone or empty, the agent is gone, not in it, has no
     /// <c>skill_manage</c>, or reviewing is off for it or the org.

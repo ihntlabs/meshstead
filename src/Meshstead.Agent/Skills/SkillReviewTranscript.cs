@@ -26,22 +26,17 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     /// From when agents' messages and calls are left out (a shared room whose chat has read outside content: the agent's own words can repeat
     /// what it read); null when they all stay.
     /// </param>
-    /// <param name="held">The secrets to take out of the arguments before they are cut.</param>
+    /// <param name="held">The secrets to take out before anything is cut: half a key is still most of one.</param>
     public static SkillReviewTranscript Build(IReadOnlyList<MessageRecord> messages, IReadOnlyList<TurnStepRecord> steps, string agent,
         IReadOnlySet<Guid> people, Func<MessageRecord, string> author, IReadOnlySet<string> knownTools, IReadOnlyList<string> held,
         DateTimeOffset? outsideFrom, long reviewedTo, int maxChars)
     {
         bool Outside(DateTimeOffset at) => outsideFrom is { } from && at >= from;
         var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person || !Outside(m.At)).ToList();
-        // A turn's calls stay only when its reply is there and came before: a turn that read outside content replied after it did.
-        var before = messages.Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null } && !Outside(m.At)).Select(m => m.TurnId!.Value).ToHashSet();
-        var calls = steps
-            .Where(s => s.Agent == agent && (outsideFrom is null || before.Contains(s.TurnId)))
-            .Select(s => (s.Version, Lines: s.Calls.Where(c => c is { Withheld: false, State: StepCallState.Done, Outcome: not null } && !StepWithholding.IsWithheld(c))
-                .Select(c => CallLine(c, knownTools, held)).ToList()))
-            .Where(s => s.Lines.Count > 0);
+        var calls = Calls(messages, steps, agent, outsideFrom)
+            .Select(s => (s.Step.Version, Lines: s.Calls.Select(c => CallLine(c, knownTools, held)).ToList()));
 
-        var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(m.Text, MaxMessageChars))}\n"))
+        var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(SecretForms.ScrubText(m.Text, held), MaxMessageChars))}\n"))
             .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, Text: string.Concat(c.Lines.Select(l => l + "\n")))))
             .OrderBy(e => e.Version)
             .ToList();
@@ -73,6 +68,19 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
             text.Append(shownAs);
         }
         return new SkillReviewTranscript(text.ToString(), citable, upTo);
+    }
+
+    /// <summary>The agent's calls a review is shown, by step: finished, not kept from this audience, and not from after the outside read.</summary>
+    public static IEnumerable<(TurnStepRecord Step, IReadOnlyList<StepCall> Calls)> Calls(IReadOnlyList<MessageRecord> messages,
+        IReadOnlyList<TurnStepRecord> steps, string agent, DateTimeOffset? outsideFrom)
+    {
+        // A turn's calls stay only when its reply is there and came before: a turn that read outside content replied after it did.
+        var before = messages.Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null } && (outsideFrom is null || m.At < outsideFrom))
+            .Select(m => m.TurnId!.Value).ToHashSet();
+        return steps
+            .Where(s => s.Agent == agent && (outsideFrom is null || before.Contains(s.TurnId)))
+            .Select(s => (s, (IReadOnlyList<StepCall>)[.. s.Calls.Where(c => c is { State: StepCallState.Done, Outcome: not null } && !StepWithholding.IsWithheld(c))]))
+            .Where(s => s.Item2.Count > 0);
     }
 
     private static string Mark(MessageRecord m, IReadOnlySet<Guid> people) => m.AuthorKind switch

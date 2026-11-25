@@ -28,6 +28,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
 {
     public const int MaxTranscriptChars = 80_000;
     public const int MaxPromptChars = 160_000;
+    public const int MinTranscriptChars = 20_000;
 
     public async Task RunAsync(SkillReview claim, SkillReviewCase found, ConversationContext context, CancellationToken ct)
     {
@@ -65,10 +66,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var held = new List<string>();
         foreach (var source in secrets) held.AddRange(await source.ListAsync(ct));
 
-        // A shared room's chat that has read outside content: what agents said from then on is left out, for their words can repeat it.
-        // A private chat's is read whole, and what the review keeps is marked.
-        DateTimeOffset? outsideFrom = shared && thread.ReadOutside ? (thread.OutsideTracked ? thread.ReadOutsideAt : null) ?? DateTimeOffset.MinValue : null;
-
         SkillReviewIndex index;
         Dictionary<Guid, string> people;
         Dictionary<string, string> agents;
@@ -82,13 +79,14 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         run.FromOutside = !shared && (thread.ReadOutside || index.FromOutside);
         run.Tags.UnionWith(DecideNextHandler.SourceTags(context.Messages, context.Steps, summary: null, index.Tags));
 
+        // What the fixed text and the list of skills take: the conversation has what is left of half the prompt, and the rest is for the calls.
+        var empty = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, "").Sum(m => m.Text.Length);
         // Four characters to a token, as CompactionInput counts.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var transcript = SkillReviewTranscript.Build(context.Messages, context.Steps, agent.Id, found.Room.People.ToHashSet(), Author,
-            catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, outsideFrom, run.Claim.UpToVersion,
-            (int)Math.Min(MaxTranscriptChars, window / 2L * 4));
+            catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, found.OutsideFrom, run.Claim.UpToVersion,
+            (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)));
         run.Citable = transcript.Citable;
-        run.UpToVersion = transcript.UpToVersion;
 
         var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
         var options = new ChatOptions
@@ -103,12 +101,14 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var prompt = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, transcript.Text);
         var size = prompt.Sum(m => m.Text.Length);
 
-        for (var call = 1; call <= SkillLimits.ReviewModelCalls && size <= MaxPromptChars; call++)
+        // The first call is always made: an agent's list of skills alone never keeps its conversations from being reviewed.
+        for (var call = 1; call <= SkillLimits.ReviewModelCalls && (call == 1 || size <= MaxPromptChars); call++)
         {
             if (!await StillAsync(run, ct)) return SkillReview.Stopped;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
             var response = await client.GetResponseAsync(prompt, options, timeout.Token);
+            run.UpToVersion = transcript.UpToVersion;
             await RecordAsync(run, call, response.Usage, ct);
 
             var asked = DecideNextHandler.Calls(response);
