@@ -25,6 +25,17 @@ export type SkillChange = {
   canUndo: boolean
 }
 
+/** One recent change of an agent's skills, as the reader may see it. */
+export type RecentSkillChange = SkillChange & { skillId: string; name: string; evidence: string; citedLine: string | null; replacedCorrection: boolean }
+/** `newest` is the newest thing `unread` counts: what reading the page marks as seen. */
+export type SkillChanges = {
+  changes: RecentSkillChange[]
+  ready: { skillId: string; name: string; version: number }[]
+  stays: { skillId: string; name: string; holds: string }[]
+  unread: number
+  newest: string | null
+}
+
 export type SkillList = { skills: SkillRow[]; hiddenCount: number; bundled: { name: string; description: string }[] }
 
 export type SkillDetail = {
@@ -40,6 +51,10 @@ export type SkillVersion = { number: number; name: string; description: string; 
 const skill = (id: string) => `/api/skills/${encodeURIComponent(id)}`
 
 export const listSkills = (agent: string) => api<SkillList>(`/api/agents/${encodeURIComponent(agent)}/skills`)
+/** Thirty days, which is what the unread count covers. */
+export const listSkillChanges = (agent: string) => api<SkillChanges>(`/api/agents/${encodeURIComponent(agent)}/skills/changes?days=30`)
+export const markSkillsSeen = (agent: string, through: string) => api(`/api/agents/${encodeURIComponent(agent)}/skills/seen`, { method: 'POST', body: { through } })
+export const listSkillsUnread = () => api<{ agent: string; agentName: string; count: number }[]>('/api/skills/unread')
 export const getSkill = (id: string) => api<SkillDetail>(skill(id))
 export const getSkillVersion = (id: string, number: number) => api<SkillVersion>(`${skill(id)}/versions/${number}`)
 export const undoSkillChange = (change: string) => api(`/api/skill-changes/${encodeURIComponent(change)}/undo`, { method: 'POST' })

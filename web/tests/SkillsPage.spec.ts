@@ -22,6 +22,7 @@ async function mountPage(extra: Record<string, Route> = {}) {
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
     'GET /api/agents/jules/skills': { status: 200, body: { skills: [row], hiddenCount: 2, bundled: [] } },
+    'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], stays: [], unread: 0, newest: null } },
     'GET /api/skills/s1': { status: 200, body: detail() },
     'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', files: [{ path: 'run.sh', text: 'echo hello' }] } },
     ...extra,
@@ -47,6 +48,32 @@ describe('the skills page', () => {
     const { wrapper } = await mountPage()
     expect(wrapper.find('[data-skill]').text()).toContain('deploy-notes')
     expect(wrapper.find('[data-hidden]').text()).toContain('2 more')
+  })
+
+  it('shows what a review changed with undo on the newest change, and marks it seen', async () => {
+    const change = { skillId: 's1', name: 'deploy-notes', kind: 'Patched', by: 'Reviewer', personName: null, at: '2026-11-25T12:00:00Z', undone: false, canUndo: true, evidence: 'PersonCorrection', citedLine: 'No: <b>test</b> first.', replacedCorrection: false }
+    const { wrapper, stub } = await mountPage({
+      'GET /api/agents/jules/skills/changes': { status: 200, body: {
+        changes: [{ ...change, changeId: 'c3', number: 3 }, { ...change, changeId: 'c2', number: 2 }],
+        ready: [{ skillId: 's1', name: 'deploy-notes', version: 3 }], stays: [{ skillId: 's9', name: 'home', holds: 'a home path' }], unread: 2, newest: '2026-11-25T12:00:00Z' } },
+      'POST /api/agents/jules/skills/seen': { status: 204 },
+      'GET /api/skills/unread': { status: 200, body: [] },
+      'POST /api/skill-changes/c3/undo': { status: 204 },
+    })
+    const rows = wrapper.findAll('[data-recent-change]')
+    expect(rows[0]!.text()).toContain("deploy-notes: Updated by the reviewer, 11/25/2026, citing a person's message")
+    expect(rows[0]!.text()).toContain('“No: <b>test</b> first.”')
+    expect(rows[1]!.find('[data-recent-undo]').exists()).toBe(false)
+    expect(wrapper.get('[data-ready]').text()).toContain('looks safe to share with everyone.')
+    expect(wrapper.get('[data-stays]').text()).toContain('it holds a home path.')
+    expect(stub.calls).toContain('POST /api/agents/jules/skills/seen')
+    await rows[0]!.get('[data-recent-undo]').trigger('click')
+    await flush()
+    expect(stub.calls).toContain('POST /api/skill-changes/c3/undo')
+    await wrapper.get('[data-ready] button').trigger('click')
+    await flush()
+    await flush()
+    expect(document.querySelector('[data-share-file]')!.textContent).toContain('echo hello')
   })
 
   it('shows a body as text', async () => {

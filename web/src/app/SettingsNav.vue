@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { ArrowLeft } from '@lucide/vue'
+import { useQuery } from '@tanstack/vue-query'
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import { useSession } from '@/features/auth/store'
+import { listSkillsUnread } from '@/features/settings/skillsApi'
 import { nouns, sentenceCase } from '@/shared/nouns'
+import { keys } from '@/shared/query/keys'
 import { orgLinks, personalLinks } from './settingsNav'
 
 withDefaults(defineProps<{ showBack?: boolean }>(), { showBack: true })
@@ -11,6 +14,9 @@ withDefaults(defineProps<{ showBack?: boolean }>(), { showBack: true })
 const session = useSession()
 /** The admin section is headed by the org's own name; the noun stands in until it has one. */
 const orgHeading = computed(() => session.me?.orgName?.trim() || sentenceCase(nouns.org))
+// What the agents changed in their own skills since the person last looked. A count that can't be read shows nothing.
+const unread = useQuery({ queryKey: keys.skills.unread(), queryFn: listSkillsUnread })
+const unreadSkills = computed(() => (unread.data.value ?? []).reduce((sum, u) => sum + u.count, 0))
 </script>
 
 <template>
@@ -35,6 +41,7 @@ const orgHeading = computed(() => session.me?.orgName?.trim() || sentenceCase(no
       >
         <component :is="link.icon" class="size-4 opacity-75 transition-transform group-hover/link:scale-110" />
         {{ link.label }}
+        <span v-if="link.to === '/settings/skills' && unreadSkills > 0" data-unread-skills class="ml-auto rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground" :aria-label="`${unreadSkills} new`">{{ unreadSkills }}</span>
       </RouterLink>
       <template v-if="session.me?.role === 'Admin'">
         <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{{ orgHeading }}</div>

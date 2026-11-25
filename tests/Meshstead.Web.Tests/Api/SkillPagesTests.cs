@@ -438,7 +438,9 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadyAsync()).ShouldBeEmpty("shared as it is");
 
         await WithStoreAsync(s => s.PatchAsync(write, "own-steps", null, null, "1. Mine, better.", null, null, CancellationToken.None));
-        (await ReadyAsync()).ShouldBe([(skill.Id, 2)], "changed since it was shared");
+        (await ReadyAsync()).ShouldBeEmpty("no review has seen what it holds now");
+        await f.UpdateSkillAsync(skill.Id, s => s.ReviewedAt = DateTimeOffset.UtcNow);
+        (await ReadyAsync()).ShouldBe([(skill.Id, 2)], "changed since it was shared, and reviewed again");
         await ShareAsync(2);
         (await ReadyAsync()).ShouldBeEmpty("shared again as it is");
 

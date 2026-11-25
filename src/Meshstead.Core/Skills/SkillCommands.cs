@@ -7,9 +7,10 @@ namespace Meshstead.Skills;
 /// A skill tool's answer. <see cref="Ok"/> only when the skill was read, or changed (then <see cref="ChangeId"/> is the change);
 /// otherwise <see cref="Text"/> is the <see cref="SkillCopy"/> sentence saying why and what to do next. <see cref="Tags"/> are
 /// the tags of the skill read or written, for the result's visibility. <see cref="FromOutside"/>: a view of a skill that holds content
-/// kept after outside content with no card (<see cref="Skill.FromOutside"/>), so the result marks the chat.
+/// kept after outside content with no card (<see cref="Skill.FromOutside"/>), so the result marks the chat. <see cref="Version"/>: of a
+/// view, the version read (null for a bundled skill).
 /// </summary>
-public sealed record SkillAnswer(bool Ok, string Text, IReadOnlyList<string> Tags, Guid? ChangeId = null, bool FromOutside = false);
+public sealed record SkillAnswer(bool Ok, string Text, IReadOnlyList<string> Tags, Guid? ChangeId = null, bool FromOutside = false, Guid? Version = null);
 
 /// <summary>
 /// What <c>skill_view</c> and <c>skill_manage</c> do with their arguments, for the tools and the reviewer alike. They read only
@@ -20,20 +21,21 @@ public static class SkillCommands
 {
     /// <summary>
     /// The skill in full: <c># {name}</c>, its description, a blank line and its body; its note for this conversation when it has one;
-    /// and its files, one <c>path (size)</c> line each. With <c>path</c>, that file's text alone.
+    /// and its files, one <c>path (size)</c> line each. With <c>path</c>, that file's text alone. With <paramref name="withoutOutside"/> a
+    /// skill that holds what was kept after outside content reads as not found.
     /// </summary>
-    public static async Task<SkillAnswer> ViewAsync(SkillStore store, SkillUse use, string argumentsJson, CancellationToken ct)
+    public static async Task<SkillAnswer> ViewAsync(SkillStore store, SkillUse use, string argumentsJson, CancellationToken ct, bool withoutOutside = false)
     {
         var args = Arguments.Parse(argumentsJson);
         var name = args?.Text("name") ?? "";
         try
         {
-            if (await store.ViewAsync(use, name, ct) is not { } skill) return Refused(SkillCopy.NotFound(name));
+            if (await store.ViewAsync(use, name, ct) is not { } skill || (withoutOutside && skill.FromOutside)) return Refused(SkillCopy.NotFound(name));
 
             if (args?.Text("path") is { } path)
             {
                 return skill.Files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.Ordinal)) is { } file
-                    ? new SkillAnswer(true, file.Text, skill.Tags, FromOutside: skill.FromOutside)
+                    ? new SkillAnswer(true, file.Text, skill.Tags, FromOutside: skill.FromOutside, Version: skill.Version)
                     : Refused(SkillCopy.NoSuchFile(skill.Name, path));
             }
 
@@ -44,7 +46,7 @@ public static class SkillCommands
                 text.Append("\n\n## Files");
                 foreach (var f in skill.Files) text.Append($"\n{f.Path} ({Encoding.UTF8.GetByteCount(f.Text)} bytes)");
             }
-            return new SkillAnswer(true, text.ToString(), skill.Tags, FromOutside: skill.FromOutside);
+            return new SkillAnswer(true, text.ToString(), skill.Tags, FromOutside: skill.FromOutside, Version: skill.Version);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -89,6 +91,9 @@ public static class SkillCommands
 
     /// <summary>Whether a <c>skill_manage</c> call's action is <c>delete</c>, as the store reads it; false for arguments it can't read.</summary>
     public static bool IsDelete(string argumentsJson) => Arguments.Parse(argumentsJson)?.Text("action") == "delete";
+
+    /// <summary>Whether a <c>skill_manage</c> call's action is <c>create</c>, as the store reads it.</summary>
+    public static bool IsCreate(string argumentsJson) => Arguments.Parse(argumentsJson)?.Text("action") == "create";
 
     /// <summary>
     /// What the card of a <c>skill_manage</c> call made after outside content says (Ruling 32): one line built here saying what the

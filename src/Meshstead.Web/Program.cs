@@ -87,6 +87,7 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
+builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();
 // Where shared files' bytes live and how big they may be; a bad limit stops the host here, not on the first share.
 var artifactSettings = new ArtifactSettings();
@@ -109,6 +110,8 @@ builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 builder.Services.AddScoped<ChatArtifactStore>();
 // Skills, read only through here (SkillReach decides what a conversation may use). No skill ships in the image yet.
 builder.Services.AddScoped<SkillStore>();
+// A singleton, as TurnWriter is: it opens a scope of its own for each read and write.
+builder.Services.AddSingleton<Meshstead.Skills.SkillReviewer>();
 builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
@@ -260,6 +263,8 @@ builder.Services.AddMarten(sp =>
             .Index(s => s.Agent)
             .UniqueIndex(UniqueIndexType.Computed, SkillStore.LiveKeyIndex, s => s.OrgId, s => s.Agent, s => s.LiveKey)
             .UseOptimisticConcurrency(true);
+        // One per conversation and agent: what is claimed before a skills review runs.
+        opts.Schema.For<SkillReview>().Index(r => r.ThreadId).Index(r => r.RoomId).UseOptimisticConcurrency(true);
         opts.Schema.For<SkillVersion>().Index(v => v.SkillId).Index(v => v.ThreadId).Index(v => v.Reach);
         // When a person last read an agent's recent skill changes: loaded by its id (person and agent), so it needs no index. Registered
         // as every document is, so its table is made with the others at startup rather than on its first use.
@@ -314,6 +319,7 @@ builder.Host.UseWolverine(opts =>
     // The backstop above the longest tool (630 s). It is per message type, so it sits above ordinary tools too: they are
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -367,6 +373,9 @@ builder.Host.UseWolverine(opts =>
     opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
     // Measuring a turn's files is a sandbox call too, and must not hold up its thread's partition.
     opts.PublishMessage<SettleCheckpoint>().ToLocalQueue("tools");
+    // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.
+    opts.PublishMessage<ReviewSkills>().ToLocalQueue(SkillReviewSettings.Queue);
+    opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);
