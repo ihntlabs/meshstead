@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `c43642a` (the skills reviewer, root in shared rooms, memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 24).
+- Code on origin/dev: `7e1c6b5` (the agents page, network wording, the skills reviewer, root in shared rooms, memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 25).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -155,6 +155,14 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-25 after deploy 25: revision `7e1c6b5` (the agents page, PR #206; network wording, PR #205; records, PR #203). Core only; no
+  file under `deploy/` or of the sandbox changed, and the sandbox was not restarted. On `7e1c6b5`: Web 2988, Vue 746; Core 2474 on
+  `a363110`, the same tree; Sandbox, MicroVm and Containers not run. Rollback: image `meshstead:c43642a` (sandbox, runtime and guest root
+  tagged `c43642a` too), tree `~/rollback/porchlight-c43642a`, dump `/srv/porchlight/backups/meshstead-pre-7e1c6b5.dump` (335 entries).
+  Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`, `/api/me/memories`, `/api/skills/unread` and `/api/me/git/connections`
+  401, restarts 0, dead letters 0, people 3, agents 2, rooms 4 and one memory unchanged, jobs-tick started, sandbox `Seccomp: 2`, no new
+  core errors. Skills went from 4 to 6 in between: two room skills were shared to their agent on the old core (19:33 UTC), after
+  the dump and before the restart (19:34:13), so the dump does not hold the shared copies. No route was added, so none was tried. NOT checked: the pages in a browser.
 - 2026-11-25 after deploy 24: revision `c43642a` (the skills reviewer, PR #204). Core only; the sandbox, runtime image and VM root are
   deploy 23's. Same tree as `6051ae9`: Web 2988 there; Core 2474 and Vue 739 on `5d74ae1`, one test file earlier; MicroVm, Sandbox and
   Containers not run (no sandbox code changed). Rollback: image `meshstead:941165f`, tree `~/rollback/porchlight-941165f`, dump
