@@ -13,7 +13,7 @@ namespace Meshstead.TestSupport;
 
 /// <summary>
 /// The core's side of the credential-brokered Git contract, over the production pieces: a real <see cref="EgressListener"/> (the
-/// same class the hosted gate runs) with a strict resolver that answers only <see cref="TestGitServer.Host"/>, a loopback dial that
+/// same class the hosted gate runs) with a strict resolver that answers only <see cref="TestGitServer.Hosts"/>, a loopback dial that
 /// maps the provider's public test address to the <see cref="TestGitServer"/>, and the real <see cref="GitHttpBroker"/> whose
 /// upstream transport is the production <see cref="GuardedGitUpstreamTransport"/>: the rig overrides only the handler's
 /// <c>ConnectCallback</c> (the loopback dial) and its certificate validation (trust the fixture's test CA), so the no-redirect,
@@ -59,17 +59,18 @@ public sealed class GitBrokerRig : IAsyncDisposable
     public void Serve(EgressWindows windows)
     {
         if (_listener is not null) return;
-        var resolver = new OneName(TestGitServer.Host, Public);
+        var resolver = new FixtureNames(Public);
         var options = Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token });
+        var dialer = new EgressDialer(resolver, GuardFloor.None, new EgressDial(DialAsync), options, TimeProvider.System);
         _listener = new EgressListener(
             windows,
             new EgressPeers(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"),
                 TimeProvider.System),
-            new EgressDialer(resolver, GuardFloor.None, new EgressDial(DialAsync), options, TimeProvider.System),
+            dialer,
             options,
             TimeProvider.System,
             ListenerLog,
-            new GitHttpBroker(new LoopbackGitUpstream(Server, resolver), TimeProvider.System));
+            new GitHttpBroker(new LoopbackGitUpstream(Server, resolver), TimeProvider.System, dialer, new TrustingHops(new EgressHopTransport(dialer), Server)));
     }
 
     private async ValueTask<Stream> DialAsync(IPEndPoint endpoint, CancellationToken ct)
@@ -104,11 +105,11 @@ public sealed class GitBrokerRig : IAsyncDisposable
         await Server.DisposeAsync();
     }
 
-    /// <summary>Answers only the one name; every other is not found.</summary>
-    private sealed class OneName(string host, IPAddress address) : IHostResolver
+    /// <summary>Answers only the fixture's names; every other is not found.</summary>
+    private sealed class FixtureNames(IPAddress address) : IHostResolver
     {
         public Task<IPAddress[]> ResolveAsync(string name, CancellationToken ct) =>
-            string.Equals(name, host, StringComparison.OrdinalIgnoreCase)
+            TestGitServer.Hosts.Contains(name, StringComparer.OrdinalIgnoreCase)
                 ? Task.FromResult(new[] { address })
                 : throw new SocketException((int)SocketError.HostNotFound);
     }
@@ -132,25 +133,37 @@ public sealed class GitBrokerRig : IAsyncDisposable
                 GuardFloor.None)).Create();
             handler.ConnectCallback = async (ctx, ct) =>
             {
-                if (!ctx.DnsEndPoint.Host.Equals(TestGitServer.Host, StringComparison.Ordinal) || ctx.DnsEndPoint.Port != 443)
-                    throw new HttpRequestException($"the test upstream answers {TestGitServer.Host}:443 only");
+                if (!TestGitServer.Hosts.Contains(ctx.DnsEndPoint.Host, StringComparer.Ordinal) || ctx.DnsEndPoint.Port != 443)
+                    throw new HttpRequestException("the test upstream answers the fixture's hosts on 443 only");
                 var tcp = new TcpClient();
                 await tcp.ConnectAsync(server.DialTo, ct);
                 return tcp.GetStream();
             };
-            handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, _) => Trusts(cert);
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, errors) => Trusts(server, cert, errors);
             return handler;
         }
+    }
 
-        private bool Trusts(X509Certificate? certificate)
+    /// <summary>The redirects' hosts in this rig: the production hop handler, which dials through the gate, trusting the fixture's CA.</summary>
+    private sealed class TrustingHops(EgressHopTransport production, TestGitServer server) : IApiHopTransport
+    {
+        public HttpMessageHandler Create(EgressConnection hop, CancellationToken stopping)
         {
-            if (certificate is not X509Certificate2 leaf) return false;
-            using var chain = new X509Chain();
-            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-            chain.ChainPolicy.CustomTrustStore.Add(server.Ca);
-            chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-            return chain.Build(leaf);
+            var handler = production.CreateHandler(hop, stopping);
+            handler.SslOptions.RemoteCertificateValidationCallback = (_, cert, _, errors) => Trusts(server, cert, errors);
+            return handler;
         }
+    }
+
+    /// <summary>The fixture's CA in place of the system's, and nothing else let off: the name must still be the certificate's.</summary>
+    private static bool Trusts(TestGitServer server, X509Certificate? certificate, SslPolicyErrors errors)
+    {
+        if ((errors & ~SslPolicyErrors.RemoteCertificateChainErrors) != 0 || certificate is not X509Certificate2 leaf) return false;
+        using var chain = new X509Chain();
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+        chain.ChainPolicy.CustomTrustStore.Add(server.Ca);
+        chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+        return chain.Build(leaf);
     }
 
     /// <summary>Keeps every line logged: its formatted message and every structured value, as text.</summary>
