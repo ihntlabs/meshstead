@@ -178,9 +178,10 @@ public static partial class DangerousCommands
 
     // gh, on the remote (the gh design, Cards). A guard against a mistake, not a wall: a script, an
     // alias, curl or a body from a file is not seen. Words are split as rule 4's are, so nothing past `;`, `&`, `|` or a newline is gh's; one inside quotes
-    // is part of its word.
-    private const string GhPart = @"(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'])";
-    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'-])" + GhPart + "*)?)*";
+    // (a newline too), or after a backslash, is part of its word.
+    private const string GhQuoted = @"""(?:\\[\s\S]|[^""\\])*""|'[^']*'|\\[^\n]";
+    private const string GhPart = "(?:" + GhQuoted + @"|[^\s;&|""'\\])";
+    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:" + GhQuoted + @"|[^\s;&|""'\\-])" + GhPart + "*)?)*";
     private const string GhWords = @"(?:[ \t]+" + GhPart + "+)*";
     private const string GhEnd = @"(?:[\s;&|)'""`]|$)";
     private const string Gh = @"\bgh" + GhOptions + @"[ \t]+";

@@ -89,6 +89,8 @@ public class DangerousCommandTests
     [InlineData("gh repo deploy-key delete 1", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh pr close 1 --delete-branch", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh pr close 1 --comment 'done; see #2' -d", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh pr close 1 --comment 'done\nthanks' --delete-branch", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh pr close 1 --comment \"a \\\" b\" -d", "gh-delete", "This deletes something on the remote.")]
     [InlineData("gh repo delete o/r --yes", "gh-delete-repo", "This deletes or archives a repository, or can.")]
     [InlineData("gh repo archive o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
     [InlineData("gh api -X DELETE repos/o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
