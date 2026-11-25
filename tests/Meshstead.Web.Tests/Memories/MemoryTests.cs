@@ -218,7 +218,8 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await SaveAsync(Jeffs, "Jeff's truck is blue");
         await SaveAsync(JeffsWithScout, "Jeff's boat is green");
 
-        var found = (await f.ExecutedListAsync(Jeffs.ListCall("memory_search", Query("")) with { InitiatedBy = [Initiators.Job(Guid.NewGuid())] })).Content;
+        var call = Jeffs.ListCall("memory_search", Query(""));
+        var found = (await f.ExecutedListAsync(call with { Context = call.Context with { InitiatedBy = [Initiators.Job(Guid.NewGuid())] } })).Content;
 
         found.ShouldContain("truck");
         found.ShouldNotContain("boat");
@@ -261,8 +262,9 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await SaveAsync(JeffsWithScout, "Jeff's boat is green");
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.QueueSqlCommand("update porchlight.mt_doc_memory set data = data - 'AllAgents'");
-            s.QueueSqlCommand("update porchlight.mt_doc_memory set data = data - 'Agent' where data->>'Agent' = 'scout'");
+            var table = $"{f.Host.DocumentStore().Options.DatabaseSchemaName}.mt_doc_memory";
+            s.QueueSqlCommand($"update {table} set data = data - 'AllAgents'");
+            s.QueueSqlCommand($"update {table} set data = data - 'Agent' where data->>'Agent' = 'scout'");
             await s.SaveChangesAsync();
         }
 

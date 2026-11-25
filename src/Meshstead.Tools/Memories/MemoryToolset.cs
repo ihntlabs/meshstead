@@ -42,7 +42,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
 {
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
-        + "kept for that person; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
+        + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
         """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
@@ -59,7 +59,9 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         {
             MemorySave.Saved => ToolResult.Ok("Remembered.", home),
             MemorySave.Same => ToolResult.Ok("Already remembered.", home),
-            MemorySave.Full => ToolResult.Fail("There are too many memories here. Forget some first.", home),
+            // The limit counts what the person's other agents keep too, which this one can't forget.
+            MemorySave.Full => ToolResult.Fail(home.Scope.Kind == ScopeKind.Person
+                ? "There are too many memories here. Forget some in Settings, Memory." : "There are too many memories here. Forget some first.", home),
             MemorySave.NotHere => ToolResult.Fail("This can't be remembered here any more.", home),
             _ => ToolResult.Fail("This reply read something private, so it can't be remembered for the whole room.", home),
         };

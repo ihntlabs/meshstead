@@ -25,7 +25,8 @@ public enum MemorySave
 
 /// <summary>
 /// The one place memories are read and written. A turn saves, searches and recalls in one scope (<see cref="ScopeOf"/>), and uses only
-/// the memories there that everyone in its audience may see, tags included (<see cref="VisibilityPolicy.UsableFor"/>).
+/// the memories there that everyone in its audience may see, tags included (<see cref="VisibilityPolicy.UsableFor"/>), and, of a
+/// person's own, those that are its agent's or that the person gave to all their agents.
 /// </summary>
 public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSource snapshots)
 {
@@ -111,10 +112,14 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
 
     private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
     {
-        var key = ScopeOf(ctx).ToString();
+        var scope = ScopeOf(ctx);
+        var key = scope.ToString();
         var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
-        return [.. all.Where(m => VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
+        return [.. all.Where(m => IsAgents(m, scope, ctx.Agent) && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
     }
+
+    private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>
+        scope.Kind != ScopeKind.Person || memory.AllAgents || memory.Agent == agent.Value;
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();

@@ -7,7 +7,8 @@ using Wolverine.Marten;
 
 namespace Meshstead.Web.Memories;
 
-public sealed record MemoryInput(string Text);
+/// <summary>What to change: each is left as it is when absent.</summary>
+public sealed record MemoryInput(string? Text = null, bool? AllAgents = null);
 
 public static class PutMyMemoryEndpoint
 {
@@ -15,17 +16,18 @@ public static class PutMyMemoryEndpoint
     {
         var mine = await memories.ListForAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
         if (mine.FirstOrDefault(m => m.Id == id) is not { } memory) return (Refusals.NotFound(), null);
-        var text = MemoryStore.Line(input.Text ?? "");
-        return text.Length is 0 or > MemoryStore.MaxChars
+        if (input.Text is null && input.AllAgents is null) return (Refusals.BadRequest("Say what to change."), null);
+        return input.Text is { } text && MemoryStore.Line(text).Length is 0 or > MemoryStore.MaxChars
             ? (Refusals.BadRequest($"A memory is 1 to {MemoryStore.MaxChars} characters."), null)
             : (WolverineContinue.NoProblems, memory);
     }
 
-    /// <summary>Changes the words of one of the caller's own memories. Whose it is and its tags stay.</summary>
+    /// <summary>Changes the words of one of the caller's own memories, or which of their agents use it. Whose it is and its tags stay.</summary>
     [WolverinePut("/api/me/memories/{id}")]
     public static (MemoryView, IMartenOp) Put(MemoryInput input, [NotBody] Memory memory)
     {
-        memory.Text = MemoryStore.Line(input.Text);
+        if (input.Text is { } text) memory.Text = MemoryStore.Line(text);
+        if (input.AllAgents is { } all) memory.AllAgents = all;
         return (MemoryView.Of(memory), MartenOps.Update(memory));
     }
 }
