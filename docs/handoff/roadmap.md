@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `fb2fc26` (microVM backend, workspace changes/files panel, sandbox protocol 6, microVM undo/redo, credential-brokered Git, the calmer approval card; the container backend remains behind the seam). The card (PR #189) is merged and not deployed.
+- Code on origin/dev: `753fc10` (microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 20).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -86,8 +86,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    on the host, which cloud-hypervisor does not need to run, so changing the VM tool would not remove them; microsandbox's own
    process has no confinement, and about 2,000 of our lines would go, not 5,000. Undo was equal, large writes 3 to 4 times slower.
    Not tested: a clean-VM install, Docker and its AppArmor profile, macOS, Windows. (Kata and gVisor were tried 2026-11-17 to 19.)
-1. BUILT on branch `feat/github-gh`, not merged and not deployed (PR #189, merged and held, deploys with it): `gh` in the workspace, protocol 7. Left for
-   after the deploy: the real-GitHub run the plan lists, owner and agent together. Below is what was decided.
+1. DEPLOYED 2026-11-24 (PR #193, deploy 20): `gh` in the workspace, protocol 7. Left: the real-GitHub run the plan lists, owner and agent together. Below is what was decided.
    The GitHub loop: open a pull request, read its checks, a commit identity, and a clear message when GitHub is not connected.
    Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its
    requests, not a few fixed tools. Found before the design: GitHub lists the Checks API as a gap of fine-grained tokens (Actions
@@ -107,6 +106,8 @@ part way in a shared room; the push cards read the command's text, so a push ins
    stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
 4. Home Assistant: the plugin has no tools and no way to connect it.
 5. The memory design. Sandbox features are otherwise frozen.
+6. A wider cut of unnecessary tests (owner, 2026-11-24), as a plan of its own; the owner decides which go. Keep those that guard
+   credentials, privacy, authorization, persistence, concurrency or money.
 
 **No KVM (owner, 2026-11-24).** A server without KVM runs all of Meshstead but the workspace tools, and Admin says why. It never
 falls back to a weaker wall by itself: `auto` picking containers when a VM check fails is to change with item 3. The container
@@ -147,6 +148,20 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-24 after deploy 20: revision `753fc10` (`gh` in the workspace, PR #193; the calmer approval card, PR #189), protocol 7,
+  core+sandbox deployed together, runtime image and VM root rebuilt, sandbox still on microVMs. Gate: on `318d074`, whose tree is the
+  merge's, Core 2756, Sandbox 548, Web 3062, MicroVm 282 + 3 skips; Containers 463 + 6 skips on `c94fd22`, one comment line earlier;
+  web 725 on `72befe1`, nothing under `web/` changed since. Two independent reviews before the last fixes; those were not re-reviewed.
+  Playwright not re-run. Rollback: images `meshstead:1c7cca8` and `meshstead-sandbox:1c7cca8`, runtime
+  `localhost/meshstead-sandbox-runtime:1c7cca8`, guest root `localhost/meshstead-guest-root:1c7cca8` (the old `root.img`
+  was replaced: tag the runtime image back to `:local`, then, not run yet:
+  `cd / && sudo -u meshstead-sandbox XDG_RUNTIME_DIR=/run/user/1002 bash /srv/porchlight/deploy/vm/build-root.sh localhost/meshstead-guest-root:1c7cca8 /home/meshstead-sandbox/.local/share/meshstead/egress/vm`
+  ), tree `~/rollback/porchlight-1c7cca8`, dump
+  `/srv/porchlight/backups/meshstead-pre-753fc10.dump` (326 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs` and
+  `/api/me/git/connections` 401, restarts 0, dead letters 0, counts unchanged at 3/4/38, jobs-tick started, sandbox status protocol 7,
+  microvm, no warnings; in a throwaway workspace, since deleted, `gh --version` says 2.105.0, unconnected `gh pr list` is refused
+  with the sentence, a file persists between commands and no token is in the environment. NOT checked: real GitHub, a chat turn and
+  networked commands on the live server. No boot-unit change and no reboot.
 - 2026-11-24 after deploy 19: revision `1c7cca8` (credential-brokered Git, PR #186; undo image sync, PR #187), protocol 6,
   core+sandbox deployed together, sandbox still pinned to microVMs. Gate on the exact merged commit: Core 2370/2370, Sandbox
   491/491, Containers 458 + 6 expected skips, Web 3005/3005, MicroVm 266 + 3 expected skips, web 717/717; Playwright not re-run.

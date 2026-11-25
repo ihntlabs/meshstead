@@ -52,7 +52,9 @@ Run every compose command from `/srv/porchlight/deploy` and include `--project-d
    `nohup sh -c "docker compose build core sandbox > ~/deploy-build-<NEW>.log 2>&1; echo BUILD_EXIT=\$? >> ~/deploy-build-<NEW>.log" &`
    and watch for `BUILD_EXIT=0`. The live containers keep serving the old build meanwhile.
    A deploy that moves the sandbox protocol or the runtime image also rebuilds that image and the microVMs' root before step 5
-   (`deploy/build-runtime.sh`), and core and sandbox go up together. Protocol 7 (`gh` in the workspace) is one: a core of 7 refuses a
+   (`sudo /srv/porchlight/deploy/build-runtime.sh`, after the compose build), and core and sandbox go up together. Run as `jeff` it
+   skips the microVM half and still says done (deploy 20): the VM folder is 0700. Check that `root.img` is new. Tag
+   `localhost/meshstead-guest-root:local` with the old revision first, as the runtime image is. Protocol 7 (`gh` in the workspace) is one: a core of 7 refuses a
    connected person's command on a sandbox below 7. After it: `gh --version` in a workspace says 2.105.0, and a connection made before
    it is connected again for uploads and for the commit identity.
 5. **Up.** `docker compose up -d`; wait for `core` healthy; run the smoke list below.
@@ -66,8 +68,8 @@ Marten schema changes are additive, so the previous build runs on the new schema
 `/` 200, `/healthz` 200, `/api/rooms` 401, `/api/jobs` 401, one route the deploy added answers 401 not 404; restarts 0 on
 all three containers; 0 rows in `wolverine_dead_letters`; row counts intact; the timer agent
 `wolverine-recurring-timer:///jobs-tick` started; new `mt_doc_*` tables exist (query with SQL on stdin: `$$` in an ssh
-one-liner expands to a pid); the core log has no errors (the Npgsql libgssapi_krb5 line is harmless); the sandbox log shows
-the seccomp profile line. Drive the UI with a login only if the owner asks.
+one-liner expands to a pid); the core log has no errors (the Npgsql libgssapi_krb5 line is harmless); under the container
+backend the sandbox log shows the seccomp profile line (under microVMs, `/proc/1/status` in the sandbox says `Seccomp: 2`). Drive the UI with a login only if the owner asks.
 
 ### Rollback
 
