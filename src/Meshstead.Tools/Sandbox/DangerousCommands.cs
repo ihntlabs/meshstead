@@ -178,9 +178,10 @@ public static partial class DangerousCommands
 
     // gh, on the remote (the gh design, Cards). A guard against a mistake, not a wall: a script, an
     // alias, curl or a body from a file is not seen. Words are split as rule 4's are, so nothing past `;`, `&`, `|` or a newline is gh's; one inside quotes
-    // is part of its word.
-    private const string GhPart = @"(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'])";
-    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'-])" + GhPart + "*)?)*";
+    // (a newline too), between escaped quotes (inside `bash -c "..."`), or after a backslash, is part of its word.
+    private const string GhQuoted = @"""(?:\\[\s\S]|[^""\\])*""|'[^']*'|\\""[^""\\]*\\""|\\[^\n]";
+    private const string GhPart = "(?:" + GhQuoted + @"|[^\s;&|""'\\])";
+    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:" + GhQuoted + @"|[^\s;&|""'\\-])" + GhPart + "*)?)*";
     private const string GhWords = @"(?:[ \t]+" + GhPart + "+)*";
     private const string GhEnd = @"(?:[\s;&|)'""`]|$)";
     private const string Gh = @"\bgh" + GhOptions + @"[ \t]+";
@@ -193,9 +194,11 @@ public static partial class DangerousCommands
     [GeneratedRegex(GhMergePattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhMergeRule();
 
-    // `gh api graphql` naming a merge mutation. The one gh rule that reads past a newline: a query is usually written over several lines.
+    // `gh api graphql` naming a merge mutation: the words, then at most one still-open quote up to the name. A query is usually written over
+    // several lines, inside its quotes.
     private const string GhMergeGraphQlPattern =
-        Gh + "api" + GhWords + @"[ \t]+graphql\b(?:""[^""]*""|'[^']*'|[^;&|""'])*(?:""[^""]*|'[^']*|[^;&|""']*)\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
+        Gh + "api" + GhWords + @"[ \t]+graphql" + GhWords + @"[ \t]+" + GhPart + @"*(?:""(?:\\[\s\S]|[^""\\])*|'[^']*)?"
+        + @"\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
 
     [GeneratedRegex(GhMergeGraphQlPattern, RegexOptions.NonBacktracking)]
     private static partial Regex GhMergeGraphQlRule();

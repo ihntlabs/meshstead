@@ -7,8 +7,9 @@
 #    so the files the build reads are copied into a temporary folder it owns, and built from there.
 # 2. Only where the microVM folder exists (<MESHSTEAD_EGRESS_DIR>/vm, which deploy/vm/setup.sh makes), also what microVMs boot from: the
 #    pinned cloud-hypervisor and kernel (deploy/vm/fetch.sh; --from <dir> takes them from a folder instead of the network), the guest
-#    image (the runtime image plus the guest agent) and the root image built from it (deploy/vm/build-root.sh). An install without
-#    that folder builds the runtime image and nothing more.
+#    image (the runtime image plus the guest agent) and the root image built from it (deploy/vm/build-root.sh). The runtime image
+#    is built first. Then, where that folder is not there: if deploy/.env configures microVMs (compose.microvm.yaml in COMPOSE_FILE, or
+#    MESHSTEAD_SANDBOX_BACKEND=microvm) it fails, with the runtime image already replaced; otherwise it is done.
 #
 # Run as a user that may `sudo -u <the sandbox account>`; the account comes from MESHSTEAD_SANDBOX_UID in deploy/.env.
 set -euo pipefail
@@ -51,7 +52,8 @@ tar -C "$deploy" -cf - sandbox-runtime.Dockerfile egress-forwarder.py workspace 
 as_sandbox podman build -t meshstead-sandbox-runtime:local -f "$ctx/sandbox-runtime.Dockerfile" "$ctx"
 
 # 2. The microVM kit, only where its folder exists.
-if [ -n "$egress" ] && [ -d "$egress/vm" ]; then
+# Asked as the sandbox account: the folder is its own, mode 0700, and the user that runs this may not see it.
+if [ -n "$egress" ] && as_sandbox test -d "$egress/vm"; then
   vm=$egress/vm
   guest=localhost/meshstead-guest-root:local
   # The pinned cloud-hypervisor and kernel (a no-op while their checksums match), then the scripts' own folder for build-root.sh.
@@ -64,5 +66,11 @@ if [ -n "$egress" ] && [ -d "$egress/vm" ]; then
     | as_sandbox tar -C "$gctx" -xf -
   as_sandbox podman build -f "$gctx/deploy/vm/guest-root.Dockerfile" --build-arg RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local -t "$guest" "$gctx"
   as_sandbox bash "$gctx/vm/build-root.sh" "$guest" "$vm"
+else
+  # Never a silent skip where microVMs are configured: they would go on booting the old root.
+  case "$(env_value COMPOSE_FILE) $(env_value MESHSTEAD_SANDBOX_BACKEND)" in
+    *compose.microvm.yaml* | *" microvm") die "microVMs are configured, but $egress/vm is not there (run deploy/vm/setup.sh)" ;;
+  esac
+  echo "build-runtime.sh: no microVM folder, so only the runtime image was built"
 fi
 echo "build-runtime.sh: done"
