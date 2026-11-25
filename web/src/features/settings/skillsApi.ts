@@ -12,6 +12,7 @@ export type SkillRow = {
   lastChangeAt: string
   canShare: boolean
   canDelete: boolean
+  canEdit: boolean
 }
 
 export type SkillChange = {
@@ -44,9 +45,14 @@ export type SkillDetail = {
   note: string
   files: { path: string; bytes: number }[]
   history: SkillChange[]
+  /** What the specifics check found in it; `text` is null when looking took too long. */
+  found: { kind: string; place: string; text: string | null }[]
 }
 
-export type SkillVersion = { number: number; name: string; description: string; body: string; files: { path: string; text: string }[] }
+export type SkillVersion = { number: number; name: string; description: string; body: string; note: string; files: { path: string; text: string }[] }
+
+/** What a person changed; what is absent stays as it is. `version` is the one they opened. */
+export type SkillEdit = { version: number; description?: string; body?: string; note?: string; files?: { path: string; text: string }[] }
 
 const skill = (id: string) => `/api/skills/${encodeURIComponent(id)}`
 
@@ -59,4 +65,5 @@ export const getSkill = (id: string) => api<SkillDetail>(skill(id))
 export const getSkillVersion = (id: string, number: number) => api<SkillVersion>(`${skill(id)}/versions/${number}`)
 export const undoSkillChange = (change: string) => api(`/api/skill-changes/${encodeURIComponent(change)}/undo`, { method: 'POST' })
 export const shareSkill = (id: string, version: number) => api(`${skill(id)}/share`, { method: 'POST', body: { version } })
+export const editSkill = (id: string, edit: SkillEdit) => api(skill(id), { method: 'PUT', body: edit })
 export const deleteSkill = (id: string) => api(skill(id), { method: 'DELETE' })

@@ -710,7 +710,9 @@ read of it. Deleting a chat keeps what was remembered in it; deleting a room del
 
 An agent with `skill_view` and `skill_manage` (an admin ticks them per agent) saves procedures it worked out and reads them when they are
 needed. A skill saved in a chat is used in that room only (a private chat's, in that person's chats with that agent) until a person shares
-it under Settings → Skills, which lists the last thirty days' changes; a skill's newest change can be undone there while the version before it is kept. A skill is instructions only: it gives no access.
+it under Settings → Skills, which lists the last thirty days' changes; a skill's newest change can be undone there while the version before it is kept. There a person sees what
+in a skill looks like it belongs to one conversation (a name, an address, an id; part of a longer name counts only with a capital), and
+may edit its words and files: anyone in a room's skill's room, an admin for a shared one. A skill is instructions only: it gives no access.
 
 **The review.** Half an hour after a chat goes quiet, at most once a day for each chat and agent, the agent looks back over it and may
 create, change or remove its own skills there. Nobody is asked, nothing is posted, and each change is listed under Settings → Skills. It

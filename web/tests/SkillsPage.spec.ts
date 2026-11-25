@@ -9,11 +9,12 @@ import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './help
 const mounted: VueWrapper[] = []
 const row: SkillRow = {
   id: 's1', name: 'deploy-notes', description: 'How to write them', reach: 'room', roomName: null, private: true,
-  version: 3, lastChangeAt: '2026-11-25T12:00:00Z', canShare: true, canDelete: true,
+  version: 3, lastChangeAt: '2026-11-25T12:00:00Z', canShare: true, canDelete: true, canEdit: true,
 }
 const detail = (over: Partial<SkillRow> = {}) => ({
   row: { ...row, ...over }, body: 'Use <script>alert(1)</script> never', note: '', files: [{ path: 'run.sh', bytes: 9 }],
   history: [{ changeId: 'c3', kind: 'Patched', by: 'Agent', personName: null, at: row.lastChangeAt, number: 3, undone: false, canUndo: false }],
+  found: [{ kind: "a person's name", place: 'body', text: 'Jeff' }, { kind: 'an id', place: 'run.sh', text: null }],
 })
 
 async function mountPage(extra: Record<string, Route> = {}) {
@@ -24,7 +25,7 @@ async function mountPage(extra: Record<string, Route> = {}) {
     'GET /api/agents/jules/skills': { status: 200, body: { skills: [row], hiddenCount: 2, bundled: [] } },
     'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], stays: [], unread: 0, newest: null } },
     'GET /api/skills/s1': { status: 200, body: detail() },
-    'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', files: [{ path: 'run.sh', text: 'echo hello' }] } },
+    'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', note: 'n', files: [{ path: 'run.sh', text: 'echo hello' }] } },
     ...extra,
   })
   setActivePinia(createPinia())
@@ -84,9 +85,9 @@ describe('the skills page', () => {
   })
 
   it('offers no act the person may not do', async () => {
-    await mountPage({ 'GET /api/skills/s1': { status: 200, body: detail({ canShare: false, canDelete: false }) } })
+    await mountPage({ 'GET /api/skills/s1': { status: 200, body: detail({ canShare: false, canDelete: false, canEdit: false }) } })
     await click('[data-skill] button')
-    expect(document.querySelector('[data-share], [data-delete], [data-undo]')).toBeNull()
+    expect(document.querySelector('[data-share], [data-delete], [data-undo], [data-edit]')).toBeNull()
   })
 
   it('shows the files before it shares', async () => {
@@ -106,5 +107,52 @@ describe('the skills page', () => {
     expect(stub.calls).not.toContain('DELETE /api/skills/s1')
     await click('[data-delete-confirm]')
     expect(document.querySelector('[data-act-error]')!.textContent).toContain('It changed. Look again.')
+  })
+
+  it('says what was found, and where', async () => {
+    await mountPage()
+    await click('[data-skill] button')
+    const found = [...document.querySelectorAll('[data-found]')].map((e) => e.textContent)
+    expect(found[0]).toContain("A person's name: “Jeff”, in the steps")
+    expect(found[1]).toContain('An id: looking took too long, in run.sh')
+  })
+
+  it('opens a skill that stays from its line', async () => {
+    const { wrapper } = await mountPage({ 'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], stays: [{ skillId: 's1', name: 'deploy-notes', holds: "a person's name" }], unread: 0, newest: null } } })
+    await wrapper.get('[data-stays] button').trigger('click')
+    await flush()
+    await flush()
+    expect(document.querySelector('[data-found]')!.textContent).toContain('Jeff')
+  })
+
+  const type = async (selector: string, text: string) => {
+    const el = document.querySelector<HTMLTextAreaElement>(selector)!
+    el.value = text
+    el.dispatchEvent(new Event('input'))
+    await flush()
+  }
+
+  it('saves only what was changed, with the version that was opened', async () => {
+    const { stub } = await mountPage({ 'PUT /api/skills/s1': { status: 204 } })
+    await click('[data-skill] button')
+    await click('[data-edit]')
+    expect(document.querySelector<HTMLTextAreaElement>('[data-edit-note]')!.value).toBe('n')
+    await type('[data-edit-body]', 'Better steps')
+    await type('[data-edit-file="run.sh"]', 'echo bye')
+    await click('[data-edit-save]')
+    const put = stub.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ version: 3, body: 'Better steps', files: [{ path: 'run.sh', text: 'echo bye' }] })
+    expect(document.querySelector('[data-edit-body]')).toBeNull()
+  })
+
+  it('keeps what was typed through a refusal and a refetch', async () => {
+    await mountPage({ 'PUT /api/skills/s1': { status: 409, body: { title: 'This skill changed since you opened it.' } } })
+    await click('[data-skill] button')
+    await click('[data-edit]')
+    await type('[data-edit-body]', 'Better steps')
+    // The refusal reads the skill again as well.
+    await click('[data-edit-save]')
+    expect(document.querySelector('[data-act-error]')!.textContent).toContain('This skill changed since you opened it.')
+    expect(document.querySelector<HTMLTextAreaElement>('[data-edit-body]')!.value).toBe('Better steps')
   })
 })

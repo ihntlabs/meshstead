@@ -9,8 +9,10 @@ import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { deleteSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillRow, undoSkillChange } from '../skillsApi'
+import { Textarea } from '@/shared/ui/textarea'
+import { deleteSkill, editSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillDetail, type SkillRow, type SkillVersion, undoSkillChange } from '../skillsApi'
 
 const queryClient = useQueryClient()
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
@@ -34,7 +36,7 @@ const did = (c: RecentSkillChange) =>
 const newestOf = (c: RecentSkillChange) => (recent.data.value?.changes ?? []).every((o) => o.skillId !== c.skillId || o.number <= c.number)
 
 const openId = ref<string | null>(null)
-const step = ref<'read' | 'share' | 'delete'>('read')
+const step = ref<'read' | 'share' | 'delete' | 'edit'>('read')
 const open = useQuery({ queryKey: computed(() => keys.skills.one(openId.value ?? '')), queryFn: () => getSkill(openId.value!), enabled: computed(() => openId.value !== null) })
 const shown = computed(() => (openId.value ? open.data.value : undefined))
 
@@ -45,8 +47,30 @@ const sharing = useQuery({
   enabled: computed(() => step.value === 'share' && shown.value !== undefined),
 })
 
+// What is being edited: the version as it was opened and a copy to type in, so reading the skill again changes neither.
+const draft = ref<{ id: string; was: SkillVersion; now: SkillVersion } | null>(null)
+const opening = useMutation({
+  mutationFn: async ({ id, version }: { id: string; version: number }) => ({ id, was: await getSkillVersion(id, version) }),
+  onSuccess: ({ id, was }) => {
+    if (openId.value !== id || step.value !== 'read') return // another skill was opened, or another step taken, meanwhile
+    draft.value = { id, was, now: { ...was, files: was.files.map((f) => ({ ...f })) } }
+    step.value = 'edit'
+  },
+})
+function edited({ was, now }: { was: SkillVersion; now: SkillVersion }) {
+  const files = now.files.filter((f, i) => f.text !== was.files[i]!.text)
+  return {
+    version: was.number,
+    ...(now.description !== was.description && { description: now.description }),
+    ...(now.body !== was.body && { body: now.body }),
+    ...(now.note !== was.note && { note: now.note }),
+    ...(files.length > 0 && { files }),
+  }
+}
+
 function show(id: string) {
   act.reset()
+  opening.reset()
   step.value = 'read'
   openId.value = id
 }
@@ -57,6 +81,7 @@ function share(id: string) {
 function close() {
   openId.value = null
   step.value = 'read'
+  draft.value = null
 }
 
 // One act at a time. Each reads the list and the open skill again; one that removed the skill, or a reader who may no longer see it, closes it.
@@ -64,7 +89,10 @@ const act = useMutation({
   mutationFn: ({ run }: { run: () => Promise<unknown>; closes?: boolean }) => run(),
   onSuccess: (_data, { closes }) => {
     if (closes) close()
-    else step.value = 'read'
+    else {
+      step.value = 'read'
+      draft.value = null
+    }
   },
   onSettled: () => queryClient.invalidateQueries({ queryKey: keys.skills.root() }),
 })
@@ -77,6 +105,9 @@ const undoable = (c: SkillChange, all: SkillChange[]) =>
 
 const where = (row: SkillRow) =>
   row.reach === 'agent' ? "Shared with this agent's chats" : row.private ? 'Your private chat' : `In ${row.roomName ?? 'a room'}`
+const places: Record<string, string> = { name: 'the name', description: 'the description', body: 'the steps', note: 'the note' }
+const found = (f: SkillDetail['found'][number]) =>
+  `${f.kind[0]!.toUpperCase()}${f.kind.slice(1)}: ${f.text === null ? 'looking took too long' : `“${f.text}”`}, in ${places[f.place] ?? f.place}`
 const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
@@ -128,7 +159,10 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
         <span class="min-w-0 break-words">{{ r.name }} looks safe to share with everyone.</span>
         <Button variant="outline" size="sm" @click="share(r.skillId)">Share</Button>
       </p>
-      <p v-for="s in recent.data.value.stays" :key="`stays-${s.skillId}`" data-stays class="text-sm break-words text-muted-foreground">{{ s.name }} stays in its conversation: it holds {{ s.holds }}.</p>
+      <p v-for="s in recent.data.value.stays" :key="`stays-${s.skillId}`" data-stays class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
+        <span class="min-w-0 break-words">{{ s.name }} stays in its conversation: it holds {{ s.holds }}.</span>
+        <Button variant="outline" size="sm" @click="show(s.skillId)">View</Button>
+      </p>
       <p v-for="c in recent.data.value.changes" :key="c.changeId" data-recent-change class="flex items-center justify-between gap-3 text-sm">
         <span class="min-w-0 break-words">
           {{ c.name }}: {{ did(c) }} by {{ who(c) }}, {{ date(c.at) }}{{ c.undone ? ' · undone' : '' }}<template v-if="c.evidence === 'PersonCorrection'">, citing a person's message</template><template v-if="c.replacedCorrection">, replacing a person's correction</template>
@@ -140,17 +174,21 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
     </section>
 
     <Dialog :open="openId !== null" @update:open="(value) => { if (!value) close() }">
-      <DialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-2xl" @interact-outside="(e) => { if (step === 'edit') e.preventDefault() }">
         <DialogHeader>
-          <DialogTitle>{{ step === 'share' ? 'Share this skill?' : step === 'delete' ? 'Delete this skill?' : (shown?.row.name ?? 'Skill') }}</DialogTitle>
+          <DialogTitle>{{ step === 'share' ? 'Share this skill?' : step === 'delete' ? 'Delete this skill?' : step === 'edit' ? `Edit ${draft?.was.name}` : (shown?.row.name ?? 'Skill') }}</DialogTitle>
           <DialogDescription>
-            {{ step === 'share' ? 'Every chat of this agent will use it, with everyone in them. This is all of what is copied:' : step === 'delete' ? 'It and its history are removed. This cannot be undone.' : shown?.row.description }}
+            {{ step === 'share' ? 'Every chat of this agent will use it, with everyone in them. This is all of what is copied:' : step === 'delete' ? 'It and its history are removed. This cannot be undone.' : step === 'edit' ? 'The agent uses what you save from its next reply. You can undo it.' : shown?.row.description }}
           </DialogDescription>
         </DialogHeader>
         <p v-if="act.error.value" data-act-error role="alert" class="text-sm font-semibold text-destructive">{{ message(act.error.value) }}</p>
 
         <template v-if="shown && step === 'read'">
           <pre data-body class="rounded-xl border bg-secondary/40 p-3 text-sm break-words whitespace-pre-wrap">{{ shown.body }}</pre>
+          <ul v-if="shown.found.length" class="flex flex-col gap-1 text-sm text-muted-foreground">
+            <li v-for="(f, i) in shown.found" :key="i" data-found class="break-words">{{ found(f) }}</li>
+          </ul>
+          <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
           <p v-if="shown.note" class="text-sm break-words whitespace-pre-wrap">{{ shown.note }}</p>
           <ul v-if="shown.files.length" class="text-sm text-muted-foreground">
             <li v-for="file in shown.files" :key="file.path">{{ file.path }} · {{ file.bytes }} bytes</li>
@@ -163,9 +201,29 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           </ul>
           <DialogFooter>
             <Button v-if="shown.row.canDelete" variant="outline" data-delete :disabled="act.isPending.value" @click="step = 'delete'">Delete</Button>
+            <Button v-if="shown.row.canEdit" variant="outline" data-edit :disabled="act.isPending.value || opening.isPending.value" @click="act.reset(); opening.mutate({ id: shown.row.id, version: shown.row.version })">Edit</Button>
             <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="step = 'share'">Share</Button>
           </DialogFooter>
         </template>
+
+        <form v-else-if="shown && step === 'edit' && draft" class="flex flex-col gap-4" @submit.prevent="act.mutate({ run: () => editSkill(draft!.id, edited(draft!)) })">
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">Description
+            <Input v-model="draft.now.description" data-edit-description maxlength="200" required />
+          </label>
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">Steps
+            <Textarea v-model="draft.now.body" data-edit-body class="min-h-60 font-mono text-sm" required />
+          </label>
+          <label v-if="shown.row.reach === 'room'" class="flex flex-col gap-1.5 text-sm font-semibold">Note for this conversation
+            <Textarea v-model="draft.now.note" data-edit-note />
+          </label>
+          <label v-for="file in draft.now.files" :key="file.path" class="flex flex-col gap-1.5 text-sm font-semibold">{{ file.path }}
+            <Textarea v-model="file.text" :data-edit-file="file.path" class="min-h-32 font-mono text-sm" />
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="step = 'read'; draft = null; act.reset()">Cancel</Button>
+            <Button type="submit" data-edit-save :disabled="act.isPending.value || !draft.now.body.trim() || !draft.now.description.trim()">Save</Button>
+          </DialogFooter>
+        </form>
 
         <template v-else-if="shown && step === 'share'">
           <template v-if="sharing.data.value">
