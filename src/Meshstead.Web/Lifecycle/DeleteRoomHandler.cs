@@ -68,6 +68,8 @@ public static class DeleteRoomHandler
 
         if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
 
+        // On the sweep too: a skill saved as the room went (a turn's, or a review's) is found by its reach.
+        Meshstead.Skills.SkillStore.EraseRoom(session, roomId);
         // A sweep that finds the room, its record and its chats all gone has nothing left to do.
         var firstTime = deletion.CompletedAt is null;
         if (!firstTime && room is null) return [];

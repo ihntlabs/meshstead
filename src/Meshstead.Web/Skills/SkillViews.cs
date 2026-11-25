@@ -44,7 +44,7 @@ public sealed record StaysHere(Guid SkillId, string Name, string Holds);
 
 /// <summary>An agent's recent changes as the reader may see them, with what is ready to share, what stays, and how much is unread.</summary>
 public sealed record SkillChangesView(IReadOnlyList<SkillChangeRow> Changes, IReadOnlyList<ReadyToShare> Ready, IReadOnlyList<StaysHere> Stays,
-    int Unread, DateTimeOffset? SeenAt);
+    int Unread, DateTimeOffset? SeenAt, DateTimeOffset? Newest);
 
 /// <summary>A chat's in-turn notice, read back after a reload: the turn and call it came from, and what it did (<see cref="SkillChangePartData"/>'s action).</summary>
 public sealed record ThreadSkillChange(Guid ChangeId, Guid TurnId, string? CallId, DateTimeOffset At, Guid SkillId, string Name, string Action,
@@ -94,7 +94,8 @@ internal static class SkillViews
             [.. digest.Ready.Select(s => new ReadyToShare(s.Id, s.Name, s.Version))],
             [.. digest.Stays.Select(s => new StaysHere(s.Id, s.Name, SkillSpecifics.Words(s.FindingKinds)))],
             digest.Unread(seenAt),
-            seenAt);
+            seenAt,
+            digest.Newest);
 
     public static ThreadSkillChange Notice(SeenChange c, Person caller) => new(
         c.Change.Id, c.Change.TurnId ?? Guid.Empty, c.Change.CallId, c.Change.At, c.Change.SkillId, c.Change.Name,

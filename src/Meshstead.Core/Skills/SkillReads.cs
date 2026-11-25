@@ -35,6 +35,10 @@ public sealed record ShownSkill(ListedSkill Listed, SkillVersion Current, IReadO
 /// </summary>
 public sealed record SkillDigest(IReadOnlyList<SeenChange> Changes, IReadOnlyList<Skill> Ready, IReadOnlyList<Skill> Stays)
 {
+    /// <summary>The time of the newest thing <see cref="Unread"/> counts, or null for none: reading the digest reads that far and no further.</summary>
+    public DateTimeOffset? Newest => Changes.Where(c => c.Change.By == SkillAuthor.Reviewer).Select(c => (DateTimeOffset?)c.Change.At)
+        .Concat(Ready.Concat(Stays).Select(s => s.ReviewedAt)).Max();
+
     /// <summary>
     /// How many of it the person has not read: the reviewer's changes after <paramref name="seenAt"/>, and the ready and staying skills
     /// reviewed after it (all of them, when the person has never read the agent's changes).

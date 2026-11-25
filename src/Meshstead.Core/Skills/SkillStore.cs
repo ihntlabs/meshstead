@@ -1,6 +1,7 @@
 using System.Data.Common;
 using System.Text;
 using Marten;
+using Marten.Patching;
 using Microsoft.Extensions.Logging;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -239,6 +240,28 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (gone.Length == 0) return;
         session.DeleteWhere<SkillVersion>(v => gone.Contains(v.SkillId));
         foreach (var id in gone) session.Delete<Skill>(id);
+    }
+
+    /// <summary>Stages the erasure of a room's skills, all their versions, and the reviews of its chats. Reach <c>agent</c> is never touched; the caller saves.</summary>
+    public static void EraseRoom(IDocumentSession session, Guid roomId)
+    {
+        var reach = SkillReach.InRoom(new RoomId(roomId)).ToString();
+        session.DeleteWhere<SkillVersion>(v => v.Reach == reach);
+        session.DeleteWhere<Skill>(s => s.Reach == reach);
+        session.DeleteWhere<SkillReview>(r => r.RoomId == roomId);
+    }
+
+    /// <summary>
+    /// Stages what an erased chat leaves in no skill: its versions' ids of it and of its messages, and its reviews. What was learned there
+    /// stays. Field by field, so a mark made on a version meanwhile (an undo's) is kept; the caller saves.
+    /// </summary>
+    public static void ForgetThread(IDocumentSession session, Guid threadId)
+    {
+        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Set(v => v.EvidenceMessages, new List<Guid>());
+        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.TurnId!);
+        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.CallId!);
+        session.Patch<SkillVersion>(v => v.ThreadId == threadId).Delete(v => v.ThreadId!);
+        session.DeleteWhere<SkillReview>(r => r.ThreadId == threadId);
     }
 
     // ---- what a person does from the Skills page: Undo, Share, Delete ----
@@ -600,7 +623,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
         var stays = reviewed.Where(s => s.FindingKinds.Count > 0).ToList();
-        var mayShare = reviewed.Where(s => s.FindingKinds.Count == 0 && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
+        var mayShare = reviewed.Where(s => s.FindingKinds.Count == 0 && !s.FromOutside && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
         return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct), stays);
     }
 

@@ -79,6 +79,20 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         return json.RootElement.EnumerateArray().Single(u => u.GetProperty("agent").GetString() == SkillWorld.Agent).GetProperty("count").GetInt32();
     }
 
+    private async Task<DateTimeOffset> NewestAsync(Guid person)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url($"/api/agents/{SkillWorld.Agent}/skills/changes?days=30"); });
+        using var json = System.Text.Json.JsonDocument.Parse(await r.ReadAsTextAsync());
+        return json.RootElement.GetProperty("newest").GetDateTimeOffset();
+    }
+
+    private Task SeenAsync(Guid person, DateTimeOffset through) => f.Host.Scenario(s =>
+    {
+        s.AsPerson(person);
+        s.Post.Json(new { through }).ToUrl($"/api/agents/{SkillWorld.Agent}/skills/seen");
+        s.StatusCodeShouldBe(204);
+    });
+
     // ---- when ----
 
     [Fact]
@@ -246,6 +260,11 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await UnreadAsync(w.MemberA)).ShouldBeGreaterThan(0);
         (await UnreadAsync(w.MemberB)).ShouldBe(0);
+        var newest = await NewestAsync(w.MemberA);
+        await SeenAsync(w.MemberA, newest.AddMinutes(-1));
+        (await UnreadAsync(w.MemberA)).ShouldBeGreaterThan(0, "what came after what they read stays unread");
+        await SeenAsync(w.MemberA, newest);
+        (await UnreadAsync(w.MemberA)).ShouldBe(0);
         await f.Host.Scenario(s => { s.AsPerson(w.MemberA); s.Post.Url($"/api/skill-changes/{change.Id}/undo"); s.StatusCodeShouldBe(204); });
         (await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA), "ship"))!.Body.ShouldBe("1. Ship.");
     }

@@ -134,6 +134,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/agents/{agentId}/skills"] = Audience.Member,
         ["GET /api/agents/{agentId}/skills/changes"] = Audience.Member,
         ["GET /api/skills/unread"] = Audience.Member,
+        // The caller's own mark, for an agent of their org.
+        ["POST /api/agents/{agentId}/skills/seen"] = Audience.Member,
         ["GET /api/skills/{skillId}"] = Audience.Member,
         ["GET /api/skills/{skillId}/versions/{number}"] = Audience.Member,
         ["GET /api/threads/{threadId}/skill-changes"] = Audience.Member,
