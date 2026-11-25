@@ -15,6 +15,11 @@ public static class SkillTools
     public const string ManageSchema =
         """{"type":"object","properties":{"action":{"type":"string","enum":["create","patch","write_file","remove_file","split","delete"]},"name":{"type":"string"},"description":{"type":"string","maxLength":200},"body":{"type":"string"},"find":{"type":"string"},"replace":{"type":"string"},"new_name":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"},"note":{"type":"string"}},"required":["action","name"]}""";
 
+    /// <summary><see cref="ManageSchema"/> as the reviewer is offered it: with the numbers of the people's messages a change follows.</summary>
+    public static string ReviewManageSchema => ManageSchema.Replace("""},"required":["action","name"]}""",
+        ""","evidence":{"type":"array","items":{"type":"integer"},"description":"The numbers (#n) of the people's messages this change follows. Leave it out when the change is your own reading of what worked."}},"required":["action","name"]}""",
+        StringComparison.Ordinal);
+
     public const string ViewDescription =
         "Read one of your skills in full: its instructions, its note for this conversation and the names of its files. Give \"path\" to read one file instead. Only the skills listed under \"Skills\" exist here.";
 

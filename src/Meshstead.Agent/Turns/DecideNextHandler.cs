@@ -691,16 +691,19 @@ public static class DecideNextHandler
     /// org (<see cref="TurnOutputs.IsPrivate"/>).
     /// </summary>
     private static bool ReadPrivate(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, TurnContext ctx) =>
-        history.Any(m => TurnOutputs.IsPrivate(m.Scope, ctx))
+        ReadPrivate(history, steps, ctx.Room, ctx.Org);
+
+    internal static bool ReadPrivate(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, RoomId room, OrgId org) =>
+        history.Any(m => TurnOutputs.IsPrivate(m.Scope, room, org))
         || steps.SelectMany(s => s.Calls)
             .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
-            .Any(c => TurnOutputs.IsPrivate(c.Scope, ctx));
+            .Any(c => TurnOutputs.IsPrivate(c.Scope, room, org));
 
     /// <summary>
     /// The distinct tags of every message and every readable step result the prompt holds, of its summary, and of the skills its head's
     /// index lists (<see cref="SkillIndex.Tags"/>).
     /// </summary>
-    private static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, ThreadSummaryRecord? summary,
+    internal static List<string> SourceTags(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, ThreadSummaryRecord? summary,
         IReadOnlyList<string>? skillTags) =>
         history.SelectMany(m => m.Tags)
             .Concat(steps.SelectMany(s => s.Calls)
@@ -713,17 +716,17 @@ public static class DecideNextHandler
             .Distinct(StringComparer.Ordinal).ToList();
 
     /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>
-    private static AIFunctionDeclaration Declaration(ToolDefinition tool)
+    internal static AIFunctionDeclaration Declaration(ToolDefinition tool)
     {
         using var schema = JsonDocument.Parse(tool.ParametersSchema);
         return AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, schema.RootElement.Clone());
     }
 
-    private static List<FunctionCallContent> Calls(ChatResponse response) =>
+    internal static List<FunctionCallContent> Calls(ChatResponse response) =>
         response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ToList();
 
     /// <summary>The call's arguments as JSON text; empty when the provider could not parse them.</summary>
-    private static string ArgumentsJson(FunctionCallContent call) =>
+    internal static string ArgumentsJson(FunctionCallContent call) =>
         call.Exception is not null ? ""
         : call.Arguments is null ? "{}"
         : JsonSerializer.Serialize(call.Arguments, AIJsonUtilities.DefaultOptions);

@@ -1,0 +1,127 @@
+using System.Text;
+using System.Text.Json;
+using Meshstead.Jobs;
+using Meshstead.Rooms;
+using Meshstead.Secrets;
+using Meshstead.Tools;
+using Meshstead.Turns;
+
+namespace Meshstead.Skills;
+
+/// <summary>
+/// A conversation as a review is shown it: numbered messages marked with who wrote them, and the agent's own calls by name, arguments and
+/// outcome. Never what a tool returned, never a call kept from this audience. Pure.
+/// </summary>
+/// <param name="Text">The transcript.</param>
+/// <param name="Citable">The numbered messages a change may cite: those of people in the room now.</param>
+/// <param name="UpToVersion">The highest stream version shown, or the one it was given when nothing newer is.</param>
+public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int, MessageRecord> Citable, long UpToVersion)
+{
+    public const string ReviewedLine = "--- already reviewed above this line ---";
+    public const int MaxArgumentChars = 500;
+
+    /// <param name="outsideFrom">
+    /// From when agents' messages and calls are left out (a shared room whose chat has read outside content: the agent's own words can repeat
+    /// what it read); null when they all stay.
+    /// </param>
+    /// <param name="held">The secrets to take out of the arguments before they are cut.</param>
+    public static SkillReviewTranscript Build(IReadOnlyList<MessageRecord> messages, IReadOnlyList<TurnStepRecord> steps, string agent,
+        IReadOnlySet<Guid> people, Func<MessageRecord, string> author, IReadOnlySet<string> knownTools, IReadOnlyList<string> held,
+        DateTimeOffset? outsideFrom, long reviewedTo, int maxChars)
+    {
+        bool Outside(DateTimeOffset at) => outsideFrom is { } from && at >= from;
+        var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person || !Outside(m.At)).ToList();
+        // A turn's calls stay only when its reply is there and came before: a turn that read outside content replied after it did.
+        var before = messages.Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null } && !Outside(m.At)).Select(m => m.TurnId!.Value).ToHashSet();
+        var calls = steps
+            .Where(s => s.Agent == agent && (outsideFrom is null || before.Contains(s.TurnId)))
+            .Select(s => (s.Version, Lines: s.Calls.Where(c => c is { Withheld: false, State: StepCallState.Done, Outcome: not null } && !StepWithholding.IsWithheld(c))
+                .Select(c => CallLine(c, knownTools, held)).ToList()))
+            .Where(s => s.Lines.Count > 0);
+
+        var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Lines: new List<string>()))
+            .Concat(calls.Select(c => (c.Version, Message: (MessageRecord?)null, c.Lines)))
+            .OrderBy(e => e.Version)
+            .ToList();
+
+        // Cut from the front to the newest that fit; the numbers are those of what is kept.
+        var first = entries.Count;
+        for (var size = 0; first > 0; first--)
+        {
+            size += (entries[first - 1].Message is { } m ? m.Text.Length + 100 : 0) + entries[first - 1].Lines.Sum(l => l.Length + 1);
+            if (size > maxChars) break;
+        }
+
+        var text = new StringBuilder();
+        var citable = new Dictionary<int, MessageRecord>();
+        var number = 0;
+        var line = false;
+        var upTo = reviewedTo;
+        foreach (var (version, message, lines) in entries.Skip(first))
+        {
+            if (version > reviewedTo && !line && text.Length > 0) text.Append(ReviewedLine).Append('\n');
+            line |= version > reviewedTo;
+            upTo = Math.Max(upTo, version);
+            if (message is not null)
+            {
+                number++;
+                var mark = Mark(message, people);
+                if (mark == "person") citable[number] = message;
+                text.Append($"#{number} [{Name(author(message))}] ({mark}) {Indented(message.Text)}\n");
+            }
+            foreach (var l in lines) text.Append(l).Append('\n');
+        }
+        return new SkillReviewTranscript(text.ToString(), citable, upTo);
+    }
+
+    private static string Mark(MessageRecord m, IReadOnlySet<Guid> people) => m.AuthorKind switch
+    {
+        AuthorKind.Person => Guid.TryParse(m.AuthorId, out var id) && people.Contains(id) ? "person" : "left",
+        AuthorKind.Agent => "agent",
+        _ => "scheduled",
+    };
+
+    private static string CallLine(StepCall call, IReadOnlySet<string> knownTools, IReadOnlyList<string> held)
+    {
+        var arguments = Compact(SecretForms.Scrub(call.ArgumentsJson, held));
+        if (arguments.Length > MaxArgumentChars) arguments = arguments[..MaxArgumentChars] + "…";
+        var outcome = call.Outcome switch
+        {
+            ToolOutcome.Succeeded => "ok",
+            ToolOutcome.Failed => "failed",
+            ToolOutcome.Refused => "refused",
+            _ => "denied",
+        };
+        // A name that is no tool's is the model's own text.
+        return $"→ {(knownTools.Contains(call.Tool) ? call.Tool : "unknown tool")} {Indented(arguments)}: {outcome}";
+    }
+
+    // Stored arguments are indented JSON; a review is shown them on as few lines as they allow.
+    private static string Compact(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return JsonSerializer.Serialize(doc.RootElement);
+        }
+        catch (JsonException)
+        {
+            return json;
+        }
+    }
+
+    // One line, and nothing that could close the name's own brackets or imitate a mark.
+    private static string Name(string name) =>
+        new([.. PromptBuilder.OneLine(name).Where(c => c is not ('[' or ']' or '(' or ')'))]);
+
+    // What ends a line: the line feed itself, and a carriage return, next line, line and paragraph separator, and vertical and form feed.
+    private static readonly char[] LineEnds = ['\r', (char)0x85, (char)0x2028, (char)0x2029, (char)0x0B, (char)0x0C];
+
+    // Every line after the first is indented, so no text starts a line that reads as another message, a call or the reviewed line.
+    private static string Indented(string text)
+    {
+        var one = text.Replace("\r\n", "\n", StringComparison.Ordinal);
+        foreach (var end in LineEnds) one = one.Replace(end, '\n');
+        return one.Replace("\n", "\n    ", StringComparison.Ordinal);
+    }
+}

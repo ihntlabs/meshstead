@@ -22,10 +22,16 @@ public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 /// <summary>
 /// A skill as <c>skill_view</c> shows it. <paramref name="Note"/> (the specifics a skill was split from) is empty unless
 /// <see cref="SkillReach.NoteUsable"/>. <paramref name="FromOutside"/> is the head's <see cref="Skill.FromOutside"/>, so the read marks
-/// the chat.
+/// the chat. <paramref name="Version"/> is the stored version shown (null for a bundled skill).
 /// </summary>
 public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files, IReadOnlyList<string> Tags,
-    bool FromOutside = false);
+    bool FromOutside = false, Guid? Version = null);
+
+/// <summary>One skill as a review is shown it: its line, and the kinds of specifics the last check found in it.</summary>
+public sealed record SkillReviewLine(string Name, string Description, IReadOnlyList<SpecificKind> Holds);
+
+/// <summary>The skills a review may use, and the tags of the stored ones (the review reads their lines).</summary>
+public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines, IReadOnlyList<string> Tags);
 
 /// <summary>
 /// The one place <see cref="Skill"/> and <see cref="SkillVersion"/> are read. A skill is found, listed or shown only when
@@ -73,6 +79,33 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillIndex([.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)], tags);
     }
 
+    /// <summary>
+    /// The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s, with what each holds); with
+    /// <paramref name="withoutOutside"/>, without those that hold what was kept after outside content.
+    /// </summary>
+    public static async Task<SkillReviewIndex> ReviewIndexAsync(IQuerySession query, SkillUse use, OrgSnapshot org, bool withoutOutside, CancellationToken ct)
+    {
+        var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values.Where(s => !withoutOutside || !s.FromOutside).ToList();
+        return new SkillReviewIndex(
+            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description, s.FindingKinds))],
+            [.. skills.SelectMany(s => s.Tags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
+    /// Marks as reviewed each room's skill that is still at one of <paramref name="versions"/> (what a review read or wrote); the caller
+    /// saves. A skill that has moved on is left for the next review.
+    /// </summary>
+    public static async Task MarkReviewedAsync(IDocumentSession session, SkillReach reach, IReadOnlyCollection<Guid> versions, DateTimeOffset at, CancellationToken ct)
+    {
+        var ids = versions.ToArray();
+        var reachText = reach.ToString();
+        foreach (var skill in await session.Query<Skill>().Where(s => s.Reach == reachText && s.DeletedAt == null && s.CurrentVersion.IsOneOf(ids)).ToListAsync(ct))
+        {
+            skill.ReviewedAt = at;
+            session.Update(skill);
+        }
+    }
+
     /// <summary>The skill <paramref name="name"/> is in this conversation, or null when it is none that is usable.</summary>
     public async Task<ResolvedSkill?> ResolveAsync(SkillUse use, string name, CancellationToken ct) =>
         (await ResolveWithOrgAsync(use, name, ct)).Resolved;
@@ -92,7 +125,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (version is null || version.SkillId != head.Id) return null;
 
         var note = SkillReach.NoteUsable(head, use, org!) ? version.Note : "";
-        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.Tags, head.FromOutside);
+        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.Tags, head.FromOutside, version.Id);
     }
 
     /// <summary>
@@ -165,6 +198,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         ChangeAsync(w, name, NameRefusal(name) ?? PathRefusal(path), SkillChangeKind.FileWritten, d =>
         {
             var at = d.Files.FindIndex(f => string.Equals(f.Path, path, StringComparison.Ordinal));
+            if (at >= 0 && d.Files[at].Text == content) return SkillCopy.ChangesNothing;
             if (at >= 0) d.Files[at] = new SkillFile(path, content);
             else d.Files.Add(new SkillFile(path, content));
             return null;
@@ -179,6 +213,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     public Task<SkillOutcome> SplitAsync(SkillWrite w, string name, string body, string note, CancellationToken ct) =>
         ChangeAsync(w, name, NameRefusal(name), SkillChangeKind.Split, d =>
         {
+            if (d.Body == body && d.Note == note) return SkillCopy.ChangesNothing;
             d.Body = body;
             d.Note = note;
             return null;
@@ -853,6 +888,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             else
             {
                 if (hit?.Stored is null || await ContentAsync(hit.Stored, ct) is not { } content) return NotFound(name);
+                // What a review read is what it may change: anyone's save since then stands (asked again at every attempt).
+                if (w.Expected is { } expected && hit.Stored.CurrentVersion != expected) return Refused(SkillCopy.ChangedWhileSaving);
                 if (hit.Stored is { } stored && stored.Reach == reach.ToString())
                 {
                     head = stored;

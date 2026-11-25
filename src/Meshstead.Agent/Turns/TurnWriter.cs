@@ -3,7 +3,9 @@ using JasperFx.Events;
 using Meshstead.Jobs;
 using Meshstead.Rooms;
 using Meshstead.Messages;
+using Meshstead.Skills;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
 using Wolverine.Marten;
 
 namespace Meshstead.Turns;
@@ -30,12 +32,12 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// same write takes the thread, the first turn still waiting gets its <see cref="RunTurn"/> (or, for a parked turn
 /// waiting to carry on, its <see cref="ResumeTurn"/>) in the same outbox: one only, since the next is handed on when that one ends. It lives here, in the one write path,
 /// so no way of ending a turn can forget it. For the same reason a turn that ends here gets its
-/// <see cref="SettleCheckpoint"/>, in the same outbox. A handed-on <see cref="RunTurn"/> may meet its own backstop
+/// <see cref="SettleCheckpoint"/>, and one no job set going its <see cref="ReviewSkills"/> for later, in the same outbox. A handed-on <see cref="RunTurn"/> may meet its own backstop
 /// retry or a redelivery; that is harmless, because the claim is idempotent per turn: a turn already started
 /// or finished claims to <c>RetryAfter</c> its lease or to <c>Done</c>, and never starts twice.
 /// </para>
 /// </summary>
-public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes, TurnSettings settings, TimeProvider clock)
+public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes, TurnSettings settings, SkillReviewSettings reviews, TimeProvider clock)
 {
     /// <summary>
     /// Writes under the thread lock when <paramref name="guard"/> passes. Returns false, having written
@@ -88,9 +90,13 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             var settled = Settled(stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList());
             foreach (var ended in settled)
                 await outbox.PublishAsync(new SettleCheckpoint(threadId, ended));
+            var records = await SettledRecordsAsync(session, record, settled, ct);
             // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
-            foreach (var ended in await JobRunsEndedAsync(session, record, stream.Events.Select(e => e.Data).ToList(), settled, ct))
+            foreach (var ended in JobRunsEnded(records, stream.Events.Select(e => e.Data).ToList(), settled))
                 await outbox.PublishAsync(ended);
+            // Any other's conversation is looked back over once it has been quiet; whether there is anything to do is decided then.
+            foreach (var ended in Reviewed(records, settled))
+                await outbox.ScheduleAsync(new ReviewSkills(threadId, ended), clock.GetUtcNow() + reviews.Quiet);
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));
@@ -113,23 +119,14 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     /// <summary>
     /// A <see cref="JobRunEnded"/> for each of <paramref name="settled"/> that a job set going: its stored
     /// <see cref="TurnRecord.InitiatedBy"/> names the job (<see cref="Initiators.JobOf"/>, the id the end is addressed to; a malformed
-    /// job initiator names no job to tell, and only a run's own turn is ever acted on). The records are <paramref name="guarded"/>, the
-    /// one this write read under the lock, and one batched read for any other (an interrupted turn closed by another's claim). How the
+    /// job initiator names no job to tell, and only a run's own turn is ever acted on). How the
     /// turn ended is read from the event this write appended for it: <see cref="TurnCompleted"/> posted its reply (the appended
     /// <see cref="MessagePosted"/> of that turn is the run's message), <see cref="TurnPassed"/> is a job's <c>[SILENT]</c> (a job's
     /// turn is a named one, and a named turn passes no other way: DecideNextHandler), and <see cref="TurnFailed"/> failed.
     /// </summary>
-    private static async Task<IReadOnlyList<JobRunEnded>> JobRunsEndedAsync(IDocumentSession session, TurnRecord? guarded,
-        IReadOnlyList<object> appended, IReadOnlyList<Guid> settled, CancellationToken ct)
+    private static IReadOnlyList<JobRunEnded> JobRunsEnded(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<object> appended,
+        IReadOnlyList<Guid> settled)
     {
-        if (settled.Count == 0) return [];
-        var records = new Dictionary<Guid, TurnRecord>();
-        if (guarded is not null && settled.Contains(guarded.Id)) records[guarded.Id] = guarded;
-        var others = settled.Where(t => !records.ContainsKey(t)).ToList();
-        if (others.Count > 0)
-            foreach (var r in await session.LoadManyAsync<TurnRecord>(ct, others))
-                records[r.Id] = r;
-
         var ends = new List<JobRunEnded>();
         foreach (var turn in settled)
         {
@@ -144,6 +141,26 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             ends.Add(new JobRunEnded(job, turn, ending, ending == JobEndings.Completed ? reply?.MessageId : null));
         }
         return ends;
+    }
+
+    /// <summary>The settled turns a review follows: those with a record that no job set going (a job saves no skill, nor does a review of its turn).</summary>
+    internal static IReadOnlyList<Guid> Reviewed(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<Guid> settled) =>
+        [.. settled.Where(t => records.TryGetValue(t, out var r) && !Initiators.ByJob(r.InitiatedBy))];
+
+    /// <summary>
+    /// The records of the turns this write ends: <paramref name="guarded"/>, the one it read under the lock, and one batched read for any
+    /// other (an interrupted turn closed by another's claim).
+    /// </summary>
+    private static async Task<IReadOnlyDictionary<Guid, TurnRecord>> SettledRecordsAsync(IDocumentSession session, TurnRecord? guarded,
+        IReadOnlyList<Guid> settled, CancellationToken ct)
+    {
+        var records = new Dictionary<Guid, TurnRecord>();
+        if (guarded is not null && settled.Contains(guarded.Id)) records[guarded.Id] = guarded;
+        var others = settled.Where(t => !records.ContainsKey(t)).ToList();
+        if (others.Count > 0)
+            foreach (var r in await session.LoadManyAsync<TurnRecord>(ct, others))
+                records[r.Id] = r;
+        return records;
     }
 
     /// <summary>
