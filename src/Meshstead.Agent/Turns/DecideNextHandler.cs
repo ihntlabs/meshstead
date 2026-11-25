@@ -707,7 +707,7 @@ public static class DecideNextHandler
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags))
             // What a step said may carry what its own prompt held.
-            .Concat(steps.SelectMany(s => s.SourceTags))
+            .Concat(steps.Where(StepWithholding.Speaks).SelectMany(s => s.SourceTags))
             .Concat(summary?.SourceTags ?? [])
             .Concat(skillTags ?? [])
             .Distinct(StringComparer.Ordinal).ToList();

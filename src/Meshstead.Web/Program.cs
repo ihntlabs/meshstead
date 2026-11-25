@@ -270,8 +270,8 @@ builder.Services.AddMarten(sp =>
             .Index(l => l.Scope)
             .UniqueIndex(l => l.OrgId, l => l.Scope, l => l.NameKey)
             .UseOptimisticConcurrency(true);
-        // What agents remember: found by whose it is.
-        opts.Schema.For<Meshstead.Memories.Memory>().Index(m => new { m.OrgId, m.Scope });
+        // What agents remember: found by whose it is. Version-checked, so an edit never brings back one forgotten meanwhile.
+        opts.Schema.For<Meshstead.Memories.Memory>().Index(m => new { m.OrgId, m.Scope }).UseOptimisticConcurrency(true);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen

@@ -15,6 +15,9 @@ public static class StepWithholding
     /// <summary>Marked withheld, or finished with nothing to show: either way, nothing of the call is shown.</summary>
     public static bool IsWithheld(StepCall call) => call.Withheld || call is { State: StepCallState.Done, Content: null };
 
+    /// <summary>Whether anything the step itself said or asked is shown: a silenced step carries none of what its prompt held.</summary>
+    public static bool Speaks(TurnStepRecord step) => !string.IsNullOrEmpty(step.Text) || step.Calls.Any(c => c.ArgumentsJson != NoArguments);
+
     /// <summary>
     /// <paramref name="steps"/> in the same order, each withheld one (see the class) replaced by a copy with no text and
     /// no arguments. A step <paramref name="exempt"/> says is the turn being decided is not withheld for its calls (it

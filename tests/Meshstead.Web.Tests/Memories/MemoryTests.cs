@@ -89,6 +89,19 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task nothing_is_kept_for_a_room_the_speaker_has_left()
+    {
+        await FamilyAsync();
+        var stranger = (await f.AddPersonAsync(_fam.Jeff, "Sam")).PersonId;
+
+        var reply = await SaveAsync(new Where(_org, _fam.G, stranger, [stranger]), "Sam was here");
+
+        reply.Outcome.ShouldNotBe(ToolOutcome.Succeeded);
+        await using var q = f.Query();
+        (await q.Query<Memory>().CountAsync()).ShouldBe(0);
+    }
+
+    [Fact]
     public async Task something_private_is_not_saved_for_a_whole_room()
     {
         await FamilyAsync();
@@ -155,6 +168,21 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
         (await SearchAsync(Jeffs, "truck")).ShouldContain("red");
 
         await SendAsync(_fam.Jeff, s => s.Delete.Url($"/api/me/memories/{id}"), 204);
+        (await MineAsync(_fam.Jeff)).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task an_edit_does_not_bring_back_a_forgotten_memory()
+    {
+        await FamilyAsync();
+        await SaveAsync(Jeffs, "Jeff likes tea");
+        await using var editing = f.Host.DocumentStore().LightweightSession();
+        var memory = await editing.Query<Memory>().SingleAsync();
+        await SendAsync(_fam.Jeff, s => s.Delete.Url($"/api/me/memories/{memory.Id}"), 204);
+
+        editing.Update(memory);
+        await Should.ThrowAsync<Exception>(() => editing.SaveChangesAsync());
+
         (await MineAsync(_fam.Jeff)).ShouldBeEmpty();
     }
 

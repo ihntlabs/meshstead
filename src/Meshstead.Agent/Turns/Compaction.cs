@@ -246,7 +246,7 @@ public static class CompactionInput
                 .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
                 .SelectMany(c => c.Tags)
                 // What a step said may carry what its own prompt held.
-                .Concat(e.Step.SourceTags))
+                .Concat(StepWithholding.Speaks(e.Step) ? e.Step.SourceTags : []))
             .Concat(previous ?? [])
             .Distinct(StringComparer.Ordinal)
             .Order(StringComparer.Ordinal)

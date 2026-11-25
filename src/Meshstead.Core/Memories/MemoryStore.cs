@@ -18,6 +18,9 @@ public enum MemorySave
 
     /// <summary>The turn read something narrower than the room, so it is not kept for the whole room.</summary>
     Private,
+
+    /// <summary>Not everyone the turn speaks to belongs to its scope any more.</summary>
+    NotHere,
 }
 
 /// <summary>
@@ -52,6 +55,8 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         if (readPrivate && scope.Kind != ScopeKind.Person) return MemorySave.Private;
         var line = Line(text);
         var org = await snapshots.GetAsync(ctx.Org, ct);
+        // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
+        if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org)) return MemorySave.NotHere;
         if ((await UsableAsync(session, ctx, org, ct)).Any(m => string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
         var key = scope.ToString();
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;

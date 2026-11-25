@@ -26,6 +26,6 @@ public static class PutMyMemoryEndpoint
     public static (MemoryView, IMartenOp) Put(MemoryInput input, [NotBody] Memory memory)
     {
         memory.Text = MemoryStore.Line(input.Text);
-        return (MemoryView.Of(memory), MartenOps.Store(memory));
+        return (MemoryView.Of(memory), MartenOps.Update(memory));
     }
 }

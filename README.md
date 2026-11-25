@@ -693,7 +693,7 @@ in a shared room is kept for that room. Nobody else's chats use it, and tag rule
 the model as data and not as instructions; the rest is found by searching for words. After a turn read something from outside (a web
 page), saving or forgetting asks the person first. A scheduled job reads its owner's memory and never changes it.
 
-People see, change and forget their own under Settings → Memory. Forgetting removes the note, not messages that already quote it.
+People see, change and forget their own under Settings → Memory. Forgetting removes the note, not what a chat already said or read of it.
 Deleting a chat keeps what was remembered in it; deleting a room deletes the room's. Downloads do not include memory.
 
 ## Git through a connected provider
