@@ -38,6 +38,10 @@ public static partial class DangerousCommands
         ["settings-file"] = "Change a settings file that other tools trust",
         ["overwrite-data"] = "Overwrite data in a way that can't be undone",
         ["fork-bomb"] = "Run a fork bomb",
+        ["gh-merge"] = "Merge on the remote",
+        ["gh-delete"] = "Delete on the remote",
+        ["gh-delete-repo"] = "Delete or archive repositories, or delete with gh api",
+        ["gh-public"] = "Make a repository public",
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Every rule the command matches, in table order, one finding per rule id. Empty when none.</summary>
@@ -111,6 +115,12 @@ public static partial class DangerousCommands
         ("bulk-delete", "This deletes files in bulk.", BulkDeleteXargsRule()),
         ("force-push", "This overwrites history on the remote.", ForcePushRule()),
         ("delete-remote", "This can delete branches or tags on the remote.", DeleteRemoteRule()),
+        ("gh-merge", "This merges into a branch on the remote.", GhMergeRule()),
+        ("gh-merge", "This merges into a branch on the remote.", GhMergeGraphQlRule()),
+        ("gh-delete", "This deletes something on the remote.", GhDeleteRule()),
+        ("gh-delete-repo", "This deletes or archives a repository, or can.", GhDeleteRepoRule()),
+        ("gh-delete-repo", "This deletes or archives a repository, or can.", GhApiDeleteRule()),
+        ("gh-public", "This makes a repository public.", GhPublicRule()),
         ("reset-hard", "This throws away uncommitted changes.", ResetHardRule()),
         ("clean", "This deletes untracked files.", CleanRule()),
         ("recursive-permissions", "This changes permissions on everything below a folder.", RecursivePermissionsRule()),
@@ -165,6 +175,63 @@ public static partial class DangerousCommands
 
     [GeneratedRegex(DeleteRemotePattern, RegexOptions.NonBacktracking)]
     private static partial Regex DeleteRemoteRule();
+
+    // gh, on the remote (the gh design, Cards). A guard against a mistake, not a wall: a script, an
+    // alias, curl or a body from a file is not seen. Words are split as rule 4's are, so nothing past `;`, `&`, `|` or a newline is gh's; one inside quotes
+    // is part of its word.
+    private const string GhPart = @"(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'])";
+    private const string GhOptions = @"(?:[ \t]+-" + GhPart + @"+(?:[ \t]+(?:""[^""\n]*""|'[^'\n]*'|[^\s;&|""'-])" + GhPart + "*)?)*";
+    private const string GhWords = @"(?:[ \t]+" + GhPart + "+)*";
+    private const string GhEnd = @"(?:[\s;&|)'""`]|$)";
+    private const string Gh = @"\bgh" + GhOptions + @"[ \t]+";
+
+    // `gh pr merge`, whatever its options (`--delete-branch` too: one card), and `gh api` to a path that ends in a merge.
+    private const string GhMergePattern =
+        Gh + "(?:pr" + GhOptions + @"[ \t]+merge" + GhEnd
+        + "|api" + GhWords + @"[ \t]+['""]?[^\s;&|'""]*/(?:merge|merge-async|merges)(?:\?[^\s;&|'""]*)?" + GhEnd + ")";
+
+    [GeneratedRegex(GhMergePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhMergeRule();
+
+    // `gh api graphql` naming a merge mutation. The one gh rule that reads past a newline: a query is usually written over several lines.
+    private const string GhMergeGraphQlPattern =
+        Gh + "api" + GhWords + @"[ \t]+graphql\b(?:""[^""]*""|'[^']*'|[^;&|""'])*(?:""[^""]*|'[^']*|[^;&|""']*)\b(?:mergePullRequest|enablePullRequestAutoMerge|mergeBranch|enqueuePullRequest)\b";
+
+    [GeneratedRegex(GhMergeGraphQlPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhMergeGraphQlRule();
+
+    // A gh subcommand that deletes one thing (`release delete`, `release delete-asset`, `project item-delete`, `repo deploy-key delete`), and
+    // `gh pr close` that deletes its branch.
+    private const string GhDeletePattern =
+        Gh + "(?:(?:repo" + GhOptions + @"[ \t]+(?:deploy-key|autolink)|release|issue|run|secret|variable|label|cache|gist|project|ssh-key|gpg-key|codespace)" + GhOptions
+        + @"[ \t]+(?:[a-z]+-)?delete(?:-[a-z]+)?" + GhEnd
+        + "|pr" + GhOptions + @"[ \t]+close" + GhWords + @"[ \t]+(?:--delete-branch(?:=[^\s;&|]*)?|-[A-Za-z]*d[A-Za-z]*)" + GhEnd + ")";
+
+    [GeneratedRegex(GhDeletePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhDeleteRule();
+
+    // A repository itself. A rule of its own, with `gh api`'s DELETE (which may name one), so an "always" given for a small delete never
+    // covers it.
+    private const string GhDeleteRepoPattern = Gh + "repo" + GhOptions + @"[ \t]+(?:delete|archive)" + GhEnd;
+
+    [GeneratedRegex(GhDeleteRepoPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhDeleteRepoRule();
+
+    // `gh api` with the DELETE method, as any of the ways a flag is written.
+    private const string GhApiDeletePattern =
+        Gh + "api" + GhWords + @"[ \t]+(?:-[A-Za-z]*X[ \t=]*|--method[ \t=]+)['""]?[Dd][Ee][Ll][Ee][Tt][Ee]" + GhEnd;
+
+    [GeneratedRegex(GhApiDeletePattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhApiDeleteRule();
+
+    // Making a repository public: `gh repo edit --visibility public`, `gh repo create --public`, and the API's two fields for it.
+    private const string GhPublicPattern =
+        Gh + "(?:repo" + GhOptions + @"[ \t]+edit" + GhWords + @"[ \t]+--visibility(?:[ \t]+|=)['""]?public" + GhEnd
+        + "|repo" + GhOptions + @"[ \t]+create" + GhWords + @"[ \t]+--public(?:=true)?" + GhEnd
+        + "|api" + GhWords + @"[ \t]+(?:-[A-Za-z]*[fF]|--field|--raw-field)[ \t=]*['""]?(?:visibility=['""]?public|private=['""]?false)" + GhEnd + ")";
+
+    [GeneratedRegex(GhPublicPattern, RegexOptions.NonBacktracking)]
+    private static partial Regex GhPublicRule();
 
     // Rule 5: `git reset --hard`.
     private const string ResetHardPattern = @"\bgit\s+reset\s+--hard\b";

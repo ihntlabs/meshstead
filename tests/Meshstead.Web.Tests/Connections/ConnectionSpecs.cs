@@ -294,6 +294,9 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         | its owner is changed                                | false |
         | its org is changed                                  | false |
         | it is pointed at another connection's blob          | false |
+        | a commit name is added                              | false |
+        | a commit email is added                             | false |
+        | it has no commit members, as before there were any  | true  |
         """)]
     public async Task an_edited_record_does_not_open_its_secret(string edit, bool opens)
     {
@@ -521,6 +524,15 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             case "it is pointed at another connection's blob":
                 session.QueueSqlCommand($"update {connection} set data = jsonb_set(data, '{{SecretBlobId}}', to_jsonb(?::text)) where id = ?", other!.SecretBlobId, address.Id);
                 break;
+            case "a commit name is added":
+                session.QueueSqlCommand($"update {connection} set data = jsonb_set(data, '{{CommitName}}', '\"Edited\"') where id = ?", address.Id);
+                break;
+            case "a commit email is added":
+                session.QueueSqlCommand($"update {connection} set data = jsonb_set(data, '{{CommitEmail}}', '\"edited@example.test\"') where id = ?", address.Id);
+                break;
+            case "it has no commit members, as before there were any":
+                session.QueueSqlCommand($"update {connection} set data = data - 'CommitName' - 'CommitEmail' where id = ?", address.Id);
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(edit), edit, "no such edit");
         }
@@ -557,7 +569,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ActAsync("the member connects with no secrets key", async () =>
         {
             var store = new ConnectionStore(F.Host.DocumentStore(), TestKeys.None());
-            await store.SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, CancellationToken.None);
+            await store.SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, null, null, CancellationToken.None);
         });
 
     [When("the member saves with {saving}, on a store whose database answers nothing")]
@@ -566,10 +578,10 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         {
             // Every row but the last carries a key that passes, so each refusal is the row's own; the dead database can only be
             // reached by a save that asks it before the candidate is prepared.
-            "no kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), null!, "Home", [OriginOf(Lan)], Token, CancellationToken.None),
-            "an empty secret" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], "", CancellationToken.None),
-            "origins that do not fit the kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan), OriginOf("http://10.0.0.21:8123")], Token, CancellationToken.None),
-            "no secrets key" => new ConnectionStore(DeadStore(), TestKeys.None()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, CancellationToken.None),
+            "no kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), null!, "Home", [OriginOf(Lan)], Token, null, null, CancellationToken.None),
+            "an empty secret" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], "", null, null, CancellationToken.None),
+            "origins that do not fit the kind" => new ConnectionStore(DeadStore(), TestKeys.Present()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan), OriginOf("http://10.0.0.21:8123")], Token, null, null, CancellationToken.None),
+            "no secrets key" => new ConnectionStore(DeadStore(), TestKeys.None()).SaveAsync(Org, new PersonId(_member), _address, "Home", [OriginOf(Lan)], Token, null, null, CancellationToken.None),
             _ => throw new ArgumentOutOfRangeException(nameof(saving), saving, "no such saving"),
         });
 
@@ -739,7 +751,8 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         var ids = JsonSerializer.Deserialize<List<Connection>>(_before!)!.Select(c => c.Id).ToList();
         var records = JsonSerializer.Serialize((await RowsAsync<Connection>(c => ids.Contains(c.Id))).OrderBy(c => c.Id).ToList());
         var blobs = JsonSerializer.Serialize((await RowsAsync<SecretBlob>()).OrderBy(b => b.Id).ToList());
-        ClaimEqual("a connection record changed", records != _before, edit != "nothing");
+        // A record without the commit members reads as one whose members are null, so that edit changes the row and not what is read.
+        ClaimEqual("a connection record changed", records != _before, edit is not ("nothing" or "it has no commit members, as before there were any"));
         ClaimEqual("a blob changed", blobs != _beforeBlobs, false);
     }
 
@@ -860,7 +873,7 @@ public class ConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             "Host=192.0.2.1;Database=meshstead_unreachable;Username=meshstead;Password=meshstead;Timeout=1;Maximum Pool Size=1"));
 
     private async Task SaveAsync(Guid member, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string token, Guid? org = null) =>
-        _ = await UsingStoreAsync(async s => await s.SaveAsync(new OrgId(org ?? _org), new PersonId(member), kind, account, origins, token, CancellationToken.None));
+        _ = await UsingStoreAsync(async s => await s.SaveAsync(new OrgId(org ?? _org), new PersonId(member), kind, account, origins, token, null, null, CancellationToken.None));
 
     private async Task<T> UsingStoreAsync<T>(Func<ConnectionStore, Task<T>> use)
     {

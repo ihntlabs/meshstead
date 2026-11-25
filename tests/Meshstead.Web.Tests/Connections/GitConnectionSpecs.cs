@@ -39,10 +39,8 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private const string Race = "Another connection of this kind was saved for this person at the same moment.";
 
     private static readonly string UnconnectedCard =
-        "[{\"id\":null,\"kind\":\"github\",\"displayName\":\"GitHub\",\"secretLabel\":\"Fine-grained personal access token\"," +
-        "\"secretHelp\":\"In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, " +
-        "and choose Generate new token. Give it access only to the repositories the agent needs: Contents Read for clone and fetch, " +
-        "and Contents Read and write when push is wanted.\"," +
+        "[{\"id\":null,\"kind\":\"github\",\"displayName\":\"GitHub\",\"secretLabel\":\"Personal access token\"," +
+        "\"secretHelp\":\"In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, and choose Generate new token. Give it only the repositories the agent needs, with Contents and Pull requests (Read and write), Actions and Commit statuses (Read), and Issues (Read and write) if wanted. A token that can push can also merge. A fine-grained token can't call GitHub's Checks API, so gh pr checks may fail where gh run works. A classic token with repo works too, but reaches every repository you can.\"," +
         "\"helpUrl\":\"https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens\"," +
         "\"account\":null,\"connectedAt\":null}]";
 
@@ -153,11 +151,59 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         TheProviderWasAskedExactly($"GET api.github.com /user Bearer {Token}");
         // And the token's printed form is never the secret
         TheInputsPrintedFormIs();
-        // And one connection and one blob stand, recorded under the caller, the kind and both catalog origins
+        // And one connection and one blob stand, recorded under the caller, the kind and all three catalog origins
         await OneConnectionAndOneBlobStandUnderTheCaller();
         await TheMembersSecretOpensTo(Token);
         // And the token is in no table, envelope, log or span of the install
         await TheTokenIsNowhereInTheInstall(Token);
+    }
+
+    /// <summary>
+    /// The commit identity the provider's answer gave is kept on the connection, where a command's Git will read it, and stands in
+    /// neither the connect's answer nor the list: it is for commits, not for the page.
+    /// </summary>
+    [BobcatSpec]
+    public async Task a_connect_keeps_the_accounts_commit_identity_and_never_answers_it()
+    {
+        // Given a person in an org, whose GitHub answers the token's account and its number
+        await AFamily();
+        GitHubAnswers(200, """{"login": "jeffcj", "id": 583231}""");
+
+        // When the person connects GitHub with the token, and asks for their Git connections
+        await ThePersonConnectsGitHubWith(Token, 200);
+        TheAnswerNamesNoIdentity();
+        await ThePersonAsksForTheirGitConnections();
+
+        // Then the list names no identity either
+        TheAnswerNamesNoIdentity();
+        // And the connection holds the name and the email, and its secret still opens
+        await TheConnectionHoldsTheIdentity("jeffcj", "583231+jeffcj@users.noreply.github.com");
+        await OneConnectionAndOneBlobStandUnderTheCaller();
+        await TheMembersSecretOpensTo(Token);
+    }
+
+    /// <summary>
+    /// What a kind's check answers is not trusted to be a commit identity: the store refuses one that is not, before anything is sealed
+    /// or stored. The control row is an identity it takes.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | identity                 | refused |
+        | usable                   | no      |
+        | a name with a line break | yes     |
+        | an email with a bracket  | yes     |
+        """)]
+    public async Task a_commit_identity_that_cannot_be_used_is_never_stored(string identity, string refused)
+    {
+        // Given a person in an org
+        await AFamily();
+
+        // When a replacement is built with the row's identity
+        await AReplacementIsBuiltWithTheIdentity(identity);
+
+        // Then it is refused, or built for the control, and nothing stands
+        TheIdentityWasRefused(refused == "yes");
+        await TheInstallHoldsConnectionsAndBlobs(0, 0);
     }
 
     /// <summary>
@@ -430,13 +476,57 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             try
             {
                 var store = new ConnectionStore(F.Host.DocumentStore(), TestKeys.None());
-                _ = store.Replacement(await TheOrgAsync(), new PersonId(_people.Jeff), new Meshstead.Plugins.GitHub.GitHubKind(), Login, [], Token, null);
+                _ = store.Replacement(await TheOrgAsync(), new PersonId(_people.Jeff), new Meshstead.Plugins.GitHub.GitHubKind(), Login, [], Token, null, null, null);
             }
             catch (Exception e)
             {
                 _refusal = e;
             }
         });
+
+    [When("a replacement is built with an identity that is {identity}")]
+    public Task AReplacementIsBuiltWithTheIdentity(string identity) =>
+        WhenTracked("a replacement is built with an identity", async () =>
+        {
+            var (name, email) = identity switch
+            {
+                "usable" => ("octocat", "1+octocat@users.noreply.github.com"),
+                "a name with a line break" => ("octo\ncat", "1+octocat@users.noreply.github.com"),
+                "an email with a bracket" => ("octocat", "1+octocat@users.noreply.github.com>"),
+                _ => throw new ArgumentOutOfRangeException(nameof(identity), identity, "no such identity"),
+            };
+            var org = await TheOrgAsync();
+            try
+            {
+                _ = new ConnectionStore(F.Host.DocumentStore(), TestKeys.Present())
+                    .Replacement(org, new PersonId(_people.Jeff), new Meshstead.Plugins.GitHub.GitHubKind(), Login, [], Token, name, email, null);
+            }
+            catch (Exception e)
+            {
+                _refusal = e;
+            }
+        });
+
+    [Then("the identity was refused: {refused}")]
+    public void TheIdentityWasRefused(bool refused) =>
+        ClaimEqual("the refusal", _refusal?.GetType().Name, refused ? nameof(ArgumentException) : null);
+
+    [Then("the answer names no identity")]
+    public void TheAnswerNamesNoIdentity()
+    {
+        Claim(_body is not null, "no answer to read");
+        Claim(_body is null || !_body.Contains("noreply", StringComparison.Ordinal), "the answer names the commit email");
+        Claim(_body is null || !_body.Contains("583231", StringComparison.Ordinal), "the answer names the account's number");
+        Claim(_body is null || !_body.Contains("\"commit", StringComparison.OrdinalIgnoreCase), "the answer has a commit member");
+    }
+
+    [Then("the connection holds the commit name {name} and email {email}")]
+    public async Task TheConnectionHoldsTheIdentity(string name, string email)
+    {
+        var connection = (await RowsAsync<Connection>(c => c.Owner == _people.Jeff)).ShouldHaveSingleItem();
+        ClaimEqual("the commit name", connection.CommitName, name);
+        ClaimEqual("the commit email", connection.CommitEmail, email);
+    }
 
     [Given("an install whose secrets key is not usable")]
     public async Task TheKeylessInstallIsUp()
@@ -546,7 +636,7 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
             null => "",
             var b when b.Contains("couldn't be reached", StringComparison.Ordinal) => "GitHub couldn't be reached. Check that this server can reach github.com and try again.",
             var b when b.Contains("could not be used", StringComparison.Ordinal) => "GitHub's answer could not be used. Try again.",
-            _ => "GitHub didn't accept that token. Make a new fine-grained personal access token and try again.",
+            _ => "GitHub didn't accept that token. Make a new personal access token and try again.",
         });
         Claim(_body is not null && !_body.Contains(Token, StringComparison.Ordinal), "the refusal names the token");
         Claim(_body is null || !_body.Contains("sentence", StringComparison.Ordinal), "the refusal names what the provider sent");
@@ -571,7 +661,7 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ClaimEqual("blobs", (await RowsAsync<SecretBlob>()).Count, blobs);
     }
 
-    [Then("one connection and one blob stand, under the caller, the kind and both catalog origins")]
+    [Then("one connection and one blob stand, under the caller, the kind and all three catalog origins")]
     public async Task OneConnectionAndOneBlobStandUnderTheCaller()
     {
         var connections = await RowsAsync<Connection>(c => c.Owner == _people.Jeff);
@@ -581,7 +671,7 @@ public class GitConnectionSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ClaimEqual("org", connection.OrgId, (await TheOrgAsync()).Value);
         ClaimEqual("kind", connection.Kind, Kind);
         ClaimEqual("account", connection.Account, Login);
-        ThenExactly("origins", connection.Origins, "https://api.github.com:443", "https://github.com:443");
+        ThenExactly("origins", connection.Origins, "https://api.github.com:443", "https://github.com:443", "https://uploads.github.com:443");
         ClaimEqual("blobs", (await RowsAsync<SecretBlob>()).Count, 1);
     }
 

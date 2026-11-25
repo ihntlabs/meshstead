@@ -52,6 +52,8 @@ public sealed class RuntimeImageTests(PodmanFixture podman) : IAsyncLifetime
     [InlineData("""printf '#include <stdio.h>\nint main(void){puts("built");return 0;}\n' > /tmp/t.c && gcc /tmp/t.c -o /tmp/t && /tmp/t""", "built")]
     [InlineData("mise --version", "linux-")]
     [InlineData("socat -V", "socat by ")]
+    [InlineData("gh --version", "gh version 2.105.0")]
+    [InlineData("/usr/local/libexec/meshstead/gh --version", "gh version 2.105.0")]
     [InlineData("node --version", "v24.")]
     [InlineData("python3 --version && git --version && jq --version && curl --version", "Python 3.")]
     public async Task the_image_has_its_toolchains(string command, string expected)
@@ -60,6 +62,39 @@ public sealed class RuntimeImageTests(PodmanFixture podman) : IAsyncLifetime
         var run = await ExecAsync(id, "10001:10001", command);
         run.Exit.ShouldBe(0, run.Describe(command));
         run.Stdout.ShouldContain(expected, Case.Sensitive, run.Describe(command));
+    }
+
+    /// <summary>
+    /// gh is two files, both root's: the wrapper on PATH, which decides only the settings gh runs with, and the real gh beside the other
+    /// helpers. The agent can write neither, nor replace one; and with no account for the command the wrapper says so and exits 4.
+    /// </summary>
+    [Fact]
+    public async Task gh_is_a_wrapper_and_the_real_one_both_roots()
+    {
+        var id = await StartAsync();
+
+        var run = await ExecAsync(id, "10001:10001", """
+command -v gh
+stat -c '%a %U:%G %n' /usr/local/bin/gh /usr/local/libexec/meshstead/gh /usr/local/libexec/meshstead
+head -n 1 /usr/local/bin/gh
+for f in /usr/local/bin/gh /usr/local/libexec/meshstead/gh; do
+  (echo x >> "$f") 2>/dev/null && echo "written $f"
+  mv "$f" "$f.old" 2>/dev/null && echo "moved $f"
+done
+gh pr list
+echo "exit $?"
+""");
+
+        run.Stdout.ShouldBe("""
+/usr/local/bin/gh
+755 root:root /usr/local/bin/gh
+755 root:root /usr/local/libexec/meshstead/gh
+755 root:root /usr/local/libexec/meshstead
+#!/bin/sh
+exit 4
+
+""".ReplaceLineEndings("\n"));
+        run.Stderr.ShouldBe("GitHub isn't available to this command. The person you're answering may not have connected it (Settings > Connections), or this message can't use it. Don't ask for a token here.\n");
     }
 
     /// <summary>

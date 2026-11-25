@@ -124,6 +124,9 @@ public static class ToolsServices
             services.TryAddSingleton<Meshstead.Tools.Git.IGitUpstreamTransport>(sp => new Meshstead.Tools.Git.GuardedGitUpstreamTransport(
                 new GuardedConnector(sp.GetRequiredService<IHostResolver>(), new HashSet<string>(), GuardedConnector.DialAsync,
                     sp.GetRequiredService<GuardFloor>())));
+            // One dialer for the listener and for the redirects the broker follows: one attempt cap per workspace.
+            services.AddSingleton<EgressDialer>();
+            services.TryAddSingleton<Meshstead.Tools.Git.IApiHopTransport, Meshstead.Tools.Git.EgressHopTransport>();
             services.AddSingleton<Meshstead.Tools.Git.GitHttpBroker>();
             services.AddSingleton<EgressListener>();
             services.AddHostedService(sp => sp.GetRequiredService<EgressListener>());

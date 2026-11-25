@@ -638,7 +638,7 @@ public class SandboxClientTests
         }
     }
 
-    // ---------- Protocol 6: the Git-transport preflight ----------
+    // ---------- Protocol 7: the Git-transport preflight ----------
 
     private static readonly RunRequest GitRun = new("git fetch", null, 30, GitTransports: [new GitTransport("github", "github.com")]);
 
@@ -651,26 +651,27 @@ public class SandboxClientTests
     }
 
     /// <summary>
-    /// A run carrying Git transports is refused before any run request when the sandbox predates protocol 6: the client reads
-    /// <c>/status</c> first, and a sandbox below 6 gets the fixed <c>GitUnsupported</c> sentence, never a silently-downgraded
+    /// A run carrying Git transports is refused before any run request when the sandbox predates protocol 7: the client reads
+    /// <c>/status</c> first, and a sandbox below 7 gets the fixed <c>GitUnsupported</c> sentence, never a silently-downgraded
     /// anonymous run. A sandbox so old its status names no protocol reads as 1, and is refused the same way.
     /// </summary>
     [Theory]
+    [InlineData(6)]
     [InlineData(5)]
     [InlineData(1)]
-    public async Task a_git_run_against_a_sandbox_below_6_is_refused_before_any_run_request(int protocol)
+    public async Task a_git_run_against_a_sandbox_below_7_is_refused_before_any_run_request(int protocol)
     {
         var stub = StatusThenRun(protocol);
         var client = Client(stub);
 
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, GitRun, default));
-        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 6 to use a connected Git provider.");
+        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 7 to use a connected Git provider.");
         ex.InnerException.ShouldBeNull();
 
         stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
     }
 
-    /// <summary>A sandbox whose status is old JSON (no protocol member at all) is below 6, and is refused the same way.</summary>
+    /// <summary>A sandbox whose status is old JSON (no protocol member at all) is below 7, and is refused the same way.</summary>
     [Fact]
     public async Task a_git_run_against_a_status_without_a_protocol_is_refused()
     {
@@ -680,14 +681,14 @@ public class SandboxClientTests
         var client = Client(stub);
 
         var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, GitRun, default));
-        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 6 to use a connected Git provider.");
+        ex.Message.ShouldBe("The sandbox is older than the core: update both to protocol 7 to use a connected Git provider.");
         stub.Requests.ShouldHaveSingleItem().Uri.ShouldBe("/v1/status");
     }
 
     [Fact]
-    public async Task a_git_run_against_protocol_6_reads_status_then_runs()
+    public async Task a_git_run_against_protocol_7_reads_status_then_runs()
     {
-        var stub = StatusThenRun(6);
+        var stub = StatusThenRun(7);
         var client = Client(stub);
 
         var result = await client.RunAsync(Workspace, GitRun, default);
@@ -702,7 +703,7 @@ public class SandboxClientTests
     [Fact]
     public async Task a_run_without_git_transports_makes_no_added_status_call()
     {
-        var stub = StatusThenRun(6);
+        var stub = StatusThenRun(7);
         var client = Client(stub);
 
         (await client.RunAsync(Workspace, Run(), default)).Stdout.ShouldBe("done");

@@ -40,8 +40,23 @@ public enum CheckpointState { None, Created, CreatedWhileBusy, Existing, Failed 
 /// A non-secret Git transport descriptor, protocol 6: which provider kind the run's Git transports are for, and that provider's
 /// canonical host. Nothing else - no URL, no path, no credential - and at most eight of them on one run (<see cref="SandboxLimits"/>).
 /// The sandbox derives the environment from the host alone; the kind is carried for validation and matching only.
+/// Protocol 7 added <see cref="SignedHosts"/>, the hosts the core signs this run's API requests for (at most eight, each canonical as the
+/// host is, none of them any descriptor's host), which the sandbox names to the command, and <see cref="CommitName"/> with
+/// <see cref="CommitEmail"/> (both or neither, <see cref="CommitIdentity"/>), which become the command's Git identity. Each is left out of
+/// the JSON when it is not set.
 /// </summary>
-public sealed record GitTransport(string Kind, string Host);
+public sealed record GitTransport(string Kind, string Host,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? SignedHosts = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CommitName = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CommitEmail = null)
+{
+    /// <summary>The kind and the host only: a person's commit name and email are in no printed form.</summary>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Kind = ").Append(Kind).Append(", Host = ").Append(Host);
+        return true;
+    }
+}
 
 /// <summary>
 /// <c>TimeoutSeconds</c> is the request's whole budget: the wait for the workspace, its checkpoint and the command.
@@ -118,11 +133,13 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// route the same way, so the core and the sandbox deploy together (one compose unit) until both are on 5. 6 added the run
 /// request's optional non-secret Git transport descriptors (<see cref="RunRequest.GitTransports"/>): a core of 6 asks a sandbox's
 /// protocol with /status before a run carrying them, and refuses a sandbox below 6 rather than let a private clone downgrade to
-/// anonymous Git; an older sandbox reads the added JSON field as absent, so the core and sandbox deploy together here too.
+/// anonymous Git; an older sandbox reads the added JSON field as absent, so the core and sandbox deploy together here too. 7 added a descriptor's
+/// signed hosts and commit identity (<see cref="GitTransport.SignedHosts"/>), and the framing of a path with its one Host on the egress
+/// socket: a core of 7 refuses a sandbox below 7 a run carrying descriptors, as above, so they deploy together again.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 6;
+    public const int Current = 7;
 }
 
 /// <summary>

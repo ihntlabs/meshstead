@@ -303,6 +303,12 @@ Then edit that user's crontab with `sudo crontab -u meshstead-sandbox -e` (the u
 line at the copy: `30 3 * * *  ~/backup-workspaces.sh >> ~/backup.log 2>&1`. Undo copies are not backed up, and
 neither is a person's machine around `/workspace` (what was installed in it): backups, like an undo, cover `/workspace` only.
 
+**Upgrading to the version with `gh` in the workspace.** Rebuild the runtime image, and with microVMs the machines' root, with
+`deploy/build-runtime.sh`; then start the core and the sandbox together (`docker compose up -d` with both): they speak protocol 7, and a
+core of 7 refuses a connected person's command on an older sandbox rather than run it without the connection. A GitHub connection made
+before this keeps working for Git and for `gh`'s API calls; connect it again for release uploads and for the commit identity. Going back
+to an older version, a connection made or made again on this one can't be read until it is connected again.
+
 **Upgrading to the version where a room's machine is kept.** It ships with the version below it, where the system belongs to
 root: follow that note's steps. This change on its own replaces no machine; the runtime image rebuild those steps ask for replaces
 every machine once, at its next command (what was installed outside `/workspace`, nested container images included, is gone;
@@ -682,30 +688,44 @@ operational data: ids and timings, enough to tell when someone used Meshstead, t
 ## Git through a connected provider
 
 An agent clones, fetches and pushes a private Git repository without the token ever entering the workspace. The person
-the agent is answering, in a shared room as in a private chat, connects the provider in **Settings → Connections**: for GitHub, a fine-grained personal access
-token made in GitHub (Settings → Developer settings → Personal access tokens → Fine-grained tokens). Give it access only
-to the repositories the agent needs: **Contents: Read-only** for clone and fetch, and **Contents: Read and write** when
-push is wanted. The token is stored sealed on the server and never shown again; removing the connection removes it.
+the agent is answering, in a shared room as in a private chat, connects the provider in **Settings → Connections**: for GitHub, a
+personal access token made in GitHub (Settings → Developer settings → Personal access tokens → Fine-grained tokens). Give it only
+the repositories the agent needs, with **Contents** and **Pull requests** (Read and write), **Actions** and **Commit statuses** (Read),
+and **Issues** (Read and write) if wanted; for clone and fetch alone, **Contents: Read-only** is enough. A classic token with `repo`
+works too, but reaches every repository the account can. The token is stored sealed on the server and never shown again; removing the
+connection removes it.
 
 - **Ordinary Git.** Commands run as typed (`git clone https://github.com/owner/repo ...`). The workspace rewrites only the
   transport, to its own proxy; the core attaches the credential to the provider's allowlisted smart-HTTP requests over
   freshly verified TLS. Saved remotes stay `https://`; the token is never in the workspace's files, environment, commands
   or output.
+- **`gh`.** The real `gh` is in every workspace and works as documented, for what the token allows: pull requests, issues, Actions runs
+  and their logs, releases and uploads. It needs no login there: it sends its requests down the workspace's own network socket, and the
+  core signs them for `api.github.com` and `uploads.github.com` only; a `gh` command that asks another host directly (an extension's
+  install, say) is refused. GitHub's download redirects are followed by the core, with no
+  credential. A script can use the same route through the proxy (`curl http://api.github.com:443/...`); `https://` from the workspace is
+  its own and is never signed. A fine-grained token can't call GitHub's Checks API, so `gh pr checks` may be refused where `gh run`
+  works. A caller's own `GH_TOKEN` is left alone, and so is a `gh auth login` of their own while nothing is connected. With no connection,
+  `gh` says where the person connects one and exits 4.
+- **Commits** made by a connected person's command carry their GitHub name and no-reply address, over the repository's and the global
+  setting; `git -c` and `GIT_AUTHOR_*` still win.
 - **The token's scope is the whole grant.** While a command runs, any process in that workspace (another member's too, in
-  a shared room) can use the connection for any repository the token itself reaches. Meshstead does not narrow what the
-  token allows.
+  a shared room) can use the connection for anything the token itself allows. Meshstead does not narrow it: there is no list of
+  operations or repositories. Two people's commands at once in a shared room are both refused until one ends.
 - **What is not covered.** Git LFS is refused while a provider is connected, rather than silently falling back to anonymous
   access. `sudo git` runs without the connection: sudo drops the command's fixed Git environment, so type plain `git` and
   use sudo only for the steps that need it. Public repositories keep working anonymously with no connection at all, and
   every other network rule is unchanged.
-- **The audit.** **Settings → Network activity** records a brokered Git use as the provider, the account, the operation and
-  the repository, with a request count: an attempt the broker made, never proof that Git accepted a ref or a push completed.
+- **The audit.** **Settings → Network activity** records a brokered use as the provider, the account, the operation (fetch, push, API
+  read, API write or GraphQL) and the repository when the request names one, with a request count, and no path, query or body: an attempt the broker made, never proof that Git accepted a ref or a push completed.
   A command's `Network:` line shows the host and the verdict only. Removing the connection stops new uses at once; the
   removal itself is not recorded.
-- **Destructive pushes.** A push the command shows as forced, or as deleting branches or tags (`--delete`, `--mirror`,
-  `--prune`, `:branch`), asks first. The card reads the command's text, so a push inside a script or Git configuration is not
-  seen: protect branches at the provider.
-- **Deployment.** Core and sandbox service move together: the sandbox protocol that carries the non-secret Git transport
+- **What asks first.** A push the command shows as forced, or as deleting branches or tags (`--delete`, `--mirror`, `--prune`,
+  `:branch`); merging with `gh`; deleting with `gh`, and apart from that deleting or archiving a repository; making a repository public with `gh`. The cards read the command's
+  text and are a guard against a mistake, not a wall: a script, an alias, `curl` or a body from a file is not seen, and a plain
+  `git push origin main` needs no card. A token that can push can also merge. Only your provider's branch rules stop that: protect
+  branches there.
+- **Deployment.** Core and sandbox service move together (protocol 7; see the upgrade notes): the sandbox protocol that carries the non-secret Git transport
   descriptors is versioned, and a core ahead of its sandbox refuses the Git run instead of downgrading it. Deploying this
   needs no host change, no TLS-intercepting proxy CA, no host folder mount and no host Git binary: the credential stays in
   core memory and the broker speaks to the provider over verified TLS.
@@ -729,7 +749,7 @@ in use and removed after five idle minutes ("The workspace" below says what each
    `systemctl --user enable --now podman.socket`
 
 4. Build the image agents run in into that user's Podman storage. It is one image for every workspace: Debian 13 with
-   Node 24, Python 3, git, curl, jq, the .NET 10 SDK, pnpm, uv, mise, build tools, ripgrep, sqlite3, socat and `sudo`,
+   Node 24, Python 3, git, `gh`, curl, jq, the .NET 10 SDK, pnpm, uv, mise, build tools, ripgrep, sqlite3, socat and `sudo`,
    about 1.6 GB. Its bases and the SDK are pinned by digest, and the build needs network on the host.
    Its apt sources are `https://`, and it ships the settings a workspace needs as files under `deploy/workspace/`
    (sudoers, apt, npm, pip, the package list's scripts). `npm install -g` works as typed (its global

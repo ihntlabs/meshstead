@@ -128,6 +128,27 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         need.StandingLabel.ShouldBe("Delete everything in the workspace (in your own workspaces, with any agent)");
     }
 
+    /// <summary>
+    /// Merging with gh waits for the asker like any danger: alone in a person's own workspace it may be allowed for the turn or always, for
+    /// that one rule; in a room's it may be allowed for the turn and never always.
+    /// </summary>
+    [Fact]
+    public async Task merging_with_gh_asks_and_is_widened_always_only_in_a_persons_own_workspace()
+    {
+        var fam = await FamilyAsync();
+
+        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("gh pr merge 7 --squash"))).ShouldNotBeNull();
+
+        asked.Reason.ShouldBe("This merges into a branch on the remote.\n\ngh pr merge 7 --squash");
+        Sandbox.Runs.ShouldBeEmpty();
+        var own = (await NeedAsync(await ContextAsync(fam.PJThread, fam.Jeff, fam.Jeff), Command("gh pr merge 7"))).ShouldNotBeNull();
+        (own.TurnKey, own.StandingKey).ShouldBe(("danger:gh-merge", "danger:gh-merge"));
+        own.TurnLabel.ShouldBe("Merge on the remote, for any command in the rest of this reply");
+        own.StandingLabel.ShouldBe("Merge on the remote (in your own workspaces, with any agent)");
+        var room = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command("gh pr merge 7"))).ShouldNotBeNull();
+        (room.TurnKey, room.StandingKey).ShouldBe(("danger:gh-merge", null));
+    }
+
     [Fact]
     public async Task a_command_with_two_dangers_names_both_and_is_widened_only_in_a_persons_own_workspace_when_neither_is_a_floor_rule()
     {
@@ -148,6 +169,20 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var remote = (await NeedAsync(own, Command("git clean -fd && git push origin --delete main"))).ShouldNotBeNull();
         remote.Reason.ShouldStartWith("This can delete branches or tags on the remote.\nThis deletes untracked files.\n\n");
         (remote.TurnKey, remote.StandingKey, remote.StandingLabel).ShouldBe((null, null, null));
+
+        // So are merging, deleting and publishing with gh.
+        foreach (var (gh, reason) in new[]
+                 {
+                     ("gh pr merge 1", "This merges into a branch on the remote."),
+                     ("gh release delete v1", "This deletes something on the remote."),
+                     ("gh repo delete o/r", "This deletes or archives a repository, or can."),
+                     ("gh repo edit --visibility public", "This makes a repository public."),
+                 })
+        {
+            var shared = (await NeedAsync(own, Command(gh + " && git clean -fd"))).ShouldNotBeNull();
+            shared.Reason.ShouldStartWith(reason + "\nThis deletes untracked files.\n\n");
+            (shared.TurnKey, shared.StandingKey, shared.StandingLabel).ShouldBe((null, null, null), gh);
+        }
 
         // Two ordinary dangers in his own workspace: the card offers what a one-danger card does, for the two together.
         const string tidy = "git reset --hard && git clean -fd";

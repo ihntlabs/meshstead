@@ -5,8 +5,9 @@ namespace Meshstead.Sandbox;
 
 /// <summary>
 /// One proxy request head from a workspace's forwarder: <c>CONNECT host:port HTTP/1.x</c> (a tunnel), or an absolute-form plain-http
-/// request (<c>GET http://host[:port]/... HTTP/1.x</c>), which the service only frames for the core to refuse. Only the request line is read;
-/// the header lines are passed over unread. <see cref="Head"/> is the head's bytes, its blank line included, and <see cref="After"/> the bytes
+/// request (<c>GET http://host[:port]/... HTTP/1.x</c>), which the service only frames for the core to decide on, or a path with its one
+/// <c>Host</c> (<c>GET /... HTTP/1.1</c>, what a client sends down the egress socket itself), which is framed as plain HTTP for that host on
+/// 443. Only the request line is read, and for a path the header lines' names and the <c>Host</c>; the rest is passed over unread. <see cref="Head"/> is the head's bytes, its blank line included, and <see cref="After"/> the bytes
 /// the workspace had already sent behind it, which are not read at all: they belong to the tunnel.
 /// </summary>
 internal sealed record ProxyRequest(EgressKind Kind, string Host, int Port, ReadOnlyMemory<byte> Head, ReadOnlyMemory<byte> After)
@@ -58,7 +59,9 @@ internal sealed record ProxyRequest(EgressKind Kind, string Host, int Port, Read
     /// one space between them, of printable ASCII, and the version <c>HTTP/1.1</c> or <c>HTTP/1.0</c>:
     /// <list type="bullet">
     /// <item><c>CONNECT host:port</c>, the port in digits from 1 to 65535 with no leading zero;</item>
-    /// <item>any other method, all capitals, with an <c>http://</c> target; its port as above, or 80.</item>
+    /// <item>any other method, all capitals, with an <c>http://</c> target; its port as above, or 80;</item>
+    /// <item>any other method, all capitals, with a path (one leading slash) over <c>HTTP/1.1</c>, and exactly one <c>Host</c> header, a name
+    /// with no port or <c>:443</c>: that host, on 443.</item>
     /// </list>
     /// The host is a name of letters, digits, <c>.</c>, <c>-</c> and <c>_</c>, or an IPv6 literal in brackets, at most
     /// <see cref="EgressWire.MaxHostLength"/>: so no userinfo (<c>@</c>), no space, no percent sign and no path ever reaches the core.
@@ -82,6 +85,11 @@ internal sealed record ProxyRequest(EgressKind Kind, string Host, int Port, Read
         {
             (authority, defaultPort, kind) = (target, null, EgressKind.Connect);
         }
+        else if (target.StartsWith('/'))
+        {
+            if (target.StartsWith("//", StringComparison.Ordinal) || parts[2] != "HTTP/1.1") return null;
+            return TryHostHeader(span[(lineEnd + 2)..], out var named) ? new ProxyRequest(EgressKind.Http, named, 443, head, after) : null;
+        }
         else
         {
             const string scheme = "http://";
@@ -91,6 +99,31 @@ internal sealed record ProxyRequest(EgressKind Kind, string Host, int Port, Read
             (authority, defaultPort, kind) = (stop < 0 ? rest : rest[..stop], 80, EgressKind.Http);
         }
         return TryAuthority(authority, defaultPort, out var host, out var port) ? new ProxyRequest(kind, host, port, head, after) : null;
+    }
+
+    // The one Host of an origin-form head's header lines, which end in the head's blank line. Every line must be a name, a colon and a value
+    // with no control character but a tab, and none may be folded, so what this reads as the host is what any reader does.
+    private static bool TryHostHeader(ReadOnlySpan<byte> lines, out string host)
+    {
+        host = "";
+        while (true)
+        {
+            var end = lines.IndexOf("\r\n"u8);
+            if (end < 0) return false;
+            if (end == 0) return host.Length > 0;
+            var line = lines[..end];
+            lines = lines[(end + 2)..];
+            foreach (var b in line)
+                if (b is < 0x20 and not (byte)'\t' or 0x7F) return false;
+            var colon = line.IndexOf((byte)':');
+            if (colon <= 0) return false;
+            foreach (var b in line[..colon])
+                if (b is <= 0x20 or > 0x7E) return false;
+            if (!Ascii.EqualsIgnoreCase(line[..colon], "host"u8)) continue;
+            if (host.Length > 0) return false;
+            var value = Encoding.Latin1.GetString(line[(colon + 1)..]).Trim(' ', '\t');
+            if (value.StartsWith('[') || !TryAuthority(value, 443, out host, out var port) || port != 443) return false;
+        }
     }
 
     private static bool TryAuthority(string authority, int? defaultPort, out string host, out int port)

@@ -85,6 +85,35 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         TheGitUsesAndTheLeftOutAreNamedExactly();
     }
 
+    /// <summary>
+    /// Each operation is said in the page's own words, and a use whose request named no repository answers an empty one: the page leaves
+    /// that part out.
+    /// </summary>
+    [BobcatTheory]
+    [BobcatExamples("""
+        | operation | says      |
+        | Fetch     | fetch     |
+        | Push      | push      |
+        | ApiRead   | API read  |
+        | ApiWrite  | API write |
+        | GraphQl   | GraphQL   |
+        """)]
+    public async Task the_block_says_each_operation_in_the_pages_words(string operation, string says)
+    {
+        // Given an org with an admin and members A and B
+        await AnOrgWithAnAdminAndMembersAAndB();
+        // And a shared room S of A and B, with a chat
+        await ASharedRoomSOfAAndBWithAChat();
+        // And a row of S's with a use of the row's operation that named no repository
+        await ARowOfSWithAUseThatNamedNoRepository(operation);
+
+        // When A reads their network activity
+        await ThePersonReads("A");
+
+        // Then the block names the use in those words, with no repository
+        TheOneGitUseIs($"github jeffcj '' {says} 4");
+    }
+
     /// <summary>A row written before the Git fields existed answers with an empty list and zero: the block says nothing about Git.</summary>
     [BobcatSpec]
     public async Task a_row_written_before_git_fields_exists_answers_with_no_git_use()
@@ -209,7 +238,7 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Claim(connection.Admit(EgressKind.Http, _kind.GitHost, 443, overRate: false, maxOpen: 64) is null,
             "the brokered connection was let through");
         Claim(connection.Open() == EgressAnswer.Ok, "the brokered connection opened");
-        using var request = new HttpRequestMessage();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{_kind.GitHost}/octocat/hello/info/refs");
         Claim(connection.Sign(request), "the gate signed the brokered request");
         Claim(request.Headers.Authorization is not null, "the signature attached the credential");
         connection.GitUsed("octocat/hello", operation);
@@ -250,6 +279,23 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ];
         row.MoreGitUses = 3;
         await StoreAsync(row);
+    }
+
+    [Given("a row of S's with a use of {operation} that named no repository")]
+    public async Task ARowOfSWithAUseThatNamedNoRepository(string operation)
+    {
+        var row = Stored($"room:{_room}", F.Clock.GetUtcNow().AddMinutes(-1));
+        row.GitUses = [new GitUse("github", Guid.NewGuid(), "jeffcj", "", Enum.Parse<GitOperation>(operation), 4)];
+        await StoreAsync(row);
+    }
+
+    [Then("the block's one Git use is {use}")]
+    public void TheOneGitUseIs(string use)
+    {
+        using var answer = JsonDocument.Parse(_text);
+        var uses = answer.RootElement.GetProperty("blocks")[0].GetProperty("gitUses");
+        ThenExactly("Git uses", uses.EnumerateArray().Select(u =>
+            $"{u.GetProperty("kind").GetString()} {u.GetProperty("account").GetString()} '{u.GetProperty("repository").GetString()}' {u.GetProperty("operation").GetString()} {u.GetProperty("requests").GetInt32()}"), use);
     }
 
     [Given("a row of S's written before the Git fields existed")]

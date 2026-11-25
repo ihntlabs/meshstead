@@ -29,10 +29,10 @@ The sandbox backend you will meet most is described in
   (`https://wolverinefx.net/llms-full.txt`, `https://martendb.io/llms-full.txt`). One HTTP endpoint per file, pure-function
   handlers (load, validate, handle), declarative persistence where it fits, no injected `IDocumentSession` for a read an
   attribute can do. Existing endpoints under `src/Meshstead.Web/` are the house style; copy their shape.
-- A test that cannot fail on the bug it is named for is a finding, not a nit. For every new test row, make the production
-  line it guards wrong (a mutation), run the test, see it RED, restore the line, see it green. Full proofs for rows about
-  locking, persistence, privacy or security; a sample for plain code. Do the mutation as one change per run, and verify the
-  restore (compare a checksum), never leave a mutated file behind.
+- Keep tests proportionate: test what could really break, one or two cases per rule. A weak test is a finding only where it guards
+  secrets, privacy, authorization, persistence or concurrency; elsewhere it is a nit. Fix one by tightening or deleting it, not by
+  adding more. Mutation proofs (make the line wrong, see red, restore, compare a checksum) are for those areas; for plain code try
+  one or two, and note a surviving mutant instead of adding a row for it. (Owner, 2026-11-24.)
 - Self-hosting must stay simple (one compose stack, an installer, a doctor). Avoid new concepts; one primitive over special
   cases. A review must also ask what can be deleted.
 - Neutral words in product text and code: org, circle, room, person, team. Never "household".

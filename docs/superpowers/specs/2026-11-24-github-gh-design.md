@@ -1,7 +1,6 @@
 # Meshstead: `gh` in the workspace, signed by the core (design)
 
-Status: written for owner approval, 2026-11-24; a second reader checked it against the code and this is the revision after.
-Not approved, not built. Builds on
+Status: approved by the owner, 2026-11-24 (PR #191); built on branch `feat/github-gh`, not deployed. Builds on
 `2026-11-23-credential-brokered-git-design.md` ("the Git design"), whose rules hold unless this page changes one.
 
 ## Why
@@ -107,7 +106,9 @@ GitHub answers log and artifact downloads with a redirect to a signed address el
 follows up to three redirects itself, each to `https` on port 443. Each hop to a host that is not signed is sent with no credential
 and no workspace header but `Accept`, `Accept-Encoding` and `Range`, and passes the ordinary egress decision for that host: the
 org's switch, the rate and open limits, the key-in-host rule, the address floor, and a row in the record. A hop to a signed host is
-checked and signed afresh. A refused hop is a fixed 502. Other methods get the redirect unfollowed.
+checked and signed afresh, but a chain that has left the signed hosts is never signed again: such a hop is refused. A hop counts for
+its own request's commands alone, not for one that opened since, and is refused once that request is cut. (Both: owner, 2026-11-24,
+after the review of Tasks 1 to 5.) A refused hop is a fixed 502. Other methods get the redirect unfollowed.
 
 A request over the socket to any other host is refused as plain HTTP is today. One to `github.com` is admitted to the Git broker
 and refused there, since Git's own rules take only the proxy's form; it is never signed.
@@ -146,13 +147,14 @@ one person's command does not commit as another by accident; `git -c` and `GIT_A
 ### Cards
 
 More rules in the danger table, each with its own id, reading the command's text as today. "Always allow" is offered as it is for
-every danger rule: in a person's own workspace, never in a shared room. All three join `NeverTogether`: sharing a command with
+every danger rule: in a person's own workspace, never in a shared room. All four join `NeverTogether`: sharing a command with
 another danger, they ask each time.
 
 | Rule | Asks for |
 |---|---|
 | `gh-merge` | `gh pr merge`; `gh api` to a path ending in `/merge`, `/merge-async` or `/merges`; `gh api graphql` naming a merge mutation |
-| `gh-delete` | a `gh` subcommand `delete` (repository, release, issue, run, secret, ...); `gh pr close --delete-branch`; `gh api` with `DELETE`; `gh repo archive`. `gh pr merge --delete-branch` is `gh-merge` alone |
+| `gh-delete` | a `gh` subcommand that deletes one thing (release, issue, run, secret, ...); `gh pr close --delete-branch`. `gh pr merge --delete-branch` is `gh-merge` alone |
+| `gh-delete-repo` | `gh repo delete`; `gh repo archive`; `gh api` with `DELETE`, which may name a repository. Apart from `gh-delete` so that an "always allow" for a small delete never covers it (owner, 2026-11-24) |
 | `gh-public` | making a repository public: `gh repo edit --visibility public`, `gh repo create --public`, the `gh api` form |
 
 They are a guard against a mistake, not a wall. A script, an alias, `curl`, or a body from a file is not seen. And a plain

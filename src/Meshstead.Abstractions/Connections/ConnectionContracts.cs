@@ -12,7 +12,7 @@ namespace Meshstead.Connections;
 /// </summary>
 public interface IConnectionKind
 {
-    /// <summary>The kind's id, such as <c>fastmail</c>: stored on the connection, the values <c>ask_for_secret</c> takes for its <c>service</c>, and the key tools ask for.</summary>
+    /// <summary>The kind's id, such as <c>fastmail</c>: stored on the connection, and the key tools ask for.</summary>
     string Id { get; }
 
     /// <summary>The name the card, My connections and every sentence the agent gets use.</summary>
@@ -76,6 +76,13 @@ public interface IGitConnectionKind : IConnectionKind
     /// <summary>How the broker attaches the stored credential to an admitted Git request. The core constructs it from the stored
     /// account and secret; the kind never holds the secret.</summary>
     GitConnectionAuth GitAuthentication { get; }
+
+    /// <summary>
+    /// The provider's API hosts the core also signs for (with Bearer), such as <c>api.example.com</c>: each canonical as
+    /// <see cref="GitHost"/> is, among the kind's <see cref="IConnectionKind.Hosts"/> (so a connection records it), no kind's
+    /// <see cref="GitHost"/> and no other kind's API host. Empty for a provider whose API is not signed for.
+    /// </summary>
+    IReadOnlyList<string> ApiHosts => [];
 }
 
 /// <summary>How the Git broker attaches a stored credential to an admitted request.</summary>
@@ -85,10 +92,12 @@ public enum GitConnectionAuth
     BasicAccountPassword,
 }
 
-/// <summary>The answer of <see cref="IConnectionKind.CheckAsync"/>: exactly one of the two is set.</summary>
+/// <summary>The answer of <see cref="IConnectionKind.CheckAsync"/>: exactly one of the account and the problem is set.</summary>
 /// <param name="Account">What to show for the connection (an address, a name): set when the candidate was accepted.</param>
 /// <param name="Problem">The sentence for the person: set when it was not.</param>
-public sealed record ConnectionCheck(string? Account, string? Problem);
+/// <param name="CommitName">The name Git records on a commit made with this connection; null when the service gives none.</param>
+/// <param name="CommitEmail">The email Git records with it; null when the service gives none.</param>
+public sealed record ConnectionCheck(string? Account, string? Problem, string? CommitName = null, string? CommitEmail = null);
 
 /// <summary>
 /// The only way a tool reaches a connection: the call's own speaker, this kind. It takes no person, id or context, so a tool cannot

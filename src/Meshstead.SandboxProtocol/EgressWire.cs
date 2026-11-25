@@ -74,6 +74,11 @@ public enum EgressRefusal
     /// The broker (not this gate) makes this refusal.
     /// </summary>
     GitRefused,
+    /// <summary>
+    /// A brokered connection carried a request to a provider's API that is not one the broker signs: nothing was forwarded. The broker
+    /// makes this refusal.
+    /// </summary>
+    ApiRefused,
 }
 
 /// <summary>
@@ -225,6 +230,7 @@ public static class EgressWire
             EgressRefusal.GitUnavailable => "git credentials are unavailable; reconnect in Settings > Connections",
             EgressRefusal.GitAmbiguous => "another command makes the git credential ambiguous; try again when it ends",
             EgressRefusal.GitRefused => "the request is not an allowlisted Git smart-HTTP operation",
+            EgressRefusal.ApiRefused => "the request is not one the signed route takes",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

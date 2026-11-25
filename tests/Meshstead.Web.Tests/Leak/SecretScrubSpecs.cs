@@ -521,7 +521,7 @@ public class SecretScrubSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Origin.TryParse("http://192.168.1.40:8123", out var origin).ShouldBeTrue();
         await using var scope = F.Host.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ConnectionStore>().SaveAsync(new OrgId(Guid.NewGuid()), new PersonId(Guid.NewGuid()),
-            new HomeAssistantKind(), "Home", [origin], token, CancellationToken.None);
+            new HomeAssistantKind(), "Home", [origin], token, null, null, CancellationToken.None);
     }
 
     [Given("a private chat whose agent may run commands")]

@@ -336,7 +336,7 @@ public class SandboxApiTests
 
     /// <summary>
     /// OLD: <see cref="ProtocolFourCore"/>, a fixture carrying the deleted protocol-4 client's exact fingerprint semantics.
-    /// CURRENT: the protocol-6 host. The old core's fingerprint request against it gets the missing route's 404, reads it
+    /// CURRENT: the protocol-7 host. The old core's fingerprint request against it gets the missing route's 404, reads it
     /// as "no fingerprint", and carries on - no exception, no hash - which is what degrades its turn to unmeasured.
     /// </summary>
     [Fact]
@@ -352,7 +352,7 @@ public class SandboxApiTests
 
     /// <summary>
     /// The fixture is the old client, not a stand-in that returns null: against answers a protocol-4 sandbox gave, it keeps a
-    /// valid hash, drops what is not one, and reads a 404 as none. Against a protocol-6 host its null is therefore the host's.
+    /// valid hash, drops what is not one, and reads a 404 as none. Against a protocol-7 host its null is therefore the host's.
     /// </summary>
     [Fact]
     public async Task the_old_core_fixture_reads_a_route_that_answers_the_old_way()
@@ -682,6 +682,47 @@ public class SandboxApiTests
         using var ok = await PostRun(Client(host), $$"""{"command":"git fetch","timeoutSeconds":30,"gitTransports":[{{eight}}]}""");
         ok.StatusCode.ShouldBe(HttpStatusCode.OK);
         runner.OnlyRun.ExtraEnvironment![0].ShouldBe("GIT_CONFIG_COUNT=8");
+    }
+
+    /// <summary>Protocol 7: a descriptor's signed hosts and commit identity reach the runner as the rest of the fixed environment.</summary>
+    [Fact]
+    public async Task a_descriptors_signed_hosts_and_identity_reach_the_runner_in_the_fixed_environment()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var response = await PostRun(Client(host),
+            """{"command":"gh pr list","timeoutSeconds":30,"gitTransports":[{"kind":"github","host":"github.com","signedHosts":["api.github.com"],"commitName":"octocat","commitEmail":"1+octocat@x.test"}]}""");
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        runner.OnlyRun.ExtraEnvironment.ShouldBe(
+        [
+            "GIT_CONFIG_COUNT=3",
+            "GIT_CONFIG_KEY_0=url.http://github.com:443/.insteadOf",
+            "GIT_CONFIG_VALUE_0=https://github.com/",
+            "GIT_CONFIG_KEY_1=user.name",
+            "GIT_CONFIG_VALUE_1=octocat",
+            "GIT_CONFIG_KEY_2=user.email",
+            "GIT_CONFIG_VALUE_2=1+octocat@x.test",
+            "GIT_TERMINAL_PROMPT=0",
+            "MESHSTEAD_SIGNED_HOSTS=api.github.com",
+        ]);
+    }
+
+    [Theory]
+    [InlineData("\"signedHosts\":[\"api..github.com\"]", "A Git transport's signed host is not a canonical host.")]
+    [InlineData("\"signedHosts\":[null]", "A Git transport's signed host is not a canonical host.")]
+    [InlineData("\"commitName\":\"octocat\"", "A Git transport's commit identity is not usable.")]
+    [InlineData("\"commitName\":\"octo\\ncat\",\"commitEmail\":\"a@b\"", "A Git transport's commit identity is not usable.")]
+    public async Task a_bad_signed_host_or_identity_is_the_fixed_400_before_anything_runs(string members, string title)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+
+        using var response = await PostRun(Client(host),
+            "{\"command\":\"gh pr list\",\"timeoutSeconds\":30,\"gitTransports\":[{\"kind\":\"github\",\"host\":\"github.com\"," + members + "}]}");
+        response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Problem(response)).Title.ShouldBe(title);
+        runner.Runs.ShouldBeEmpty();
     }
 
     [Fact]
@@ -1313,13 +1354,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_6()
+    public async Task status_reports_protocol_7()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(6);
+        status!.Protocol.ShouldBe(7);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 

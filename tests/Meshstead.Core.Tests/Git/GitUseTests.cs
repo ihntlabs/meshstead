@@ -219,7 +219,7 @@ public sealed class GitUseTests
         using var connection = gate.Register(Egress.EgressHarness.Person);
         connection.Admit(EgressKind.Http, Host, 443, overRate: false, maxOpen: 64).ShouldBeNull();
         connection.Open().ShouldBe(EgressAnswer.Ok);
-        using var request = new HttpRequestMessage();
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{Host}/octocat/repo-00/info/refs");
         connection.Sign(request).ShouldBeTrue();
 
         for (var i = 0; i < 32; i++) connection.GitUsed($"octocat/repo-{i:D2}", GitOperation.Fetch);
@@ -237,6 +237,63 @@ public sealed class GitUseTests
             .ShouldBe(new GitUse(Kind.Id, id, Account, "octocat/repo-00", GitOperation.Fetch, 2));
         window.Record.GitUses.Count.ShouldBe(32);
         window.Record.MoreGitUses.ShouldBe(2);
+    }
+
+    /// <summary>The five operations are each their own entry, and a request that names no repository is kept with an empty one.</summary>
+    [Fact]
+    public async Task the_five_operations_aggregate_apart_and_no_repository_is_kept_as_empty()
+    {
+        var gate = Gate();
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenAsync(Egress.EgressHarness.Person, Egress.EgressHarness.Org, Egress.EgressHarness.Private,
+            ResolvedGit(id, Secret), CancellationToken.None);
+        using var connection = gate.Register(Egress.EgressHarness.Person);
+        connection.Admit(EgressKind.Http, Host, 443, overRate: false, maxOpen: 64).ShouldBeNull();
+        connection.Open().ShouldBe(EgressAnswer.Ok);
+
+        foreach (var operation in Enum.GetValues<GitOperation>())
+        {
+            connection.GitUsed("octo/repo", operation);
+            connection.GitUsed("octo/repo", operation);
+            connection.GitUsed(null, operation);
+        }
+
+        window.Record.GitUses.ShouldBe(
+        [
+            new GitUse(Kind.Id, id, Account, "octo/repo", GitOperation.Fetch, 2),
+            new GitUse(Kind.Id, id, Account, "", GitOperation.Fetch, 1),
+            new GitUse(Kind.Id, id, Account, "octo/repo", GitOperation.Push, 2),
+            new GitUse(Kind.Id, id, Account, "", GitOperation.Push, 1),
+            new GitUse(Kind.Id, id, Account, "octo/repo", GitOperation.ApiRead, 2),
+            new GitUse(Kind.Id, id, Account, "", GitOperation.ApiRead, 1),
+            new GitUse(Kind.Id, id, Account, "octo/repo", GitOperation.ApiWrite, 2),
+            new GitUse(Kind.Id, id, Account, "", GitOperation.ApiWrite, 1),
+            new GitUse(Kind.Id, id, Account, "octo/repo", GitOperation.GraphQl, 2),
+            new GitUse(Kind.Id, id, Account, "", GitOperation.GraphQl, 1),
+        ]);
+        window.Record.MoreGitUses.ShouldBe(0);
+    }
+
+    /// <summary>The bound holds for an API's entries as for Git's: the 33rd unique one is counted, never kept.</summary>
+    [Fact]
+    public async Task the_thirty_third_unique_api_entry_is_overflow()
+    {
+        var gate = Gate();
+        var id = Guid.NewGuid();
+        using var window = await gate.OpenAsync(Egress.EgressHarness.Person, Egress.EgressHarness.Org, Egress.EgressHarness.Private,
+            ResolvedGit(id, Secret), CancellationToken.None);
+        using var connection = gate.Register(Egress.EgressHarness.Person);
+        connection.Admit(EgressKind.Http, Host, 443, overRate: false, maxOpen: 64).ShouldBeNull();
+        connection.Open().ShouldBe(EgressAnswer.Ok);
+
+        for (var i = 0; i < 31; i++) connection.GitUsed($"octo/repo-{i:D2}", GitOperation.ApiRead);
+        connection.GitUsed(null, GitOperation.GraphQl);
+        connection.GitUsed(null, GitOperation.ApiWrite);
+        connection.GitUsed(null, GitOperation.ApiWrite);
+
+        window.Record.GitUses.Count.ShouldBe(32);
+        window.Record.GitUses[^1].Operation.ShouldBe(GitOperation.GraphQl);
+        window.Record.MoreGitUses.ShouldBe(1);
     }
 
     /// <summary>

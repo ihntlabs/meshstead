@@ -297,8 +297,8 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     [BobcatTheory]
     [BobcatExamples("""
         | situation                                  | answer                                                                                                           |
-        | the speaker has not connected one          | You haven't connected Home Assistant. Call ask_for_secret with service "home_assistant" to ask for it.          |
-        | its record was edited since it was saved   | Your Home Assistant connection can't be read any more. Call ask_for_secret with service "home_assistant" to connect it again. |
+        | the speaker has not connected one          | You haven't connected Home Assistant. Connect it in Settings > Connections.                                     |
+        | its record was edited since it was saved   | Your Home Assistant connection can't be read any more. Connect it in Settings > Connections.                    |
         """)]
     public async Task a_connection_that_is_not_usable_says_why(string situation, string answer)
     {
@@ -578,6 +578,6 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Origin.TryParse(origin, out var o).ShouldBeTrue(origin);
         await using var scope = F.Host.Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<ConnectionStore>().SaveAsync(new OrgId(_org), new PersonId(member), new HomeAssistantKind(), "Home",
-            [o], token, CancellationToken.None);
+            [o], token, null, null, CancellationToken.None);
     }
 }

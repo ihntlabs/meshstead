@@ -39,6 +39,8 @@
          broker transport, and the contract both backends run. -->
     <Compile Include="..\Shared\TestCertificates.cs" Link="Shared\TestCertificates.cs" />
     <Compile Include="..\Shared\TestGitServer.cs" Link="Shared\TestGitServer.cs" />
+    <Compile Include="..\Shared\TestGitHubApi.cs" Link="Shared\TestGitHubApi.cs" />
+    <Compile Include="..\Shared\GhSandboxContract.cs" Link="Shared\GhSandboxContract.cs" />
     <Compile Include="..\Shared\GitBrokerRig.cs" Link="Shared\GitBrokerRig.cs" />
     <Compile Include="..\Shared\GitSandboxContract.cs" Link="Shared\GitSandboxContract.cs" />
   </ItemGroup>

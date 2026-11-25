@@ -77,6 +77,19 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
         resolver.Lookups.ShouldBe(["self.test", "pypi.test"]);
     }
 
+    /// <summary>The broker the host builds follows an API's redirects, through the production hop transport and the gate's one dialer.</summary>
+    [Fact]
+    public async Task the_host_builds_the_broker_with_the_gates_dialer_and_the_production_hop_transport()
+    {
+        await using var host = await StartHost(FreePort(), new Names(), EgressDial.Tcp);
+
+        var broker = host.Services.GetRequiredService<Meshstead.Tools.Git.GitHttpBroker>();
+        broker.FollowsRedirects.ShouldBeTrue();
+        host.Services.GetRequiredService<Meshstead.Tools.Git.IApiHopTransport>().ShouldBeOfType<Meshstead.Tools.Git.EgressHopTransport>();
+        // One dialer, so one attempt cap per workspace: a hop spends what the listener's connections spend.
+        broker.Dialer.ShouldBeSameAs(host.Services.GetRequiredService<EgressListener>().Dialer);
+    }
+
     /// <summary>
     /// The org's switch, for a private chat and a shared room alike (the room's kind is not read); a room that is missing, of another org
     /// or being deleted, and a missing org, read as off.

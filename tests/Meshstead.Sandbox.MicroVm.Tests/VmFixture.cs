@@ -191,6 +191,26 @@ internal sealed class VmRig : IAsyncDisposable
     public Task<RunResult> RunAsync(string key, string command, int seconds = 60, string? stdin = null, CancellationToken ct = default) =>
         Runner.RunAsync(new RunSpec(key, ["bash", "--noprofile", "--norc", "-c", command], stdin, TimeSpan.FromSeconds(seconds), 1_000_000, null), ct);
 
+    /// <summary>A shell script as root in the machine started last, as the host itself reaches a guest: its stdout.</summary>
+    public async Task<string> RootAsync(string script)
+    {
+        var (spec, vmm) = Launcher.Spawns[^1];
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await using var pending = await GuestClient.PrepareExecAsync(spec.Folders.VsockSocket, vmm.Secret, ExecUser.Root, ["/bin/sh", "-c", script], AgentMachine.Env, deadline.Token);
+        await using var session = await pending.StartAsync(deadline.Token);
+        try { await session.CloseStdinAsync(deadline.Token); } catch (IOException) { }
+        var stdout = new MemoryStream();
+        var buffer = new byte[65536];
+        while (true)
+        {
+            var read = await session.ReadAsync(buffer, deadline.Token);
+            if (read.Stream == ExecStream.End) break;
+            if (read.Stream == ExecStream.Stdout) stdout.Write(buffer, 0, read.Count);
+        }
+        await session.ExitCodeAsync(deadline.Token);
+        return System.Text.Encoding.UTF8.GetString(stdout.ToArray());
+    }
+
     public async ValueTask DisposeAsync()
     {
         await Runner.StopAsync(CancellationToken.None);

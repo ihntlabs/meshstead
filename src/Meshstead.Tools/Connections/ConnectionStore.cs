@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Sandbox.Protocol;
 using Wolverine.Marten;
 
 namespace Meshstead.Connections;
@@ -24,15 +25,15 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     /// <c>https://{host}:443</c> (<paramref name="origins"/> must then be empty), or, for a kind that asks for an address, exactly the one
     /// origin given, which must be as <see cref="Origin.TryParse"/> writes it.
     /// </summary>
-    /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical.</exception>
+    /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical; or the commit name or email is not one (<see cref="CommitIdentity"/>).</exception>
     /// <exception cref="InvalidOperationException">There is no secrets key, or one of a catalog kind's hosts is not a host.</exception>
     /// <exception cref="ConnectionRaceException">The same person's connection of the kind was saved at the same moment, and that one won.</exception>
     public async Task<Connection> SaveAsync(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
-        CancellationToken ct)
+        string? commitName, string? commitEmail, CancellationToken ct)
     {
         // The candidate is prepared and sealed before any session opens: what the store can refuse (a bad kind, secret or
         // origins, no key) is refused without the database being asked anything, exactly as this method always behaved.
-        var prepared = Prepare(org, owner, kind, account, origins, secret);
+        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail);
         await using var session = store.LightweightSession();
         var earlier = await session.Query<Connection>()
             .Where(c => c.OrgId == org.Value && c.Owner == owner.Value && c.Kind == kind.Id)
@@ -56,29 +57,33 @@ public sealed class ConnectionStore(IDocumentStore store, SecretKey key)
     /// transaction (an endpoint returns it, <see cref="SaveAsync"/> executes it). Everything <see cref="SaveAsync"/> checks and
     /// seals is checked and sealed here, so the two never disagree, and the candidate is prepared before the earlier row is read.
     /// </summary>
-    /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical.</exception>
+    /// <exception cref="ArgumentException">The origins do not fit the kind, or one is not canonical; or the commit name or email is not one (<see cref="CommitIdentity"/>).</exception>
     /// <exception cref="InvalidOperationException">There is no secrets key, or one of a catalog kind's hosts is not a host.</exception>
     public ConnectionChange Replacement(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
-        Connection? earlier)
+        string? commitName, string? commitEmail, Connection? earlier)
     {
-        var prepared = Prepare(org, owner, kind, account, origins, secret);
+        var prepared = Prepare(org, owner, kind, account, origins, secret, commitName, commitEmail);
         return new ConnectionChange(prepared.Connection, earlier?.Id, prepared.Op(earlier));
     }
 
     // Everything a save can be refused for, checked and sealed with no database in sight: what SaveAsync and Replacement share,
     // so the two never disagree about what a candidate is. Throws exactly what SaveAsync always threw, before it asks anything.
-    private Prepared Prepare(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret)
+    private Prepared Prepare(OrgId org, PersonId owner, IConnectionKind kind, string account, IReadOnlyList<Origin> origins, string secret,
+        string? commitName, string? commitEmail)
     {
         ArgumentNullException.ThrowIfNull(kind);
         ArgumentNullException.ThrowIfNull(account);
         ArgumentException.ThrowIfNullOrEmpty(secret);
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no connection can be stored.");
+        // What a kind's check answered is what Git will be told, so it is checked here as the sandbox checks it again.
+        if (commitName is not null && !CommitIdentity.IsName(commitName)) throw new ArgumentException("The commit name is not usable.", nameof(commitName));
+        if (commitEmail is not null && !CommitIdentity.IsEmail(commitEmail)) throw new ArgumentException("The commit email is not usable.", nameof(commitEmail));
         var recorded = OriginsOf(kind, origins);
 
         var connection = new Connection
         {
             Id = Guid.NewGuid(), OrgId = org.Value, Owner = owner.Value, Kind = kind.Id, Account = account, Origins = recorded,
-            SecretBlobId = Guid.NewGuid(), ConnectedAt = DateTimeOffset.UtcNow,
+            CommitName = commitName, CommitEmail = commitEmail, SecretBlobId = Guid.NewGuid(), ConnectedAt = DateTimeOffset.UtcNow,
         };
         var sealedSecret = SecretBox.Seal(secret, connection.Bind(), key);
         var blob = new SecretBlob

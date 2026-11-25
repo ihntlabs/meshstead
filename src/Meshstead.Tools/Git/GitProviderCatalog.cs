@@ -5,7 +5,7 @@ namespace Meshstead.Tools.Git;
 
 /// <summary>
 /// The Git broker's provider catalog: every registered connection kind that is a Git provider (<see cref="IGitConnectionKind"/>),
-/// validated once here and found by kind id or Git host. The core is provider-neutral - the catalog is what a later task's broker
+/// validated once here and found by kind id, Git host or API host. The core is provider-neutral - the catalog is what a later task's broker
 /// resolves through - so a provider's setup lives only in its plugin and the catalog asks a kind for nothing but the descriptor:
 /// not even a display name.
 /// </summary>
@@ -33,6 +33,24 @@ public sealed class GitProviderCatalog
             throw new InvalidOperationException(
                 $"The Git host \"{group.Key}\" is registered twice: by {string.Join(" and by ", group.Select(k => k.GetType().FullName))}.");
 
+        foreach (var kind in git)
+        foreach (var host in kind.ApiHosts)
+        {
+            if (!GitHost.IsCanonical(host))
+                throw new InvalidOperationException(
+                    $"The Git connection kind {kind.GetType().FullName} names the API host \"{host}\", which is not a canonical host (GitHost.IsCanonical).");
+            if (!kind.Hosts.Contains(host, StringComparer.Ordinal))
+                throw new InvalidOperationException(
+                    $"The Git connection kind {kind.GetType().FullName} signs for the API host \"{host}\", which is not one of its hosts, so no connection of it would record that host.");
+            if (git.FirstOrDefault(k => string.Equals(k.GitHost, host, StringComparison.Ordinal)) is { } owner)
+                throw new InvalidOperationException(
+                    $"The Git connection kind {kind.GetType().FullName} signs for the API host \"{host}\", which is the Git host of {owner.GetType().FullName}: a Git host is Git only.");
+        }
+
+        foreach (var group in git.SelectMany(k => k.ApiHosts.Select(h => (Kind: k, Host: h))).GroupBy(a => a.Host, StringComparer.Ordinal).Where(g => g.Count() > 1))
+            throw new InvalidOperationException(
+                $"The API host \"{group.Key}\" is registered twice: by {string.Join(" and by ", group.Select(a => a.Kind.GetType().FullName))}.");
+
         All = git;
     }
 
@@ -46,4 +64,8 @@ public sealed class GitProviderCatalog
     /// <summary>The Git provider whose Git host is <paramref name="host"/>, or null when no registered provider is at that host.</summary>
     public IGitConnectionKind? ForHost(string host) =>
         All.FirstOrDefault(k => string.Equals(k.GitHost, host, StringComparison.Ordinal));
+
+    /// <summary>The Git provider that signs for the API host <paramref name="host"/>, or null when none does.</summary>
+    public IGitConnectionKind? ForApiHost(string host) =>
+        All.FirstOrDefault(k => k.ApiHosts.Contains(host, StringComparer.Ordinal));
 }

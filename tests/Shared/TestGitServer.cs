@@ -31,8 +31,14 @@ public enum GitResponseCut { Declared, Chunked, Headless }
 /// </summary>
 public sealed class TestGitServer : IAsyncDisposable
 {
-    /// <summary>The host name in the certificate and the only name the rig's resolver answers.</summary>
+    /// <summary>The Git host's name.</summary>
     public const string Host = "github.com";
+
+    /// <summary>The two API hosts, and a host of no provider's that the API redirects a download to.</summary>
+    public const string ApiHost = "api.github.com", UploadsHost = "uploads.github.com", LogsHost = "logs.example.com";
+
+    /// <summary>Every name in the certificate, and the only names the rig's resolver answers.</summary>
+    public static IReadOnlyList<string> Hosts { get; } = [Host, ApiHost, UploadsHost, LogsHost];
 
     /// <summary>The most bytes one CGI answer is buffered whole; the suite's largest pack is a few MB.</summary>
     private const int MaxCgiBytes = 128 * 1024 * 1024;
@@ -80,6 +86,9 @@ public sealed class TestGitServer : IAsyncDisposable
 
     /// <summary>The CA's certificate: what the rig's upstream handler adds as its one custom trust root.</summary>
     public X509Certificate2 Ca { get; private init; } = null!;
+
+    /// <summary>The provider's API, and the host it redirects downloads to.</summary>
+    public TestGitHubApi Api { get; private init; } = null!;
 
     public int Port { get; private set; }
 
@@ -135,7 +144,7 @@ public sealed class TestGitServer : IAsyncDisposable
             throw new InvalidOperationException(
                 "The credential-brokered Git fixture needs git http-backend on this host (" + backend + " does not exist).");
 
-        var certs = TestCertificates.For(Host);
+        var certs = TestCertificates.For([.. Hosts]);
         var folder = Path.Join(Path.GetTempPath(), "msgit-" + Guid.NewGuid().ToString("N")[..12]);
         var repos = Path.Join(folder, "repos");
         Directory.CreateDirectory(repos);
@@ -161,7 +170,7 @@ public sealed class TestGitServer : IAsyncDisposable
         var app = builder.Build();
         var server = new TestGitServer(app, folder, repos, backend, wrapper, record, account,
             Convert.ToBase64String(Encoding.ASCII.GetBytes(account + ":" + token)))
-        { CaPem = certs.CaPem, Ca = certs.Ca };
+        { CaPem = certs.CaPem, Ca = certs.Ca, Api = new TestGitHubApi(token) };
         app.Run(server.HandleAsync);
         await app.StartAsync();
         server.Port = new Uri(app.Urls.Single()).Port;
@@ -224,6 +233,11 @@ public sealed class TestGitServer : IAsyncDisposable
 
     private async Task HandleAsync(HttpContext ctx)
     {
+        if (ctx.Request.Host.Host != Host)
+        {
+            await Api.HandleAsync(ctx);
+            return;
+        }
         var method = ctx.Request.Method;
         var path = ctx.Request.Path.Value ?? "/";
         var query = ctx.Request.QueryString.Value ?? "";

@@ -15,15 +15,15 @@ const NEW_TOKEN = 'ztk-PLAIN-git-task3-4Mn8Bv2Cx6Yz1Q'
 
 const githubHelp =
   'In GitHub, open Settings, then Developer settings, then Personal access tokens, then Fine-grained tokens, ' +
-  'and choose Generate new token. Give it access only to the repositories the agent needs: Contents Read for clone and fetch, ' +
-  'and Contents Read and write when push is wanted.'
+  'and choose Generate new token. Give it only the repositories the agent needs, with Contents and Pull requests (Read and write), ' +
+  'Actions and Commit statuses (Read), and Issues (Read and write) if wanted.'
 const githubUrl = 'https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens'
 
 const githubCard = (over: Partial<GitConnectionView> = {}): GitConnectionView => ({
   id: null,
   kind: 'github',
   displayName: 'GitHub',
-  secretLabel: 'Fine-grained personal access token',
+  secretLabel: 'Personal access token',
   secretHelp: githubHelp,
   helpUrl: githubUrl,
   account: null,
@@ -120,7 +120,7 @@ describe('ConnectionsPage', () => {
 
     const card = cardOf(wrapper, 'github')
     expect(card.text()).toContain('GitHub')
-    expect(card.get('label').text()).toBe('Fine-grained personal access token')
+    expect(card.get('label').text()).toBe('Personal access token')
     // The setup help is the server's sentence, verbatim, never the page's own.
     expect(card.text()).toContain(githubHelp)
 
@@ -133,10 +133,21 @@ describe('ConnectionsPage', () => {
   it('warns_that_a_connected_token_reaches_everything_it_can_during_a_command', async () => {
     const { wrapper } = await mountPage([githubCard()])
 
-    const warning = cardOf(wrapper, 'github').get('[data-warning]').text()
-    expect(warning).toContain('any process or Git hook in the workspace')
-    expect(warning).toContain('any repository the token reaches')
-    expect(warning).toContain('shared room')
+    const warning = cardOf(wrapper, 'github').get('[data-warning]').text().replace(/\s+/g, ' ')
+    expect(warning).toBe(
+      'While a command runs, any process or Git hook in the workspace can use this connection for anything the token allows, ' +
+        "including another member's process in a shared room. Meshstead does not narrow what the token itself allows. " +
+        "A token that can push can also change or merge into main: only your provider's branch rules can stop that.",
+    )
+  })
+
+  it('says_what_a_connection_is_for', async () => {
+    const { wrapper } = await mountPage([githubCard()])
+
+    expect(wrapper.text().replace(/\s+/g, ' ')).toContain(
+      'Connect a Git provider so your agents can use its private repositories and, for GitHub, the gh command. ' +
+        'The token is stored sealed on this server and never shown again.',
+    )
   })
 
   it('a_connected_card_shows_account_and_time_and_a_way_to_remove_it', async () => {
@@ -202,7 +213,7 @@ describe('ConnectionsPage', () => {
   })
 
   it('a_declined_token_shows_the_servers_fixed_sentence_and_stores_nothing', async () => {
-    const refused = "GitHub didn't accept that token. Make a new fine-grained personal access token and try again."
+    const refused = "GitHub didn't accept that token. Make a new personal access token and try again."
     const { wrapper, calls } = await mountPage([githubCard()], {
       'PUT /api/me/git/connections/github': { status: 400, body: { title: refused } },
     })
@@ -405,7 +416,7 @@ describe('ConnectionsPage', () => {
   })
 
   it('one_card_per_provider_and_a_failure_on_one_leaves_the_other_alone', async () => {
-    const refused = "GitHub didn't accept that token. Make a new fine-grained personal access token and try again."
+    const refused = "GitHub didn't accept that token. Make a new personal access token and try again."
     const { wrapper } = await mountPage([githubCard(), gitlabCard()], {
       'PUT /api/me/git/connections/github': { status: 400, body: { title: refused } },
     })

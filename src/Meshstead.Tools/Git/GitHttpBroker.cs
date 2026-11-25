@@ -4,20 +4,29 @@ using Meshstead.Sandbox.Protocol;
 namespace Meshstead.Tools.Git;
 
 /// <summary>
-/// The streaming Git broker: one admitted workspace connection carries exactly one checked, signed smart-HTTP request. The gate
-/// has already answered the transport-level <c>OK</c> (the sandbox holds the request head until it arrives, so validating first
+/// The streaming Git broker: one admitted workspace connection carries exactly one checked, signed request - a smart-HTTP one for the
+/// provider's Git host, or one for the provider's API host the connection was admitted for. The gate has already answered the transport-level <c>OK</c> (the sandbox holds the request head until it arrives, so validating first
 /// would deadlock); that <c>OK</c> means admitted, not validated, signed, or reached. The broker reads the bounded head, classifies
-/// it (<see cref="GitSmartRequest"/>), rechecks the cuts and windows with <see cref="EgressConnection.Open"/>, and only then signs:
+/// it (<see cref="GitSmartRequest"/>, or <see cref="ApiRequest"/> for an API host), rechecks the cuts and windows with
+/// <see cref="EgressConnection.Open"/>, and only then signs:
 /// the final revocation check and the header are one atomic <see cref="EgressConnection.Sign"/> under the window gate, immediately
 /// before the single send - never a check-then-act, never an unsigned fallback. For <c>Expect: 100-continue</c> the order is
 /// validate, Open, sign, one local <c>100 Continue</c>, <c>SendAsync</c>, so the upstream stack never waits for a body the
 /// workspace is still holding. The upstream client is rebuilt per request with an infinite timeout; a packfile is never buffered
 /// whole. Bytes count through <see cref="EgressConnection.Moved"/> and the idle limit restarts on every read and write. After the
 /// one response the broker shuts its send side, drains a bounded amount, and closes: trailing or pipelined bytes can never become
-/// a second signed request. Never throws; owns <paramref name="workspace"/> to the close, as the relay path did.
+/// a second signed request. A redirect of an API <c>GET</c> or <c>HEAD</c> is followed here (<see cref="ApiRedirects"/>), each hop a
+/// connection of the workspace of its own under the gate: one to a signed host checked, admitted and signed afresh, any other unsigned
+/// through the ordinary egress decision and dial. Never throws; owns <c>workspace</c> to the close, as the relay path did.
 /// </summary>
-public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time)
+public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider time, EgressDialer? dialer = null, IApiHopTransport? hops = null)
 {
+    /// <summary>The dialer whose attempt cap a redirect's hop takes from.</summary>
+    internal EgressDialer? Dialer => dialer;
+
+    /// <summary>Whether this broker follows an API's redirects: it was made with the gate's dialer and a hop transport, as the host makes it.</summary>
+    internal bool FollowsRedirects => dialer is not null && hops is not null;
+
     internal const string BadRequest = "400 Bad Request";
     internal const string Forbidden = "403 Forbidden";
     internal const string BadGateway = "502 Bad Gateway";
@@ -42,6 +51,9 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
         // One writer for the exchange, built before anything can clear the admission (the drain in the finally reuses it).
         // The listener only routes Git-admitted connections here; the fallback host names nothing and is never written.
         var writer = new GitResponseWriter(connection.Git?.Provider.GitHost ?? "localhost", time, idle);
+        // Which rules the connection is held to is a fact of its admission: a revocation since then changes neither.
+        var api = connection.AdmittedForApi;
+        var refusal = api ? EgressRefusal.ApiRefused : EgressRefusal.GitRefused;
         try
         {
             // The reader owns the head's idle limit and answers an over-long or stalled head with null: while it reads, this
@@ -54,7 +66,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             {
                 // Malformed, over-long, ended early, or idle before the head: refused before any credential could attach,
                 // with the same fixed accounting a disallowed row gets.
-                RecordRefusal(connection);
+                RecordRefusal(connection, refusal);
                 await writer.RefuseAsync(io, BadRequest, EgressWire.Says(EgressRefusal.BadRequest), stopping);
                 responded = true;
                 return;
@@ -62,20 +74,27 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
             if (connection.Git is not { } admitted)
             {
                 // Only the listener's admitted Git branch reaches here; a connection without its transport is refused like
-                // any disallowed request.
-                RecordRefusal(connection);
+                // any disallowed request. An API's was revoked as its head was read: that is the credential's own refusal.
+                if (api)
+                {
+                    RecordRefusal(connection, EgressRefusal.GitUnavailable);
+                    await writer.RefuseAsync(io, BadGateway, EgressWire.Says(EgressRefusal.GitUnavailable), stopping);
+                    responded = true;
+                    return;
+                }
+                RecordRefusal(connection, refusal);
                 await writer.RefuseAsync(io, Forbidden, GitSmartRequest.NotAllowlisted, stopping);
                 responded = true;
                 return;
             }
-            if (!GitSmartRequest.TryCreate(head, io, admitted.Provider, out var target, out var request, out var refusal))
+            if (Classify(head, io, admitted, connection.AdmittedHost, api) is not { } classified)
             {
-                RecordRefusal(connection);
-                await writer.RefuseAsync(io, Forbidden, refusal ?? GitSmartRequest.NotAllowlisted, stopping);
+                RecordRefusal(connection, refusal);
+                await writer.RefuseAsync(io, Forbidden, EgressWire.Says(refusal), stopping);
                 responded = true;
                 return;
             }
-            var signed = request!;
+            var signed = classified.Request;
             using (signed)
             {
                 var opened = connection.Open();
@@ -101,8 +120,8 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                 // Signed, immediately before the one send: the gate re-checks under its lock that every open window still
                 // leases a live credential, and every one of them records the attempt. An attempt is all this is - never
                 // that Git accepted a ref or a push completed.
-                connection.GitUsed(target!.Repository, target.Operation);
-                if (target!.ExpectContinue) await writer.WriteContinueAsync(io, stopping);
+                connection.GitUsed(classified.Repository, classified.Operation);
+                if (classified.ExpectContinue) await writer.WriteContinueAsync(io, stopping);
                 HttpResponseMessage response;
                 try
                 {
@@ -114,7 +133,7 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                 {
                     if (bound.IsCancellationRequested)
                     {
-                        end = EndOf(connection, stopping, io, headRead, responded);
+                        end = EndOf(connection, refusal, stopping, io, headRead, responded);
                         return;
                     }
                     if (quiet.Lapsed)
@@ -128,16 +147,34 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
                     responded = true;
                     return;
                 }
-                using (response)
+                if (!api || !FollowsRedirects)
                 {
-                    end = await writer.WriteAsync(response, target!.UpstreamUri, io, bound.Token);
+                    using (response) end = api
+                        ? await writer.WriteAsync(response, classified.UpstreamUri, io, signed.Method, classified.RewriteLocationTo, bound.Token)
+                        : await writer.WriteAsync(response, classified.UpstreamUri, io, bound.Token);
+                    responded = true;
+                    return;
+                }
+                var followed = await FollowAsync(head, admitted, connection, new Answer(response, classified.UpstreamUri), quiet, bound.Token, stopping);
+                if (followed is null)
+                {
+                    await writer.RefuseAsync(io, BadGateway, ApiRedirects.Refused, stopping);
+                    responded = true;
+                    return;
+                }
+                using (followed)
+                {
+                    using var cut = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, followed.Cut);
+                    end = await writer.WriteAsync(followed.Response, followed.Uri, io, signed.Method, classified.RewriteLocationTo, cut.Token);
                     responded = true;
                 }
             }
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
         {
-            end = EndOf(connection, stopping, io, headRead, responded);
+            // A redirect's host that stayed silent past the idle limit ends the exchange as the provider's own silence does.
+            end = EndOf(connection, refusal, stopping, io, headRead, responded);
+            if (api && end == EgressEnd.Closed && quiet.Lapsed && !stopping.IsCancellationRequested) end = EgressEnd.Idle;
         }
         finally
         {
@@ -157,32 +194,162 @@ public sealed class GitHttpBroker(IGitUpstreamTransport transport, TimeProvider 
         }
     }
 
+    /// <summary>One checked request, whichever rules checked it: what the rest of the exchange needs of it. A class and not a record: a
+    /// record would print its members, and a signed request prints its credential.</summary>
+    internal sealed class Classified(HttpRequestMessage request, Uri upstreamUri, string? repository, GitOperation operation, bool expectContinue,
+        Func<Uri, bool>? rewriteLocationTo)
+    {
+        public HttpRequestMessage Request => request;
+        public Uri UpstreamUri => upstreamUri;
+        public string? Repository => repository;
+        public GitOperation Operation => operation;
+        public bool ExpectContinue => expectContinue;
+        public Func<Uri, bool>? RewriteLocationTo => rewriteLocationTo;
+    }
+
+    /// <summary>The head by the rules of the host the connection was admitted for, or null: Git's for the provider's Git host, the API's for
+    /// an API host. An API's <c>Location</c> is rewritten for the hosts this connection signs, and only for a request that came through the
+    /// proxy: one that came down the socket is followed down the socket.</summary>
+    private static Classified? Classify(GitRequestHead head, Stream body, GitTransportOption admitted, string? host, bool api)
+    {
+        if (!api)
+            return GitSmartRequest.TryCreate(head, body, admitted.Provider, out var git, out var gitRequest, out _)
+                ? new(gitRequest!, git!.UpstreamUri, git.Repository, git.Operation, git.ExpectContinue, null)
+                : null;
+        if (host is null || !ApiRequest.TryCreate(head, body, host, out var target, out var request)) return null;
+        var signed = admitted.SignedHosts;
+        return new(request!, target!.UpstreamUri, target.Repository, target.Operation, target.ExpectContinue,
+            target.OriginForm ? null : uri => signed.Contains(uri.Host, StringComparer.Ordinal));
+    }
+
+    /// <summary>An answer and what it answers; of a hop, its own connection, client and request too. Disposing it ends them all. A class, as
+    /// <see cref="Classified"/> is.</summary>
+    internal sealed class Answer(HttpResponseMessage response, Uri uri, EgressConnection? hop = null, HttpClient? client = null,
+        HttpRequestMessage? request = null, CancellationTokenSource? abandoned = null) : IDisposable
+    {
+        public HttpResponseMessage Response => response;
+        public Uri Uri => uri;
+
+        /// <summary>Fires when the hop's own connection is cut.</summary>
+        public CancellationToken Cut => hop?.Cut ?? CancellationToken.None;
+
+        public void Dispose()
+        {
+            response.Dispose();
+            request?.Dispose();
+            client?.Dispose();
+            abandoned?.Dispose();
+            hop?.Ended(EgressEnd.Closed);
+            hop?.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Follows <paramref name="answer"/>'s redirects, at most <see cref="ApiRedirects.Max"/>: the first answer that is not one to follow, or
+    /// null when a hop may not be made or failed, or one redirect too many came. Every answer but the one returned is disposed. A cut, a
+    /// host stop or the idle limit throws the cancellation, as a first send's does. Once a hop has left the signed hosts the chain is never
+    /// signed again: a host that is not the provider's cannot choose a request the credential is sent with.
+    /// </summary>
+    private async Task<Answer?> FollowAsync(GitRequestHead head, GitTransportOption admitted, EgressConnection connection, Answer answer,
+        Quiet quiet, CancellationToken bound, CancellationToken stopping)
+    {
+        var method = new HttpMethod(head.Method);
+        var left = false;
+        for (var followed = 0; ; followed++)
+        {
+            if (ApiRedirects.Next(method, answer.Response, answer.Uri) is not { } next) return answer;
+            answer.Dispose();
+            if (followed == ApiRedirects.Max || ApiRedirects.HopHost(next) is not { } host) return null;
+            var signed = admitted.SignedHosts.Contains(host, StringComparer.Ordinal);
+            if (signed && left) return null;
+            left |= !signed;
+            if (await HopAsync(method, head, host, signed, connection, next, quiet, bound, stopping) is not { } hop) return null;
+            answer = hop;
+        }
+    }
+
+    /// <summary>One hop to <paramref name="next"/> at <paramref name="host"/>: its answer, or null when it may not be made or failed.</summary>
+    private async Task<Answer?> HopAsync(HttpMethod method, GitRequestHead head, string host, bool signed, EgressConnection connection, Uri next,
+        Quiet quiet, CancellationToken bound, CancellationToken stopping)
+    {
+        // Cut between the answer and here: nothing more is registered, admitted or recorded for it.
+        bound.ThrowIfCancellationRequested();
+        ApiTarget? target = null;
+        HttpRequestMessage? request;
+        if (!signed) request = ApiRedirects.Unsigned(method, next, head);
+        else if (!ApiRequest.TryCreate(ApiRedirects.Signed(head, host, next.PathAndQuery), Stream.Null, host, out target, out request)) return null;
+
+        var hop = connection.RegisterHop();
+        // A hop given up on takes its dial with it: a pending connect may outlive the request it was made for.
+        var abandoned = CancellationTokenSource.CreateLinkedTokenSource(stopping);
+        HttpClient? client = null;
+        HttpResponseMessage? response = null;
+        try
+        {
+            // The ordinary decision for a host that is not signed; the window intersection, once more, for one that is.
+            if (hop.Admit(target is null ? EgressKind.Connect : EgressKind.Http, host, EgressDecision.HttpsPort, overRate: !dialer!.TryTake(hop.Key),
+                    dialer.MaxOpen) is not null) return null;
+            client = NewClient(target is null ? hops!.Create(hop, abandoned.Token) : transport.Create());
+            if (target is not null)
+            {
+                if (hop.Open().Refused is not null || !hop.Sign(request!)) return null;
+                hop.GitUsed(target.Repository, target.Operation);
+            }
+            using var wait = CancellationTokenSource.CreateLinkedTokenSource(bound, hop.Cut, quiet.Token);
+            response = await client.SendAsync(request!, HttpCompletionOption.ResponseHeadersRead, wait.Token);
+            return new Answer(response, target?.UpstreamUri ?? next, hop, client, request, abandoned);
+        }
+        catch (Exception e) when (e is HttpRequestException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The whole exchange's end is the caller's; a hop's own failure is the fixed 502.
+            bound.ThrowIfCancellationRequested();
+            quiet.Token.ThrowIfCancellationRequested();
+            return null;
+        }
+        finally
+        {
+            if (response is null)
+            {
+                abandoned.Cancel();
+                request!.Dispose();
+                client?.Dispose();
+                // It is linked to the host's own stop, which would hold it for as long as the core runs.
+                abandoned.Dispose();
+                // A hop let through and never dialled still leaves its row.
+                RecordRefusal(hop, EgressAnswer.No(EgressRefusal.Unreachable, dialer!.ConnectSeconds));
+                hop.Dispose();
+            }
+        }
+    }
+
     /// <summary>How an exchange that failed on the wire ends: the cut's own reason when the connection was cut (recording the
     /// refusal first, so a dialling cut is never lost from the window's record), nothing more on a host stop, and the idle limit
     /// when the stall, not the peer, ended it.</summary>
-    private static EgressEnd EndOf(EgressConnection connection, CancellationToken stopping, CountingStream io, bool headRead, bool responded)
+    private static EgressEnd EndOf(EgressConnection connection, EgressRefusal refusal, CancellationToken stopping, CountingStream io, bool headRead, bool responded)
     {
         if (connection.Cut.IsCancellationRequested)
         {
-            RecordRefusal(connection);
+            RecordRefusal(connection, refusal);
             return connection.End ?? EgressEnd.Closed;
         }
         if (stopping.IsCancellationRequested) return EgressEnd.Closed;
         if (io.IdleLapsed)
         {
             // An idle limit before the head read out is refused like any unreadable head: the row exists either way.
-            if (!headRead && !responded) RecordRefusal(connection);
+            if (!headRead && !responded) RecordRefusal(connection, refusal);
             return EgressEnd.Idle;
         }
         return EgressEnd.Closed;
     }
 
     /// <summary>Records the fixed refusal; the verdict the cut answers with (its own) wins when the connection was cut meanwhile.</summary>
-    private static void RecordRefusal(EgressConnection connection)
+    private static void RecordRefusal(EgressConnection connection, EgressRefusal refusal) => RecordRefusal(connection, EgressAnswer.No(refusal));
+
+    private static void RecordRefusal(EgressConnection connection, EgressAnswer refusal)
     {
         try
         {
-            connection.Refuse(EgressAnswer.No(EgressRefusal.GitRefused));
+            connection.Refuse(refusal);
         }
         catch (InvalidOperationException)
         {

@@ -71,7 +71,7 @@ public static class ProtocolFourSettlement
 /// <summary>
 /// The old-core settlement boundary the review asked for. What is OLD: <see cref="ProtocolFourCore"/> (the deleted
 /// protocol-4 client's fingerprint semantics: the route's 404 is "no fingerprint") and <see cref="ProtocolFourSettlement"/>
-/// (the deleted fingerprint comparison and its bookkeeping). What is CURRENT: a real protocol-6 sandbox host over HTTP -
+/// (the deleted fingerprint comparison and its bookkeeping). What is CURRENT: a real protocol-7 sandbox host over HTTP -
 /// the isolated <see cref="RealSandbox"/> fixture, a prefix of its own (<c>mstest-&lt;8 hex&gt;</c>, never the installation's
 /// <c>meshstead-ws</c>), the containers backend chosen explicitly, the suite's image, its containers and volumes removed at
 /// the end - a real Marten checkpoint record carrying the removed fingerprint key, and the re-read through the current
@@ -86,11 +86,11 @@ public class ProtocolFourSettlementTests(MeshsteadFixture f, RealSandbox real) :
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    // ---- the boundary: the old client + the old settlement, against the protocol-6 host and a real historical record ---
+    // ---- the boundary: the old client + the old settlement, against the protocol-7 host and a real historical record ---
 
     /// <summary>
     /// A historical checkpoint (a Ready undo point made with a fingerprint, the old key still in its stored JSON) settled by
-    /// the OLD settlement rules, asking the OLD client, against a REAL protocol-6 host: the fingerprint route's 404 is "no
+    /// the OLD settlement rules, asking the OLD client, against a REAL protocol-7 host: the fingerprint route's 404 is "no
     /// fingerprint" to the old client, the old comparison has nothing to compare, and the turn stays unmeasured - no
     /// exception anywhere. The record is then re-read through the current type: <see cref="FileChanges.Unmeasured"/>, its
     /// end stamped, its old fingerprint key intact, exactly the bookkeeping the old settle would have written.
@@ -104,9 +104,9 @@ public class ProtocolFourSettlementTests(MeshsteadFixture f, RealSandbox real) :
         await StoreHistoricalCheckpointAsync(fam, turn, stored);
         var schema = Schema();
 
-        // The host under test is the real protocol-6 host, in its own prefix; its status says 6.
+        // The host under test is the real protocol-7 host, in its own prefix; its status says 7.
         var status = await real.Client.StatusAsync(CancellationToken.None);
-        status.Protocol.ShouldBe(6);
+        status.Protocol.ShouldBe(7);
 
         // The old core's own client over the host's test server.
         var http = new HttpClient(real.Host.Server.CreateHandler())

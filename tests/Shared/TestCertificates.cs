@@ -14,7 +14,8 @@ internal static class TestCertificates
     /// <summary>The CA's certificate, PEM: what a workspace command writes to trust the fixture over TLS.</summary>
     public sealed record Issued(X509Certificate2 Server, X509Certificate2 Ca, string CaPem);
 
-    public static Issued For(string hostName)
+    /// <summary>One server certificate for every one of <paramref name="hostNames"/>, the first its subject.</summary>
+    public static Issued For(params string[] hostNames)
     {
         var from = DateTimeOffset.UtcNow.AddDays(-1);
         var until = DateTimeOffset.UtcNow.AddDays(2);
@@ -26,12 +27,12 @@ internal static class TestCertificates
         using var ca = caRequest.CreateSelfSigned(from, until);
 
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var request = new CertificateRequest("CN=" + hostName, key, HashAlgorithmName.SHA256);
+        var request = new CertificateRequest("CN=" + hostNames[0], key, HashAlgorithmName.SHA256);
         request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
         request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
         request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension([new Oid("1.3.6.1.5.5.7.3.1")], false));
         var names = new SubjectAlternativeNameBuilder();
-        names.AddDnsName(hostName);
+        foreach (var name in hostNames) names.AddDnsName(name);
         request.CertificateExtensions.Add(names.Build());
         request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, false));
         request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(ca, true, false));

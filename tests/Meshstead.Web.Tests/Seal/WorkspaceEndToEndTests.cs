@@ -67,13 +67,13 @@ public sealed class WorkspaceNetwork : IAsyncLifetime
     public void Serve(IServiceProvider host) => _listener ??= new EgressListener(
         host.GetRequiredService<EgressWindows>(),
         new EgressPeers(IPAddress.Loopback.ToString(), (_, _) => throw new InvalidOperationException("a literal is never looked up"), TimeProvider.System),
-        new OneName(IndexHost, Public),
-        host.GetRequiredService<GuardFloor>(),
-        new EgressDial(DialAsync),
-        Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token }),
+        new EgressDialer(new OneName(IndexHost, Public), host.GetRequiredService<GuardFloor>(), new EgressDial(DialAsync), EgressSettings, TimeProvider.System),
+        EgressSettings,
         TimeProvider.System,
         NullLogger<EgressListener>.Instance,
         new Meshstead.Tools.Git.GitHttpBroker(new UnreachedGitUpstream(), TimeProvider.System));
+
+    private static readonly IOptions<EgressOptions> EgressSettings = Options.Create(new EgressOptions { Token = SandboxEgressArgs.Token });
 
     private sealed class RefusingHandler : HttpMessageHandler
     {

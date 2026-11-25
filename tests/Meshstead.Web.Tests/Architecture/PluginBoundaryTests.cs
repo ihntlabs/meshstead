@@ -107,9 +107,11 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
 
         // Then the plugin's own files name it (the control: the pattern finds what it looks for)
         naming.Where(x => x.File.StartsWith(pluginFolder, StringComparison.Ordinal)).ShouldNotBeEmpty();
-        // And outside the plugin, only the lines that named GitHub before this plugin existed - the secret-key shape that
+        // And outside the plugin, but for the platform prompt's one sentence about gh, which is GitHub's own command (owner, 2026-11-24),
+        // only the lines that named GitHub before this plugin existed - the secret-key shape that
         // recognizes a GitHub PAT, and a source attribution - plus the one in Program.cs that adds the plugin
         naming.Where(x => !x.File.StartsWith(pluginFolder, StringComparison.Ordinal))
+            .Where(x => Path.GetFileName(x.File) != "PlatformPrompt.cs")
             .Select(x => $"{Path.GetRelativePath(root, x.File)}: {string.Join(" | ", x.Lines)}")
             .Order(StringComparer.Ordinal)
             .ShouldBe(
@@ -199,11 +201,11 @@ public partial class PluginBoundaryTests(MeshsteadFixture f)
         // Then its GitHub kind is the Git catalog kind: the API and Git hosts, a bearer check, and the Git descriptor the broker reads
         var kind = kinds.Single(k => k.Id == "github").ShouldBeOfType<GitHubKind>();
         kind.DisplayName.ShouldBe("GitHub");
-        kind.Hosts.ShouldBe(["api.github.com", "github.com"]);
+        kind.Hosts.ShouldBe(["api.github.com", "github.com", "uploads.github.com"]);
         kind.AddressLabel.ShouldBeNull();
         kind.AddressHelp.ShouldBeNull();
         kind.Auth.ShouldBe(ConnectionAuth.Bearer);
-        kind.SecretLabel.ShouldBe("Fine-grained personal access token");
+        kind.SecretLabel.ShouldBe("Personal access token");
         kind.GitHost.ShouldBe("github.com");
         kind.HttpsRemotePrefix.ShouldBe("https://github.com/");
         kind.GitAuthentication.ShouldBe(GitConnectionAuth.BasicAccountPassword);
