@@ -97,8 +97,7 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
 
     /// <summary>
     /// One batch of the list's read: the org, the last <see cref="Retention"/> up to <paramref name="now"/>, the scope arm, and (when
-    /// there are any) not carrying a tag in <paramref name="hiddenTags"/>, newest first from <paramref name="skip"/>. Shared with the index
-    /// test, so the query planned is the query run. A tag in a different case slips past the SQL and
+    /// there are any) not carrying a tag in <paramref name="hiddenTags"/>, newest first from <paramref name="skip"/>. A tag in a different case slips past the SQL and
     /// <see cref="VisibilityPolicy.CanSee"/> drops it: the floor does not depend on this query.
     /// </summary>
     internal static IQueryable<NetworkUse> ListQuery(IQuerySession session, Guid org, DateTimeOffset since, DateTimeOffset now,
