@@ -368,6 +368,22 @@ public sealed class DeployScriptTests : IDisposable
         steps[1].ShouldBe("fetch.sh " + Path.Combine(s.Egress, "vm") + " --from /pre/downloaded");
         steps[2].ShouldContain("--build-arg RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local -t localhost/meshstead-guest-root:local");
         steps[3].ShouldBe("build-root.sh localhost/meshstead-guest-root:local " + Path.Combine(s.Egress, "vm"));
+        // The folder is the sandbox account's, mode 0700: the script's own user may not see it.
+        s.CallLines.ShouldContain(l => l.StartsWith("sudo -u ", StringComparison.Ordinal) && l.EndsWith("test -d " + Path.Combine(s.Egress, "vm"), StringComparison.Ordinal));
+    }
+
+    /// <summary>Configured for microVMs with no microVM folder, it fails and says so: the VMs would go on booting the old root.</summary>
+    [Fact]
+    public async Task build_runtime_fails_where_microvms_are_configured_and_their_folder_is_not_there()
+    {
+        var s = NewScratch();
+        File.AppendAllText(s.Env, "\nCOMPOSE_FILE=compose.yaml:compose.microvm.yaml\n");
+
+        var run = await RunAsync(s, "build-runtime.sh");
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain(Path.Combine(s.Egress, "vm"));
+        s.CallLines.ShouldNotContain(l => l.Contains("guest-root", StringComparison.Ordinal) || l.StartsWith("fetch.sh", StringComparison.Ordinal));
     }
 
     // ---- the scripts themselves ----------------------------------------------------------------------------------
