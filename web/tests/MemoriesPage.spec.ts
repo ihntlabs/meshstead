@@ -117,4 +117,12 @@ describe('the memory page', () => {
     await flush()
     expect(stub.calls).toContain('DELETE /api/me/learned/l1')
   })
+
+  it('a fact kept from a deleted chat says so and has no link', async () => {
+    const kept: LearnedMemory = { ...roomLearned, id: 'l9', from: { kind: 'deleted', roomId: '', roomName: '', threadId: '' } }
+    const { wrapper } = await mountPage([], {}, [kept])
+    const row = wrapper.find('[data-learned]')
+    expect(row.text()).toContain('From a deleted chat')
+    expect(row.find('a').exists()).toBe(false)
+  })
 })
