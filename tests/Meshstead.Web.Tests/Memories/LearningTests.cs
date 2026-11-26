@@ -78,6 +78,8 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
                 Learned(new { text = "Jeff's daughter Ella starts college in August.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null }));
 
             Prompts.Count.ShouldBe(1);
+            // Not a forced tool choice: DeepSeek's thinking mode refuses one (400), as SkillReviewer found.
+            f.Model.LastToolMode.ShouldBe(ChatToolMode.Auto);
             var stored = await q.Query<LearnedMemory>().Where(m => m.ThreadId == fam.PJThread).ToListAsync();
             var m = stored.ShouldHaveSingleItem();
             m.Home.ShouldBe($"person:{fam.Jeff}");
