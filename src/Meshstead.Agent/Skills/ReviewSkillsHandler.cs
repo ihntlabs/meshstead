@@ -48,7 +48,7 @@ public static class ReviewSkillsHandler
         var dueAt = busy ? now + settings.Quiet : context.Messages.Count == 0 ? now : context.Messages.Max(m => m.At) + settings.Quiet;
         if (last is not null) dueAt = Later(dueAt, last.LastRunAt + SkillLimits.ReviewInterval);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
-        if (!HasSomethingToLearn(context, found.Agent.Id, found.OutsideFrom, last?.UpToVersion ?? 0)) return [];
+        if (!HasSomethingToLearn(context, found.Agent.Id, found.OutsideFrom, last?.UpToVersion ?? 0, found.OffRecordFrom)) return [];
 
         SkillReview claim;
         try
@@ -80,13 +80,17 @@ public static class ReviewSkillsHandler
     /// Since the last review: a call of the agent's that ran, or a person's message that follows something the agent said (a correction
     /// does). A question and its answer alone teach nothing.
     /// </summary>
-    internal static bool HasSomethingToLearn(ConversationContext context, string agent, DateTimeOffset? outsideFrom, long reviewedTo)
+    internal static bool HasSomethingToLearn(ConversationContext context, string agent, DateTimeOffset? outsideFrom, long reviewedTo,
+        DateTimeOffset? offRecordFrom = null)
     {
-        if (SkillReviewTranscript.Calls(context.Messages, context.Steps, agent, outsideFrom)
+        var cut = SkillReviewTranscript.Earlier(outsideFrom, offRecordFrom);
+        if (SkillReviewTranscript.Calls(context.Messages, context.Steps, agent, cut)
             .Any(s => s.Step.Version > reviewedTo && s.Calls.Any(c => c.Outcome is Tools.ToolOutcome.Succeeded or Tools.ToolOutcome.Failed)))
             return true;
-        var said = context.Messages.Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent).Select(m => (long?)m.Version).Min();
-        return said is { } first && context.Messages.Any(m => m.AuthorKind == AuthorKind.Person && m.Version > reviewedTo && m.Version > first);
+        var said = context.Messages
+            .Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent && (cut is null || m.At < cut))
+            .Select(m => (long?)m.Version).Min();
+        return said is { } first && context.Messages.Any(m => m.AuthorKind == AuthorKind.Person && !m.OffRecord && m.Version > reviewedTo && m.Version > first);
     }
 
     private static bool Open(TurnRecord t) => t.Status is TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval;
@@ -103,6 +107,9 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
     /// </summary>
     public DateTimeOffset? OutsideFrom =>
         Use.PrivatePerson is null && Thread.ReadOutside ? (Thread.OutsideTracked ? Thread.ReadOutsideAt : null) ?? DateTimeOffset.MinValue : null;
+
+    /// <summary>From when agents' words and calls are left out because the chat went off the record: both private and shared rooms.</summary>
+    public DateTimeOffset? OffRecordFrom => Thread.FirstOffRecordAt;
 
     /// <summary>
     /// Null when there is none: the thread is closed or gone, the room is archived, gone or empty, the agent is gone, not in it, has no
@@ -123,11 +130,12 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
 
     /// <summary>
     /// Whether <paramref name="later"/> is the same conversation, for the same people, who may all still see what was read (its
-    /// <paramref name="tags"/>), with the same agent, and has not read outside content since.
+    /// <paramref name="tags"/>), with the same agent, and has not read outside content or gone off the record since.
     /// </summary>
     public bool SameAs(SkillReviewCase? later, IReadOnlySet<string> tags) =>
         later is not null && later.Room.Id == Room.Id && later.Use.Audience.SetEquals(Use.Audience)
         && VisibilityPolicy.UsableFor(Use.Audience, new Visibility(Scope.Org(Use.Org), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>()), later.Org)
         && later.Thread.ReadOutside == Thread.ReadOutside
+        && later.Thread.FirstOffRecordAt == Thread.FirstOffRecordAt
         && later.Agent.Provider == Agent.Provider && later.Agent.Model == Agent.Model;
 }

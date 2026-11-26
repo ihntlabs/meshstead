@@ -85,6 +85,10 @@ public sealed record LifecycleNotice(string Event, Guid RoomId, Guid? ThreadId, 
     /// <summary>A chat of the room was deleted: told to the room's people.</summary>
     public static LifecycleNotice ThreadDeleted(Room room, Guid threadId) =>
         new(HubRoomNotifier.ThreadDeleted, room.Id, threadId, [.. room.People]);
+
+    /// <summary>A chat's recording state changed: told to the room's people.</summary>
+    public static LifecycleNotice ThreadChanged(Room room, Guid threadId) =>
+        new(HubRoomNotifier.ThreadChanged, room.Id, threadId, [.. room.People]);
 }
 
 public static class LifecycleNoticeHandler

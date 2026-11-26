@@ -8,7 +8,7 @@ import { plainTitle } from '@/shared/lib/plainTitle'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { deleteThread, hideThread, threadDownloadUrl, threadLoss } from '../api'
+import { deleteThread, hideThread, setRecording, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
@@ -72,6 +72,12 @@ const hide = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not hidden.'),
 })
+
+const record = useMutation({
+  mutationFn: (offRecord: boolean) => setRecording(props.thread.id, offRecord),
+  onSuccess: (_, offRecord) => chat.setThreadOffRecord(props.thread.id, offRecord),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
+})
 </script>
 
 <template>
@@ -83,6 +89,11 @@ const hide = useMutation({
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-auto">
       <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide for me</DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="!chat.currentRoom?.archivedAt"
+        :disabled="record.isPending.value"
+        @select="record.mutate(!thread.offRecord)"
+      >{{ thread.offRecord ? 'Back on the record' : 'Go off the record' }}</DropdownMenuItem>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>

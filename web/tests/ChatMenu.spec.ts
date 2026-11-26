@@ -88,14 +88,35 @@ describe('ChatMenu', () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    // Hide first, Delete after it as the destructive item.
-    expect(menuItems()).toEqual(['Hide for me', 'Delete this chat'])
+    // Hide first, recording toggle, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Delete this chat'])
   })
 
   it('everyone_else_is_offered_only_hide', async () => {
     stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record'])
+  })
+
+  it('toggles_off_the_record_and_hides_toggle_when_archived', async () => {
+    const calls = stubFetch({ 'POST /api/threads/t1/record': { status: 204 } })
+    const { w, chat } = mountList([thread('t1', { offRecord: false })])
+    await openMenu(w, 'Chat t1')
+    expect(menuItems()).toContain('Go off the record')
+    menuItem('Go off the record').click()
+    await settle()
+    expect(calls).toEqual(['POST /api/threads/t1/record'])
+    expect(chat.threads[0]!.offRecord).toBe(true)
+
+    await openMenu(w, 'Chat t1')
+    expect(menuItems()).toContain('Back on the record')
+    menuItem('Back on the record').click()
+    await settle()
+    expect(chat.threads[0]!.offRecord).toBe(false)
+
+    chat.rooms[0]!.archivedAt = '2026-11-12T10:00:00Z'
+    await openMenu(w, 'Chat t1')
     expect(menuItems()).toEqual(['Hide for me'])
   })
 

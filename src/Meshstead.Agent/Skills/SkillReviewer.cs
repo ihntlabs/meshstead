@@ -84,7 +84,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var transcript = SkillReviewTranscript.Build(context.Messages, context.Steps, agent.Id, found.Room.People.ToHashSet(), Author,
             catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, found.OutsideFrom, run.Claim.UpToVersion,
-            (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)));
+            (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)),
+            found.OffRecordFrom);
         run.Citable = transcript.Citable;
 
         var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);

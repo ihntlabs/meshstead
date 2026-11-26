@@ -29,11 +29,12 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     /// <param name="held">The secrets to take out before anything is cut: half a key is still most of one.</param>
     public static SkillReviewTranscript Build(IReadOnlyList<MessageRecord> messages, IReadOnlyList<TurnStepRecord> steps, string agent,
         IReadOnlySet<Guid> people, Func<MessageRecord, string> author, IReadOnlySet<string> knownTools, IReadOnlyList<string> held,
-        DateTimeOffset? outsideFrom, long reviewedTo, int maxChars)
+        DateTimeOffset? outsideFrom, long reviewedTo, int maxChars, DateTimeOffset? offRecordFrom = null)
     {
-        bool Outside(DateTimeOffset at) => outsideFrom is { } from && at >= from;
-        var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person || !Outside(m.At)).ToList();
-        var calls = Calls(messages, steps, agent, outsideFrom)
+        var cut = Earlier(outsideFrom, offRecordFrom);
+        bool IsCut(DateTimeOffset at) => cut is { } from && at >= from;
+        var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person ? !m.OffRecord : !IsCut(m.At)).ToList();
+        var calls = Calls(messages, steps, agent, cut)
             .SelectMany(s => s.Calls.Select(c => (s.Step.Version, Line: CallLine(c, knownTools, held))));
 
         var entries = shown.Select(m => (m.Version, Message: (MessageRecord?)m, Text: $"[{Name(author(m))}] ({Mark(m, people)}) {Indented(Cut(SecretForms.ScrubText(m.Text, held), Math.Min(MaxMessageChars, maxChars / 4)))}\n"))
@@ -104,6 +105,10 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
         // A name that is no tool's is the model's own text.
         return $"→ {(knownTools.Contains(call.Tool) ? call.Tool : "unknown tool")} {Indented(arguments)}: {outcome}";
     }
+
+    /// <summary>The earlier of two cutoffs, or whichever is set.</summary>
+    internal static DateTimeOffset? Earlier(DateTimeOffset? a, DateTimeOffset? b) =>
+        a is null ? b : b is null ? a : a < b ? a : b;
 
     private static string Cut(string text, int max) => text.Length <= max ? text : text[..max] + "…";
 

@@ -25,6 +25,7 @@ import type {
   RoomDeletedEvent,
   RunningTurn,
   Thread,
+  ThreadChangedEvent,
   ThreadDeletedEvent,
   TimelineItem,
   ToolFinishedEvent,
@@ -418,6 +419,14 @@ export const useChat = defineStore('chat', () => {
     threads.value = threads.value.filter((t) => t.id !== threadId)
   }
 
+  function setThreadOffRecord(threadId: string, offRecord: boolean) {
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, offRecord } : t))
+  }
+
+  function onThreadChanged(e: ThreadChangedEvent) {
+    if (e.roomId === currentRoomId.value) void refreshListening()
+  }
+
   /**
    * Marks a delete (or a leave) this person is about to send, before it is sent: the hub's event, or a directory read it
    * prompts, can beat the HTTP response, and whichever arrives first raises `departed`, which must already know the person
@@ -522,6 +531,7 @@ export const useChat = defineStore('chat', () => {
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
         threadDeleted: onThreadDeleted as (p: never) => void,
+        threadChanged: onThreadChanged as (p: never) => void,
         roomChanged: onRoomChanged as (p: never) => void,
         roomDeleted: onRoomDeleted as (p: never) => void,
       },
@@ -747,7 +757,7 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, beginSelfDelete, endSelfDelete, refreshListening,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

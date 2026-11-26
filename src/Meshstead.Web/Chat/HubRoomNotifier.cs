@@ -12,6 +12,7 @@ public sealed class HubRoomNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public const string RoomChanged = "roomChanged";
     public const string RoomDeleted = "roomDeleted";
     public const string ThreadDeleted = "threadDeleted";
+    public const string ThreadChanged = "threadChanged";
 
     /// <summary>
     /// Who hears that a room changed: everyone in it before (<paramref name="before"/>) and now, and its owner even when
