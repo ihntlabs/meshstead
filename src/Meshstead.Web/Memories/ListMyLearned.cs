@@ -32,7 +32,12 @@ public static class ListMyLearnedEndpoint
         foreach (var item in items)
         {
             if (!threads.TryGetValue(item.ThreadId, out var thread) || !rooms.TryGetValue(thread.RoomId, out var room))
+            {
+                // Kept from a deleted chat: no chat to link to.
+                if (item.KnownTo is not null)
+                    views.Add(new LearnedMemoryView(item.Id, item.Text, item.Agent, item.At, new LearnedFromView("deleted", Guid.Empty, "", Guid.Empty)));
                 continue;
+            }
             var from = new LearnedFromView(room.Kind == RoomKind.Private ? "private" : "room", room.Id, room.Name, item.ThreadId);
             views.Add(new LearnedMemoryView(item.Id, item.Text, item.Agent, item.At, from));
         }

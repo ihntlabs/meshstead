@@ -23,4 +23,11 @@ public sealed class ThreadDeletion
     /// retry budget; a record stored before it existed reads null, and the bound then runs from <see cref="RequestedAt"/>.
     /// </summary>
     public DateTimeOffset? ResentAt { get; set; }
+    /// <summary>The delete asked to forget what agents learned here too; otherwise it is kept for <see cref="KnownTo"/>. The first ask wins.</summary>
+    public bool ForgetLearned { get; set; }
+    /// <summary>
+    /// The chat's room's people when it closed: who may still use what agents learned from it. Null on a record stored before it existed,
+    /// which the erase treats as forgetting, as it did then.
+    /// </summary>
+    public List<Guid>? KnownTo { get; set; }
 }
