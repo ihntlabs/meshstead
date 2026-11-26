@@ -15,11 +15,12 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
  * `waiting`: the turn is paused on an approval card below — `you` can decide it, or `someone` else must.
  * `startedAt` (milliseconds) is when the turn began; `step` is shown from 2.
  * `neutral`: a turn rebuilt after a reload that this viewer can say nothing of (no tool, no card): a still "is working" line, no dots, no clock.
+ * `stopping`: Stop was pressed and the turn has not ended yet.
  */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean }>(), {
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean; stopping?: boolean }>(), {
   narration: () => [],
 })
-defineEmits<{ sendAway: [] }>()
+defineEmits<{ sendAway: []; stop: [] }>()
 
 const VISIBLE = 1
 // The clock moves a quarter of a minute at a time: the label changes once a minute at most, so this is a cheap re-render, not a ticking line.
@@ -47,7 +48,8 @@ function arrive(vnode: VNode) {
         <SpeakerAvatar :name="agentName" agent working size="sm" class="sm:hidden" />
         <span class="font-semibold text-foreground">{{ agentName }}</span>
         <AgentTag />
-        <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its bubble; a named turn's cannot. -->
+        <!-- Anyone in the chat can stop a running turn. A listening turn (an untagged message to an engaged agent) can also be sent away. -->
+        <Button v-if="!neutral" data-stop type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" :disabled="stopping" @click="$emit('stop')">{{ stopping ? 'Stopping…' : 'Stop' }}</Button>
         <Button v-if="listening" data-send-away type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('sendAway')">Send away</Button>
       </header>
       <div class="message-prose flex w-fit max-w-full flex-col gap-2.5 rounded-2xl rounded-tl-md bg-bubble-agent px-4 py-3 text-bubble-agent-foreground">

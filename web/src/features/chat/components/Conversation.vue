@@ -5,6 +5,8 @@ import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
 import { groupTimeline } from '../lib/grouping'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
@@ -33,6 +35,20 @@ const mentionable = computed(() => {
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
+
+/** Turns Stop was pressed on that have not ended. A failed press is taken back off, so it can be pressed again. */
+const stopping = ref(new Set<string>())
+async function stop(turnId: string) {
+  stopping.value = new Set([...stopping.value, turnId])
+  try {
+    await chat.stopTurn(turnId)
+  } catch (e) {
+    const next = new Set(stopping.value)
+    next.delete(turnId)
+    stopping.value = next
+    toast.error(e instanceof ApiError ? e.message : "It couldn't be stopped. Try again.")
+  }
+}
 const starters = computed(() => starterPrompts(chat.currentRoom))
 
 /** A starter prompt fills the composer and hands over the caret. Sending stays the reader's call. */
@@ -163,7 +179,7 @@ watch(
                 @deny="chat.deny(row.item.approval)"
                 @send-away="sendAwayWithNotice(row.item.approval.agent)"
               />
-              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" @send-away="sendAwayWithNotice(row.item.agent)" />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
               <TurnFiles v-else-if="row.item.kind === 'files'" :thread-id="chat.currentThreadId ?? ''" :parts="row.item.parts" />
             </div>

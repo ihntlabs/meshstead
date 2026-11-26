@@ -4,6 +4,21 @@ import { describe, expect, it, vi } from 'vitest'
 import TypingBubble from '@/features/chat/components/TypingBubble.vue'
 
 describe('TypingBubble', () => {
+  it('every_running_turn_can_be_stopped_and_says_so_while_it_stops', async () => {
+    const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'terminal' } })
+    await wrapper.get('[data-stop]').trigger('click')
+    expect(wrapper.emitted('stop')).toHaveLength(1)
+    await wrapper.setProps({ stopping: true })
+    expect(wrapper.get('[data-stop]').text()).toBe('Stopping…')
+    expect(wrapper.get('[data-stop]').attributes('disabled')).toBeDefined()
+  })
+
+  it('a_listening_turn_has_stop_and_send_away', () => {
+    const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', listening: true } })
+    expect(wrapper.find('[data-stop]').exists()).toBe(true)
+    expect(wrapper.find('[data-send-away]').exists()).toBe(true)
+  })
+
   it('names_the_tool_while_it_runs', () => {
     const wrapper = mount(TypingBubble, { props: { agentName: 'Jules', text: '', tool: 'web_fetch' } })
     expect(wrapper.text()).toContain('Using web_fetch…')
