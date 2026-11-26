@@ -20,7 +20,8 @@ public sealed record FakeStep(
     long? OutputTokens = null,
     long? CachedInputTokens = null,
     Exception? Throw = null,
-    ChatFinishReason? Finish = null);
+    ChatFinishReason? Finish = null,
+    string? Reasoning = null);
 
 /// <summary>Scripted model for turn tests. Records every prompt it receives.</summary>
 public sealed class FakeChatClient : IChatClient
@@ -157,6 +158,7 @@ public sealed class FakeChatClient : IChatClient
             if (gate is not null) await WaitAsync(gate, cancellationToken);
             if (step.Throw is { } ex) throw ex;
             var contents = new List<AIContent>();
+            if (step.Reasoning is { Length: > 0 }) contents.Add(new TextReasoningContent(step.Reasoning));
             if (step.Text is { Length: > 0 }) contents.Add(new TextContent(step.Text));
             contents.AddRange((step.Calls ?? []).Select(BuildCallContent));
             var response = new ChatResponse([new ChatMessage(ChatRole.Assistant, contents)])
@@ -238,10 +240,16 @@ public sealed class FakeChatClient : IChatClient
                 : new List<string>();
             var calls = step.Calls ?? [];
             var hasUsage = step.InputTokens is not null || step.OutputTokens is not null || step.CachedInputTokens is not null;
-            var total = textChunks.Count + calls.Count + (hasUsage ? 1 : 0);
+            var reasoning = step.Reasoning is { Length: > 0 };
+            var total = (reasoning ? 1 : 0) + textChunks.Count + calls.Count + (hasUsage ? 1 : 0);
             if (total == 0 && step.Finish is not null) total = 1;
             var yielded = 0;
 
+            if (reasoning)
+            {
+                await Task.Yield();
+                yield return new ChatResponseUpdate(ChatRole.Assistant, [new TextReasoningContent(step.Reasoning)]) { FinishReason = FinishFor() };
+            }
             foreach (var chunk in textChunks)
             {
                 await Task.Yield();

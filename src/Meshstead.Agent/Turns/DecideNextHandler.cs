@@ -141,7 +141,7 @@ public static class DecideNextHandler
             // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside,
             // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets, org,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
@@ -153,6 +153,8 @@ public static class DecideNextHandler
         string? text = null;
         // Text an optional turn wrote but did not post (beside stay_quiet or beside its tool calls); kept on the step, never shown or sent on.
         string? unposted = null;
+        // What the model reasoned before a step with calls: it goes back to the model on this turn's later steps (DeepSeek's thinking mode).
+        string? reasoning = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
@@ -298,6 +300,7 @@ public static class DecideNextHandler
                     if (answer.Calls.Count > 0)
                     {
                         calls = answer.Calls;
+                        reasoning = Reasoning(answer.Response);
                         cutOff = answer.Response.FinishReason == ChatFinishReason.Length;
                     }
                 }
@@ -323,6 +326,7 @@ public static class DecideNextHandler
                         calls = Calls(response);
                         cutOff = response.FinishReason == ChatFinishReason.Length;
                     }
+                    if (calls.Count > 0) reasoning = Reasoning(response);
                     reply = calls.Count > 0 ? null : text;
                     if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
@@ -400,7 +404,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoning, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
@@ -570,7 +574,7 @@ public static class DecideNextHandler
     /// in its (scrubbed) arguments that the turn had seen (<see cref="UrlProvenance"/>).
     /// </para>
     /// </summary>
-    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
+    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
         OrgSnapshot org,
@@ -593,6 +597,8 @@ public static class DecideNextHandler
             Tool = offeredNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),
             ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held),
         }).ToList();
+        // Kept scrubbed like the arguments; when the held secrets can't be listed, not kept at all.
+        var keptReasoning = reasoning is null || held is null ? null : SecretForms.ScrubText(reasoning, held);
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
         var startBy = now + settings.ToolStartWindow;
@@ -628,7 +634,7 @@ public static class DecideNextHandler
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, sourceTags, now,
-                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate));
+                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate, Reasoning: keptReasoning));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)
@@ -749,6 +755,13 @@ public static class DecideNextHandler
     {
         using var schema = JsonDocument.Parse(tool.ParametersSchema);
         return AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, schema.RootElement.Clone());
+    }
+
+    /// <summary>What the model reasoned in <paramref name="response"/>, or null when the provider gave none.</summary>
+    internal static string? Reasoning(ChatResponse response)
+    {
+        var text = string.Concat(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(r => r.Text));
+        return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     internal static List<FunctionCallContent> Calls(ChatResponse response) =>

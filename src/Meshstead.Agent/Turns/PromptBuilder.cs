@@ -522,7 +522,9 @@ public static partial class PromptBuilder
             messages.Add(new ChatMessage(ChatRole.User, CheckLead + "\n" + Result(step.Calls[0], name)));
             return;
         }
-        var contents = new List<AIContent>(step.Calls.Count + 1);
+        var contents = new List<AIContent>(step.Calls.Count + 2);
+        // The turn being decided gets its own reasoning back (DeepSeek's thinking mode asks for it); the reader keeps it from every other turn.
+        if (live && !string.IsNullOrEmpty(step.Reasoning)) contents.Add(new TextReasoningContent(step.Reasoning));
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
         // A call whose result is withheld shows no arguments either: what it was asked to do (a command, a file's text)
         // can say as much as what came back. No arguments still pair with the call's result. The turn being decided

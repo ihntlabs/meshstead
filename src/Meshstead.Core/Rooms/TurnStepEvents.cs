@@ -36,6 +36,9 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// <see cref="ReadPrivate"/> is true when the step's prompt held a record scoped to something other than the thread's
 /// room or org (a person's own workspace, say): what the turn puts out from then on is only for the people it spoke
 /// to (<see cref="TurnOutputs"/>). An event written before it existed reads it as false.
+/// <see cref="Reasoning"/> is what the model reasoned before a step that asked for tool calls, scrubbed of held secrets: it goes back to
+/// the model on the same turn's later steps only, and is never shown, summarised or sent on another turn. Null for every other step,
+/// for a provider that gives none, and on every event written before it existed.
 /// </summary>
 public sealed record TurnStepDecided(
     Guid TurnId,
@@ -49,7 +52,8 @@ public sealed record TurnStepDecided(
     DateTimeOffset At,
     DateTimeOffset? CallsEndBy = null,
     string? UnpostedText = null,
-    bool ReadPrivate = false) : ITurnStepEvent;
+    bool ReadPrivate = false,
+    string? Reasoning = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;
