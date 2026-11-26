@@ -112,6 +112,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // Git provider are the same 404); the list and the connect act only on the caller's own records.
         ["DELETE /api/me/git/connections/{id}"] = Audience.InlineGate,
         ["GET /api/me/git/connections"] = Audience.Member,
+        ["GET /api/me/learned"] = Audience.Member,
+        ["DELETE /api/me/learned/{id}"] = Audience.InlineGate,
         ["GET /api/me/memories"] = Audience.Member,
         ["PUT /api/me/memories/{id}"] = Audience.InlineGate,
         ["DELETE /api/me/memories/{id}"] = Audience.InlineGate,

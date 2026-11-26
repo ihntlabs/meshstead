@@ -88,6 +88,7 @@ var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
 builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
+builder.Services.AddSingleton(TurnConfiguration.ReadMemoryLearning(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();
 // Where shared files' bytes live and how big they may be; a bad limit stops the host here, not on the first share.
 var artifactSettings = new ArtifactSettings();
@@ -112,6 +113,7 @@ builder.Services.AddScoped<ChatArtifactStore>();
 builder.Services.AddScoped<SkillStore>();
 // A singleton, as TurnWriter is: it opens a scope of its own for each read and write.
 builder.Services.AddSingleton<Meshstead.Skills.SkillReviewer>();
+builder.Services.AddSingleton<Meshstead.Memories.MemoryLearner>();
 builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
@@ -168,6 +170,16 @@ builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
+var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
+builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
+builder.Services.AddSingleton(embeddingSettings);
+if (embeddingSettings.Configured)
+{
+    builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => new OpenAiEmbedder(
+        sp.GetRequiredService<ProviderDirectory>(),
+        sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
+        clock: sp.GetRequiredService<TimeProvider>()));
+}
 
 builder.Services.AddMarten(sp =>
     {
@@ -179,6 +191,8 @@ builder.Services.AddMarten(sp =>
         opts.Connection(connectionString);
         // Persistent: an install created under an older name keeps its schema through this setting.
         opts.DatabaseSchemaName = DatabaseSettings.Schema(config);
+        if (embeddingSettings.Configured)
+            opts.Storage.ExtendedSchemaObjects.Add(new Weasel.Postgresql.Extension("vector"));
 
         var maintenance = new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString;
         opts.CreateDatabasesForTenants(c => c.MaintenanceDatabase(maintenance).ForTenant().CheckAgainstPgDatabase());
@@ -277,6 +291,13 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
         // What agents remember: found by whose it is. Version-checked, so an edit never brings back one forgotten meanwhile.
         opts.Schema.For<Meshstead.Memories.Memory>().Index(m => new { m.OrgId, m.Scope }).UseOptimisticConcurrency(true);
+        // What agents learned from chats: found by org, agent and home; deleted with its chat or room.
+        opts.Schema.For<Meshstead.Memories.LearnedMemory>()
+            .Index(m => new { m.OrgId, m.Agent, m.Home })
+            .Index(m => m.ThreadId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Memories.ForgottenSource>().Index(f => f.ThreadId);
+        opts.Schema.For<Meshstead.Memories.MemoryLearning>().Index(l => l.ThreadId).UseOptimisticConcurrency(true);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
@@ -320,6 +341,7 @@ builder.Host.UseWolverine(opts =>
     // held to their own timeout by ExecuteToolHandler's token and wait, not by this.
     opts.Policies.Add(new StepTimeoutPolicy((int)TurnSettings.ToolExecutionLimit.TotalSeconds, typeof(ExecuteTool)));
     opts.Policies.Add(new StepTimeoutPolicy((int)SkillReviewSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(ReviewSkills)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)Meshstead.Memories.MemoryLearningSettings.ExecutionLimit(TimeSpan.FromSeconds(turnTimeoutSeconds)).TotalSeconds, typeof(Meshstead.Memories.LearnFromChat)));
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
@@ -376,6 +398,10 @@ builder.Host.UseWolverine(opts =>
     // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.
     opts.PublishMessage<ReviewSkills>().ToLocalQueue(SkillReviewSettings.Queue);
     opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
+    // Quiet-chat memory learning runs on its own durable queue, two at a time.
+    opts.PublishMessage<Meshstead.Memories.LearnFromChat>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
+    opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
+    opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
     // window. Their calls are sent to it by name, in the same outbox (ToolSends); nothing routes to it by type.
     opts.LocalQueue(ToolSends.LongQueue).UseDurableInbox().MaximumParallelMessages(8);

@@ -142,7 +142,7 @@ public class TurnClaimTests(MeshsteadFixture f) : IAsyncLifetime
         var events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<TurnFailed>().ShouldHaveSingleItem().ShouldBe(new TurnFailed(TurnFor(trigger), "interrupted"));
         f.Model.Calls.ShouldBeEmpty();
-        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills, "nothing of the turn's is left to come");
+        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills || e.Message is Meshstead.Memories.LearnFromChat, "nothing of the turn's is left to come");
     }
 
     [Fact]

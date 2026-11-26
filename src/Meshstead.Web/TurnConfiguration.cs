@@ -22,6 +22,7 @@ public static class TurnConfiguration
     }
 
     public const string ReviewQuietKey = "Meshstead:Skills:ReviewQuietMinutes";
+    public const string LearnQuietKey = "Meshstead:Memory:LearnQuietMinutes";
 
     /// <summary>How long a conversation is quiet before its skills review: whole minutes from 1 to 1440 (a day); anything else stops startup.</summary>
     public static Meshstead.Skills.SkillReviewSettings ReadReviews(IConfiguration config)
@@ -30,6 +31,15 @@ public static class TurnConfiguration
         return int.TryParse(set, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes) && minutes is >= 1 and <= 1440
             ? new() { Quiet = TimeSpan.FromMinutes(minutes) }
             : throw new InvalidOperationException($"{ReviewQuietKey} must be a whole number of minutes from 1 to 1440.");
+    }
+
+    /// <summary>How long a conversation is quiet before memory learning: whole minutes from 1 to 1440 (a day); anything else stops startup.</summary>
+    public static Meshstead.Memories.MemoryLearningSettings ReadMemoryLearning(IConfiguration config)
+    {
+        if (config[LearnQuietKey] is not { Length: > 0 } set) return new();
+        return int.TryParse(set, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var minutes) && minutes is >= 1 and <= 1440
+            ? new() { Quiet = TimeSpan.FromMinutes(minutes) }
+            : throw new InvalidOperationException($"{LearnQuietKey} must be a whole number of minutes from 1 to 1440.");
     }
 
     public static TurnSettings Read(IConfiguration config)

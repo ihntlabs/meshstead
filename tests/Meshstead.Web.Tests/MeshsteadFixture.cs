@@ -183,6 +183,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             });
         });
         await PauseTheJobsTickAsync();
+        await using var pg = new NpgsqlConnection(HostConnectionString);
+        await pg.OpenAsync();
+        await using var ext = new NpgsqlCommand("CREATE EXTENSION IF NOT EXISTS vector;", pg);
+        await ext.ExecuteNonQueryAsync();
     }
 
     /// <summary>

@@ -70,6 +70,7 @@ public static class DeleteRoomHandler
 
         // On the sweep too: a skill saved as the room went (a turn's, or a review's) is found by its reach.
         Meshstead.Skills.SkillStore.EraseRoom(session, roomId);
+        Meshstead.Memories.LearnedStore.EraseHome(session, deletion.OrgId, scope);
         // A sweep that finds the room, its record and its chats all gone has nothing left to do.
         var firstTime = deletion.CompletedAt is null;
         if (!firstTime && room is null) return [];

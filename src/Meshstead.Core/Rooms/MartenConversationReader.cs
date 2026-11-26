@@ -56,6 +56,40 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         return visible;
     }
 
+    public async Task<IReadOnlyList<MessageRecord>> ReadSinceAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org,
+        long afterVersion, int max, CancellationToken ct, long? upToVersion = null)
+    {
+        if (max <= 0 || audience.Count == 0) return [];
+        max = Math.Min(max, MaxLast);
+        var scopes = CandidateScopes(audience, org);
+
+        var visible = new List<MessageRecord>(max);
+        var after = afterVersion;
+        while (visible.Count < max)
+        {
+            var query = session.Query<MessageRecord>()
+                .Where(m => m.ThreadId == thread.Value && m.Version > after && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()));
+            if (upToVersion is { } cap) query = query.Where(m => m.Version <= cap);
+            var page = await query
+                .OrderBy(m => m.Version)
+                .Take(PageSize)
+                .ToListAsync(ct);
+            if (page.Count == 0) break;
+
+            foreach (var record in page)
+            {
+                if (VisibilityPolicy.UsableFor(audience, record.ToVisibility(), org))
+                {
+                    visible.Add(record);
+                    if (visible.Count == max) break;
+                }
+            }
+            after = page[^1].Version;
+            if (page.Count < PageSize) break;
+        }
+        return visible;
+    }
+
     public async Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience,
         OrgSnapshot org, CancellationToken ct)
     {

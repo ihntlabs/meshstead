@@ -179,7 +179,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldHaveSingleItem()
             .ShouldBe(new TurnFailed(TurnFor(other), "interrupted"));
-        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills, "nothing of the turn's is left to come");
+        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills || e.Message is Meshstead.Memories.LearnFromChat, "nothing of the turn's is left to come");
     }
 
     [Fact]
@@ -260,7 +260,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await RecordAsync(TurnFor(trigger))).Status.ShouldBe(TurnStatus.Failed);
         await using (var q = f.Query())
             (await q.LoadAsync<ConversationThread>(fam.GThread))!.ActiveTurn.ShouldBeNull();
-        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills, "nothing of the turn's is left to come");
+        tracked.Scheduled.Envelopes().ShouldAllBe(e => e.Message is Meshstead.Skills.ReviewSkills || e.Message is Meshstead.Memories.LearnFromChat, "nothing of the turn's is left to come");
     }
 
     [Fact]
@@ -588,7 +588,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             services.GetRequiredService<IAgentChatClientFactory>(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
-            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), services.GetRequiredService<Meshstead.Skills.IBundledSkills>(), TimeProvider.System, new Wolverine.Envelope(),
+            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), services.GetRequiredService<Meshstead.Skills.IBundledSkills>(), services.GetRequiredService<Meshstead.Memories.IEmbedder>(), services.GetRequiredService<Meshstead.Memories.TurnQueryEmbeddings>(), TimeProvider.System, new Wolverine.Envelope(),
             NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();
@@ -621,7 +621,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<IConversationReader>(),
             new BrokenProviders(), services.GetRequiredService<IToolCatalog>(), services.GetRequiredService<ITurnNotifier>(),
             services.GetRequiredService<TurnWriter>(), Settings, services.GetRequiredService<CompactionSettings>(),
-            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), services.GetRequiredService<Meshstead.Skills.IBundledSkills>(), TimeProvider.System, new Wolverine.Envelope(),
+            services.GetRequiredService<ContextWindows>(), services.GetServices<Meshstead.Secrets.IKnownSecrets>(), services.GetRequiredService<Meshstead.Skills.IBundledSkills>(), services.GetRequiredService<Meshstead.Memories.IEmbedder>(), services.GetRequiredService<Meshstead.Memories.TurnQueryEmbeddings>(), TimeProvider.System, new Wolverine.Envelope(),
             NullLogger<DecideNext>.Instance, CancellationToken.None));
 
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldBeEmpty();

@@ -33,6 +33,13 @@ public interface IConversationReader
     /// </summary>
     Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience, OrgSnapshot org,
         CancellationToken ct);
+
+    /// <summary>
+    /// Reads visible messages after <paramref name="afterVersion"/> (and at most <paramref name="upToVersion"/> when set)
+    /// oldest-first, ignoring summaries, up to <paramref name="max"/>.
+    /// </summary>
+    Task<IReadOnlyList<MessageRecord>> ReadSinceAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org,
+        long afterVersion, int max, CancellationToken ct, long? upToVersion = null);
 }
 
 /// <summary>
