@@ -2,7 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { LearnedMemory, Memory } from '@/features/settings/memoriesApi'
+import type { KnownItem, LearnedMemory, Memory } from '@/features/settings/memoriesApi'
 import MemoriesPage from '@/features/settings/pages/MemoriesPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
@@ -23,10 +23,15 @@ const roomLearned: LearnedMemory = {
   from: { kind: 'room', roomId: 'r-fam', roomName: 'Family', threadId: 't-fam' },
 }
 
-async function mountPage(memories: Memory[], extra: Record<string, Route> = {}, learned: LearnedMemory[] = []) {
+/** The one list the page reads: notes first, then learned facts, as the server would merge them. */
+const knownOf = (memories: Memory[], learned: LearnedMemory[]): KnownItem[] => [
+  ...memories.map((m) => ({ kind: 'note' as const, id: m.id, text: m.text, agent: m.agent, allAgents: m.allAgents, at: m.at, from: null })),
+  ...learned.map((l) => ({ kind: 'learned' as const, id: l.id, text: l.text, agent: l.agent, allAgents: false, at: l.at, from: l.from })),
+]
+
+async function mountPage(memories: Memory[], extra: Record<string, Route> = {}, learned: LearnedMemory[] = [], next: string | null = null) {
   const stub = stubApi({
-    'GET /api/me/memories': { status: 200, body: memories },
-    'GET /api/me/learned': { status: 200, body: learned },
+    'GET /api/me/known': { status: 200, body: { items: knownOf(memories, learned), next } },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
@@ -50,8 +55,7 @@ describe('the memory page', () => {
 
   it('says so when there is nothing', async () => {
     const { wrapper } = await mountPage([])
-    expect(wrapper.find('[data-empty]').exists()).toBe(true)
-    expect(wrapper.find('[data-learned-empty]').exists()).toBe(true)
+    expect(wrapper.find('[data-empty]').text()).toContain('Nothing yet. Agents learn from your chats after they go quiet.')
   })
 
   it('saves an edit', async () => {
@@ -99,7 +103,6 @@ describe('the memory page', () => {
   it('lists learned memories even when notes are empty, links back to the source chat, and forgets after confirmation', async () => {
     const { wrapper, stub } = await mountPage([], { 'DELETE /api/me/learned/l1': { status: 204, body: undefined } }, [privateLearned, roomLearned])
 
-    expect(wrapper.find('[data-empty]').exists()).toBe(true)
     const rows = wrapper.findAll('[data-learned]')
     expect(rows.length).toBe(2)
     expect(rows[0].text()).toContain('Ella starts college in August.')
@@ -124,5 +127,29 @@ describe('the memory page', () => {
     const row = wrapper.find('[data-learned]')
     expect(row.text()).toContain('From a deleted chat')
     expect(row.find('a').exists()).toBe(false)
+  })
+
+  it('is one list with a badge for each kind', async () => {
+    const { wrapper } = await mountPage([truck], {}, [privateLearned])
+    const badges = wrapper.findAll('[data-badge]').map((b) => b.text())
+    expect(badges).toEqual(['Pinned', 'Learned'])
+  })
+
+  it('searches as you type, after a pause', async () => {
+    const { wrapper, stub } = await mountPage([truck])
+    await wrapper.find('[data-search]').setValue('truck')
+    await new Promise((r) => setTimeout(r, 350))
+    await flush()
+    const urls = stub.fetchMock.mock.calls.map(([input]) => String(input)).filter((u) => u.includes('/api/me/known'))
+    expect(urls.at(-1)).toContain('q=truck')
+  })
+
+  it('shows more when there is more', async () => {
+    const { wrapper, stub } = await mountPage([truck], {}, [], 'cursor-1')
+    expect(wrapper.find('[data-more]').exists()).toBe(true)
+    await wrapper.find('[data-more]').trigger('click')
+    await flush()
+    const urls = stub.fetchMock.mock.calls.map(([input]) => String(input)).filter((u) => u.includes('/api/me/known'))
+    expect(urls.at(-1)).toContain('after=cursor-1')
   })
 })

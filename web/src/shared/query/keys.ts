@@ -101,6 +101,8 @@ export const keys = {
     mine: () => ['memories', 'mine'] as const,
     /** What agents learned from chats the signed-in person can read. */
     learned: () => ['memories', 'learned'] as const,
+    /** One filtered list of what agents know (notes and learned facts), page by page. */
+    known: (filter: { q?: string; agent?: string; from?: string }) => ['memories', 'known', filter] as const,
   },
   skills: {
     /** Every skill query. Invalidate this when one is undone, shared or deleted. */
