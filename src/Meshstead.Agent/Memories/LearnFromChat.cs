@@ -17,5 +17,8 @@ public sealed class MemoryLearningSettings
     /// <summary>How long a chat must stay quiet before learning runs (<c>Meshstead:Memory:LearnQuietMinutes</c>).</summary>
     public TimeSpan Quiet { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>The longest a message waits to be learned from in a chat that never goes quiet (<c>Meshstead:Memory:LearnMaxWaitMinutes</c>).</summary>
+    public TimeSpan MaxWait { get; set; } = TimeSpan.FromHours(1);
+
     public static TimeSpan ExecutionLimit(TimeSpan turnTimeout) => turnTimeout + TimeSpan.FromSeconds(40);
 }

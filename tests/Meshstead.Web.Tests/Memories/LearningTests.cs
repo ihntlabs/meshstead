@@ -317,6 +317,87 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_chat_that_never_goes_quiet_learns_after_an_hour()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var start = f.Clock.GetUtcNow();
+        // A stand-in for the scheduler: every LearnFromChat the app scheduled, delivered once due (superseded ones too).
+        var pending = new List<(DateTimeOffset At, LearnFromChat Message)>();
+        void Collect(ITrackedSession s) =>
+            pending.AddRange(s.Scheduled.Envelopes().Where(e => e.Message is LearnFromChat)
+                .Select(e => (e.ScheduledTime ?? f.Clock.GetUtcNow(), (LearnFromChat)e.Message!)));
+        async Task<int> LearnerRunsAsync()
+        {
+            await using var q = f.Query();
+            return await q.Query<ProviderCallRecord>().CountAsync(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning");
+        }
+        async Task DeliverDueAsync()
+        {
+            foreach (var due in pending.Where(p => p.At <= f.Clock.GetUtcNow()).ToList())
+            {
+                pending.Remove(due);
+                if (f.Model.Scripted == 0)
+                    f.Model.Script(Learned(new { text = "Jeff is planning the garden.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null }));
+                Collect(await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(due.Message));
+            }
+            f.Model.ClearScript();
+        }
+
+        // A message every five minutes for 80 minutes: the chat is never quiet for ten.
+        for (var minute = 0; minute <= 80; minute += 5)
+        {
+            if (minute > 0) f.Clock.Advance(TimeSpan.FromMinutes(5));
+            await DeliverDueAsync();
+            if (minute == 55) (await LearnerRunsAsync()).ShouldBe(0, "not yet an hour");
+            if (minute == 75) (await LearnerRunsAsync()).ShouldBe(1, "a busy chat learns after about an hour");
+            Collect(await f.PostTrackedAsync(fam.Jeff, fam.PJThread, minute == 0 ? "I am planning the garden this spring." : $"More about the garden ({minute})."));
+        }
+        (await ThreadMemoriesAsync(fam.PJThread)).ShouldContain(m => m.Text == "Jeff is planning the garden.");
+
+        // A new message, then a turn left open: the cap never runs while it is open, and deliveries do not pile up.
+        Collect(await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "One more thing about the garden."));
+        Guid trigger;
+        await using (var q = f.Query())
+            trigger = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.PJThread && m.AuthorKind == AuthorKind.Person).ToListAsync())
+                .OrderBy(m => m.Version).Last().Id;
+        // A newer turn that has started and stays open (a long tool call, an approval): the cap waits for it, without dropping the delivery.
+        var open = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Events.Append(fam.PJThread, new TurnQueued(open, "jules", trigger, TurnMode.Required),
+                new TurnStarted(open, fam.Jeff, "jules", trigger, At: f.Clock.GetUtcNow()));
+            await s.SaveChangesAsync();
+        }
+        while (f.Clock.GetUtcNow() < start + TimeSpan.FromMinutes(160))
+        {
+            f.Clock.Advance(TimeSpan.FromMinutes(1));
+            await DeliverDueAsync();
+            // Past the two that the last two turns scheduled, one delivery waits per chat however long the turn stays open.
+            if (f.Clock.GetUtcNow() > start + TimeSpan.FromMinutes(95))
+                pending.Count.ShouldBeLessThanOrEqualTo(1, "one learning delivery waits per chat");
+        }
+        (await LearnerRunsAsync()).ShouldBe(1, "nothing is learned while a turn is open");
+
+    }
+
+    [Fact]
+    public void past_the_cap_a_delivery_waits_for_a_running_turn_instead_of_ending()
+    {
+        // The decision alone: a newer turn still running has no delivery of its own yet, so this one must not end.
+        var now = DateTimeOffset.Parse("2026-11-26T12:00:00Z");
+        var settings = new MemoryLearningSettings();
+        var past = now - TimeSpan.FromMinutes(1);
+        var running = new TurnRecord { Id = Guid.NewGuid(), Status = TurnStatus.Started, StartedAt = now - TimeSpan.FromMinutes(3) };
+        var ended = new TurnRecord { Id = Guid.NewGuid(), Status = TurnStatus.Completed, StartedAt = now - TimeSpan.FromMinutes(8) };
+
+        LearnFromChatHandler.Superseded([running], past, [running], now).ShouldBeFalse("it waits");
+        LearnFromChatHandler.DueAt(now + settings.Quiet, past, [running], now, settings).ShouldBe(now + settings.Quiet / 2);
+        LearnFromChatHandler.Superseded([ended, running], past, [running], now).ShouldBeTrue("an ended newer turn's delivery waits instead");
+        LearnFromChatHandler.Superseded([ended], past, [], now).ShouldBeFalse("with nothing open, any delivery runs");
+        LearnFromChatHandler.Superseded([ended], now + TimeSpan.FromMinutes(5), [], now).ShouldBeTrue("before the cap, as always");
+    }
+
+    [Fact]
     public async Task nothing_runs_for_a_jobs_turn_an_agent_without_memory_or_learning_off()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);

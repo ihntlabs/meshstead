@@ -24,6 +24,8 @@ public static class LearnFromChatHandler
         MemoryLearnCase found;
         DateTimeOffset selfBegan;
         IReadOnlyList<TurnRecord> openTurns;
+        DateTimeOffset? capAt;
+        IReadOnlyList<TurnRecord> newer;
         await using (var q = store.QuerySession())
         {
             if (await q.LoadAsync<TurnRecord>(cmd.TurnId, ct) is not { } turn || turn.ThreadId != cmd.ThreadId) return [];
@@ -31,11 +33,13 @@ public static class LearnFromChatHandler
             if (await MemoryLearnCase.LoadAsync(q, snapshots, cmd.ThreadId, turn.Agent, ct) is not { } live) return [];
             found = live;
             selfBegan = Began(turn);
-            if (await HasNewerEligibleTurnAsync(q, cmd.ThreadId, found.Agent.Id, turn.Id, selfBegan, ct)) return [];
             openTurns = await OpenTurnsAsync(q, cmd.ThreadId, ct);
+            capAt = await CapAtAsync(q, reader, cmd.ThreadId, found, upToVersion: null, settings, ct);
+            newer = await NewerEligibleTurnsAsync(q, cmd.ThreadId, found.Agent.Id, turn.Id, selfBegan, ct);
+            if (Superseded(newer, capAt, openTurns, now)) return [];
         }
 
-        var dueAt = await QuietDueAtAsync(reader, cmd.ThreadId, found, openTurns, now, settings, ct);
+        var dueAt = DueAt(await QuietDueAtAsync(reader, cmd.ThreadId, found, openTurns, now, settings, ct), capAt, openTurns, now, settings);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
 
         MemoryLearning claim;
@@ -58,20 +62,22 @@ public static class LearnFromChatHandler
                 || Initiators.ByJob(lockedTurn.InitiatedBy))
                 return [];
             selfBegan = Began(lockedTurn);
-            if (await HasNewerEligibleTurnAsync(session, cmd.ThreadId, found.Agent.Id, lockedTurn.Id, selfBegan, ct))
-                return [];
-
+            snapshotVersion = stream.StartingVersion ?? 0;
+            var existing = await session.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(cmd.ThreadId, found.Agent.Id), ct);
             var lockedOpenTurns = await OpenTurnsAsync(session, cmd.ThreadId, ct);
             var lockedReader = new MartenConversationReader(session);
-            var lockedDueAt = await QuietDueAtAsync(lockedReader, cmd.ThreadId, found, lockedOpenTurns, now, settings, ct);
+            var lockedCapAt = await OldestUnreadCapAsync(lockedReader, cmd.ThreadId, found, existing?.UpToVersion ?? 0, snapshotVersion, settings, ct);
+            newer = await NewerEligibleTurnsAsync(session, cmd.ThreadId, found.Agent.Id, lockedTurn.Id, selfBegan, ct);
+            if (Superseded(newer, lockedCapAt, lockedOpenTurns, now))
+                return [];
+
+            var lockedDueAt = DueAt(await QuietDueAtAsync(lockedReader, cmd.ThreadId, found, lockedOpenTurns, now, settings, ct),
+                lockedCapAt, lockedOpenTurns, now, settings);
             if (lockedDueAt > now) return [cmd.ScheduledAt(lockedDueAt)];
 
-            snapshotVersion = stream.StartingVersion ?? 0;
-
-            var existing = await session.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(cmd.ThreadId, found.Agent.Id), ct);
             var lease = MemoryLearningSettings.ExecutionLimit(turnSettings.Timeout) + TimeSpan.FromSeconds(30);
             if (existing is { Outcome: MemoryLearning.Running, RunningSince: { } since } && since + lease > now)
-                return [cmd.ScheduledAt(since + lease)];
+                return newer.Any(t => !IsOpen(t)) ? [] : [cmd.ScheduledAt(since + lease)];
 
             claim = existing ?? new MemoryLearning
             {
@@ -97,10 +103,12 @@ public static class LearnFromChatHandler
         return hasMore ? [new LearnFromChat(cmd.ThreadId, cmd.TurnId)] : [];
     }
 
-    private static async Task<bool> HasNewerEligibleTurnAsync(IQuerySession session, Guid threadId, string agent,
+    /// <summary>The agent's non-job turns of this chat that began after this delivery's turn.</summary>
+    private static async Task<IReadOnlyList<TurnRecord>> NewerEligibleTurnsAsync(IQuerySession session, Guid threadId, string agent,
         Guid selfId, DateTimeOffset selfBegan, CancellationToken ct)
     {
         const int pageSize = 20;
+        var newer = new List<TurnRecord>();
         for (var skip = 0; ; skip += pageSize)
         {
             var page = await session.Query<TurnRecord>()
@@ -114,10 +122,22 @@ public static class LearnFromChatHandler
                 .Skip(skip)
                 .Take(pageSize)
                 .ToListAsync(ct);
-            if (page.Any(t => !Initiators.ByJob(t.InitiatedBy))) return true;
-            if (page.Count < pageSize) return false;
+            newer.AddRange(page.Where(t => !Initiators.ByJob(t.InitiatedBy)));
+            if (page.Count < pageSize) return newer;
         }
     }
+
+    /// <summary>
+    /// Before the cap, a newer turn's delivery takes over, as it always has. Past it, in a chat that never goes quiet every
+    /// delivery has a newer turn, so with no turn open any of them runs (the claim lets one through); with one open, a delivery
+    /// waits only when no newer turn has ended, since an ended one has a delivery of its own, so one keeps waiting per chat.
+    /// </summary>
+    internal static bool Superseded(IReadOnlyList<TurnRecord> newer, DateTimeOffset? capAt, IReadOnlyList<TurnRecord> openTurns, DateTimeOffset now) =>
+        capAt is { } at && at <= now
+            ? openTurns.Count > 0 && newer.Any(t => !IsOpen(t))
+            : newer.Count > 0;
+
+    private static bool IsOpen(TurnRecord t) => t.Status is TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval;
 
     private static Task<IReadOnlyList<TurnRecord>> OpenTurnsAsync(IQuerySession session, Guid threadId, CancellationToken ct) =>
         session.Query<TurnRecord>()
@@ -142,6 +162,33 @@ public static class LearnFromChatHandler
     }
 
     private static DateTimeOffset Began(TurnRecord t) => t.StartedAt ?? DateTimeOffset.MinValue;
+
+    /// <summary>When the oldest message the learner has not read reaches <see cref="MemoryLearningSettings.MaxWait"/>; null when none waits.</summary>
+    private static async Task<DateTimeOffset?> CapAtAsync(IQuerySession q, IConversationReader reader, Guid threadId, MemoryLearnCase found,
+        long? upToVersion, MemoryLearningSettings settings, CancellationToken ct)
+    {
+        var claim = await q.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(threadId, found.Agent.Id), ct);
+        return await OldestUnreadCapAsync(reader, threadId, found, claim?.UpToVersion ?? 0, upToVersion, settings, ct);
+    }
+
+    private static async Task<DateTimeOffset?> OldestUnreadCapAsync(IConversationReader reader, Guid threadId, MemoryLearnCase found,
+        long cursor, long? upToVersion, MemoryLearningSettings settings, CancellationToken ct)
+    {
+        var oldest = await reader.ReadSinceAsync(new ThreadId(threadId), found.RoomPeopleNow, found.Org, cursor, 1, ct, upToVersion);
+        return oldest.Count == 0 ? null : oldest[0].At + settings.MaxWait;
+    }
+
+    /// <summary>The cap runs learning only when no turn of the chat is open, whatever its age: an open turn may still read outside content.</summary>
+    private static bool Capped(DateTimeOffset? capAt, IReadOnlyList<TurnRecord> openTurns, DateTimeOffset now) =>
+        capAt is { } at && at <= now && openTurns.Count == 0;
+
+    /// <summary>Past the cap: now with no turn open, else again in half the quiet time; before it, the earlier of quiet and the cap.</summary>
+    internal static DateTimeOffset DueAt(DateTimeOffset quietDue, DateTimeOffset? capAt, IReadOnlyList<TurnRecord> openTurns, DateTimeOffset now,
+        MemoryLearningSettings settings) =>
+        Capped(capAt, openTurns, now) ? now
+        : capAt is { } reached && reached <= now ? now + settings.Quiet / 2
+        : openTurns.Count == 0 && capAt is { } at && at < quietDue ? at
+        : quietDue;
 }
 
 /// <summary>Snapshot of the conversation and agent checked before and after running the memory learner.</summary>

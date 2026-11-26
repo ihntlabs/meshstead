@@ -113,6 +113,12 @@ public sealed class FakeChatClient : IChatClient
         lock (_lock) foreach (var step in steps) _script.Enqueue(step);
     }
 
+    /// <summary>How many scripted steps are still waiting.</summary>
+    public int Scripted { get { lock (_lock) return _script.Count; } }
+
+    /// <summary>Drops the steps still waiting, keeping the calls made.</summary>
+    public void ClearScript() { lock (_lock) _script.Clear(); }
+
     public void Reset()
     {
         lock (_lock) { _calls.Clear(); _tools.Clear(); _lastToolMode = null; _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); }
