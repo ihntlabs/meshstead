@@ -468,4 +468,42 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         (await q.Query<LearnedMemory>().Where(m => m.ThreadId == fam.PJThread).ToListAsync()).ShouldBeEmpty();
     }
+
+    [Fact]
+    public async Task commit_skips_writes_when_the_same_attempt_already_finished()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Jeff drives a blue Tacoma.");
+        var turnId = await LastTurnAsync(fam.PJThread);
+        f.Clock.Advance(Past);
+
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+        f.Model.Script(Learned(new { text = "Jeff drives a blue Tacoma.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null }));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async bus =>
+        {
+            var run = bus.InvokeAsync(new LearnFromChat(fam.PJThread, turnId));
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            await using (var s = f.Host.DocumentStore().LightweightSession())
+            {
+                var claim = (await s.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(fam.PJThread, "jules")))!;
+                claim.Outcome = MemoryLearning.Done;
+                claim.Learned = 1;
+                s.Update(claim);
+                await s.SaveChangesAsync();
+            }
+
+            release.SetResult();
+            await run;
+        }));
+
+        await using var q = f.Query();
+        (await q.Query<LearnedMemory>().Where(m => m.ThreadId == fam.PJThread).ToListAsync()).ShouldBeEmpty();
+        var finalClaim = (await q.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(fam.PJThread, "jules")))!;
+        finalClaim.Outcome.ShouldBe(MemoryLearning.Done);
+        finalClaim.Learned.ShouldBe(1);
+    }
 }

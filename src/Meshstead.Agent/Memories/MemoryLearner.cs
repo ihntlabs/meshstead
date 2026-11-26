@@ -255,6 +255,12 @@ public sealed class MemoryLearner(
                     hasMore = false;
                     return;
                 }
+                // A retry after a dropped commit ack sees this attempt already finished and writes nothing twice.
+                if (held.Outcome != MemoryLearning.Running)
+                {
+                    if (held.Outcome != MemoryLearning.Done) hasMore = false;
+                    return;
+                }
                 if (await MemoryLearnCase.LoadAsync(session, snapshots, claim.ThreadId, found.Agent.Id, ct) is null)
                 {
                     held.Outcome = MemoryLearning.Stopped;
@@ -306,6 +312,13 @@ public sealed class MemoryLearner(
                 if (held is null || held.Attempt != claim.Attempt)
                 {
                     hasMore = false;
+                    return;
+                }
+                // A retry after a dropped commit ack sees this attempt already finished and avoids duplicating facts.
+                if (held.Outcome != MemoryLearning.Running)
+                {
+                    committed = held.Outcome == MemoryLearning.Done;
+                    if (!committed) hasMore = false;
                     return;
                 }
 
@@ -402,7 +415,7 @@ public sealed class MemoryLearner(
         try
         {
             await using var session = store.LightweightSession();
-            if (await session.LoadAsync<MemoryLearning>(claimId) is not { } held || held.Attempt != attempt) return;
+            if (await session.LoadAsync<MemoryLearning>(claimId) is not { Outcome: MemoryLearning.Running } held || held.Attempt != attempt) return;
             held.Outcome = outcome;
             if (maxBatchChars is not null) held.MaxBatchChars = maxBatchChars;
             session.Update(held);
