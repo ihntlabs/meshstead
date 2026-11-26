@@ -73,6 +73,8 @@ public static class DecideNextHandler
         ContextWindows windows,
         IEnumerable<IKnownSecrets> secrets,
         IBundledSkills bundled,
+        IEmbedder embedder,
+        TurnQueryEmbeddings queryEmbeddings,
         TimeProvider clock,
         Envelope envelope,
         ILogger<DecideNext> logger,
@@ -217,16 +219,34 @@ public static class DecideNextHandler
             }
             // What was remembered for this conversation's one scope, read at every step like the skills.
             IReadOnlyList<Memory> memories = [];
+            IReadOnlyList<string> learnedLines = [];
+            IReadOnlyList<(string Name, IReadOnlyList<string> Lines)> cardEntries = [];
+            IReadOnlyList<LearnedMemory> usedLearned = [];
+            IReadOnlyList<LearnedMemory> usedCards = [];
             if (agent.Tools.Contains(MemoryTools.Search))
             {
                 await using var q = store.QuerySession();
                 memories = await MemoryStore.ForPromptAsync(q, ctx, org, timeout.Token);
+
+                // Embed the trigger at most once per turn (still re-scrubbing against current held secrets each step).
+                var recallQuery = history.Any(m => m.Id == trigger.Id) ? trigger.Text : "";
+                var (qVector, qKey) = string.IsNullOrWhiteSpace(recallQuery)
+                    ? (null, null)
+                    : await queryEmbeddings.GetOrEmbedAsync(cmd.TurnId, recallQuery, embedder, secrets, timeout.Token);
+
+                var learnedStore = new LearnedStore(q, reader, snapshots, clock);
+                var recalled = await learnedStore.RecallAsync(ctx, org, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true);
+                (learnedLines, usedLearned) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
+                (cardEntries, usedCards) = LearnedStore.SelectCardsForPrompt(
+                    recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
             }
             // What the step reads includes the summary and the head's skills index, so their tags go on the step (and on any approval
             // card it makes). The index leaves readPrivate as it is: a skill usable here is the room's or the agent's own (SkillReach.Usable).
             sourceTags = SourceTags(history, steps, context.Summary, [.. skills?.Tags ?? [], .. memories.SelectMany(m => m.Tags)]);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true
-                || memories.Any(m => TurnOutputs.IsPrivate(m.Scope, ctx));
+                || memories.Any(m => TurnOutputs.IsPrivate(m.Scope, ctx))
+                || usedLearned.Any(m => TurnOutputs.IsPrivate(m.Home, ctx))
+                || usedCards.Any(m => TurnOutputs.IsPrivate(m.Home, ctx));
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
@@ -244,7 +264,8 @@ public static class DecideNextHandler
                     trigger.Id, loaded.OnTrigger),
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
-                skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)]);
+                skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
+                learned: learnedLines, cards: cardEntries);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

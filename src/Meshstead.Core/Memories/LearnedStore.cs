@@ -63,19 +63,43 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     /// Searches and recalls usable, non-superseded learned memories for <paramref name="ctx"/> (plus optional per-person
     /// cards when <paramref name="includeCards"/> is true). Never uses a full-text index; gates non-empty queries on
     /// English <c>ts_rank_cd &gt; 0</c> OR matching <paramref name="embeddingKey"/> cosine <c>&gt;= 0.25</c>.
+    /// Set <paramref name="matchAnyTerm"/> for conversational triggers so non-stopword terms match via <c>OR</c> instead of requiring every word.
     /// </summary>
     public async Task<Recalled> RecallAsync(TurnContext ctx, OrgSnapshot org, string query, float[]? vector,
-        string? embeddingKey, CancellationToken ct, bool includeCards = true)
+        string? embeddingKey, CancellationToken ct, bool includeCards = true, bool matchAnyTerm = false)
     {
         var homes = HomesFor(ctx, org).ToArray();
         var emptyCards = new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
         if (homes.Length == 0 || ctx.Audience.Count == 0) return new Recalled([], emptyCards);
 
-        var recalled = await SearchCandidatesAsync(ctx, org, homes, query ?? "", vector, embeddingKey, ct);
+        var ftsQuery = matchAnyTerm ? BuildOrQuery(query ?? "") : (query ?? "");
+        var hasVector = vector is { Length: > 0 } && !string.IsNullOrWhiteSpace(embeddingKey);
+        // When an ambient trigger has only @mentions/punctuation (empty FTS query) and no vector, skip FTS rather than falling back to unfiltered recency.
+        if (matchAnyTerm && !string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(ftsQuery) && !hasVector)
+        {
+            var onlyCards = includeCards ? await RecallCardsAsync(ctx, org, homes, ct) : emptyCards;
+            return new Recalled([], onlyCards);
+        }
+
+        var recalled = await SearchCandidatesAsync(ctx, org, homes, ftsQuery, vector, embeddingKey, ct);
         if (!includeCards) return new Recalled(recalled, emptyCards);
 
         var cards = await RecallCardsAsync(ctx, org, homes, ct);
         return new Recalled(recalled, cards);
+    }
+
+    internal static string BuildOrQuery(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return "";
+        var terms = System.Text.RegularExpressions.Regex.Matches(text, @"@?[\p{L}\p{N}_]+")
+            .Select(m => m.Value)
+            .Where(t => !t.StartsWith('@') && !string.Equals(t, "OR", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(t, "AND", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(t, "NOT", StringComparison.OrdinalIgnoreCase))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(24)
+            .ToArray();
+        return terms.Length == 0 ? "" : string.Join(" OR ", terms);
     }
 
     private string Table => $"{q.DocumentStore.Options.DatabaseSchemaName}.mt_doc_learnedmemory";
@@ -88,7 +112,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         var vectorLiteral = hasVector
             ? "[" + string.Join(",", vector!.Select(v => v.ToString("R", CultureInfo.InvariantCulture))) + "]"
             : null;
-        var hasQuery = !string.IsNullOrWhiteSpace(query);
+        var hasQuery = !string.IsNullOrWhiteSpace(query) || hasVector;
 
         var selected = new List<LearnedMemory>(MaxRecall);
         var offset = 0;
@@ -321,4 +345,90 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     public static void EraseHome(IDocumentSession s, Guid org, string home) =>
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
+
+    /// <summary>Formats admitted learned memories into bullet lines within <see cref="MaxLearnedChars"/>.</summary>
+    public static (IReadOnlyList<string> Lines, IReadOnlyList<LearnedMemory> Used) SelectLearnedForPrompt(
+        IReadOnlyList<LearnedMemory> memories, Func<string?, string>? sanitize = null)
+    {
+        var clean = sanitize ?? (s => MemoryStore.Line(s ?? ""));
+        var lines = new List<string>();
+        var used = new List<LearnedMemory>();
+        var chars = 0;
+        foreach (var m in memories)
+        {
+            var body = clean(m.Text);
+            if (body.Length == 0) continue;
+            var line = $"- [{m.At.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}] {body}";
+            var added = (lines.Count > 0 ? 1 : 0) + line.Length;
+            if (chars + added > MaxLearnedChars) break;
+            chars += added;
+            lines.Add(line);
+            used.Add(m);
+        }
+        return (lines, used);
+    }
+
+    /// <summary>
+    /// Selects up to <see cref="MaxCardsPerPerson"/> card lines per person in deterministic order (speaker first, then
+    /// audience ordered by <see cref="PersonId.Value"/>), taking 1 line per person per round within <see cref="MaxCardChars"/>.
+    /// </summary>
+    public static (IReadOnlyList<(string Name, IReadOnlyList<string> Lines)> Entries, IReadOnlyList<LearnedMemory> Used) SelectCardsForPrompt(
+        IReadOnlyDictionary<PersonId, IReadOnlyList<LearnedMemory>> cards,
+        TurnContext ctx,
+        Func<PersonId, string> nameOf,
+        Func<string?, string>? sanitize = null)
+    {
+        if (cards.Count == 0) return ([], []);
+        var clean = sanitize ?? (s => MemoryStore.Line(s ?? ""));
+        var ordered = new List<PersonId>(ctx.Audience.Count) { ctx.Speaker };
+        ordered.AddRange(ctx.Audience.Where(p => p != ctx.Speaker).OrderBy(p => p.Value));
+
+        var people = new List<(string Name, List<(LearnedMemory Memory, string Text)> Items)>();
+        foreach (var person in ordered.Distinct())
+        {
+            if (!cards.TryGetValue(person, out var raw) || raw.Count == 0) continue;
+            var items = new List<(LearnedMemory, string)>();
+            foreach (var m in raw.Take(MaxCardsPerPerson))
+            {
+                var line = clean(m.Text);
+                if (line.Length > 0) items.Add((m, line));
+            }
+            if (items.Count > 0) people.Add((clean(nameOf(person)), items));
+        }
+        if (people.Count == 0) return ([], []);
+
+        var picked = new List<string>[people.Count];
+        for (var i = 0; i < people.Count; i++) picked[i] = [];
+        var used = new List<LearnedMemory>();
+        var totalChars = 0;
+
+        for (var round = 0; round < MaxCardsPerPerson; round++)
+        {
+            var addedInRound = false;
+            for (var i = 0; i < people.Count; i++)
+            {
+                var items = people[i].Items;
+                if (round >= items.Count) continue;
+
+                var (mem, line) = items[round];
+                var delta = picked[i].Count == 0
+                    ? (picked.Any(p => p.Count > 0) ? 1 : 0) + people[i].Name.Length + 2 + line.Length
+                    : 2 + line.Length;
+                if (totalChars + delta > MaxCardChars) continue;
+
+                totalChars += delta;
+                picked[i].Add(line);
+                used.Add(mem);
+                addedInRound = true;
+            }
+            if (!addedInRound) break;
+        }
+
+        var entries = new List<(string Name, IReadOnlyList<string> Lines)>();
+        for (var i = 0; i < people.Count; i++)
+        {
+            if (picked[i].Count > 0) entries.Add((people[i].Name, picked[i]));
+        }
+        return (entries, used);
+    }
 }
