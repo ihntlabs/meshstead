@@ -20,4 +20,5 @@ public sealed record OrgSnapshot(
     IReadOnlyDictionary<PersonId, OrgRole> People,
     IReadOnlyDictionary<RoomId, IReadOnlySet<PersonId>> RoomMembers,
     IReadOnlyList<TagRule> TagRules,
-    IReadOnlyDictionary<PersonId, string>? Zones = null);
+    IReadOnlyDictionary<PersonId, string>? Zones = null,
+    IReadOnlySet<RoomId>? PrivateRooms = null);

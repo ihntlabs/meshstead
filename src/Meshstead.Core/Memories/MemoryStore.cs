@@ -70,7 +70,8 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         var org = await snapshots.GetAsync(ctx.Org, ct);
         // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
         if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org)) return MemorySave.NotHere;
-        if ((await UsableAsync(session, ctx, org, ct)).Any(m => string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
+        // Only this chat's own scope: a matching note from another room must not stand in for saving here.
+        if ((await UsableAsync(session, ctx, org, ct)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
         var key = scope.ToString();
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
         session.Insert(new Memory
@@ -126,8 +127,11 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     {
         var scope = ScopeOf(ctx);
         var key = scope.ToString();
-        var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope == key).OrderByDescending(m => m.At).ToListAsync(ct);
-        return [.. all.Where(m => IsAgents(m, scope, ctx.Agent) && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
+        // A shared room also reads the rooms whose people include all of its own (LearnedStore.HomesFor); a private chat, its one scope.
+        string[] keys = JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
+        var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(keys)).OrderByDescending(m => m.At).ToListAsync(ct);
+        return [.. all.Where(m => (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
+            && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
     }
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>

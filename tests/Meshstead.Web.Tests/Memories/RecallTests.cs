@@ -181,4 +181,60 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         (await q.LoadAsync<LearnedMemory>(learnedId)).ShouldBeNull();
         (await q.LoadAsync<ForgottenSource>(ForgottenSource.IdFor("jules", pjMsg))).ShouldNotBeNull();
     }
+
+    [Fact]
+    public async Task a_room_recalls_what_its_people_shared_in_another_room()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var bob = (await f.AddPersonAsync(fam.Jeff, "Bob")).PersonId;
+        var b = await f.CreateSharedRoomAsync(fam.Jeff, "B", [fam.Jeff], ["jules"]);
+        var c = await f.CreateSharedRoomAsync(fam.Jeff, "C", [fam.Jeff, bob], ["jules"]);
+        var bThread = await f.StartThreadAsync(fam.Jeff, b);
+        var cThread = await f.StartThreadAsync(fam.Jeff, c);
+        var gMsg = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "We ship on Fridays.");
+        var bMsg = await f.SeedMessageAsync(bThread, fam.Jeff, "I water the plants.");
+        var now = f.Clock.GetUtcNow();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
+                Text = "The team ships on Fridays.", Sources = [gMsg], At = now.AddMinutes(-3) });
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"room:{b}", ThreadId = bThread,
+                Text = "Jeff waters the plants.", Sources = [bMsg], At = now.AddMinutes(-3) });
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"room:{fam.G}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Standup is at 9.", At = now.AddMinutes(-2) });
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"room:{fam.G}", Agent = "scout", SavedBy = fam.Jeff,
+                Text = "Scout note ZQX.", At = now.AddMinutes(-2) });
+            await s.SaveChangesAsync();
+        }
+
+        // B's only person is Jeff, who is in G: B is given G's fact and jules's G note, not scout's, and is not narrowed.
+        await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules what do you know about the team and the plants?");
+        var bCall = f.Model.Calls[^1];
+        bCall.ShouldContain(m => m.Text.Contains("The team ships on Fridays."));
+        bCall.ShouldContain(m => m.Text.Contains("Standup is at 9."));
+        bCall.ShouldNotContain(m => m.Text.Contains("Scout note ZQX."));
+        (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse();
+
+        // C has Bob, who is not in G: nothing of G's. G has Amanda and Gus, who are not in B: nothing of B's.
+        await f.PostAndWaitAsync(fam.Jeff, cThread, "@jules what do you know about the team?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("The team ships on Fridays.") || m.Text.Contains("Standup is at 9."));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules who waters the plants?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Jeff waters the plants."));
+
+        // Jeff's private fact reaches B, where he is the only person, and narrows what B is given back.
+        var pjMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I am planning a surprise party.");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff is planning a surprise party.", Sources = [pjMsg], About = fam.Jeff, At = now.AddMinutes(-1) });
+            await s.SaveChangesAsync();
+        }
+        await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules any plans?");
+        f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Jeff is planning a surprise party."));
+        (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeTrue();
+        var found = await f.ExecutedListAsync(new Where(orgId, b, fam.Jeff, [fam.Jeff]).ListCall(MemoryTools.Search, JsonSerializer.Serialize(new { query = "party" })));
+        found.Content.ShouldContain("surprise party");
+        found.Scope.ShouldBe($"person:{fam.Jeff}", "a search that finds a private fact is narrowed to its person");
+    }
 }
