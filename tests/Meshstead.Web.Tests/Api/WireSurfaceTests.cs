@@ -35,6 +35,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "DELETE /api/admin/standing-approvals/{handle}",
         "DELETE /api/jobs/{jobId}",
         "DELETE /api/me/git/connections/{id}",
+        "DELETE /api/me/learned/{id}",
         "DELETE /api/me/memories/{id}",
         "DELETE /api/me/standing-approvals/{ruleId}",
         "DELETE /api/rooms/{roomId}",
@@ -64,6 +65,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/jobs",
         "GET /api/me",
         "GET /api/me/git/connections",
+        "GET /api/me/learned",
         "GET /api/me/memories",
         "GET /api/me/standing-approvals",
         "GET /api/network-activity",
@@ -147,7 +149,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(103);
+        Routes.Length.ShouldBe(105);
         actual.ShouldBe(Routes);
     }
 

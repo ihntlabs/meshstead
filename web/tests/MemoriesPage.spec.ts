@@ -2,16 +2,31 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { Memory } from '@/features/settings/memoriesApi'
+import type { LearnedMemory, Memory } from '@/features/settings/memoriesApi'
 import MemoriesPage from '@/features/settings/pages/MemoriesPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
 const truck: Memory = { id: 'm1', text: 'Jeff drives a blue truck', agent: 'jules', allAgents: false, at: '2026-11-25T12:00:00Z' }
+const privateLearned: LearnedMemory = {
+  id: 'l1',
+  text: 'Ella starts college in August.',
+  agent: 'jules',
+  at: '2026-11-25T12:00:00Z',
+  from: { kind: 'private', roomId: 'r-priv', roomName: 'Private', threadId: 't-priv' },
+}
+const roomLearned: LearnedMemory = {
+  id: 'l2',
+  text: 'Team deploys on Tuesdays.',
+  agent: 'jules',
+  at: '2026-11-25T13:00:00Z',
+  from: { kind: 'room', roomId: 'r-fam', roomName: 'Family', threadId: 't-fam' },
+}
 
-async function mountPage(memories: Memory[], extra: Record<string, Route> = {}) {
+async function mountPage(memories: Memory[], extra: Record<string, Route> = {}, learned: LearnedMemory[] = []) {
   const stub = stubApi({
     'GET /api/me/memories': { status: 200, body: memories },
+    'GET /api/me/learned': { status: 200, body: learned },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
@@ -36,6 +51,7 @@ describe('the memory page', () => {
   it('says so when there is nothing', async () => {
     const { wrapper } = await mountPage([])
     expect(wrapper.find('[data-empty]').exists()).toBe(true)
+    expect(wrapper.find('[data-learned-empty]').exists()).toBe(true)
   })
 
   it('saves an edit', async () => {
@@ -78,5 +94,27 @@ describe('the memory page', () => {
     await wrapper.find('[data-all-agents] [role="checkbox"]').trigger('click')
     await flush()
     expect(wrapper.find('[data-error]').text()).toContain('It is gone.')
+  })
+
+  it('lists learned memories even when notes are empty, links back to the source chat, and forgets after confirmation', async () => {
+    const { wrapper, stub } = await mountPage([], { 'DELETE /api/me/learned/l1': { status: 204, body: undefined } }, [privateLearned, roomLearned])
+
+    expect(wrapper.find('[data-empty]').exists()).toBe(true)
+    const rows = wrapper.findAll('[data-learned]')
+    expect(rows.length).toBe(2)
+    expect(rows[0].text()).toContain('Ella starts college in August.')
+    expect(rows[0].find('[data-learned-meta]').text()).toContain('Jules')
+    expect(rows[0].find('a').text()).toBe('From your private chat')
+    expect(rows[0].find('a').attributes('href')).toBe('/rooms/r-priv/threads/t-priv')
+
+    expect(rows[1].find('a').text()).toBe('From Family')
+    expect(rows[1].find('a').attributes('href')).toBe('/rooms/r-fam/threads/t-fam')
+
+    await rows[0].find('[data-forget-learned]').trigger('click')
+    await flush()
+    expect(stub.calls).not.toContain('DELETE /api/me/learned/l1')
+    document.querySelector<HTMLElement>('[data-confirm]')!.click()
+    await flush()
+    expect(stub.calls).toContain('DELETE /api/me/learned/l1')
   })
 })
