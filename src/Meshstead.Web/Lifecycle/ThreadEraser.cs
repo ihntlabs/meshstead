@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Artifacts;
+using Meshstead.Memories;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Tools;
@@ -39,6 +40,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         checkpoints.DeleteCheckpointsOfThread(session, threadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
         SkillStore.ForgetThread(session, threadId);
+        LearnedStore.EraseThread(session, threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);

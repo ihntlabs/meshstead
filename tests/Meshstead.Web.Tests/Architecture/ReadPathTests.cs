@@ -50,6 +50,8 @@ public class ReadPathTests
             "Internal destinations are read only through InternalDestinations, which matches exactly one org, host and port: the private-address refusal is lifted for what it finds. (The admin's remove also has Wolverine load one by id, to delete it: the next test pins that as the only such load.)"),
         new(typeof(Meshstead.Memories.Memory), typeof(Meshstead.Memories.MemoryStore), StoreReads.AnyRead,
             "Memories are read only through MemoryStore, which keeps a turn to its one scope and applies VisibilityPolicy."),
+        new(typeof(Meshstead.Memories.LearnedMemory), typeof(Meshstead.Memories.LearnedStore), StoreReads.AnyRead,
+            "Learned memories are read only through LearnedStore, which checks that every source message may still be read."),
         new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
             "Connections are read only through ConnectionStore, which finds one by org, owner and kind, and opens its secret only for the record it was sealed for."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
@@ -73,7 +75,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

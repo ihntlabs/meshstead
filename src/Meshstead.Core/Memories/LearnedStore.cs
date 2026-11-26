@@ -1,0 +1,324 @@
+using System.Globalization;
+using Marten;
+using Meshstead.Jobs;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+
+namespace Meshstead.Memories;
+
+/// <summary>What recall returns for a turn or search: relevant memories plus per-person cards.</summary>
+public sealed record Recalled(
+    IReadOnlyList<LearnedMemory> Memories,
+    IReadOnlyDictionary<PersonId, IReadOnlyList<LearnedMemory>> Cards);
+
+/// <summary>
+/// Single read/forget path for <see cref="LearnedMemory"/>. Every memory returned must have at least one source message
+/// and every source message must currently be readable by the entire <c>audience</c> in <see cref="IConversationReader.ReadByIdsAsync"/>;
+/// any hidden or deleted replacer is ignored so a hidden replacer never suppresses a visible memory.
+/// </summary>
+public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IOrgSnapshotSource snapshots, TimeProvider clock)
+{
+    public const int MaxRecall = 12;
+    public const int PageSize = 50;
+    public const int MaxCardsPerPerson = 5;
+    public const int MaxLearnedChars = 2_000;
+    public const int MaxCardChars = 1_200;
+    public const double MinVectorCosine = 0.25;
+
+    /// <summary>Homes searched for <paramref name="ctx"/>: the speaker's private home plus their current shared rooms in a private chat; the room's home only in a shared room.</summary>
+    public static IReadOnlyList<string> HomesFor(TurnContext ctx, OrgSnapshot org) =>
+        HomesFor(JobTools.InPrivateChat(ctx), ctx.Speaker, ctx.Room, org);
+
+    private static IReadOnlyList<string> HomesFor(bool inPrivateChat, PersonId speaker, RoomId room, OrgSnapshot org)
+    {
+        if (!inPrivateChat) return [Scope.Room(room).ToString()];
+        var homes = new List<string> { Scope.Person(speaker).ToString() };
+        homes.AddRange(org.RoomMembers
+            .Where(kv => kv.Value.Contains(speaker))
+            .Select(kv => Scope.Room(kv.Key).ToString())
+            .Order(StringComparer.Ordinal));
+        return [.. homes.Distinct(StringComparer.Ordinal)];
+    }
+
+    private static IReadOnlyList<string> PersonHomes(PersonId person, OrgSnapshot org) =>
+        HomesFor(inPrivateChat: true, person, default, org);
+
+    /// <summary>
+    /// Filters <paramref name="memories"/> down to those with at least one source whose entire <see cref="LearnedMemory.Sources"/>
+    /// list is currently readable by every person in <paramref name="audience"/>. Preserves input order.
+    /// </summary>
+    public async Task<IReadOnlyList<LearnedMemory>> UsableAsync(IReadOnlySet<PersonId> audience, OrgSnapshot org,
+        IReadOnlyList<LearnedMemory> memories, CancellationToken ct)
+    {
+        if (audience.Count == 0 || memories.Count == 0) return [];
+        var withSources = memories.Where(m => m.Sources.Count > 0).ToList();
+        if (withSources.Count == 0) return [];
+
+        var allIds = withSources.SelectMany(m => m.Sources).Distinct().ToArray();
+        var visible = (await reader.ReadByIdsAsync(allIds, audience, org, ct)).Select(m => m.Id).ToHashSet();
+        return [.. withSources.Where(m => m.Sources.All(visible.Contains))];
+    }
+
+    /// <summary>
+    /// Searches and recalls usable, non-superseded learned memories for <paramref name="ctx"/> (plus optional per-person
+    /// cards when <paramref name="includeCards"/> is true). Never uses a full-text index; gates non-empty queries on
+    /// English <c>ts_rank_cd &gt; 0</c> OR matching <paramref name="embeddingKey"/> cosine <c>&gt;= 0.25</c>.
+    /// </summary>
+    public async Task<Recalled> RecallAsync(TurnContext ctx, OrgSnapshot org, string query, float[]? vector,
+        string? embeddingKey, CancellationToken ct, bool includeCards = true)
+    {
+        var homes = HomesFor(ctx, org).ToArray();
+        var emptyCards = new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
+        if (homes.Length == 0 || ctx.Audience.Count == 0) return new Recalled([], emptyCards);
+
+        var recalled = await SearchCandidatesAsync(ctx, org, homes, query ?? "", vector, embeddingKey, ct);
+        if (!includeCards) return new Recalled(recalled, emptyCards);
+
+        var cards = await RecallCardsAsync(ctx, org, homes, ct);
+        return new Recalled(recalled, cards);
+    }
+
+    private string Table => $"{q.DocumentStore.Options.DatabaseSchemaName}.mt_doc_learnedmemory";
+
+    private async Task<IReadOnlyList<LearnedMemory>> SearchCandidatesAsync(TurnContext ctx, OrgSnapshot org, string[] homes,
+        string query, float[]? vector, string? embeddingKey, CancellationToken ct)
+    {
+        var table = Table;
+        var hasVector = vector is { Length: > 0 } && !string.IsNullOrWhiteSpace(embeddingKey);
+        var vectorLiteral = hasVector
+            ? "[" + string.Join(",", vector!.Select(v => v.ToString("R", CultureInfo.InvariantCulture))) + "]"
+            : null;
+        var hasQuery = !string.IsNullOrWhiteSpace(query);
+
+        var selected = new List<LearnedMemory>(MaxRecall);
+        var offset = 0;
+        while (selected.Count < MaxRecall)
+        {
+            IReadOnlyList<LearnedMemory> page;
+            if (!hasQuery)
+            {
+                var sql = $"""
+                    select data from {table}
+                    where CAST(data->>'OrgId' as uuid) = ?
+                      and data->>'Agent' = ?
+                      and data->>'Home' = any(?)
+                    order by (data->>'At')::timestamptz desc, id
+                    limit ? offset ?
+                    """;
+                page = await q.QueryAsync<LearnedMemory>(sql, ct, ctx.Org.Value, ctx.Agent.Value, homes, PageSize, offset);
+            }
+            else if (hasVector)
+            {
+                // Compute vector cosine in a CTE guarded by EmbeddingKey so Postgres cannot evaluate <=> on a vector of another model's dimension.
+                var sql = $"""
+                    select data from (
+                      select data, id,
+                        ts_rank_cd(to_tsvector('english', data->>'Text'), websearch_to_tsquery('english', ?), 0) as fts_rank,
+                        case
+                          when data->>'EmbeddingKey' = ? and data->>'Embedding' is not null
+                          then greatest(0.0, 1.0 - ((data->>'Embedding')::vector <=> ?::vector))
+                          else 0.0
+                        end as cosine,
+                        greatest(0.0, extract(epoch from (?::timestamptz - (data->>'At')::timestamptz)) / 86400.0) as age_days
+                      from {table}
+                      where CAST(data->>'OrgId' as uuid) = ?
+                        and data->>'Agent' = ?
+                        and data->>'Home' = any(?)
+                    ) s
+                    where (s.fts_rank > 0 or s.cosine >= ?)
+                    order by (s.cosine + 0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
+                             (s.data->>'At')::timestamptz desc, s.id
+                    limit ? offset ?
+                    """;
+                page = await q.QueryAsync<LearnedMemory>(sql, ct,
+                    query, embeddingKey!, vectorLiteral!, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, MinVectorCosine, PageSize, offset);
+            }
+            else
+            {
+                var sql = $"""
+                    select data from (
+                      select data, id,
+                        ts_rank_cd(to_tsvector('english', data->>'Text'), websearch_to_tsquery('english', ?), 0) as fts_rank,
+                        greatest(0.0, extract(epoch from (?::timestamptz - (data->>'At')::timestamptz)) / 86400.0) as age_days
+                      from {table}
+                      where CAST(data->>'OrgId' as uuid) = ?
+                        and data->>'Agent' = ?
+                        and data->>'Home' = any(?)
+                    ) s
+                    where s.fts_rank > 0
+                    order by (0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
+                             (s.data->>'At')::timestamptz desc, s.id
+                    limit ? offset ?
+                    """;
+                page = await q.QueryAsync<LearnedMemory>(sql, ct,
+                    query, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, PageSize, offset);
+            }
+
+            if (page.Count == 0) break;
+
+            var usable = await UsableAsync(ctx.Audience, org, page, ct);
+            var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+            foreach (var item in active)
+            {
+                selected.Add(item);
+                if (selected.Count >= MaxRecall) break;
+            }
+
+            if (page.Count < PageSize) break;
+            offset += PageSize;
+        }
+
+        return selected;
+    }
+
+    private async Task<IReadOnlyDictionary<PersonId, IReadOnlyList<LearnedMemory>>> RecallCardsAsync(
+        TurnContext ctx, OrgSnapshot org, string[] homes, CancellationToken ct)
+    {
+        var orderedPeople = new List<PersonId>(ctx.Audience.Count) { ctx.Speaker };
+        orderedPeople.AddRange(ctx.Audience.Where(p => p != ctx.Speaker).OrderBy(p => p.Value));
+        var personGuids = orderedPeople.Select(p => p.Value).Distinct().ToArray();
+
+        var table = Table;
+        var candidates = await q.QueryAsync<LearnedMemory>($"""
+            select data from {table}
+            where CAST(data->>'OrgId' as uuid) = ?
+              and data->>'Agent' = ?
+              and data->>'Home' = any(?)
+              and data->>'About' is not null
+              and CAST(data->>'About' as uuid) = any(?)
+            order by (data->>'At')::timestamptz desc, id
+            """, ct, ctx.Org.Value, ctx.Agent.Value, homes, personGuids);
+
+        if (candidates.Count == 0) return new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
+
+        var usable = await UsableAsync(ctx.Audience, org, candidates, ct);
+        var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+
+        var cards = new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
+        foreach (var person in orderedPeople)
+        {
+            var items = active.Where(m => m.About == person.Value).Take(MaxCardsPerPerson).ToList();
+            if (items.Count > 0) cards[person] = items;
+        }
+        return cards;
+    }
+
+    /// <summary>
+    /// Excludes memories whose <see cref="LearnedMemory.ReplacedBy"/> points to a replacer that is itself usable by
+    /// <paramref name="audience"/>. If a replacer is missing or hidden to this audience, the original memory stays visible.
+    /// </summary>
+    private async Task<IReadOnlyList<LearnedMemory>> SuppressReplacedAsync(IQuerySession session, IReadOnlySet<PersonId> audience,
+        OrgSnapshot org, IReadOnlyList<LearnedMemory> admitted, CancellationToken ct)
+    {
+        if (admitted.Count == 0) return admitted;
+        var replacerIds = admitted.Select(m => m.ReplacedBy).OfType<Guid>().Distinct().ToArray();
+        if (replacerIds.Length == 0) return admitted;
+
+        var replacers = await session.LoadManyAsync<LearnedMemory>(ct, replacerIds);
+        var usableReplacers = (await UsableAsync(audience, org, replacers, ct)).Select(m => m.Id).ToHashSet();
+        if (usableReplacers.Count == 0) return admitted;
+
+        return [.. admitted.Where(m => m.ReplacedBy is not { } r || !usableReplacers.Contains(r))];
+    }
+
+    /// <summary>
+    /// Lists every usable, non-superseded learned memory a person may see (from their private chats or any shared room they
+    /// belong to), across all agents, newest first (for Settings, Memory).
+    /// </summary>
+    public async Task<IReadOnlyList<LearnedMemory>> ListForAsync(OrgId org, PersonId person, CancellationToken ct)
+    {
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var homes = PersonHomes(person, snapshot).ToArray();
+        var candidates = await q.Query<LearnedMemory>()
+            .Where(m => m.OrgId == org.Value && m.Home.IsOneOf(homes))
+            .OrderByDescending(m => m.At)
+            .ToListAsync(ct);
+
+        IReadOnlySet<PersonId> viewer = new HashSet<PersonId> { person };
+        var usable = await UsableAsync(viewer, snapshot, candidates, ct);
+        return await SuppressReplacedAsync(q, viewer, snapshot, usable, ct);
+    }
+
+    /// <summary>Finds one learned memory by id if the caller may currently read all of its sources.</summary>
+    public Task<LearnedMemory?> FindUsableForPersonAsync(OrgId org, PersonId person, Guid id, CancellationToken ct) =>
+        FindUsableForPersonAsync(q, org, person, id, ct);
+
+    /// <summary>Finds one learned memory by id in <paramref name="session"/> if <paramref name="person"/> may read it (for under-lock checks).</summary>
+    public async Task<LearnedMemory?> FindUsableForPersonAsync(IQuerySession session, OrgId org, PersonId person, Guid id, CancellationToken ct)
+    {
+        var memory = await session.LoadAsync<LearnedMemory>(id, ct);
+        if (memory is null || memory.OrgId != org.Value) return null;
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var homes = PersonHomes(person, snapshot);
+        if (!homes.Contains(memory.Home, StringComparer.Ordinal)) return null;
+        return (await UsableAsync(new HashSet<PersonId> { person }, snapshot, [memory], ct)).FirstOrDefault();
+    }
+
+    /// <summary>Finds one learned memory by id in <paramref name="session"/> if this turn's agent and audience may currently use it.</summary>
+    public async Task<LearnedMemory?> FindUsableForTurnAsync(IQuerySession session, TurnContext ctx, OrgSnapshot org, Guid id, CancellationToken ct)
+    {
+        var memory = await session.LoadAsync<LearnedMemory>(id, ct);
+        if (memory is null || memory.OrgId != ctx.Org.Value || memory.Agent != ctx.Agent.Value) return null;
+        if (!HomesFor(ctx, org).Contains(memory.Home, StringComparer.Ordinal)) return null;
+        return (await UsableAsync(ctx.Audience, org, [memory], ct)).FirstOrDefault();
+    }
+
+    /// <summary>This chat's active (unreplaced) learned memories for <paramref name="agent"/>, newest first.</summary>
+    public Task<IReadOnlyList<LearnedMemory>> ForThreadAsync(IQuerySession session, Guid threadId, string agent, int max = 60, CancellationToken ct = default) =>
+        session.Query<LearnedMemory>()
+            .Where(m => m.ThreadId == threadId && m.Agent == agent && m.ReplacedBy == null)
+            .OrderByDescending(m => m.At)
+            .Take(max)
+            .ToListAsync(ct);
+
+    /// <summary>Loads the memories with <paramref name="ids"/> inside <paramref name="session"/> (for under-lock existence checks).</summary>
+    public Task<IReadOnlyList<LearnedMemory>> LoadByIdsAsync(IQuerySession session, IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        ids.Count == 0
+            ? Task.FromResult<IReadOnlyList<LearnedMemory>>([])
+            : session.LoadManyAsync<LearnedMemory>(ct, ids.Distinct().ToArray());
+
+    /// <summary>
+    /// Stages forgetting <paramref name="memory"/> (under the caller's thread stream lock): deletes the memory row, re-links
+    /// any memory in the same thread pointing to it via <see cref="LearnedMemory.ReplacedBy"/> to <paramref name="memory"/>'s
+    /// own <c>ReplacedBy</c> (<c>null</c> for head, successor for middle node), and upserts a <see cref="ForgottenSource"/>
+    /// per cited message. Caller commits the session.
+    /// </summary>
+    public static async Task<bool> ForgetAsync(IDocumentSession session, LearnedMemory memory, DateTimeOffset now, CancellationToken ct)
+    {
+        var predecessors = await session.Query<LearnedMemory>()
+            .Where(m => m.ThreadId == memory.ThreadId && m.ReplacedBy == memory.Id)
+            .ToListAsync(ct);
+        foreach (var predecessor in predecessors)
+        {
+            predecessor.ReplacedBy = memory.ReplacedBy;
+            session.Update(predecessor);
+        }
+
+        session.Delete(memory);
+
+        foreach (var source in memory.Sources.Distinct())
+        {
+            session.Store(new ForgottenSource
+            {
+                Id = ForgottenSource.IdFor(memory.Agent, source),
+                OrgId = memory.OrgId,
+                Agent = memory.Agent,
+                MessageId = source,
+                ThreadId = memory.ThreadId,
+                At = now,
+            });
+        }
+
+        return true;
+    }
+
+    public static void EraseThread(IDocumentSession s, Guid thread)
+    {
+        s.DeleteWhere<LearnedMemory>(m => m.ThreadId == thread);
+        s.DeleteWhere<ForgottenSource>(f => f.ThreadId == thread);
+        s.DeleteWhere<MemoryLearning>(l => l.ThreadId == thread);
+    }
+
+    public static void EraseHome(IDocumentSession s, Guid org, string home) =>
+        s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
+}

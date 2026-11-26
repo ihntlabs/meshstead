@@ -1,0 +1,23 @@
+namespace Meshstead.Memories;
+
+/// <summary>
+/// Something an agent learned from what people said in a chat (<see cref="Home"/> is <c>person:{id}</c> or
+/// <c>room:{id}</c>, and every id in <see cref="Sources"/> is a message in <see cref="ThreadId"/>). Read only through
+/// <see cref="LearnedStore"/>, which checks that everyone listening can read every source.
+/// </summary>
+public sealed class LearnedMemory
+{
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string Agent { get; set; } = "";
+    public string Home { get; set; } = "";
+    public Guid ThreadId { get; set; }
+    public string Text { get; set; } = "";
+    public List<Guid> Sources { get; set; } = [];
+    public Guid? About { get; set; }
+    public Guid? ReplacedBy { get; set; }
+    public float[]? Embedding { get; set; }
+    /// <summary>Identifier for the embedding space, formatted <c>{provider}/{model}/{dims}</c>.</summary>
+    public string? EmbeddingKey { get; set; }
+    public DateTimeOffset At { get; set; }
+}

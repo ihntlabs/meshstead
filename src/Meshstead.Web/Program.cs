@@ -179,6 +179,7 @@ builder.Services.AddMarten(sp =>
         opts.Connection(connectionString);
         // Persistent: an install created under an older name keeps its schema through this setting.
         opts.DatabaseSchemaName = DatabaseSettings.Schema(config);
+        opts.Storage.ExtendedSchemaObjects.Add(new Weasel.Postgresql.Extension("vector"));
 
         var maintenance = new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString;
         opts.CreateDatabasesForTenants(c => c.MaintenanceDatabase(maintenance).ForTenant().CheckAgainstPgDatabase());
@@ -277,6 +278,13 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
         // What agents remember: found by whose it is. Version-checked, so an edit never brings back one forgotten meanwhile.
         opts.Schema.For<Meshstead.Memories.Memory>().Index(m => new { m.OrgId, m.Scope }).UseOptimisticConcurrency(true);
+        // What agents learned from chats: found by org, agent and home; deleted with its chat or room.
+        opts.Schema.For<Meshstead.Memories.LearnedMemory>()
+            .Index(m => new { m.OrgId, m.Agent, m.Home })
+            .Index(m => m.ThreadId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Memories.ForgottenSource>().Index(f => f.ThreadId);
+        opts.Schema.For<Meshstead.Memories.MemoryLearning>().Index(l => l.ThreadId).UseOptimisticConcurrency(true);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
