@@ -1,6 +1,7 @@
 using Marten;
 using JasperFx.Events;
 using Meshstead.Jobs;
+using Meshstead.Memories;
 using Meshstead.Rooms;
 using Meshstead.Messages;
 using Meshstead.Skills;
@@ -37,7 +38,7 @@ public sealed record TurnWrite(IEventStream<ConversationThread> Stream, TurnReco
 /// or finished claims to <c>RetryAfter</c> its lease or to <c>Done</c>, and never starts twice.
 /// </para>
 /// </summary>
-public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes, TurnSettings settings, SkillReviewSettings reviews, TimeProvider clock)
+public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes, TurnSettings settings, SkillReviewSettings reviews, MemoryLearningSettings learning, TimeProvider clock)
 {
     /// <summary>
     /// Writes under the thread lock when <paramref name="guard"/> passes. Returns false, having written
@@ -96,7 +97,10 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
                 await outbox.PublishAsync(ended);
             // Any other's conversation is looked back over once it has been quiet; whether there is anything to do is decided then.
             foreach (var ended in Reviewed(records, settled))
+            {
                 await outbox.ScheduleAsync(new ReviewSkills(threadId, ended), clock.GetUtcNow() + reviews.Quiet);
+                await outbox.ScheduleAsync(new LearnFromChat(threadId, ended), clock.GetUtcNow() + learning.Quiet);
+            }
             if (NextInLine(before, stream.Events.Select(e => e.Data).OfType<ITurnEvent>().ToList()) is { } next)
             {
                 if (next.Resume) await outbox.PublishAsync(new ResumeTurn(threadId, next.TurnId));

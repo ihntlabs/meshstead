@@ -170,6 +170,15 @@ describe('AgentsPage containers', () => {
     expect((await save()).skillReview).toBe(false)
   })
 
+  it('learns_from_chats_is_on_and_can_be_turned_off_for_an_agent_with_memory_search', async () => {
+    const agent = { ...carlos, tools: ['memory_search'] }
+    const { wrapper, save } = await mountContainers(false, { status: 200, body: capableSandbox }, { agent })
+    expect((wrapper.get('input#agent-learns').element as HTMLInputElement).checked).toBe(true)
+    expect(await save()).not.toHaveProperty('learns')
+    await wrapper.get('input#agent-learns').setValue(false)
+    expect((await save()).learns).toBe(false)
+  })
+
   it('the_checkbox_sends_containers_and_shows_the_line', async () => {
     const { wrapper, box, checked, disabled, save } = await mountContainers(false)
 

@@ -81,6 +81,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, ListClearTool>();
         services.AddScoped<Meshstead.Memories.MemoryStore>();
         services.AddScoped<Meshstead.Memories.LearnedStore>();
+        services.TryAddSingleton<Meshstead.Memories.IEmbedder, Meshstead.Memories.NoEmbedder>();
         services.AddSingleton<ITool, MemorySaveTool>();
         services.AddSingleton<ITool, MemorySearchTool>();
         services.AddSingleton<ITool, MemoryForgetTool>();

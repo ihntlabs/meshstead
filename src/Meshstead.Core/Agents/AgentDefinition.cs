@@ -35,6 +35,9 @@ public sealed class AgentDefinition
     /// <summary>Whether this agent does not review its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
 
+    /// <summary>Whether this agent does not learn facts from quiet conversations. Off (learning) unless an admin turns it off.</summary>
+    public bool MemoryLearningOff { get; set; }
+
     /// <summary>
     /// Whether this agent may run containers inside its machine (its own workspace). Off unless an admin ticks it (<c>PUT /api/agents/{id}</c>,
     /// with an <see cref="AgentAudit"/> row per change); agents stored before it existed load with it off. The core sends it to the sandbox

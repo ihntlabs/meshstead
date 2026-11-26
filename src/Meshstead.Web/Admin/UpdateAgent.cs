@@ -21,7 +21,7 @@ namespace Meshstead.Web.Admin;
 /// skills (<see cref="AgentDefinition.SkillReviewOff"/>, inverted). Null, a body that does not say, leaves either as it is.
 /// </summary>
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -127,6 +127,7 @@ public static class UpdateAgentEndpoint
         agent.CommandSeconds = cmd.CommandSeconds;
         agent.Role = cmd.Role?.Trim() ?? "";
         if (cmd.SkillReview is { } review) agent.SkillReviewOff = !review;
+        if (cmd.Learns is { } learns) agent.MemoryLearningOff = !learns;
         var containers = cmd.Containers ?? agent.MachineContainers;
         var changed = containers != agent.MachineContainers;
         agent.MachineContainers = containers;

@@ -564,7 +564,7 @@ public static partial class PromptBuilder
     /// Content with every closing tag of the wrapper (in any case) turned into <c>&lt;\/tool_output</c>, so
     /// nothing a tool returns can end the untrusted block early and pass itself off as conversation.
     /// </summary>
-    private static string Neutralised(string content) =>
+    internal static string Neutralised(string content) =>
         content.Replace(OutputCloser, "<\\/tool_output", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
