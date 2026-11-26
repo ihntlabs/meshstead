@@ -20,4 +20,9 @@ public sealed class LearnedMemory
     /// <summary>Identifier for the embedding space, formatted <c>{provider}/{model}/{dims}</c>.</summary>
     public string? EmbeddingKey { get; set; }
     public DateTimeOffset At { get; set; }
+    /// <summary>
+    /// Null while its chat exists. Once the chat (or room) is deleted without forgetting, the people who could read it at that moment:
+    /// it is then usable only where every listener is one of them, under either memory reach. Set once, never widened.
+    /// </summary>
+    public List<Guid>? KnownTo { get; set; }
 }

@@ -71,7 +71,7 @@ public static class DeleteRoomEndpoint
     // Tier 3's DeleteRoom rewrite, not this task's.
     [WolverineDelete("/api/rooms/{roomId}")]
     public static async Task<IResult> Delete([NotBody] RoomDeleteAsk ask, [NotBody] Person caller, IDocumentSession session, IDocumentStore store, IMessageBus bus,
-        TimeProvider clock, CancellationToken ct)
+        TimeProvider clock, CancellationToken ct, bool forgetLearned = false)
     {
         IResult answer;
         Guid roomId;
@@ -109,6 +109,8 @@ public static class DeleteRoomEndpoint
                 RequestedBy = caller.Id,
                 RequestedAt = now,
                 Chats = ask.Chats,
+                ForgetLearned = forgetLearned,
+                KnownTo = [.. room.People],
             };
             session.Insert(deletion);
             await bus.PublishAsync(new RoomPeopleChanged(room.Id, [.. room.People]));

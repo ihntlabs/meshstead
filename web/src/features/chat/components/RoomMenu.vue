@@ -174,10 +174,10 @@ watch(
 const countsWithheld = computed(() => loss.isSuccess.value && loss.data.value === null)
 
 const remove = useMutation({
-  mutationFn: () => {
+  mutationFn: (forgetLearned: boolean) => {
     // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
     chat.beginSelfDelete('room', props.room.id)
-    return deleteRoom(props.room.id)
+    return deleteRoom(props.room.id, forgetLearned)
   },
   onSuccess: () => {
     // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
@@ -284,7 +284,7 @@ function archiveInstead() {
       :download-url="(workspace) => roomDownloadUrl(room.id, workspace)"
       :can-archive="!archived"
       :busy="remove.isPending.value || archive.isPending.value"
-      @confirm="remove.mutate()"
+      @confirm="(_workspace, forgetLearned) => remove.mutate(forgetLearned)"
       @archive="archiveInstead"
       @cancel="close"
     />

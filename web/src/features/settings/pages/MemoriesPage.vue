@@ -21,7 +21,8 @@ const learned = useQuery({ queryKey: keys.memories.learned(), queryFn: listLearn
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const agentName = (id: string) => agents.data.value?.find((a) => a.id === id)?.displayName ?? id
 const who = (m: Memory) => (m.allAgents ? 'All my agents' : m.agent ? `Only ${agentName(m.agent)}` : 'No agent')
-const fromText = (m: LearnedMemory) => (m.from.kind === 'private' ? 'From your private chat' : `From ${m.from.roomName}`)
+const fromText = (m: LearnedMemory) =>
+  m.from.kind === 'private' ? 'From your private chat' : m.from.kind === 'deleted' ? 'From a deleted chat' : `From ${m.from.roomName}`
 
 const editing = ref<{ id: string; text: string } | null>(null)
 const forgetting = ref<{ kind: 'note' | 'learned'; id: string; text: string } | null>(null)
@@ -114,7 +115,8 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
             <p class="text-[0.9375rem] break-words text-foreground">{{ item.text }}</p>
             <p data-learned-meta class="text-sm text-muted-foreground">
               {{ agentName(item.agent) }} · {{ date(item.at) }} ·
-              <RouterLink :to="`/rooms/${item.from.roomId}/threads/${item.from.threadId}`" class="underline hover:text-foreground">
+              <span v-if="item.from.kind === 'deleted'">{{ fromText(item) }}</span>
+              <RouterLink v-else :to="`/rooms/${item.from.roomId}/threads/${item.from.threadId}`" class="underline hover:text-foreground">
                 {{ fromText(item) }}
               </RouterLink>
             </p>

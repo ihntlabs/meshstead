@@ -1,5 +1,6 @@
 using System.Globalization;
 using Marten;
+using Marten.Patching;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -66,6 +67,10 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     /// Whether using a memory from <paramref name="home"/> narrows what the turn makes (never under "Everyone here"): in a private chat, as before (anything not
     /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
     /// </summary>
+    /// <summary>The same for a learned memory: a deleted chat's keeps its audience under either reach, so one from a person's own narrows.</summary>
+    public static bool Narrows(LearnedMemory m, TurnContext ctx, bool everyone = false) =>
+        Narrows(m.Home, ctx, everyone && m.KnownTo is null);
+
     public static bool Narrows(string home, TurnContext ctx, bool everyone = false) =>
         everyone ? false
         : JobTools.InPrivateChat(ctx)
@@ -83,6 +88,16 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         IReadOnlyList<LearnedMemory> memories, CancellationToken ct)
     {
         if (audience.Count == 0 || memories.Count == 0) return [];
+        // A deleted chat's memories have no sources to read: they are the people's who could read them then, under either reach.
+        var frozen = memories.Where(m => m.KnownTo is { } known && audience.All(p => known.Contains(p.Value))).ToList();
+        if (frozen.Count > 0)
+        {
+            var live = await UsableAsync(audience, org, [.. memories.Where(m => m.KnownTo is null)], ct);
+            var admitted = frozen.Concat(live).Select(m => m.Id).ToHashSet();
+            return [.. memories.Where(m => admitted.Contains(m.Id))];
+        }
+        memories = [.. memories.Where(m => m.KnownTo is null)];
+        if (memories.Count == 0) return [];
         var withSources = memories.Where(m => m.Sources.Count > 0).ToList();
         if (withSources.Count == 0) return [];
         if (org.MemoryReachEveryone) return await WithSourcesThatExistAsync(withSources, org, ct);
@@ -135,6 +150,9 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         return terms.Length == 0 ? "" : string.Join(" OR ", terms);
     }
 
+    /// <summary>The turn's audience as a JSON array, for <c>KnownTo @&gt;</c>: a deleted chat's memory is a candidate wherever all of them knew it.</summary>
+    private static string FrozenFor(TurnContext ctx) => System.Text.Json.JsonSerializer.Serialize(ctx.Audience.Select(p => p.Value).Order());
+
     private string Table => $"{q.DocumentStore.Options.DatabaseSchemaName}.mt_doc_learnedmemory";
 
     private async Task<IReadOnlyList<LearnedMemory>> SearchCandidatesAsync(TurnContext ctx, OrgSnapshot org, string[] homes,
@@ -158,11 +176,11 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and data->>'Home' = any(?)
+                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
                     order by (data->>'At')::timestamptz desc, id
                     limit ? offset ?
                     """;
-                page = await q.QueryAsync<LearnedMemory>(sql, ct, ctx.Org.Value, ctx.Agent.Value, homes, PageSize, offset);
+                page = await q.QueryAsync<LearnedMemory>(sql, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), PageSize, offset);
             }
             else if (hasVector)
             {
@@ -180,7 +198,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                       from {table}
                       where CAST(data->>'OrgId' as uuid) = ?
                         and data->>'Agent' = ?
-                        and data->>'Home' = any(?)
+                        and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
                     ) s
                     where (s.fts_rank > 0 or s.cosine >= ?)
                     order by (s.cosine + 0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
@@ -188,7 +206,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     limit ? offset ?
                     """;
                 page = await q.QueryAsync<LearnedMemory>(sql, ct,
-                    query, embeddingKey!, vectorLiteral!, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, MinVectorCosine, PageSize, offset);
+                    query, embeddingKey!, vectorLiteral!, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), MinVectorCosine, PageSize, offset);
             }
             else
             {
@@ -200,7 +218,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                       from {table}
                       where CAST(data->>'OrgId' as uuid) = ?
                         and data->>'Agent' = ?
-                        and data->>'Home' = any(?)
+                        and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
                     ) s
                     where s.fts_rank > 0
                     order by (0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
@@ -208,7 +226,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     limit ? offset ?
                     """;
                 page = await q.QueryAsync<LearnedMemory>(sql, ct,
-                    query, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, PageSize, offset);
+                    query, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), PageSize, offset);
             }
 
             if (page.Count == 0) break;
@@ -252,13 +270,13 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data - 'Embedding' from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and data->>'Home' = any(?)
+                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
                       and data->>'About' is not null
                       and CAST(data->>'About' as uuid) = any(?)
                       and ((data->>'At')::timestamptz < ?::timestamptz or ((data->>'At')::timestamptz = ?::timestamptz and id > ?))
                     order by (data->>'At')::timestamptz desc, id asc
                     limit ?
-                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, pendingGuids, cursor, cursor, id, PageSize);
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), pendingGuids, cursor, cursor, id, PageSize);
             }
             else
             {
@@ -266,12 +284,12 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data - 'Embedding' from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and data->>'Home' = any(?)
+                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
                       and data->>'About' is not null
                       and CAST(data->>'About' as uuid) = any(?)
                     order by (data->>'At')::timestamptz desc, id asc
                     limit ?
-                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, pendingGuids, PageSize);
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), pendingGuids, PageSize);
             }
 
             if (page.Count == 0) break;
@@ -329,7 +347,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         var snapshot = await snapshots.GetAsync(org, ct);
         var homes = PersonHomes(person, snapshot).ToArray();
         var candidates = await q.Query<LearnedMemory>()
-            .Where(m => m.OrgId == org.Value && m.Home.IsOneOf(homes))
+            .Where(m => m.OrgId == org.Value && (m.Home.IsOneOf(homes) || (m.KnownTo != null && m.KnownTo.Contains(person.Value))))
             .OrderByDescending(m => m.At)
             .ToListAsync(ct);
 
@@ -349,7 +367,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         if (memory is null || memory.OrgId != org.Value) return null;
         var snapshot = await snapshots.GetAsync(org, ct);
         var homes = PersonHomes(person, snapshot);
-        if (!homes.Contains(memory.Home, StringComparer.Ordinal)) return null;
+        if (!homes.Contains(memory.Home, StringComparer.Ordinal) && memory.KnownTo?.Contains(person.Value) != true) return null;
         return (await UsableAsync(new HashSet<PersonId> { person }, snapshot, [memory], ct)).FirstOrDefault();
     }
 
@@ -358,7 +376,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     {
         var memory = await session.LoadAsync<LearnedMemory>(id, ct);
         if (memory is null || memory.OrgId != ctx.Org.Value || memory.Agent != ctx.Agent.Value) return null;
-        if (!HomesFor(ctx, org).Contains(memory.Home, StringComparer.Ordinal)) return null;
+        if (memory.KnownTo is null && !HomesFor(ctx, org).Contains(memory.Home, StringComparer.Ordinal)) return null;
         return (await UsableAsync(ctx.Audience, org, [memory], ct)).FirstOrDefault();
     }
 
@@ -395,7 +413,8 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
         session.Delete(memory);
 
-        foreach (var source in memory.Sources.Distinct())
+        // A deleted chat's memory has no chat left to learn from again: nothing to remember not to.
+        foreach (var source in memory.KnownTo is null ? memory.Sources.Distinct() : [])
         {
             session.Store(new ForgottenSource
             {
@@ -411,15 +430,23 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         return true;
     }
 
-    public static void EraseThread(IDocumentSession s, Guid thread)
+    /// <summary>
+    /// A chat's erase: what agents learned from it is deleted, or, with <paramref name="keepFor"/>, kept for those people alone
+    /// (<see cref="LearnedMemory.KnownTo"/>, set once). Its forgotten sources and learning claims go either way.
+    /// </summary>
+    public static void EraseThread(IDocumentSession s, Guid thread, IReadOnlyList<Guid>? keepFor = null)
     {
-        s.DeleteWhere<LearnedMemory>(m => m.ThreadId == thread);
+        if (keepFor is null) s.DeleteWhere<LearnedMemory>(m => m.ThreadId == thread);
+        else s.Patch<LearnedMemory>(m => m.ThreadId == thread && m.KnownTo == null).Set(m => m.KnownTo, [.. keepFor]);
         s.DeleteWhere<ForgottenSource>(f => f.ThreadId == thread);
         s.DeleteWhere<MemoryLearning>(l => l.ThreadId == thread);
     }
 
-    public static void EraseHome(IDocumentSession s, Guid org, string home) =>
-        s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
+    public static void EraseHome(IDocumentSession s, Guid org, string home, IReadOnlyList<Guid>? keepFor = null)
+    {
+        if (keepFor is null) s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
+        else s.Patch<LearnedMemory>(m => m.OrgId == org && m.Home == home && m.KnownTo == null).Set(m => m.KnownTo, [.. keepFor]);
+    }
 
     /// <summary>
     /// Under memory reach "Everyone here": the memories every source of which still exists in an open chat and is plain (read through

@@ -252,8 +252,8 @@ public static class DecideNextHandler
             sourceTags = SourceTags(history, steps, context.Summary, [.. skills?.Tags ?? [], .. memories.SelectMany(m => m.Tags)]);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true
                 || memories.Any(m => LearnedStore.Narrows(m.Scope, ctx, memoryEveryone))
-                || usedLearned.Any(m => LearnedStore.Narrows(m.Home, ctx, memoryEveryone))
-                || usedCards.Any(m => LearnedStore.Narrows(m.Home, ctx, memoryEveryone));
+                || usedLearned.Any(m => LearnedStore.Narrows(m, ctx, memoryEveryone))
+                || usedCards.Any(m => LearnedStore.Narrows(m, ctx, memoryEveryone));
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);

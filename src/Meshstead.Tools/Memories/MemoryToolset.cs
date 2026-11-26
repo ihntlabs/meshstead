@@ -118,7 +118,7 @@ public sealed class MemorySearchTool : ITool
 
         // A result holding a person's own memory, found in a shared room, is that person's alone: kept in the room's history,
         // a later member would read it.
-        var home = notes.Any(m => LearnedStore.Narrows(m.Scope, ctx, org.MemoryReachEveryone)) || learned.Memories.Any(m => LearnedStore.Narrows(m.Home, ctx, org.MemoryReachEveryone))
+        var home = notes.Any(m => LearnedStore.Narrows(m.Scope, ctx, org.MemoryReachEveryone)) || learned.Memories.Any(m => LearnedStore.Narrows(m, ctx, org.MemoryReachEveryone))
             ? Visibility.Of(Scope.Person(ctx.Speaker))
             : MemoryToolset.Home(ctx);
         if (notes.Count == 0 && learned.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
@@ -160,9 +160,12 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
         if (await learned.FindUsableForTurnAsync(session, ctx, org, id, ct) is not { } found)
             return ToolResult.Fail("There is no memory with that id here.", home);
 
-        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
-        if (stream.Aggregate is not { Closed: false })
-            return ToolResult.Fail("There is no memory with that id here.", home);
+        if (found.KnownTo is null)
+        {
+            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
+            if (stream.Aggregate is not { Closed: false })
+                return ToolResult.Fail("There is no memory with that id here.", home);
+        }
 
         var freshOrg = await snapshots.GetAsync(ctx.Org, ct);
         if (await learned.FindUsableForTurnAsync(session, ctx, freshOrg, id, ct) is not { } current)

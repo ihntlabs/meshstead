@@ -46,10 +46,10 @@ function close() {
 }
 
 const remove = useMutation({
-  mutationFn: (withWorkspace: boolean) => {
+  mutationFn: ({ withWorkspace, forgetLearned }: { withWorkspace: boolean; forgetLearned: boolean }) => {
     // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
     chat.beginSelfDelete('thread', props.thread.id)
-    return deleteThread(props.thread.id, withWorkspace)
+    return deleteThread(props.thread.id, withWorkspace, forgetLearned)
   },
   onSuccess: () => {
     // Gone to everyone at once: leave it now rather than when the erase finishes (the hub's later event finds nothing to do).
@@ -110,7 +110,7 @@ const record = useMutation({
     :can-clear-workspace="canClearWorkspace"
     :busy="remove.isPending.value"
     @update:clear-workspace="(v) => (clearWorkspace = v)"
-    @confirm="(withWorkspace) => remove.mutate(withWorkspace)"
+    @confirm="(withWorkspace, forgetLearned) => remove.mutate({ withWorkspace, forgetLearned })"
     @cancel="close"
   />
 </template>

@@ -25,4 +25,8 @@ public sealed class RoomDeletion
     /// retry budget; a record stored before it existed reads null, and the bound then runs from <see cref="RequestedAt"/>.
     /// </summary>
     public DateTimeOffset? ResentAt { get; set; }
+    /// <summary>The delete asked to forget what agents learned in the room too; its chats' records carry the same choice.</summary>
+    public bool ForgetLearned { get; set; }
+    /// <summary>The room's people when it was marked gone; null on a record stored before it existed (forgets, as then).</summary>
+    public List<Guid>? KnownTo { get; set; }
 }

@@ -31,8 +31,10 @@ export const redoCheckpoint = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/checkpoints/${turnId}/redo`, { method: 'POST' })
 export const denyApproval = (threadId: string, turnId: string, callId: string) =>
   api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/deny`, { method: 'POST' })
-export const deleteThread = (threadId: string, clearWorkspace = false) =>
-  api<{ threadId: string; requestedAt: string; completedAt: string | null }>(`/api/threads/${threadId}${clearWorkspace ? '?clearWorkspace=true' : ''}`, { method: 'DELETE' })
+export const deleteThread = (threadId: string, clearWorkspace = false, forgetLearned = false) => {
+  const query = [clearWorkspace ? 'clearWorkspace=true' : '', forgetLearned ? 'forgetLearned=true' : ''].filter(Boolean).join('&')
+  return api<{ threadId: string; requestedAt: string; completedAt: string | null }>(`/api/threads/${threadId}${query ? `?${query}` : ''}`, { method: 'DELETE' })
+}
 export const hideThread = (threadId: string) => api(`/api/threads/${threadId}/hidden`, { method: 'PUT' })
 export const unhideThread = (threadId: string) => api(`/api/threads/${threadId}/hidden`, { method: 'DELETE' })
 export const listHiddenThreads = (roomId: string) => api<Thread[]>(`/api/rooms/${roomId}/threads?hidden=true`)
@@ -57,6 +59,6 @@ export const leaveRoom = (roomId: string) => api(`/api/rooms/${roomId}/leave`, {
 export const archiveRoom = (roomId: string) => api(`/api/rooms/${roomId}/archive`, { method: 'POST' })
 export const resetRoomMachine = (roomId: string) => api(`/api/rooms/${roomId}/machine/reset`, { method: 'POST' })
 export const restoreRoom = (roomId: string) => api(`/api/rooms/${roomId}/restore`, { method: 'POST' })
-export const deleteRoom = (roomId: string) =>
-  api<{ roomId: string; requestedAt: string; completedAt: string | null }>(`/api/rooms/${roomId}`, { method: 'DELETE' })
+export const deleteRoom = (roomId: string, forgetLearned = false) =>
+  api<{ roomId: string; requestedAt: string; completedAt: string | null }>(`/api/rooms/${roomId}${forgetLearned ? '?forgetLearned=true' : ''}`, { method: 'DELETE' })
 export const listRoomNotices = (roomId: string) => api<RoomNotice[]>(`/api/rooms/${roomId}/notices`)

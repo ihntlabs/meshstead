@@ -210,7 +210,9 @@ describe('ChatMenu', () => {
     await openMenu(w, 'Chat t1')
     menuItem('Delete this chat').click()
     await settle()
-    expect(dialog()!.querySelector('button[role="checkbox"]')).toBeNull()
+    // The one box left is "Also forget what agents learned here", which every delete has.
+    expect(dialog()!.textContent).not.toContain('Also clear the workspace')
+    expect(dialog()!.querySelectorAll('button[role="checkbox"]')).toHaveLength(1)
   })
 
   it('a_hidden_chat_shows_under_hidden_with_unhide', async () => {
