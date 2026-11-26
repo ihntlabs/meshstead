@@ -102,7 +102,16 @@ public static class Approvals
     /// The reason a person's Send away gives: a listening turn it stops passes with it (<see cref="TurnPassed.Reason"/>), and
     /// a card it withdraws is declined with it (<see cref="ApprovalDecided.Reason"/>).
     /// </summary>
-    public const string SentAwayReason = "sent-away";
+    public const string SentAwayReason = StopReasons.SentAway;
+
+    /// <summary>The words the model is given for a call not run because a person pressed Stop on its turn.</summary>
+    public const string Stopped = "Stopped by a person, so this was not run.";
+
+    /// <summary>The reason Stop gives: the turn passes with it, and a card it withdraws is declined with it.</summary>
+    public const string StoppedReason = StopReasons.Stopped;
+
+    /// <summary>The words for a call not run for <paramref name="reason"/> (<see cref="ConversationThread.StopReason"/>).</summary>
+    public static string RefusalFor(string reason) => reason == StoppedReason ? Stopped : SentAway;
 
     private static readonly ApprovalOutcome Nothing = new(ApprovalAnswer.NotFound, null, null, null);
 
@@ -147,8 +156,8 @@ public static class Approvals
                 decision = ApprovalDecision.Decline(decision.By, UncheckedReason, SecretForms.NotChecked);
             // A listening turn whose agent a person sent away runs nothing more, even with a yes: the Send away's withdrawal of this
             // card has not landed yet. Nobody declined it, so it is recorded as the withdrawal is, by nobody.
-            if (decision.Granted && thread.SentAway(record))
-                decision = ApprovalDecision.Decline(null, SentAwayReason, SentAway);
+            if (decision.Granted && thread.StopReason(record) is { } stop)
+                decision = ApprovalDecision.Decline(null, stop, RefusalFor(stop));
             // Built only for a grant, so a card someone may not see, or may not act on, costs no more than none at all.
             var context = decision.Granted && room is not null ? await ContextAsync(session, record, room, org, ct) : null;
             if (decision.Granted && context is null)
@@ -378,7 +387,7 @@ public static class ToolApprovalNeededHandler
 
             var refusal =
                 // First, before any cover: a listening turn whose agent was sent away is put no card and covered by nothing.
-                thread.SentAway(record) ? Approvals.SentAway
+                thread.StopReason(record) is { } stop ? Approvals.RefusalFor(stop)
                 : cannot is not null ? cannot
                 // Before any cover is looked up: an allowance or a standing rule never sends a call in an archived room, or one being deleted.
                 : room is { Archived: true } ? Approvals.RoomArchived
@@ -621,8 +630,9 @@ public static class ExpireApprovalHandler
             if (cmd.Reason == Approvals.RoomArchivedReason && scene.Room is { Archived: true })
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.RoomArchivedReason, Approvals.RoomArchived));
             // A person's Send away: a listening turn's card only. A named turn's card, or one whose agent was named again since, is left.
-            if (cmd.Reason == Approvals.SentAwayReason && scene.Thread.SentAway(scene.Record))
-                return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.SentAwayReason, Approvals.SentAway));
+            // A person's Stop: any turn's card.
+            if (cmd.Reason is Approvals.SentAwayReason or Approvals.StoppedReason && scene.Thread.StopReason(scene.Record) is { } stop)
+                return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, stop, Approvals.RefusalFor(stop)));
             if (approval.ExpiresAt <= scene.Now)
                 return new ApprovalVerdict(ApprovalAnswer.Decided, ApprovalDecision.Decline(null, Approvals.Expired, Approvals.NobodyInTime));
             return new ApprovalVerdict(ApprovalAnswer.NotFound);

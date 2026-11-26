@@ -122,6 +122,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/threads/{threadId}/checkpoints/{turnId}/undo",
         "POST /api/threads/{threadId}/messages",
         "POST /api/threads/{threadId}/record",
+        "POST /api/threads/{threadId}/turns/{turnId}/stop",
         "PUT /api/admin/jobs-paused",
         "PUT /api/admin/memory-reach",
         "PUT /api/admin/providers/{name}",
@@ -151,7 +152,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(107);
+        Routes.Length.ShouldBe(108);
         actual.ShouldBe(Routes);
     }
 
@@ -184,7 +185,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public enum Route
     {
         PutName, PutAgents, PutOwner, PutPeople, PostArchive, PostRestore, DeleteRoom,
-        PostLeave, PostThreads, PostMessages, PostSendAway, PutHidden, DeleteHidden, DeleteThread,
+        PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PutHidden, DeleteHidden, DeleteThread,
         PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns,
     }
 
@@ -194,7 +195,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         [Route.PutName, Route.PutAgents, Route.PutOwner, Route.PutPeople, Route.PostArchive, Route.PostRestore, Route.DeleteRoom];
 
     private static readonly Route[] MemberWrites =
-        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
+        [Route.PostLeave, Route.PostThreads, Route.PostThreadsToAnArchivedRoom, Route.PostMessages, Route.PostMessagesToAnArchivedRoom, Route.PostSendAway, Route.PostStopTurn, Route.PutHidden, Route.DeleteHidden, Route.DeleteThread];
 
     public static TheoryData<Route, Caller, int> Refusals()
     {
@@ -243,6 +244,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             // told neither. Only this row has an archived room, so it alone catches a loader that checks Archived before membership.
             case Route.PostMessagesToAnArchivedRoom: s.Post.Json(new { text = "" }).ToUrl($"/api/threads/{thread}/messages"); break;
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
+            case Route.PostStopTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/stop"); break;
             case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;

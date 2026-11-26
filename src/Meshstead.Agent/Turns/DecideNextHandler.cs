@@ -191,12 +191,21 @@ public static class DecideNextHandler
         // (ToolSends.ReadOutsideFor). A chat that can't be read here reads as marked: the failure is closed.
         bool chatReadOutside;
         bool chatOffRecord;
+        bool stoppedBeforeCall;
         await using (var q = store.QuerySession())
         {
             var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
+            // A person pressed Stop: no more model calls. Only Stop: a send-away still lets the step decide, and ends it at the write.
+            stoppedBeforeCall = chat?.StoppedTurns.Contains(cmd.TurnId) == true;
             lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
             chatReadOutside = chat?.ReadOutside != false;
             chatOffRecord = chat?.OffRecord == true;
+        }
+
+        if (stoppedBeforeCall)
+        {
+            await StopBeforeCallAsync();
+            return;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -442,16 +451,22 @@ public static class DecideNextHandler
             {
                 spoke = false;
                 w.Stream.AppendOne(decided);
-                if (posted is null)
+                var stop = w.Stream.Aggregate!.StopReason(w.Record!);
+                if (stop == Approvals.StoppedReason)
+                {
+                    // Stopped while thinking: say nothing, whatever the reply was.
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, stop));
+                }
+                else if (posted is null)
                 {
                     w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, silent ? JobTools.SilentReason : null));
                 }
-                else if (w.Stream.Aggregate!.SentAway(w.Record!))
+                else if (stop is not null)
                 {
                     // Sent away while thinking: say nothing. The check and the reply share the stream lock,
                     // so a send-away either lands first (silence) or after the reply is posted. A listening that lapsed
                     // (idle or drift) while the turn worked is not a send-away: the reply is posted.
-                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, Approvals.SentAwayReason));
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, stop));
                 }
                 else
                 {
@@ -510,6 +525,25 @@ public static class DecideNextHandler
             if (!sent) logger.LogWarning("Turn {TurnId} was closed before it could be summarized; leaving it closed.", ctx.Turn);
         }
 
+        // Ends a turn a person stopped, before its model is called: decided under the thread lock, then the bubble is cleared.
+        async Task StopBeforeCallAsync()
+        {
+            var ended = false;
+            var wrote = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+            {
+                ended = w.Stream.Aggregate!.StopReason(w.Record!) == Approvals.StoppedReason;
+                if (ended) w.Stream.AppendOne(new TurnPassed(cmd.TurnId, Approvals.StoppedReason));
+                return ValueTask.CompletedTask;
+            }, ct);
+            if (!wrote || !ended)
+            {
+                logger.LogWarning("Turn {TurnId} was stopped but had ended or was not stopped under the lock; leaving it.", ctx.Turn);
+                return;
+            }
+            logger.LogInformation("Turn {TurnId} was stopped by a person before step {Step}.", ctx.Turn, cmd.Step);
+            if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+        }
+
         async Task FailAsync(string reason, TurnStepDecided? decided = null)
         {
             // Only while the step is still the turn's: a turn already closed as interrupted was failed
@@ -517,14 +551,14 @@ public static class DecideNextHandler
             // what the step cost is kept. A listening turn sent away while it thought says nothing: it passes
             // (ConversationThread.SentAway, read under the lock, as at the reply write), and no failure is shown.
             bool failed;
-            var sentAway = false;
+            string? stopped = null;
             try
             {
                 failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
                 {
-                    sentAway = w.Stream.Aggregate!.SentAway(w.Record!);
+                    stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                     if (decided is not null) w.Stream.AppendOne(decided);
-                    w.Stream.AppendOne(sentAway ? new TurnPassed(cmd.TurnId, Approvals.SentAwayReason) : new TurnFailed(cmd.TurnId, reason));
+                    w.Stream.AppendOne(stopped is not null ? new TurnPassed(cmd.TurnId, stopped) : new TurnFailed(cmd.TurnId, reason));
                     return ValueTask.CompletedTask;
                 }, CancellationToken.None);
             }
@@ -538,10 +572,10 @@ public static class DecideNextHandler
                 logger.LogWarning("Turn {TurnId} was closed before its failure could be recorded; leaving it closed.", ctx.Turn);
                 return;
             }
-            if (sentAway)
+            if (stopped is not null)
             {
-                // As at the reply write: after a tool step this clears the bubble; at the first step there is none.
-                if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+                // As at the reply write: this clears the bubble. A listening turn at its first step showed none.
+                if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
                 return;
             }
             await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, failureMessage ?? TurnNotices.FailureMessage(agent.DisplayName), reason));
@@ -604,8 +638,8 @@ public static class DecideNextHandler
         var startBy = now + settings.ToolStartWindow;
         var wire = TurnContextWire.From(ctx);
         var started = new List<RequestedCall>();
-        // A person sent the agent away from this listening turn: nothing is sent, and the turn ends here.
-        var stopped = false;
+        // A person stopped this turn, or sent the agent away from it: nothing is sent, and the turn ends here.
+        string? stopped = null;
 
         bool saved;
         try
@@ -614,7 +648,7 @@ public static class DecideNextHandler
             {
                 started.Clear();
                 // Read on the thread this attempt locked: a Send away that lands before the commit is seen.
-                stopped = w.Stream.Aggregate!.SentAway(w.Record!);
+                stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
                 // What the turn has read up to this step: a workspace a call changes takes it on.
                 var read = ToolSends.SourceTags(w.Record, sourceTags);
@@ -624,7 +658,7 @@ public static class DecideNextHandler
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
-                    stopped ? Approvals.SentAway
+                    stopped is not null ? Approvals.RefusalFor(stopped)
                     : held is null ? SecretForms.NotChecked
                     : used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
                     : calls[i].Exception is not null || cutOff ? CutOffArguments
@@ -658,10 +692,10 @@ public static class DecideNextHandler
                     started.Add(call);
                 }
 
-                if (stopped)
+                if (stopped is not null)
                 {
                     // Every call was refused; the turn passes, and no next step follows.
-                    w.Stream.AppendOne(new TurnPassed(cmd.TurnId, Approvals.SentAwayReason));
+                    w.Stream.AppendOne(new TurnPassed(cmd.TurnId, stopped));
                     return;
                 }
 
@@ -682,11 +716,11 @@ public static class DecideNextHandler
             logger.LogWarning("Turn {TurnId} was closed before step {Step} could be saved; dropping it.", ctx.Turn, cmd.Step);
             return;
         }
-        if (stopped)
+        if (stopped is not null)
         {
-            // Nothing is posted. As at the reply write: after a tool step this clears the bubble and reloads checkpoints, as any
-            // turn's end does; a stop at the first step ran nothing and showed nothing.
-            if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+            // Nothing is posted. As at the reply write: this clears the bubble and reloads checkpoints, as any turn's end does; a
+            // listening turn stopped at its first step ran nothing and showed nothing.
+            if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
             return;
         }
         // A listening turn shows no bubble until it acts: it appears with its first tool line. A later step's is a duplicate the client ignores.

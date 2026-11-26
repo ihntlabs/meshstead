@@ -85,6 +85,22 @@ public sealed record AgentEngaged(string Agent, Guid By, Guid TriggerMessageId, 
 /// <summary>An agent stops listening. <see cref="By"/> is the person who sent it away, if anyone.</summary>
 public sealed record AgentDisengaged(string Agent, DisengageReason Reason, Guid? By, DateTimeOffset At);
 
+/// <summary>
+/// A person in the chat pressed Stop on a running turn (<see cref="ConversationThread.StopReason"/>): it makes no further model call,
+/// a card it waits on is withdrawn, and it passes with <see cref="StopReasons.Stopped"/>.
+/// </summary>
+public sealed record TurnStopRequested(Guid TurnId, Guid By, DateTimeOffset At);
+
+/// <summary>Why a turn was stopped: what its pass (<see cref="TurnPassed.Reason"/>) and a withdrawn card's decline say.</summary>
+public static class StopReasons
+{
+    /// <summary>A person sent a listening agent away.</summary>
+    public const string SentAway = "sent-away";
+
+    /// <summary>A person pressed Stop.</summary>
+    public const string Stopped = "stopped";
+}
+
 /// <summary>A turn was decided on when a message was posted. The newest per agent wins the debounce.</summary>
 public sealed record TurnQueued(Guid TurnId, string Agent, Guid TriggerMessageId, TurnMode Mode) : ITurnEvent;
 
