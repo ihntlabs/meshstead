@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `5e8f597` (memory per agent, skill editing and sharing words, the agents page, network wording, the skills reviewer, root in shared rooms, memory, the skills page, microVM backend, workspace changes/files panel, sandbox protocol 7, microVM undo/redo, credential-brokered Git, `gh` in the workspace, the calmer approval card; the container backend remains behind the seam). All of it is live (deploy 26).
+- Code on origin/dev: `86dfcdc` (learned memory with recall, people cards, meaning-based search and the Settings list, PR #213; off the record, PR #212; the learner on thinking-mode providers, PR #214; and everything below). All of it is live (deploy 28).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -158,6 +158,18 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-26 deploy 27: revision `c3a9555` (off the record, PR #212; learned memory, PR #213), deployed by the Gemini/antigravity
+  session; its suites and checks were not recorded here. Afterwards (Claude): `deploy/.env` gained a `halo` provider
+  (`http://10.0.0.10:8090/v1`, the Halo's llama-swap key) and `Meshstead__Memory__Embeddings__Provider=halo`, `__Model=embed-gemma:300m`
+  (the always-on NPU model, 768-d, ~0.4 s warm, ~7 s on the first call); backup `deploy/.env.bak-20261126-pre-embeddings`; core
+  recreated. Found live: every learning run failed, DeepSeek's thinking mode answering 400 "Thinking mode does not support this
+  tool_choice" to the learner's forced call.
+- 2026-11-26 deploy 28: revision `86dfcdc` (the learner lets the model call its tool, PR #214). Core only. On `86dfcdc`: Core 2487,
+  Web 3038 + 1 telemetry timing flake that passed alone; Vue, Sandbox, MicroVm and Containers not run. Rollback: image
+  `meshstead:c3a9555` (sandbox tagged `c3a9555` too), tree `~/rollback/porchlight-c3a9555`, dump
+  `/srv/porchlight/backups/meshstead-pre-86dfcdc.dump` (350 entries). Checked: `/` and `/healthz` 200, `/api/rooms` and
+  `/api/me/learned` 401, restarts 0, dead letters 0, no core errors. Then live: a quiet private chat with bill learned 4 facts
+  (embedded, marked about the owner) and the owner saw them recalled in a new conversation.
 - 2026-11-25 after deploy 26: revision `5e8f597` (memory per agent, PR #208; what the skills check found, editing a skill and the name
   rule, PR #209; what sharing a skill does, PR #210; records, PR #207). Core only; no file under `deploy/` or of the sandbox changed,
   and the sandbox was not restarted. On `5e8f597`: Core 2481, Web 3006, Vue 759; Sandbox, MicroVm and Containers not run. Rollback:
