@@ -92,7 +92,6 @@ public sealed class MemorySearchTool : ITool
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var query = MemoryToolset.Text(call, "query") ?? "";
-        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, ct);
 
         float[]? qVector = null;
         string? qKey = null;
@@ -114,8 +113,14 @@ public sealed class MemorySearchTool : ITool
         var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
         var org = await snapshots.GetAsync(ctx.Org, ct);
         var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false);
+        // Notes after the wait too, as recall reads them, so both follow the same membership.
+        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct);
 
-        var home = MemoryToolset.Home(ctx);
+        // A result holding a person's own memory, found in a shared room, is that person's alone: kept in the room's history,
+        // a later member would read it.
+        var home = notes.Any(m => LearnedStore.Narrows(m.Scope, ctx)) || learned.Memories.Any(m => LearnedStore.Narrows(m.Home, ctx))
+            ? Visibility.Of(Scope.Person(ctx.Speaker))
+            : MemoryToolset.Home(ctx);
         if (notes.Count == 0 && learned.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
 
         var lines = notes.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}")

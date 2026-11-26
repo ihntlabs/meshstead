@@ -31,7 +31,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     private static IReadOnlyList<string> HomesFor(bool inPrivateChat, PersonId speaker, RoomId room, OrgSnapshot org)
     {
-        if (!inPrivateChat) return [Scope.Room(room).ToString()];
+        if (!inPrivateChat) return SharedRoomHomes(room, org);
         var homes = new List<string> { Scope.Person(speaker).ToString() };
         homes.AddRange(org.RoomMembers
             .Where(kv => kv.Value.Contains(speaker))
@@ -39,6 +39,31 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
             .Order(StringComparer.Ordinal));
         return [.. homes.Distinct(StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// A shared room's homes: its own; every other shared room whose people include all of this room's people now; and, when
+    /// this room's only person is P, P's own. Each memory is still admitted by its own sources (or a note by its visibility).
+    /// </summary>
+    private static IReadOnlyList<string> SharedRoomHomes(RoomId room, OrgSnapshot org)
+    {
+        var homes = new List<string> { Scope.Room(room).ToString() };
+        if (!org.RoomMembers.TryGetValue(room, out var here) || here.Count == 0) return homes;
+        homes.AddRange(org.RoomMembers
+            .Where(kv => kv.Key != room && org.PrivateRooms?.Contains(kv.Key) != true && here.IsSubsetOf(kv.Value))
+            .Select(kv => Scope.Room(kv.Key).ToString())
+            .Order(StringComparer.Ordinal));
+        if (here.Count == 1) homes.Add(Scope.Person(here.Single()).ToString());
+        return homes;
+    }
+
+    /// <summary>
+    /// Whether using a memory from <paramref name="home"/> narrows what the turn makes: in a private chat, as before (anything not
+    /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
+    /// </summary>
+    public static bool Narrows(string home, TurnContext ctx) =>
+        JobTools.InPrivateChat(ctx)
+            ? TurnOutputs.IsPrivate(home, ctx)
+            : Scope.TryParse(home, out var s) ? s.Kind == ScopeKind.Person : true;
 
     private static IReadOnlyList<string> PersonHomes(PersonId person, OrgSnapshot org) =>
         HomesFor(inPrivateChat: true, person, default, org);
