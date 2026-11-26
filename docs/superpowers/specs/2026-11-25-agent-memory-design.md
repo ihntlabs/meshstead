@@ -60,7 +60,7 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 ## Forgetting
 
-- Settings, Memory, is one list of what agents know that the caller may read: notes (marked Pinned; edit, share between agents, forget) and learned facts (marked Learned; forget), from their private chats and from rooms they are in, newest first, 50 at a time, with a search box and filters by agent and by where it came from; each with its date and a link to the chat it came from. Anyone to whom a memory is usable may forget it.
+- Settings, Memory, is one list of what agents know that the caller may read: their own notes (marked Pinned; edit, share between agents, forget; a note records no chat, so it has no link) and learned facts (marked Learned; forget) from their private chats and from rooms they are in, newest first, 50 at a time, with a search box and filters by agent and by where it came from; each with its date and a link to the chat it came from. Anyone to whom a memory is usable may forget it.
 - Forgetting deletes the memory and records each of its sources as never to be learned from again by that agent, so a run already reading them keeps nothing from them.
 - Deleting a chat deletes every learned memory citing it, in the same transaction; deleting a room deletes those learned there.
 - Replies already given, and backups, are not changed. Nor is what a chat already holds: an earlier reply, a tool result or a summary that used a memory stays in that chat, as anything else read there does today. The rule governs what memory gives a turn, not what a chat remembers of itself; tracking that is a later decision.

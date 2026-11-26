@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-11-25-agent-memory-design.md` (What is kept: Notes; Forgetting: Settings), amended 2026-11-26.
 
+**Reviewed:** Codex (2026-11-26): keep `MemoryView`/`LearnedFromView` and give edit and forget a by-id lookup (taken); room notes and note links are not in the spec's reach because notes record no chat (spec narrowed: the caller's own notes, as today); the paging test must hit a readable home with an unreadable source (taken); the notes-when-asked test checks the description under the learner's real eligibility rule (`memory_search` and learning on), since asking is a prompt rule, not a write rule; forgetting restarts the list from the first page, so a revealed older fact is not skipped.
+
 ## Global Constraints
 
 - Page size **50**, newest first, ties by `Id`. Cursor is opaque to the page: `next` from the last response.
@@ -26,7 +28,8 @@
 **Files:**
 - Create: `src/Meshstead.Web/Memories/ListMyKnown.cs` (`GET /api/me/known`)
 - Modify: `src/Meshstead.Core/Memories/MemoryStore.cs` (`ListForAsync` gains the page arguments), `src/Meshstead.Core/Memories/LearnedStore.cs` (`ListForAsync` likewise)
-- Delete: `src/Meshstead.Web/Memories/ListMyMemories.cs`, `ListMyLearned.cs` (their list tests move to the new endpoint; edit, share and forget endpoints stay)
+- Modify: `src/Meshstead.Web/Memories/ListMyMemories.cs`, `ListMyLearned.cs`: remove the two GET routes; keep `MemoryView` and `LearnedFromView` (PUT returns `MemoryView`; the new endpoint uses `LearnedFromView`); their list tests move to the new endpoint
+- Modify: `src/Meshstead.Web/Memories/PutMyMemory.cs`, `DeleteMyMemory.cs`: find the note by id (`MemoryStore.FindForAsync(OrgId, PersonId, Guid id, ct)`, the same admission as the list) instead of through the list, so a note beyond the first page can be edited and forgotten
 - Test: `tests/Meshstead.Web.Tests/Memories/KnownListTests.cs`; `EndpointAuthorizationTests` and `WireSurfaceTests` updated for the route
 
 **Interfaces:**
@@ -36,7 +39,8 @@
 - [ ] **Step 1: Write the failing tests** (`KnownListTests`):
   - `the_list_is_notes_and_learned_newest_first_in_pages_of_fifty`: seed 40 notes and 40 learned facts for Jeff at distinct times; first page has 50 items newest first, mixed kinds, `Next` set; the second has 30, `Next` null; no id twice.
   - `search_and_filters_narrow_it`: `q=horses` finds "Mia loves horses" (word) and "horse-riding lessons" (contains); `agent=scout` only scout's; `from=room:{G}` only facts learned in room G.
-  - `paging_never_shows_what_the_caller_cannot_read`: 60 of Amanda's private facts newer than Jeff's 10; Jeff's first page is his 10, `Next` null (hidden rows are skipped, not counted).
+  - `paging_never_shows_what_the_caller_cannot_read`: 60 facts learned in room G (Jeff's room) each citing a message tagged so Jeff cannot read it, newer than Jeff's 10 readable ones; Jeff's first page is his 10, `Next` null (hidden rows are skipped, not counted). Fails if the source check is removed.
+  - `a_note_beyond_the_first_page_can_be_edited_and_forgotten`: 60 notes; PUT and DELETE on the oldest succeed.
 - [ ] **Step 2: Run; expected FAIL** (404). `dotnet test --project tests/Meshstead.Web.Tests --filter "FullyQualifiedName~KnownListTests"`
 - [ ] **Step 3: Implement.** Each store queries newest first with the cursor, `agent`, `from` and `q` in SQL, fetching `Take` rows at a time and applying its existing admission (and, for learned, replacement suppression) per batch until `Take` admitted or rows run out. The endpoint asks each for 51, merges by `(At desc, Id)`, returns 50 and `Next` = base64 of the 50th's `At|Id` when there is a 51st.
 - [ ] **Step 4: Run; expected PASS**, then `--filter "FullyQualifiedName~Memories"`.
@@ -60,7 +64,7 @@
 - Modify: `src/Meshstead.Tools/Memories/MemoryToolset.cs` (`MemorySaveTool` description by the agent's learning setting), and where the offered tool definitions are built if the description cannot see the agent
 - Test: `tests/Meshstead.Web.Tests/Memories/MemoryTests.cs` (one case)
 
-- [ ] **Step 1: Write the failing test** `an_agent_that_learns_is_told_to_pin_only_when_asked`: the `memory_save` description offered to a learning agent is the Global Constraints copy; to an agent with learning off, today's.
+- [ ] **Step 1: Write the failing test** `an_agent_that_learns_is_told_to_pin_only_when_asked`: the `memory_save` description offered to an agent that learns (has `memory_search`, learning not off: the same rule `MemoryLearnCase.LoadAsync` uses, shared as one method) is the Global Constraints copy; to one with learning off, today's.
 - [ ] **Step 2: Run; expected FAIL.**
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run; expected PASS**, then the full Web and Core suites.
