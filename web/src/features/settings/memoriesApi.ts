@@ -14,7 +14,7 @@ export const shareMemory = (id: string, allAgents: boolean) =>
 
 export const forgetMemory = (id: string) => api(`/api/me/memories/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-export type LearnedFrom = { kind: 'private' | 'room' | 'deleted'; roomId: string; roomName: string; threadId: string }
+export type LearnedFrom = { kind: 'private' | 'room' | 'deleted' | 'elsewhere'; roomId: string; roomName: string; threadId: string }
 
 /** One fact an agent learned from a chat the signed-in person may currently read. */
 export type LearnedMemory = { id: string; text: string; agent: string; at: string; from: LearnedFrom }
@@ -22,3 +22,19 @@ export type LearnedMemory = { id: string; text: string; agent: string; at: strin
 export const listLearned = () => api<LearnedMemory[]>('/api/me/learned')
 
 export const forgetLearned = (id: string) => api(`/api/me/learned/${encodeURIComponent(id)}`, { method: 'DELETE' })
+
+/** One thing agents know: a pinned note, or a learned fact with where it came from. */
+export type KnownItem = { kind: 'note' | 'learned'; id: string; text: string; agent: string; allAgents: boolean; at: string; from: LearnedFrom | null }
+export type KnownPage = { items: KnownItem[]; next: string | null }
+export type KnownFilter = { q?: string; agent?: string; from?: string }
+
+/** One page of what agents know that the signed-in person may see, newest first; pass the last page's `next` as `after`. */
+export const listKnown = (filter: KnownFilter, after?: string | null) => {
+  const query = new URLSearchParams()
+  if (filter.q?.trim()) query.set('q', filter.q.trim())
+  if (filter.agent) query.set('agent', filter.agent)
+  if (filter.from) query.set('from', filter.from)
+  if (after) query.set('after', after)
+  const text = query.toString()
+  return api<KnownPage>(`/api/me/known${text ? `?${text}` : ''}`)
+}
