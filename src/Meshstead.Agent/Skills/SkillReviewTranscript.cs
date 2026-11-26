@@ -33,7 +33,7 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     {
         var cut = Earlier(outsideFrom, offRecordFrom);
         bool IsCut(DateTimeOffset at) => cut is { } from && at >= from;
-        var shown = messages.Where(m => m.AuthorKind == AuthorKind.Person ? !m.OffRecord : !IsCut(m.At)).ToList();
+        var shown = messages.Where(m => !m.OffRecord && (m.AuthorKind == AuthorKind.Person || !IsCut(m.At))).ToList();
         var calls = Calls(messages, steps, agent, cut)
             .SelectMany(s => s.Calls.Select(c => (s.Step.Version, Line: CallLine(c, knownTools, held))));
 
@@ -75,11 +75,17 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     public static IEnumerable<(TurnStepRecord Step, IReadOnlyList<StepCall> Calls)> Calls(IReadOnlyList<MessageRecord> messages,
         IReadOnlyList<TurnStepRecord> steps, string agent, DateTimeOffset? outsideFrom)
     {
-        // A turn's calls stay only when its reply is there and came before: a turn that read outside content replied after it did.
-        var before = messages.Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null } && (outsideFrom is null || m.At < outsideFrom))
-            .Select(m => m.TurnId!.Value).ToHashSet();
+        // A turn's calls stay only when its reply is there, was not flagged off-record, and came before any outside/off-record cutoff.
+        var offRecordTurns = messages
+            .Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null, OffRecord: true })
+            .Select(m => m.TurnId!.Value)
+            .ToHashSet();
+        var before = messages
+            .Where(m => m is { AuthorKind: AuthorKind.Agent, TurnId: not null, OffRecord: false } && (outsideFrom is null || m.At < outsideFrom))
+            .Select(m => m.TurnId!.Value)
+            .ToHashSet();
         return steps
-            .Where(s => s.Agent == agent && (outsideFrom is null || before.Contains(s.TurnId)))
+            .Where(s => s.Agent == agent && !offRecordTurns.Contains(s.TurnId) && (outsideFrom is null || before.Contains(s.TurnId)))
             .Select(s => (s, (IReadOnlyList<StepCall>)[.. s.Calls.Where(c => c is { State: StepCallState.Done, Outcome: not null } && !StepWithholding.IsWithheld(c))]))
             .Where(s => s.Item2.Count > 0);
     }

@@ -60,6 +60,10 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
         if (thread.OffRecord) return MemorySave.OffRecord;
+        // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
+        if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
+            && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
+            return MemorySave.OffRecord;
         var scope = ScopeOf(ctx);
         if (readPrivate && scope.Kind != ScopeKind.Person) return MemorySave.Private;
         var line = Line(text);

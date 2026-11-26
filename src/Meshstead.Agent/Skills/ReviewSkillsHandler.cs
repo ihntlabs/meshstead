@@ -88,7 +88,7 @@ public static class ReviewSkillsHandler
             .Any(s => s.Step.Version > reviewedTo && s.Calls.Any(c => c.Outcome is Tools.ToolOutcome.Succeeded or Tools.ToolOutcome.Failed)))
             return true;
         var said = context.Messages
-            .Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent && (cut is null || m.At < cut))
+            .Where(m => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent && !m.OffRecord && (cut is null || m.At < cut))
             .Select(m => (long?)m.Version).Min();
         return said is { } first && context.Messages.Any(m => m.AuthorKind == AuthorKind.Person && !m.OffRecord && m.Version > reviewedTo && m.Version > first);
     }

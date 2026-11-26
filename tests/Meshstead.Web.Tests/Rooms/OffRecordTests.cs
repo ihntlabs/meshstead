@@ -85,6 +85,28 @@ public class OffRecordTests(MeshsteadFixture f) : IAsyncLifetime
         });
         (await recordRefusal.ReadAsTextAsync()).ShouldBe(await postRefusal.ReadAsTextAsync());
 
+        // Missing body / offRecord flag answers 400.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { }).ToUrl($"/api/threads/{fam.GThread}/record");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Under-lock re-check (Post directly, skipping LoadAsync) rejects a caller removed mid-request.
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var amanda = await session.LoadAsync<Person>(fam.Amanda);
+            var room = await session.LoadAsync<Room>(fam.G);
+            room!.People.Remove(fam.Amanda);
+            session.Update(room);
+            await session.SaveChangesAsync();
+
+            var (result, outgoing) = await SetRecordingEndpoint.Post(fam.GThread, new SetRecording(true), amanda!, session, f.Clock, CancellationToken.None);
+            ((Microsoft.AspNetCore.Http.IStatusCodeHttpResult)result).StatusCode.ShouldBe(404);
+            outgoing.ShouldBeEmpty();
+        }
+
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
@@ -92,6 +114,41 @@ public class OffRecordTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
         await RecordAsync(fam.Jeff, fam.GThread, true, expect: 409);
+    }
+
+    [Fact]
+    public async Task off_record_trigger_refuses_memory_save_after_recording_resumes_but_next_turn_can_save()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Save, MemoryTools.Search]);
+        await RecordAsync(fam.Jeff, fam.PJThread, true);
+
+        // Start a turn on an off-record message, pause its model call, switch recording back on, then let it call memory_save.
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c1", MemoryTools.Save, """{"text":"leaked while off record"}""")]),
+            new FakeStep("Not remembered."));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "off record secret" }).ToUrl($"/api/threads/{fam.PJThread}/messages"); s.StatusCodeShouldBe(202); });
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await RecordAsync(fam.Jeff, fam.PJThread, false);
+            release.SetResult();
+        }));
+
+        var refused = f.Model.Calls[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single(r => r.CallId == "c1");
+        refused.Result!.ToString()!.ShouldContain(MemoryStore.OffRecordRefusal);
+
+        // A new turn triggered while on the record CAN save memories normally.
+        f.Model.Script(
+            new FakeStep(Calls: [new FakeCall("c2", MemoryTools.Save, """{"text":"Jeff drinks black coffee"}""")]),
+            new FakeStep("Remembered."));
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Remember I drink black coffee");
+
+        var saved = f.Model.Calls[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single(r => r.CallId == "c2");
+        saved.Result!.ToString()!.ShouldContain("Remembered.");
     }
 
     [Fact]
