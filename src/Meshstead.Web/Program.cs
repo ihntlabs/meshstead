@@ -170,6 +170,16 @@ builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
+var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
+builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
+builder.Services.AddSingleton(embeddingSettings);
+if (embeddingSettings.Configured)
+{
+    builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => new OpenAiEmbedder(
+        sp.GetRequiredService<ProviderDirectory>(),
+        sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
+        clock: sp.GetRequiredService<TimeProvider>()));
+}
 
 builder.Services.AddMarten(sp =>
     {
