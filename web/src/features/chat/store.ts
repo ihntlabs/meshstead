@@ -416,10 +416,12 @@ export const useChat = defineStore('chat', () => {
 
   /** Drops one chat from the room's list; the thread is kept if it is not there (it is in another room). */
   function removeThread(threadId: string) {
+    threadsSeq++
     threads.value = threads.value.filter((t) => t.id !== threadId)
   }
 
   function setThreadOffRecord(threadId: string, offRecord: boolean) {
+    threadsSeq++
     threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, offRecord } : t))
   }
 
@@ -544,6 +546,8 @@ export const useChat = defineStore('chat', () => {
 
   /** Counts directory reads (and a read that sets the rooms some other way), so a reply that is no longer the latest is thrown away. */
   let directorySeq = 0
+  /** Counts thread-list reads and mutations, so a delayed listThreads reply cannot overwrite a newer off-record toggle or refresh. */
+  let threadsSeq = 0
   /** Counts reads of the running turns, so an answer that is no longer the newest is thrown away. */
   let runningAsks = 0
 
@@ -571,9 +575,16 @@ export const useChat = defineStore('chat', () => {
 
   async function openRoom(roomId: string | null) {
     if (roomId === currentRoomId.value && (roomId === null || threads.value.length)) return
+    const seq = ++threadsSeq
     currentRoomId.value = roomId
-    threads.value = roomId ? await chatApi.listThreads(roomId) : []
-    rememberListening(threads.value)
+    if (!roomId) {
+      threads.value = []
+      return
+    }
+    const list = await chatApi.listThreads(roomId)
+    if (seq !== threadsSeq || currentRoomId.value !== roomId) return
+    threads.value = list
+    rememberListening(list)
   }
 
   async function openThread(threadId: string | null, reload = false) {
@@ -649,9 +660,10 @@ export const useChat = defineStore('chat', () => {
   async function refreshListening(): Promise<boolean> {
     const roomId = currentRoomId.value
     if (!roomId) return true
+    const seq = ++threadsSeq
     try {
       const list = await chatApi.listThreads(roomId)
-      if (currentRoomId.value === roomId) {
+      if (seq === threadsSeq && currentRoomId.value === roomId) {
         threads.value = list
         rememberListening(list)
       }
@@ -671,10 +683,15 @@ export const useChat = defineStore('chat', () => {
   }
 
   async function startThread(title: string) {
-    if (!currentRoomId.value) throw new Error('No room is open.')
-    const { threadId } = await chatApi.startThread(currentRoomId.value, title)
-    threads.value = await chatApi.listThreads(currentRoomId.value)
-    rememberListening(threads.value)
+    const roomId = currentRoomId.value
+    if (!roomId) throw new Error('No room is open.')
+    const { threadId } = await chatApi.startThread(roomId, title)
+    const seq = ++threadsSeq
+    const list = await chatApi.listThreads(roomId)
+    if (seq === threadsSeq && currentRoomId.value === roomId) {
+      threads.value = list
+      rememberListening(list)
+    }
     return threadId
   }
 
@@ -704,8 +721,9 @@ export const useChat = defineStore('chat', () => {
 
   /** Forget everything about the previous person: state and the hub connection their cookie opened. */
   function reset() {
-    // A directory read still on its way began for the previous person and must not land in the next one's sidebar.
+    // A directory or thread-list read still on its way began for the previous person and must not land in the next one's sidebar.
     directorySeq++
+    threadsSeq++
     selfDeleting.clear()
     departed.value = null
     const old = hub.value

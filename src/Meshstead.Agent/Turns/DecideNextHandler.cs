@@ -423,7 +423,8 @@ public static class DecideNextHandler
                 }
                 else
                 {
-                    w.Stream.AppendMany(posted, new TurnCompleted(ctx.Turn.Value));
+                    var finalPost = w.Stream.Aggregate!.OffRecord ? posted with { OffRecord = true } : posted;
+                    w.Stream.AppendMany(finalPost, new TurnCompleted(ctx.Turn.Value));
                     spoke = true;
                 }
                 return ValueTask.CompletedTask;

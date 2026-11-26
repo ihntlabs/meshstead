@@ -1085,4 +1085,21 @@ describe('the status line, rebuilt from the running turns the server lists', () 
 
     expect(bubbles(chat)).toEqual([])
   })
+
+  it('a_stale_refreshListening_response_does_not_overwrite_newer_off_record_state', async () => {
+    const staleRefresh = stubApiDeferred({}, 'GET /api/rooms/r1/threads')
+    const chat = useChat()
+    chat.currentRoomId = 'r1'
+    chat.threads = [thread({ id: 't1', offRecord: false })]
+
+    const pending = chat.refreshListening()
+    await vi.waitFor(() => expect(staleRefresh.calls).toContain('GET /api/rooms/r1/threads'))
+
+    // Toggle off the record (or receive a newer list) while the older listThreads read is still in flight.
+    chat.setThreadOffRecord('t1', true)
+    staleRefresh.release({ status: 200, body: [thread({ id: 't1', offRecord: false })] })
+    await pending
+
+    expect(chat.threads[0]?.offRecord).toBe(true)
+  })
 })

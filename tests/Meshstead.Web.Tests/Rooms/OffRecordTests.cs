@@ -301,4 +301,32 @@ public class OffRecordTests(MeshsteadFixture f) : IAsyncLifetime
         prompt.ShouldNotContain("optional reply");
         prompt.ShouldNotContain("from-on-record-turn");
     }
+
+    [Fact]
+    public async Task an_in_flight_agent_reply_that_lands_while_off_record_is_stamped_and_sets_first_off_record_at()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+
+        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
+        f.Model.Script(new FakeStep("reply after toggle"));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Post.Json(new { text = "on record question" }).ToUrl($"/api/threads/{fam.PJThread}/messages"); s.StatusCodeShouldBe(202); });
+            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            await RecordAsync(fam.Jeff, fam.PJThread, true);
+            release.SetResult();
+        }));
+
+        await using var q = f.Query();
+        var reply = await q.Query<MessageRecord>()
+            .Where(m => m.ThreadId == fam.PJThread && m.AuthorKind == AuthorKind.Agent)
+            .SingleAsync();
+        reply.OffRecord.ShouldBeTrue();
+        var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
+        thread.FirstOffRecordAt.ShouldBe(reply.At);
+    }
 }
