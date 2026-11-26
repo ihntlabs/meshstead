@@ -5,7 +5,7 @@ namespace Meshstead.Orgs;
 /// <see cref="WorkspaceNetworkOn"/> and <see cref="WorkspaceNetworkOff"/> are what the admin set it to, and use no <see cref="OrgAudit.Subject"/>
 /// or <see cref="OrgAudit.JobId"/>. The default (on, for an org that never had the switch touched) leaves no row.
 /// </summary>
-public enum OrgAuditKind { JobsPaused, JobsResumed, JobPaused, WorkspaceNetworkOn, WorkspaceNetworkOff }
+public enum OrgAuditKind { JobsPaused, JobsResumed, JobPaused, WorkspaceNetworkOn, WorkspaceNetworkOff, MemoryReachEveryone, MemoryReachSaid }
 
 /// <summary>
 /// One admin act on the org, for admins to read: the org's switch for all jobs turned off or on, one job paused, or the org's workspace

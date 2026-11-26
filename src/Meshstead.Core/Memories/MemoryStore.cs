@@ -132,10 +132,12 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         var scope = ScopeOf(ctx);
         var key = scope.ToString();
         // A shared room also reads the rooms whose people include all of its own (LearnedStore.HomesFor); a private chat, its one scope.
-        string[] keys = JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
+        string[] keys = org.MemoryReachEveryone ? [.. LearnedStore.AllHomes(org)]
+            : JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
         var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(keys)).OrderByDescending(m => m.At).ToListAsync(ct);
+        // Under "Everyone here" only a note's tags still narrow it: its scope no longer does.
         return [.. all.Where(m => (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
-            && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
+            && VisibilityPolicy.UsableFor(ctx.Audience, org.MemoryReachEveryone ? VisibilityOf(m) with { Scope = Scope.Org(ctx.Org) } : VisibilityOf(m), org))];
     }
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>

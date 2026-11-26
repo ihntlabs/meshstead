@@ -58,6 +58,8 @@ export const keys = {
     /** The token counts for the last 30 days. */
     all: () => ['usage', 'all'] as const,
   },
+  /** The org's memory reach, for the admin's switch. */
+  memoryReach: () => ['memory-reach'] as const,
   sandbox: {
     /** Every sandbox query. */
     root: () => ['sandbox'] as const,

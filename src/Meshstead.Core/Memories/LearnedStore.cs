@@ -31,6 +31,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     private static IReadOnlyList<string> HomesFor(bool inPrivateChat, PersonId speaker, RoomId room, OrgSnapshot org)
     {
+        if (org.MemoryReachEveryone) return AllHomes(org);
         if (!inPrivateChat) return SharedRoomHomes(room, org);
         var homes = new List<string> { Scope.Person(speaker).ToString() };
         homes.AddRange(org.RoomMembers
@@ -56,12 +57,18 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         return homes;
     }
 
+    /// <summary>Every home of the org: each person's own and each room's (memory reach "Everyone here").</summary>
+    public static IReadOnlyList<string> AllHomes(OrgSnapshot org) =>
+        [.. org.People.Keys.Select(p => Scope.Person(p).ToString()).Concat(org.RoomMembers.Keys.Select(r => Scope.Room(r).ToString()))
+            .Order(StringComparer.Ordinal)];
+
     /// <summary>
-    /// Whether using a memory from <paramref name="home"/> narrows what the turn makes: in a private chat, as before (anything not
+    /// Whether using a memory from <paramref name="home"/> narrows what the turn makes (never under "Everyone here"): in a private chat, as before (anything not
     /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
     /// </summary>
-    public static bool Narrows(string home, TurnContext ctx) =>
-        JobTools.InPrivateChat(ctx)
+    public static bool Narrows(string home, TurnContext ctx, bool everyone = false) =>
+        everyone ? false
+        : JobTools.InPrivateChat(ctx)
             ? TurnOutputs.IsPrivate(home, ctx)
             : Scope.TryParse(home, out var s) ? s.Kind == ScopeKind.Person : true;
 
@@ -78,6 +85,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         if (audience.Count == 0 || memories.Count == 0) return [];
         var withSources = memories.Where(m => m.Sources.Count > 0).ToList();
         if (withSources.Count == 0) return [];
+        if (org.MemoryReachEveryone) return await WithSourcesThatExistAsync(withSources, org, ct);
 
         var allIds = withSources.SelectMany(m => m.Sources).Distinct().ToArray();
         var visible = (await reader.ReadByIdsAsync(allIds, audience, org, ct)).Select(m => m.Id).ToHashSet();
@@ -412,6 +420,16 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     public static void EraseHome(IDocumentSession s, Guid org, string home) =>
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
+
+    /// <summary>
+    /// Under memory reach "Everyone here": the memories every source of which still exists in an open chat and is plain (read through
+    /// the one read path, <see cref="IConversationReader.ReadPlainByIdsAsync"/>).
+    /// </summary>
+    private async Task<IReadOnlyList<LearnedMemory>> WithSourcesThatExistAsync(IReadOnlyList<LearnedMemory> memories, OrgSnapshot org, CancellationToken ct)
+    {
+        var existing = (await reader.ReadPlainByIdsAsync([.. memories.SelectMany(m => m.Sources)], org, ct)).Select(m => m.Id).ToHashSet();
+        return [.. memories.Where(m => m.Sources.All(existing.Contains))];
+    }
 
     /// <summary>Formats admitted learned memories into bullet lines within <see cref="MaxLearnedChars"/>.</summary>
     public static (IReadOnlyList<string> Lines, IReadOnlyList<LearnedMemory> Used) SelectLearnedForPrompt(

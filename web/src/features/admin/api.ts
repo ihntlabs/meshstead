@@ -116,3 +116,8 @@ export type AdminThreadRow = { id: string; startedAt: string }
 export const listAdminRoomThreads = (roomId: string) => api<AdminThreadRow[]>(`/api/admin/rooms/${roomId}/threads`)
 
 export const inviteLink = (code: string) => `${window.location.origin}/register?code=${encodeURIComponent(code)}`
+
+/** The org's memory reach: whether an agent may use what anyone told it with anyone here ("Everyone here"). */
+export type MemoryReachView = { everyone: boolean }
+export const getMemoryReach = () => api<MemoryReachView>('/api/admin/memory-reach')
+export const setMemoryReach = (everyone: boolean) => api('/api/admin/memory-reach', { method: 'PUT', body: { everyone } })
