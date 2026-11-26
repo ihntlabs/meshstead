@@ -225,6 +225,7 @@ public static class DecideNextHandler
             IReadOnlyList<(string Name, IReadOnlyList<string> Lines)> cardEntries = [];
             IReadOnlyList<LearnedMemory> usedLearned = [];
             IReadOnlyList<LearnedMemory> usedCards = [];
+            var memoryEveryone = false;
             if (agent.Tools.Contains(MemoryTools.Search))
             {
                 await using var q = store.QuerySession();
@@ -237,6 +238,7 @@ public static class DecideNextHandler
 
                 // Refresh org membership after awaiting the embedder so room removals during that wait are respected.
                 var recallOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
+                memoryEveryone = recallOrg.MemoryReachEveryone;
                 // Notes too, with the same refreshed snapshot: another room's are read only while its people still include this one's.
                 memories = await MemoryStore.ForPromptAsync(q, ctx, recallOrg, timeout.Token);
                 var learnedStore = new LearnedStore(q, reader, snapshots, clock);
@@ -249,9 +251,9 @@ public static class DecideNextHandler
             // card it makes). The index leaves readPrivate as it is: a skill usable here is the room's or the agent's own (SkillReach.Usable).
             sourceTags = SourceTags(history, steps, context.Summary, [.. skills?.Tags ?? [], .. memories.SelectMany(m => m.Tags)]);
             readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true
-                || memories.Any(m => LearnedStore.Narrows(m.Scope, ctx))
-                || usedLearned.Any(m => LearnedStore.Narrows(m.Home, ctx))
-                || usedCards.Any(m => LearnedStore.Narrows(m.Home, ctx));
+                || memories.Any(m => LearnedStore.Narrows(m.Scope, ctx, memoryEveryone))
+                || usedLearned.Any(m => LearnedStore.Narrows(m.Home, ctx, memoryEveryone))
+                || usedCards.Any(m => LearnedStore.Narrows(m.Home, ctx, memoryEveryone));
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
