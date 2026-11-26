@@ -403,4 +403,32 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await RecallAsync(turn, org)).Memories.Select(m => m.Id).ShouldBe([m1]);
     }
+
+    [Fact]
+    public async Task a_memory_with_multiple_sources_requires_all_of_them_to_be_readable()
+    {
+        var fam = await f.FamilyAsync();
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var gMsg = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "Shared note");
+        var pjMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Private note");
+
+        var combined = await StoreLearnedAsync(new LearnedMemory
+        {
+            OrgId = orgId,
+            Agent = "jules",
+            Home = $"room:{fam.G}",
+            ThreadId = fam.GThread,
+            Text = "Fact combining shared and private sources.",
+            Sources = [gMsg, pjMsg],
+            At = f.Clock.GetUtcNow(),
+        });
+
+        var org = await OrgAsync(orgId);
+        // Shared room {Jeff, Amanda}: Amanda cannot read pjMsg -> must not be usable.
+        (await RecallAsync(Turn(orgId, fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda]), org)).Memories
+            .ShouldBeEmpty();
+        // Private PJ {Jeff}: Jeff can read both gMsg and pjMsg -> usable.
+        (await RecallAsync(Turn(orgId, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff]), org)).Memories
+            .Select(m => m.Id).ShouldBe([combined]);
+    }
 }

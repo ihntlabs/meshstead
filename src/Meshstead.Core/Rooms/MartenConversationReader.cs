@@ -57,7 +57,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     }
 
     public async Task<IReadOnlyList<MessageRecord>> ReadSinceAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org,
-        long afterVersion, int max, CancellationToken ct)
+        long afterVersion, int max, CancellationToken ct, long? upToVersion = null)
     {
         if (max <= 0 || audience.Count == 0) return [];
         max = Math.Min(max, MaxLast);
@@ -67,8 +67,10 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         var after = afterVersion;
         while (visible.Count < max)
         {
-            var page = await session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == thread.Value && m.Version > after && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()))
+            var query = session.Query<MessageRecord>()
+                .Where(m => m.ThreadId == thread.Value && m.Version > after && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()));
+            if (upToVersion is { } cap) query = query.Where(m => m.Version <= cap);
+            var page = await query
                 .OrderBy(m => m.Version)
                 .Take(PageSize)
                 .ToListAsync(ct);

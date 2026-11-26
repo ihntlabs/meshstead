@@ -22,42 +22,51 @@ public static class LearnFromChatHandler
     {
         var now = clock.GetUtcNow();
         MemoryLearnCase found;
-        MemoryLearning? last;
-        IReadOnlyList<TurnRecord> turns;
+        DateTimeOffset selfBegan;
+        IReadOnlyList<TurnRecord> openTurns;
         await using (var q = store.QuerySession())
         {
             if (await q.LoadAsync<TurnRecord>(cmd.TurnId, ct) is not { } turn || turn.ThreadId != cmd.ThreadId) return [];
-            if (Initiators.ByJob(turn.InitiatedBy)) return [];
+            if (turn.Status == TurnStatus.Skipped || Initiators.ByJob(turn.InitiatedBy)) return [];
             if (await MemoryLearnCase.LoadAsync(q, snapshots, cmd.ThreadId, turn.Agent, ct) is not { } live) return [];
             found = live;
-            last = await q.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(cmd.ThreadId, turn.Agent), ct);
-            turns = await q.Query<TurnRecord>().Where(t => t.ThreadId == cmd.ThreadId).ToListAsync(ct);
+            selfBegan = Began(turn);
+            if (await HasNewerEligibleTurnAsync(q, cmd.ThreadId, found.Agent.Id, turn.Id, selfBegan, ct)) return [];
+            openTurns = await OpenTurnsAsync(q, cmd.ThreadId, ct);
         }
 
-        // Only the agent's latest non-job turn keeps a delivery waiting.
-        var mine = turns.Where(t => t.Agent == found.Agent.Id && t.Status != TurnStatus.Skipped && !Initiators.ByJob(t.InitiatedBy)).ToList();
-        if (mine.FirstOrDefault(t => t.Id == cmd.TurnId) is not { } self) return [];
-        if (mine.Any(t => t.Id != self.Id && Began(t) > Began(self))) return [];
-
-        // Quiet check uses newest visible message timestamp (ReadAsync last: 1), not ReadSinceAsync's oldest-first batch.
-        var newest = await reader.ReadAsync(new ThreadId(cmd.ThreadId), found.RoomPeopleNow, found.Org, last: 1, ct);
-        var triggers = newest.ToDictionary(m => m.Id, m => m.At);
-        var openTriggerIds = turns.Where(Open).Select(t => t.TriggerMessageId).Where(id => !triggers.ContainsKey(id)).Distinct().ToArray();
-        if (openTriggerIds.Length > 0)
-        {
-            foreach (var msg in await reader.ReadByIdsAsync(openTriggerIds, found.RoomPeopleNow, found.Org, ct))
-                triggers[msg.Id] = msg.At;
-        }
-        var busy = turns.Any(t => Open(t) && (triggers.TryGetValue(t.TriggerMessageId, out var at) ? at : t.StartedAt ?? DateTimeOffset.MinValue) > now - OpenTurnCounts);
-        var dueAt = busy ? now + settings.Quiet : newest.Count == 0 ? now : newest[^1].At + settings.Quiet;
+        var dueAt = await QuietDueAtAsync(reader, cmd.ThreadId, found, openTurns, now, settings, ct);
         if (dueAt > now) return [cmd.ScheduledAt(dueAt)];
 
         MemoryLearning claim;
+        long snapshotVersion;
         try
         {
             await using var session = store.LightweightSession();
             var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(cmd.ThreadId, ct);
             if (stream.Aggregate is not { Closed: false }) return [];
+
+            // Re-check viability, quietness, and stream version under the lock so new messages posted mid-window
+            // are neither learned prematurely nor evaluated against a stale OutsideFrom cutoff.
+            if (await MemoryLearnCase.LoadAsync(session, snapshots, cmd.ThreadId, found.Agent.Id, ct) is not { } fresh)
+                return [];
+            found = fresh;
+
+            if (await session.LoadAsync<TurnRecord>(cmd.TurnId, ct) is not { } lockedTurn
+                || lockedTurn.ThreadId != cmd.ThreadId
+                || lockedTurn.Status == TurnStatus.Skipped
+                || Initiators.ByJob(lockedTurn.InitiatedBy))
+                return [];
+            selfBegan = Began(lockedTurn);
+            if (await HasNewerEligibleTurnAsync(session, cmd.ThreadId, found.Agent.Id, lockedTurn.Id, selfBegan, ct))
+                return [];
+
+            var lockedOpenTurns = await OpenTurnsAsync(session, cmd.ThreadId, ct);
+            var lockedReader = new MartenConversationReader(session);
+            var lockedDueAt = await QuietDueAtAsync(lockedReader, cmd.ThreadId, found, lockedOpenTurns, now, settings, ct);
+            if (lockedDueAt > now) return [cmd.ScheduledAt(lockedDueAt)];
+
+            snapshotVersion = stream.StartingVersion ?? 0;
 
             var existing = await session.LoadAsync<MemoryLearning>(MemoryLearning.IdFor(cmd.ThreadId, found.Agent.Id), ct);
             var lease = MemoryLearningSettings.ExecutionLimit(turnSettings.Timeout) + TimeSpan.FromSeconds(30);
@@ -84,11 +93,54 @@ public static class LearnFromChatHandler
             return [];
         }
 
-        var hasMore = await learner.RunAsync(claim, found, ct);
+        var hasMore = await learner.RunAsync(claim, found, snapshotVersion, ct);
         return hasMore ? [new LearnFromChat(cmd.ThreadId, cmd.TurnId)] : [];
     }
 
-    private static bool Open(TurnRecord t) => t.Status is TurnStatus.Queued or TurnStatus.Started or TurnStatus.AwaitingApproval;
+    private static async Task<bool> HasNewerEligibleTurnAsync(IQuerySession session, Guid threadId, string agent,
+        Guid selfId, DateTimeOffset selfBegan, CancellationToken ct)
+    {
+        const int pageSize = 20;
+        for (var skip = 0; ; skip += pageSize)
+        {
+            var page = await session.Query<TurnRecord>()
+                .Where(t => t.ThreadId == threadId
+                    && t.Agent == agent
+                    && t.Id != selfId
+                    && t.Status != TurnStatus.Skipped
+                    && t.StartedAt != null
+                    && t.StartedAt > selfBegan)
+                .OrderByDescending(t => t.StartedAt)
+                .Skip(skip)
+                .Take(pageSize)
+                .ToListAsync(ct);
+            if (page.Any(t => !Initiators.ByJob(t.InitiatedBy))) return true;
+            if (page.Count < pageSize) return false;
+        }
+    }
+
+    private static Task<IReadOnlyList<TurnRecord>> OpenTurnsAsync(IQuerySession session, Guid threadId, CancellationToken ct) =>
+        session.Query<TurnRecord>()
+            .Where(t => t.ThreadId == threadId
+                && (t.Status == TurnStatus.Queued || t.Status == TurnStatus.Started || t.Status == TurnStatus.AwaitingApproval))
+            .ToListAsync(ct);
+
+    private static async Task<DateTimeOffset> QuietDueAtAsync(IConversationReader reader, Guid threadId, MemoryLearnCase found,
+        IReadOnlyList<TurnRecord> openTurns, DateTimeOffset now, MemoryLearningSettings settings, CancellationToken ct)
+    {
+        // Quiet check uses newest visible message timestamp (ReadAsync last: 1), not ReadSinceAsync's oldest-first batch.
+        var newest = await reader.ReadAsync(new ThreadId(threadId), found.RoomPeopleNow, found.Org, last: 1, ct);
+        var triggers = newest.ToDictionary(m => m.Id, m => m.At);
+        var openTriggerIds = openTurns.Select(t => t.TriggerMessageId).Where(id => !triggers.ContainsKey(id)).Distinct().ToArray();
+        if (openTriggerIds.Length > 0)
+        {
+            foreach (var msg in await reader.ReadByIdsAsync(openTriggerIds, found.RoomPeopleNow, found.Org, ct))
+                triggers[msg.Id] = msg.At;
+        }
+        var busy = openTurns.Any(t => (triggers.TryGetValue(t.TriggerMessageId, out var at) ? at : t.StartedAt ?? DateTimeOffset.MinValue) > now - OpenTurnCounts);
+        return busy ? now + settings.Quiet : newest.Count == 0 ? now : newest[^1].At + settings.Quiet;
+    }
+
     private static DateTimeOffset Began(TurnRecord t) => t.StartedAt ?? DateTimeOffset.MinValue;
 }
 

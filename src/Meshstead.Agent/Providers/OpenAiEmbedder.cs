@@ -1,7 +1,6 @@
 using System.ClientModel;
 using System.ClientModel.Primitives;
 using Meshstead.Memories;
-using Microsoft.Extensions.AI;
 using OpenAI;
 using OpenAI.Embeddings;
 
@@ -10,7 +9,8 @@ namespace Meshstead.Providers;
 /// <summary>
 /// Optional OpenAI-compatible embedding client (<see cref="ProviderKinds.OpenAiCompatible"/> only). Returns
 /// <see langword="null"/> on missing provider, key errors, 3-second timeout (even if the transport ignores
-/// cancellation), non-finite/all-zero vectors, or dimension changes; never throws except caller cancellation.
+/// cancellation), non-finite/all-zero vectors, out-of-range/duplicate response indices, or dimension changes;
+/// never throws except caller cancellation.
 /// </summary>
 public sealed class OpenAiEmbedder(
     ProviderDirectory directory,
@@ -48,7 +48,7 @@ public sealed class OpenAiEmbedder(
         using var timeout = new CancellationTokenSource(Timeout, _time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
-        Task<GeneratedEmbeddings<Embedding<float>>> callTask;
+        Task<ClientResult<OpenAIEmbeddingCollection>> callTask;
         try
         {
             var options = new OpenAIClientOptions
@@ -57,8 +57,8 @@ public sealed class OpenAiEmbedder(
                 RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
                 Transport = new HttpClientPipelineTransport(http ?? SharedHttp),
             };
-            var generator = new EmbeddingClient(settings.Model!, new ApiKeyCredential(apiKey), options).AsIEmbeddingGenerator();
-            callTask = generator.GenerateAsync(texts, cancellationToken: linked.Token);
+            var client = new EmbeddingClient(settings.Model!, new ApiKeyCredential(apiKey), options);
+            callTask = client.GenerateEmbeddingsAsync(texts, cancellationToken: linked.Token);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -82,10 +82,10 @@ public sealed class OpenAiEmbedder(
             return null;
         }
 
-        GeneratedEmbeddings<Embedding<float>> generated;
+        OpenAIEmbeddingCollection generated;
         try
         {
-            generated = await callTask;
+            generated = (await callTask).Value;
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -98,11 +98,14 @@ public sealed class OpenAiEmbedder(
 
         if (generated.Count != texts.Count) return null;
 
-        var vectors = new float[generated.Count][];
+        var vectors = new float[texts.Count][];
         var batchDims = 0;
-        for (var i = 0; i < generated.Count; i++)
+        foreach (var item in generated)
         {
-            var vec = generated[i].Vector.ToArray();
+            if ((uint)item.Index >= (uint)texts.Count || vectors[item.Index] is not null)
+                return null;
+
+            var vec = item.ToFloats().ToArray();
             if (vec.Length == 0) return null;
             if (batchDims == 0) batchDims = vec.Length;
             else if (vec.Length != batchDims) return null;
@@ -115,8 +118,10 @@ public sealed class OpenAiEmbedder(
                 if (v != 0f) anyNonZero = true;
             }
             if (!anyNonZero) return null;
-            vectors[i] = vec;
+            vectors[item.Index] = vec;
         }
+
+        if (vectors.Any(v => v is null)) return null;
 
         var prior = Interlocked.CompareExchange(ref _expectedDims, batchDims, 0);
         var expected = prior == 0 ? batchDims : prior;

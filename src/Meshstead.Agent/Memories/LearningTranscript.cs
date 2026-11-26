@@ -22,8 +22,9 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
     /// examined before hitting <see cref="MaxChars"/> (including dropped ones) so skipped batches still move forward.
     /// </summary>
     public static LearningTranscript Build(IReadOnlyList<MessageRecord> messages, Func<MessageRecord, string> author,
-        IReadOnlyList<string> held, DateTimeOffset? outsideFrom, Guid roomId)
+        IReadOnlyList<string> held, DateTimeOffset? outsideFrom, Guid roomId, int maxChars = MaxChars)
     {
+        var limit = Math.Max(1, maxChars);
         var prepared = HeldSecrets.Of(held);
         var roomScope = Scope.Room(new RoomId(roomId));
         var sb = new StringBuilder();
@@ -48,11 +49,11 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
                         var stamp = m.At.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
                         var line = $"[{nextIndex}] {PromptBuilder.OneLine(author(m))} ({stamp}): {body}";
                         var needed = (sb.Length > 0 ? 1 : 0) + line.Length;
-                        if (sb.Length + needed > MaxChars)
+                        if (sb.Length + needed > limit)
                         {
                             // Wait to include further messages in the next batch unless nothing was shown yet.
                             if (numbered.Count > 0) break;
-                            var avail = Math.Max(0, MaxChars - (line.Length - body.Length));
+                            var avail = Math.Max(0, limit - (line.Length - body.Length));
                             line = $"[{nextIndex}] {PromptBuilder.OneLine(author(m))} ({stamp}): {body[..Math.Min(body.Length, avail)]}";
                         }
                         if (sb.Length > 0) sb.Append('\n');

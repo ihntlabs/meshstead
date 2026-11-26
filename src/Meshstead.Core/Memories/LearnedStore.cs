@@ -198,30 +198,72 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     private async Task<IReadOnlyDictionary<PersonId, IReadOnlyList<LearnedMemory>>> RecallCardsAsync(
         TurnContext ctx, OrgSnapshot org, string[] homes, CancellationToken ct)
     {
-        var orderedPeople = new List<PersonId>(ctx.Audience.Count) { ctx.Speaker };
-        orderedPeople.AddRange(ctx.Audience.Where(p => p != ctx.Speaker).OrderBy(p => p.Value));
-        var personGuids = orderedPeople.Select(p => p.Value).Distinct().ToArray();
+        var distinctPeople = new List<PersonId>(ctx.Audience.Count) { ctx.Speaker };
+        distinctPeople.AddRange(ctx.Audience.Where(p => p != ctx.Speaker).OrderBy(p => p.Value));
+        distinctPeople = [.. distinctPeople.Distinct()];
+        var buckets = distinctPeople.ToDictionary(p => p, _ => new List<LearnedMemory>(MaxCardsPerPerson));
 
         var table = Table;
-        var candidates = await q.QueryAsync<LearnedMemory>($"""
-            select data from {table}
-            where CAST(data->>'OrgId' as uuid) = ?
-              and data->>'Agent' = ?
-              and data->>'Home' = any(?)
-              and data->>'About' is not null
-              and CAST(data->>'About' as uuid) = any(?)
-            order by (data->>'At')::timestamptz desc, id
-            """, ct, ctx.Org.Value, ctx.Agent.Value, homes, personGuids);
+        DateTimeOffset? cursorAt = null;
+        Guid? cursorId = null;
+        while (true)
+        {
+            var pendingGuids = distinctPeople.Where(p => buckets[p].Count < MaxCardsPerPerson).Select(p => p.Value).ToArray();
+            if (pendingGuids.Length == 0) break;
 
-        if (candidates.Count == 0) return new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
+            IReadOnlyList<LearnedMemory> page;
+            if (cursorAt is { } at && cursorId is { } id)
+            {
+                var cursor = at.ToString("O", CultureInfo.InvariantCulture);
+                page = await q.QueryAsync<LearnedMemory>($"""
+                    select data - 'Embedding' from {table}
+                    where CAST(data->>'OrgId' as uuid) = ?
+                      and data->>'Agent' = ?
+                      and data->>'Home' = any(?)
+                      and data->>'About' is not null
+                      and CAST(data->>'About' as uuid) = any(?)
+                      and ((data->>'At')::timestamptz < ?::timestamptz or ((data->>'At')::timestamptz = ?::timestamptz and id > ?))
+                    order by (data->>'At')::timestamptz desc, id asc
+                    limit ?
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, pendingGuids, cursor, cursor, id, PageSize);
+            }
+            else
+            {
+                page = await q.QueryAsync<LearnedMemory>($"""
+                    select data - 'Embedding' from {table}
+                    where CAST(data->>'OrgId' as uuid) = ?
+                      and data->>'Agent' = ?
+                      and data->>'Home' = any(?)
+                      and data->>'About' is not null
+                      and CAST(data->>'About' as uuid) = any(?)
+                    order by (data->>'At')::timestamptz desc, id asc
+                    limit ?
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, pendingGuids, PageSize);
+            }
 
-        var usable = await UsableAsync(ctx.Audience, org, candidates, ct);
-        var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+            if (page.Count == 0) break;
+
+            var remaining = page.Where(m => m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson).ToList();
+            if (remaining.Count > 0)
+            {
+                var usable = await UsableAsync(ctx.Audience, org, remaining, ct);
+                var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+                foreach (var m in active)
+                {
+                    if (m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson)
+                        list.Add(m);
+                }
+            }
+
+            if (page.Count < PageSize) break;
+            cursorAt = page[^1].At;
+            cursorId = page[^1].Id;
+        }
 
         var cards = new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
-        foreach (var person in orderedPeople)
+        foreach (var person in distinctPeople)
         {
-            var items = active.Where(m => m.About == person.Value).Take(MaxCardsPerPerson).ToList();
+            var items = buckets[person];
             if (items.Count > 0) cards[person] = items;
         }
         return cards;

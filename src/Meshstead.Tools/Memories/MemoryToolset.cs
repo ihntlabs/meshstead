@@ -94,16 +94,25 @@ public sealed class MemorySearchTool : ITool
         var query = MemoryToolset.Text(call, "query") ?? "";
         var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, ct);
 
-        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
-        var org = await snapshots.GetAsync(ctx.Org, ct);
         float[]? qVector = null;
         string? qKey = null;
         if (!string.IsNullOrWhiteSpace(query))
         {
-            var embedder = services.GetRequiredService<IEmbedder>();
-            var secrets = services.GetServices<IKnownSecrets>();
-            (qVector, qKey) = await MemoryQueryScrubber.EmbedQueryAsync(query, embedder, secrets, ct);
+            await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
+            var thread = await q.LoadAsync<ConversationThread>(ctx.Thread.Value, ct);
+            var offRecord = thread?.OffRecord == true
+                || (await q.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
+                    && await q.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true });
+            if (!offRecord)
+            {
+                var embedder = services.GetRequiredService<IEmbedder>();
+                var secrets = services.GetServices<IKnownSecrets>();
+                (qVector, qKey) = await MemoryQueryScrubber.EmbedQueryAsync(query, embedder, secrets, ct);
+            }
         }
+        // Read org membership after awaiting the embedder so room changes during the wait take effect immediately.
+        var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
+        var org = await snapshots.GetAsync(ctx.Org, ct);
         var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false);
 
         var home = MemoryToolset.Home(ctx);

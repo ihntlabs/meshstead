@@ -23,6 +23,8 @@ public sealed class MemoryLearner(
     IDocumentStore store,
     IServiceScopeFactory scopes,
     IAgentChatClientFactory providers,
+    ContextWindows windows,
+    CompactionSettings compaction,
     IEmbedder embedder,
     TurnSettings settings,
     IEnumerable<IKnownSecrets> secrets,
@@ -33,15 +35,16 @@ public sealed class MemoryLearner(
     public const int MaxShownMemories = 60;
     public const int MaxFactChars = 300;
 
-    private sealed record CandidateFact(string Text, List<Guid> Sources, Guid? About, Guid? Replaces);
+    private sealed record CandidateFact(string Text, string RawText, List<Guid> Sources, Guid? About, Guid? Replaces, DateTimeOffset MaxSourceAt);
 
-    public async Task<bool> RunAsync(MemoryLearning claim, MemoryLearnCase found, CancellationToken ct)
+    public async Task<bool> RunAsync(MemoryLearning claim, MemoryLearnCase found, long snapshotVersion, CancellationToken ct)
     {
         var hasMore = false;
         IReadOnlyList<MessageRecord> batch;
         IReadOnlyList<string> heldBefore;
         Dictionary<Guid, string> peopleNames;
         IReadOnlyList<LearnedMemory> shown;
+        int modelWindow;
         try
         {
             heldBefore = await HeldAsync(ct);
@@ -49,11 +52,13 @@ public sealed class MemoryLearner(
             await using var scope = scopes.CreateAsyncScope();
             var reader = scope.ServiceProvider.GetRequiredService<IConversationReader>();
             var learned = scope.ServiceProvider.GetRequiredService<LearnedStore>();
-            batch = await reader.ReadSinceAsync(new ThreadId(claim.ThreadId), found.RoomPeopleNow, found.Org, claim.UpToVersion, MaxBatch + 1, ct);
+            batch = await reader.ReadSinceAsync(new ThreadId(claim.ThreadId), found.RoomPeopleNow, found.Org, claim.UpToVersion, MaxBatch + 1, ct,
+                upToVersion: snapshotVersion);
             await using var q = store.QuerySession();
             peopleNames = (await q.Query<Person>().Where(p => p.OrgId == found.Room.OrgId).ToListAsync(ct))
                 .ToDictionary(p => p.Id, p => p.DisplayName);
             shown = await learned.ForThreadAsync(q, claim.ThreadId, found.Agent.Id, MaxShownMemories, ct);
+            modelWindow = await windows.WindowAsync(found.Agent, providers, compaction.AssumedWindow, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -65,9 +70,30 @@ public sealed class MemoryLearner(
         if (batch.Count == 0)
             return await AdvanceEmptyBatchAsync(claim, found, claim.UpToVersion, hasMore: false, ct);
 
+        var fixedChars = LearningPrompt.Build(found.Agent.DisplayName, [], "").Sum(m => m.Text.Length)
+            + LearningPrompt.ToolSchema.Length + LearningPrompt.ToolDescription.Length;
+        var totalAvailable = Math.Max(0L, modelWindow * 3L - fixedChars);
+        var memoryBudget = Math.Min(totalAvailable / 3, 12_000L);
+        var fittedShown = new List<LearnedMemory>(shown.Count);
+        long shownChars = 0;
+        foreach (var m in shown.Take(MaxShownMemories))
+        {
+            var entry = PromptBuilder.Neutralised($"{m.Id}  {PromptBuilder.OneLine(m.Text)}");
+            var delta = (fittedShown.Count > 0 ? 1L : 0L) + entry.Length;
+            if (shownChars + delta > memoryBudget) break;
+            shownChars += delta;
+            fittedShown.Add(m);
+        }
+
+        var promptWithoutTranscript = LearningPrompt.Build(found.Agent.DisplayName, fittedShown, "").Sum(m => m.Text.Length)
+            + LearningPrompt.ToolSchema.Length + LearningPrompt.ToolDescription.Length;
+        var transcriptMaxChars = (int)Math.Clamp(modelWindow * 3L - promptWithoutTranscript, 200L, LearningTranscript.MaxChars);
+        if (claim.MaxBatchChars is { } capped && capped < transcriptMaxChars)
+            transcriptMaxChars = Math.Max(200, capped);
+
         var truncatedBatch = batch.Count > MaxBatch;
         var window = truncatedBatch ? batch.Take(MaxBatch).ToList() : batch;
-        var transcript = LearningTranscript.Build(window, AuthorName, heldBefore, found.OutsideFrom, found.Room.Id);
+        var transcript = LearningTranscript.Build(window, AuthorName, heldBefore, found.OutsideFrom, found.Room.Id, transcriptMaxChars);
         hasMore = truncatedBatch || (window.Count > 0 && transcript.UpToVersion < window[^1].Version);
 
         if (transcript.Numbered.Count == 0)
@@ -75,11 +101,11 @@ public sealed class MemoryLearner(
             return await AdvanceEmptyBatchAsync(claim, found, transcript.UpToVersion, hasMore, ct);
         }
 
-        List<CandidateFact> parsed;
+        List<CandidateFact>? parsed;
         try
         {
             var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(found.Agent, ct), secrets, logger);
-            var prompt = LearningPrompt.Build(found.Agent.DisplayName, shown, transcript.Text);
+            var prompt = LearningPrompt.Build(found.Agent.DisplayName, fittedShown, transcript.Text);
             var options = new ChatOptions
             {
                 Tools = [DecideNextHandler.Declaration(new ToolDefinition(LearningPrompt.ToolName, LearningPrompt.ToolDescription, LearningPrompt.ToolSchema, ToolEffect.Read, TimeSpan.FromSeconds(10)))],
@@ -89,11 +115,27 @@ public sealed class MemoryLearner(
             timeout.CancelAfter(settings.Timeout);
             var response = await client.GetResponseAsync(prompt, options, timeout.Token);
             await RecordCallAsync(claim, found.Agent, response.Usage, ct);
-            parsed = ParseAndValidate(response, transcript.Numbered, shown);
+            parsed = ParseAndValidate(response, transcript.Numbered, fittedShown);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            int? nextMaxBatchChars = null;
+            if (ErrorDecisions.Decide(e) == ErrorDecision.Compress)
+            {
+                if (e is ProviderException)
+                    windows.Learn(found.Agent.Provider, found.Agent.Model, e.Message, modelWindow);
+                if (transcriptMaxChars > 200)
+                    nextMaxBatchChars = Math.Max(200, transcriptMaxChars / 2);
+            }
             logger.LogWarning("Memory learning model call failed for thread {ThreadId} by {Agent}: {Error}", claim.ThreadId, claim.Agent, e.GetType().Name);
+            await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Failed, nextMaxBatchChars);
+            return false;
+        }
+
+        if (parsed is null)
+        {
+            logger.LogWarning("Memory learning model returned an invalid payload for thread {ThreadId} by {Agent}; preserving cursor",
+                claim.ThreadId, found.Agent);
             await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Failed);
             return false;
         }
@@ -111,14 +153,77 @@ public sealed class MemoryLearner(
             return false;
         }
 
-        var cleanFacts = parsed.Where(f => IsCleanFact(f.Text, heldNow)).ToList();
+        // Check raw text before MemoryStore.Line strips line breaks so multi-line key formats (such as PuTTY) are caught.
+        var cleanFacts = parsed.Where(f => IsCleanFact(f.RawText, heldNow) && IsCleanFact(f.Text, heldNow)).ToList();
+
+        var eligibleFacts = cleanFacts;
+        if (cleanFacts.Count > 0)
+        {
+            bool claimValid;
+            bool threadOpen;
+            MemoryLearnCase? freshCase = null;
+            bool shownIntact = false;
+            HashSet<Guid> forgotten = [];
+            HashSet<Guid> visibleSources = [];
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var snapshots = scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>();
+                var learned = scope.ServiceProvider.GetRequiredService<LearnedStore>();
+                var reader = scope.ServiceProvider.GetRequiredService<IConversationReader>();
+                await using var q = store.QuerySession();
+
+                var thread = await q.LoadAsync<ConversationThread>(claim.ThreadId, ct);
+                threadOpen = thread is { Closed: false };
+                var held = await q.LoadAsync<MemoryLearning>(claim.Id, ct);
+                claimValid = held is not null && held.Attempt == claim.Attempt;
+                if (claimValid && threadOpen)
+                {
+                    freshCase = await MemoryLearnCase.LoadAsync(q, snapshots, claim.ThreadId, found.Agent.Id, ct);
+                    if (freshCase is not null)
+                    {
+                        var shownIds = fittedShown.Select(m => m.Id).Distinct().ToList();
+                        var reloadedShown = await learned.LoadByIdsAsync(q, shownIds, ct);
+                        shownIntact = reloadedShown.Count == shownIds.Count;
+                        if (shownIntact)
+                        {
+                            var citedIds = cleanFacts.SelectMany(f => f.Sources).Distinct().ToArray();
+                            var forgottenKeys = citedIds.Select(id => ForgottenSource.IdFor(freshCase.Agent.Id, id)).ToArray();
+                            forgotten = forgottenKeys.Length == 0
+                                ? []
+                                : (await q.LoadManyAsync<ForgottenSource>(ct, forgottenKeys)).Select(f => f.MessageId).ToHashSet();
+                            visibleSources = citedIds.Length == 0
+                                ? []
+                                : (await reader.ReadByIdsAsync(citedIds, freshCase.RoomPeopleNow, freshCase.Org, ct))
+                                    .Select(m => m.Id).ToHashSet();
+                        }
+                    }
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                logger.LogWarning("Memory learning pre-embed check failed for thread {ThreadId} by {Agent}: {Error}", claim.ThreadId, claim.Agent, e.GetType().Name);
+                await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Failed);
+                return false;
+            }
+
+            if (!claimValid) return false;
+            if (!threadOpen || freshCase is null || !shownIntact)
+                return await CommitUnderLockAsync(claim, found, transcript.UpToVersion, fittedShown, [], null, hasMore, ct);
+
+            eligibleFacts = cleanFacts
+                .Where(f => (freshCase.OutsideFrom is not { } cut || f.MaxSourceAt < cut)
+                    && !f.Sources.Any(forgotten.Contains)
+                    && f.Sources.All(visibleSources.Contains))
+                .ToList();
+        }
 
         // Compute embeddings before acquiring the exclusive stream lock so network latency never holds a DB lock.
         EmbeddingBatch? embeddings = null;
-        if (cleanFacts.Count > 0)
-            embeddings = await embedder.EmbedAsync([.. cleanFacts.Select(f => f.Text)], ct);
+        if (eligibleFacts.Count > 0)
+            embeddings = await embedder.EmbedAsync([.. eligibleFacts.Select(f => f.Text)], ct);
 
-        return await CommitUnderLockAsync(claim, found, transcript.UpToVersion, shown, cleanFacts, embeddings, hasMore, ct);
+        return await CommitUnderLockAsync(claim, found, transcript.UpToVersion, fittedShown, eligibleFacts, embeddings, hasMore, ct);
 
         string AuthorName(MessageRecord m) => m.AuthorKind switch
         {
@@ -161,6 +266,7 @@ public sealed class MemoryLearner(
                 if (upToVersion > held.UpToVersion) held.UpToVersion = upToVersion;
                 held.Outcome = MemoryLearning.Done;
                 held.Learned = 0;
+                held.MaxBatchChars = null;
                 session.Update(held);
                 await session.SaveChangesAsync(ct);
             }, settings.CommitDelays, clock, ct);
@@ -237,6 +343,7 @@ public sealed class MemoryLearner(
                 for (var i = 0; i < facts.Count; i++)
                 {
                     var fact = facts[i];
+                    if (fresh.OutsideFrom is { } outsideCut && fact.MaxSourceAt >= outsideCut) continue;
                     if (fact.Sources.Any(forgotten.Contains)) continue;
                     var vector = embeddings is { Vectors.Length: > 0 } && i < embeddings.Vectors.Length ? embeddings.Vectors[i] : null;
                     candidates.Add((new LearnedMemory
@@ -275,6 +382,7 @@ public sealed class MemoryLearner(
                 if (upToVersion > held.UpToVersion) held.UpToVersion = upToVersion;
                 held.Outcome = MemoryLearning.Done;
                 held.Learned = keptCount;
+                held.MaxBatchChars = null;
                 session.Update(held);
                 await session.SaveChangesAsync(ct);
                 committed = true;
@@ -289,13 +397,14 @@ public sealed class MemoryLearner(
         return hasMore;
     }
 
-    private async Task FinishFailedAsync(string claimId, Guid? attempt, string outcome)
+    private async Task FinishFailedAsync(string claimId, Guid? attempt, string outcome, int? maxBatchChars = null)
     {
         try
         {
             await using var session = store.LightweightSession();
             if (await session.LoadAsync<MemoryLearning>(claimId) is not { } held || held.Attempt != attempt) return;
             held.Outcome = outcome;
+            if (maxBatchChars is not null) held.MaxBatchChars = maxBatchChars;
             session.Update(held);
             await session.SaveChangesAsync();
         }
@@ -332,15 +441,15 @@ public sealed class MemoryLearner(
             await session.SaveChangesAsync(ct);
         }, settings.CommitDelays, clock, ct);
 
-    private static List<CandidateFact> ParseAndValidate(ChatResponse response, IReadOnlyDictionary<int, MessageRecord> numbered,
+    private static List<CandidateFact>? ParseAndValidate(ChatResponse response, IReadOnlyDictionary<int, MessageRecord> numbered,
         IReadOnlyList<LearnedMemory> shown)
     {
         var call = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
             .FirstOrDefault(c => c.Name == LearningPrompt.ToolName);
-        if (call is null) return [];
+        if (call is null) return null;
 
         var json = DecideNextHandler.ArgumentsJson(call);
-        if (string.IsNullOrWhiteSpace(json)) return [];
+        if (string.IsNullOrWhiteSpace(json)) return null;
 
         var shownMap = shown.ToDictionary(m => m.Id);
         var shownFolded = shown.Select(m => (Id: m.Id, Folded: Fold(m.Text))).ToList();
@@ -354,7 +463,7 @@ public sealed class MemoryLearner(
             if (doc.RootElement.ValueKind != JsonValueKind.Object
                 || !doc.RootElement.TryGetProperty("facts", out var factsEl)
                 || factsEl.ValueKind != JsonValueKind.Array)
-                return [];
+                return null;
 
             foreach (var item in factsEl.EnumerateArray())
             {
@@ -405,12 +514,13 @@ public sealed class MemoryLearner(
                         about = authors[0];
                 }
 
-                results.Add(new CandidateFact(text, [.. citedMessages.Select(m => m.Id).Distinct()], about, replaces));
+                results.Add(new CandidateFact(text, rawText, [.. citedMessages.Select(m => m.Id).Distinct()], about, replaces,
+                    citedMessages.Max(m => m.At)));
             }
         }
         catch (JsonException)
         {
-            return [];
+            return null;
         }
 
         return results;

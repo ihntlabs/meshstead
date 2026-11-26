@@ -13,11 +13,17 @@ public static class MemoryQueryScrubber
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
 
+        var rawListed = new List<string>();
         HeldSecrets held;
         try
         {
             var listed = new List<string>();
-            foreach (var source in secrets) listed.AddRange(source.ForContent(await source.ListAsync(ct)));
+            foreach (var source in secrets)
+            {
+                var items = await source.ListAsync(ct);
+                rawListed.AddRange(items);
+                listed.AddRange(source.ForContent(items));
+            }
             held = HeldSecrets.Of(listed);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -28,6 +34,8 @@ public static class MemoryQueryScrubber
         {
             return null;
         }
+
+        if (KeyShapes.Carries(text, rawListed)) return null;
 
         var cleaned = AnswerText.Clean(text, held, out var removed, out var masked);
         if (removed > 0 || masked > 0

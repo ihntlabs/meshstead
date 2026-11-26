@@ -200,4 +200,92 @@ public class EmbeddingTests(MeshsteadFixture f) : IAsyncLifetime
 
         recalled.Memories.ShouldHaveSingleItem().Text.ShouldBe("The database runs Postgres 16.");
     }
+
+    [Fact]
+    public async Task batch_embeddings_align_by_response_index_and_reject_duplicate_or_out_of_range()
+    {
+        var fam = await f.FamilyAsync();
+        await AddOpenAiProviderAsync(fam.Jeff);
+        var embedder = CreateEmbedder();
+
+        var outOfOrder = JsonSerializer.Serialize(new
+        {
+            @object = "list",
+            data = new[]
+            {
+                new { @object = "embedding", index = 1, embedding = new[] { 0f, 1f, 0f, 0f } },
+                new { @object = "embedding", index = 0, embedding = new[] { 1f, 0f, 0f, 0f } },
+            },
+            model = "text-embedding-3-small",
+            usage = new { prompt_tokens = 4, total_tokens = 4 },
+        });
+        f.Provider.Answer(HttpStatusCode.OK, outOfOrder);
+        var batch = (await embedder.EmbedAsync(["first", "second"], CancellationToken.None)).ShouldNotBeNull();
+        batch.Vectors[0].ShouldBe([1f, 0f, 0f, 0f]);
+        batch.Vectors[1].ShouldBe([0f, 1f, 0f, 0f]);
+
+        var duplicateIdx = JsonSerializer.Serialize(new
+        {
+            @object = "list",
+            data = new[]
+            {
+                new { @object = "embedding", index = 0, embedding = new[] { 1f, 0f, 0f, 0f } },
+                new { @object = "embedding", index = 0, embedding = new[] { 0f, 1f, 0f, 0f } },
+            },
+            model = "text-embedding-3-small",
+            usage = new { prompt_tokens = 4, total_tokens = 4 },
+        });
+        f.Provider.Answer(HttpStatusCode.OK, duplicateIdx);
+        (await embedder.EmbedAsync(["a", "b"], CancellationToken.None)).ShouldBeNull();
+
+        var outOfRangeIdx = JsonSerializer.Serialize(new
+        {
+            @object = "list",
+            data = new[]
+            {
+                new { @object = "embedding", index = 0, embedding = new[] { 1f, 0f, 0f, 0f } },
+                new { @object = "embedding", index = 5, embedding = new[] { 0f, 1f, 0f, 0f } },
+            },
+            model = "text-embedding-3-small",
+            usage = new { prompt_tokens = 4, total_tokens = 4 },
+        });
+        f.Provider.Answer(HttpStatusCode.OK, outOfRangeIdx);
+        (await embedder.EmbedAsync(["a", "b"], CancellationToken.None)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task query_scrubber_blocks_held_secrets_and_key_shapes()
+    {
+        var fam = await f.FamilyAsync();
+        await AddOpenAiProviderAsync(fam.Jeff);
+        var embedder = CreateEmbedder();
+        var held = new TestSecrets { Held = ["held-db-password-999"] };
+
+        var called = 0;
+        f.Provider.Handle((_, _) =>
+        {
+            called++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(EmbeddingsJson([1f, 0f, 0f, 0f]), Encoding.UTF8, "application/json"),
+            });
+        });
+
+        var blockedHeld = await MemoryQueryScrubber.EmbedQueryAsync("check held-db-password-999 please", embedder, [held], CancellationToken.None);
+        blockedHeld.Vector.ShouldBeNull();
+
+        var blockedKey = await MemoryQueryScrubber.EmbedQueryAsync("use sk-test-embed-key-1234567890", embedder, [held], CancellationToken.None);
+        blockedKey.Vector.ShouldBeNull();
+
+        called.ShouldBe(0);
+    }
+
+    [Fact]
+    public void vector_extension_is_not_registered_when_embeddings_are_unconfigured()
+    {
+        var opts = (Marten.StoreOptions)f.Host.DocumentStore().Options;
+        opts.Storage.ExtendedSchemaObjects.OfType<Weasel.Postgresql.Extension>()
+            .Any(e => e.ExtensionName == "vector")
+            .ShouldBeFalse();
+    }
 }

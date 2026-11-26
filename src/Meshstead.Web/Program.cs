@@ -191,7 +191,8 @@ builder.Services.AddMarten(sp =>
         opts.Connection(connectionString);
         // Persistent: an install created under an older name keeps its schema through this setting.
         opts.DatabaseSchemaName = DatabaseSettings.Schema(config);
-        opts.Storage.ExtendedSchemaObjects.Add(new Weasel.Postgresql.Extension("vector"));
+        if (embeddingSettings.Configured)
+            opts.Storage.ExtendedSchemaObjects.Add(new Weasel.Postgresql.Extension("vector"));
 
         var maintenance = new NpgsqlConnectionStringBuilder(connectionString) { Database = "postgres" }.ConnectionString;
         opts.CreateDatabasesForTenants(c => c.MaintenanceDatabase(maintenance).ForTenant().CheckAgainstPgDatabase());

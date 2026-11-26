@@ -18,6 +18,7 @@ public sealed class MemoryLearning
     public DateTimeOffset? RunningSince { get; set; }
     public Guid? Attempt { get; set; }
     public int Learned { get; set; }
+    public int? MaxBatchChars { get; set; }
 
     public static string IdFor(Guid thread, string agent) => $"{thread:N}:{agent}";
 }

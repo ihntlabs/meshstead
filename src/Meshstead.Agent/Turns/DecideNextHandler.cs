@@ -188,11 +188,13 @@ public static class DecideNextHandler
         // Whether the chat has ever read outside content (ConversationThread.ReadOutside, the chat's one mark), as a job_manage call is sent
         // (ToolSends.ReadOutsideFor). A chat that can't be read here reads as marked: the failure is closed.
         bool chatReadOutside;
+        bool chatOffRecord;
         await using (var q = store.QuerySession())
         {
             var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
             lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
             chatReadOutside = chat?.ReadOutside != false;
+            chatOffRecord = chat?.OffRecord == true;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -228,14 +230,16 @@ public static class DecideNextHandler
                 await using var q = store.QuerySession();
                 memories = await MemoryStore.ForPromptAsync(q, ctx, org, timeout.Token);
 
-                // Embed the trigger at most once per turn (still re-scrubbing against current held secrets each step).
+                // Embed the trigger at most once per turn (still re-scrubbing against current held secrets each step); never send or cache off-record text.
                 var recallQuery = history.Any(m => m.Id == trigger.Id) ? trigger.Text : "";
-                var (qVector, qKey) = string.IsNullOrWhiteSpace(recallQuery)
+                var (qVector, qKey) = string.IsNullOrWhiteSpace(recallQuery) || trigger.OffRecord || chatOffRecord
                     ? (null, null)
                     : await queryEmbeddings.GetOrEmbedAsync(cmd.TurnId, recallQuery, embedder, secrets, timeout.Token);
 
+                // Refresh org membership after awaiting the embedder so room removals during that wait are respected.
+                var recallOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
                 var learnedStore = new LearnedStore(q, reader, snapshots, clock);
-                var recalled = await learnedStore.RecallAsync(ctx, org, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true);
+                var recalled = await learnedStore.RecallAsync(ctx, recallOrg, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true);
                 (learnedLines, usedLearned) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
                 (cardEntries, usedCards) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
