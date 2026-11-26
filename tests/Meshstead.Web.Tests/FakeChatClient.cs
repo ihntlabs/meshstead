@@ -28,6 +28,7 @@ public sealed class FakeChatClient : IChatClient
     private readonly Lock _lock = new();
     private readonly List<IList<ChatMessage>> _calls = [];
     private readonly List<IList<AITool>> _tools = [];
+    private ChatToolMode? _lastToolMode;
     private readonly Queue<FakeStep> _script = new();
     // Every call id this fake has answered with, for OwnCallsOnly.
     private readonly HashSet<string> _made = new(StringComparer.Ordinal);
@@ -62,6 +63,8 @@ public sealed class FakeChatClient : IChatClient
     public Func<int, string?>? PlainText { get; set; }
     /// <summary>The tools offered on each call (empty for calls without tools).</summary>
     public IReadOnlyList<IList<AITool>> OfferedTools { get { lock (_lock) return _tools.ToList(); } }
+    /// <summary>The tool mode the last non-streamed call asked for.</summary>
+    public ChatToolMode? LastToolMode { get { lock (_lock) return _lastToolMode; } }
     /// <summary>
     /// When set, a call blocked by <see cref="BlockNextCall"/> that is cancelled throws this instead of
     /// <see cref="OperationCanceledException"/>, as an HTTP stack aborted mid-call can.
@@ -112,7 +115,7 @@ public sealed class FakeChatClient : IChatClient
 
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _lastToolMode = null; _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); }
         OwnCallsOnly = false;
         SendMessage = null;
         PlainText = null;
@@ -134,6 +137,7 @@ public sealed class FakeChatClient : IChatClient
             {
                 _calls.Add(messages.ToList());
                 _tools.Add(options?.Tools?.ToList() ?? []);
+                _lastToolMode = options?.ToolMode;
                 (gate, reached) = TakeGate();
                 // Refused before the step is taken, as the streamed path does: a refused request uses up no scripted step.
                 Refuse(messages);

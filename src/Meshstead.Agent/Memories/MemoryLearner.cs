@@ -109,7 +109,8 @@ public sealed class MemoryLearner(
             var options = new ChatOptions
             {
                 Tools = [DecideNextHandler.Declaration(new ToolDefinition(LearningPrompt.ToolName, LearningPrompt.ToolDescription, LearningPrompt.ToolSchema, ToolEffect.Read, TimeSpan.FromSeconds(10)))],
-                ToolMode = ChatToolMode.RequireSpecific(LearningPrompt.ToolName),
+                // Not RequireSpecific: thinking modes (DeepSeek) refuse a forced tool choice; the prompt says to always call it.
+                ToolMode = ChatToolMode.Auto,
             };
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
@@ -127,7 +128,9 @@ public sealed class MemoryLearner(
                 if (transcriptMaxChars > 200)
                     nextMaxBatchChars = Math.Max(200, transcriptMaxChars / 2);
             }
-            logger.LogWarning("Memory learning model call failed for thread {ThreadId} by {Agent}: {Error}", claim.ThreadId, claim.Agent, e.GetType().Name);
+            // Status and decision only: a provider's message can echo prompt text.
+            logger.LogWarning("Memory learning model call failed for thread {ThreadId} by {Agent}: {Error} (status {Status}, {Decision})",
+                claim.ThreadId, claim.Agent, e.GetType().Name, (e as ProviderException)?.Status, ErrorDecisions.Decide(e));
             await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Failed, nextMaxBatchChars);
             return false;
         }
