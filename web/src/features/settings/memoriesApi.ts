@@ -14,7 +14,7 @@ export const shareMemory = (id: string, allAgents: boolean) =>
 
 export const forgetMemory = (id: string) => api(`/api/me/memories/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-export type LearnedFrom = { kind: 'private' | 'room' | 'deleted'; roomId: string; roomName: string; threadId: string }
+export type LearnedFrom = { kind: 'private' | 'room' | 'deleted' | 'elsewhere'; roomId: string; roomName: string; threadId: string }
 
 /** One fact an agent learned from a chat the signed-in person may currently read. */
 export type LearnedMemory = { id: string; text: string; agent: string; at: string; from: LearnedFrom }

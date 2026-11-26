@@ -366,24 +366,25 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         var everywhere = string.IsNullOrWhiteSpace(known.From);
         string[] homes = everywhere ? [.. PersonHomes(person, snapshot)]
             : known.From == "private" ? [Scope.Person(person).ToString()] : [known.From!];
-        var (filters, args) = known.Filters();
-        // A deleted chat's memory (KnownTo) is listed for those it was kept for, when no place is asked for.
-        var sql = "select data from " + Table + " where CAST(data->>'OrgId' as uuid) = ? and (data->>'Home' = any(?)"
-            + (everywhere ? " or data->'KnownTo' @> ?::jsonb" : "") + ")" + filters
-            + " order by (data->>'At')::timestamptz desc, id desc limit ? offset ?";
         IReadOnlySet<PersonId> viewer = new HashSet<PersonId> { person };
         var found = new List<LearnedMemory>(known.Take);
-        for (var offset = 0; found.Count < known.Take; offset += known.Take)
+        // Batch after batch by position (the last row's time and id), so a row deleted meanwhile shifts nothing.
+        for (var batch = known; found.Count < known.Take;)
         {
+            var (filters, args) = batch.Filters();
+            // A deleted chat's memory (KnownTo) is listed for those it was kept for, when no place is asked for.
+            var sql = "select data from " + Table + " where CAST(data->>'OrgId' as uuid) = ? and (data->>'Home' = any(?)"
+                + (everywhere ? " or data->'KnownTo' @> ?::jsonb" : "") + ")" + filters
+                + " order by (data->>'At')::timestamptz desc, id desc limit ?";
             List<object> values = [org.Value, homes];
             if (everywhere) values.Add(System.Text.Json.JsonSerializer.Serialize(new[] { person.Value }));
             values.AddRange(args);
             values.Add(known.Take);
-            values.Add(offset);
             var page = await q.QueryAsync<LearnedMemory>(sql, ct, [.. values]);
             var usable = await UsableAsync(viewer, snapshot, page, ct);
             found.AddRange((await SuppressReplacedAsync(q, viewer, snapshot, usable, ct)).Take(known.Take - found.Count));
             if (page.Count < known.Take) break;
+            batch = batch.After(page[^1].At, page[^1].Id);
         }
         return found;
     }

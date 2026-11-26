@@ -36,17 +36,17 @@ public static class ListMyKnownEndpoint
 
         var noteViews = (await notes.ListForAsync(org, person, query, ct))
             .Select(m => new KnownView("note", m.Id, m.Text, m.Agent, m.AllAgents, m.At, null));
-        var learnedViews = (await ListMyLearnedEndpoint.ViewsAsync(await learned.ListForAsync(org, person, query, ct), session, ct))
+        var learnedViews = (await ListMyLearnedEndpoint.ViewsAsync(await learned.ListForAsync(org, person, query, ct), session, caller.Id, ct))
             .Select(m => new KnownView("learned", m.Id, m.Text, m.Agent, false, m.At, m.From));
 
         // Ties by the id as Postgres orders a uuid (its text, ordinal), so the merge agrees with each store's cursor.
-        var merged = noteViews.Concat(learnedViews).OrderByDescending(v => v.At).ThenByDescending(v => v.Id.ToString(), StringComparer.Ordinal).ToList();
+        var merged = noteViews.Concat(learnedViews).OrderByDescending(v => KnownQuery.Micro(v.At)).ThenByDescending(v => v.Id.ToString(), StringComparer.Ordinal).ToList();
         var page = merged.Take(PageSize).ToList();
         return new KnownPage(page, merged.Count > PageSize ? CursorOf(page[^1]) : null);
     }
 
     private static string CursorOf(KnownView last) =>
-        Convert.ToBase64String(Encoding.UTF8.GetBytes($"{last.At.ToUniversalTime():O}|{last.Id}"));
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"{KnownQuery.Micro(last.At):O}|{last.Id}"));
 
     /// <summary>A cursor this endpoint made; anything else reads as the first page.</summary>
     private static (DateTimeOffset?, Guid?) Cursor(string? after)

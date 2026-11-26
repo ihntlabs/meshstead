@@ -19,11 +19,12 @@ public static class ListMyLearnedEndpoint
         IQuerySession session, CancellationToken ct)
     {
         var items = await learned.ListForAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
-        return await ViewsAsync(items, session, ct);
+        return await ViewsAsync(items, session, caller.Id, ct);
     }
 
     /// <summary>Each memory with where it came from, in the order given; one whose chat or room is gone shows only when it was kept.</summary>
-    public static async Task<IReadOnlyList<LearnedMemoryView>> ViewsAsync(IReadOnlyList<LearnedMemory> items, IQuerySession session, CancellationToken ct)
+    /// A chat <paramref name="viewer"/> is not in (memory reach "Everyone here") is not named or linked: the fact is theirs, where it was said is not.
+    public static async Task<IReadOnlyList<LearnedMemoryView>> ViewsAsync(IReadOnlyList<LearnedMemory> items, IQuerySession session, Guid viewer, CancellationToken ct)
     {
         if (items.Count == 0) return [];
 
@@ -44,7 +45,8 @@ public static class ListMyLearnedEndpoint
                     views.Add(new LearnedMemoryView(item.Id, item.Text, item.Agent, item.At, new LearnedFromView("deleted", Guid.Empty, "", Guid.Empty)));
                 continue;
             }
-            var from = new LearnedFromView(room.Kind == RoomKind.Private ? "private" : "room", room.Id, room.Name, item.ThreadId);
+            var from = !room.People.Contains(viewer) ? new LearnedFromView("elsewhere", Guid.Empty, "", Guid.Empty)
+                : new LearnedFromView(room.Kind == RoomKind.Private ? "private" : "room", room.Id, room.Name, item.ThreadId);
             views.Add(new LearnedMemoryView(item.Id, item.Text, item.Agent, item.At, from));
         }
         return views;

@@ -76,7 +76,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
         session.Insert(new Memory
         {
-            Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = now,
+            Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
             Tags = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
         });
         await session.SaveChangesAsync(ct);
@@ -141,17 +141,19 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         // Notes are a person's own (private chats): a room filter has none.
         if (!string.IsNullOrWhiteSpace(known.From) && known.From != "private") return [];
         var snapshot = await snapshots.GetAsync(org, ct);
-        var (filters, args) = known.Filters();
         var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_memory";
-        var sql = "select data from " + table + " where CAST(data->>'OrgId' as uuid) = ? and data->>'Scope' = ?" + filters
-            + " order by (data->>'At')::timestamptz desc, id desc limit ? offset ?";
         var found = new List<Memory>(known.Take);
-        for (var offset = 0; found.Count < known.Take; offset += known.Take)
+        // Batch after batch by position (the last row's time and id), so a row deleted meanwhile shifts nothing.
+        for (var batch = known; found.Count < known.Take;)
         {
-            object[] values = [org.Value, Scope.Person(person).ToString(), .. args, known.Take, offset];
+            var (filters, args) = batch.Filters();
+            var sql = "select data from " + table + " where CAST(data->>'OrgId' as uuid) = ? and data->>'Scope' = ?" + filters
+                + " order by (data->>'At')::timestamptz desc, id desc limit ?";
+            object[] values = [org.Value, Scope.Person(person).ToString(), .. args, known.Take];
             var page = await session.QueryAsync<Memory>(sql, ct, values);
             found.AddRange(page.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot)).Take(known.Take - found.Count));
             if (page.Count < known.Take) break;
+            batch = batch.After(page[^1].At, page[^1].Id);
         }
         return found;
     }

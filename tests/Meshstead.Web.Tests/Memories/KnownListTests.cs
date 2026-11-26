@@ -126,4 +126,55 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Delete.Url($"/api/me/memories/{oldest}"); s.StatusCodeShouldBe(404); });
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/me/memories/{oldest}"); s.StatusCodeShouldBe(204); });
     }
+
+    [Fact]
+    public async Task facts_saved_in_the_same_instant_are_neither_skipped_nor_repeated_across_pages()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var msg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Batch.");
+        var t0 = f.Clock.GetUtcNow();
+        // One learning run saves its facts with one time, to the microsecond (MemoryLearner): a page may end inside them.
+        var tied = KnownQuery.Micro(t0.AddMinutes(-60).AddTicks(7));
+        await SeedAsync(s =>
+        {
+            for (var i = 0; i < 49; i++)
+                s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = org, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff, Text = $"Note {i}", At = t0.AddMinutes(-i) });
+            for (var i = 0; i < 4; i++)
+                s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                    Text = $"Tied {i}", Sources = [msg], At = tied });
+        });
+
+        var first = await PageAsync(fam.Jeff);
+        var second = await PageAsync(fam.Jeff, $"?after={Uri.EscapeDataString(Next(first).ShouldNotBeNull())}");
+        Ids(first).Concat(Ids(second)).Distinct().Count().ShouldBe(53);
+        Ids(first).Length.ShouldBe(50);
+        Ids(second).Length.ShouldBe(3);
+    }
+
+    [Fact]
+    public async Task a_search_with_a_null_character_is_not_an_error()
+    {
+        var fam = await f.FamilyAsync();
+        await PageAsync(fam.Jeff, "?q=a%00b");
+    }
+
+    [Fact]
+    public async Task under_everyone_here_a_fact_from_a_chat_you_are_not_in_does_not_name_it()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var amandaRoom = await f.PrivateRoomAsync(fam.Amanda);
+        var amandaThread = await f.StartThreadAsync(fam.Amanda, amandaRoom);
+        var msg = await f.SeedMessageAsync(amandaThread, fam.Amanda, "Our anniversary is in June.");
+        await SeedAsync(s => s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = amandaThread,
+            Text = "Amanda's anniversary is in June.", Sources = [msg], At = f.Clock.GetUtcNow() }));
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { everyone = true }).ToUrl("/api/admin/memory-reach"); s.StatusCodeShouldBe(204); });
+
+        var item = (await PageAsync(fam.Jeff)).GetProperty("items").EnumerateArray().Single(e => e.GetProperty("text").GetString() == "Amanda's anniversary is in June.");
+        var from = item.GetProperty("from");
+        from.GetProperty("kind").GetString().ShouldBe("elsewhere");
+        from.GetProperty("roomName").GetString().ShouldBe("");
+        from.GetProperty("threadId").GetGuid().ShouldBe(Guid.Empty);
+    }
 }

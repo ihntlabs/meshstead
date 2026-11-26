@@ -52,7 +52,10 @@ const agentChoices = computed(() => agents.data.value ?? [])
 
 const who = (m: KnownItem) => (m.allAgents ? 'All my agents' : m.agent ? `Only ${agentName(m.agent)}` : 'No agent')
 const fromText = (m: KnownItem) =>
-  m.from?.kind === 'private' ? 'From your private chat' : m.from?.kind === 'deleted' ? 'From a deleted chat' : `From ${m.from?.roomName ?? ''}`
+  m.from?.kind === 'private' ? 'From your private chat'
+  : m.from?.kind === 'deleted' ? 'From a deleted chat'
+  : m.from?.kind === 'elsewhere' ? "From a chat you're not in"
+  : `From ${m.from?.roomName ?? ''}`
 
 const editing = ref<{ id: string; text: string } | null>(null)
 const forgetting = ref<{ kind: 'note' | 'learned'; id: string; text: string } | null>(null)
@@ -150,7 +153,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
             <p v-if="item.kind === 'note'" data-who class="text-sm text-muted-foreground">{{ who(item) }} · {{ date(item.at) }}</p>
             <p v-else data-learned-meta class="text-sm text-muted-foreground">
               {{ agentName(item.agent) }} · {{ date(item.at) }} ·
-              <span v-if="item.from?.kind === 'deleted'">{{ fromText(item) }}</span>
+              <span v-if="item.from?.kind === 'deleted' || item.from?.kind === 'elsewhere'">{{ fromText(item) }}</span>
               <RouterLink v-else :to="`/rooms/${item.from?.roomId}/threads/${item.from?.threadId}`" class="underline hover:text-foreground">
                 {{ fromText(item) }}
               </RouterLink>
@@ -175,7 +178,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
       </li>
     </ul>
 
-    <Button v-if="known.hasNextPage.value" data-more variant="outline" class="self-start" :disabled="known.isFetchingNextPage.value" @click="known.fetchNextPage()">Show more</Button>
+    <Button v-if="known.hasNextPage.value" data-more variant="outline" class="self-start" :disabled="known.isFetching.value" @click="known.fetchNextPage()">Show more</Button>
 
     <Dialog :open="forgetting !== null" @update:open="(open) => { if (!open) forgetting = null }">
       <DialogContent>

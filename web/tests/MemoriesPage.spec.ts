@@ -30,19 +30,20 @@ const knownOf = (memories: Memory[], learned: LearnedMemory[]): KnownItem[] => [
 ]
 
 async function mountPage(memories: Memory[], extra: Record<string, Route> = {}, learned: LearnedMemory[] = [], next: string | null = null) {
-  const stub = stubApi({
+  const routes: Record<string, Route> = {
     'GET /api/me/known': { status: 200, body: { items: knownOf(memories, learned), next } },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
     ...extra,
-  })
+  }
+  const stub = stubApi(routes)
   setActivePinia(createPinia())
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }] })
   const wrapper = mount(MemoriesPage, { global: { plugins: [router, queryPlugin(testQueryClient())] }, attachTo: document.body })
   mounted.push(wrapper)
   await flush()
-  return { wrapper, stub }
+  return { wrapper, stub, routes }
 }
 
 afterEach(() => mounted.splice(0).forEach((w) => w.unmount()))
@@ -145,11 +146,22 @@ describe('the memory page', () => {
   })
 
   it('shows more when there is more', async () => {
-    const { wrapper, stub } = await mountPage([truck], {}, [], 'cursor-1')
+    const { wrapper, stub, routes } = await mountPage([truck], {}, [], 'cursor-1')
     expect(wrapper.find('[data-more]').exists()).toBe(true)
+    routes['GET /api/me/known'] = { status: 200, body: { items: knownOf([{ ...truck, id: 'm9', text: 'An older note' }], []), next: null } }
     await wrapper.find('[data-more]').trigger('click')
     await flush()
     const urls = stub.fetchMock.mock.calls.map(([input]) => String(input)).filter((u) => u.includes('/api/me/known'))
     expect(urls.at(-1)).toContain('after=cursor-1')
+    expect(wrapper.findAll('[data-memory]').map((r) => r.text())).toEqual([expect.stringContaining('Jeff drives a blue truck'), expect.stringContaining('An older note')])
+    expect(wrapper.find('[data-more]').exists()).toBe(false)
+  })
+
+  it('a fact from a chat you are not in says so and has no link', async () => {
+    const other: LearnedMemory = { ...roomLearned, id: 'l8', from: { kind: 'elsewhere', roomId: '', roomName: '', threadId: '' } }
+    const { wrapper } = await mountPage([], {}, [other])
+    const row = wrapper.find('[data-learned]')
+    expect(row.text()).toContain("From a chat you're not in")
+    expect(row.find('a').exists()).toBe(false)
   })
 })

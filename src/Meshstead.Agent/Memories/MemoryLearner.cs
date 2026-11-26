@@ -374,7 +374,8 @@ public sealed class MemoryLearner(
                         About = fact.About,
                         Embedding = vector,
                         EmbeddingKey = vector is not null ? embeddings!.Key : null,
-                        At = now,
+                        // To the microsecond, as Postgres keeps it: Settings pages by this time.
+                        At = KnownQuery.Micro(now),
                     }, fact.Replaces));
                 }
 
