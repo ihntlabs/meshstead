@@ -360,9 +360,12 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
             trigger = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.PJThread && m.AuthorKind == AuthorKind.Person).ToListAsync())
                 .OrderBy(m => m.Version).Last().Id;
+        // A newer turn that has started and stays open (a long tool call, an approval): the cap waits for it, without dropping the delivery.
+        var open = Guid.NewGuid();
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
-            s.Events.Append(fam.PJThread, new TurnQueued(Guid.NewGuid(), "jules", trigger, TurnMode.Required));
+            s.Events.Append(fam.PJThread, new TurnQueued(open, "jules", trigger, TurnMode.Required),
+                new TurnStarted(open, fam.Jeff, "jules", trigger, At: f.Clock.GetUtcNow()));
             await s.SaveChangesAsync();
         }
         while (f.Clock.GetUtcNow() < start + TimeSpan.FromMinutes(160))
@@ -374,6 +377,24 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
                 pending.Count.ShouldBeLessThanOrEqualTo(1, "one learning delivery waits per chat");
         }
         (await LearnerRunsAsync()).ShouldBe(1, "nothing is learned while a turn is open");
+
+    }
+
+    [Fact]
+    public void past_the_cap_a_delivery_waits_for_a_running_turn_instead_of_ending()
+    {
+        // The decision alone: a newer turn still running has no delivery of its own yet, so this one must not end.
+        var now = DateTimeOffset.Parse("2026-11-26T12:00:00Z");
+        var settings = new MemoryLearningSettings();
+        var past = now - TimeSpan.FromMinutes(1);
+        var running = new TurnRecord { Id = Guid.NewGuid(), Status = TurnStatus.Started, StartedAt = now - TimeSpan.FromMinutes(3) };
+        var ended = new TurnRecord { Id = Guid.NewGuid(), Status = TurnStatus.Completed, StartedAt = now - TimeSpan.FromMinutes(8) };
+
+        LearnFromChatHandler.Superseded([running], past, [running], now).ShouldBeFalse("it waits");
+        LearnFromChatHandler.DueAt(now + settings.Quiet, past, [running], now, settings).ShouldBe(now + settings.Quiet / 2);
+        LearnFromChatHandler.Superseded([ended, running], past, [running], now).ShouldBeTrue("an ended newer turn's delivery waits instead");
+        LearnFromChatHandler.Superseded([ended], past, [], now).ShouldBeFalse("with nothing open, any delivery runs");
+        LearnFromChatHandler.Superseded([ended], now + TimeSpan.FromMinutes(5), [], now).ShouldBeTrue("before the cap, as always");
     }
 
     [Fact]
