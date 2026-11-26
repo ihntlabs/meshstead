@@ -41,7 +41,7 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 - At every step, as notes are read today. Which learned memories a turn may consider:
   - in a private chat with the agent: that person's own with this agent, and those of every shared room they are in now;
-  - in a shared room: that room's only (not another room the listeners share: a reply stored in this room could reach a later member of it who is not in the other);
+  - in a shared room: that room's, and those of every other shared room whose people include all of this room's people now, and when this room's only person is P, P's own (a reply here stays in this room's history for a later member who was not in the other room, as anything said here does; one built from P's own is narrowed to P);
   - always only this agent's.
 - Then the exact rule above, per memory, on what will be shown.
 - Ranked by meaning (when an embedding model is set), by words (Postgres full text, English), and by recency. The 12 best go in the prompt, at most 2,000 characters, with dates; plus a card of up to 5 lines for each person the turn speaks to, at most 1,200 characters in all.
@@ -62,8 +62,13 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 - Settings, Memory, is one list of what agents know that the caller may read: their own notes (marked Pinned; edit, share between agents, forget; a note records no chat, so it has no link) and learned facts (marked Learned; forget) from their private chats and from rooms they are in, newest first, 50 at a time, with a search box and filters by agent and by where it came from; each with its date and a link to the chat it came from. Anyone to whom a memory is usable may forget it.
 - Forgetting deletes the memory and records each of its sources as never to be learned from again by that agent, so a run already reading them keeps nothing from them.
-- Deleting a chat deletes every learned memory citing it, in the same transaction; deleting a room deletes those learned there.
+- Deleting a chat or a room keeps what agents learned from it, frozen to the people who could read it at that moment: usable only where every listener is one of them, never widened. "Also forget what agents learned here" deletes them instead, in the same transaction.
 - Replies already given, and backups, are not changed. Nor is what a chat already holds: an earlier reply, a tool result or a summary that used a memory stays in that chat, as anything else read there does today. The rule governs what memory gives a turn, not what a chat remembers of itself; tracking that is a later decision.
+
+## Memory reach
+
+- An admin setting for the installation: **Where it was said** (default; everything above) or **Everyone here**: anything people tell an agent can be used by that agent in any chat with anyone in the installation, while its source still exists. Each agent's memory stays its own. Off the record, tags and secret scrubbing still hold.
+- Ranking stays a per-memory score so that a later SQLite store can compute it in code (SQLite's full-text ranking weighs words across all rows, which would break the hidden-source promise).
 
 ## Not in this release
 
