@@ -45,7 +45,7 @@ describe('MemoryReachCard', () => {
     const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
     expect(puts()).toHaveLength(0)
     const confirm = document.body.querySelector('[data-confirm-everyone]') as HTMLButtonElement
-    expect(document.body.textContent).toContain(EVERYONE)
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain(EVERYONE)
     confirm.click()
     for (let i = 0; i < 3; i++) await flush()
     expect(puts()).toHaveLength(1)

@@ -85,7 +85,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         if (audience.Count == 0 || memories.Count == 0) return [];
         var withSources = memories.Where(m => m.Sources.Count > 0).ToList();
         if (withSources.Count == 0) return [];
-        if (org.MemoryReachEveryone) return await WithSourcesThatExistAsync(withSources, ct);
+        if (org.MemoryReachEveryone) return await WithSourcesThatExistAsync(withSources, org, ct);
 
         var allIds = withSources.SelectMany(m => m.Sources).Distinct().ToArray();
         var visible = (await reader.ReadByIdsAsync(allIds, audience, org, ct)).Select(m => m.Id).ToHashSet();
@@ -422,17 +422,12 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
 
     /// <summary>
-    /// Under memory reach "Everyone here": the memories every source of which still exists in an open chat (sources are never tagged,
-    /// shared or off the record, so existing is all that is left to check).
+    /// Under memory reach "Everyone here": the memories every source of which still exists in an open chat and is plain (read through
+    /// the one read path, <see cref="IConversationReader.ReadPlainByIdsAsync"/>).
     /// </summary>
-    private async Task<IReadOnlyList<LearnedMemory>> WithSourcesThatExistAsync(IReadOnlyList<LearnedMemory> memories, CancellationToken ct)
+    private async Task<IReadOnlyList<LearnedMemory>> WithSourcesThatExistAsync(IReadOnlyList<LearnedMemory> memories, OrgSnapshot org, CancellationToken ct)
     {
-        var ids = memories.SelectMany(m => m.Sources).Distinct().ToArray();
-        var found = await q.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids)).Select(m => new { m.Id, m.ThreadId }).ToListAsync(ct);
-        var threadIds = found.Select(m => m.ThreadId).Distinct().ToArray();
-        var open = threadIds.Length == 0 ? new HashSet<Guid>()
-            : (await q.LoadManyAsync<ConversationThread>(ct, threadIds)).Where(t => !t.Closed).Select(t => t.Id).ToHashSet();
-        var existing = found.Where(m => open.Contains(m.ThreadId)).Select(m => m.Id).ToHashSet();
+        var existing = (await reader.ReadPlainByIdsAsync([.. memories.SelectMany(m => m.Sources)], org, ct)).Select(m => m.Id).ToHashSet();
         return [.. memories.Where(m => m.Sources.All(existing.Contains))];
     }
 

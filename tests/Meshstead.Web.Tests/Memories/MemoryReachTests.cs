@@ -28,15 +28,19 @@ public class MemoryReachTests(MeshsteadFixture f) : IAsyncLifetime
         var amandaRoom = await f.PrivateRoomAsync(fam.Amanda);
         var amandaThread = await f.StartThreadAsync(fam.Amanda, amandaRoom);
         var amandaMsg = await f.SeedMessageAsync(amandaThread, fam.Amanda, "Our anniversary is in June.");
+        await f.WorkTagRuleAsync(fam.Jeff);
+        var taggedMsg = await f.SeedMessageAsync(amandaThread, fam.Amanda, "Work: the anniversary plan.", tags: ["work"]);
         var now = f.Clock.GetUtcNow();
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
             s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = amandaThread,
                 Text = "Amanda's anniversary is in June.", Sources = [amandaMsg], About = fam.Amanda, At = now.AddMinutes(-2) });
             s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "scout", Home = $"person:{fam.Amanda}", ThreadId = amandaThread,
-                Text = "Scout fact QZX.", Sources = [amandaMsg], At = now.AddMinutes(-2) });
+                Text = "Scout: the anniversary QZX.", Sources = [amandaMsg], At = now.AddMinutes(-2) });
             s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = Guid.NewGuid(),
-                Text = "Gone fact WXY.", Sources = [Guid.NewGuid()], At = now.AddMinutes(-2) });
+                Text = "The anniversary is gone WXY.", Sources = [Guid.NewGuid()], At = now.AddMinutes(-2) });
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = amandaThread,
+                Text = "The anniversary is tagged TGX.", Sources = [taggedMsg], At = now.AddMinutes(-2) });
             s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"person:{fam.Amanda}", Agent = "jules", SavedBy = fam.Amanda,
                 Text = "Amanda's note: dinner at Luigi's.", At = now.AddMinutes(-1) });
             await s.SaveChangesAsync();
@@ -50,8 +54,9 @@ public class MemoryReachTests(MeshsteadFixture f) : IAsyncLifetime
         var call = f.Model.Calls[^1];
         call.ShouldContain(m => m.Text.Contains("Amanda's anniversary is in June."));
         call.ShouldContain(m => m.Text.Contains("Amanda's note: dinner at Luigi's."));
-        call.ShouldNotContain(m => m.Text.Contains("Scout fact QZX."), "each agent's memory stays its own");
-        call.ShouldNotContain(m => m.Text.Contains("Gone fact WXY."), "a source that no longer exists admits nothing");
+        call.ShouldNotContain(m => m.Text.Contains("QZX"), "each agent's memory stays its own");
+        call.ShouldNotContain(m => m.Text.Contains("WXY"), "a source that no longer exists admits nothing");
+        call.ShouldNotContain(m => m.Text.Contains("TGX"), "a tagged source admits nothing, even here");
 
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules when is the anniversary?");
         f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Amanda's anniversary is in June."));
