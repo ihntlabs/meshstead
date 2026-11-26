@@ -38,7 +38,7 @@ Evidence behind the decisions:
 **Files:**
 - Modify: `src/Meshstead.Core/Rooms/TurnStepEvents.cs` (`TurnStepDecided`), `src/Meshstead.Core/Rooms/TurnStepRecord.cs` (record and projection)
 - Modify: `src/Meshstead.Agent/Turns/DecideNextHandler.cs` (both the streamed path and `AskOptionalAsync`)
-- Modify: `src/Meshstead.Agent/Turns/PromptBuilder.cs` (`AddStep`), `src/Meshstead.Agent/Turns/Compaction.cs` (size estimate only)
+- Modify: `src/Meshstead.Agent/Turns/PromptBuilder.cs` (`AddStep`), `src/Meshstead.Agent/Turns/Compaction.cs` (size estimate only), `src/Meshstead.Core/Rooms/MartenConversationReader.cs` (`ForAudience`)
 - Create: `src/Meshstead.Agent/Providers/ReasoningReplayChatClient.cs`; wire it in `OpenAiCompatibleClientFactory.Chat`, inside the `ScrubbingChatClient`
 - Test: `tests/Meshstead.Core.Tests/ReasoningReplayTests.cs` (new), one test in the existing turn tests in `tests/Meshstead.Web.Tests/Api/`
 
@@ -67,7 +67,7 @@ public async Task a_step_with_no_reasoning_sends_no_reasoning_field()
 
 - [ ] **Step 2: Run them.** `dotnet test --project tests/Meshstead.Core.Tests -- --filter-class "*ReasoningReplayTests"`. Expected: the first FAILS (no `reasoning_content`); the second passes. If the first already passes, MEAI 10.11 sends it itself: write `Ruling:` in the ledger, skip Step 3, and keep the test.
 
-- [ ] **Step 3: Implement `ReasoningReplayChatClient`.** For each assistant `ChatMessage` that holds a `TextReasoningContent`, replace it with one whose `RawRepresentation` is an `OpenAI.Chat.AssistantChatMessage`. Build that from the message's text parts and function calls (`ChatToolCall.CreateFunctionToolCall(id, name, BinaryData.FromString(argsJson))`), then call `raw.Patch.Set("$.reasoning_content"u8, text)`. Leave every other message untouched. It sits innermost, so it reads contents that the outer `SecretScrubbingChatClient` has already scrubbed. Streaming goes through the same rewrite.
+- [ ] **Step 3: Implement `ReasoningReplayChatClient`.** (Codex checked against the pinned packages: MEAI 10.11 passes an input `OpenAI.Chat.ChatMessage` RawRepresentation through as-is, and OpenAI 2.14 serializes the patch beside `tool_calls`. Suppress `SCME0001` locally at the `Patch` call; warnings are errors.) For each assistant `ChatMessage` that holds a `TextReasoningContent`, replace it with one whose `RawRepresentation` is an `OpenAI.Chat.AssistantChatMessage`. Build that from the message's text parts and function calls (`ChatToolCall.CreateFunctionToolCall(id, name, BinaryData.FromString(argsJson))`), then call `raw.Patch.Set("$.reasoning_content"u8, text)`. Leave every other message untouched. It sits innermost, so it reads contents that the outer `SecretScrubbingChatClient` has already scrubbed. Streaming goes through the same rewrite.
 
 - [ ] **Step 4: Run** the same command. Expected: both PASS.
 
@@ -90,7 +90,8 @@ public async Task a_turns_own_reasoning_comes_back_on_its_next_step_and_never_on
 - [ ] **Step 6: Run it.** Expected: FAIL (`Reasoning` is null).
 
 - [ ] **Step 7: Implement.**
-  - `DecideNextHandler`: reasoning is `string.Concat` of the response's `TextReasoningContent` texts, or null when there are none. Pass it to the `TurnStepDecided` written in `DecideWithCallsAsync`; no other `TurnStepDecided` carries it.
+  - `DecideNextHandler`: reasoning is `string.Concat` of the response's `TextReasoningContent` texts, or null when there are none, **scrubbed with the same held secrets as the call arguments, and null when those could not be listed**. Pass it to the `TurnStepDecided` written in `DecideWithCallsAsync`; no other `TurnStepDecided` carries it.
+  - `MartenConversationReader.ForAudience` builds a fresh step record: copy `Reasoning` only for the live turn's own steps, and never in `StepWithholding.Silenced`.
   - The projection copies it.
   - `PromptBuilder.AddStep`: when `live` and `step.Reasoning` is not empty, put a `TextReasoningContent` first in the assistant contents.
   - `Compaction`: count reasoning in the estimate for live steps only; summaries never include it.
@@ -103,25 +104,25 @@ public async Task a_turns_own_reasoning_comes_back_on_its_next_step_and_never_on
 
 **Files:**
 - Modify: `src/Meshstead.Agent/Turns/PlatformPrompt.cs` (`Tools` block)
-- Test: whichever existing prompt-text test fails (`tests/Meshstead.Core.Tests/PlatformPromptTests.cs`, `tests/Meshstead.Web.Tests/Api/AgentPlatformPromptTests.cs`); update its expected text only.
+- Test: none new. Codex found no test pins the old sentence, so this is a copy change with no failing test to watch (ledger it as a ruling).
 
 - [ ] **Step 1: Change the copy.** In the `## Tools and approvals` paragraph, replace `Say in a sentence what the action will do before you call it. ` with exactly:
 
 `Text you write beside a tool call shows as a short progress note, not as your reply. Your reply is the message you write with no tool call: write it once, when you are done, and don't start it early or repeat it in progress notes. Before an action that waits for approval, say in a sentence what it will do. `
 
-- [ ] **Step 2: Run** `dotnet test --project tests/Meshstead.Core.Tests -- --filter-class "*PlatformPrompt*"` and the web prompt tests. Expected: the snapshot or contains tests that pin the old sentence FAIL. Update them to the new text and rerun: PASS.
+- [ ] **Step 2: Run** `dotnet test --project tests/Meshstead.Core.Tests -- --filter-class "*PlatformPrompt*"`. Expected: PASS.
 
 - [ ] **Step 3: Commit:** `fix: tell the model text beside a tool call is a progress note`.
 
 ### Task 3: Any person in the chat can stop a running turn (server)
 
 **Files:**
-- Modify: `src/Meshstead.Core/Rooms/ConversationThread.cs`. Add `StoppedTurns` (`HashSet<Guid>`), `Apply(TurnStopRequested)`, and removal in `End(turnId)`. Add `public string? StopReason(TurnRecord turn)`: `Approvals.SentAwayReason` when `SentAway(turn)`, `"stopped"` when `StoppedTurns` contains the turn, else null.
+- Modify: `src/Meshstead.Core/Rooms/ConversationThread.cs`. Add `StoppedTurns` (`HashSet<Guid>`), `Apply(TurnStopRequested)`, and removal in `End(turnId)`. Add `public string? StopReason(TurnRecord turn)`: `StopReasons.SentAway` when `SentAway(turn)`, `StopReasons.Stopped` when `StoppedTurns` contains the turn, else null. `StopReasons` (`SentAway = "sent-away"`, `Stopped = "stopped"`) lives in Core beside it; `Approvals.SentAwayReason` and `Approvals.StoppedReason` alias them (Agent references Core, not the reverse).
 - Create: `TurnStopRequested(Guid TurnId, Guid By, DateTimeOffset At)` beside the thread's other events.
 - Modify: `src/Meshstead.Agent/Turns/ApprovalHandlers.cs`. Add `Approvals.Stopped = "Stopped by a person, so this was not run."` and `Approvals.StoppedReason = "stopped"`. Each of the three `SentAway` reads (grant at about line 150, ask time at about 381, and the `ExpireApproval` verdict at about 624, which accepts either reason) uses `StopReason` and refuses with the matching sentence.
-- Modify: `src/Meshstead.Agent/Turns/DecideNextHandler.cs`. Its three `SentAway` reads (reply write about 448, failure write about 524, step write about 614) use `StopReason`, and the `TurnPassed` carries that reason. Add the pre-call check: where the chat is loaded before the model call (`chat = await q.LoadAsync<ConversationThread>`), if `chat?.StopReason(record)` is set, write `TurnPassed(turn, reason)` through `writer.WriteAsync` and re-check under the lock. Return without calling the model.
+- Modify: `src/Meshstead.Agent/Turns/DecideNextHandler.cs`. Its three `SentAway` reads (reply write about 448, failure write about 524, step write about 614) use `StopReason`, and the `TurnPassed` carries that reason. Add the pre-call check **for an explicit Stop only** (`StoppedTurns`; a send-away keeps today's behaviour, which `SendAwayApprovalTests` pins): just before the provider call, if the chat shows the turn stopped, write `TurnPassed(turn, "stopped")` through `writer.WriteAsync`, deciding under that lock, then send the turn's end notice after commit (a named turn on step 1 too) so the bubble goes. Return without calling the model. In the reply write, check an explicit Stop before the `posted is null` branch so the pass carries `stopped`.
 - Create: `src/Meshstead.Web/Chat/StopTurn.cs`, `POST /api/threads/{threadId}/turns/{turnId}/stop`. It follows `SendAwayEndpoint` exactly: the member gate, then the lock taken in the method, with 404 for a closed chat. Return 204 with nothing written when the turn isn't the chat's, has ended, or is already stopped. Otherwise append `TurnStopRequested(turnId, caller.Id, now)` and cascade `ExpireApproval(threadId, turnId, callId, Approvals.StoppedReason)` for each of that turn's `PendingApprovals`.
-- Test: `tests/Meshstead.Web.Tests/Api/StopTurnTests.cs` (new). Update the route count in `WireSurfaceTests` and add `POST /api/threads/{threadId}/turns/{turnId}/stop` = Member in `EndpointAuthorizationTests`.
+- Test: `tests/Meshstead.Web.Tests/Api/StopTurnTests.cs` (new). Add the route to `WireSurfaceTests.Routes` and update its count, and add `POST /api/threads/{threadId}/turns/{turnId}/stop` = Member in `EndpointAuthorizationTests`.
 
 **Interfaces:**
 - Produces: `ConversationThread.StopReason(TurnRecord) : string?`, `Approvals.StoppedReason`, `Approvals.Stopped`, and the route above (used by Task 4).
@@ -135,7 +136,7 @@ public async Task stopping_a_turn_between_steps_ends_it_without_another_model_ca
     // script: step 1 = one terminal call held open in FakeSandbox; POST stop; release the call
     (await post($"/api/threads/{t}/turns/{turn}/stop")).StatusCode.ShouldBe(HttpStatusCode.NoContent);
     record.Status.ShouldBe(TurnStatus.Passed);
-    fake.CallCount.ShouldBe(1);
+    fake.Calls.Count.ShouldBe(1);
 }
 
 [Fact]
@@ -171,11 +172,16 @@ public async Task someone_not_in_the_chat_cannot_stop_its_turn() // 404 with the
 
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/TypingBubble.spec.ts tests/Conversation.spec.ts`. Expected: FAIL.
 
-- [ ] **Step 3: Implement.** The bubble takes a `stopping` state and emits `stop`. Conversation passes the row's `turnId` to `stopTurn` and keeps the bubble `stopping` until the turn's end event removes it. On failure it shows the error the way `sendAwayWithNotice` does. Delete the comment line "a named turn's cannot".
+- [ ] **Step 3: Implement.** The bubble takes a `stopping` state and emits `stop`. Conversation passes the row's `turnId` to `stopTurn` and keeps the bubble `stopping` until the turn's end event removes it. On failure it shows the error the way `sendAwayWithNotice` does and clears `stopping`, so the person can press Stop again. Delete the comment line "a named turn's cannot".
 
 - [ ] **Step 4: Run** the same command, then the whole Vue suite. Expected: PASS.
 
 - [ ] **Step 5: Commit:** `feat: a Stop button on a running turn`.
+
+## Rulings from the plan review (Codex, 2026-11-26)
+
+- Ruling: a stopped turn waiting on a card while another turn holds the chat ends when the chat frees, not at once (its resume queues behind the holder) — not built: it needs a second end path in the resume claim for a two-turn edge — cost if wrong: in a busy room the bubble reads "Stopping…" until the other turn finishes.
+- Ruling: a tool call already sent to the workspace when Stop lands still runs; Stop ends the turn after it — not built: the gap between dispatch and start is the tool start window, and a check there means a chat lock in the tool handler — cost if wrong: one more command runs after Stop.
 
 ## After the tasks
 
