@@ -159,11 +159,11 @@ public static class JobRuns
     private static bool StillToStart(TurnRecord turn, ConversationThread? chat) =>
         chat is { Closed: false } && (chat.ActiveTurn is not null || chat.Waiting.Any(q => q.TurnId == turn.Id));
 
-    /// <summary>How a turn that is no longer running ended, read from its record: posted, silent (passed) or failed.</summary>
+    /// <summary>How a turn that is no longer running ended, read from its record: posted, silent (passed, unless a person stopped it: <see cref="JobEndings.ForPass"/>) or failed.</summary>
     private static string EndingOf(TurnRecord? turn) => turn?.Status switch
     {
         TurnStatus.Completed => JobEndings.Completed,
-        TurnStatus.Passed => JobEndings.Silent,
+        TurnStatus.Passed => JobEndings.ForPass(turn?.PassReason),
         _ => JobEndings.Failed,
     };
 

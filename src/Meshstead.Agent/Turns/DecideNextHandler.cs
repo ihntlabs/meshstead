@@ -191,21 +191,12 @@ public static class DecideNextHandler
         // (ToolSends.ReadOutsideFor). A chat that can't be read here reads as marked: the failure is closed.
         bool chatReadOutside;
         bool chatOffRecord;
-        bool stoppedBeforeCall;
         await using (var q = store.QuerySession())
         {
             var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
-            // A person pressed Stop: no more model calls. Only Stop: a send-away still lets the step decide, and ends it at the write.
-            stoppedBeforeCall = chat?.StoppedTurns.Contains(cmd.TurnId) == true;
             lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
             chatReadOutside = chat?.ReadOutside != false;
             chatOffRecord = chat?.OffRecord == true;
-        }
-
-        if (stoppedBeforeCall)
-        {
-            await StopBeforeCallAsync();
-            return;
         }
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -286,6 +277,17 @@ public static class DecideNextHandler
                 learned: learnedLines, cards: cardEntries);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
+
+            // A person pressed Stop: no model call, and no summary either. Read here, once the prompt is ready, so a Stop pressed while it
+            // was read still counts. Only Stop: a send-away still lets the step decide, and ends it at the write.
+            bool stoppedBeforeCall;
+            await using (var sq = store.QuerySession())
+                stoppedBeforeCall = (await sq.LoadAsync<ConversationThread>(cmd.ThreadId, timeout.Token))?.StoppedTurns.Contains(cmd.TurnId) == true;
+            if (stoppedBeforeCall)
+            {
+                await StopBeforeCallAsync();
+                return;
+            }
 
             // Too close to the window: summarise first. Two estimates, and either one is enough. The last call's count
             // plus what was added since is exact about tokens, but only for the prompt that call sent: when the audience

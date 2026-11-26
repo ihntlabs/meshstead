@@ -119,6 +119,14 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
     /// tried again five minutes later, as a new run: a new trigger and a new turn, still due when it was due. It then runs, and is done.
     /// </summary>
     [Fact]
+    public void a_job_run_a_person_stopped_ends_failed_not_as_nothing_new()
+    {
+        // A silent run says nothing changed and moves the job past what it saw; a stopped one never got to say.
+        JobEndings.ForPass(StopReasons.Stopped).ShouldBe(JobEndings.Failed);
+        JobEndings.ForPass(JobTools.SilentReason).ShouldBe(JobEndings.Silent);
+    }
+
+    [Fact]
     public async Task a_lost_one_shot_is_tried_again_on_the_ladder()
     {
         var w = await f.SkillWorldAsync(provider: "fake");
