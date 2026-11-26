@@ -19,6 +19,12 @@ public static class ListMyLearnedEndpoint
         IQuerySession session, CancellationToken ct)
     {
         var items = await learned.ListForAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+        return await ViewsAsync(items, session, ct);
+    }
+
+    /// <summary>Each memory with where it came from, in the order given; one whose chat or room is gone shows only when it was kept.</summary>
+    public static async Task<IReadOnlyList<LearnedMemoryView>> ViewsAsync(IReadOnlyList<LearnedMemory> items, IQuerySession session, CancellationToken ct)
+    {
         if (items.Count == 0) return [];
 
         var threadIds = items.Select(m => m.ThreadId).Distinct().ToArray();

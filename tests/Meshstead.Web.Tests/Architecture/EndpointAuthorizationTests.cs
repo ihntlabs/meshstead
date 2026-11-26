@@ -115,6 +115,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/me/git/connections/{id}"] = Audience.InlineGate,
         ["GET /api/me/git/connections"] = Audience.Member,
         ["GET /api/me/learned"] = Audience.Member,
+        ["GET /api/me/known"] = Audience.Member,
         ["DELETE /api/me/learned/{id}"] = Audience.InlineGate,
         ["GET /api/me/memories"] = Audience.Member,
         ["PUT /api/me/memories/{id}"] = Audience.InlineGate,

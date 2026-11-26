@@ -356,6 +356,38 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         return await SuppressReplacedAsync(q, viewer, snapshot, usable, ct);
     }
 
+    /// <summary>
+    /// One page of what <paramref name="person"/> may see that agents learned (as the full list admits it), newest first, filtered.
+    /// Rows the person may not read are skipped, not counted, batch by batch, so a page never loads every row of the org.
+    /// </summary>
+    public async Task<IReadOnlyList<LearnedMemory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
+    {
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var everywhere = string.IsNullOrWhiteSpace(known.From);
+        string[] homes = everywhere ? [.. PersonHomes(person, snapshot)]
+            : known.From == "private" ? [Scope.Person(person).ToString()] : [known.From!];
+        var (filters, args) = known.Filters();
+        // A deleted chat's memory (KnownTo) is listed for those it was kept for, when no place is asked for.
+        var sql = "select data from " + Table + " where CAST(data->>'OrgId' as uuid) = ? and (data->>'Home' = any(?)"
+            + (everywhere ? " or data->'KnownTo' @> ?::jsonb" : "") + ")" + filters
+            + " order by (data->>'At')::timestamptz desc, id desc limit ? offset ?";
+        IReadOnlySet<PersonId> viewer = new HashSet<PersonId> { person };
+        var found = new List<LearnedMemory>(known.Take);
+        for (var offset = 0; found.Count < known.Take; offset += known.Take)
+        {
+            List<object> values = [org.Value, homes];
+            if (everywhere) values.Add(System.Text.Json.JsonSerializer.Serialize(new[] { person.Value }));
+            values.AddRange(args);
+            values.Add(known.Take);
+            values.Add(offset);
+            var page = await q.QueryAsync<LearnedMemory>(sql, ct, [.. values]);
+            var usable = await UsableAsync(viewer, snapshot, page, ct);
+            found.AddRange((await SuppressReplacedAsync(q, viewer, snapshot, usable, ct)).Take(known.Take - found.Count));
+            if (page.Count < known.Take) break;
+        }
+        return found;
+    }
+
     /// <summary>Finds one learned memory by id if the caller may currently read all of its sources.</summary>
     public Task<LearnedMemory?> FindUsableForPersonAsync(OrgId org, PersonId person, Guid id, CancellationToken ct) =>
         FindUsableForPersonAsync(q, org, person, id, ct);

@@ -14,8 +14,8 @@ public static class PutMyMemoryEndpoint
 {
     public static async Task<(ProblemDetails, Memory?)> LoadAsync(Guid id, MemoryInput input, [NotBody] Person caller, MemoryStore memories, CancellationToken ct)
     {
-        var mine = await memories.ListForAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
-        if (mine.FirstOrDefault(m => m.Id == id) is not { } memory) return (Refusals.NotFound(), null);
+        // By id, not through the list: a note far down a long list is as much the caller's to change.
+        if (await memories.FindForAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct) is not { } memory) return (Refusals.NotFound(), null);
         if (input.Text is null && input.AllAgents is null) return (Refusals.BadRequest("Say what to change."), null);
         return input.Text is { } text && MemoryStore.Line(text).Length is 0 or > MemoryStore.MaxChars
             ? (Refusals.BadRequest($"A memory is 1 to {MemoryStore.MaxChars} characters."), null)

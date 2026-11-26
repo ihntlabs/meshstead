@@ -127,6 +127,35 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return [.. all.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
     }
 
+    /// <summary>One of <paramref name="person"/>'s own notes by id, admitted as the list admits it; null otherwise.</summary>
+    public async Task<Memory?> FindForAsync(OrgId org, PersonId person, Guid id, CancellationToken ct)
+    {
+        if (await session.LoadAsync<Memory>(id, ct) is not { } memory || memory.OrgId != org.Value || memory.Scope != Scope.Person(person).ToString())
+            return null;
+        return VisibilityPolicy.CanSee(person, VisibilityOf(memory), await snapshots.GetAsync(org, ct)) ? memory : null;
+    }
+
+    /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
+    public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
+    {
+        // Notes are a person's own (private chats): a room filter has none.
+        if (!string.IsNullOrWhiteSpace(known.From) && known.From != "private") return [];
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var (filters, args) = known.Filters();
+        var table = $"{session.DocumentStore.Options.DatabaseSchemaName}.mt_doc_memory";
+        var sql = "select data from " + table + " where CAST(data->>'OrgId' as uuid) = ? and data->>'Scope' = ?" + filters
+            + " order by (data->>'At')::timestamptz desc, id desc limit ? offset ?";
+        var found = new List<Memory>(known.Take);
+        for (var offset = 0; found.Count < known.Take; offset += known.Take)
+        {
+            object[] values = [org.Value, Scope.Person(person).ToString(), .. args, known.Take, offset];
+            var page = await session.QueryAsync<Memory>(sql, ct, values);
+            found.AddRange(page.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot)).Take(known.Take - found.Count));
+            if (page.Count < known.Take) break;
+        }
+        return found;
+    }
+
     private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
     {
         var scope = ScopeOf(ctx);
