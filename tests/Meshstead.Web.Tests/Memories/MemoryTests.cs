@@ -330,4 +330,24 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
             s.AsPerson(person);
             s.Get.Url("/api/me/memories");
         })).ReadAsJson<List<MemoryView>>()!;
+
+    [Fact]
+    public async Task an_agent_that_learns_is_told_to_pin_only_when_asked()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Save, MemoryTools.Search]);
+        string Described() => f.Model.OfferedTools[^1].OfType<Microsoft.Extensions.AI.AIFunctionDeclaration>().Single(t => t.Name == MemoryTools.Save).Description;
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
+        Described().ShouldBe(MemoryTools.SaveWhenLearning);
+
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            var agent = (await s.LoadAsync<Meshstead.Agents.AgentDefinition>("jules"))!;
+            agent.MemoryLearningOff = true;
+            s.Store(agent);
+            await s.SaveChangesAsync();
+        }
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello again");
+        Described().ShouldStartWith("Remember one lasting fact or preference");
+    }
 }

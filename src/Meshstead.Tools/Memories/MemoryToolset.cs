@@ -44,6 +44,7 @@ internal static class MemoryToolset
 
 public sealed class MemorySaveTool(TimeProvider clock) : ITool
 {
+
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
         + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
