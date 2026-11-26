@@ -1,0 +1,32 @@
+create a 200 0.24
+create z 200 0.25
+settle 6.3
+observation keys ['chunk_id', 'consolidated_at', 'consolidation_failed_at', 'context', 'date', 'document_id', 'edited_at', 'entities', 'fact_type', 'id', 'invalidated_at', 'invalidation_reason', 'mentioned_at', 'metadata', 'occurred_end', 'occurred_start', 'proof_count', 'source_memory_ids', 'state', 'tags', 'text', 'updated_at']
+  OBS 1 | The user usually swims at the Larkmere baths before work.
+  OBS 1 | On Saturday, November 14, 2026, Biscuit barked again, causing the user to miss their morning swim at the Larkmere baths.
+  OBS 3 | Biscuit, Hollis Peverwink’s dog, kept the user awake for three consecutive nights through November 12, 2026; Hollis says Biscuit is anxious.
+MERGED observations: 1
+after deleting k3 (the owner Hollis Peverwink): listed [] recalled []
+settle 4.5
+  OBS after 1 | The user usually swims at the Larkmere baths before work.
+  OBS after 1 | On Saturday, November 14, 2026, Biscuit barked again, causing the user to miss their morning swim at the Larkmere baths.
+  OBS after 2 | El perro del vecino, Biscuit, volvió a ladrar después de la medianoche el 11 de noviembre de 2026, hasta las 2:00, y el usuario apenas durmió.
+after consolidation: listed [] recalled [] entities []
+SYNC retain, delete during at 0.4 s: delete 404 left ['Glimmerfaxs1']
+   second delete after it returned: left []
+SYNC retain, delete during at 1.5 s: delete 404 left ['Glimmerfaxs2']
+   second delete after it returned: left []
+CANCEL async after .3s status ('cancelled', 0.0) left []
+   delete after: left []
+settle 126.6
+Z facts {'observation': 55, 'world': 82} links 2803
+FIND low rank of the right memory per question [None, 10, None, 4, 1, 1, 1, 1] results returned 59
+FIND mid rank of the right memory per question [None, 10, None, 4, 1, 1, 1, 1] results returned 59
+RECALL bigger bank median 1.04 max 1.15
+RECALL 4 at once median 3.27 max 3.41
+LLM stats A 200 {"bank_id": "meshstead-spike-24f7b890b3-a", "period": "7d", "trunc": "day", "start": "2026-11-18T21:39:50.632918+00:00", "buckets": [{"time": "2026-11-25T00:00:00+00:00", "statuses": {"error": 18, "success": 18}, "total": 36, "tokens": {"input": 48389, "output": 1477, "cached": 0, "thoughts": 0, "total": 49866}}]}
+LLM stats Z 200 {"bank_id": "meshstead-spike-24f7b890b3-z", "period": "7d", "trunc": "day", "start": "2026-11-18T21:39:50.675005+00:00", "buckets": [{"time": "2026-11-25T00:00:00+00:00", "statuses": {"error": 102, "success": 102}, "total": 204, "tokens": {"input": 274461, "output": 12355, "cached": 0, "thoughts": 0, "total": 286816}}]}
+TRACE rows A 36 hold deleted ['Peverwink']
+TRACE after bank delete 404 [] {"detail":"Bank 'meshstead-spike-24f7b890b3-a' not found"}
+did reading bring the bank back False
+CLEANUP left: []
