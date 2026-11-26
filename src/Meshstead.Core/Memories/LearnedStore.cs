@@ -67,6 +67,10 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     /// Whether using a memory from <paramref name="home"/> narrows what the turn makes (never under "Everyone here"): in a private chat, as before (anything not
     /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
     /// </summary>
+    /// <summary>The same for a learned memory: a deleted chat's keeps its audience under either reach, so one from a person's own narrows.</summary>
+    public static bool Narrows(LearnedMemory m, TurnContext ctx, bool everyone = false) =>
+        Narrows(m.Home, ctx, everyone && m.KnownTo is null);
+
     public static bool Narrows(string home, TurnContext ctx, bool everyone = false) =>
         everyone ? false
         : JobTools.InPrivateChat(ctx)

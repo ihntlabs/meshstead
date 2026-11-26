@@ -1,4 +1,5 @@
 using Marten;
+using Marten.Patching;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -123,9 +124,13 @@ public static class DeleteRoomHandler
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(chat.Id, ct);
         var now = clock.GetUtcNow();
         var closedNow = ThreadCloser.Close(stream, deletion.RequestedBy, now);
-        if (closedNow || await session.LoadAsync<ThreadDeletion>(chat.Id, ct) is null)
+        var own = closedNow ? null : await session.LoadAsync<ThreadDeletion>(chat.Id, ct);
+        if (closedNow || own is null)
             session.Store(ThreadDeletions.New(chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now, clearWorkspace: false,
                 deletion.ForgetLearned, deletion.KnownTo));
+        // A chat deleted on its own as the room went keeps its record, but a room deleted to forget forgets its chats too.
+        else if (deletion.ForgetLearned && !own.ForgetLearned && own.CompletedAt is null)
+            session.Patch<ThreadDeletion>(chat.Id).Set(d => d.ForgetLearned, true);
         var messages = new OutgoingMessages { new DeleteThread(chat.Id) };
         // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
         if (!closedNow || deletion.CompletedAt is not null) messages.Add(new DeleteRoom(deletion.Id).DelayedFor(DeleteThreadHandler.SweepDelay));
