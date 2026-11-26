@@ -175,6 +175,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/workspaces/{reference}/file"] = Audience.Member,
         ["GET /api/threads/{threadId}/workspaces/{reference}/files"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
+        ["POST /api/threads/{threadId}/record"] = Audience.Member,
         ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
         ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,

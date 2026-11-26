@@ -396,6 +396,16 @@ public static class ToolApprovalNeededHandler
                 return;
             }
 
+            if (call.Tool == Meshstead.Memories.MemoryTools.Save && thread.OffRecord)
+            {
+                var asNow = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(thread.OrgId), ct);
+                declined = Approvals.DeclinedResult(thread, record, asNow, msg.Step, msg.CallId, ToolOutcome.Failed,
+                    Meshstead.Memories.MemoryStore.OffRecordRefusal, now);
+                w.Stream.AppendOne(declined);
+                await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
+                return;
+            }
+
             // An earlier grant covers this call, and it is granted with no card: "allow for this turn" on an earlier card of
             // this turn, or else a standing rule of the turn's asker. A call stored with placeholders where its arguments
             // couldn't be checked for keys never runs (Task 17), so nothing covers it.
@@ -467,7 +477,7 @@ public static class ToolApprovalNeededHandler
             await TurnNotices.NotifyAsync(logger, async () =>
             {
                 if (await TurnLoader.NoticeContextAsync(store, record!, CancellationToken.None) is { } notice)
-                    await notifier.ToolFinished(notice, msg.CallId, ToolOutcome.Denied);
+                    await notifier.ToolFinished(notice, msg.CallId, declined.Outcome);
             });
     }
 

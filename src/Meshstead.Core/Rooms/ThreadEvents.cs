@@ -37,7 +37,11 @@ public sealed record MessagePosted(
     DateTimeOffset At,
     Guid? TurnId,
     Guid? InReplyTo = null,
-    JobPost? Job = null);
+    JobPost? Job = null,
+    bool OffRecord = false);
+
+/// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
+public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
 
 public enum TurnMode { Required, Optional }
 

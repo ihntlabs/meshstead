@@ -65,7 +65,7 @@ public static class PostMessageEndpoint
             Guid.NewGuid(), threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
             Scope.Room(new RoomId(room.Id)).ToString(), [], [],
-            now, null);
+            now, null, OffRecord: thread.OffRecord);
         stream.AppendOne(posted);
 
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);

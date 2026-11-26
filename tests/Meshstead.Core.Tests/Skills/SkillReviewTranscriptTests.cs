@@ -72,4 +72,30 @@ public class SkillReviewTranscriptTests
         Build([Message(1, AuthorKind.Person, Here.ToString(), new string('x', 900)), Message(2, AuthorKind.Agent, "helper", "ok")], maxChars: 400)
             .Text.ShouldStartWith("#1 [Sam] (person) xxxx");
     }
+
+    [Fact]
+    public void off_record_messages_and_their_turns_are_left_out()
+    {
+        var onTurn = Guid.NewGuid();
+        var offTurn = Guid.NewGuid();
+        var messages = new List<MessageRecord>
+        {
+            new() { Id = Guid.NewGuid(), Version = 1, AuthorKind = AuthorKind.Person, AuthorId = Here.ToString(), Text = "on record question", At = At },
+            new() { Id = Guid.NewGuid(), Version = 2, AuthorKind = AuthorKind.Agent, AuthorId = "helper", TurnId = onTurn, Text = "on record answer", At = At.AddSeconds(1) },
+            new() { Id = Guid.NewGuid(), Version = 3, AuthorKind = AuthorKind.Agent, AuthorId = "helper", TurnId = offTurn, Text = "quiet reply", At = At.AddSeconds(2), OffRecord = true },
+        };
+        var steps = new List<TurnStepRecord>
+        {
+            new() { Agent = "helper", TurnId = onTurn, Version = 2, Calls = [new StepCall { CallId = "c1", Tool = "terminal", ArgumentsJson = """{"cmd":"on-cmd"}""", State = StepCallState.Done, Outcome = ToolOutcome.Succeeded, Content = "ok" }] },
+            new() { Agent = "helper", TurnId = offTurn, Version = 3, Calls = [new StepCall { CallId = "c2", Tool = "terminal", ArgumentsJson = """{"cmd":"off-cmd"}""", State = StepCallState.Done, Outcome = ToolOutcome.Succeeded, Content = "ok" }] },
+        };
+
+        var t = SkillReviewTranscript.Build(messages, steps, "helper", new HashSet<Guid> { Here }, _ => "Sam",
+            new HashSet<string> { "terminal" }, [], outsideFrom: null, reviewedTo: 0, maxChars: 10_000, offRecordFrom: At.AddSeconds(5));
+
+        t.Text.ShouldContain("on record question");
+        t.Text.ShouldContain("on-cmd");
+        t.Text.ShouldNotContain("quiet reply");
+        t.Text.ShouldNotContain("off-cmd");
+    }
 }

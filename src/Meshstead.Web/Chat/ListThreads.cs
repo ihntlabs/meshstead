@@ -43,7 +43,7 @@ public static class ListThreadsEndpoint
         {
             if (hidden != hiddenSet.Contains(t.Id)) continue;
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
-                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct))));
+                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord));
         }
         return views;
     }

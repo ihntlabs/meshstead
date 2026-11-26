@@ -21,7 +21,7 @@ export type ChatMessage = {
 export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
-export type Thread = { id: string; title: string; startedAt: string; listening: Listening[]; canDelete: boolean }
+export type Thread = { id: string; title: string; startedAt: string; listening: Listening[]; canDelete: boolean; offRecord?: boolean }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }
 /** One line of a room's notices, ids read as names: a person no longer in the org reads "Someone". */
@@ -33,6 +33,8 @@ export type RoomChangedEvent = { roomId: string; threadId: string | null }
 export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 /** A chat was deleted for everyone in its room: the room and the chat. */
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
+/** A chat's state changed (e.g. off the record): the room and the chat. */
+export type ThreadChangedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' }
 export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean }
 

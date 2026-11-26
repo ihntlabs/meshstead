@@ -53,10 +53,11 @@ public static class ListTestData
     }
 
     public static ExecuteTool ListCall(this Where where, string tool, string args, Guid? turn = null, string callId = "call_1",
-        bool approved = false, string? approvedTarget = null)
+        bool approved = false, string? approvedTarget = null, Guid? threadId = null)
     {
         var t = turn ?? Guid.NewGuid();
-        return new ExecuteTool(Guid.NewGuid(), t, 1, new ToolCall(callId, tool, args), where.Wire(Guid.NewGuid(), t),
+        var thread = threadId ?? Guid.NewGuid();
+        return new ExecuteTool(thread, t, 1, new ToolCall(callId, tool, args), where.Wire(thread, t),
             DateTimeOffset.UtcNow.AddMinutes(1), approved, approvedTarget);
     }
 

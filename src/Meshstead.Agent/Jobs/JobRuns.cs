@@ -216,7 +216,8 @@ public static class JobRuns
         [
             new MessagePosted(trigger, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), job.Instruction ?? "",
                 Scope.Room(new RoomId(place.Id)).ToString(), [], [], now, null,
-                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated)),
+                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated),
+                OffRecord: open?.Aggregate?.OffRecord == true),
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];
 

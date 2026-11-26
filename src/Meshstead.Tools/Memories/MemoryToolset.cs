@@ -63,6 +63,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
             MemorySave.Full => ToolResult.Fail(home.Scope.Kind == ScopeKind.Person
                 ? "There are too many memories here. Forget some in Settings, Memory." : "There are too many memories here. Forget some first.", home),
             MemorySave.NotHere => ToolResult.Fail("This can't be remembered here any more.", home),
+            MemorySave.OffRecord => ToolResult.Fail(MemoryStore.OffRecordRefusal, home),
             _ => ToolResult.Fail("This reply read something private, so it can't be remembered for the whole room.", home),
         };
     }

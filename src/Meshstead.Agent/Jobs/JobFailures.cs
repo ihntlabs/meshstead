@@ -351,7 +351,8 @@ public static class JobFailures
             .. all.Select(n => new MessagePosted(n.Id, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), n.Text,
                 // A check's output is scoped by the one rule for it (JobChecks.OutputScope), as its kept artifact is; a notice, by its room.
                 (n.Part == JobPart.Output ? JobChecks.OutputScope(job) : Scope.Room(new RoomId(place.Id))).ToString(), [], [], now, null,
-                Job: new JobPost(n.Part, job.Owner, job.Name))),
+                Job: new JobPost(n.Part, job.Owner, job.Name),
+                OffRecord: open?.Aggregate?.OffRecord == true)),
         ];
         if (open is not null)
         {

@@ -23,6 +23,9 @@ public sealed class MessageRecord
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 
+    /// <summary>Whether the message was posted while the chat was off the record.</summary>
+    public bool OffRecord { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope, Tags, SharedWith);
 }

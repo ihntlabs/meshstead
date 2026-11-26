@@ -188,6 +188,9 @@ watch(
       <div class="mx-auto w-full max-w-[46rem] px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-8">
         <ListeningChips class="mb-2" />
         <WorkspaceUndo />
+        <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
+          Off the record: nothing said here is remembered.
+        </p>
         <Composer
           ref="composerEl"
           v-model="draft"

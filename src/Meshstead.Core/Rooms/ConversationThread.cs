@@ -48,6 +48,12 @@ public sealed class ConversationThread
     /// <summary>The chat was started keeping its mark (<see cref="ThreadStarted.OutsideTracked"/>); false on a chat, or a snapshot, from before.</summary>
     public bool OutsideTracked { get; set; }
 
+    /// <summary>Whether messages posted in this chat are currently off the record (<see cref="RecordingChanged"/>).</summary>
+    public bool OffRecord { get; set; }
+
+    /// <summary>When the first off-record message was posted in this chat; null when none has been.</summary>
+    public DateTimeOffset? FirstOffRecordAt { get; set; }
+
     /// <summary>
     /// The chat has read outside content: a result from outside, or a job's post that is not a trigger, recorded in it; or it was
     /// started before this was kept. Never cleared; a new chat starts clean. The one definition of the chat's mark.
@@ -161,6 +167,8 @@ public sealed class ConversationThread
 
     public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;
 
+    public void Apply(RecordingChanged e) => OffRecord = e.OffRecord;
+
     /// <summary>
     /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person
     /// spoke, and no listening agent did. A job's post that is not its trigger (an output post, a notice, or one whose part is missing:
@@ -169,6 +177,7 @@ public sealed class ConversationThread
     /// </summary>
     public void Apply(MessagePosted e)
     {
+        if (e.OffRecord) FirstOffRecordAt ??= e.At;
         if (e.AuthorKind == AuthorKind.Job && e.Job?.Part != JobPart.Trigger) ReadOutsideAt ??= e.At;
         if (e.AuthorKind == AuthorKind.Job) return;
         if (e.AuthorKind == AuthorKind.Person)

@@ -23,6 +23,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         InReplyTo = e.Data.InReplyTo,
         Job = e.Data.Job,
         Version = e.Version,
+        OffRecord = e.Data.OffRecord,
     };
 
     /// <summary>

@@ -171,4 +171,18 @@ describe('Conversation', () => {
 
     expect(wrapper.emitted('checkpointsChanged')).toHaveLength(2)
   })
+
+  it('shows_the_off_record_banner_above_the_composer_while_off_the_record', async () => {
+    const { pinia, chat } = withStore([])
+    chat.threads = [{ id: 't1', title: 'Chat', startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, offRecord: false }]
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    expect(wrapper.find('[data-off-record]').exists()).toBe(false)
+    chat.setThreadOffRecord('t1', true)
+    await flush()
+    expect(wrapper.get('[data-off-record]').text()).toBe('Off the record: nothing said here is remembered.')
+    chat.setThreadOffRecord('t1', false)
+    await flush()
+    expect(wrapper.find('[data-off-record]').exists()).toBe(false)
+  })
 })

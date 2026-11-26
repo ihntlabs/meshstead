@@ -2,6 +2,7 @@ using System.Text.RegularExpressions;
 using Marten;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 
 namespace Meshstead.Memories;
 
@@ -21,6 +22,9 @@ public enum MemorySave
 
     /// <summary>Not everyone the turn speaks to belongs to its scope any more.</summary>
     NotHere,
+
+    /// <summary>The chat is currently off the record, so nothing is remembered.</summary>
+    OffRecord,
 }
 
 /// <summary>
@@ -35,6 +39,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public const int MaxFound = 20;
     public const int MaxInPrompt = 30;
     public const int MaxPromptChars = 4000;
+    public const string OffRecordRefusal = "This chat is off the record, so nothing is remembered.";
 
     /// <summary>
     /// A turn's one scope: its speaker's own in their private chat with the agent, else the room's. Never by how many people are
@@ -52,6 +57,13 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
 
     public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
     {
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
+        if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
+        if (thread.OffRecord) return MemorySave.OffRecord;
+        // Also refuse when the message that triggered this turn was off the record, even if recording resumed mid-turn.
+        if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
+            && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
+            return MemorySave.OffRecord;
         var scope = ScopeOf(ctx);
         if (readPrivate && scope.Kind != ScopeKind.Person) return MemorySave.Private;
         var line = Line(text);
