@@ -114,7 +114,7 @@ public sealed class MemorySearchTool : ITool
         var org = await snapshots.GetAsync(ctx.Org, ct);
         var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false);
         // Notes after the wait too, as recall reads them, so both follow the same membership.
-        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, ct);
+        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct);
 
         // A result holding a person's own memory, found in a shared room, is that person's alone: kept in the room's history,
         // a later member would read it.

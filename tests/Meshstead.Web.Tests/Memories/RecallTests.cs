@@ -215,6 +215,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         bCall.ShouldContain(m => m.Text.Contains("Standup is at 9."));
         bCall.ShouldNotContain(m => m.Text.Contains("Scout note ZQX."));
         (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse();
+        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"room:{b}", "another room's memory does not narrow the reply");
 
         // C has Bob, who is not in G: nothing of G's. G has Amanda and Gus, who are not in B: nothing of B's.
         await f.PostAndWaitAsync(fam.Jeff, cThread, "@jules what do you know about the team?");
@@ -233,8 +234,27 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules any plans?");
         f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Jeff is planning a surprise party."));
         (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeTrue();
+        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"person:{fam.Jeff}", "a person's own memory narrows the reply to them");
         var found = await f.ExecutedListAsync(new Where(orgId, b, fam.Jeff, [fam.Jeff]).ListCall(MemoryTools.Search, JsonSerializer.Serialize(new { query = "party" })));
         found.Content.ShouldContain("surprise party");
         found.Scope.ShouldBe($"person:{fam.Jeff}", "a search that finds a private fact is narrowed to its person");
+    }
+
+    [Fact]
+    public void a_room_whose_people_changed_since_the_turn_began_uses_who_is_there_now()
+    {
+        // The audience was pinned when the turn began ({Jeff}); Bob has joined B since. The snapshot read for the step decides.
+        Guid jeff = Guid.NewGuid(), bob = Guid.NewGuid(), amanda = Guid.NewGuid(), g = Guid.NewGuid(), b = Guid.NewGuid();
+        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), new RoomId(b), new ThreadId(Guid.NewGuid()), new PersonId(jeff),
+            new HashSet<PersonId> { new(jeff) }, new AgentId("jules"), null, [new Initiator(InitiatorKind.Person, jeff.ToString())], new TurnId(Guid.NewGuid()));
+        OrgSnapshot Snapshot(params Guid[] inB) => new(ctx.Org, new Dictionary<PersonId, OrgRole>(),
+            new Dictionary<RoomId, IReadOnlySet<PersonId>>
+            {
+                [new RoomId(g)] = new HashSet<PersonId> { new(jeff), new(amanda) },
+                [new RoomId(b)] = inB.Select(p => new PersonId(p)).ToHashSet(),
+            }, [], PrivateRooms: new HashSet<RoomId>());
+
+        LearnedStore.HomesFor(ctx, Snapshot(jeff)).ShouldBe([$"room:{b}", $"room:{g}", $"person:{jeff}"], ignoreOrder: true);
+        LearnedStore.HomesFor(ctx, Snapshot(jeff, bob)).ShouldBe([$"room:{b}"]);
     }
 }

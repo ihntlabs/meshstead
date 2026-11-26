@@ -84,10 +84,14 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>The turn's memories that hold every word of <paramref name="query"/> (any case), newest first; all of them for no words.</summary>
-    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, CancellationToken ct)
+    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, CancellationToken ct) =>
+        await SearchAsync(ctx, query, await snapshots.GetAsync(ctx.Org, ct), ct);
+
+    /// <summary>The same, against <paramref name="org"/>, so a caller reading learned memories too uses one snapshot for both.</summary>
+    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, OrgSnapshot org, CancellationToken ct)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct);
+        var usable = await UsableAsync(session, ctx, org, ct);
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
