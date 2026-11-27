@@ -488,16 +488,28 @@ public static partial class PromptBuilder
     /// <summary>
     /// Who the agent is and what it runs on, said before its soul, so an agent whose soul never names it (or the product)
     /// still knows both: "You are Ada (agent id `ada`), an agent in Acme, running on Meshstead, an open-source agent
-    /// harness developed by IHNT Labs." With no org name the org clause is left out; the attribution never is. It
-    /// depends only on the agent, its org and <paramref name="product"/> (<see cref="ProductAttribution.Current"/> unless
-    /// given), so the system head stays byte-stable per agent. The names are stored text: each is kept to one line.
+    /// harness developed by IHNT Labs. Your model is `gpt-6-luna`, from the provider `chatgpt`." With no org name the org
+    /// clause is left out; the attribution never is; with no model the model sentence is left out. It depends only on the
+    /// agent, its org and <paramref name="product"/> (<see cref="ProductAttribution.Current"/> unless given), so the system
+    /// head stays byte-stable per agent. The names are stored text: each is kept to one line, and a model or provider name
+    /// can't close its quote early.
     /// </summary>
     public static string NameLine(AgentDefinition agent, string? orgName, ProductAttribution? product = null)
     {
         var name = OneLine(agent.DisplayName) is { Length: > 0 } shown ? shown : agent.Id;
         var org = OneLine(orgName);
         return $"You are {name} (agent id `{agent.Id}`)" + (org.Length > 0 ? $", an agent in {org}" : "")
-            + ", " + (product ?? ProductAttribution.Current).RunningOn + ".";
+            + ", " + (product ?? ProductAttribution.Current).RunningOn + "." + ModelSentence(agent);
+    }
+
+    /// <summary>" Your model is `m`, from the provider `p`.", or nothing for an agent with no model.</summary>
+    private static string ModelSentence(AgentDefinition agent)
+    {
+        static string Quoted(string? text) => OneLine(text).Replace('`', '\'');
+        var model = Quoted(agent.Model);
+        if (model.Length == 0) return "";
+        var provider = Quoted(agent.Provider);
+        return provider.Length > 0 ? $" Your model is `{model}`, from the provider `{provider}`." : $" Your model is `{model}`.";
     }
 
     /// <summary>The text with every run of line breaks (and other control characters) turned into one space, and trimmed.</summary>
