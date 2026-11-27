@@ -62,6 +62,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public CapturedLogs Logs { get; } = new();
     /// <summary>The HTTP answer every openai-compatible provider gets from the test host's factory.</summary>
     public ProviderStub Provider { get; } = new();
+    /// <summary>OpenAI's auth server as the host's ChatGPT sign-in and refresh reach it.</summary>
+    public TestChatGptAuth ChatGptAuth { get; } = new();
     /// <summary>The sandbox the test host's ISandboxClient resolves to.</summary>
     public FakeSandbox Sandbox { get; } = new();
     /// <summary>The host's clock: real time, plus whatever a test moves it forward by. Reset to real time in <see cref="ResetAsync"/>.</summary>
@@ -145,6 +147,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider)),
                     Model, Blips));
                 services.AddSingleton(Blips);
+                services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(ChatGptAuth),
+                    sp.GetRequiredService<ILogger<Meshstead.Providers.ChatGpt.ChatGptAuth>>()));
                 services.AddScoped<MartenConversationReader>();
                 services.AddScoped<IConversationReader, BlippingConversationReader>();
                 services.AddSingleton<ILoggerProvider>(Logs);
@@ -243,6 +247,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Clock.Reset();
         Logs.Clear();
         Provider.Reset();
+        ChatGptAuth.Reset();
         Tools.Reset();
         Secrets.Fails = false;
         Secrets.Held = [];

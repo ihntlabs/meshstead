@@ -176,6 +176,7 @@ builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(
 builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAccounts(sp.GetRequiredService<IDocumentStore>(),
     sp.GetRequiredService<ISecretProtector>(), sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAuth>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>());
+builder.Services.AddSingleton<Meshstead.Web.Admin.ChatGptSignIns>();
 var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
 builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
 builder.Services.AddSingleton(embeddingSettings);

@@ -18,7 +18,7 @@ export const listTools = () => api<ToolInfo[]>('/api/admin/tools')
 export type ProviderModels = { models: string[] | null; error?: string | null }
 export const listProviderModels = (provider: string) => api<ProviderModels>(`/api/admin/providers/${encodeURIComponent(provider)}/models`)
 
-export type ProviderSetting = { name: string; kind: string; baseUrl: string | null; source: 'config' | 'stored'; keySet: boolean; keyLast4: string | null; keyUnreadable: boolean }
+export type ProviderSetting = { name: string; kind: string; baseUrl: string | null; source: 'config' | 'stored'; keySet: boolean; keyLast4: string | null; keyUnreadable: boolean; account?: { email: string | null; plan: string | null; needsSignIn: boolean } | null }
 export const listProviderSettings = () => api<ProviderSetting[]>('/api/admin/provider-settings')
 export const saveProvider = (name: string, input: { kind: string; baseUrl: string | null; apiKey: string | null }) =>
   api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'PUT', body: input })

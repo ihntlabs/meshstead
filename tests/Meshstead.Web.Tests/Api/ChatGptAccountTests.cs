@@ -6,6 +6,7 @@ using Marten;
 using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Secrets;
+using Alba;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
@@ -22,7 +23,7 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
 
     private const string Name = "chatgpt";
     private static readonly Guid Org = Guid.NewGuid();
-    private readonly FakeAuth auth = new();
+    private TestChatGptAuth auth => f.ChatGptAuth;
 
     private IDocumentStore Store => f.Host.Services.GetRequiredService<IDocumentStore>();
     private ChatGptAccounts Accounts() =>
@@ -144,6 +145,166 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
         refresh.Message.ShouldBe("ChatGPT sign-in: refresh failed (500)");
     }
 
+    // ---- sign-in endpoints (Task 4) ----
+
+    [Fact]
+    public async Task Sign_in_stores_the_provider_and_shows_the_account()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        var started = await StartAsync(admin, Name);
+        started.GetProperty("verificationUrl").GetString().ShouldBe("https://auth.openai.com/codex/device");
+        started.GetProperty("userCode").GetString().ShouldBe("TEST-CODE1");
+        (await CheckAsync(admin, Name, started)).ShouldBe("waiting");
+
+        auth.Approved = true;
+        f.Clock.Advance(TimeSpan.FromSeconds(2));
+        (await CheckAsync(admin, Name, started)).ShouldBe("done");
+
+        var settings = await GetTextAsync(admin, "/api/admin/provider-settings");
+        var view = JsonDocument.Parse(settings).RootElement.EnumerateArray().Single(p => p.GetProperty("name").GetString() == Name);
+        view.GetProperty("kind").GetString().ShouldBe(ProviderKinds.ChatGptAccount);
+        var account = view.GetProperty("account");
+        account.GetProperty("email").GetString().ShouldBe("person@example.test");
+        account.GetProperty("plan").GetString().ShouldBe("plus");
+        account.GetProperty("needsSignIn").GetBoolean().ShouldBeFalse();
+        var (access, refresh, id) = auth.Issued.Single();
+        foreach (var secret in new[] { access, refresh, id }) settings.ShouldNotContain(secret);
+    }
+
+    [Fact]
+    public async Task An_org_has_one_chatgpt_account()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        var r = await f.Host.Scenario(s => { s.AsPerson(admin); s.Post.Url("/api/admin/providers/second/chatgpt-sign-in"); s.StatusCodeShouldBe(400); });
+        (await r.ReadAsTextAsync()).ShouldContain("The org already has a ChatGPT account.");
+    }
+
+    [Fact]
+    public async Task Expired_sign_in_stores_nothing()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        var started = await StartAsync(admin, Name);
+        auth.Approved = true;
+        f.Clock.Advance(TimeSpan.FromMinutes(16));
+        (await CheckAsync(admin, Name, started)).ShouldBe("expired");
+        await using var s = Store.QuerySession();
+        (await s.LoadAsync<StoredProvider>(Name)).ShouldBeNull();
+        (await s.LoadAsync<ChatGptAccountTokens>(Name)).ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task Removing_the_provider_drops_its_tokens_and_revokes()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        var refresh = auth.Issued.Single().Refresh;
+        var goneFirst = false;
+        auth.OnRevoke = async () => { await using var q = Store.QuerySession(); goneFirst = await q.LoadAsync<ChatGptAccountTokens>(Name) is null; };
+
+        await DeleteAsync(admin, Name);
+        goneFirst.ShouldBeTrue();
+        auth.Revoked.ShouldBe([refresh]);
+        (await ((IKnownSecrets)f.Host.Services.GetRequiredService<ChatGptAccounts>()).ListAsync(default)).ShouldNotContain(refresh);
+
+        // A revoke that fails still removes the provider, and its log line carries no token.
+        await SignInAsync(admin, Name);
+        var second = auth.Issued.Last().Refresh;
+        auth.OnRevoke = null;
+        auth.RevokeStatus = 500;
+        await DeleteAsync(admin, Name);
+        f.Logs.Entries.ShouldContain(e => e.Contains("ChatGPT sign-in: revoke failed (500)"));
+        f.Logs.Entries.ShouldAllBe(e => !e.Contains(second));
+    }
+
+    [Fact]
+    public async Task Re_sign_in_revokes_the_old_session()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        var first = auth.Issued.Single().Refresh;
+        await SignInAsync(admin, Name);
+        auth.Revoked.ShouldBe([first]);
+        (await f.Host.Services.GetRequiredService<ChatGptAccounts>().CredentialAsync(Name, null, default)).AccessToken.ShouldBe(auth.Issued.Last().Access);
+    }
+
+    [Fact]
+    public async Task Members_cannot_sign_in()
+    {
+        var fam = await f.FamilyAsync();
+        await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Post.Url($"/api/admin/providers/{Name}/chatgpt-sign-in"); s.StatusCodeShouldBe(403); });
+    }
+
+    [Fact]
+    public async Task Put_cannot_change_a_chatgpt_account_kind()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new { kind = ProviderKinds.OpenAiCompatible, baseUrl = "https://x.test/v1", apiKey = "sk-test-0123456789abcdef" }).ToUrl($"/api/admin/providers/{Name}");
+            s.StatusCodeShouldBe(400);
+        });
+        await using var q = Store.QuerySession();
+        (await q.LoadAsync<StoredProvider>(Name))!.Kind.ShouldBe(ProviderKinds.ChatGptAccount);
+    }
+
+    [Fact]
+    public async Task Removed_provider_cannot_be_recreated_by_a_pending_sign_in()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        auth.Approved = false;
+        var again = await StartAsync(admin, Name);
+        await DeleteAsync(admin, Name);
+        auth.Approved = true;
+        f.Clock.Advance(TimeSpan.FromSeconds(2));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Url($"/api/admin/providers/{Name}/chatgpt-sign-in/{again.GetProperty("signInId").GetString()}/check");
+            s.StatusCodeShouldBe(404);
+        });
+        await using var q = Store.QuerySession();
+        (await q.LoadAsync<StoredProvider>(Name)).ShouldBeNull();
+        (await q.LoadAsync<ChatGptAccountTokens>(Name)).ShouldBeNull();
+    }
+
+    private async Task<JsonElement> StartAsync(Guid person, string name)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Post.Url($"/api/admin/providers/{name}/chatgpt-sign-in"); s.StatusCodeShouldBe(200); });
+        return JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.Clone();
+    }
+
+    private async Task<string> CheckAsync(Guid person, string name, JsonElement started)
+    {
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Post.Url($"/api/admin/providers/{name}/chatgpt-sign-in/{started.GetProperty("signInId").GetString()}/check");
+            s.StatusCodeShouldBe(200);
+        });
+        return JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.GetProperty("state").GetString()!;
+    }
+
+    private async Task SignInAsync(Guid admin, string name)
+    {
+        auth.Approved = true;
+        var started = await StartAsync(admin, name);
+        f.Clock.Advance(TimeSpan.FromSeconds(2));
+        (await CheckAsync(admin, name, started)).ShouldBe("done");
+    }
+
+    private Task DeleteAsync(Guid admin, string name) =>
+        f.Host.Scenario(s => { s.AsPerson(admin); s.Delete.Url($"/api/admin/providers/{name}"); s.StatusCodeShouldBe(204); });
+
+    private async Task<string> GetTextAsync(Guid person, string url)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url(url); s.StatusCodeShouldBe(200); });
+        return await r.ReadAsTextAsync();
+    }
+
     // ---- helpers ----
 
     private async Task<SignedIn> SeedAsync(ChatGptAccounts accounts, TimeSpan? expiresIn = null)
@@ -154,65 +315,5 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
         session.Store(new StoredProvider { Id = Name, OrgId = Org, Kind = ProviderKinds.ChatGptAccount, UpdatedAt = f.Clock.GetUtcNow() });
         await session.SaveChangesAsync();
         return signIn;
-    }
-
-    /// <summary>OpenAI's auth server: mints unsigned JWTs, counts refreshes, and can delay, refuse or fail them.</summary>
-    private sealed class FakeAuth : HttpMessageHandler
-    {
-        public int Refreshes;
-        public TimeSpan RefreshDelay = TimeSpan.Zero;
-        public bool Refuse;
-        public (int Status, string Quote)? FailWith;
-        public readonly TaskCompletionSource RefreshArrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public readonly ConcurrentQueue<(string Access, string Refresh, string Id)> IssuedQueue = new();
-        public IReadOnlyList<(string Access, string Refresh, string Id)> Issued => IssuedQueue.ToList();
-        private int n;
-
-        public SignedIn Mint(TimeSpan? expiresIn = null)
-        {
-            var (access, refresh, id) = Tokens(expiresIn ?? TimeSpan.FromDays(10));
-            return SignedIn.FromTokens(access, refresh, id);
-        }
-
-        private (string, string, string) Tokens(TimeSpan expiresIn)
-        {
-            var i = Interlocked.Increment(ref n);
-            var exp = DateTimeOffset.UtcNow.Add(expiresIn).ToUnixTimeSeconds();
-            var access = Jwt(new { exp, n = i, kind = "access" });
-            var id = Jwt(new Dictionary<string, object>
-            {
-                ["email"] = "person@example.test",
-                ["exp"] = exp,
-                ["n"] = i,
-                ["https://api.openai.com/auth"] = new Dictionary<string, object> { ["chatgpt_plan_type"] = "plus", ["chatgpt_account_id"] = $"acct-test-{i:D6}" },
-            });
-            return (access, $"refresh-token-test-{i:D6}-{Guid.NewGuid():N}", id);
-        }
-
-        private static string Jwt(object payload) =>
-            $"{B64("{\"alg\":\"none\"}")}.{B64(JsonSerializer.Serialize(payload))}.sig{Guid.NewGuid():N}";
-
-        private static string B64(string s) => Convert.ToBase64String(Encoding.UTF8.GetBytes(s)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var body = await request.Content!.ReadAsStringAsync(ct);
-            if (FailWith is { } fail)
-                return Json((HttpStatusCode)fail.Status, $$$"""{"error":{"message":"bad token {{{fail.Quote}}}"}}""");
-            if (request.RequestUri!.AbsolutePath == "/oauth/token" && body.Contains("refresh_token", StringComparison.Ordinal))
-            {
-                Interlocked.Increment(ref Refreshes);
-                RefreshArrived.TrySetResult();
-                if (RefreshDelay > TimeSpan.Zero) await Task.Delay(RefreshDelay, ct); // a cancelled request aborts here
-                if (Refuse) return Json(HttpStatusCode.Unauthorized, """{"error":{"type":"invalid_request_error","code":"refresh_token_invalidated","message":"no"}}""");
-                var (access, refresh, id) = Tokens(TimeSpan.FromDays(10));
-                IssuedQueue.Enqueue((access, refresh, id));
-                return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { access_token = access, refresh_token = refresh, id_token = id, expires_in = 864000 }));
-            }
-            return Json(HttpStatusCode.NotFound, "{}");
-        }
-
-        private static HttpResponseMessage Json(HttpStatusCode status, string body) =>
-            new(status) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 }
