@@ -439,6 +439,13 @@ describe('AgentsPage', () => {
     expect(wrapper.find('[data-save-bar]').exists()).toBe(false) // nothing unsaved again
   })
 
+  it('picking_the_same_provider_again_keeps_the_typed_model', async () => {
+    const { wrapper, pick, model } = await mountTwoProviders()
+    await wrapper.get('input#agent-model').setValue('deepseek-v4-pro')
+    await pick('deepseek')
+    expect(model()).toBe('deepseek-v4-pro')
+  })
+
   it('a_model_typed_before_the_providers_arrive_is_kept', async () => {
     const { wrapper, release } = await mountToolsPage({ deferProviders: true })
     await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')

@@ -55,7 +55,7 @@ const account = computed(() => selectedProvider.value?.account ?? null)
 // the last preset suggested is replaced).
 function choosePreset(id: string) {
   const next = providerPresets.find((p) => p.id === id)
-  if (!next) return
+  if (!next || next.id === preset.value) return // choosing the same one again keeps what was typed
   if (form.value.name === suggestedName(chosen.value)) form.value.name = suggestedName(next)
   form.value.baseUrl = next.baseUrl ?? ''
   form.value.key = ''
@@ -89,21 +89,6 @@ const keyPlaceholder = computed(() => {
   if (!p?.keySet) return ''
   return p.keyLast4 ? `•••• ${p.keyLast4}` : '••••'
 })
-
-// When the list first arrives, show the first provider (or a new form) — but only if the form is still
-// empty, so someone who started a new provider before it did keeps their draft (a name it already has then says so).
-const initialized = ref(false)
-watch(
-  () => list.data.value,
-  (settings) => {
-    if (initialized.value || !settings) return
-    initialized.value = true
-    if (!pristine()) return
-    if (settings[0]) select(settings[0])
-    else selectNew()
-  },
-  { immediate: true },
-)
 
 function pristine() {
   return form.value.name === '' && form.value.baseUrl === '' && form.value.key === ''
@@ -144,7 +129,7 @@ async function signIn() {
   expired.value = false
   starting.value = true
   try {
-    const started = await startChatGptSignIn(name)
+    const started = await startChatGptSignIn(name, isNew.value)
     pending.value = { name, id: started.signInId, userCode: started.userCode, url: started.verificationUrl }
     stopPolling()
     timer = setInterval(check, 5000)
@@ -160,6 +145,7 @@ async function check() {
   if (!p) return
   try {
     const answer = await pollChatGptSignIn(p.name, p.id)
+    if (pending.value !== p) return // cancelled while it was asked: what it says is no longer this page's
     if (answer.state === 'waiting') return
     stopPolling()
     pending.value = null
@@ -171,6 +157,7 @@ async function check() {
       if (saved) select(saved)
     }
   } catch (e) {
+    if (pending.value !== p) return
     stopPolling()
     pending.value = null
     signInNote.value = e instanceof ApiError ? e.message : 'The sign-in stopped.'
@@ -183,6 +170,22 @@ async function cancelSignIn() {
   pending.value = null
   if (p) await cancelChatGptSignIn(p.name, p.id).catch(() => undefined)
 }
+
+// Set up after the sign-in state it reads: on a return visit the list is already cached and this runs at once.
+// When the list first arrives, show the first provider (or a new form) — but only if the form is still
+// empty, so someone who started a new provider before it did keeps their draft (a name it already has then says so).
+const initialized = ref(false)
+watch(
+  () => list.data.value,
+  (settings) => {
+    if (initialized.value || !settings) return
+    initialized.value = true
+    if (!pristine()) return
+    if (settings[0]) select(settings[0])
+    else selectNew()
+  },
+  { immediate: true },
+)
 
 // Saving or removing changes the list and what the agent form's provider choice offers, so the whole group
 // is refetched, and the form follows the fresh list to the saved provider.
@@ -243,11 +246,12 @@ function drop() {
         :variant="selected === p.name ? 'secondary' : 'ghost'"
         :class="cn('h-11', selected === p.name && 'border-border shadow-soft')"
         :aria-pressed="selected === p.name"
+        :disabled="signingIn"
         @click="select(p)"
       >
         {{ p.name }}
       </Button>
-      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" @click="selectNew">
+      <Button :variant="isNew ? 'secondary' : 'ghost'" class="h-11" :aria-pressed="isNew" :disabled="signingIn" @click="selectNew">
         <Plus data-icon="inline-start" />
         New provider
       </Button>

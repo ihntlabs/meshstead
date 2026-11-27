@@ -234,3 +234,12 @@ Run: `cd web && pnpm vitest run` and the type-check. Expected: all pass (run on 
 git add web/src/features/admin/pages/AgentsPage.vue web/tests/AgentsPage.spec.ts docs/superpowers/plans/2026-11-27-provider-presets.md
 git commit -m "feat: changing an agent's provider clears a model it may not have"
 ```
+
+## Final review (Codex, branch diff) and rulings
+
+1. A "new" ChatGPT sign-in from a stale tab replaced the existing account (Important): fixed. The page sends `?create=true` for a new provider and the start endpoint answers 409 for an existing name. Test `A_new_sign_in_refuses_an_existing_account` RED→GREEN.
+2. Switching drafts during a sign-in (Important): fixed. Provider chips and New provider are disabled while a sign-in starts or waits, and a check that answers after a cancel is ignored. Test `a_new_chatgpt_sign_in_says_it_means_a_new_one` (the New provider assertion) RED→GREEN.
+3. Editing the address keeps a typed key (Important): not taken. The person typed both the key and the address on purpose; clearing the key on every address keystroke would punish fixing a typo. Changing preset still clears it. Cost if wrong: a key typed for one address is saved with another the same person typed.
+4. A cached list broke the page on a return visit (Important, really Critical: the page threw): fixed by setting the first-load watcher up after the sign-in state. Test `opens_from_a_cached_list` RED→GREEN.
+5. Picking the same option again discarded edits (Important): fixed on both pages. Tests `picking_the_same_kind_again_keeps_what_was_typed`, `picking_the_same_provider_again_keeps_the_typed_model` RED→GREEN.
+6. Minor (deferred): the create-only test is sequential; it would not catch the existence check moving outside the org lock.

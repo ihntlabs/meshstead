@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProvidersPage from '@/features/admin/pages/ProvidersPage.vue'
 import { chooseOption, flush, optionsOf, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+import { keys } from '@/shared/query/keys'
 
 const stored = { name: 'deepseek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
 const configured = { ...stored, name: 'local', source: 'config', keyLast4: null }
@@ -211,6 +212,58 @@ describe('ProvidersPage', () => {
     const options = await optionsOf(wrapper.get('#provider-kind').element)
     expect(options.find((o) => o.label === 'ChatGPT account (sign in)')!.disabled).toBe(true)
     expect(options.find((o) => o.label === 'OpenAI')!.disabled).toBe(false)
+  })
+
+  it('opens_from_a_cached_list', async () => {
+    // A return visit: the list is already in the cache, so the page reads it as it is set up.
+    stubApi({
+      'GET /api/admin/provider-settings': { status: 200, body: [stored] },
+      'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const client = testQueryClient()
+    client.setQueryData(keys.providers.all(), [stored])
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(client)] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(value(wrapper, 'provider-base-url')).toBe('https://api.deepseek.com/v1')
+  })
+
+  it('picking_the_same_kind_again_keeps_what_was_typed', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'OpenRouter')
+    await wrapper.get('input#provider-base-url').setValue('https://openrouter.example/v1')
+    await wrapper.get('input#provider-key').setValue('sk-or-1234567890')
+    await pickKind(wrapper, 'OpenRouter')
+    expect(value(wrapper, 'provider-base-url')).toBe('https://openrouter.example/v1')
+    expect(value(wrapper, 'provider-key')).toBe('sk-or-1234567890')
+  })
+
+  it('a_new_chatgpt_sign_in_says_it_means_a_new_one', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+      'POST /api/admin/providers/chatgpt/chatgpt-sign-in': { status: 200, body: { signInId: 's1', userCode: 'ABCD-1234', verificationUrl: 'https://auth.openai.com/codex/device', expiresAt: '2030-01-01T00:00:00Z' } },
+      'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    await pickKind(wrapper, 'ChatGPT account (sign in)')
+    await button(wrapper, 'Sign in with ChatGPT')!.trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const start = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(String(start![0])).toBe('/api/admin/providers/chatgpt/chatgpt-sign-in?create=true')
+    // While it waits, the other providers and New provider can't be opened over it.
+    expect(button(wrapper, 'New provider')!.attributes('disabled')).toBeDefined()
   })
 
   it('an_existing_provider_says_what_it_is', async () => {

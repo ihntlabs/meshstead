@@ -27,7 +27,7 @@ export const deleteProvider = (name: string) => api(`/api/admin/providers/${enco
 export type ChatGptSignIn = { signInId: string; userCode: string; verificationUrl: string; expiresAt: string }
 export type ChatGptSignInState = { state: 'waiting' | 'done' | 'expired' | 'refused'; title?: string | null }
 const signInPath = (name: string) => `/api/admin/providers/${encodeURIComponent(name)}/chatgpt-sign-in`
-export const startChatGptSignIn = (name: string) => api<ChatGptSignIn>(signInPath(name), { method: 'POST' })
+export const startChatGptSignIn = (name: string, create = false) => api<ChatGptSignIn>(signInPath(name) + (create ? '?create=true' : ''), { method: 'POST' })
 export const pollChatGptSignIn = (name: string, id: string) =>
   api<ChatGptSignInState>(`${signInPath(name)}/${encodeURIComponent(id)}/check`, { method: 'POST' })
 export const cancelChatGptSignIn = (name: string, id: string) => api(`${signInPath(name)}/${encodeURIComponent(id)}`, { method: 'DELETE' })

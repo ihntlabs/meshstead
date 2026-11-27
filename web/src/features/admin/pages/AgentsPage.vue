@@ -77,6 +77,7 @@ watch(
 // A person choosing another provider: a model is a provider's own, so the old one goes, and choosing the saved provider again brings
 // back the saved model. Opening an agent and the first load's default provider don't pass through here, so they keep the model.
 function chooseProvider(provider: string) {
+  if (provider === form.value.provider) return // choosing the same one again keeps the model typed for it
   form.value.provider = provider
   form.value.model = provider === baseline.value.provider ? baseline.value.model : ''
 }
