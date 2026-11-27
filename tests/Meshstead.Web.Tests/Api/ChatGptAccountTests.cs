@@ -7,6 +7,7 @@ using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Secrets;
 using Alba;
+using Meshstead.Agents;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Api;
@@ -269,6 +270,133 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = Store.QuerySession();
         (await q.LoadAsync<StoredProvider>(Name)).ShouldBeNull();
         (await q.LoadAsync<ChatGptAccountTokens>(Name)).ShouldBeNull();
+    }
+
+    // ---- the factory (Task 5) ----
+
+    private IAgentChatClientFactory Factory => f.Host.Services.GetRequiredService<IAgentChatClientFactory>();
+
+    /// <summary>Jeff's family, signed in to ChatGPT, with jules on that account and allowed the echo tool.</summary>
+    private async Task<Family> FamilyOnTheAccountAsync()
+    {
+        var fam = await f.FamilyAsync(tools: ["echo_tool"]);
+        await SignInAsync(fam.Jeff, Name);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { displayName = "Jules", soul = "# Jules", provider = Name, model = "gpt-a", tools = new[] { "echo_tool" } }).ToUrl("/api/agents/jules");
+            s.StatusCodeShouldBe(204);
+        });
+        return fam;
+    }
+
+    [Fact]
+    public async Task A_turn_runs_on_the_chatgpt_account()
+    {
+        var fam = await FamilyOnTheAccountAsync();
+        var calls = 0;
+        string? authorization = null;
+        f.Provider.Handle(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/models", StringComparison.Ordinal)) return Codex.Json(Codex.Listing);
+            authorization = request.Headers.Authorization?.Parameter;
+            await request.Content!.ReadAsStringAsync(ct);
+            return Interlocked.Increment(ref calls) == 1 ? Codex.Sse(Codex.ToolCall("echo_tool", """{"text":"hi"}""")) : Codex.Sse(Codex.Text("all done"));
+        });
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
+
+        (await f.AgentMessagesAsync(fam.PJThread)).Last().Text.ShouldBe("all done");
+        calls.ShouldBe(2);
+        authorization.ShouldBe(auth.Issued.Single().Access);
+    }
+
+    [Fact]
+    public async Task Lost_sign_in_fails_the_turn_with_the_plain_reason()
+    {
+        var fam = await FamilyOnTheAccountAsync();
+        await using (var s = Store.LightweightSession())
+        {
+            var doc = (await s.LoadAsync<ChatGptAccountTokens>(Name))!;
+            doc.NeedsSignIn = true;
+            s.Store(doc);
+            await s.SaveChangesAsync();
+        }
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
+
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<Meshstead.Rooms.TurnFailed>().ShouldHaveSingleItem().Reason.ShouldBe(ChatGptAccounts.SignInLost);
+    }
+
+    [Fact]
+    public async Task Models_and_window_come_from_the_listing()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        const string name = "listing"; // the factory's window cache outlives a test, so a name of its own
+        await SignInAsync(admin, name);
+        f.Provider.Handle((_, _) => Task.FromResult(Codex.Json(Codex.Listing)));
+
+        (await Factory.ListModelsAsync(name, default)).Models.ShouldBe(["gpt-a", "gpt-b"]);
+        (await Factory.ContextWindowAsync(name, "gpt-a", default)).ShouldBe(500000 * 95 / 100);
+        (await Factory.ContextWindowAsync(name, "gpt-b", default)).ShouldBe(272000);
+    }
+
+    [Fact]
+    public async Task Configured_chatgpt_kind_is_unsupported()
+    {
+        var configured = new Dictionary<string, ProviderSettings> { ["x"] = new(ProviderKinds.ChatGptAccount, null, null) };
+        var factory = new OpenAiCompatibleClientFactory(new ProviderDirectory(configured, Store, f.Host.Services.GetRequiredService<ISecretProtector>()),
+            new HttpClient(f.Provider), accounts: f.Host.Services.GetRequiredService<ChatGptAccounts>());
+        (await factory.HasProviderAsync("x", default)).ShouldBeFalse();
+    }
+
+    /// <summary>Canned answers from the Codex endpoint.</summary>
+    private static class Codex
+    {
+        public const string Listing = """
+            {"models":[
+              {"slug":"gpt-a","visibility":"list","supported_in_api":true,"context_window":500000,"effective_context_window_percent":95},
+              {"slug":"gpt-hidden","visibility":"hide","supported_in_api":true,"context_window":272000},
+              {"slug":"gpt-b","visibility":"list","supported_in_api":true,"context_window":272000}
+            ]}
+            """;
+
+        private static string Response(string status) =>
+            $$"""{"id":"resp_1","object":"response","created_at":1,"status":"{{status}}","model":"m","output":[],"tools":[],"parallel_tool_calls":true}""";
+
+        private static string Event(string type, int seq, string fields) => $"{{\"type\":\"{type}\",\"sequence_number\":{seq},{fields}}}";
+
+        public static string[] Text(string text) =>
+        [
+            Event("response.created", 0, $"\"response\":{Response("in_progress")}"),
+            Event("response.output_item.added", 1, """ "output_index":0,"item":{"type":"message","id":"msg_1","status":"in_progress","role":"assistant","content":[]} """),
+            Event("response.output_text.delta", 2, $"\"item_id\":\"msg_1\",\"output_index\":0,\"content_index\":0,\"delta\":{JsonSerializer.Serialize(text)}"),
+            Event("response.output_item.done", 3, $"\"output_index\":0,\"item\":{{\"type\":\"message\",\"id\":\"msg_1\",\"status\":\"completed\",\"role\":\"assistant\",\"content\":[{{\"type\":\"output_text\",\"text\":{JsonSerializer.Serialize(text)},\"annotations\":[]}}]}}"),
+            Event("response.completed", 4, $"\"response\":{Response("completed")}"),
+        ];
+
+        public static string[] ToolCall(string name, string arguments)
+        {
+            var item = JsonSerializer.Serialize(new { type = "function_call", id = "fc_1", call_id = "call_1", name, arguments, status = "completed" });
+            return
+            [
+                Event("response.created", 0, $"\"response\":{Response("in_progress")}"),
+                Event("response.output_item.added", 1, $"\"output_index\":0,\"item\":{item}"),
+                Event("response.output_item.done", 2, $"\"output_index\":0,\"item\":{item}"),
+                Event("response.completed", 3, $"\"response\":{Response("completed")}"),
+            ];
+        }
+
+        public static HttpResponseMessage Sse(string[] events)
+        {
+            var sse = new StringBuilder();
+            foreach (var e in events)
+                sse.Append("event: ").Append(JsonDocument.Parse(e).RootElement.GetProperty("type").GetString()).Append("\ndata: ").Append(e).Append("\n\n");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(sse.ToString(), Encoding.UTF8, "text/event-stream") };
+        }
+
+        public static HttpResponseMessage Json(string body) =>
+            new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
     }
 
     private async Task<JsonElement> StartAsync(Guid person, string name)

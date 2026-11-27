@@ -144,7 +144,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             {
                 services.DisableAllExternalWolverineTransports();
                 services.AddSingleton<IAgentChatClientFactory>(sp => new FakeAwareChatClientFactory(
-                    new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider)),
+                    new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(), new HttpClient(Provider),
+                        accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()),
                     Model, Blips));
                 services.AddSingleton(Blips);
                 services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(ChatGptAuth),

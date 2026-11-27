@@ -1,4 +1,6 @@
 #pragma warning disable OPENAI001 // the Responses API surface is marked experimental in OpenAI 2.14.0
+using System.Net.Http.Headers;
+using System.Text.Json;
 using Microsoft.Extensions.AI;
 using OpenAI.Responses;
 
@@ -15,6 +17,45 @@ public static class ChatGptEndpoint
 
     /// <summary>The beta header the endpoint expects.</summary>
     public const string Beta = "responses=experimental";
+
+    /// <summary>The client version the model listing is asked for (the one the Codex CLI's own cache was written by).</summary>
+    public const string ClientVersion = "0.171.0";
+
+    /// <summary><c>GET {BaseUrl}/models</c> with the account's headers.</summary>
+    public static HttpRequestMessage ModelsRequest(ChatGptCredential c)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/models?client_version={ClientVersion}");
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", c.AccessToken);
+        request.Headers.Add("chatgpt-account-id", c.AccountId);
+        request.Headers.Add("OpenAI-Beta", Beta);
+        request.Headers.Add("originator", Originator);
+        return request;
+    }
+
+    /// <summary>
+    /// The models a listing offers (<c>supported_in_api</c> and <c>visibility == "list"</c>), each with its window:
+    /// <c>context_window * effective_context_window_percent / 100</c>, the percent counting as 100 when absent.
+    /// </summary>
+    public static IReadOnlyList<(string Slug, int? Window)> ReadModels(string json)
+    {
+        using var doc = JsonDocument.Parse(json);
+        if (!doc.RootElement.TryGetProperty("models", out var models) || models.ValueKind != JsonValueKind.Array) return [];
+        var listed = new List<(string, int?)>();
+        foreach (var m in models.EnumerateArray())
+        {
+            if (m.ValueKind != JsonValueKind.Object || !m.TryGetProperty("slug", out var slug) || slug.ValueKind != JsonValueKind.String) continue;
+            if (!(m.TryGetProperty("supported_in_api", out var api) && api.ValueKind == JsonValueKind.True)) continue;
+            if (!(m.TryGetProperty("visibility", out var v) && v.ValueKind == JsonValueKind.String && v.GetString() == "list")) continue;
+            int? window = null;
+            if (m.TryGetProperty("context_window", out var w) && w.TryGetInt64(out var size) && size > 0)
+            {
+                var percent = m.TryGetProperty("effective_context_window_percent", out var pc) && pc.TryGetInt64(out var p) && p is > 0 and <= 100 ? p : 100;
+                window = (int)Math.Min(int.MaxValue, size * percent / 100);
+            }
+            listed.Add((slug.GetString()!, window));
+        }
+        return listed;
+    }
 
     /// <summary>
     /// <paramref name="options"/> (or new ones) with the per-call Responses options the endpoint needs: nothing stored

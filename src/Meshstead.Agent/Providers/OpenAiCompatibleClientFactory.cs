@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using Microsoft.Extensions.AI;
 using OpenAI;
 using Meshstead.Agents;
+using Meshstead.Providers.ChatGpt;
 
 namespace Meshstead.Providers;
 
@@ -13,7 +14,9 @@ namespace Meshstead.Providers;
 /// (DeepSeek, OpenCode Go, OpenRouter, llama-swap) or <c>echo</c> (a dev provider). Every client is wrapped
 /// in a <see cref="ScrubbingChatClient"/> holding the provider's key, so no error past this factory carries it.
 /// </summary>
-public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, HttpClient? http = null, TimeProvider? clock = null) : IAgentChatClientFactory
+/// A <c>chatgpt-account</c> provider (stored only) runs on the org's linked ChatGPT account through <paramref name="accounts"/>.
+public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, HttpClient? http = null, TimeProvider? clock = null,
+    ChatGptAccounts? accounts = null) : IAgentChatClientFactory
 {
     private static readonly TimeSpan ListTimeout = TimeSpan.FromSeconds(10);
 
@@ -46,6 +49,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
     private async Task<int?> AskWindowAsync(string provider, string model, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
+        if (IsChatGpt(p)) return (await ChatGptModelsAsync(p!, ct)).FirstOrDefault(m => m.Slug == model).Window;
         // Echo takes any name and has no window; unknown providers are refused elsewhere.
         if (p is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { } baseUrl, ApiKey: { } key }) return null;
 
@@ -74,6 +78,17 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
     public async Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
+        if (IsChatGpt(p))
+        {
+            try
+            {
+                return new ProviderModels((await ChatGptModelsAsync(p!, ct, rethrow: true)).Select(m => m.Slug).Order(StringComparer.Ordinal).ToList());
+            }
+            catch (ProviderException e)
+            {
+                return new ProviderModels(null, e.Message); // fixed copy (sign-in lost, or the listing failed), never a token
+            }
+        }
         if (p is not { Kind: ProviderKinds.OpenAiCompatible })
             return new ProviderModels(null); // echo takes any name; unknown providers are refused elsewhere
         if (p.KeyUnreadable) return new ProviderModels(null, ProviderDirectory.UnreadableKey(provider));
@@ -110,8 +125,52 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         return (new ApiKeyCredential(p.ApiKey ?? throw Unusable($"Provider '{p.Name}' has no ApiKey.")), options);
     }
 
-    public async Task<bool> HasProviderAsync(string provider, CancellationToken ct) =>
-        await directory.FindAsync(provider, ct) is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo };
+    public async Task<bool> HasProviderAsync(string provider, CancellationToken ct)
+    {
+        var p = await directory.FindAsync(provider, ct);
+        return p is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo } || IsChatGpt(p);
+    }
+
+    /// <summary>A ChatGPT account is only ever one an admin linked in the app: a configured entry of that kind is unsupported.</summary>
+    private bool IsChatGpt(ResolvedProvider? p) =>
+        accounts is not null && p is { Kind: ProviderKinds.ChatGptAccount, Source: ProviderDirectory.FromStore };
+
+    private static readonly string ListingFailed = "The ChatGPT account's models couldn't be listed.";
+
+    /// <summary>
+    /// The account's listed models with their windows (<c>context_window</c> times <c>effective_context_window_percent</c>,
+    /// absent counting as 100). Every failure is an empty list, or with <paramref name="rethrow"/> a <see cref="ProviderException"/>
+    /// with fixed copy; the caller's own cancellation is rethrown as it is. Nothing from a failure is kept or logged.
+    /// </summary>
+    private async Task<IReadOnlyList<(string Slug, int? Window)>> ChatGptModelsAsync(ResolvedProvider p, CancellationToken ct, bool rethrow = false)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            var credential = await accounts!.CredentialAsync(p.Name, null, timeout.Token);
+            using var request = ChatGptEndpoint.ModelsRequest(credential);
+            using var response = await (http ?? SharedHttp).SendAsync(request, timeout.Token);
+            if (!response.IsSuccessStatusCode) throw new ProviderException(ListingFailed, ErrorDecision.Fail, (int)response.StatusCode);
+            return ChatGptEndpoint.ReadModels(await response.Content.ReadAsStringAsync(timeout.Token));
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (ProviderException) when (rethrow)
+        {
+            throw;
+        }
+        catch (Exception) when (rethrow)
+        {
+            throw new ProviderException(ListingFailed, ErrorDecision.Fail, null);
+        }
+        catch (Exception)
+        {
+            return [];
+        }
+    }
 
     public async Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct)
     {
@@ -122,6 +181,8 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         {
             ProviderKinds.Echo => new ScrubbingChatClient(new EchoChatClient(), null),
             ProviderKinds.OpenAiCompatible => Chat(agent, p),
+            ProviderKinds.ChatGptAccount when IsChatGpt(p) => new ScrubbingChatClient(new StreamingOnlyChatClient(
+                new ChatGptChatClient(agent.Model, (failed, token) => accounts!.CredentialAsync(p.Name, failed, token), http)), null),
             _ => throw Unusable($"Provider '{agent.Provider}' has unsupported kind '{p.Kind}'."),
         };
     }
