@@ -136,7 +136,8 @@ public static class CompactionInput
     {
         if (entry.Message is { } m) return CompactionPolicy.Estimate(m.Text) + 4; // and the "[Name] " in front
         var step = entry.Step!;
-        return CompactionPolicy.Estimate(step.Text ?? "")
+        // Reasoning is only ever on the turn being decided's own steps (MartenConversationReader), so it is counted only there.
+        return CompactionPolicy.Estimate(step.Text ?? "") + CompactionPolicy.Estimate(step.Reasoning ?? "")
             + step.Calls.Sum(c => CompactionPolicy.Estimate(c.Tool) + CompactionPolicy.Estimate(c.ArgumentsJson) + CompactionPolicy.Estimate(c.Content ?? "") + 8);
     }
 
@@ -145,6 +146,7 @@ public static class CompactionInput
         prompt.SelectMany(m => m.Contents).Sum(c => c switch
         {
             TextContent t => CompactionPolicy.Estimate(t.Text),
+            TextReasoningContent r => CompactionPolicy.Estimate(r.Text),
             FunctionCallContent call => CompactionPolicy.Estimate(call.Name) + CompactionPolicy.Estimate(
                 System.Text.Json.JsonSerializer.Serialize(call.Arguments ?? new Dictionary<string, object?>(), AIJsonUtilities.DefaultOptions)),
             FunctionResultContent result => CompactionPolicy.Estimate(result.Result?.ToString() ?? ""),

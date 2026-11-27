@@ -175,6 +175,19 @@ public class CallArgumentKeyTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_held_key_in_the_models_reasoning_is_not_kept()
+    {
+        var fam = await FamilyAsync();
+        await StoreProviderKeyAsync();
+
+        var (events, _) = await AskAsync(fam, new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"hi"}""")], Reasoning: "the key is " + Key));
+
+        var reasoning = events.OfType<TurnStepDecided>().First().Reasoning.ShouldNotBeNull();
+        HoldsNoPartOfTheKey(reasoning);
+        reasoning.ShouldContain(SecretForms.Removed);
+    }
+
+    [Fact]
     public async Task a_call_id_carrying_a_key_is_stored_and_answered_without_it()
     {
         var fam = await FamilyAsync();

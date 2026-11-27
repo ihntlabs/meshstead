@@ -31,6 +31,8 @@ public sealed class ConversationThread
     /// stopped (<see cref="SentAway"/>). Empty on a snapshot stored before this field.
     /// </summary>
     public Dictionary<string, DateTimeOffset> DismissedAt { get; set; } = [];
+    /// <summary>Running turns a person pressed Stop on (<see cref="TurnStopRequested"/>); a turn leaves when it ends.</summary>
+    public HashSet<Guid> StoppedTurns { get; set; } = [];
     /// <summary>The latest queued trigger message per agent (the debounce's "newest").</summary>
     public Dictionary<string, Guid> LastQueued { get; set; } = [];
     /// <summary>Tool calls waiting on a person, keyed <see cref="TurnStepRecord.CallKey"/>; they leave when decided or when their turn ends.</summary>
@@ -68,6 +70,13 @@ public sealed class ConversationThread
     /// on the thread as that lock read it, by: the step write (its calls are refused and the turn ends), the reply write (it
     /// says nothing), ask time (no card), a person's grant (a decline), and the <c>ExpireApproval("sent-away")</c> verdict.
     /// </summary>
+    /// <summary>
+    /// Why <paramref name="turn"/> must stop, or null: <see cref="StopReasons.Stopped"/> when a person pressed Stop on it, else
+    /// <see cref="StopReasons.SentAway"/> when <see cref="SentAway"/> holds. Every place that stops a turn reads this, under the thread lock.
+    /// </summary>
+    public string? StopReason(TurnRecord turn) =>
+        StoppedTurns.Contains(turn.Id) ? StopReasons.Stopped : SentAway(turn) ? StopReasons.SentAway : null;
+
     public bool SentAway(TurnRecord turn) =>
         (turn.Mode ?? TurnMode.Required) == TurnMode.Optional
         && (Dismissed.Contains(turn.Agent)
@@ -143,9 +152,12 @@ public sealed class ConversationThread
     public void Apply(ApprovalDecided e) => PendingApprovals.Remove(TurnStepRecord.CallKey(e.TurnId, e.CallId));
 
     /// <summary>A turn ended: it no longer holds the thread, and nobody can approve what it was waiting on.</summary>
+    public void Apply(TurnStopRequested e) => StoppedTurns.Add(e.TurnId);
+
     private void End(Guid turnId)
     {
         if (ActiveTurn == turnId) ActiveTurn = null;
+        StoppedTurns.Remove(turnId);
         StopWaiting(turnId);
         foreach (var key in PendingApprovals.Where(p => p.Value.TurnId == turnId).Select(p => p.Key).ToList())
             PendingApprovals.Remove(key);

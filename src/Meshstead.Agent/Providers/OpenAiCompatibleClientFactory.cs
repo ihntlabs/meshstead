@@ -132,7 +132,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         try
         {
             var (credential, options) = Connection(p);
-            return new ScrubbingChatClient(new OpenAI.Chat.ChatClient(agent.Model, credential, options).AsIChatClient(), p.ApiKey);
+            return new ScrubbingChatClient(new ReasoningReplayChatClient(new OpenAI.Chat.ChatClient(agent.Model, credential, options).AsIChatClient()), p.ApiKey);
         }
         catch (Exception e) when (e is not ProviderException)
         {

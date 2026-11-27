@@ -490,6 +490,13 @@ export const useChat = defineStore('chat', () => {
     listeningByThread.value = next
   }
 
+  /** Stops a turn running in the open thread. The bubble goes when the turn's end arrives. */
+  async function stopTurn(turnId: string) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    await chatApi.stopTurn(threadId, turnId)
+  }
+
   async function sendAway(agentId: string) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -779,7 +786,7 @@ export const useChat = defineStore('chat', () => {
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
-    loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway,
+    loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
   }
 })
 

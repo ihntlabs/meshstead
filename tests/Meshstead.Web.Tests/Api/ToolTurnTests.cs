@@ -64,6 +64,26 @@ public class ToolTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_turns_own_reasoning_comes_back_on_its_next_step_and_never_on_a_later_turn()
+    {
+        var fam = await FamilyAsync("echo_tool");
+        f.Model.Script(new FakeStep(Calls: [Echo("c1", "hi")], Reasoning: "plan: check podman"), new FakeStep("done"), new FakeStep("again"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "is podman there?");
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "and now?");
+
+        await using var q = f.Query();
+        var turn = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepDecided>().First().TurnId;
+        (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, 1))).ShouldNotBeNull().Reasoning.ShouldBe("plan: check podman");
+        static IEnumerable<string> Reasoned(IList<ChatMessage> call) =>
+            call.Where(m => m.Role == ChatRole.Assistant).SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(r => r.Text);
+        Reasoned(f.Model.Calls[1]).ShouldBe(["plan: check podman"]);
+        // The next turn in the same chat is shown the step, but not its reasoning.
+        f.Model.Calls[2].SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldNotBeEmpty();
+        Reasoned(f.Model.Calls[2]).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task only_the_agents_own_tools_are_offered_in_name_order()
     {
         var fam = await FamilyAsync("work_tool", "echo_tool");

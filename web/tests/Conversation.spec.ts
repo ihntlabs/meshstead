@@ -141,6 +141,20 @@ describe('Conversation', () => {
     expect(calls).toEqual(['POST /api/threads/t1/agents/jules/send-away', 'POST /api/threads/t1/agents/jules/send-away'])
   })
 
+  it('pressing_stop_stops_the_running_turn_and_a_failure_lets_it_be_pressed_again', async () => {
+    const { calls } = stubApi({ 'POST /api/threads/t1/turns/u1/stop': { status: 500 } })
+    const { pinia, chat } = withStore([])
+    chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+
+    await wrapper.get('[data-stop]').trigger('click')
+    await flush()
+
+    expect(calls).toEqual(['POST /api/threads/t1/turns/u1/stop'])
+    expect(wrapper.get('[data-stop]').text()).toBe('Stop')
+    expect(wrapper.get('[data-stop]').attributes('disabled')).toBeUndefined()
+  })
+
   it('a_named_turn_has_no_send_away_on_its_bubble_or_card', () => {
     const { pinia, chat } = withStore([{ ...a1, listening: false }])
     chat.onTurnStarted({ turnId: 'u1', threadId: 't1', agent: 'jules' })

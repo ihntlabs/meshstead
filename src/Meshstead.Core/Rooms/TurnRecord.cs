@@ -17,6 +17,8 @@ public sealed class TurnRecord
     public Guid ThreadId { get; set; }
     public string Agent { get; set; } = "";
     public TurnStatus Status { get; set; }
+    /// <summary>Why the turn passed (<see cref="TurnPassed.Reason"/>); null until it does, and on every record projected before it was kept.</summary>
+    public string? PassReason { get; set; }
     /// <summary>When the turn claimed its thread; null when it has not, or when it started before turns had a lease.</summary>
     public DateTimeOffset? StartedAt { get; set; }
     /// <summary>Who hears of the turn failing depends on this; null when no event that carries it was seen.</summary>
@@ -198,8 +200,9 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnFailed:
                 snapshot.Status = TurnStatus.Failed;
                 break;
-            case TurnPassed:
+            case TurnPassed p:
                 snapshot.Status = TurnStatus.Passed;
+                snapshot.PassReason = p.Reason;
                 break;
             case TurnSkipped k:
                 snapshot.Agent = k.Agent;

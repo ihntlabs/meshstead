@@ -51,6 +51,12 @@ public static class JobEndings
     /// </summary>
     public const string Silent = "silent";
 
-    /// <summary>It failed (<c>TurnFailed</c>), an interrupted turn included.</summary>
+    /// <summary>It failed (<c>TurnFailed</c>), an interrupted turn included, or a person stopped it.</summary>
     public const string Failed = "failed";
+
+    /// <summary>
+    /// How a run whose turn passed ended: <see cref="Silent"/> for its <c>[SILENT]</c>, but <see cref="Failed"/> when a person stopped it
+    /// (<see cref="Meshstead.Rooms.StopReasons.Stopped"/>): a stopped run never said nothing changed, so it must not move the job past what it saw.
+    /// </summary>
+    public static string ForPass(string? reason) => reason == Meshstead.Rooms.StopReasons.Stopped ? Failed : Silent;
 }

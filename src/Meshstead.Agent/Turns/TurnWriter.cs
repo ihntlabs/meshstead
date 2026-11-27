@@ -126,7 +126,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     /// job initiator names no job to tell, and only a run's own turn is ever acted on). How the
     /// turn ended is read from the event this write appended for it: <see cref="TurnCompleted"/> posted its reply (the appended
     /// <see cref="MessagePosted"/> of that turn is the run's message), <see cref="TurnPassed"/> is a job's <c>[SILENT]</c> (a job's
-    /// turn is a named one, and a named turn passes no other way: DecideNextHandler), and <see cref="TurnFailed"/> failed.
+    /// turn is a named one, and a named turn passes otherwise only when a person stopped it, which counts as failed: <see cref="JobEndings.ForPass"/>), and <see cref="TurnFailed"/> failed.
     /// </summary>
     private static IReadOnlyList<JobRunEnded> JobRunsEnded(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<object> appended,
         IReadOnlyList<Guid> settled)
@@ -138,7 +138,7 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             var ending = appended.OfType<ITurnEvent>().Last(e => e.TurnId == turn && e is TurnCompleted or TurnFailed or TurnPassed) switch
             {
                 TurnCompleted => JobEndings.Completed,
-                TurnPassed => JobEndings.Silent,
+                TurnPassed p => JobEndings.ForPass(p.Reason),
                 _ => JobEndings.Failed,
             };
             var reply = appended.OfType<MessagePosted>().LastOrDefault(m => m.TurnId == turn && m.AuthorKind == AuthorKind.Agent);

@@ -144,7 +144,7 @@ public static class DecideNextHandler
             // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside,
             // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets, org,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
@@ -156,6 +156,8 @@ public static class DecideNextHandler
         string? text = null;
         // Text an optional turn wrote but did not post (beside stay_quiet or beside its tool calls); kept on the step, never shown or sent on.
         string? unposted = null;
+        // What the model reasoned before a step with calls: it goes back to the model on this turn's later steps (DeepSeek's thinking mode).
+        string? reasoning = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
@@ -279,6 +281,17 @@ public static class DecideNextHandler
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
+            // A person pressed Stop: no model call, and no summary either. Read here, once the prompt is ready, so a Stop pressed while it
+            // was read still counts. Only Stop: a send-away still lets the step decide, and ends it at the write.
+            bool stoppedBeforeCall;
+            await using (var sq = store.QuerySession())
+                stoppedBeforeCall = (await sq.LoadAsync<ConversationThread>(cmd.ThreadId, timeout.Token))?.StoppedTurns.Contains(cmd.TurnId) == true;
+            if (stoppedBeforeCall)
+            {
+                await StopBeforeCallAsync();
+                return;
+            }
+
             // Too close to the window: summarise first. Two estimates, and either one is enough. The last call's count
             // plus what was added since is exact about tokens, but only for the prompt that call sent: when the audience
             // changes and its summary stops applying, far more goes out than was counted. The size of what will be sent
@@ -301,6 +314,7 @@ public static class DecideNextHandler
                     if (answer.Calls.Count > 0)
                     {
                         calls = answer.Calls;
+                        reasoning = Reasoning(answer.Response);
                         cutOff = answer.Response.FinishReason == ChatFinishReason.Length;
                     }
                 }
@@ -326,6 +340,7 @@ public static class DecideNextHandler
                         calls = Calls(response);
                         cutOff = response.FinishReason == ChatFinishReason.Length;
                     }
+                    if (calls.Count > 0) reasoning = Reasoning(response);
                     reply = calls.Count > 0 ? null : text;
                     if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
@@ -403,7 +418,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, calls, cutOff, offered, agent, usage, sourceTags,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoning, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
@@ -441,16 +456,22 @@ public static class DecideNextHandler
             {
                 spoke = false;
                 w.Stream.AppendOne(decided);
-                if (posted is null)
+                var stop = w.Stream.Aggregate!.StopReason(w.Record!);
+                if (stop == Approvals.StoppedReason)
+                {
+                    // Stopped while thinking: say nothing, whatever the reply was.
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, stop));
+                }
+                else if (posted is null)
                 {
                     w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, silent ? JobTools.SilentReason : null));
                 }
-                else if (w.Stream.Aggregate!.SentAway(w.Record!))
+                else if (stop is not null)
                 {
                     // Sent away while thinking: say nothing. The check and the reply share the stream lock,
                     // so a send-away either lands first (silence) or after the reply is posted. A listening that lapsed
                     // (idle or drift) while the turn worked is not a send-away: the reply is posted.
-                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, Approvals.SentAwayReason));
+                    w.Stream.AppendOne(new TurnPassed(ctx.Turn.Value, stop));
                 }
                 else
                 {
@@ -509,6 +530,25 @@ public static class DecideNextHandler
             if (!sent) logger.LogWarning("Turn {TurnId} was closed before it could be summarized; leaving it closed.", ctx.Turn);
         }
 
+        // Ends a turn a person stopped, before its model is called: decided under the thread lock, then the bubble is cleared.
+        async Task StopBeforeCallAsync()
+        {
+            var ended = false;
+            var wrote = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+            {
+                ended = w.Stream.Aggregate!.StopReason(w.Record!) == Approvals.StoppedReason;
+                if (ended) w.Stream.AppendOne(new TurnPassed(cmd.TurnId, Approvals.StoppedReason));
+                return ValueTask.CompletedTask;
+            }, ct);
+            if (!wrote || !ended)
+            {
+                logger.LogWarning("Turn {TurnId} was stopped but had ended or was not stopped under the lock; leaving it.", ctx.Turn);
+                return;
+            }
+            logger.LogInformation("Turn {TurnId} was stopped by a person before step {Step}.", ctx.Turn, cmd.Step);
+            if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+        }
+
         async Task FailAsync(string reason, TurnStepDecided? decided = null)
         {
             // Only while the step is still the turn's: a turn already closed as interrupted was failed
@@ -516,14 +556,14 @@ public static class DecideNextHandler
             // what the step cost is kept. A listening turn sent away while it thought says nothing: it passes
             // (ConversationThread.SentAway, read under the lock, as at the reply write), and no failure is shown.
             bool failed;
-            var sentAway = false;
+            string? stopped = null;
             try
             {
                 failed = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
                 {
-                    sentAway = w.Stream.Aggregate!.SentAway(w.Record!);
+                    stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                     if (decided is not null) w.Stream.AppendOne(decided);
-                    w.Stream.AppendOne(sentAway ? new TurnPassed(cmd.TurnId, Approvals.SentAwayReason) : new TurnFailed(cmd.TurnId, reason));
+                    w.Stream.AppendOne(stopped is not null ? new TurnPassed(cmd.TurnId, stopped) : new TurnFailed(cmd.TurnId, reason));
                     return ValueTask.CompletedTask;
                 }, CancellationToken.None);
             }
@@ -537,10 +577,10 @@ public static class DecideNextHandler
                 logger.LogWarning("Turn {TurnId} was closed before its failure could be recorded; leaving it closed.", ctx.Turn);
                 return;
             }
-            if (sentAway)
+            if (stopped is not null)
             {
-                // As at the reply write: after a tool step this clears the bubble; at the first step there is none.
-                if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+                // As at the reply write: this clears the bubble. A listening turn at its first step showed none.
+                if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
                 return;
             }
             await TurnNotices.NotifyAsync(logger, () => notifier.TurnFailed(ctx, failureMessage ?? TurnNotices.FailureMessage(agent.DisplayName), reason));
@@ -573,7 +613,7 @@ public static class DecideNextHandler
     /// in its (scrubbed) arguments that the turn had seen (<see cref="UrlProvenance"/>).
     /// </para>
     /// </summary>
-    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted,
+    private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
         OrgSnapshot org,
@@ -596,13 +636,15 @@ public static class DecideNextHandler
             Tool = offeredNames.Contains(c.Tool) ? c.Tool : SecretForms.ScrubText(c.Tool, held),
             ArgumentsJson = SecretForms.Scrub(c.ArgumentsJson, held),
         }).ToList();
+        // Kept scrubbed like the arguments; when the held secrets can't be listed, not kept at all.
+        var keptReasoning = reasoning is null || held is null ? null : SecretForms.ScrubText(reasoning, held);
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
         var startBy = now + settings.ToolStartWindow;
         var wire = TurnContextWire.From(ctx);
         var started = new List<RequestedCall>();
-        // A person sent the agent away from this listening turn: nothing is sent, and the turn ends here.
-        var stopped = false;
+        // A person stopped this turn, or sent the agent away from it: nothing is sent, and the turn ends here.
+        string? stopped = null;
 
         bool saved;
         try
@@ -611,7 +653,7 @@ public static class DecideNextHandler
             {
                 started.Clear();
                 // Read on the thread this attempt locked: a Send away that lands before the commit is seen.
-                stopped = w.Stream.Aggregate!.SentAway(w.Record!);
+                stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
                 // What the turn has read up to this step: a workspace a call changes takes it on.
                 var read = ToolSends.SourceTags(w.Record, sourceTags);
@@ -621,7 +663,7 @@ public static class DecideNextHandler
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
-                    stopped ? Approvals.SentAway
+                    stopped is not null ? Approvals.RefusalFor(stopped)
                     : held is null ? SecretForms.NotChecked
                     : used.Contains(call.CallId) || repeated.Contains(call.CallId) ? UsedCallId
                     : calls[i].Exception is not null || cutOff ? CutOffArguments
@@ -631,7 +673,7 @@ public static class DecideNextHandler
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, sourceTags, now,
-                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate));
+                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate, Reasoning: keptReasoning));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)
@@ -655,10 +697,10 @@ public static class DecideNextHandler
                     started.Add(call);
                 }
 
-                if (stopped)
+                if (stopped is not null)
                 {
                     // Every call was refused; the turn passes, and no next step follows.
-                    w.Stream.AppendOne(new TurnPassed(cmd.TurnId, Approvals.SentAwayReason));
+                    w.Stream.AppendOne(new TurnPassed(cmd.TurnId, stopped));
                     return;
                 }
 
@@ -679,11 +721,11 @@ public static class DecideNextHandler
             logger.LogWarning("Turn {TurnId} was closed before step {Step} could be saved; dropping it.", ctx.Turn, cmd.Step);
             return;
         }
-        if (stopped)
+        if (stopped is not null)
         {
-            // Nothing is posted. As at the reply write: after a tool step this clears the bubble and reloads checkpoints, as any
-            // turn's end does; a stop at the first step ran nothing and showed nothing.
-            if (cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
+            // Nothing is posted. As at the reply write: this clears the bubble and reloads checkpoints, as any turn's end does; a
+            // listening turn stopped at its first step ran nothing and showed nothing.
+            if (!optional || cmd.Step > 1) await TurnNotices.NotifyAsync(logger, () => notifier.TurnCompleted(ctx));
             return;
         }
         // A listening turn shows no bubble until it acts: it appears with its first tool line. A later step's is a duplicate the client ignores.
@@ -752,6 +794,13 @@ public static class DecideNextHandler
     {
         using var schema = JsonDocument.Parse(tool.ParametersSchema);
         return AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, schema.RootElement.Clone());
+    }
+
+    /// <summary>What the model reasoned in <paramref name="response"/>, or null when the provider gave none.</summary>
+    internal static string? Reasoning(ChatResponse response)
+    {
+        var text = string.Concat(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Select(r => r.Text));
+        return string.IsNullOrWhiteSpace(text) ? null : text;
     }
 
     internal static List<FunctionCallContent> Calls(ChatResponse response) =>
