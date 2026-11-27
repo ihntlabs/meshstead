@@ -57,19 +57,19 @@ committed output is the facts file.
   poll interval, the refused-refresh status and body shape, the models-listing URL and query, and the usage-limit
   error's status, `type`/`code` and reset field(s).
 
-- [ ] **Step 1:** Read the Codex CLI's source (github.com/openai/codex, `codex-rs/login` and the model-listing and
+- [x] **Step 1:** Read the Codex CLI's source (github.com/openai/codex, `codex-rs/login` and the model-listing and
   error-parsing code) and write down the values above, each with the file it came from.
-- [ ] **Step 2:** Tell Jeff a sign-in is about to start and that it may log his Codex CLI out. Run a throwaway
+- [x] **Step 2:** Tell Jeff a sign-in is about to start and that it may log his Codex CLI out. Run a throwaway
   device-code sign-in; Jeff approves the code. Record whether his CLI still works (`codex login status` and one prompt).
   **If it was logged out: stop, Jeff signs it back in, report, wait for his decision.**
-- [ ] **Step 3:** With the throwaway tokens (never his `auth.json`): call the models listing; do one refresh and
+- [x] **Step 3:** With the throwaway tokens (never his `auth.json`): call the models listing; do one refresh and
   confirm the old refresh token is refused afterwards (single-use or not: write it down).
-- [ ] **Step 4:** Jeff revokes this throwaway session only (ChatGPT → Settings → Security, or wherever the session
+- [x] **Step 4:** Jeff revokes this throwaway session only (ChatGPT → Settings → Security, or wherever the session
   appears). Refresh again; record the status and body.
-- [ ] **Step 5:** Usage limit: take the shape from the source (Step 1); do not try to exhaust the subscription. Record both forms: an HTTP 429 body, and a terminal error inside an HTTP 200 stream (`response.failed` / SSE `error`, `codex-rs/codex-api/src/sse/responses_error.rs`).
-- [ ] **Step 5a:** Instructions: send one request through MEAI with the system prompt as a `ChatRole.System` message (MEAI turns it into an input item) and one with it in top-level `instructions` (via `RawRepresentationFactory`). Record which the endpoint accepts. Task 2 uses the accepted one; if both are, keep MEAI's default.
-- [ ] **Step 5b:** Reasoning replay: send a step's reasoning back with and without its item id (`AdditionalProperties["reasoningItemId"]`, which MEAI restores into the input item). Record whether the id is needed.
-- [ ] **Step 6:** Commit the facts file. If any check found a blocker, stop and bring it to Jeff.
+- [x] **Step 5:** Usage limit: take the shape from the source (Step 1); do not try to exhaust the subscription. Record both forms: an HTTP 429 body, and a terminal error inside an HTTP 200 stream (`response.failed` / SSE `error`, `codex-rs/codex-api/src/sse/responses_error.rs`).
+- [x] **Step 5a:** Instructions: send one request through MEAI with the system prompt as a `ChatRole.System` message (MEAI turns it into an input item) and one with it in top-level `instructions` (via `RawRepresentationFactory`). Record which the endpoint accepts. Task 2 uses the accepted one; if both are, keep MEAI's default.
+- [x] **Step 5b:** Reasoning replay: send a step's reasoning back with and without its item id (`AdditionalProperties["reasoningItemId"]`, which MEAI restores into the input item). Record whether the id is needed.
+- [x] **Step 6:** Commit the facts file. If any check found a blocker, stop and bring it to Jeff.
 
 ```bash
 git add docs/research/2026-11-27-chatgpt-account-facts.md
@@ -87,12 +87,15 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
 - Test: `tests/Meshstead.Core.Tests/ChatGptChatClientTests.cs`
 
 **Interfaces:**
-- Consumes: Task 1 facts (usage-limit shape).
+- Consumes: Task 1 facts (usage-limit shape; system messages are refused, 5a; replay with the id is accepted, 5b).
 - Produces:
   - `sealed class StreamingOnlyChatClient(IChatClient inner) : DelegatingChatClient` — `GetResponseAsync` returns
     `await base.GetStreamingResponseAsync(...).ToChatResponseAsync(ct)`.
   - `static class ChatGptEndpoint { const string BaseUrl; const string Originator = "codex_cli_rs"; static ChatOptions WithResponseOptions(ChatOptions? options); }`
     — sets `RawRepresentationFactory` to the Global Constraints options, keeping the caller's tools/tool mode.
+    `ChatGptChatClient` also removes every `ChatRole.System` message from the prompt and sends their text, joined by a
+    blank line in order, as the options' top-level `Instructions` (the endpoint answers a system input item with 400
+    "System messages are not allowed", facts 5a); no system message → `Instructions = ""`.
   - `sealed record ChatGptCredential([property: JsonIgnore] string AccessToken, [property: JsonIgnore] string AccountId, Guid Revision)` with a `ToString()` that leaves both out.
   - `sealed class ChatGptChatClient(string model, Func<Guid?, CancellationToken, Task<ChatGptCredential>> credential, HttpClient? http) : IChatClient`
     — `credential(failedRevision, ct)`: null for "the current one", or the revision that just got a 401. Builds a
@@ -118,6 +121,7 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
   - `Failure_inside_a_200_stream_is_an_error_not_a_reply`: two cases, each after a partial function call: an `error` event with `code: insufficient_quota`, and a `response.failed` with `response.error.code: server_is_overloaded` → usage-limit `ProviderException` (`Fail`), and a `Retry` `ProviderException`; nothing returned.
   - `Incomplete_response_is_a_cut_off`: `response.incomplete` → `FinishReason == Length`.
   - `Errors_never_carry_a_token`: a 400 whose body quotes the access token → exception message does not contain it.
+  - `System_messages_become_instructions`: a prompt with a system message → request body has `"instructions":"<that text>"` and no input item with `"role":"system"`.
   - `Reasoning_without_protected_data_is_not_sent`: a prompt with `new TextReasoningContent("x")` → no `reasoning` item in the request body.
 - [ ] **Step 2:** `dotnet test tests/Meshstead.Core.Tests --filter "FullyQualifiedName~ChatGptChatClientTests"` → FAIL (types missing).
 - [ ] **Step 3:** Implement the four files per Interfaces.
@@ -147,6 +151,10 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
     `refresh_token_expired`, `refresh_token_reused`, `refresh_token_invalidated` or `invalid_grant`. **Every failure
     leaves as a fixed message naming the step and the HTTP status only** (e.g. "ChatGPT sign-in: refresh failed (502)"),
     never a response body or an exception message from the HTTP stack.
+    `Task RevokeAsync(ChatGptRevocation revocation, CancellationToken ct)` — `POST https://auth.openai.com/oauth/revoke`,
+    JSON `{token: <refresh>, token_type_hint: "refresh_token", client_id}` (facts: ends the whole session). Best effort:
+    any failure is logged with a fixed message ("ChatGPT sign-in: revoke failed ({status})") and swallowed.
+  - `sealed class ChatGptRevocation` — holds one refresh token, private, no serializable members, `ToString()` without it.
   - `sealed class ChatGptAccounts(IDocumentStore store, ISecretProtector protector, ChatGptAuth auth, TimeProvider clock) : IKnownSecrets`
     - `Task<ChatGptCredential> CredentialAsync(string provider, Guid? failedRevision, CancellationToken ct)` — loads the
       document; returns its credential when no refresh is needed: not `failedRevision`, and
@@ -158,11 +166,14 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
       30-second timeout, *builder's call*), so a cancelled turn never loses a rotated token. A `Refused` refresh commits `NeedsSignIn = true` and then throws `ProviderException(SignInLost, Fail, 401)`.
       `NeedsSignIn` already set → throws the same at once. No document (removed) → `ProviderException("Provider '{name}' is not configured.", Fail, null)`.
     - `const string SignInLost` = the Global Constraints copy.
-    - `Task<bool> CompleteSignInAsync(IDocumentSession session, Guid orgId, string provider, SignedIn tokens, ct)` — runs
+    - `Task<(bool Saved, ChatGptRevocation? Replaced)> CompleteSignInAsync(IDocumentSession session, Guid orgId, string provider, SignedIn tokens, ct)` — runs
       inside the caller's session (Task 4 commits provider and tokens together): takes the org lock, re-checks that
       the org has no other `chatgpt-account` provider and the name is free or already this account; false when not.
-      Writes new `Revision` and `SignIn`, clears `NeedsSignIn`. Also false when the pending sign-in was started for a provider that has since been removed (Task 4 drops such pending sign-ins).
-    - `Task DeleteAsync(IDocumentSession session, Guid orgId, string provider, ct)` — under the org lock.
+      Writes new `Revision` and `SignIn`, clears `NeedsSignIn`; `Replaced` is the overwritten sign-in's refresh token, if any. "false" below means `Saved == false`. Also false when the pending sign-in was started for a provider that has since been removed (Task 4 drops such pending sign-ins).
+    - `Task<ChatGptRevocation?> DeleteAsync(IDocumentSession session, Guid orgId, string provider, ct)` — under the org
+      lock; returns the removed account's refresh token for revoking, or null when there was none.
+    - Revoking only ever happens **after** the caller's commit, so a failed commit never leaves a revoked live account;
+      only refresh tokens this product obtained are ever revoked, never the Codex CLI's.
     - `Task<ChatGptAccountView?> ViewAsync(string provider, ct)` — email, plan, needs-sign-in.
     - `Task<Guid?> SignInIdAsync(string provider, ct)` — the current `SignIn`, for reasoning replay.
     - `Task LockOrgAsync(IDocumentSession session, Guid orgId, ct)` — takes the org lock in that session's transaction (used by `PUT`/`DELETE`).
@@ -175,6 +186,7 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
   - `Refused_refresh_marks_sign_in_lost`: refresh refused → `ProviderException` message `== ChatGptAccounts.SignInLost`; document `NeedsSignIn == true`; a second call fails without calling auth.
   - `Refresh_does_not_overwrite_a_newer_sign_in`: a sign-in completes while a caller waits on the lock → the caller returns the sign-in's credential and auth sees no refresh.
   - `Tokens_are_never_stored_or_logged_in_the_clear`: after a sign-in and a refresh, the raw `mt_doc_chatgptaccounttokens` row and `CapturedLogs` contain none of the token strings, nor the account id; `ListAsync` returns all three tokens.
+  - `Removing_the_provider_revokes_its_session`: DELETE → the fake auth sees one revoke carrying the stored refresh token, after the tokens document is gone; a fake revoke answering 500 still leaves a 204 and no token in `CapturedLogs`.
   - `Auth_failures_never_carry_a_token`: the fake auth answers poll, exchange and refresh with 500 bodies that quote the tokens → each exception message is the fixed one and contains no token.
 - [ ] **Step 2:** `dotnet test tests/Meshstead.Web.Tests --filter "FullyQualifiedName~ChatGptAccountTests"` → FAIL.
 - [ ] **Step 3:** Implement per Interfaces.
@@ -188,7 +200,7 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
 - Modify: `src/Meshstead.Agent/Providers/IAgentChatClientFactory.cs` (`ProviderKinds.ChatGptAccount = "chatgpt-account"`)
 - Modify: `src/Meshstead.Web/Admin/PutProvider.cs` (still accepts only `openai-compatible`; now refuses when the stored provider's kind is not `openai-compatible`, decided after `ChatGptAccounts.LockOrgAsync` and a re-read in the same session, since today `Put` overwrites `Kind` at :49 and its `[Entity]` load happens before any lock)
 - Modify: `src/Meshstead.Web/Admin/ProviderView.cs`, `AdminProviderSettings.cs` (add `ChatGptAccountView? Account`)
-- Modify: `src/Meshstead.Web/Admin/DeleteProvider.cs` (also `ChatGptAccounts.DeleteAsync` in the same session)
+- Modify: `src/Meshstead.Web/Admin/DeleteProvider.cs` (also `ChatGptAccounts.DeleteAsync` in the same session; after the commit, `ChatGptAuth.RevokeAsync` on what it returned. The check endpoint likewise revokes `Replaced` after its commit)
 - Test: `tests/Meshstead.Web.Tests/Api/ChatGptAccountTests.cs` (same class as Task 3)
 
 **Interfaces:**
@@ -228,7 +240,7 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
   (the inner client already scrubs every token it used; `ScrubbingChatClient` keeps its decision mapping and the
   "only `ProviderException`s leave" contract). Every ChatGPT branch requires `Source == FromStore`. `ListModelsAsync`:
   listed slugs where `supported_in_api` and `visibility == "list"`, ordinal order; any failure is a `ProviderModels`
-  error with a fixed message, never thrown. `ContextWindowAsync`: `context_window * effective_context_window_percent / 100`,
+  error with a fixed message, never thrown. `ContextWindowAsync`: `context_window * effective_context_window_percent / 100` (percent absent → 100; it was absent on every model live),
   cached as now; any failure is null, never thrown (`DecideNextHandler` asks for the window outside its error handling, :189). In both, the caller's own cancellation is rethrown as it is today and never cached as a miss.
 
 - [ ] **Step 1: Write the failing tests:**
