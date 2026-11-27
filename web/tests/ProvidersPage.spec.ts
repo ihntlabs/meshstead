@@ -2,7 +2,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import ProvidersPage from '@/features/admin/pages/ProvidersPage.vue'
-import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+import { chooseOption, flush, optionsOf, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 const stored = { name: 'deepseek', kind: 'openai-compatible', baseUrl: 'https://api.deepseek.com/v1', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
 const configured = { ...stored, name: 'local', source: 'config', keyLast4: null }
@@ -11,6 +11,7 @@ async function mountPage(providers: unknown[]) {
   const stub = stubApi({
     'GET /api/admin/provider-settings': { status: 200, body: providers },
     'PUT /api/admin/providers/deepseek': { status: 204 },
+    'PUT /api/admin/providers/openrouter': { status: 204 },
     'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
@@ -23,6 +24,11 @@ async function mountPage(providers: unknown[]) {
   for (let i = 0; i < 4; i++) await flush()
   return { wrapper, ...stub }
 }
+
+type Wrapper = Awaited<ReturnType<typeof mountPage>>['wrapper']
+const value = (wrapper: Wrapper, id: string) => (wrapper.get(`input#${id}`).element as HTMLInputElement).value
+const pickKind = (wrapper: Wrapper, label: string) => chooseOption(wrapper.get('#provider-kind').element, label)
+const button = (wrapper: Wrapper, label: string) => wrapper.findAll('button').find((b) => b.text().trim() === label)
 
 describe('ProvidersPage', () => {
   afterEach(() => {
@@ -127,6 +133,93 @@ describe('ProvidersPage', () => {
     expect(wrapper.text()).not.toContain('deepseek') // no provider chip, not an empty list dressed up as loaded
   })
 
+  it('a_preset_fills_the_name_and_address', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'OpenRouter')
+    expect(value(wrapper, 'provider-name')).toBe('openrouter')
+    expect(value(wrapper, 'provider-base-url')).toBe('https://openrouter.ai/api/v1')
+    expect(wrapper.text()).toContain('Lowercase letters, digits and dashes, starting with a letter.')
+  })
+
+  it('a_typed_name_survives_a_change_of_preset', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'OpenRouter')
+    await wrapper.get('input#provider-name').setValue('router')
+    await pickKind(wrapper, 'Groq')
+    expect(value(wrapper, 'provider-name')).toBe('router')
+    expect(value(wrapper, 'provider-base-url')).toBe('https://api.groq.com/openai/v1')
+
+    await pickKind(wrapper, 'Other OpenAI-compatible endpoint')
+    await wrapper.get('input#provider-name').setValue('mine')
+    await pickKind(wrapper, 'OpenAI')
+    expect(value(wrapper, 'provider-name')).toBe('mine') // a name typed under Other is the person's too
+  })
+
+  it('changing_preset_clears_a_typed_key', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'OpenAI')
+    await wrapper.get('input#provider-key').setValue('sk-for-openai-only')
+    await pickKind(wrapper, 'OpenRouter')
+    expect(value(wrapper, 'provider-key')).toBe('')
+  })
+
+  it('add_says_it_means_a_new_provider', async () => {
+    const { wrapper, fetchMock } = await mountPage([])
+    await pickKind(wrapper, 'OpenRouter')
+    await wrapper.get('input#provider-key').setValue('sk-or-1234567890')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(String(put![0])).toContain('/api/admin/providers/openrouter')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ kind: 'openai-compatible', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-or-1234567890', create: true })
+  })
+
+  it('a_name_already_used_cannot_be_added', async () => {
+    const { wrapper, fetchMock } = await mountPage([{ ...stored, name: 'DeepSeek' }]) // a configured name may differ in case
+    await button(wrapper, 'New provider')!.trigger('click')
+    await pickKind(wrapper, 'DeepSeek')
+
+    expect(wrapper.text()).toContain('A provider named deepseek already exists.')
+    expect(button(wrapper, 'Add provider')!.attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(false)
+  })
+
+  it('a_local_preset_says_where_localhost_is', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'Ollama')
+    expect(value(wrapper, 'provider-base-url')).toBe('http://localhost:11434/v1')
+    expect(wrapper.text()).toContain('is Meshstead itself')
+  })
+
+  it('other_leaves_the_address_to_type', async () => {
+    const { wrapper } = await mountPage([])
+    await pickKind(wrapper, 'OpenAI')
+    await pickKind(wrapper, 'Other OpenAI-compatible endpoint')
+    expect(value(wrapper, 'provider-base-url')).toBe('')
+    expect(value(wrapper, 'provider-name')).toBe('')
+  })
+
+  it('the_chatgpt_choice_is_off_when_the_org_has_one', async () => {
+    const chatgpt = { name: 'chatgpt', kind: 'chatgpt-account', baseUrl: null, source: 'stored', keySet: false, keyLast4: null, keyUnreadable: false,
+      account: { email: 'person@example.test', plan: 'plus', needsSignIn: false } }
+    const { wrapper } = await mountPage([chatgpt])
+    await button(wrapper, 'New provider')!.trigger('click')
+
+    const options = await optionsOf(wrapper.get('#provider-kind').element)
+    expect(options.find((o) => o.label === 'ChatGPT account (sign in)')!.disabled).toBe(true)
+    expect(options.find((o) => o.label === 'OpenAI')!.disabled).toBe(false)
+  })
+
+  it('an_existing_provider_says_what_it_is', async () => {
+    const { wrapper } = await mountPage([stored, { ...configured, name: 'echo', kind: 'echo', baseUrl: null }])
+    expect(wrapper.get('[data-provider-kind]').text()).toBe('DeepSeek')
+    await button(wrapper, 'echo')!.trigger('click')
+    expect(wrapper.get('[data-provider-kind]').text()).toBe('echo')
+  })
+
   it('signs in with a device code', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     try {
@@ -147,14 +240,16 @@ describe('ProvidersPage', () => {
       const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
       for (let i = 0; i < 4; i++) await flush()
 
-      await wrapper.get('input#provider-kind-chatgpt').setValue(true)
-      await wrapper.get('input#provider-name').setValue('chatgpt')
+      await pickKind(wrapper, 'ChatGPT account (sign in)')
+      expect(value(wrapper, 'provider-name')).toBe('chatgpt')
       await wrapper.findAll('button').find((b) => b.text() === 'Sign in with ChatGPT')!.trigger('click')
       for (let i = 0; i < 4; i++) await flush()
 
       expect(wrapper.text()).toContain('ABCD-1234')
       expect(wrapper.find('a[href="https://auth.openai.com/codex/device"]').exists()).toBe(true)
       expect(wrapper.text()).toContain('Waiting for you to approve')
+      expect(wrapper.get('#provider-kind').attributes('disabled')).toBeDefined() // a pending sign-in can't be swapped for another draft
+      expect(wrapper.get('input#provider-name').attributes('disabled')).toBeDefined()
 
       listed = [chatgpt]
       await vi.advanceTimersByTimeAsync(5000)

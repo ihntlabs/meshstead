@@ -10,6 +10,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
   cancelChatGptSignIn,
@@ -21,6 +22,7 @@ import {
   type ProviderSetting,
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
 import SearchCard from '../components/SearchCard.vue'
 
 const queryClient = useQueryClient()
@@ -35,11 +37,47 @@ const selectedProvider = computed(() => providers.value.find((p) => p.name === s
 const isNew = computed(() => selected.value === null)
 const locked = computed(() => selectedProvider.value?.source === 'config')
 
-// A new provider's kind. A ChatGPT account is linked by signing in, not with an address and a key; an org has at most one.
-const kind = ref<'openai-compatible' | 'chatgpt-account'>('openai-compatible')
-const isChatGpt = computed(() => (isNew.value ? kind.value === 'chatgpt-account' : selectedProvider.value?.kind === 'chatgpt-account'))
+// What a new provider starts from: a common provider (which fills in the name and address), a ChatGPT account (linked by signing in,
+// not with an address and a key; an org has at most one), or any other OpenAI-compatible endpoint.
+const preset = ref('other')
+const chosen = computed(() => providerPresets.find((p) => p.id === preset.value)!)
+const groups: { label: string; items: ProviderPreset[] }[] = [
+  { label: 'Hosted', items: providerPresets.filter((p) => p.group === 'hosted') },
+  { label: 'On your own machine', items: providerPresets.filter((p) => p.group === 'local') },
+  { label: 'Account', items: providerPresets.filter((p) => p.group === 'account') },
+  { label: 'Other', items: providerPresets.filter((p) => p.group === 'other') },
+]
+const isChatGpt = computed(() => (isNew.value ? preset.value === 'chatgpt' : selectedProvider.value?.kind === 'chatgpt-account'))
 const hasChatGpt = computed(() => providers.value.some((p) => p.kind === 'chatgpt-account'))
 const account = computed(() => selectedProvider.value?.account ?? null)
+
+// Choosing another preset moves the address, so a key typed for the last one is dropped; a name the person typed is kept (only the name
+// the last preset suggested is replaced).
+function choosePreset(id: string) {
+  const next = providerPresets.find((p) => p.id === id)
+  if (!next) return
+  if (form.value.name === suggestedName(chosen.value)) form.value.name = suggestedName(next)
+  form.value.baseUrl = next.baseUrl ?? ''
+  form.value.key = ''
+  preset.value = next.id
+}
+
+// Adding never replaces a provider: a name already in the list (configured names match whatever their case) can't be added, and the
+// server refuses one that appeared since. Until the list has loaded it isn't known, so adding waits for it.
+const listed = computed(() => list.data.value !== undefined)
+const nameTaken = computed(() => {
+  const name = form.value.name.trim().toLowerCase()
+  return isNew.value && name !== '' && providers.value.some((p) => p.name.toLowerCase() === name)
+})
+
+// What an existing provider is: a ChatGPT account, a common provider (by its address), or another endpoint of its kind.
+const kindLabel = computed(() => {
+  const p = selectedProvider.value
+  if (!p) return null
+  if (p.kind === 'chatgpt-account') return 'ChatGPT account'
+  if (p.kind !== 'openai-compatible') return p.kind
+  return presetFor(p.baseUrl)?.label ?? 'OpenAI-compatible endpoint'
+})
 const plan = computed(() => {
   const p = account.value?.plan
   return p ? p.charAt(0).toUpperCase() + p.slice(1) : null
@@ -53,18 +91,14 @@ const keyPlaceholder = computed(() => {
 })
 
 // When the list first arrives, show the first provider (or a new form) — but only if the form is still
-// empty, so someone who started typing before it did is never reset.
+// empty, so someone who started a new provider before it did keeps their draft (a name it already has then says so).
 const initialized = ref(false)
 watch(
   () => list.data.value,
   (settings) => {
     if (initialized.value || !settings) return
     initialized.value = true
-    if (!pristine()) {
-      if (settings.some((p) => p.name === form.value.name.trim())) select(settings.find((p) => p.name === form.value.name.trim())!)
-      else selectNew()
-      return
-    }
+    if (!pristine()) return
     if (settings[0]) select(settings[0])
     else selectNew()
   },
@@ -76,13 +110,15 @@ function pristine() {
 }
 
 function select(p: ProviderSetting) {
+  if (pending.value) void cancelSignIn()
   selected.value = p.name
   form.value = { name: p.name, baseUrl: p.baseUrl ?? '', key: '' }
 }
 
 function selectNew() {
+  if (pending.value) void cancelSignIn()
   selected.value = null
-  kind.value = 'openai-compatible'
+  preset.value = 'other'
   form.value = { name: '', baseUrl: '', key: '' }
 }
 
@@ -92,6 +128,8 @@ const signInNote = ref<string | null>(null)
 const expired = ref(false)
 const starting = ref(false)
 let timer: ReturnType<typeof setInterval> | null = null
+// While a sign-in starts or waits, its kind and name stay as they are: approving it opens the provider it was started for.
+const signingIn = computed(() => starting.value || pending.value !== null)
 
 function stopPolling() {
   if (timer !== null) clearInterval(timer)
@@ -100,6 +138,7 @@ function stopPolling() {
 onBeforeUnmount(stopPolling)
 
 async function signIn() {
+  if (isNew.value && (nameTaken.value || !listed.value)) return
   const name = form.value.name.trim()
   signInNote.value = null
   expired.value = false
@@ -148,8 +187,8 @@ async function cancelSignIn() {
 // Saving or removing changes the list and what the agent form's provider choice offers, so the whole group
 // is refetched, and the form follows the fresh list to the saved provider.
 const save = useMutation({
-  mutationFn: (input: { name: string; baseUrl: string | null; key: string }) =>
-    saveProvider(input.name, { kind: 'openai-compatible', baseUrl: input.baseUrl, apiKey: input.key || null }),
+  mutationFn: (input: { name: string; baseUrl: string | null; key: string; create: boolean }) =>
+    saveProvider(input.name, { kind: 'openai-compatible', baseUrl: input.baseUrl, apiKey: input.key || null, ...(input.create ? { create: true } : {}) }),
   onSuccess: async (_result, input) => {
     toast.success(`${input.name} saved.`)
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
@@ -180,8 +219,9 @@ function submit() {
     if (!pending.value) void signIn()
     return
   }
+  if (isNew.value && (nameTaken.value || !listed.value)) return
   const name = form.value.name.trim()
-  save.mutate({ name, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key })
+  save.mutate({ name, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
 
 function drop() {
@@ -216,27 +256,31 @@ function drop() {
     <Card>
       <CardHeader>
         <CardTitle>{{ isNew ? 'New provider' : form.name }}</CardTitle>
+        <p v-if="kindLabel" data-provider-kind class="text-sm text-muted-foreground">{{ kindLabel }}</p>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="submit">
           <FieldGroup>
             <Field v-if="isNew">
-              <FieldLabel>Kind</FieldLabel>
-              <div class="flex flex-wrap gap-4 text-sm">
-                <label class="flex items-center gap-2">
-                  <input id="provider-kind-openai" v-model="kind" type="radio" name="provider-kind" value="openai-compatible" />
-                  OpenAI-compatible
-                </label>
-                <label class="flex items-center gap-2" :class="hasChatGpt && 'opacity-60'">
-                  <input id="provider-kind-chatgpt" v-model="kind" type="radio" name="provider-kind" value="chatgpt-account" :disabled="hasChatGpt" />
-                  ChatGPT account
-                </label>
-              </div>
+              <FieldLabel for="provider-kind">Kind</FieldLabel>
+              <Select :model-value="preset" :disabled="signingIn" @update:model-value="(v) => choosePreset(String(v))">
+                <SelectTrigger id="provider-kind" class="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup v-for="g in groups" :key="g.label">
+                    <SelectLabel>{{ g.label }}</SelectLabel>
+                    <SelectItem v-for="p in g.items" :key="p.id" :value="p.id" :disabled="p.id === 'chatgpt' && hasChatGpt">{{ p.label }}</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               <FieldDescription v-if="hasChatGpt">This org already has a ChatGPT account.</FieldDescription>
             </Field>
             <Field v-if="isChatGpt">
               <FieldLabel for="provider-name">Name</FieldLabel>
-              <Input id="provider-name" v-model="form.name" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+              <Input id="provider-name" v-model="form.name" :disabled="!isNew || signingIn" pattern="[a-z][a-z0-9\-]{1,31}" required />
+              <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
+              <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
             </Field>
             <div v-if="isChatGpt" class="flex flex-col gap-3 text-sm">
               <p v-if="account?.needsSignIn" class="font-semibold text-destructive">Signed out. Sign in again to keep using it.</p>
@@ -255,7 +299,7 @@ function drop() {
               <p v-if="expired">The code expired.</p>
               <p v-if="signInNote" role="alert" class="text-destructive">{{ signInNote }}</p>
               <div v-if="!pending" class="flex flex-wrap items-center gap-2">
-                <Button type="button" size="lg" :disabled="busy || starting" @click="signIn">
+                <Button type="button" size="lg" :disabled="busy || starting || (isNew && (nameTaken || !listed))" @click="signIn">
                   {{ expired ? 'Start again' : isNew ? 'Sign in with ChatGPT' : 'Sign in again' }}
                 </Button>
                 <Button v-if="!isNew" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
@@ -265,10 +309,17 @@ function drop() {
               <Field>
                 <FieldLabel for="provider-name">Name</FieldLabel>
                 <Input id="provider-name" v-model="form.name" :disabled="!isNew" pattern="[a-z][a-z0-9\-]{1,31}" required />
+                <FieldDescription v-if="isNew">Lowercase letters, digits and dashes, starting with a letter.</FieldDescription>
+                <FieldDescription v-if="nameTaken" class="text-destructive">A provider named {{ form.name.trim() }} already exists. Choose another name, or open it above.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel for="provider-base-url">Address</FieldLabel>
                 <Input id="provider-base-url" v-model="form.baseUrl" type="url" :disabled="locked" required />
+                <FieldDescription v-if="isNew && chosen.group === 'local'">
+                  If Meshstead runs in a container, <code>localhost</code> is Meshstead itself: use the address of the machine running it, for example
+                  <code>http://192.168.1.20:11434/v1</code>, and make sure the server listens on that address. A key is required here: if the server
+                  doesn't check keys, any 8 or more characters will do.
+                </FieldDescription>
               </Field>
             </div>
             <Field v-if="!isChatGpt">
@@ -286,7 +337,7 @@ function drop() {
               <FieldDescription v-if="locked">Set in the server's configuration. Change it there.</FieldDescription>
             </Field>
             <div v-if="!isChatGpt" class="flex flex-wrap items-center gap-2">
-              <Button type="submit" size="lg" :disabled="busy || locked">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
+              <Button type="submit" size="lg" :disabled="busy || locked || (isNew && (nameTaken || !listed))">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>
               <Button v-if="!isNew && !locked" variant="destructive" type="button" :disabled="busy" @click="drop">Remove</Button>
             </div>
           </FieldGroup>
