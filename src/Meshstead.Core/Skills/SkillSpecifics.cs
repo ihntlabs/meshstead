@@ -11,12 +11,21 @@ namespace Meshstead.Skills;
 /// direction: the skill stays in this conversation) and never throws out of <see cref="Check(string, string, string, IReadOnlyList{SkillFile}, IReadOnlyCollection{string}, string)"/>,
 /// so a write is never failed by the check. The patterns are written to be linear in the length of the text (measured on 2 MB texts
 /// of hostile shapes); the look-behinds that start a match at the start of a run of its own characters keep a match from beginning
-/// inside a longer token. The timeout only ever flags more under load (a very large text may cross it), never less.
+/// inside a longer token. The timeout is there to stop a pattern that has run away, not to bound ordinary work: it is set well above
+/// what a fixed pattern takes on the largest text a skill may hold (<see cref="SkillLimits.MaxFilesBytes"/>) on a busy host, so a clean
+/// skill's findings do not depend on load. A person's name is an escaped literal and keeps a short timeout
+/// (<see cref="NameTimeoutMilliseconds"/>), because the skills digest re-checks the names for every skill it lists.
 /// </remarks>
 public static partial class SkillSpecifics
 {
-    /// <summary>The longest one pattern may spend on one text before it counts as found.</summary>
-    internal const int TimeoutMilliseconds = 500;
+    /// <summary>
+    /// The longest one fixed pattern may spend on one text before it counts as found: far above a linear pattern's time on the largest
+    /// text a skill may hold, so only a runaway reaches it.
+    /// </summary>
+    internal const int TimeoutMilliseconds = 10_000;
+
+    /// <summary>The same for a person's name (a literal, found or not in a few milliseconds on the largest text).</summary>
+    internal const int NameTimeoutMilliseconds = 500;
 
     /// <summary>A person's name shorter than this is not looked for (too many ordinary words).</summary>
     internal const int MinNameChars = 3;
@@ -116,7 +125,7 @@ public static partial class SkillSpecifics
 
     /// <summary>A name (already escaped, words joined by <c>\s+</c>) as a whole word or phrase, ignoring case.</summary>
     internal static Regex NamePattern(string escapedName) =>
-        new($@"(?<!\w){escapedName}(?!\w)", Ci, TimeSpan.FromMilliseconds(TimeoutMilliseconds));
+        new($@"(?<!\w){escapedName}(?!\w)", Ci, TimeSpan.FromMilliseconds(NameTimeoutMilliseconds));
 
     /// <summary>
     /// The specifics in a skill's text: one finding per (kind, place), ordered by place (ordinal) and then kind. A place is
@@ -130,7 +139,6 @@ public static partial class SkillSpecifics
 
     /// <summary>
     /// The check against a given table of (kind, pattern). A pattern that times out counts as found for its kind; nothing throws.
-    /// The timeout is fail-closed in both directions of load: a busy host can only flag more (a very large text may cross it), never less.
     /// </summary>
     internal static IReadOnlyList<SpecificFinding> Check(
         string description, string body, string note, IReadOnlyList<SkillFile> files, IReadOnlyList<(SpecificKind Kind, Regex Pattern)> patterns,

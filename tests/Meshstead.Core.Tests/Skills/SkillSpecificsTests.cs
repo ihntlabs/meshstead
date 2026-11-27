@@ -255,13 +255,24 @@ public class SkillSpecificsTests
     }
 
     [Fact]
-    public void one_text_many_times_over_is_one_match_soon()
+    public void one_text_many_times_over_is_one_match_and_no_more_are_looked_at()
     {
-        var file = new SkillFile("references/log.md", string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)));
+        var file = LargeLog();
 
-        Should.CompleteIn(() => SkillSpecifics.Matches("", "", "", [file], [], "tidy-steps"), TimeSpan.FromSeconds(5))
-            .ShouldBe([new SpecificMatch(SpecificKind.Email, "references/log.md", "bob@example.com")]);
+        SkillSpecifics.Matches("", "", "", [file], [], "tidy-steps")
+            .ShouldBe([new SpecificMatch(SpecificKind.Email, "references/log.md", "bob@example.com")], "eve is past the first fifty looks");
     }
+
+    [Fact]
+    public void a_large_clean_file_has_only_its_real_findings()
+    {
+        // Near the 2 MB a skill's files may hold: a busy host must not turn a pattern's scan of it into a finding.
+        SkillSpecifics.Check("", "", "", [LargeLog()], ["Other Member"])
+            .ShouldBe([new SpecificFinding(SpecificKind.Email, "references/log.md")]);
+    }
+
+    private static SkillFile LargeLog() =>
+        new("references/log.md", string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)) + "eve@example.com\n");
 
     [Fact]
     public void a_name_inside_a_file_is_found_in_that_file()
@@ -426,7 +437,7 @@ public class SkillSpecificsTests
     }
 
     [Fact]
-    public void every_pattern_of_the_check_has_a_short_match_timeout()
+    public void every_pattern_of_the_check_has_a_match_timeout_for_runaways_only()
     {
         var table = SkillSpecifics.Patterns(["Other Member", "Admin"]);
 
@@ -436,7 +447,8 @@ public class SkillSpecificsTests
         foreach (var (kind, pattern) in table)
         {
             pattern.MatchTimeout.ShouldNotBe(Regex.InfiniteMatchTimeout, $"a {kind} pattern with no timeout");
-            pattern.MatchTimeout.ShouldBeLessThanOrEqualTo(TimeSpan.FromSeconds(1), $"a {kind} pattern with a long timeout");
+            pattern.MatchTimeout.ShouldBe(kind == SpecificKind.PersonName ? TimeSpan.FromMilliseconds(500) : TimeSpan.FromSeconds(10),
+                $"a {kind} pattern: names are literals re-checked per listed skill, the fixed patterns must outlast a busy host on a 2 MB file");
         }
     }
 
