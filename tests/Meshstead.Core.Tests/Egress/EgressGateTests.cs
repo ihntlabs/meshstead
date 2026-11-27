@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
@@ -627,13 +628,14 @@ public class EgressGateTests
         using var window = await gate.OpenAsync();
         using var asked = await gate.AskAsync("pypi.test");
         // Read before the last bytes are written: the relay restarts its idle limit only after it passed them on, so this is never later.
-        var quietFrom = DateTime.UtcNow;
+        var quiet = Stopwatch.StartNew();
         await asked.Stream.WriteAsync("ping\n"u8.ToArray());
         (await EgressHarness.ReadLineAsync(asked.Stream)).ShouldBe("ping");
 
         (await EgressHarness.ReadLineAsync(asked.Stream)).ShouldBeNull();
 
-        (DateTime.UtcNow - quietFrom).ShouldBeGreaterThan(TimeSpan.FromSeconds(0.9));
+        // A monotonic clock: the wall clock was once seen to go back mid-test (a WSL2 resync, likely), which read as −0.87 s.
+        quiet.Elapsed.ShouldBeGreaterThan(TimeSpan.FromSeconds(0.9));
         window.Record.Rows.ShouldHaveSingleItem().Cut.ShouldBeNull();
     }
 

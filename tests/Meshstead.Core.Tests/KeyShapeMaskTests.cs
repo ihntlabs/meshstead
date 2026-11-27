@@ -208,11 +208,12 @@ public class KeyShapeMaskTests
     }
 
     /// <summary>
-    /// Hostile input of a megabyte, each kind built to make a backtracking matcher go quadratic on one of the masks: each is masked in
-    /// time linear in its length (well under a second here; the limit is loose for a busy machine).
+    /// Hostile input of a megabyte, each kind built to make a backtracking matcher slow on one of the masks. Idle, each kind takes
+    /// well under a second; with <see cref="System.Text.RegularExpressions.RegexOptions.NonBacktracking"/> removed, the first kind
+    /// alone ("a long sk- body") ran past 140 s. The limit leaves room for a busy machine (10.9 s was seen) and still fails that.
     /// </summary>
     [Fact]
-    public void a_megabyte_of_hostile_text_is_masked_in_linear_time()
+    public void a_megabyte_of_hostile_text_is_masked_quickly()
     {
         KeyShapes.Mask("warm", out _);
         foreach (var kind in HostileKinds)
@@ -221,7 +222,7 @@ public class KeyShapeMaskTests
             var clock = Stopwatch.StartNew();
             KeyShapes.Mask(text, out _);
             clock.Stop();
-            clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(5), $"{kind}: {clock.ElapsedMilliseconds} ms");
+            clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(30), $"{kind}: {clock.ElapsedMilliseconds} ms");
         }
     }
 

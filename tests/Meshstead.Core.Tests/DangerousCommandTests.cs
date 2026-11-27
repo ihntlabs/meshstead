@@ -145,8 +145,7 @@ public class DangerousCommandTests
     [Fact]
     public void a_long_hostile_command_is_checked_quickly()
     {
-        // 32,000 characters of `rm -r -r -r ...` with no target, and 32,000 of `git push push ...`:
-        // each Check must return within a second.
+        // Hostile commands of up to 32,000 characters: each must be checked under one second on at least one of three tries.
         string rm = Truncate(string.Concat(Enumerable.Repeat("rm -r ", 8000)), 32000);
         string push = Truncate(string.Concat(Enumerable.Repeat("git push push ", 1600)), 32000);
         AssertFast(rm);
@@ -159,12 +158,24 @@ public class DangerousCommandTests
     private static string Truncate(string value, int length) =>
         value.Length > length ? value[..length] : value;
 
+    /// <summary>
+    /// One check of <paramref name="command"/> within a second, best of three: a stall (a GC, a descheduled thread) can hit one
+    /// call, while a backtracking pattern is slow on every call (with NonBacktracking removed from DeleteAllPattern, the `rm -r`
+    /// command took 7.5–19.8 s on each of three tries).
+    /// </summary>
     private static void AssertFast(string command)
     {
-        Stopwatch watch = Stopwatch.StartNew();
-        DangerousCommands.Check(command);
-        watch.Stop();
-        watch.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(1));
+        var tries = new List<long>();
+        for (var i = 0; i < 3; i++)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            DangerousCommands.Check(command);
+            watch.Stop();
+            if (watch.Elapsed < TimeSpan.FromSeconds(1)) return;
+            tries.Add(watch.ElapsedMilliseconds);
+        }
+        var shown = command.Length > 20 ? command[..20] + "…" : command;
+        throw new ShouldAssertException($"{shown}: {string.Join(" ms, ", tries)} ms; limit 1 s");
     }
 
     [Theory]
