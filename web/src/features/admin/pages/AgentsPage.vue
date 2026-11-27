@@ -74,6 +74,12 @@ watch(
     }
   },
 )
+// A person choosing another provider: a model is a provider's own, so the old one goes, and choosing the saved provider again brings
+// back the saved model. Opening an agent and the first load's default provider don't pass through here, so they keep the model.
+function chooseProvider(provider: string) {
+  form.value.provider = provider
+  form.value.model = provider === baseline.value.provider ? baseline.value.model : ''
+}
 const notOffered = computed(() => {
   const models = offered.value.models
   return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
@@ -249,7 +255,7 @@ const error = computed(() => {
 
 function save() {
   // The disabled button stops a click; this stops an Enter-key submit too.
-  if (commandSecondsInvalid.value || busy.value || !form.value.provider) return
+  if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim()) return
   const draft = copy(form.value)
   const { id, ...rest } = draft
   const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
@@ -312,7 +318,7 @@ function save() {
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>
-                <Select v-model="form.provider">
+                <Select :model-value="form.provider" @update:model-value="(v) => chooseProvider(String(v))">
                   <SelectTrigger id="agent-provider" class="w-full"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
@@ -419,7 +425,7 @@ function save() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || !form.model.trim() || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
     <Dialog :open="asking !== null" @update:open="(now) => { if (!now) answer(false) }">
