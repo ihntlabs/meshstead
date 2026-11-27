@@ -130,7 +130,10 @@ public static class DecideNextHandler
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
         var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
-            ctx.InitiatedBy, gated).Where(t => loaded.SearchReady || t.Name != SearchSetting.ToolName).ToList();
+            ctx.InitiatedBy, gated).Where(t => loaded.SearchReady || t.Name != SearchSetting.ToolName)
+            // An agent that learns from its chats pins a note only when asked: everything else is learned.
+            .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
+            .ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
         if (gated && cmd.Step == 1)

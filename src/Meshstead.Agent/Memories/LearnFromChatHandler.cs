@@ -214,9 +214,9 @@ public sealed record MemoryLearnCase(
         if (await q.LoadAsync<ConversationThread>(threadId, ct) is not { Closed: false } thread) return null;
         if (await q.LoadAsync<Room>(thread.RoomId, ct) is not { Gone: false, Archived: false, People.Count: > 0 } room) return null;
         if (!AgentId.TryParse(agentName, out _) || !room.Agents.Contains(agentName)) return null;
-        if (await q.LoadAsync<AgentDefinition>(agentName, ct) is not { MemoryLearningOff: false } agent
+        if (await q.LoadAsync<AgentDefinition>(agentName, ct) is not { } agent
             || agent.OrgId != room.OrgId
-            || !agent.Tools.Contains(MemoryTools.Search))
+            || !MemoryTools.LearnsFromChats(agent))
             return null;
 
         var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
