@@ -60,7 +60,9 @@ run.
   "refresh_token", client_id}` → 200 `{"message": "success", ...}` (Codex's logout, `auth/revoke.rs`). It ends the whole
   session: afterwards the access token gets 401 `{"error": {"code": "token_revoked", ...}}` from the Codex endpoint, and
   refreshing with either the current or the previous refresh token gets **401** `{"error": {"type":
-  "invalid_request_error", "code": "refresh_token_invalidated"}}`. Removing a ChatGPT provider should call this.
+  "invalid_request_error", "code": "refresh_token_invalidated"}}`. Jeff's Codex CLI still answered after
+  this revoke (`codex exec`), so revoking our session leaves his alone. Not yet checked: whether revoking one of our
+  sessions leaves a newer session of ours alive (plan Task 8, Step 2a). Removing a ChatGPT provider should call this.
 - [x] **System prompt (5a), with the CLI's own access token, model `gpt-6-luna`:** a `role: system` input message is
   refused, **HTTP 400 "System messages are not allowed"**. Top-level `instructions` works, and so does a `role:
   developer` input message with `instructions: ""`. So the client must lift system messages into `instructions` (MEAI
