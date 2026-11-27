@@ -153,7 +153,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(108);
+        Routes.Length.ShouldBe(109);
         actual.ShouldBe(Routes);
     }
 
