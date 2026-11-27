@@ -318,8 +318,8 @@ git commit -m "Research: ChatGPT-account sign-in, refresh, models and usage-limi
 
 ### Task 8: End to end by hand (with Jeff)
 
-- [ ] **Step 1:** Run the app locally (the `run` skill / repo's dev script). Jeff signs in on the Providers page with a code.
-- [ ] **Step 2:** Point a test agent at it with a listed model; in a room, ask something that needs a tool, then a follow-up. Confirm the reply, the tool call, and that a multi-step turn's second request carried an encrypted reasoning item (log the request shape, not its content).
-- [ ] **Step 2a:** Revoke isolation (Codex round 3): sign in a second time on the same provider. After `done`, the agent still answers (the new session survived the old one's revoke) and `codex exec` in Jeff's CLI still answers. Then remove the provider and check the CLI once more. If either fails, stop and bring it to Jeff; the fallback is to drop the replacement revoke and keep only revoke-on-removal.
-- [ ] **Step 3:** Run the full .NET and Vue suites, one at a time.
+- [x] **Step 1:** Run the app locally (the `run` skill / repo's dev script). Jeff signs in on the Providers page with a code.
+- [x] **Step 2:** Point a test agent at it with a listed model; in a room, ask something that needs a tool, then a follow-up. Confirm the reply, the tool call, and that a multi-step turn's second request carried an encrypted reasoning item (log the request shape, not its content).
+- [x] **Step 2a:** Revoke isolation (Codex round 3): sign in a second time on the same provider. After `done`, the agent still answers (the new session survived the old one's revoke) and `codex exec` in Jeff's CLI still answers. Then remove the provider and check the CLI once more. If either fails, stop and bring it to Jeff; the fallback is to drop the replacement revoke and keep only revoke-on-removal.
+- [x] **Step 3:** Run the full .NET and Vue suites, one at a time.
 - [ ] **Step 4:** Push the branch, open a PR to `dev` with the facts and results. Merge and deploy are Jeff's.

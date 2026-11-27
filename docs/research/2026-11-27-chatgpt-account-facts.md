@@ -78,3 +78,20 @@ fallback printed the first 1,500 characters of a success body, which included th
 the throwaway session's access token (cut off before the signature, so not a usable token), with the account's
 identity claims. The session was revoked straight away (above), and the probe was changed to print only the shape of
 a body (keys and types, never values).
+
+## Hand check of the branch (plan Task 8, 2026-11-27, Jeff's account)
+
+Run through a throwaway harness that calls the branch's own classes (`ChatGptAuth`, `ChatGptAccounts`,
+`OpenAiCompatibleClientFactory`, `ChatGptChatClient`) on a throwaway Postgres; the web UI's passkey sign-in can't be driven
+over HTTP, and the UI and endpoints are covered by tests.
+
+- [x] Device-code sign-in through `ChatGptAuth` + `CompleteSignInAsync`: stored; plan `prolite`.
+- [x] Models listing through the factory: 10 listed models (hidden ones dropped), windows 272,000 / 500,000.
+- [x] A turn with a tool call, then the second step with the tool result: accepted, answered (`gpt-6-luna`, `gpt-6.2-sol`).
+  System prompt as `instructions` and a later system note as a developer message: accepted.
+- [x] Encrypted reasoning: `gpt-6.2-sol` returned one reasoning item (id, summary, blob); replayed on step 2 with the tool
+  history: accepted. `gpt-6-luna` returned no reasoning on that prompt (adaptive): nothing to replay, nothing breaks.
+- [x] Forced refresh (as after a 401): rotated and saved; the next turn ran on it.
+- [x] Re-sign-in on the same provider revoked the first session after the commit; the new session still answered; the
+  Codex CLI still answered.
+- [x] Removing the provider revoked its session; the Codex CLI still answered.
