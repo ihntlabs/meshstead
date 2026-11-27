@@ -5,4 +5,6 @@ namespace Meshstead.Web.Admin;
 /// characters (for keys of 12 characters or more), and whether a stored key can no longer be read.
 /// <c>Source</c> is <c>"config"</c> (set in the server's configuration, read-only here) or <c>"stored"</c>.
 /// </summary>
-public sealed record ProviderView(string Name, string Kind, string? BaseUrl, string Source, bool KeySet, string? KeyLast4, bool KeyUnreadable);
+/// <c>Account</c> is the linked ChatGPT account's email, plan and whether it needs a new sign-in; null for other kinds.
+public sealed record ProviderView(string Name, string Kind, string? BaseUrl, string Source, bool KeySet, string? KeyLast4, bool KeyUnreadable,
+    Meshstead.Providers.ChatGpt.ChatGptAccountView? Account = null);

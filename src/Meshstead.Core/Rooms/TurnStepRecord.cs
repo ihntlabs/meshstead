@@ -68,6 +68,10 @@ public sealed class TurnStepRecord
     public List<StepCall> Calls { get; set; } = [];
     /// <summary>The step's reasoning (<see cref="TurnStepDecided.Reasoning"/>): for the same turn's later steps only.</summary>
     public string? Reasoning { get; set; }
+    /// <summary>The step's encrypted reasoning (<see cref="TurnStepDecided.ReasoningItems"/>): for the same turn's later steps only.</summary>
+    public List<ReasoningItem>? ReasoningItems { get; set; }
+    /// <summary>The sign-in that produced <see cref="ReasoningItems"/> (<see cref="TurnStepDecided.ReasoningSource"/>).</summary>
+    public string? ReasoningSource { get; set; }
     /// <summary>
     /// Position in the thread stream of the event that decided the step. Ignored by Marten's
     /// own versioning: on a multi-stream document it would overwrite this with the event's global
@@ -104,6 +108,8 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     SourceTags = [.. d.SourceTags ?? []],
                     ReadPrivate = d.ReadPrivate,
                     Reasoning = d.Reasoning,
+                    ReasoningItems = d.ReasoningItems is null ? null : [.. d.ReasoningItems],
+                    ReasoningSource = d.ReasoningSource,
                     Version = e.Version,
                     Calls = [.. d.Calls.Select(c => new StepCall { CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, State = StepCallState.Running })],
                 };

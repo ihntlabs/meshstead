@@ -1,3 +1,6 @@
+using Marten;
+using Microsoft.AspNetCore.Http;
+using Meshstead.Providers.ChatGpt;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Orgs;
@@ -45,10 +48,17 @@ public static class PutProviderEndpoint
     /// (<c>[NotBody] Person caller</c>); the provider is stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>).
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
-    [WolverinePut("/api/admin/providers/{name}"), EmptyResponse]
-    public static Store<StoredProvider> Put(string name, PutProvider cmd, [Entity("name", Required = false)] StoredProvider? existing,
-        [NotBody] Person caller, ISecretProtector protector, TimeProvider clock)
+    [WolverinePut("/api/admin/providers/{name}")]
+    public static async Task<IResult> Put(string name, PutProvider cmd, [NotBody] Person caller, ISecretProtector protector, TimeProvider clock,
+        IDocumentSession session, ChatGptAccounts accounts, CancellationToken ct)
     {
+        // Decided again under the org lock: a ChatGPT sign-in may have created this name since the endpoint loaded it.
+        await accounts.LockOrgAsync(session, caller.OrgId, ct);
+        var existing = await session.LoadAsync<StoredProvider>(name, ct);
+        if (existing is { Kind: not ProviderKinds.OpenAiCompatible })
+            return Results.Problem(statusCode: 400, title: $"'{name}' is a different kind of provider.");
+        if (Key(cmd) is null && existing is null)
+            return Results.Problem(statusCode: 400, title: "A new provider needs an API key.");
         var provider = existing ?? new StoredProvider { Id = name };
         provider.OrgId = caller.OrgId;
         provider.Kind = cmd.Kind;
@@ -60,7 +70,9 @@ public static class PutProviderEndpoint
         }
         provider.UpdatedAt = clock.GetUtcNow();
         provider.UpdatedBy = caller.Id;
-        return Storage.Store(provider);
+        session.Store(provider);
+        await session.SaveChangesAsync(ct);
+        return Results.NoContent();
     }
 
     /// <summary>The key to save, or null to keep the current one.</summary>

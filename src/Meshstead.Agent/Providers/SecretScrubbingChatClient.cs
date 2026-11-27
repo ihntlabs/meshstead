@@ -88,7 +88,12 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
                 var scrubbedReasoning = SecretForms.ScrubContent(reasoning.Text ?? "", held, out n);
                 if (n == 0) return content;
                 removed += n;
-                return new TextReasoningContent(scrubbedReasoning);
+                // The encrypted part and the item id stay: only the provider can read the one, and the other is not text.
+                return new TextReasoningContent(scrubbedReasoning)
+                {
+                    ProtectedData = reasoning.ProtectedData,
+                    AdditionalProperties = reasoning.AdditionalProperties,
+                };
             case FunctionResultContent result when result.Result is not null:
                 var given = result.Result as string ?? JsonSerializer.Serialize(result.Result, AIJsonUtilities.DefaultOptions);
                 var scrubbedResult = SecretForms.ScrubContent(given, held, out n);

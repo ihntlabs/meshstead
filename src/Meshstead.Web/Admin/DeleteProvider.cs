@@ -1,3 +1,5 @@
+using Meshstead.Orgs;
+using Meshstead.Providers.ChatGpt;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -29,6 +31,15 @@ public static class DeleteProviderEndpoint
     /// <summary>Deletes a stored provider and its key. A provider an agent uses, or one set in configuration, stays.</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/providers/{name}"), EmptyResponse]
-    public static void Delete([Entity("name", Required = false)] StoredProvider? existing, IDocumentSession session) =>
+    public static async Task Delete(string name, [Entity("name", Required = false)] StoredProvider? existing, [NotBody] Person caller,
+        IDocumentSession session, ChatGptAccounts accounts, ChatGptAuth auth, ChatGptSignIns signIns, CancellationToken ct)
+    {
+        // Under the org lock, with a linked account's tokens in the same commit. The session it held is revoked only once that
+        // commit is in, so a failed commit never leaves a removed-looking provider whose account still works, or the reverse.
+        var revocation = await accounts.DeleteAsync(session, caller.OrgId, name, ct);
         session.Delete(existing!);
+        signIns.DropFor(caller.OrgId, name);
+        await session.SaveChangesAsync(ct);
+        if (revocation is not null) await auth.RevokeAsync(revocation, CancellationToken.None);
+    }
 }

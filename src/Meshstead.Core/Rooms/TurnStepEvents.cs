@@ -39,6 +39,9 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// <see cref="Reasoning"/> is what the model reasoned before a step that asked for tool calls, scrubbed of held secrets: it goes back to
 /// the model on the same turn's later steps only, and is never shown, summarised or sent on another turn. Null for every other step,
 /// for a provider that gives none, and on every event written before it existed.
+/// <see cref="ReasoningItems"/> is the same for a provider that returns its reasoning encrypted (a ChatGPT account): each item with its
+/// id, scrubbed summary and blob, and <see cref="Reasoning"/> is then null. <see cref="ReasoningSource"/> is the sign-in that produced
+/// them (<c>"{provider}:{signIn}"</c>): they go back only to that same sign-in. Both null otherwise.
 /// </summary>
 public sealed record TurnStepDecided(
     Guid TurnId,
@@ -53,7 +56,9 @@ public sealed record TurnStepDecided(
     DateTimeOffset? CallsEndBy = null,
     string? UnpostedText = null,
     bool ReadPrivate = false,
-    string? Reasoning = null) : ITurnStepEvent;
+    string? Reasoning = null,
+    List<ReasoningItem>? ReasoningItems = null,
+    string? ReasoningSource = null) : ITurnStepEvent;
 
 /// <summary>A provider call failed and will be tried again. It moves the turn's lease.</summary>
 public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string Reason, DateTimeOffset At) : ITurnStepEvent;

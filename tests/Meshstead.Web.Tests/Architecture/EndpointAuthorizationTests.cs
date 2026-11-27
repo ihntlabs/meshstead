@@ -58,6 +58,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         ["DELETE /api/admin/network/{destinationId}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/providers/{name}/chatgpt-sign-in/{signInId}"] = Audience.AdminPolicy,
+        ["POST /api/admin/providers/{name}/chatgpt-sign-in"] = Audience.AdminPolicy,
+        ["POST /api/admin/providers/{name}/chatgpt-sign-in/{signInId}/check"] = Audience.AdminPolicy,
         ["DELETE /api/admin/standing-approvals/{handle}"] = Audience.AdminPolicy,
         ["GET /api/admin/jobs"] = Audience.AdminPolicy,
         ["GET /api/admin/network"] = Audience.AdminPolicy,

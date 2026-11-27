@@ -8,6 +8,7 @@ using Meshstead.Orgs;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Providers;
+using Meshstead.Providers.ChatGpt;
 using Meshstead.Rooms;
 using Meshstead.Search;
 using Meshstead.Secrets;
@@ -78,7 +79,8 @@ public static class DecideNextHandler
         TimeProvider clock,
         Envelope envelope,
         ILogger<DecideNext> logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        ChatGptAccounts? accounts = null)
     {
         // The step's precondition, on the turn's record. Checked before the model call and again, under
         // the thread lock, by every write.
@@ -144,7 +146,7 @@ public static class DecideNextHandler
             // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside,
             // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null, encrypted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
                 usage: null, sourceTags: [], readPrivate: false, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets, org,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
@@ -158,6 +160,9 @@ public static class DecideNextHandler
         string? unposted = null;
         // What the model reasoned before a step with calls: it goes back to the model on this turn's later steps (DeepSeek's thinking mode).
         string? reasoning = null;
+        // The same from a provider that returns it encrypted (a ChatGPT account): its items, and the sign-in that may read them.
+        (List<ReasoningItem> Items, string Source)? encrypted = null;
+        string? reasoningSource = null;
         List<FunctionCallContent> calls = [];
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
@@ -267,6 +272,8 @@ public static class DecideNextHandler
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
             // so the tool-results rule is present whenever results are. The skills block closes it, and changes only when the
             // index does. The tail's time is the turn's start, the same for every step.
+            // The sign-in this prompt goes to, when the agent is on a linked ChatGPT account: its encrypted reasoning goes back only there.
+            reasoningSource = accounts is not null && await accounts.SignInIdAsync(agent.Provider, ct) is { } signIn ? $"{agent.Provider}:{signIn}" : null;
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                 ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(),
@@ -277,7 +284,7 @@ public static class DecideNextHandler
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
                 skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
-                learned: learnedLines, cards: cardEntries);
+                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
@@ -315,6 +322,7 @@ public static class DecideNextHandler
                     {
                         calls = answer.Calls;
                         reasoning = Reasoning(answer.Response);
+                        encrypted = Encrypted(answer.Response.Messages.SelectMany(m => m.Contents), reasoningSource);
                         cutOff = answer.Response.FinishReason == ChatFinishReason.Length;
                     }
                 }
@@ -340,7 +348,12 @@ public static class DecideNextHandler
                         calls = Calls(response);
                         cutOff = response.FinishReason == ChatFinishReason.Length;
                     }
-                    if (calls.Count > 0) reasoning = Reasoning(response);
+                    if (calls.Count > 0)
+                    {
+                        reasoning = Reasoning(response);
+                        // From the updates, not the assembled response: assembly can merge neighbouring fragments of different items.
+                        encrypted = Encrypted(updates.SelectMany(u => u.Contents), reasoningSource);
+                    }
                     reply = calls.Count > 0 ? null : text;
                     if (reply is null && calls.Count == 0 && !atLimit) throw new InvalidOperationException("The model returned an empty reply.");
                 }
@@ -418,7 +431,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoning, calls, cutOff, offered, agent, usage, sourceTags,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
@@ -614,6 +627,7 @@ public static class DecideNextHandler
     /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
+        (List<ReasoningItem> Items, string Source)? encrypted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
         List<string> sourceTags, bool readPrivate, bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
         OrgSnapshot org,
@@ -638,6 +652,9 @@ public static class DecideNextHandler
         }).ToList();
         // Kept scrubbed like the arguments; when the held secrets can't be listed, not kept at all.
         var keptReasoning = reasoning is null || held is null ? null : SecretForms.ScrubText(reasoning, held);
+        // Encrypted items keep their blob and id; their summaries are scrubbed like the plain reasoning.
+        var keptItems = encrypted is not { } enc || held is null ? null
+            : enc.Items.Select(i => i with { Summary = i.Summary is null ? null : SecretForms.ScrubText(i.Summary, held) }).ToList();
         var repeated = requested.GroupBy(c => c.CallId, StringComparer.Ordinal).Where(g => g.Count() > 1).Select(g => g.Key)
             .ToHashSet(StringComparer.Ordinal);
         var startBy = now + settings.ToolStartWindow;
@@ -673,7 +690,8 @@ public static class DecideNextHandler
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, sourceTags, now,
-                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate, Reasoning: keptReasoning));
+                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate, Reasoning: keptReasoning,
+                    ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source));
 
                 var open = new List<OpenCall>();
                 for (var i = 0; i < calls.Count; i++)
@@ -795,6 +813,10 @@ public static class DecideNextHandler
         using var schema = JsonDocument.Parse(tool.ParametersSchema);
         return AIFunctionFactory.CreateDeclaration(tool.Name, tool.Description, schema.RootElement.Clone());
     }
+
+    /// <summary>The encrypted reasoning items in <paramref name="contents"/>, with the sign-in that may read them; null when there are none.</summary>
+    internal static (List<ReasoningItem> Items, string Source)? Encrypted(IEnumerable<AIContent> contents, string? source) =>
+        source is not null && ReasoningAssembly.Items(contents) is { Count: > 0 } items ? (items, source) : null;
 
     /// <summary>What the model reasoned in <paramref name="response"/>, or null when the provider gave none.</summary>
     internal static string? Reasoning(ChatResponse response)

@@ -197,6 +197,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         ReadPrivate = step.ReadPrivate,
         // Only the turn being decided gets its own reasoning back: no other turn, and no other audience, is ever sent it.
         Reasoning = live ? step.Reasoning : null,
+        ReasoningItems = live && step.ReasoningItems is not null ? [.. step.ReasoningItems] : null,
+        ReasoningSource = live ? step.ReasoningSource : null,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c =>
         {

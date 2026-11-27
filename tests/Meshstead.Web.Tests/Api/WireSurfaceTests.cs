@@ -32,6 +32,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     [
         "DELETE /api/admin/network/{destinationId}",
         "DELETE /api/admin/providers/{name}",
+        "DELETE /api/admin/providers/{name}/chatgpt-sign-in/{signInId}",
         "DELETE /api/admin/standing-approvals/{handle}",
         "DELETE /api/jobs/{jobId}",
         "DELETE /api/me/git/connections/{id}",
@@ -94,6 +95,8 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/threads/{threadId}/workspaces/{reference}/file",
         "GET /api/threads/{threadId}/workspaces/{reference}/files",
         "POST /api/admin/jobs/{jobId}/pause",
+        "POST /api/admin/providers/{name}/chatgpt-sign-in",
+        "POST /api/admin/providers/{name}/chatgpt-sign-in/{signInId}/check",
         "POST /api/agents",
         "POST /api/agents/{agentId}/private-room",
         "POST /api/agents/{agentId}/skills/seen",
@@ -153,7 +156,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(109);
+        Routes.Length.ShouldBe(112);
         actual.ShouldBe(Routes);
     }
 

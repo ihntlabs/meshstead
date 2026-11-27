@@ -167,9 +167,17 @@ builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurn
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
 builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.Read(sp.GetRequiredService<IConfiguration>()),
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
-builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>()));
+builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
+    accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
+// A linked ChatGPT account: its tokens are held secrets too, kept out of prompts and tool output like keys.
+builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAuth(new HttpClient(),
+    sp.GetRequiredService<ILogger<Meshstead.Providers.ChatGpt.ChatGptAuth>>()));
+builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAccounts(sp.GetRequiredService<IDocumentStore>(),
+    sp.GetRequiredService<ISecretProtector>(), sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAuth>(), sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>());
+builder.Services.AddSingleton<Meshstead.Web.Admin.ChatGptSignIns>();
 var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
 builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
 builder.Services.AddSingleton(embeddingSettings);
@@ -269,6 +277,8 @@ builder.Services.AddMarten(sp =>
         // Read and written only by NetworkUseStore.
         opts.Schema.For<NetworkUse>().Index(n => new { n.Scope, n.ClosedAt }).Index(n => n.ClosedAt).Index(n => n.ThreadId).Index(n => n.RoomId);
         opts.Schema.For<StoredProvider>();
+        // A linked ChatGPT account's tokens, encrypted; one per org.
+        opts.Schema.For<Meshstead.Providers.ChatGpt.ChatGptAccountTokens>().UniqueIndex(t => t.OrgId);
         // The org's web search setting: one per org, loaded by the org's id. Its key is encrypted, as a stored provider's is.
         opts.Schema.For<SearchSetting>();
         // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the

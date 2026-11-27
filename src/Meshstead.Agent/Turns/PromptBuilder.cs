@@ -148,7 +148,8 @@ public static partial class PromptBuilder
         IReadOnlyList<SkillIndexLine>? skills = null,
         IReadOnlyList<string>? memories = null,
         IReadOnlyList<string>? learned = null,
-        IReadOnlyList<(string Name, IReadOnlyList<string> Lines)>? cards = null)
+        IReadOnlyList<(string Name, IReadOnlyList<string> Lines)>? cards = null,
+        string? reasoningSource = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -170,7 +171,7 @@ public static partial class PromptBuilder
         {
             if (entry.Step is { } step)
             {
-                AddStep(messages, step, live: Live(step), Name);
+                AddStep(messages, step, live: Live(step), Name, reasoningSource);
                 continue;
             }
             var m = entry.Message!;
@@ -513,7 +514,12 @@ public static partial class PromptBuilder
         !string.IsNullOrEmpty(zone) && zone.Length <= 64 && char.IsAsciiLetter(zone[0])
         && zone.All(c => char.IsAsciiLetterOrDigit(c) || c is '/' or '_' or '+' or '-');
 
-    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live, Func<PersonId, string> name)
+    /// <summary>
+    /// <paramref name="reasoningSource"/> is the sign-in this prompt goes to (<c>"{provider}:{signIn}"</c> for a ChatGPT account, else null).
+    /// A live step's encrypted reasoning goes back only to the sign-in that produced it; a step that has a source and another one is
+    /// sent no reasoning at all, so neither another account nor another provider gets a ChatGPT summary.
+    /// </summary>
+    private static void AddStep(List<ChatMessage> messages, TurnStepRecord step, bool live, Func<PersonId, string> name, string? reasoningSource)
     {
         // A gated job's first step: the harness's own job_check call, made with no model call. Shown as context (its result, in the same
         // untrusted wrapper), never as a call: a provider can refuse a tool call no model made (JobTools.IsCheckStep).
@@ -524,7 +530,12 @@ public static partial class PromptBuilder
         }
         var contents = new List<AIContent>(step.Calls.Count + 2);
         // The turn being decided gets its own reasoning back (DeepSeek's thinking mode asks for it); the reader keeps it from every other turn.
-        if (live && !string.IsNullOrEmpty(step.Reasoning)) contents.Add(new TextReasoningContent(step.Reasoning));
+        if (live && step.ReasoningSource is not null)
+        {
+            if (step.ReasoningSource == reasoningSource && step.ReasoningItems is { Count: > 0 } items)
+                contents.AddRange(Meshstead.Providers.ChatGpt.ReasoningAssembly.Contents(items));
+        }
+        else if (live && !string.IsNullOrEmpty(step.Reasoning)) contents.Add(new TextReasoningContent(step.Reasoning));
         if (!string.IsNullOrEmpty(step.Text)) contents.Add(new TextContent(step.Text));
         // A call whose result is withheld shows no arguments either: what it was asked to do (a command, a file's text)
         // can say as much as what came back. No arguments still pair with the call's result. The turn being decided
