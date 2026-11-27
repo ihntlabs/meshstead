@@ -126,4 +126,55 @@ describe('ProvidersPage', () => {
     expect(wrapper.get('[data-error]').text()).toBe('The list could not be read.')
     expect(wrapper.text()).not.toContain('deepseek') // no provider chip, not an empty list dressed up as loaded
   })
+
+  it('signs in with a device code', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const chatgpt = { name: 'chatgpt', kind: 'chatgpt-account', baseUrl: null, source: 'stored', keySet: false, keyLast4: null, keyUnreadable: false,
+        account: { email: 'person@example.test', plan: 'plus', needsSignIn: false } }
+      let listed: unknown[] = []
+      const { calls } = stubApi({
+        get 'GET /api/admin/provider-settings'() { return { status: 200, body: listed } },
+        'POST /api/admin/providers/chatgpt/chatgpt-sign-in': { status: 200, body: { signInId: 's1', userCode: 'ABCD-1234', verificationUrl: 'https://auth.openai.com/codex/device', expiresAt: '2030-01-01T00:00:00Z' } },
+        'POST /api/admin/providers/chatgpt/chatgpt-sign-in/s1/check': { status: 200, body: { state: 'done' } },
+        'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+        'GET /api/rooms': { status: 200, body: [] },
+        'GET /api/people': { status: 200, body: [] },
+        'GET /api/agents': { status: 200, body: [] },
+      })
+      const pinia = createPinia()
+      setActivePinia(pinia)
+      const wrapper = mount(ProvidersPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+      for (let i = 0; i < 4; i++) await flush()
+
+      await wrapper.get('input#provider-kind-chatgpt').setValue(true)
+      await wrapper.get('input#provider-name').setValue('chatgpt')
+      await wrapper.findAll('button').find((b) => b.text() === 'Sign in with ChatGPT')!.trigger('click')
+      for (let i = 0; i < 4; i++) await flush()
+
+      expect(wrapper.text()).toContain('ABCD-1234')
+      expect(wrapper.find('a[href="https://auth.openai.com/codex/device"]').exists()).toBe(true)
+      expect(wrapper.text()).toContain('Waiting for you to approve')
+
+      listed = [chatgpt]
+      await vi.advanceTimersByTimeAsync(5000)
+      for (let i = 0; i < 6; i++) await flush()
+
+      expect(calls).toContain('POST /api/admin/providers/chatgpt/chatgpt-sign-in/s1/check')
+      expect(wrapper.text()).toContain('Signed in as person@example.test · Plus')
+      expect(wrapper.text()).not.toContain('Waiting for you to approve')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('shows a lost sign-in', async () => {
+    const lost = { name: 'chatgpt', kind: 'chatgpt-account', baseUrl: null, source: 'stored', keySet: false, keyLast4: null, keyUnreadable: false,
+      account: { email: 'person@example.test', plan: 'plus', needsSignIn: true } }
+    const { wrapper } = await mountPage([lost])
+
+    expect(wrapper.text()).toContain('Signed out. Sign in again to keep using it.')
+    expect(wrapper.findAll('button').some((b) => b.text() === 'Sign in again')).toBe(true)
+    expect(wrapper.find('input#provider-key').exists()).toBe(false)
+  })
 })

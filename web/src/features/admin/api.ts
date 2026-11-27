@@ -23,6 +23,14 @@ export const listProviderSettings = () => api<ProviderSetting[]>('/api/admin/pro
 export const saveProvider = (name: string, input: { kind: string; baseUrl: string | null; apiKey: string | null }) =>
   api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'PUT', body: input })
 export const deleteProvider = (name: string) => api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'DELETE' })
+/** A ChatGPT sign-in in progress: the code the admin types at `verificationUrl`. The server holds it and asks OpenAI; the page only asks the server. */
+export type ChatGptSignIn = { signInId: string; userCode: string; verificationUrl: string; expiresAt: string }
+export type ChatGptSignInState = { state: 'waiting' | 'done' | 'expired' | 'refused'; title?: string | null }
+const signInPath = (name: string) => `/api/admin/providers/${encodeURIComponent(name)}/chatgpt-sign-in`
+export const startChatGptSignIn = (name: string) => api<ChatGptSignIn>(signInPath(name), { method: 'POST' })
+export const pollChatGptSignIn = (name: string, id: string) =>
+  api<ChatGptSignInState>(`${signInPath(name)}/${encodeURIComponent(id)}/check`, { method: 'POST' })
+export const cancelChatGptSignIn = (name: string, id: string) => api(`${signInPath(name)}/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const createAgent = (id: string, input: AgentInput) => api('/api/agents', { method: 'POST', body: { id, ...input } })
 export const updateAgent = (id: string, input: AgentInput) => api(`/api/agents/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 
