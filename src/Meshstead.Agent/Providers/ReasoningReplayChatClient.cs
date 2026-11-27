@@ -25,7 +25,8 @@ public sealed class ReasoningReplayChatClient(IChatClient inner) : DelegatingCha
 
     private static string? Reasoning(AIChatMessage m)
     {
-        var text = string.Concat(m.Contents.OfType<TextReasoningContent>().Select(r => r.Text));
+        // Encrypted reasoning belongs to the account that produced it: never replayed as another provider's plain reasoning.
+        var text = string.Concat(m.Contents.OfType<TextReasoningContent>().Where(r => r.ProtectedData is null).Select(r => r.Text));
         return string.IsNullOrEmpty(text) ? null : text;
     }
 

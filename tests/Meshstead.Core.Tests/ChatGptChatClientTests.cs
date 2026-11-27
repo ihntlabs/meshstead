@@ -122,6 +122,65 @@ public class ChatGptChatClientTests
             .Any(i => i.TryGetProperty("type", out var t) && t.GetString() == "reasoning").ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task Two_reasoning_items_stay_apart()
+    {
+        var fake = new FakeCodex(Ok([.. TwoReasoningItems, .. CallThenComplete]));
+        var updates = new List<ChatResponseUpdate>();
+        await foreach (var u in new ChatGptChatClient("m", (_, _) => Task.FromResult(new ChatGptCredential(Access, Account, Guid.NewGuid())), new HttpClient(fake))
+                           .GetStreamingResponseAsync([new ChatMessage(ChatRole.User, "hi")]))
+            updates.Add(u);
+
+        var items = ReasoningAssembly.Items(updates.SelectMany(u => u.Contents));
+        items.Select(r => (r.Id, r.Summary, r.Encrypted)).ShouldBe([("rs_a", "think a", "blob-a"), ("rs_b", "think b", "blob-b")]);
+
+        // A whole response (an optional turn's) keeps them apart too.
+        var whole = await Client(new FakeCodex(Ok([.. TwoReasoningItems, .. CallThenComplete]))).GetResponseAsync([new ChatMessage(ChatRole.User, "hi")]);
+        ReasoningAssembly.Items(whole.Messages.SelectMany(m => m.Contents)).ShouldBe(items);
+    }
+
+    [Fact]
+    public async Task Second_request_carries_the_reasoning_items()
+    {
+        var fake = new FakeCodex(Ok(TextEvents("ok")));
+        List<AIContent> said = [.. ReasoningAssembly.Contents([new("rs_a", "think a", "blob-a"), new("rs_b", "think b", "blob-b")])];
+        said.Add(new FunctionCallContent("call_1", "terminal", new Dictionary<string, object?> { ["command"] = "ls" }));
+        await Client(fake).GetResponseAsync(
+        [
+            new(ChatRole.User, "hi"),
+            new(ChatRole.Assistant, said),
+            new(ChatRole.Tool, [new FunctionResultContent("call_1", "exit code 0")]),
+        ]);
+
+        var reasoning = fake.Requests[0].Body.RootElement.GetProperty("input").EnumerateArray()
+            .Where(i => i.TryGetProperty("type", out var t) && t.GetString() == "reasoning").ToList();
+        reasoning.Select(r => r.GetProperty("encrypted_content").GetString()).ShouldBe(["blob-a", "blob-b"]);
+        reasoning.Select(r => r.GetProperty("id").GetString()).ShouldBe(["rs_a", "rs_b"]);
+    }
+
+    private static readonly string[] TwoReasoningItems =
+    [
+        RespEvent("response.created", 0, Response("in_progress")),
+        .. Reasoning(1, 0, "rs_a", "think a", "blob-a"),
+        .. Reasoning(6, 1, "rs_b", "think b", "blob-b"),
+    ];
+
+    private static string[] Reasoning(int seq, int index, string id, string summary, string blob) =>
+    [
+        $$$"""{"type":"response.output_item.added","sequence_number":{{{seq}}},"output_index":{{{index}}},"item":{"type":"reasoning","id":"{{{id}}}","summary":[]}}""",
+        $$$"""{"type":"response.reasoning_summary_part.added","sequence_number":{{{seq + 1}}},"item_id":"{{{id}}}","output_index":{{{index}}},"summary_index":0,"part":{"type":"summary_text","text":""}}""",
+        $$$"""{"type":"response.reasoning_summary_text.delta","sequence_number":{{{seq + 2}}},"item_id":"{{{id}}}","output_index":{{{index}}},"summary_index":0,"delta":"{{{summary}}}"}""",
+        $$$"""{"type":"response.reasoning_summary_text.done","sequence_number":{{{seq + 3}}},"item_id":"{{{id}}}","output_index":{{{index}}},"summary_index":0,"text":"{{{summary}}}"}""",
+        $$$"""{"type":"response.output_item.done","sequence_number":{{{seq + 4}}},"output_index":{{{index}}},"item":{"type":"reasoning","id":"{{{id}}}","summary":[{"type":"summary_text","text":"{{{summary}}}"}],"encrypted_content":"{{{blob}}}"}}""",
+    ];
+
+    private static readonly string[] CallThenComplete =
+    [
+        """{"type":"response.output_item.added","sequence_number":11,"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"terminal","arguments":"","status":"in_progress"}}""",
+        """{"type":"response.output_item.done","sequence_number":12,"output_index":2,"item":{"type":"function_call","id":"fc_1","call_id":"c1","name":"terminal","arguments":"{}","status":"completed"}}""",
+        RespEvent("response.completed", 13, Response("completed")),
+    ];
+
     // ---- canned endpoint ----
 
     private static IChatClient Client(FakeCodex fake) =>

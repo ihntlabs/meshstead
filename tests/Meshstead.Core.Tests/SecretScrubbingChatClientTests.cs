@@ -31,6 +31,25 @@ public class SecretScrubbingChatClientTests
         sent[1].Text.ShouldBe(SecretForms.Removed, "the control: the same text as a message, by an answer's views");
     }
 
+    [Fact]
+    public async Task Scrubbing_reasoning_keeps_its_encrypted_part()
+    {
+        var inner = new Recording();
+        var client = SecretScrubbingChatClient.Wrap(inner, [new Held(Token)], NullLogger.Instance);
+        var reasoning = new TextReasoningContent($"the token is {Token}")
+        {
+            ProtectedData = "blob",
+            AdditionalProperties = new AdditionalPropertiesDictionary { ["reasoningItemId"] = "rs_a" },
+        };
+
+        await client.GetResponseAsync([new ChatMessage(ChatRole.Assistant, [reasoning, new FunctionCallContent("c1", "t")])]);
+
+        var sent = inner.Sent.ShouldNotBeNull()[0].Contents.OfType<TextReasoningContent>().Single();
+        sent.Text.ShouldNotContain(Token);
+        sent.ProtectedData.ShouldBe("blob");
+        sent.AdditionalProperties!["reasoningItemId"].ShouldBe("rs_a");
+    }
+
     private sealed class Held(string secret) : IKnownSecrets
     {
         public Task<IReadOnlyList<string>> ListAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<string>>([secret]);

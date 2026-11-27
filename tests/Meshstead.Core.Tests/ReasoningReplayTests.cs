@@ -30,6 +30,19 @@ public class ReasoningReplayTests
         Assistant(handler).TryGetProperty("reasoning_content", out _).ShouldBeFalse();
     }
 
+    [Fact]
+    public async Task Encrypted_reasoning_is_not_replayed_to_deepseek()
+    {
+        var (client, handler) = await ClientAsync();
+        await client.GetResponseAsync(
+        [
+            new(ChatRole.User, "is podman there?"),
+            new(ChatRole.Assistant, [new TextReasoningContent("s") { ProtectedData = "blob" }, new FunctionCallContent("c1", "terminal", new Dictionary<string, object?> { ["command"] = "ls" })]),
+            new(ChatRole.Tool, [new FunctionResultContent("c1", "exit code 0")]),
+        ], new ChatOptions { Tools = [Terminal] });
+        Assistant(handler).TryGetProperty("reasoning_content", out _).ShouldBeFalse();
+    }
+
     private static readonly AITool Terminal = AIFunctionFactory.Create((string command) => command, "terminal");
 
     private static List<ChatMessage> History(bool withReasoning)

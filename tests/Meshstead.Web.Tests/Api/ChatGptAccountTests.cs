@@ -294,21 +294,26 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task A_turn_runs_on_the_chatgpt_account()
     {
         var fam = await FamilyOnTheAccountAsync();
-        var calls = 0;
+        var bodies = new ConcurrentQueue<string>();
         string? authorization = null;
         f.Provider.Handle(async (request, ct) =>
         {
             if (request.RequestUri!.AbsolutePath.EndsWith("/models", StringComparison.Ordinal)) return Codex.Json(Codex.Listing);
             authorization = request.Headers.Authorization?.Parameter;
-            await request.Content!.ReadAsStringAsync(ct);
-            return Interlocked.Increment(ref calls) == 1 ? Codex.Sse(Codex.ToolCall("echo_tool", """{"text":"hi"}""")) : Codex.Sse(Codex.Text("all done"));
+            bodies.Enqueue(await request.Content!.ReadAsStringAsync(ct));
+            return bodies.Count == 1 ? Codex.Sse(Codex.ToolCall("echo_tool", """{"text":"hi"}""", reasoning: ("rs_a", "think a", "blob-a"))) : Codex.Sse(Codex.Text("all done"));
         });
 
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
 
         (await f.AgentMessagesAsync(fam.PJThread)).Last().Text.ShouldBe("all done");
-        calls.ShouldBe(2);
+        bodies.Count.ShouldBe(2);
         authorization.ShouldBe(auth.Issued.Single().Access);
+        // The first step's encrypted reasoning, stored with the step, went back on the second step's request.
+        var replayed = JsonDocument.Parse(bodies.Last()).RootElement.GetProperty("input").EnumerateArray()
+            .Where(i => i.TryGetProperty("type", out var type) && type.GetString() == "reasoning").ShouldHaveSingleItem();
+        replayed.GetProperty("encrypted_content").GetString().ShouldBe("blob-a");
+        replayed.GetProperty("id").GetString().ShouldBe("rs_a");
     }
 
     [Fact]
@@ -375,16 +380,24 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
             Event("response.completed", 4, $"\"response\":{Response("completed")}"),
         ];
 
-        public static string[] ToolCall(string name, string arguments)
+        public static string[] ToolCall(string name, string arguments, (string Id, string Summary, string Blob)? reasoning = null)
         {
             var item = JsonSerializer.Serialize(new { type = "function_call", id = "fc_1", call_id = "call_1", name, arguments, status = "completed" });
-            return
-            [
-                Event("response.created", 0, $"\"response\":{Response("in_progress")}"),
-                Event("response.output_item.added", 1, $"\"output_index\":0,\"item\":{item}"),
-                Event("response.output_item.done", 2, $"\"output_index\":0,\"item\":{item}"),
-                Event("response.completed", 3, $"\"response\":{Response("completed")}"),
-            ];
+            List<string> events = [Event("response.created", 0, $"\"response\":{Response("in_progress")}")];
+            var index = 0;
+            if (reasoning is { } r)
+            {
+                var added = JsonSerializer.Serialize(new { type = "reasoning", id = r.Id, summary = Array.Empty<object>() });
+                var done = JsonSerializer.Serialize(new { type = "reasoning", id = r.Id, summary = new[] { new { type = "summary_text", text = r.Summary } }, encrypted_content = r.Blob });
+                events.Add(Event("response.output_item.added", 1, $"\"output_index\":0,\"item\":{added}"));
+                events.Add(Event("response.reasoning_summary_text.delta", 2, $"\"item_id\":\"{r.Id}\",\"output_index\":0,\"summary_index\":0,\"delta\":{JsonSerializer.Serialize(r.Summary)}"));
+                events.Add(Event("response.output_item.done", 3, $"\"output_index\":0,\"item\":{done}"));
+                index = 1;
+            }
+            events.Add(Event("response.output_item.added", 4, $"\"output_index\":{index},\"item\":{item}"));
+            events.Add(Event("response.output_item.done", 5, $"\"output_index\":{index},\"item\":{item}"));
+            events.Add(Event("response.completed", 6, $"\"response\":{Response("completed")}"));
+            return [.. events];
         }
 
         public static HttpResponseMessage Sse(string[] events)

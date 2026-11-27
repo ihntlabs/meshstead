@@ -1267,6 +1267,38 @@ public class PromptBuilderTests
     private static string ResultText(ChatMessage m) => m.Contents.ShouldHaveSingleItem().ShouldBeOfType<FunctionResultContent>().Result.ShouldBeOfType<string>();
 
     [Fact]
+    public void Live_turn_gets_its_encrypted_reasoning_back()
+    {
+        var (ctx, trigger, step) = ReasoningStep();
+        var prompt = PromptBuilder.Build(ctx, Jules, Names, [trigger], steps: [step], toolsOffered: true, reasoningSource: "chatgpt:S");
+
+        var reasoning = prompt[2].Contents.OfType<TextReasoningContent>().ToList();
+        reasoning.Select(r => (r.Text, r.ProtectedData, r.AdditionalProperties?["reasoningItemId"] as string))
+            .ShouldBe([("think a", "blob-a", "rs_a"), ("think b", "blob-b", "rs_b")]);
+    }
+
+    [Fact]
+    public void Encrypted_reasoning_is_not_sent_to_another_provider()
+    {
+        var (ctx, trigger, step) = ReasoningStep();
+        foreach (var current in new[] { null, "chatgpt:T" })
+            PromptBuilder.Build(ctx, Jules, Names, [trigger], steps: [step], toolsOffered: true, reasoningSource: current)[2]
+                .Contents.OfType<TextReasoningContent>().ShouldBeEmpty();
+    }
+
+    /// <summary>A live step that reasoned twice on a ChatGPT sign-in <c>S</c> (its plain reasoning is null, as such a step stores it).</summary>
+    private static (TurnContext, MessageRecord, TurnStepRecord) ReasoningStep()
+    {
+        var ctx = Ctx(Jeff, Jeff);
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var step = Step(trigger, "jules", 1, Done("c1", "out-1"));
+        step.TurnId = ctx.Turn.Value;
+        step.ReasoningItems = [new ReasoningItem("rs_a", "think a", "blob-a"), new ReasoningItem("rs_b", "think b", "blob-b")];
+        step.ReasoningSource = "chatgpt:S";
+        return (ctx, trigger, step);
+    }
+
+    [Fact]
     public void a_step_is_an_assistant_call_followed_by_a_tool_result_for_each_call()
     {
         var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "echo twice");
