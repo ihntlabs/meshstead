@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests;
@@ -70,12 +71,14 @@ public class HtmlTextTests
     [Fact]
     public void a_hostile_page_of_unclosed_anchor_tags_is_read_quickly()
     {
-        var html = string.Concat(Enumerable.Repeat("<a ", 500_000)); // 2,000,000 characters
+        // A coarse speed check on a hostile page: idle it takes 0.1–2.4 s (the first run is the slow one), and the limit leaves
+        // room for a busy machine. It guards no one regex option; a backtracking StartTag was measured no slower on this page.
+        var html = string.Concat(Enumerable.Repeat("<a ", 500_000)); // 1,500,000 characters
         var page = new Uri("https://x.example/");
 
-        var started = DateTimeOffset.UtcNow;
+        var clock = Stopwatch.StartNew();
         var links = HtmlText.Links(html, page);
-        (DateTimeOffset.UtcNow - started).ShouldBeLessThan(TimeSpan.FromSeconds(1));
+        clock.Elapsed.ShouldBeLessThan(TimeSpan.FromSeconds(10));
 
         links.ShouldBeEmpty();
     }
