@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `86dfcdc` (learned memory with recall, people cards, meaning-based search and the Settings list, PR #213; off the record, PR #212; the learner on thinking-mode providers, PR #214; and everything below). All of it is live (deploy 28).
+- Code on origin/dev: `4ed4fc5` (turns that loop and a Stop button, PR #222; the specifics check under load, PR #221; memory round 2, PRs #215-#220; and everything below). All of it is live (deploy 33).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -170,6 +170,27 @@ Updated at each deploy by whoever deploys.
   `/srv/porchlight/backups/meshstead-pre-86dfcdc.dump` (350 entries). Checked: `/` and `/healthz` 200, `/api/rooms` and
   `/api/me/learned` 401, restarts 0, dead letters 0, no core errors. Then live: a quiet private chat with bill learned 4 facts
   (embedded, marked about the owner) and the owner saw them recalled in a new conversation.
+- 2026-11-26 deploys 29-32 (Claude, core only each; recorded after the fact from the rollback artefacts; each PR body has its
+  suite runs, and each deploy passed the routine's smoke list):
+  - 29: `17ae2ac` (learning waits at most so long, PR #216; rooms that share people, PR #217). Rollback `meshstead:86dfcdc`,
+    `~/rollback/porchlight-86dfcdc`, `backups/meshstead-pre-17ae2ac.dump`.
+  - 30: `617fa32` (how far a memory reaches, PR #218). Rollback `meshstead:17ae2ac`, `~/rollback/porchlight-17ae2ac`,
+    `backups/meshstead-pre-617fa32.dump`.
+  - 31: `cb3d986` (facts kept after a delete, PR #219). Rollback `meshstead:617fa32`, `~/rollback/porchlight-617fa32`,
+    `backups/meshstead-pre-cb3d986.dump`.
+  - 32: `7e65698` (one memory page, PR #220). Rollback `meshstead:cb3d986`, `~/rollback/porchlight-cb3d986`,
+    `backups/meshstead-pre-7e65698.dump` (350 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`,
+    `/api/me/known` 401, restarts 0, dead letters 0.
+- 2026-11-26 deploy 33: revision `4ed4fc5` (turns that loop: reasoning back within a turn, narration vs reply, a Stop button,
+  PR #222; a busy host no longer adds specifics findings to a large clean file, PR #221). Core only. On the deployed tree: Core
+  2490/2490, Web 3062/3062, Vue 771/776 with 5 load failures (load average 27) in files the change does not touch, all 122 of
+  those passing alone. Rollback: `meshstead:7e65698` (sandbox tagged too), `~/rollback/porchlight-7e65698`,
+  `backups/meshstead-pre-4ed4fc5.dump` (350 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs`, `/api/me/known`
+  and the new stop route 401, restarts 0, dead letters 0; the only log line, `libgssapi_krb5.so.2` missing, is the database
+  driver probing for Kerberos and the old image lacks it too. Live, as the test member "Claude-y" (an Admin invited for live
+  checks) in the archived room "Stop test (Claude)": scout (deepseek-flash) ran a three-tool turn one call at a time and replied
+  once, DeepSeek accepting the replayed `reasoning_content` (no 400); then a `list_clear` card was stopped: the card was
+  withdrawn ("stopped"), no further model call, the turn passed `stopped`, and a second Stop was a 204 no-op.
 - 2026-11-25 after deploy 26: revision `5e8f597` (memory per agent, PR #208; what the skills check found, editing a skill and the name
   rule, PR #209; what sharing a skill does, PR #210; records, PR #207). Core only; no file under `deploy/` or of the sandbox changed,
   and the sandbox was not restarted. On `5e8f597`: Core 2481, Web 3006, Vue 759; Sandbox, MicroVm and Containers not run. Rollback:
