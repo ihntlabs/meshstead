@@ -171,7 +171,7 @@ Updated at each deploy by whoever deploys.
   `/api/me/learned` 401, restarts 0, dead letters 0, no core errors. Then live: a quiet private chat with bill learned 4 facts
   (embedded, marked about the owner) and the owner saw them recalled in a new conversation.
 - 2026-11-26 deploys 29-32 (Claude, core only each; recorded after the fact from the rollback artefacts; each PR body has its
-  suite runs, and each deploy passed the routine's smoke list):
+  suite runs; each followed the deploy routine):
   - 29: `17ae2ac` (learning waits at most so long, PR #216; rooms that share people, PR #217). Rollback `meshstead:86dfcdc`,
     `~/rollback/porchlight-86dfcdc`, `backups/meshstead-pre-17ae2ac.dump`.
   - 30: `617fa32` (how far a memory reaches, PR #218). Rollback `meshstead:17ae2ac`, `~/rollback/porchlight-17ae2ac`,
