@@ -111,6 +111,18 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_rotated_token_is_kept_even_when_the_new_id_token_is_odd()
+    {
+        // OpenAI has used up the old refresh token by now: nothing after its answer may stop the new one being saved.
+        var accounts = Accounts();
+        await SeedAsync(accounts, expiresIn: TimeSpan.FromMinutes(1));
+        auth.RefreshIdWithoutAccount = true;
+        (await accounts.CredentialAsync(Name, null, default)).AccessToken.ShouldBe(auth.Issued.Last().Access);
+        (await Accounts().CredentialAsync(Name, null, default)).AccessToken.ShouldBe(auth.Issued.Last().Access);
+        auth.Refreshes.ShouldBe(1);
+    }
+
+    [Fact]
     public async Task Tokens_are_never_stored_or_logged_in_the_clear()
     {
         var accounts = Accounts();
@@ -227,6 +239,40 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
         await SignInAsync(admin, Name);
         auth.Revoked.ShouldBe([first]);
         (await f.Host.Services.GetRequiredService<ChatGptAccounts>().CredentialAsync(Name, null, default)).AccessToken.ShouldBe(auth.Issued.Last().Access);
+    }
+
+    [Fact]
+    public async Task Another_admin_cannot_check_or_cancel_a_sign_in()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        var other = (await f.AddPersonAsync(admin, "Amanda", Meshstead.Orgs.OrgRole.Admin)).PersonId;
+        var started = await StartAsync(admin, Name);
+        var id = started.GetProperty("signInId").GetString();
+        await f.Host.Scenario(s => { s.AsPerson(other); s.Post.Url($"/api/admin/providers/{Name}/chatgpt-sign-in/{id}/check"); s.StatusCodeShouldBe(404); });
+        await f.Host.Scenario(s => { s.AsPerson(other); s.Delete.Url($"/api/admin/providers/{Name}/chatgpt-sign-in/{id}"); s.StatusCodeShouldBe(404); });
+        (await CheckAsync(admin, Name, started)).ShouldBe("waiting"); // still the first admin's
+    }
+
+    [Fact]
+    public async Task Reasoning_without_its_blob_is_not_kept_as_plain_reasoning()
+    {
+        var fam = await FamilyOnTheAccountAsync();
+        var first = true;
+        f.Provider.Handle(async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/models", StringComparison.Ordinal)) return Codex.Json(Codex.Listing);
+            await request.Content!.ReadAsStringAsync(ct);
+            if (!first) return Codex.Sse(Codex.Text("all done"));
+            first = false;
+            return Codex.Sse(Codex.ToolCall("echo_tool", """{"text":"hi"}""", reasoning: ("rs_a", "a plain summary", null)));
+        });
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hello");
+
+        await using var q = Store.QuerySession();
+        var step = await q.Query<Meshstead.Rooms.TurnStepRecord>().Where(s => s.ThreadId == fam.PJThread && s.Step == 1).SingleAsync();
+        step.Reasoning.ShouldBeNull(); // a ChatGPT summary never goes to another provider as plain reasoning
+        step.ReasoningItems.ShouldBeNull();
     }
 
     [Fact]
@@ -380,7 +426,7 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
             Event("response.completed", 4, $"\"response\":{Response("completed")}"),
         ];
 
-        public static string[] ToolCall(string name, string arguments, (string Id, string Summary, string Blob)? reasoning = null)
+        public static string[] ToolCall(string name, string arguments, (string Id, string Summary, string? Blob)? reasoning = null)
         {
             var item = JsonSerializer.Serialize(new { type = "function_call", id = "fc_1", call_id = "call_1", name, arguments, status = "completed" });
             List<string> events = [Event("response.created", 0, $"\"response\":{Response("in_progress")}")];

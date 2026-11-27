@@ -22,6 +22,9 @@ public sealed class ChatGptAccounts(IDocumentStore store, ISecretProtector prote
     /// <summary>The longest a refresh may take once the lock is held, whatever the caller does.</summary>
     public static readonly TimeSpan RefreshBound = TimeSpan.FromSeconds(30);
 
+    /// <summary>How long the save after a refresh may take, counted from OpenAI's answer.</summary>
+    public static readonly TimeSpan CommitBound = TimeSpan.FromSeconds(15);
+
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> gates = new();
 
     /// <summary>
@@ -60,18 +63,31 @@ public sealed class ChatGptAccounts(IDocumentStore store, ISecretProtector prote
                 throw new ProviderException("ChatGPT sign-in: refresh failed (no answer)", ErrorDecision.Retry, null);
             }
 
+            // The commit gets its own deadline: a slow answer from OpenAI must not leave no time to save what it rotated.
+            using var commit = new CancellationTokenSource(CommitBound);
             if (fresh is null)
             {
                 current.NeedsSignIn = true;
                 current.UpdatedAt = clock.GetUtcNow();
                 session.Store(current);
-                await session.SaveChangesAsync(bound.Token);
+                await session.SaveChangesAsync(commit.Token);
                 throw Lost();
             }
 
             var access = fresh.AccessToken ?? held.Access;
             var id = fresh.IdToken ?? held.Id;
-            var signedIn = fresh.IdToken is null ? null : SignedIn.FromTokens(access, fresh.RefreshToken ?? held.Refresh, id);
+            // Read leniently: the old refresh token is spent, so an odd id token must not stop the new tokens being saved.
+            SignedIn? signedIn = null;
+            if (fresh.IdToken is not null)
+            {
+                try
+                {
+                    signedIn = SignedIn.FromTokens(access, fresh.RefreshToken ?? held.Refresh, id);
+                }
+                catch (ProviderException)
+                {
+                }
+            }
             var next = held with
             {
                 Access = access,
@@ -85,7 +101,7 @@ public sealed class ChatGptAccounts(IDocumentStore store, ISecretProtector prote
             current.Revision = Guid.NewGuid();
             current.UpdatedAt = clock.GetUtcNow();
             session.Store(current);
-            await session.SaveChangesAsync(bound.Token);
+            await session.SaveChangesAsync(commit.Token);
             return Credential(current, next);
         }
         finally

@@ -431,7 +431,7 @@ public static class DecideNextHandler
 
         if (calls.Count > 0)
         {
-            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, encrypted is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage, sourceTags,
+            await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage, sourceTags,
                 readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;

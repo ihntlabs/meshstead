@@ -15,6 +15,8 @@ public sealed class TestChatGptAuth : HttpMessageHandler
     public int Refreshes;
     public TimeSpan RefreshDelay;
     public bool Refuse;
+    /// <summary>A refresh answers with an id token that names no ChatGPT account.</summary>
+    public bool RefreshIdWithoutAccount;
     public (int Status, string Quote)? FailWith;
     /// <summary>The person has approved the device code: the next poll answers with an authorization code.</summary>
     public bool Approved;
@@ -37,6 +39,7 @@ public sealed class TestChatGptAuth : HttpMessageHandler
         Refuse = false;
         FailWith = null;
         Approved = false;
+        RefreshIdWithoutAccount = false;
         RevokeStatus = 200;
         OnRevoke = null;
         RefreshArrived = NewSignal();
@@ -53,7 +56,7 @@ public sealed class TestChatGptAuth : HttpMessageHandler
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private (string, string, string) Tokens(TimeSpan expiresIn)
+    private (string, string, string) Tokens(TimeSpan expiresIn, bool withAccount = true)
     {
         var i = Interlocked.Increment(ref n);
         var exp = DateTimeOffset.UtcNow.Add(expiresIn).ToUnixTimeSeconds();
@@ -63,7 +66,9 @@ public sealed class TestChatGptAuth : HttpMessageHandler
             ["email"] = "person@example.test",
             ["exp"] = exp,
             ["n"] = i,
-            ["https://api.openai.com/auth"] = new Dictionary<string, object> { ["chatgpt_plan_type"] = "plus", ["chatgpt_account_id"] = $"acct-test-{i:D6}" },
+            ["https://api.openai.com/auth"] = withAccount
+                ? new Dictionary<string, object> { ["chatgpt_plan_type"] = "plus", ["chatgpt_account_id"] = $"acct-test-{i:D6}" }
+                : new Dictionary<string, object> { ["chatgpt_plan_type"] = "plus" },
         });
         return (access, $"refresh-token-test-{i:D6}-{Guid.NewGuid():N}", id);
     }
@@ -112,7 +117,7 @@ public sealed class TestChatGptAuth : HttpMessageHandler
                 RefreshArrived.TrySetResult();
                 if (RefreshDelay > TimeSpan.Zero) await Task.Delay(RefreshDelay, ct); // a cancelled request aborts here
                 if (Refuse) return Json(HttpStatusCode.Unauthorized, """{"error":{"type":"invalid_request_error","code":"refresh_token_invalidated","message":"no"}}""");
-                var (access, refresh, id) = Tokens(TimeSpan.FromDays(10));
+                var (access, refresh, id) = Tokens(TimeSpan.FromDays(10), withAccount: !RefreshIdWithoutAccount);
                 issued.Enqueue((access, refresh, id));
                 return Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { access_token = access, refresh_token = refresh, id_token = id, expires_in = 864000 }));
             }
