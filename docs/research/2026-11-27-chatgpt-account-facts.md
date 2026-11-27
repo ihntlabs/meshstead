@@ -43,11 +43,36 @@ run.
   `insufficient_quota`, `usage_not_included`, `server_is_overloaded`. The CLI does not look for `usage_limit_reached`
   inside a stream, so the plan's in-stream check is a safety net, not a known shape.
 
-## Live checks
+## Live checks (2026-11-27, Jeff's account, a throwaway device-code session, since revoked)
 
-- [ ] Device-code sign-in end to end; does the Codex CLI stay signed in?
-- [ ] Models listing.
-- [ ] One refresh; the old refresh token is refused afterwards.
-- [ ] Refused refresh after revoking this session.
-- [ ] System prompt as a system message vs `instructions`.
-- [ ] Reasoning replay with and without the item id.
+- [x] **Device-code sign-in end to end; the Codex CLI stays signed in.** The start answer also has `expires_at`. A
+  Cloudflare 503 (`cf_service_unavailable`) can come back while polling: treat any 5xx as still waiting. Exchange
+  answer keys: `access_token`, `earliest_refresh_at`, `expires_in`, `id_token`, `refresh_token`, `scope`,
+  `token_type`. Access token lifetime about **10 days** (864,000 s). Claims as above; plan seen: `prolite`. After the
+  second sign-in, `codex login status` and a prompt in the CLI still worked.
+- [x] **Models listing:** 200, 12 models. `visibility` is `list` or `hide`; `effective_context_window_percent` was
+  absent on every item (treat absent as 100). Context windows 272,000 or 500,000.
+- [x] **One refresh rotates the refresh token** (new value, same answer keys as the exchange).
+- [x] **Reusing the previous refresh token right after a refresh was *accepted* (200, a fresh pair).** So there is a
+  grace window for reuse, contrary to what `refresh_token_reused` suggests. Don't depend on it: the single-flight
+  refresh design stays, and the window just makes a lost race less harmful.
+- [x] **Revoke:** `POST https://auth.openai.com/oauth/revoke`, JSON `{token: <refresh>, token_type_hint:
+  "refresh_token", client_id}` → 200 `{"message": "success", ...}` (Codex's logout, `auth/revoke.rs`). It ends the whole
+  session: afterwards the access token gets 401 `{"error": {"code": "token_revoked", ...}}` from the Codex endpoint, and
+  refreshing with either the current or the previous refresh token gets **401** `{"error": {"type":
+  "invalid_request_error", "code": "refresh_token_invalidated"}}`. Removing a ChatGPT provider should call this.
+- [x] **System prompt (5a), with the CLI's own access token, model `gpt-6-luna`:** a `role: system` input message is
+  refused, **HTTP 400 "System messages are not allowed"**. Top-level `instructions` works, and so does a `role:
+  developer` input message with `instructions: ""`. So the client must lift system messages into `instructions` (MEAI
+  sends them as input items).
+- [x] **Reasoning replay (5b), `store: false`, `include: ["reasoning.encrypted_content"]`:** replaying the reasoning
+  item with its `id` and `encrypted_content` is accepted, and so is replaying it without the `id`. Whether the model
+  "remembers" across the replay was noisy over three runs (recall seen once with the id and once without), so recall
+  can't choose between the two; keep the id, as Codex and MEAI do. A trivial prompt sometimes returns no reasoning item
+  at all, so the zero-item case is normal.
+
+The probe that ran these is throwaway and not committed. One slip during the checks: on the reuse call, the probe's
+fallback printed the first 1,500 characters of a success body, which included the header and part of the payload of
+the throwaway session's access token (cut off before the signature, so not a usable token), with the account's
+identity claims. The session was revoked straight away (above), and the probe was changed to print only the shape of
+a body (keys and types, never values).
