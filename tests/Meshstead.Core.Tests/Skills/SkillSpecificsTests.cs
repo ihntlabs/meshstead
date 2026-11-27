@@ -257,10 +257,12 @@ public class SkillSpecificsTests
     [Fact]
     public void one_text_many_times_over_is_one_match_and_no_more_are_looked_at()
     {
-        var file = LargeLog();
+        // Fifty of the same, then a different address as the fifty-first: past the cap, so it is not looked at.
+        var file = new SkillFile("references/log.md",
+            string.Concat(Enumerable.Repeat("bob@example.com\n", 50)) + "eve@example.com\n" + string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)));
 
         SkillSpecifics.Matches("", "", "", [file], [], "tidy-steps")
-            .ShouldBe([new SpecificMatch(SpecificKind.Email, "references/log.md", "bob@example.com")], "eve is past the first fifty looks");
+            .ShouldBe([new SpecificMatch(SpecificKind.Email, "references/log.md", "bob@example.com")], "eve is the fifty-first look");
     }
 
     [Fact]
@@ -272,7 +274,7 @@ public class SkillSpecificsTests
     }
 
     private static SkillFile LargeLog() =>
-        new("references/log.md", string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)) + "eve@example.com\n");
+        new("references/log.md", string.Concat(Enumerable.Repeat("bob@example.com\n", 120_000)));
 
     [Fact]
     public void a_name_inside_a_file_is_found_in_that_file()

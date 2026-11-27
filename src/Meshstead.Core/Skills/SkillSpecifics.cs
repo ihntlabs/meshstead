@@ -12,9 +12,10 @@ namespace Meshstead.Skills;
 /// so a write is never failed by the check. The patterns are written to be linear in the length of the text (measured on 2 MB texts
 /// of hostile shapes); the look-behinds that start a match at the start of a run of its own characters keep a match from beginning
 /// inside a longer token. The timeout is there to stop a pattern that has run away, not to bound ordinary work: it is set well above
-/// what a fixed pattern takes on the largest text a skill may hold (<see cref="SkillLimits.MaxFilesBytes"/>) on a busy host, so a clean
-/// skill's findings do not depend on load. A person's name is an escaped literal and keeps a short timeout
-/// (<see cref="NameTimeoutMilliseconds"/>), because the skills digest re-checks the names for every skill it lists.
+/// what a fixed pattern takes on the largest text a skill may hold (<see cref="SkillLimits.MaxFilesBytes"/>), about twenty times its
+/// slowest measured scan, so a busy host does not in practice turn a clean skill's scan into a finding (a clock can never promise it
+/// outright). A person's name is its escaped words with whitespace between them and keeps a short timeout
+/// (<see cref="NameTimeoutMilliseconds"/>), because the skills digest re-checks the names of each listed skill that has a name finding.
 /// </remarks>
 public static partial class SkillSpecifics
 {
@@ -24,7 +25,7 @@ public static partial class SkillSpecifics
     /// </summary>
     internal const int TimeoutMilliseconds = 10_000;
 
-    /// <summary>The same for a person's name (a literal, found or not in a few milliseconds on the largest text).</summary>
+    /// <summary>The same for a person's name (escaped words, found or not in a few milliseconds on the largest text).</summary>
     internal const int NameTimeoutMilliseconds = 500;
 
     /// <summary>A person's name shorter than this is not looked for (too many ordinary words).</summary>
