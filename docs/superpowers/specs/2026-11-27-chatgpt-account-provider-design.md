@@ -146,7 +146,8 @@ On the Providers page:
   Turns fail at once with: *"The ChatGPT account needs to be signed in again. An admin can do that on the
   Providers page."* The Providers page shows that state with "Sign in again".
 - The access and refresh tokens are held secrets (`IKnownSecrets`), so they are stripped from prompts and
-  answers like provider keys, and the access token is the secret `ScrubbingChatClient` scrubs from errors.
+  tool output like provider keys (answers aren't scrubbed for keys either: the model never sees them), and every
+  token a call used is scrubbed from its errors.
 
 ### 6.4 The chat client
 
