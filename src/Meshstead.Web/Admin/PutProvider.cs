@@ -14,9 +14,10 @@ namespace Meshstead.Web.Admin;
 
 /// <summary>
 /// The body of PUT /api/admin/providers/{name}. An empty or missing <c>ApiKey</c> keeps the provider's
-/// current key; a new provider needs one.
+/// current key; a new provider needs one. <c>Create</c> says the caller means a new provider: an existing name is then
+/// refused, never replaced.
 /// </summary>
-public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey)
+public sealed record PutProvider(string Kind, string? BaseUrl, string? ApiKey, bool Create = false)
 {
     /// <summary>Leaves the key out, so the record never prints it.</summary>
     public override string ToString() => $"{nameof(PutProvider)} {{ Kind = {Kind}, BaseUrl = {BaseUrl} }}";
@@ -55,6 +56,8 @@ public static class PutProviderEndpoint
         // Decided again under the org lock: a ChatGPT sign-in may have created this name since the endpoint loaded it.
         await accounts.LockOrgAsync(session, caller.OrgId, ct);
         var existing = await session.LoadAsync<StoredProvider>(name, ct);
+        if (cmd.Create && existing is not null)
+            return Results.Problem(statusCode: 409, title: $"A provider named {name} already exists.");
         if (existing is { Kind: not ProviderKinds.OpenAiCompatible })
             return Results.Problem(statusCode: 400, title: $"'{name}' is a different kind of provider.");
         if (Key(cmd) is null && existing is null)
