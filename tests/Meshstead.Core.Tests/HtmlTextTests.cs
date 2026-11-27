@@ -72,7 +72,7 @@ public class HtmlTextTests
     public void a_hostile_page_of_unclosed_anchor_tags_is_read_quickly()
     {
         // A coarse speed check on a hostile page: idle it takes 0.1–2.4 s (the first run is the slow one), and the limit leaves
-        // room for a busy machine. It guards no one regex option; a backtracking StartTag was measured no slower on this page.
+        // room for a busy machine. It guards no one regex option: a backtracking StartTag took 0.28 s on this page and passed the old 1 s limit.
         var html = string.Concat(Enumerable.Repeat("<a ", 500_000)); // 1,500,000 characters
         var page = new Uri("https://x.example/");
 

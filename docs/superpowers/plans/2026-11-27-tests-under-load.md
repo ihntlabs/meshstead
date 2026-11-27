@@ -14,8 +14,8 @@ Measured on this machine, idle, Debug build (2026-11-27). "Mutation" means `Rege
 
 | Test | Idle | Seen under load | Mutation | Old limit | New limit |
 |---|---|---|---|---|---|
-| HtmlText unclosed anchors (1,500,000 chars) | 0.9–2.4 s cold, 0.09–0.15 s warm | 2.52 s | 0.28 s: backtracking is no slower on this input, so this is a plain speed check, not a guard on that option | 1 s | 10 s |
-| KeyShapes hostile megabyte (10 kinds) | 31–574 ms per kind | 10.9 s ("field names with no value") | over 150 s, killed | 5 s | 30 s |
+| HtmlText unclosed anchors (1,500,000 chars) | 0.9–2.4 s cold, 0.09–0.15 s warm | 2.52 s | 0.28 s: the backtracking `StartTag` passed the old 1 s limit, so this is a plain speed check, not a guard on that option | 1 s | 10 s |
+| KeyShapes hostile megabyte (10 kinds) | 31–574 ms per kind | 10.9 s ("field names with no value") | the first kind alone ("a long sk- body") ran past 140 s (killed at 150 s, no kind finished) | 5 s | 30 s |
 | DangerousCommands long hostile command (32,000 chars) | 0–3 ms | 1.16 s | 11.7 s (the `rm -r` command, DeleteAllPattern only) | 1 s | 1 s, best of 3 |
 
 **Tech Stack:** .NET 10, xUnit v3, Shouldly.
@@ -35,6 +35,10 @@ Measured on this machine, idle, Debug build (2026-11-27). "Mutation" means `Rege
 - `AssertFast`'s retry lets through a first call that is slow because it is cold, followed by a fast warm one. That is accepted: the 1 s limit is about 333× the cold 3 ms call, and the measured regression is slow on every try.
 - The HTML check guards no regex option (see the table). It stays as a coarse speed check at 10 s, with its comment saying so.
 - Two Web tests (`ExecuteToolTests` with 4 s ceilings, `WebFetchTests` with a 20 s ceiling) also read the wall clock. They are left alone: those ceilings dwarf a 2 s jump, and neither has failed.
+
+## Rulings from the branch review (Codex, 2026-11-27)
+
+Fix first, then folded in: the masking evidence is per input (the first kind alone passed 140 s); the test is renamed `a_megabyte_of_hostile_text_is_masked_quickly`; `AssertFast` stops its watch before comparing and shows a short command whole; comments state measured times.
 
 ## Rulings from the plan review (Codex, 2026-11-27)
 
@@ -62,7 +66,7 @@ Approve with changes. Folded in:
 - [ ] **Step 2: Prove the retry still fails a slow check.** Temporarily add `Thread.Sleep(1100);` before the `Check` call inside `AssertFast` and run `--filter-method "*a_long_hostile_command_is_checked_quickly"`. Expected: FAIL with three timings over 1,100 ms. Remove the sleep.
 - [ ] **Step 3: Prove it still catches the regex regression.** Temporarily drop `RegexOptions.NonBacktracking` from `[GeneratedRegex(DeleteAllPattern, …)]` and run the same filter. Expected: FAIL with three timings over 1 s. Restore it and expect PASS.
 - [ ] **Step 4: HtmlText.** Use `Stopwatch`, one measurement, limit 10 s. Fix the comment to "1,500,000 characters". Its comment says it is a coarse speed check on a hostile page, with no specific regression measured against it.
-- [ ] **Step 5: KeyShapes.** Keep one measurement per kind, limit 30 s. Rewrite the `<summary>`: idle runs take well under a second per kind; with `NonBacktracking` removed the masks ran past 150 s; 30 s allows a busy machine and still fails that.
+- [ ] **Step 5: KeyShapes.** Keep one measurement per kind, limit 30 s. Rewrite the `<summary>`: idle runs take well under a second per kind; with `NonBacktracking` removed the first kind alone ran past 140 s; 30 s allows a busy machine and still fails that.
 - [ ] **Step 6:** Run the three classes plus `EgressGateTests`. Expected: all pass.
 - [ ] **Step 7: Under load.** Run the full Core suite twice with the Web suite alongside (`--no-build`, both prebuilt). Expected: none of the four tests fails. Record any other failure by name in the PR, with its message.
 - [ ] **Step 8:** Commit `test: four Core timing tests allow a busy machine and still catch their regressions`.
