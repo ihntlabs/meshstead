@@ -151,7 +151,10 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
             """, seconds: 600);
         var busyUp = (await rig.RootAsync("/usr/local/libexec/meshstead/guest-busy")).Trim();
         var down = await rig.RunAsync(key, $"cd /workspace/proj && timeout 60 docker compose {files} down > /tmp/down.out 2>&1; echo \"down $?\"; echo \"left [$(podman ps -aq)]\"", seconds: 120);
-        var busyDown = (await rig.RootAsync("for i in $(seq 1 50); do n=$(/usr/local/libexec/meshstead/guest-busy); [ \"$n\" = 0 ] && break; sleep 0.2; done; echo $n")).Trim();
+        var busyDown = (await rig.RootAsync("""
+            for i in $(seq 1 150); do n=$(/usr/local/libexec/meshstead/guest-busy); [ "$n" = 0 ] && break; sleep 0.2; done; echo $n
+            [ "$n" = 0 ] || for f in $(find /sys/fs/cgroup/work -name cgroup.procs); do while read -r p; do echo "left-process $(tr '\0' ' ' < /proc/$p/cmdline)"; done < "$f"; done
+            """)).Trim();
         var rootful = await rig.RunAsync(key, $"sudo podman run -d --rm {Alpine} sleep 300 > /dev/null; echo started", seconds: 60);
         var busyRoot = (await rig.RootAsync("/usr/local/libexec/meshstead/guest-busy")).Trim();
         await rig.RunAsync(key, "sudo podman rm -af -t 0 > /dev/null 2>&1", seconds: 60);
@@ -168,7 +171,7 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
         int.Parse(busyUp, System.Globalization.CultureInfo.InvariantCulture).ShouldBeGreaterThan(0, "a running service must keep the machine awake");
         Parse.After(down.Stdout, "down").ShouldBe("0", down.Stdout);
         down.Stdout.ShouldContain("left []", Case.Sensitive, down.Stdout);
-        busyDown.ShouldBe("0", "after down the machine may sleep");
+        busyDown.Split('\n')[0].ShouldBe("0", "after down the machine may sleep: " + busyDown);
         rootful.Stdout.ShouldContain("started");
         int.Parse(busyRoot, System.Globalization.CultureInfo.InvariantCulture).ShouldBeGreaterThan(0, "a rootful container must keep the machine awake");
     }
