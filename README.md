@@ -313,11 +313,17 @@ To restore one workspace from a night:
 
    ```bash
    vm=$MESHSTEAD_EGRESS_DIR/vm   # /home/meshstead-sandbox/.local/share/meshstead/egress/vm here
-   sudo -u meshstead-sandbox zstd -d --sparse -o $vm/k/<id16>/disks/workspace.img.restore $vm/backups/<night>/<id16>.img.zst
-   sudo -u meshstead-sandbox mv $vm/k/<id16>/disks/workspace.img.restore $vm/k/<id16>/disks/workspace.img
+   disk=$vm/k/<id16>/disks
+   sudo -u meshstead-sandbox rm -f $disk/workspace.img.restore
+   sudo -u meshstead-sandbox zstd -d --sparse -o $disk/workspace.img.restore $vm/backups/<night>/<id16>.img.zst \
+     && sudo -u meshstead-sandbox sync $disk/workspace.img.restore \
+     && sudo -u meshstead-sandbox mv $disk/workspace.img.restore $disk/workspace.img \
+     || { echo "restore failed: workspace.img is unchanged"; sudo -u meshstead-sandbox rm -f $disk/workspace.img.restore; }
    ```
 
-   Never decompress straight onto `workspace.img`: an undo's redo point can share that file until the next undo.
+   The move happens only after a whole, synced decompression, and a leftover from an earlier try is removed first. Never
+   decompress straight onto `workspace.img`: an undo's redo point can share that file until the next undo. Check first that the
+   archive is there: an old night keeps only the archives that were a workspace's newest when it was pruned.
 4. Start the sandbox: `docker compose --project-directory /srv/porchlight/deploy up -d sandbox`. The workspace's undo points
    are then newer than its files; undoing one brings back that point, not tonight's.
 

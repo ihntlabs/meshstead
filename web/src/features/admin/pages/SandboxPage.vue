@@ -30,7 +30,7 @@ const line = (view: SandboxView) =>
 // The sandbox's own wall time (its offset as sent), so it reads as the host's clock wherever the browser is.
 const backupsLine = (b: BackupSummaryView) =>
   b.night && b.finishedAt
-    ? `Workspace backups: ${b.night} ${b.finishedAt.slice(11, 16)}, ${b.copied} copied, ${b.unchanged} unchanged, ${b.skipped} skipped, ${b.failed} failed.`
+    ? `Workspace backups: ${b.finishedAt.slice(0, 10)} ${b.finishedAt.slice(11, 16)}, ${b.copied} copied, ${b.unchanged} unchanged, ${b.skipped} skipped, ${b.failed} failed.`
     : `Workspace backups: none yet (nightly at ${String(b.hour).padStart(2, '0')}:30).`
 const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) => (isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: containers (shared kernel)')
 const machinesLine = (n: number, reservedMb: number) => `Running now: ${n} ${n === 1 ? 'machine' : 'machines'}, ${reservedMb} MB reserved`

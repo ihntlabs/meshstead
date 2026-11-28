@@ -18,9 +18,11 @@ public sealed class WorkspaceBackupsTests
 
     private static long Plenty(string _) => 100L << 30;
 
+    /// <summary>A copy as the archive, written to a new file and renamed into place, as the production compressor does (a new inode).</summary>
     private static Task<bool> CopyCompress(string source, string archive, CancellationToken ct)
     {
-        File.Copy(source, archive, overwrite: true);
+        File.Copy(source, archive + ".partial", overwrite: true);
+        File.Move(archive + ".partial", archive, overwrite: true);
         return Task.FromResult(true);
     }
 
@@ -119,6 +121,23 @@ public sealed class WorkspaceBackupsTests
         (await VmCheckpointDecisionTests.InodeAsync(Archive(rig, backups, Tonight, still))).Split(' ')[0]
             .ShouldBe((await VmCheckpointDecisionTests.InodeAsync(Archive(rig, backups, Tonight.AddDays(-1), still))).Split(' ')[0]);
         (await VmCheckpointDecisionTests.HashAsync(Archive(rig, backups, Tonight, written))).ShouldBe(await VmCheckpointDecisionTests.HashAsync(rig.Folders(written).WorkspaceImage));
+    }
+
+    [Fact]
+    public async Task A_finished_night_is_never_run_again()
+    {
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(Idle(new FakeLauncher()), clock, freeBytes: Plenty);
+        var key = await MachineAsync(rig, MachineKind.Person);
+        var backups = Backups(rig, clock);
+        var first = await backups.RunNightAsync(Tonight, Ct);
+        var inode = await VmCheckpointDecisionTests.InodeAsync(Archive(rig, backups, Tonight, key));
+        clock.Advance(TimeSpan.FromHours(2));
+
+        var again = await backups.RunNightAsync(Tonight, Ct);
+
+        again.ShouldBe(first, "a finished night is kept as it is (an hour moved later the same day must not rewrite it)");
+        (await VmCheckpointDecisionTests.InodeAsync(Archive(rig, backups, Tonight, key))).ShouldBe(inode);
     }
 
     [Fact]
@@ -228,6 +247,7 @@ public sealed class WorkspaceBackupsTests
 
         var night = backups.RunNightAsync(Tonight, Ct);
         await compressing.Task.WaitAsync(Bound, Ct);
+        File.Exists(Path.Combine(NightFolder(backups, Tonight), WorkspaceBackups.ManifestName)).ShouldBeFalse("the manifest was written before the night ended");
         await rig.Runner.DeleteWorkspaceAsync(key, Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
         Directory.Exists(rig.Folders(key).Root).ShouldBeFalse("the delete finished while the night was still compressing");
         release.TrySetResult();
@@ -259,6 +279,8 @@ public sealed class WorkspaceBackupsKvmTests(KvmFixture kvm)
         var backups = new WorkspaceBackups(rig.Settings, (VmWorkspaceStore)rig.Backend.Workspaces, rig.VmDirectory, TimeProvider.System,
             _ => 100L << 30, (source, archive, ct) => { File.Copy(source, archive, overwrite: true); return Task.FromResult(true); },
             Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance);
+        // The kit's VM folder outlives a run: an earlier run's finished night would (rightly) not be run again.
+        if (Directory.Exists(backups.Directory)) Directory.Delete(backups.Directory, recursive: true);
         backups.Start();
 
         (await backups.RunNightAsync(new DateOnly(2026, 11, 28), Ct).WaitAsync(Bound, Ct)).Copied.ShouldBe(1);

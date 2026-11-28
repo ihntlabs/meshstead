@@ -84,8 +84,15 @@ async function loadWorkspaces() {
   try {
     const list = await chatApi.listThreadWorkspaces(threadId)
     if (gen !== generation || props.threadId !== threadId) return
+    // A new turn moves a workspace's reference (it names the latest turn): the same workspace, by its group, stays selected.
+    const before = (workspaces.value ?? []).find((w) => w.ref === selectedRef.value)?.group
+    const moved = before && !list.some((w) => w.ref === selectedRef.value) ? list.find((w) => w.group === before) : undefined
     workspaces.value = list
-    if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
+    if (moved) {
+      selectedRef.value = moved.ref
+      for (const path of Object.keys(folders.value)) void loadFolder(path)
+      if (openFile.value) void loadFile(openFile.value)
+    } else if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
       // The newest read no longer names this workspace: the selection cannot stand, so the panel falls back to the list.
       generation++
       clearSelection()

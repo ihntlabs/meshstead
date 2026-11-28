@@ -112,7 +112,14 @@ internal sealed class WorkspaceBackups
         MakeFolder(Directory);
         MakeFolder(Staging);
         var folder = Path.Combine(Directory, night.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        if (System.IO.Directory.Exists(folder) && !File.Exists(Path.Combine(folder, ManifestName))) DeleteFolderQuietly(folder);
+        // A night already finished (the hour moved later the same day, or a second trigger) is kept as it is: rewriting it could leave
+        // its manifest naming archives a crash replaced.
+        if (ValidNights().FirstOrDefault(n => n.Manifest.Night == night) is { } done)
+        {
+            _log.LogInformation("Workspace backups for {Night} are already done", night);
+            return done.Summary;
+        }
+        if (System.IO.Directory.Exists(folder)) DeleteFolderQuietly(folder);
         MakeFolder(folder);
         var previous = ValidNights().FirstOrDefault(n => n.Manifest.Night < night);
         var entries = new List<ManifestEntry>();

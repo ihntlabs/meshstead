@@ -495,6 +495,22 @@ describe('WorkspaceFilesPanel history', () => {
     expect(wrapper.get('aside').get('[data-history-error]').text()).toBe('Someone changed it since.')
   })
 
+  it('a_new_turn_keeps_the_picked_workspace_and_its_history', async () => {
+    const { wrapper, fetchMock } = await open([newest])
+    const moved = { ...a, ref: 'a2' }
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const body = url.endsWith('/workspaces') ? [moved, b] : url.includes('/files') ? root : [newest]
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+
+    await wrapper.setProps({ refreshKey: 1 })
+    await flushPromises()
+
+    expect((wrapper.get('aside').get('select').element as HTMLSelectElement).value).toBe('a2')
+    expect(wrapper.get('aside').find('[data-history-entry="t3"]').exists()).toBe(true)
+  })
+
   it('no_undo_points_says_how_they_come', async () => {
     const { wrapper } = await open([])
 
