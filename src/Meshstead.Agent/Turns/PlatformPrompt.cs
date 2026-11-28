@@ -52,22 +52,36 @@ public static class PlatformPrompt
         "an undo keeps them, and they are gone when the machine is replaced.";
 
     /// <summary>
+    /// The workspace block's sentences on containers when the sandbox runs each machine as a microVM whose guest runs compose
+    /// (<c>ISandboxShape</c>): every agent's, whatever its container flag.
+    /// </summary>
+    public const string ContainersMicroVm =
+        "In your workspace you can build and run containers with podman, or with docker, which runs podman. " +
+        "Every container shares your machine's network: reach a service at localhost:<port>, or by its compose service name, which points to localhost; " +
+        "-p publishing does nothing, and two services cannot listen on the same port. " +
+        "docker compose, docker-compose and podman-compose run a compose file as written on that network. " +
+        "Pulls, builds and pushes go through your workspace's network like any command. " +
+        "Images live in the machine: an undo keeps them, and resetting the machine or a new system removes them. " +
+        "This holds wherever your commands have sudo. Stop a stack you no longer need with docker compose down.";
+
+    /// <summary>
     /// The blocks for an agent, in head order. The core is always there. When tools are offered this turn the tools block and the
     /// tool-results rule are too; the workspace block needs one of <see cref="WorkspaceTools"/> among the agent's tools and the
     /// files block needs <see cref="ShareFileTool"/>. (One text for every workspace: what differs between a person's own and a
     /// shared room's is said in it.) <paramref name="machineContainers"/> is the agent's container flag
     /// (<c>AgentDefinition.MachineContainers</c>): the workspace block says containers can run in its own workspace
-    /// (<see cref="ContainersOn"/>) or that they can't (<see cref="ContainersOff"/>).
+    /// (<see cref="ContainersOn"/>) or that they can't (<see cref="ContainersOff"/>), unless <paramref name="microVmContainers"/>:
+    /// then it says <see cref="ContainersMicroVm"/>, whatever the flag.
     /// </summary>
     public static IReadOnlyList<PromptBlock> For(IReadOnlyCollection<string> agentTools, bool toolsOffered, ProductAttribution? product = null,
-        bool machineContainers = false)
+        bool machineContainers = false, bool microVmContainers = false)
     {
         var t = Cache.GetOrAdd(product ?? ProductAttribution.Current, p => new Texts(p));
         var blocks = new List<PromptBlock>(5) { t.Core };
         if (!toolsOffered) return blocks;
 
         blocks.Add(t.Tools);
-        if (agentTools.Any(WorkspaceTools.Contains)) blocks.Add(machineContainers ? t.WorkspaceWithContainers : t.Workspace);
+        if (agentTools.Any(WorkspaceTools.Contains)) blocks.Add(microVmContainers ? t.WorkspaceInMicroVm : machineContainers ? t.WorkspaceWithContainers : t.Workspace);
         if (agentTools.Contains(ShareFileTool)) blocks.Add(t.Files);
         blocks.Add(t.ToolResults);
         return blocks;
@@ -179,6 +193,7 @@ public static class PlatformPrompt
 
         public PromptBlock Workspace { get; } = WorkspaceBlock(ContainersOff);
         public PromptBlock WorkspaceWithContainers { get; } = WorkspaceBlock(ContainersOn);
+        public PromptBlock WorkspaceInMicroVm { get; } = WorkspaceBlock(ContainersMicroVm);
 
         private static PromptBlock WorkspaceBlock(string containers) => new(WorkspaceKey, "Your workspace",
             "## Your workspace\n" +

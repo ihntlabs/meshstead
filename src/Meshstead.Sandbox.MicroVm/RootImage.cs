@@ -20,6 +20,9 @@ public sealed record RootImage(string ImageId, string PathVariable, bool Contain
     /// </summary>
     public int? GuestProtocol { get; init; }
 
+    /// <summary>The guest runs compose stacks on its own network (label <c>meshstead.guest-compose=1</c>, deploy/vm/guest-root.Dockerfile).</summary>
+    public bool Compose { get; init; }
+
     public const string Outdated = "The runtime image is older than this sandbox; run deploy/build-runtime.sh.";
 
     private const int MaxBytes = 1 << 20;
@@ -55,6 +58,7 @@ public sealed record RootImage(string ImageId, string PathVariable, bool Contain
         if (pathVariable is null || !IsPlainPathList(pathVariable["PATH=".Length..])) throw new InvalidDataException(Outdated);
         return new RootImage(json.ImageId!, pathVariable, Label("meshstead.containers") == "1")
         {
+            Compose = Label("meshstead.guest-compose") == "1",
             GuestProtocol = int.TryParse(Label(GuestProtocolLabel), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var protocol) ? protocol : null,
         };
     }

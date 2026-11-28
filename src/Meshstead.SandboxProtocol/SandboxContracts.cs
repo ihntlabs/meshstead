@@ -119,9 +119,10 @@ public sealed record RunningMachines(int Count, int ReservedMemoryMb);
 /// <summary>
 /// A workspace machine's settings, as the sandbox has them: each machine's memory, the most all running machines may use
 /// together (0: no such check), the layer size past which <c>/status</c> warns, and whether the runtime image can run
-/// containers inside a machine (its label <c>meshstead.containers=1</c>).
+/// containers inside a machine (its label <c>meshstead.containers=1</c>), and whether a microVM guest runs compose stacks on its own
+/// network (the guest image's label <c>meshstead.guest-compose=1</c>; false for the container backend and for an older guest).
 /// </summary>
-public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnBytes, bool ImageHasContainers);
+public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnBytes, bool ImageHasContainers, bool GuestCompose = false);
 
 /// <summary>
 /// The sandbox API's protocol version. 2 added the usage, stop, delete-workspace and delete-checkpoints routes. 3 added the

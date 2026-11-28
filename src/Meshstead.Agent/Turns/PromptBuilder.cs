@@ -148,6 +148,7 @@ public static partial class PromptBuilder
         IReadOnlyList<SkillIndexLine>? skills = null,
         IReadOnlyList<string>? memories = null,
         IReadOnlyList<string>? learned = null,
+        bool microVmContainers = false,
         IReadOnlyList<(string Name, IReadOnlyList<string> Lines)>? cards = null,
         string? reasoningSource = null)
     {
@@ -156,7 +157,7 @@ public static partial class PromptBuilder
 
         var head = NameLine(agent, orgName) + "\n\n" +
             (string.IsNullOrWhiteSpace(agent.Soul) ? "" : agent.Soul + "\n\n") +
-            string.Join("\n\n", PlatformPrompt.For(agent.Tools, toolsOffered, machineContainers: agent.MachineContainers).Select(b => b.Text));
+            string.Join("\n\n", PlatformPrompt.For(agent.Tools, toolsOffered, machineContainers: agent.MachineContainers, microVmContainers: microVmContainers).Select(b => b.Text));
         // The skills block closes the head, so everything before it is the same in every room of this agent.
         if (toolsOffered && skills is not null && PlatformPrompt.Skills(agent.Tools, skills) is { } block)
             head += "\n\n" + block.Text;

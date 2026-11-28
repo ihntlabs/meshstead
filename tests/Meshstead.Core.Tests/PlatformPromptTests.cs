@@ -37,4 +37,18 @@ public class PlatformPromptTests
         on.ShouldNotBe(off);
         TextOf(PlatformPrompt.For(AllTools, true, machineContainers: false), "workspace").ShouldBe(off);
     }
+
+    [Fact]
+    public void Under_microVMs_every_workspace_block_says_containers_run()
+    {
+        foreach (var flag in new[] { false, true })
+        {
+            var text = TextOf(PlatformPrompt.For(AllTools, true, machineContainers: flag, microVmContainers: true), "workspace");
+            text.ShouldContain(PlatformPrompt.ContainersMicroVm);
+            text.ShouldNotContain(PlatformPrompt.ContainersOff);
+            text.ShouldNotContain(PlatformPrompt.ContainersOn);
+        }
+        TextOf(PlatformPrompt.For(AllTools, true, microVmContainers: false), "workspace").ShouldContain(PlatformPrompt.ContainersOff);
+        TextOf(PlatformPrompt.For(AllTools, true, machineContainers: true, microVmContainers: false), "workspace").ShouldContain(PlatformPrompt.ContainersOn);
+    }
 }
