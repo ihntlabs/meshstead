@@ -957,7 +957,7 @@ and a change there go together.
   line, and the next line is a `Network:` line written by the server, naming what the command connected to and what was
   refused. The server writes that line before the command's output, so a `Network:` line further down is the command's own text.
 - **sudo.** Passwordless, in a person's own workspace (key `p-`) wherever it is used from, and, with microVMs, in a shared room's unless
-  `MESHSTEAD_SANDBOX_ROOM_ROOT=false`. In a room that has it, `sudo apt install`, `pip install` as typed and `podman` work as they do in
+  `MESHSTEAD_SANDBOX_ROOM_ROOT=false`. In a room that has it, `sudo apt install`, `pip install` as typed and `podman`/`docker` work as they do in
   a person's. Each room is a machine of its own with no token in it, and the people in it already share its files and its user; with
   root, what one member's agent (or a web page it was made to obey) does can also change the system under everyone else's commands, and
   what those commands, the room's file list, downloads and new undo points show, until the machine is reset or replaced. Whoever looks
@@ -1010,7 +1010,17 @@ and a change there go together.
 - **Disk.** A sleeping machine keeps its writable layer on the sandbox account's disk. There are no quotas: rootless Podman
   refuses size options. Instead `/status` (Admin → Sandbox) warns when machines' layers are over `Sandbox:DiskWarnMb`
   (10240 MB) each, measured when they go to sleep. Deleting a chat or a room deletes its machine.
-- **Containers in an agent's machine.** With microVMs a machine whose commands have sudo can run them whatever the box says. With the
+- **Containers in an agent's machine.** With microVMs, every machine whose commands have sudo runs containers, whatever the box
+  says: a person's own, and a shared room's while `MESHSTEAD_SANDBOX_ROOM_ROOT` is on (a room without root has none: its root is
+  `nosuid`, which also turns off `newuidmap`). `docker` is Podman; `docker compose`, `docker-compose` and `podman-compose` run a
+  compose file as written. A guest's kernel has no network bridge, so every container shares the machine's network: each name the
+  project gives a service (its name, `container_name`, `hostname`, network aliases, link aliases) points to `127.0.0.1` and is in
+  the containers' `no_proxy` (a `no_proxy` the service sets in an `env_file` or with `run -e` replaces that list), `-p` does nothing, and two
+  services cannot listen on one port. No pods are made; healthchecks run while a compose command runs (the guest has no systemd to
+  time them), so `condition: service_healthy` works; on `--abort-on-container-exit` the other services are stopped with `podman
+  stop`. podman-compose's `--project-directory` and `x-podman.rootfs` are refused with a sentence. Pulls, builds and pushes go
+  through the workspace's proxy and the guard like any command. Images use the overlay store, in folders of the machine's layer
+  disk (the agent's and root's), so an undo keeps them and a reset or a new runtime image removes them. With the
   container backend: off for every agent until an admin ticks it on that agent (the agent's
   `containers` setting; only an admin can change it, and each change leaves an audit row with who and when). Then that
   agent's commands in a person's own workspace can build and run containers with `podman` and `podman-compose` (every

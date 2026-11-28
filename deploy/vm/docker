@@ -1,0 +1,8 @@
+#!/bin/bash
+# `docker` in a microVM workspace is Podman. `docker compose ...` runs Meshstead's compose wrapper (/usr/bin/meshstead-compose).
+# Docker's own global options before `compose` go to `podman compose`, whose provider search finds docker-compose, the same wrapper.
+if [ "${1:-}" = compose ]; then
+  shift
+  exec /usr/bin/meshstead-compose "$@"
+fi
+exec /usr/bin/podman "$@"

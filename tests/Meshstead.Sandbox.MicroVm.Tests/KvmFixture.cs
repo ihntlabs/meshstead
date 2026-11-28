@@ -58,7 +58,8 @@ public sealed partial class KvmFixture : IAsyncLifetime
     /// <summary>What the guest image's build reads, relative to the repository's root (its sources, never bin/ or obj/).</summary>
     public static IReadOnlyList<string> GuestContextFiles() =>
     [
-        "deploy/vm/guest-root.Dockerfile", "Directory.Build.props", "nuget.config",
+        "deploy/vm/guest-root.Dockerfile", "deploy/vm/guest-storage.conf", "deploy/vm/docker", "deploy/vm/meshstead-compose",
+        "Directory.Build.props", "nuget.config",
         .. new[] { "src/Meshstead.GuestProtocol", "src/Meshstead.GuestAgent" }.SelectMany(folder =>
             Directory.EnumerateFiles(Path.Combine(Repo, folder), "*", SearchOption.AllDirectories)
                 .Select(f => Path.GetRelativePath(Repo, f).Replace(Path.DirectorySeparatorChar, '/'))

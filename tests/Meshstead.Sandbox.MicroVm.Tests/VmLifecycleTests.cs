@@ -95,6 +95,30 @@ public sealed class VmLifecycleTests(KvmFixture kvm)
         room.Stdout.ShouldContain("passwd kept");
     }
 
+    /// <summary>
+    /// T12: a room's machine runs containers only with room root. Rootless Podman needs newuidmap's file capability, which the
+    /// nosuid root of a room without root turns off: `podman info` (it makes the user namespace) works with room root and fails without.
+    /// </summary>
+    [Fact]
+    public async Task a_room_has_containers_only_with_room_root()
+    {
+        kvm.RequireOrSkip();
+        var key = VmRig.NewKey(MachineKind.Room);
+        const string probe = "podman info --format '{{.Store.GraphDriverName}}' > /tmp/i.out 2>&1; echo \"info $?\"; tail -n 2 /tmp/i.out";
+
+        await using (var on = await VmRig.KvmAsync(kvm))
+        {
+            var with = await on.RunAsync(key, probe);
+            Parse.After(with.Stdout, "info").ShouldBe("0", with.Stdout);
+            with.Stdout.ShouldContain("overlay", Case.Sensitive, with.Stdout);
+        }
+
+        await using var off = await VmRig.KvmAsync(kvm, change: s => s.RoomRoot = false);
+        var without = await off.RunAsync(VmRig.NewKey(MachineKind.Room), probe);
+        Parse.After(without.Stdout, "info").ShouldNotBe("0", without.Stdout);
+        without.Stdout.ShouldContain("newuidmap", Case.Insensitive, without.Stdout);
+    }
+
     /// <summary>Row 2: a package installed with sudo and a workspace file survive a sleep, and the machine is the same one (its record's time).</summary>
     [Fact]
     public async Task a_sleeping_machine_keeps_its_files_and_installs()

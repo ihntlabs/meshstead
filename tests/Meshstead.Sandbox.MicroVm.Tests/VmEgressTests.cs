@@ -500,11 +500,15 @@ internal sealed class StubCore : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly ConcurrentBag<IDisposable> _held = [];
     private readonly bool _dial;
+    private readonly IReadOnlySet<string> _refuse;
     private readonly Task _loop;
 
-    public StubCore(bool dial = false)
+    /// <param name="dial">Dial the named host and pipe both ways (needs network), else answer Ok and hold.</param>
+    /// <param name="refuse">Hosts refused as <see cref="Refused"/> is, besides it.</param>
+    public StubCore(bool dial = false, IEnumerable<string>? refuse = null)
     {
         _dial = dial;
+        _refuse = new HashSet<string>(refuse ?? [], StringComparer.OrdinalIgnoreCase) { Refused };
         _listener.Start();
         _loop = AcceptAsync();
     }
@@ -542,7 +546,7 @@ internal sealed class StubCore : IAsyncDisposable
                 return;
             }
             Preambles.Enqueue(preamble);
-            if (preamble.Host == Refused)
+            if (_refuse.Contains(preamble.Host))
             {
                 await stream.WriteAsync(EgressWire.FormatAnswer(EgressAnswer.No(EgressRefusal.Local)), _stop.Token);
                 client.Dispose();
