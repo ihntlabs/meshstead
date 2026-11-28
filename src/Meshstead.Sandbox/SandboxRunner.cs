@@ -100,7 +100,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
         var backend = await MachineBackend.StatusAsync(ct);
         IReadOnlyList<string> warnings = [.. _warnings, .. backend.Warnings];
         if (_machines?.DiskWarning() is { } disk) warnings = [.. warnings, disk];
-        var machine = new MachineInfo(_settings.MemoryMb, _settings.TotalMemoryMb, _settings.DiskWarnMb * 1024L * 1024, backend.Containers);
+        var machine = new MachineInfo(_settings.MemoryMb, _settings.TotalMemoryMb, _settings.DiskWarnMb * 1024L * 1024, backend.Containers, backend.GuestCompose);
         // What runs now: the machines the admission holds (both backends reserve through it), and, when the service was built with a
         // backend choice (the product's start always is), what the machines are and why.
         var running = _machines is { } held ? new RunningMachines(held.Admission.Keys().Count, (int)(held.Admission.ReservedBytes / (1024 * 1024))) : null;

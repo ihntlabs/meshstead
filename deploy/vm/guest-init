@@ -118,7 +118,18 @@ limits=
 [ "$profile" = person ] || limits=nosuid,nodev,
 run /usr/bin/mount -n -t overlay overlay \
   -o "$limits"lowerdir="$RO",upperdir=/run/meshstead/upper/upper,workdir=/run/meshstead/upper/work /mnt || off
-# The overlay holds the layer on its own; the layer's mount point is no way in.
+# The nested container stores of a kept machine (T12): native overlay refuses an overlayfs backing store, so the agent's Podman
+# store and root's live in folders of the layer disk beside the overlay's upper (never in it), bound over their paths in step 4c.
+# Held here, outside the upper, until then.
+case $profile in
+  person|room)
+    run /usr/bin/mkdir -p /run/meshstead/upper/stores/agent /run/meshstead/upper/stores/root /run/meshstead/stores || off
+    run /usr/bin/chown 10001:10001 /run/meshstead/upper/stores/agent || off
+    run /usr/bin/chown 0:0 /run/meshstead/upper/stores/root || off
+    run /usr/bin/chmod 0700 /run/meshstead/upper/stores /run/meshstead/upper/stores/agent /run/meshstead/upper/stores/root || off
+    run /usr/bin/mount -n --bind /run/meshstead/upper/stores /run/meshstead/stores || off ;;
+esac
+# The overlay holds the layer on its own; the layer's mount point is no way in (the stores' folder is a way into the stores only).
 run /usr/bin/umount -n /run/meshstead/upper || off
 
 # 4b. Every folder of the merged root this script mounts on, masks in or pivots into must be a real folder of the merged root, not
@@ -130,6 +141,25 @@ run /usr/bin/umount -n /run/meshstead/upper || off
 for d in etc workspace proc sys dev run tmp mnt; do
   [ -d "/mnt/$d" ] && [ ! -L "/mnt/$d" ] || off
 done
+
+# 4c. The stores (4 above) over the store paths, nosuid and nodev. Each folder on a store's path must be a real folder of the merged
+#     root (4b's reason: a symlink the layer planted would land the bind elsewhere); a store whose path has one is not bound, and
+#     Podman then refuses that store as it would without this. Missing folders are made (root's, 0755) in the merged root.
+if [ -d /run/meshstead/stores ]; then
+  bind_store() { # <store folder> <path in the merged root> <owner>
+    local path=/mnt part
+    for part in ${2//\// }; do
+      path=$path/$part
+      [ -L "$path" ] && return 0
+      [ -d "$path" ] || { run /usr/bin/mkdir -m 0755 "$path" && run /usr/bin/chown "$3" "$path"; } || return 0
+    done
+    run /usr/bin/mount -n --bind "/run/meshstead/stores/$1" "$path" &&
+      run /usr/bin/mount -n -o remount,bind,nosuid,nodev "$path"
+  }
+  bind_store agent var/lib/meshstead-containers/storage 10001:10001 || off
+  bind_store root var/lib/containers/storage 0:0 || off
+  run /usr/bin/umount -n /run/meshstead/stores || off
+fi
 
 # 5. /workspace, into the new root. A disk that does not mount is said, and left as it is.
 if run /usr/bin/mount -n -o noatime,nosuid,nodev /dev/vdb /mnt/workspace; then

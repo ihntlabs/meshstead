@@ -207,6 +207,13 @@ const containersRefusal = (view: SandboxView | undefined, failed: boolean): stri
   return view.machine.imageHasContainers ? null : IMAGE_WITHOUT_CONTAINERS
 }
 const refusal = computed(() => containersRefusal(sandboxQuery.data.value, sandboxQuery.isError.value))
+// Under microVMs whose guest runs compose, every machine with sudo runs containers whatever the flag: the box shows ticked and locked, and a
+// save leaves the stored flag alone (it still matters if the sandbox goes back to the container backend), so a stale page cannot untick it.
+const ALWAYS_ON = 'Always on where commands have sudo: this sandbox runs each machine as a microVM.'
+const alwaysOn = computed(() => {
+  const view = sandboxQuery.data.value
+  return view?.isolation === 'microvm' && view.machine?.guestCompose === true
+})
 // Only turning containers ON needs the sandbox (the server never asks it for an untick), so an agent that has them on keeps an enabled box
 // whatever the sandbox says, and one that has them off is locked while the sandbox can't take them (or hasn't answered yet).
 // A box that is ticked is never locked, so a status that turns bad after the tick (a refetch on focus) cannot trap an unsaved tick: unticking
@@ -261,7 +268,7 @@ function save() {
   const { id, ...rest } = draft
   const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
-  if (!isNew.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
+  if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
   if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
   if (!isNew.value && rest.learns !== baseline.value.learns) input.learns = rest.learns
   saveAgent.mutate({ id, input, create: isNew.value, draft: { ...draft, id: draft.id.trim() } })
@@ -395,6 +402,16 @@ function save() {
             <Field v-if="!isNew" data-containers>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">
                 <input
+                  v-if="alwaysOn"
+                  type="checkbox"
+                  class="check mt-px"
+                  id="agent-containers"
+                  checked
+                  disabled
+                  aria-describedby="agent-containers-about"
+                />
+                <input
+                  v-else
                   type="checkbox"
                   class="check mt-px"
                   id="agent-containers"
@@ -404,8 +421,9 @@ function save() {
                 />
                 <span class="font-semibold">Containers in its machine</span>
               </label>
-              <FieldDescription id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
-              <FieldDescription v-if="showRefusal" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
+              <FieldDescription v-if="alwaysOn" id="agent-containers-about" data-containers-about>{{ ALWAYS_ON }}</FieldDescription>
+              <FieldDescription v-else id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
+              <FieldDescription v-if="showRefusal && !alwaysOn" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
             </Field>
             <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @update:role="suggestRole" @turn-on="addSuggestedTools" />
             <Field>

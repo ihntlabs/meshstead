@@ -74,7 +74,8 @@ export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/a
 /** `since` and `byName` come from the latest change, and are null while the switch has never been touched. `byName` is a display name. */
 export type WorkspaceNetworkView = { on: boolean; since: string | null; byName: string | null }
 /** What the sandbox says about its machines; null when it isn't set up, can't be reached, or is from before it sent them. `totalMemoryMb` 0 means no sum check. */
-export type MachineView = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
+/** `guestCompose`: a microVM guest that runs compose stacks on its own network (every workspace with sudo then runs containers). */
+export type MachineView = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean; guestCompose: boolean }
 /** The machines running now and the memory the sandbox has reserved for them together. */
 export type RunningMachinesView = { count: number; reservedMemoryMb: number }
 /**

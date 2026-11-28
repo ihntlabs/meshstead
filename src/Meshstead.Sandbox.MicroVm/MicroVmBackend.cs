@@ -133,7 +133,7 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
         try
         {
             var root = RootImage.Read(_vm);
-            return Task.FromResult(new BackendStatus(true, root.Containers, warnings, Backups.Summary()));
+            return Task.FromResult(new BackendStatus(true, root.Containers, warnings, root.Compose, Backups.Summary()));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {
