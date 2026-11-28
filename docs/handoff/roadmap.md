@@ -118,6 +118,17 @@ part way in a shared room; the push cards read the command's text, so a push ins
    a list of allowed destinations already (`EgressDecision`) and is always given none; `InternalDestination` and its admin page exist for connections.
 6. A wider cut of unnecessary tests (owner, 2026-11-24), as a plan of its own; the owner decides which go. Keep those that guard
    credentials, privacy, authorization, persistence, concurrency or money.
+7. Credentials added by the guard (owner, 2026-11-27, from DigitalOcean's MicroVMs, GA 2026-11-17): for a short list of exact
+   hosts, the egress guard puts a stored token into the `Authorization` header itself, so the workspace never holds it. First use:
+   pushing images to a registry from an agent's containers (T12 leaves registry logins to a token typed into the workspace). A
+   general form of the core signing `gh` requests. DigitalOcean does it by terminating HTTPS with its own certificate authority;
+   clients that pin certificates then fail. Also there: a per-workspace list of allowed hosts (up to 50, default deny), a step
+   beyond our one network switch. Not designed.
+8. A hosted sandbox for servers without KVM (owner, 2026-11-27): a backend that runs workspaces on a cloud microVM service
+   (DigitalOcean's has create, exec, console, pause on idle and resume, and memory-and-disk checkpoints; about $4 a month for 2 vCPU
+   and 4 GB used 44 hours), while Meshstead runs at home. Would give Windows (WSL without KVM) and macOS installs the workspace
+   tools. Costs money, sends workspace files to a cloud, and needs its own design (the guard, undo, sleeping, and who holds the
+   provider's token). Not designed.
 
 **No KVM (owner, 2026-11-24).** A server without KVM runs all of Meshstead but the workspace tools, and Admin says why. It never
 falls back to a weaker wall by itself: `auto` picking containers when a VM check fails is to change with item 3. The container
