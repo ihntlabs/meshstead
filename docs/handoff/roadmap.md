@@ -172,6 +172,21 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 
 Updated at each deploy by whoever deploys.
 
+- 2026-11-28 deploy 36: revision `9439f56` (roadmap items 7 and 8, PR #231; containers in microVMs, PR #232; nightly workspace
+  backups and the undo history list, PR #233; the time-zone bind under the compose seal, PR #234). Core, sandbox and the microVM
+  root (`sudo build-runtime.sh`: new `root.img`, 2308 MiB, guest label `meshstead.guest-compose=1`); the sandbox was recreated, which
+  ended the machines running then. Gate: on `8ae5307` Core 2509, Web 3087, Sandbox 514, Vue 801 (typecheck clean), MicroVm 292 + 7
+  skipped + 1 timing flake (`idle_connections_do_not_delay_a_command`, 3/3 alone), MicroVm network rows 16/16; Containers failed the
+  seal test on the new bind, so the deploy stopped and PR #234 fixed it (Containers 463/469, 6 skipped). Rollback: `meshstead:d395c5d`,
+  `meshstead-sandbox:d395c5d`, `localhost/meshstead-sandbox-runtime:d395c5d` and `localhost/meshstead-guest-root:d395c5d` in the
+  sandbox account's Podman, `<vm>/shared/root.img.d395c5d` and `root.json.d395c5d`, `~/rollback/porchlight-d395c5d`,
+  `backups/meshstead-pre-8ae5307.dump` (354 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs` and
+  `/api/admin/sandbox` 401, restarts 0 on all three, dead letters 0, people 4 and rooms 7, jobs-tick started, no core errors,
+  sandbox `Seccomp: 2`, zstd in the sandbox image, the merged compose gives the sandbox four mounts with `/etc/localtime`
+  read-only. **Found live:** the sandbox logged `Workspace backups run nightly at 03:30 (UTC)`. The base image's `/etc/localtime`
+  is a symlink naming UTC, so the bind landed on the file it points to and .NET answered UTC (a probe container confirmed it):
+  the first night would have run at 22:30 local. Fixed in the next PR (the image removes its own `/etc/localtime`).
+
 - 2026-11-26 deploy 27: revision `c3a9555` (off the record, PR #212; learned memory, PR #213), deployed by the Gemini/antigravity
   session; its suites and checks were not recorded here. Afterwards (Claude): `deploy/.env` gained a `halo` provider
   (`http://10.0.0.10:8090/v1`, the Halo's llama-swap key) and `Meshstead__Memory__Embeddings__Provider=halo`, `__Model=embed-gemma:300m`

@@ -98,6 +98,22 @@ public sealed class ComposeSealTests
         ]);
     }
 
+    /// <summary>
+    /// The base image's <c>/etc/localtime</c> is a symlink naming UTC: the bind would land on the file it points to, and .NET, which takes
+    /// the zone from the symlink's name, would go on answering UTC. The runtime stage removes it, as root, so the bind lands in its place.
+    /// </summary>
+    [Fact]
+    public void the_sandbox_image_leaves_etc_localtime_to_the_bind()
+    {
+        var lines = File.ReadAllLines(Path.Combine(RepoRoot(), "deploy", "sandbox.Dockerfile"));
+        var runtime = Array.FindLastIndex(lines, l => l.StartsWith("FROM ", StringComparison.Ordinal));
+        var user = Array.FindIndex(lines, runtime, l => l.StartsWith("USER ", StringComparison.Ordinal));
+        runtime.ShouldBeGreaterThan(0);
+        user.ShouldBeGreaterThan(runtime, "the runtime stage drops root");
+        lines[runtime..user].ShouldContain(l => l.StartsWith("RUN ", StringComparison.Ordinal) && l.Contains("rm -f /etc/localtime", StringComparison.Ordinal),
+            "the runtime stage removes the image's /etc/localtime before USER");
+    }
+
     [Fact]
     public void the_sandbox_is_told_its_podman_folder_on_the_host()
     {
