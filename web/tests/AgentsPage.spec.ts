@@ -21,7 +21,7 @@ const capableSandbox = {
   warnings: [],
   problem: null,
   network: { on: true, since: null, byName: null },
-  machine: { memoryMb: 2048, totalMemoryMb: 0, imageHasContainers: true, containersSupported: true },
+  machine: { memoryMb: 2048, totalMemoryMb: 0, imageHasContainers: true, containersSupported: true, guestCompose: false },
 }
 
 const carlos = { id: 'carlos', displayName: 'Carlos', role: 'Finds things out.', soul: '', provider: 'deepseek', model: 'deepseek-v4.1-flash', tools: ['web_fetch'], contextWindow: 64000, commandSeconds: 45 }
@@ -177,6 +177,24 @@ describe('AgentsPage containers', () => {
     expect(await save()).not.toHaveProperty('learns')
     await wrapper.get('input#agent-learns').setValue(false)
     expect((await save()).learns).toBe(false)
+  })
+
+  it('under microVMs the containers box is always on and saving keeps the stored flag', async () => {
+    const microvm = { ...capableSandbox, isolation: 'microvm', machine: { ...capableSandbox.machine, guestCompose: true } }
+    const { wrapper, checked, disabled, save } = await mountContainers(false, { status: 200, body: microvm })
+
+    expect(checked()).toBe(true)
+    expect(disabled()).toBe(true)
+    expect(wrapper.get('[data-containers-about]').text()).toBe('Always on where commands have sudo: this sandbox runs each machine as a microVM.')
+    expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
+    await wrapper.get('#agent-soul').setValue('# Carlos, edited')
+    expect(await save()).not.toHaveProperty('containers')
+
+    // The container backend: today's box.
+    vi.unstubAllGlobals()
+    const containers = await mountContainers(false, { status: 200, body: { ...capableSandbox, isolation: 'containers' } })
+    expect(containers.checked()).toBe(false)
+    expect(containers.disabled()).toBe(false)
   })
 
   it('the_checkbox_sends_containers_and_shows_the_line', async () => {
