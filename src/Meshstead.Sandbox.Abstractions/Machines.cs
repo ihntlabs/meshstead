@@ -51,7 +51,8 @@ public enum ExecKind
 }
 
 /// <summary>What <c>/status</c> says about the backend: whether its machines can be made now, whether they can have containers inside, and its warnings.</summary>
-public sealed record BackendStatus(bool Present, bool Containers, IReadOnlyList<string> Warnings);
+/// <param name="GuestCompose">A microVM guest that runs compose stacks on its own network (<c>meshstead.guest-compose=1</c>).</param>
+public sealed record BackendStatus(bool Present, bool Containers, IReadOnlyList<string> Warnings, bool GuestCompose = false);
 
 /// <summary>How a snapshot of a workspace ended (<see cref="IWorkspaceStore.SnapshotAsync"/>).</summary>
 public enum SnapshotOutcome

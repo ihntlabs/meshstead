@@ -61,7 +61,7 @@ public sealed class DeployScriptTests : IDisposable
         Put(Path.Combine(s.Bin, "podman"), "#!/bin/bash\necho \"podman $*\" >> \"$CALLS\"\npwd >> \"$CALLS.cwd\"\n", executable: true);
         Put(Path.Combine(s.Bin, "docker"), "#!/bin/bash\necho \"docker $*\" >> \"$CALLS\"\n", executable: true);
         // The files build-runtime.sh copies into its build contexts, and the two scripts it runs there, written down only.
-        foreach (var file in new[] { "sandbox-runtime.Dockerfile", "egress-forwarder.py", "workspace/x", "vm/guest-init", "vm/guest-sleep", "vm/guest-busy", "vm/guest-root.Dockerfile", "vm/versions.env" })
+        foreach (var file in new[] { "sandbox-runtime.Dockerfile", "egress-forwarder.py", "workspace/x", "vm/guest-init", "vm/guest-sleep", "vm/guest-busy", "vm/guest-root.Dockerfile", "vm/guest-storage.conf", "vm/docker", "vm/meshstead-compose", "vm/versions.env" })
             Put(Path.Combine(s.Deploy, file), "x");
         Put(Path.Combine(s.Deploy, "vm", "fetch.sh"), "#!/bin/bash\necho \"fetch.sh $*\" >> \"$CALLS\"\n", executable: true);
         Put(Path.Combine(s.Deploy, "vm", "build-root.sh"), "#!/bin/bash\necho \"build-root.sh $*\" >> \"$CALLS\"\n", executable: true);

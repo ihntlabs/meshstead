@@ -58,12 +58,25 @@ RUN target="$(readlink /usr/bin/python3)" \
  && case "$target" in ''|*/*) false ;; esac \
  && test -f "/usr/bin/$target" && ! test -L "/usr/bin/$target" \
  && test -f /usr/local/libexec/meshstead/egress.py && ! test -L /usr/local/libexec/meshstead/egress.py
+# Containers the normal way in a guest (T12): an overlay store (deploy/vm/guest-storage.conf, over the runtime image's vfs one),
+# `docker` as Podman, and compose through deploy/vm/meshstead-compose (Debian's podman-compose 1.3.0 with every service on the
+# machine's network and its names on 127.0.0.1; a guest kernel has no bridge). Debian's podman-compose is diverted to
+# podman-compose.real, which the wrapper never runs: it imports the same module. All root-owned in the read-only lower.
+COPY --chown=0:0 --chmod=0644 deploy/vm/guest-storage.conf /etc/containers/storage.conf
+COPY --chown=0:0 --chmod=0755 deploy/vm/docker deploy/vm/meshstead-compose /usr/bin/
+RUN dpkg-divert --quiet --local --rename --divert /usr/bin/podman-compose.real /usr/bin/podman-compose \
+ && ln -s meshstead-compose /usr/bin/podman-compose \
+ && ln -s meshstead-compose /usr/bin/docker-compose \
+ && test -f /usr/bin/podman-compose.real \
+ && /usr/bin/python3 -I -c 'import podman_compose, sys; sys.exit(podman_compose.__version__ != "1.3.0")'
 # Neither the agent nor catatonit adds a setuid bit or a file capability: the runtime image's check, again over the result.
 RUN test "$(find / -xdev -perm /6000 -type f)" = /usr/bin/sudo \
  && test "$(find / -xdev -type f -exec getcap {} + | LC_ALL=C sort)" \
        = "$(printf '%s\n' '/usr/bin/newgidmap cap_setgid=ep' '/usr/bin/newuidmap cap_setuid=ep')"
 USER 10001:10001
 LABEL meshstead.guest-root="1"
+# This guest runs compose stacks on its own network (deploy/vm/meshstead-compose): the core says so to agents and on the admin page.
+LABEL meshstead.guest-compose="1"
 # The guest protocol this image's agent speaks (GuestWire.Version in src/Meshstead.GuestProtocol): build-root.sh copies the labels into
 # root.json, where the doctor reads it (check 5) and compares it with the probe boot's Hello (check 7). A test pins it to GuestWire.Version.
 LABEL meshstead.guest-protocol="1"

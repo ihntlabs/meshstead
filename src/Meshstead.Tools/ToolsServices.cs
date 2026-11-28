@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Plugins;
 using Microsoft.Extensions.Configuration;
@@ -155,6 +156,8 @@ public static class ToolsServices
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();
+        // What the sandbox is, for the workspace block and the admin page (T12); with no sandbox set up it is always false.
+        services.AddSingleton<ISandboxShape>(sp => new SandboxShape(sp.GetRequiredService<ISandboxClient>().StatusAsync, sp.GetRequiredService<TimeProvider>()));
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"]))
         {
             services.AddSingleton<ISandboxClient>(sp => new SandboxClient(

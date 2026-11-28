@@ -27,13 +27,14 @@ public static class AgentPlatformPromptEndpoint
     // gets only the caller here); Task 2.4 moves the load to [Entity] with a Validate for the other org and returns the view itself.
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/agents/{id}/platform-prompt")]
-    public static async Task<IResult> Get(string id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<IResult> Get(string id, [NotBody] Person caller, IQuerySession session, ISandboxShape shape, CancellationToken ct)
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
 
         var orgName = (await session.LoadAsync<Organization>(agent.OrgId, ct))?.Name ?? "";
-        IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0, machineContainers: agent.MachineContainers);
+        IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0, machineContainers: agent.MachineContainers,
+            microVmContainers: await shape.MicroVmContainersAsync(ct));
         // The skills block lists the conversation's skills, so the admin view shows its sentences with a placeholder line.
         if (agent.Tools.Contains(SkillTools.View))
             blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];

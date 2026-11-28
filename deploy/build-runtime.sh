@@ -63,6 +63,7 @@ if [ -n "$egress" ] && as_sandbox test -d "$egress/vm"; then
   # The guest image: the build context is the repository's root, of which it reads only what guest-root.Dockerfile names.
   gctx=$ctx
   tar -C "$deploy/.." --exclude=bin --exclude=obj -cf - Directory.Build.props nuget.config src/Meshstead.GuestProtocol src/Meshstead.GuestAgent deploy/vm/guest-root.Dockerfile \
+    deploy/vm/guest-storage.conf deploy/vm/docker deploy/vm/meshstead-compose \
     | as_sandbox tar -C "$gctx" -xf -
   as_sandbox podman build -f "$gctx/deploy/vm/guest-root.Dockerfile" --build-arg RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local -t "$guest" "$gctx"
   as_sandbox bash "$gctx/vm/build-root.sh" "$guest" "$vm"

@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using System.Text;
 using System.Text.Json;
 using Marten;
@@ -80,7 +81,8 @@ public static class DecideNextHandler
         Envelope envelope,
         ILogger<DecideNext> logger,
         CancellationToken ct,
-        ChatGptAccounts? accounts = null)
+        ChatGptAccounts? accounts = null,
+        ISandboxShape? shape = null)
     {
         // The step's precondition, on the turn's record. Checked before the model call and again, under
         // the thread lock, by every write.
@@ -274,9 +276,12 @@ public static class DecideNextHandler
             // index does. The tail's time is the turn's start, the same for every step.
             // The sign-in this prompt goes to, when the agent is on a linked ChatGPT account: its encrypted reasoning goes back only there.
             reasoningSource = accounts is not null && await accounts.SignInIdAsync(agent.Provider, ct) is { } signIn ? $"{agent.Provider}:{signIn}" : null;
+            // Under microVMs every workspace with sudo runs containers, and the workspace block says so (T12); the answer changes only
+            // with the sandbox, so the head stays the same from step to step.
+            var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
-                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(),
+                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
                 // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
                 others: new OtherAgents(agent.Role,
                     RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),

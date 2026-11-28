@@ -96,7 +96,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    Later, not now (owner's idea): a GitHub App per installation, so an agent can have an identity of its own (its pull requests can
    then be approved by a person, and branch rules can stop it and not the person) and people can sign in instead of making a token.
    Working as the person stays the default. Open: who may use an agent's own identity in a shared room. Not checked against GitHub.
-2. T12: containers inside a VM. Agents need them, and the container backend cannot go before it. An exception to the freeze.
+2. T12: containers inside a VM: BUILT 2026-11-27 (branch `design/t12-nested-containers`; spec `2026-11-27-containers-in-microvms-design.md`, plan of the same date). Every microVM workspace with sudo runs containers: the overlay store on folders of the layer disk, `docker` as Podman, and compose files as written through `deploy/vm/meshstead-compose` (podman-compose 1.3.0 patched in process: every service on the machine's network, its names on 127.0.0.1, no pods, healthchecks run while compose runs). Left for later: containers in a room without root (its root is nosuid, so newuidmap has no capability), and real container networks with `-p` (a guest kernel with a bridge and netfilter: Debian's cloud kernel, not tried).
 3. The simple install, before anyone else installs. Target: Docker; one setup script that can run again (makes the secrets, finds
    KVM, writes the settings); `docker compose up -d`. No host account, host Podman, cgroup delegation or boot unit. Open: building
    the 2.4 GB root image during install first (no publishing pipeline exists), moving this install's workspaces and backups,

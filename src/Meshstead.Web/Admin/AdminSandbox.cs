@@ -24,7 +24,7 @@ public sealed record WorkspaceNetworkView(bool On, DateTimeOffset? Since, string
 /// (<see cref="UpdateAgentEndpoint.ContainersProtocol"/> or later): the facts the agent form's checkbox is disabled by. Numbers and flags only.
 /// The disk threshold is not here: the sandbox's own warning for it is in <see cref="SandboxView.Warnings"/>.
 /// </summary>
-public sealed record MachineView(int MemoryMb, int TotalMemoryMb, bool ImageHasContainers, bool ContainersSupported);
+public sealed record MachineView(int MemoryMb, int TotalMemoryMb, bool ImageHasContainers, bool ContainersSupported, bool GuestCompose = false);
 
 /// <summary>The machines running now: how many, and the memory in MB the sandbox has reserved for them together.</summary>
 public sealed record RunningMachinesView(int Count, int ReservedMemoryMb);
@@ -61,7 +61,7 @@ public static class AdminSandboxEndpoint
                 ? [.. status.Warnings, SandboxClient.LifecycleUnsupported, .. own]
                 : [.. status.Warnings, .. own];
             var machine = status.Machine is { } m
-                ? new MachineView(m.MemoryMb, m.TotalMemoryMb, m.ImageHasContainers, status.Protocol >= UpdateAgentEndpoint.ContainersProtocol)
+                ? new MachineView(m.MemoryMb, m.TotalMemoryMb, m.ImageHasContainers, status.Protocol >= UpdateAgentEndpoint.ContainersProtocol, m.GuestCompose)
                 : null;
             // Said only in the two words the page knows; anything else (a newer sandbox's) is not said.
             var isolation = status.Isolation is SandboxIsolation.Containers or SandboxIsolation.MicroVm ? status.Isolation : null;

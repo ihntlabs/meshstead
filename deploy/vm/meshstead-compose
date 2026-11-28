@@ -1,0 +1,262 @@
+#!/usr/bin/python3 -I
+"""Compose in a microVM workspace: Debian's podman-compose 1.3.0, run in this process with three changes.
+
+A guest's kernel has no network bridge and no netfilter, so compose's per-project networks cannot exist. Every container
+goes on the machine's own network instead (which has only loopback and the workspace proxy on 127.0.0.1:3128), and every
+name the project gives a service (its name, container_name, hostname, network aliases, link aliases) points to 127.0.0.1,
+so a compose file whose services call each other by name runs as written. Services that listen on the same port clash, and
+-p publishing does nothing (a service is already on the machine's localhost).
+
+1. Network creation is a no-op.
+2. Each container's options (never the image or its command) lose --network, --hostname, -p/-P and --no-hosts, and gain
+   --network host, an --add-host per name, and no_proxy/NO_PROXY naming them (so a proxy-aware client does not send a call
+   to `db` to the proxy).
+3. No pods, whatever --in-pod says (a pod's infra process would need Podman's catatonit, which the guest keeps out of its
+   view).
+4. Healthchecks are run by this process every second while it runs: Podman schedules them with systemd timers, and a guest
+   has no systemd, so without this a `condition: service_healthy` would wait for ever.
+5. A service cancelled while attached (another one exited under --abort-on-container-exit, or Ctrl-C) is stopped with
+   `podman stop`, as Docker Compose does, and its attach ends with it. 1.3 signals the attach process instead: a container
+   whose PID 1 ignores SIGTERM outlives it, and rootless Podman's re-executed child keeps the output pipe open, so `up` would
+   never return.
+Explicit -f paths (of podman-compose itself, before the command) are made absolute first: 1.3 opens a relative path again
+after changing into its folder. Options after the command are the command's or the application's, and are never touched.
+"""
+import argparse
+import asyncio
+import os
+import shlex
+import sys
+
+import podman_compose as pc
+
+SUPPORTED = "1.3.0"
+
+# The options container_to_args emits that are dropped, as "--opt=value" prefixes or as "--opt value" pairs.
+DROP_PREFIXES = ("--network=", "--network-alias=", "--hostname=", "--publish=")
+DROP_PAIRS = {"--network", "--network-alias", "--hostname", "-p", "--publish"}
+DROP_FLAGS = {"-P", "--publish-all", "--no-hosts"}
+NO_PROXY_BASE = "localhost,127.0.0.1"
+HEALTH_EVERY_SECONDS = 1
+# Podman is run by the name `podman` (from PATH), as podman-compose runs it: the rootless pause process it may start keeps that
+# name, and guest-busy does not count a process named exactly that as work. Run as /usr/bin/podman, it would keep the machine awake.
+
+_names: list[str] = []
+_tasks: list = []
+
+
+def fail(message: str) -> None:
+    print(f"meshstead-compose: {message}", file=sys.stderr)
+    sys.exit(2)
+
+
+def command_at(argv: list[str]) -> int:
+    """Where the command starts: the first word that is not one of podman-compose's global options or an option's value."""
+    parser = argparse.ArgumentParser(add_help=False)
+    pc.PodmanCompose._init_global_parser(parser)
+    takes_value = {opt for action in parser._actions if action.nargs != 0 for opt in action.option_strings}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            return i + 1
+        if not a.startswith("-") or a == "-":
+            return i
+        i += 2 if a in takes_value else 1
+    return len(argv)
+
+
+def absolute_files(argv: list[str]) -> list[str]:
+    out, i = [], 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-f", "--file") and i + 1 < len(argv):
+            out += [a, argv[i + 1] if argv[i + 1] == "-" else os.path.abspath(argv[i + 1])]
+            i += 2
+            continue
+        if a.startswith("--file="):
+            v = a[len("--file="):]
+            out.append("--file=" + (v if v == "-" else os.path.abspath(v)))
+        elif a.startswith("-f") and len(a) > 2 and not a.startswith("--"):
+            v = a[2:]
+            out.append("-f" + (v if v == "-" else os.path.abspath(v)))
+        else:
+            out.append(a)
+        i += 1
+    return out
+
+
+def collect_names(compose) -> list[str]:
+    names: list[str] = []
+
+    def add(n) -> None:
+        if isinstance(n, str) and n and n not in names:
+            names.append(n)
+
+    for service, s in compose.services.items():
+        add(service)
+        add(s.get("container_name"))
+        add(s.get("hostname"))
+        nets = s.get("networks")
+        if isinstance(nets, dict):
+            for opts in nets.values():
+                for alias in (opts or {}).get("aliases", []) or []:
+                    add(alias)
+        for link in s.get("links", []) or []:
+            if isinstance(link, str):
+                add(link.split(":", 1)[-1])
+    for cnt in compose.containers:
+        add(cnt.get("name"))
+    return names
+
+
+def env_file_values(compose, cnt) -> dict[str, str]:
+    files = cnt.get("env_file") or []
+    if isinstance(files, (str, dict)):
+        files = [files]
+    values: dict[str, str] = {}
+    for f in files:
+        path = f.get("path") if isinstance(f, dict) else f
+        if not isinstance(path, str):
+            continue
+        path = os.path.join(getattr(compose, "dirname", "") or "", os.path.expanduser(path))
+        try:
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, value = line.removeprefix("export ").partition("=")
+                    values[key.strip()] = value.strip().strip("'\"")
+        except OSError:
+            continue
+    return values
+
+
+def own_no_proxy(compose, cnt) -> str:
+    env = cnt.get("environment") or {}
+    if isinstance(env, dict):
+        for key in ("no_proxy", "NO_PROXY"):
+            if env.get(key):
+                return str(env[key])
+    else:
+        for item in env:
+            key, _, value = str(item).partition("=")
+            if key in ("no_proxy", "NO_PROXY") and value:
+                return value
+    from_files = env_file_values(compose, cnt)
+    for key in ("no_proxy", "NO_PROXY"):
+        if from_files.get(key):
+            return from_files[key]
+    return NO_PROXY_BASE
+
+
+def rewrite(options: list[str], compose, cnt) -> list[str]:
+    out, i = [], 0
+    while i < len(options):
+        a = options[i]
+        if a in DROP_PAIRS:
+            i += 2
+            continue
+        if a in DROP_FLAGS or a.startswith(DROP_PREFIXES):
+            i += 1
+            continue
+        out.append(a)
+        i += 1
+    entries = [e for e in own_no_proxy(compose, cnt).split(",") if e]
+    for e in [*NO_PROXY_BASE.split(","), *_names]:
+        if e not in entries:
+            entries.append(e)
+    no_proxy = ",".join(entries)
+    out += ["--network", "host"]
+    for n in _names:
+        out += ["--add-host", f"{n}:127.0.0.1"]
+    out += ["--env", f"no_proxy={no_proxy}", "--env", f"NO_PROXY={no_proxy}"]
+    return out
+
+
+def checked(cnt) -> bool:
+    health = cnt.get("healthcheck") or {}
+    test = health.get("test")
+    return bool(test) and not health.get("disable") and test not in (["NONE"], "NONE")
+
+
+async def run_healthchecks(compose) -> None:
+    names = [cnt["name"] for cnt in getattr(compose, "containers", []) or [] if checked(cnt)]
+    if not names:
+        return
+    while True:
+        for name in names:
+            p = await asyncio.create_subprocess_exec(
+                "podman", "healthcheck", "run", name,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await p.wait()
+        await asyncio.sleep(HEALTH_EVERY_SECONDS)
+
+
+def main() -> None:
+    if pc.__version__ != SUPPORTED:
+        fail(f"supports podman-compose {SUPPORTED} only (found {pc.__version__}).")
+    argv = sys.argv[1:]
+    at = command_at(argv)
+    if any(a == "--project-directory" or a.startswith("--project-directory=") for a in argv[:at]):
+        fail("podman-compose 1.3 has no --project-directory: run the command from that folder.")
+
+    async def no_networks(compose, cnt):
+        return None
+
+    original_args = pc.container_to_args
+
+    async def container_args(compose, cnt, detached=True):
+        if cnt.get("x-podman.rootfs") is not None:
+            fail("does not support x-podman.rootfs.")
+        args = await original_args(compose, cnt, detached)
+        command = cnt.get("command")
+        tail = 0 if command is None else len(shlex.split(command) if isinstance(command, str) else command)
+        image_at = len(args) - tail - 1
+        return rewrite(args[:image_at], compose, cnt) + args[image_at:]
+
+    original_parse_args = pc.PodmanCompose._parse_args
+
+    def parse_args(self, argv=None):
+        result = original_parse_args(self, argv)
+        self.global_args.in_pod = "false"
+        self.global_args.in_pod_bool = False
+        return result
+
+    original_parse_file = pc.PodmanCompose._parse_compose_file
+
+    def parse_file(self):
+        result = original_parse_file(self)
+        _names[:] = collect_names(self)
+        # Parsed inside podman-compose's running event loop: the healthchecks run until the command ends (asyncio.run cancels it).
+        _tasks.append(asyncio.get_running_loop().create_task(run_healthchecks(self)))
+        return result
+
+    original_podman_run = pc.Podman.run
+
+    async def podman_run(self, podman_args, cmd="", cmd_args=None, log_formatter=None, **kwargs):
+        attached = cmd == "start" and cmd_args and "-a" in cmd_args
+        inner = asyncio.ensure_future(original_podman_run(self, podman_args, cmd, cmd_args, log_formatter, **kwargs))
+        if not attached:
+            return await inner
+        try:
+            return await asyncio.shield(inner)
+        except asyncio.CancelledError:
+            stop = await asyncio.create_subprocess_exec(
+                "podman", "stop", "-t", "10", str(cmd_args[-1]),
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+            await stop.wait()
+            return await inner
+
+    pc.Podman.run = podman_run
+    pc.assert_cnt_nets = no_networks
+    pc.container_to_args = container_args
+    pc.PodmanCompose._parse_args = parse_args
+    pc.PodmanCompose._parse_compose_file = parse_file
+    sys.argv = [sys.argv[0], *absolute_files(argv[:at]), *argv[at:]]
+    pc.main()
+
+
+if __name__ == "__main__":
+    main()
