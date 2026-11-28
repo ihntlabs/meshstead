@@ -291,8 +291,38 @@ How much an agent may share is set, with defaults, by `Meshstead:Artifacts:MaxFi
 per file), `Meshstead:Artifacts:MaxFilesPerTurn` (10 files per turn) and `Meshstead:Artifacts:MaxThreadBytes`
 (524,288,000 bytes, 500 MB, per chat).
 
-**Workspaces** are backed up by a second script, which the sandbox user's own crontab runs from an installed copy —
-that user cannot read `deploy/`. Once, and again after an upgrade that changes the script:
+**Workspaces with microVMs** are backed up by the sandbox service itself; nothing to install. Every night at
+`MESHSTEAD_WORKSPACE_BACKUP_HOUR`:30 (default 03:30, the host's local time) it copies each person's and each room's workspace
+disk, one at a time, the way an undo point is taken: a machine that is awake at that hour has `/workspace` frozen for its copy
+(up to `MESHSTEAD_WORKSPACE_BACKUP_SECONDS`, default 600 s; its agent's writes wait meanwhile), a sleeping one is copied as it
+is. Each copy is compressed with zstd into `$MESHSTEAD_EGRESS_DIR/vm/backups/YYYY-MM-DD/<id16>.img.zst`, beside a
+`manifest.json` that lists each workspace by its key (never a chat's title or a person's name). A workspace whose disk has not
+changed since the night before costs nothing (a hard link to that night's file). `MESHSTEAD_BACKUP_DAYS` nights are kept
+(14 unless set), but never a workspace's last copy, however old. A copy is skipped when it would leave less than 5 GB free.
+While a machine's copy is being taken (seconds to a few minutes at 03:30), a stop, delete or undo of that one workspace can be
+refused with "try again". Admin → Sandbox shows the last night and warns when one failed, skipped a workspace, or none has
+finished for 36 hours. The copies stay on this machine: sending them elsewhere (rsync of that folder, as the sandbox account)
+is for whoever runs the install to set up. They cover `/workspace` only, like an undo, not what was installed around it.
+
+To restore one workspace from a night:
+
+1. Find its key in that night's `manifest.json`: a person's own workspace with an agent is `p-<person id>-<agent id>`, a room's
+   `r-<room id>` (ids as 32 hex digits without dashes; they are in the app's URLs). The entry's `id16` is the file's name.
+2. Stop the sandbox: `docker compose --project-directory /srv/porchlight/deploy stop sandbox`, from `/srv/porchlight/deploy`.
+3. As the sandbox account, with zstd on the host (`sudo apt install zstd`), decompress next to the workspace and move it over:
+
+   ```bash
+   vm=$MESHSTEAD_EGRESS_DIR/vm   # /home/meshstead-sandbox/.local/share/meshstead/egress/vm here
+   sudo -u meshstead-sandbox zstd -d --sparse -o $vm/k/<id16>/disks/workspace.img.restore $vm/backups/<night>/<id16>.img.zst
+   sudo -u meshstead-sandbox mv $vm/k/<id16>/disks/workspace.img.restore $vm/k/<id16>/disks/workspace.img
+   ```
+
+   Never decompress straight onto `workspace.img`: an undo's redo point can share that file until the next undo.
+4. Start the sandbox: `docker compose --project-directory /srv/porchlight/deploy up -d sandbox`. The workspace's undo points
+   are then newer than its files; undoing one brings back that point, not tonight's.
+
+**Workspaces with the container backend** are backed up by a second script, which the sandbox user's own crontab runs from an
+installed copy — that user cannot read `deploy/`. Once, and again after an upgrade that changes the script:
 
 ```bash
 sudo install -o meshstead-sandbox -g meshstead-sandbox -m 700 deploy/backup-workspaces.sh \
