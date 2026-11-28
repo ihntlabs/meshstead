@@ -37,7 +37,8 @@ public sealed record RunningMachinesView(int Count, int ReservedMemoryMb);
 /// sentence behind it) and <paramref name="Machines"/> are null in the same cases, and for a sandbox from before protocol 4.
 /// </summary>
 public sealed record SandboxView(bool Configured, bool Reachable, bool ImagePresent, IReadOnlyList<string> Warnings, string? Problem,
-    WorkspaceNetworkView Network, MachineView? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningMachinesView? Machines = null);
+    WorkspaceNetworkView Network, MachineView? Machine = null, string? Isolation = null, string? IsolationReason = null, RunningMachinesView? Machines = null,
+    BackupSummary? Backups = null);
 
 public static class AdminSandboxEndpoint
 {
@@ -66,7 +67,8 @@ public static class AdminSandboxEndpoint
             // Said only in the two words the page knows; anything else (a newer sandbox's) is not said.
             var isolation = status.Isolation is SandboxIsolation.Containers or SandboxIsolation.MicroVm ? status.Isolation : null;
             var running = status.Machines is { } r ? new RunningMachinesView(r.Count, r.ReservedMemoryMb) : null;
-            return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine, isolation, isolation is null ? null : status.IsolationReason, running);
+            return new SandboxView(true, true, status.ImagePresent, warnings, null, network, machine, isolation, isolation is null ? null : status.IsolationReason, running,
+                status.Backups);
         }
         catch (SandboxUnavailableException e)
         {

@@ -129,10 +129,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     {
         List<string> warnings = [.. QuarantineWarnings()];
         if (_store.BelowFloor(out var free)) warnings.Add(VmWorkspaceStore.FloorWarning(free));
+        warnings.AddRange(Backups.Warnings(_time.GetUtcNow()));
         try
         {
             var root = RootImage.Read(_vm);
-            return Task.FromResult(new BackendStatus(true, root.Containers, warnings));
+            return Task.FromResult(new BackendStatus(true, root.Containers, warnings, Backups.Summary()));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {

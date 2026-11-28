@@ -8,7 +8,7 @@ import { keys } from '@/shared/query/keys'
 import { cn } from '@/shared/lib/utils'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { getSandbox, type SandboxView, setWorkspaceNetwork, type WorkspaceNetworkView } from '../api'
+import { getSandbox, type BackupSummaryView, type SandboxView, setWorkspaceNetwork, type WorkspaceNetworkView } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 // The server's answer. When a refetch fails, the stale status stays and the error line above it says why.
@@ -27,6 +27,11 @@ const line = (view: SandboxView) =>
         : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
 
 /** What the machines are: the two words the sandbox says, as the owner reads them. */
+// The sandbox's own wall time (its offset as sent), so it reads as the host's clock wherever the browser is.
+const backupsLine = (b: BackupSummaryView) =>
+  b.night && b.finishedAt
+    ? `Workspace backups: ${b.night} ${b.finishedAt.slice(11, 16)}, ${b.copied} copied, ${b.unchanged} unchanged, ${b.skipped} skipped, ${b.failed} failed.`
+    : `Workspace backups: none yet (nightly at ${String(b.hour).padStart(2, '0')}:30).`
 const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) => (isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: containers (shared kernel)')
 const machinesLine = (n: number, reservedMb: number) => `Running now: ${n} ${n === 1 ? 'machine' : 'machines'}, ${reservedMb} MB reserved`
 
@@ -108,6 +113,7 @@ const tone = computed(() => {
             <p data-isolation class="text-sm font-semibold leading-snug text-card-foreground">{{ isolationLine(view.isolation) }}</p>
             <p v-if="view.isolationReason" data-isolation-reason class="text-sm leading-snug text-muted-foreground">{{ view.isolationReason }}</p>
           </template>
+          <p v-if="view.backups" data-backups class="text-sm leading-snug text-muted-foreground">{{ backupsLine(view.backups) }}</p>
           <p v-if="view.machines" data-machines-running class="text-sm leading-snug text-muted-foreground">{{ machinesLine(view.machines.count, view.machines.reservedMemoryMb) }}</p>
           <template v-if="view.machine">
             <p data-machine-memory class="text-sm leading-snug text-muted-foreground">Each machine: {{ view.machine.memoryMb }} MB</p>

@@ -77,6 +77,15 @@ describe('SandboxPage', () => {
     expect(wrapper.get('[data-network-toggle]').text()).toBe('Turn off')
   })
 
+  it('shows_the_last_night_of_workspace_backups_in_the_sandboxs_own_time', async () => {
+    const base = { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null }
+    const night = await mountPage({ ...base, backups: { night: '2026-11-28', finishedAt: '2026-11-28T03:41:07-05:00', copied: 4, unchanged: 1, skipped: 0, failed: 0, hour: 3 } })
+    expect(night.wrapper.get('[data-backups]').text()).toBe('Workspace backups: 2026-11-28 03:41, 4 copied, 1 unchanged, 0 skipped, 0 failed.')
+    vi.unstubAllGlobals()
+    const none = await mountPage({ ...base, backups: { night: null, finishedAt: null, copied: 0, unchanged: 0, skipped: 0, failed: 0, hour: 3 } })
+    expect(none.wrapper.get('[data-backups]').text()).toBe('Workspace backups: none yet (nightly at 03:30).')
+  })
+
   it('says_connected_when_it_reaches_and_the_image_is_there', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: true, imagePresent: true, warnings: [], problem: null })
 

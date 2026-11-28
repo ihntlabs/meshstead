@@ -126,6 +126,8 @@ public static class SandboxHost
         // The runner's StartAsync is the KVM and bounds check: the host does not start where a machine could run unbounded.
         services.AddHostedService(sp => sp.GetRequiredService<MicroVmSandboxRunner>());
         services.AddHostedService<IdleReaper>();
+        // After the runner: the nightly workspace backups use the backend its start made.
+        services.AddHostedService<BackupScheduler>();
     }
 
     /// <summary>The microVM backend's settings (<see cref="MicroVmSettings"/>), each a sentence that stops the start.</summary>

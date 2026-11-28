@@ -92,7 +92,11 @@ export type SandboxView = {
   isolation: 'containers' | 'microvm' | null
   isolationReason: string | null
   machines: RunningMachinesView | null
+  /** The nightly workspace backups (microVMs only); absent from an older sandbox. */
+  backups?: BackupSummaryView | null
 }
+/** `finishedAt` carries the sandbox's own offset: the page shows that wall time, not the browser's. `night` is null before any. */
+export type BackupSummaryView = { night: string | null; finishedAt: string | null; copied: number; unchanged: number; skipped: number; failed: number; hour: number }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
 /** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
 export const setWorkspaceNetwork = (on: boolean) => api('/api/admin/workspace-network', { method: 'PUT', body: { on } })

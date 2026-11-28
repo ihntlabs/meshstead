@@ -275,3 +275,48 @@ public sealed class WorkspaceBackupsKvmTests(KvmFixture kvm)
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 }
+
+/// <summary>What the sandbox's status says about the nightly backups (T13, Task 2), through the real microVM runner.</summary>
+public sealed class WorkspaceBackupsStatusTests
+{
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+
+    [Fact]
+    public async Task The_status_carries_the_last_night_and_warns_on_skips_and_failures()
+    {
+        var clock = new SteppedClock();
+        var fake = new FakeLauncher();
+        fake.Configure = v => v.Answer = FakeVmm.DefaultAnswer;
+        await using var rig = await VmRig.FakeAsync(fake, clock, freeBytes: _ => 1L << 30);
+        var key = VmRig.NewKey(MachineKind.Person);
+        (await rig.RunAsync(key, "true").WaitAsync(Bound, Ct)).End.ShouldBe(RunEnd.Exited);
+        rig.Backend.Backups.Start();
+
+        var before = await rig.Runner.StatusAsync(Ct);
+        before.Backups!.Night.ShouldBeNull();
+        before.Backups.Hour.ShouldBe(3);
+
+        await rig.Backend.Backups.RunNightAsync(new DateOnly(2026, 11, 28), Ct);
+        var status = await rig.Runner.StatusAsync(Ct);
+
+        status.Backups!.Night.ShouldBe(new DateOnly(2026, 11, 28));
+        status.Backups.Skipped.ShouldBe(1);
+        status.Warnings.ShouldContain("Workspace backups: last night (2026-11-28) 1 skipped for want of disk space.");
+    }
+
+    [Fact]
+    public async Task No_finished_night_for_36_hours_is_a_warning()
+    {
+        var clock = new SteppedClock();
+        await using var rig = await VmRig.FakeAsync(new FakeLauncher(), clock, freeBytes: _ => 100L << 30);
+        rig.Backend.Backups.Start();
+        var since = rig.Backend.Backups.WatchedSince;
+        (await rig.Runner.StatusAsync(Ct)).Warnings.ShouldNotContain(w => w.StartsWith("Workspace backups: none", StringComparison.Ordinal));
+
+        clock.Advance(TimeSpan.FromHours(37));
+
+        (await rig.Runner.StatusAsync(Ct)).Warnings.ShouldContain($"Workspace backups: none has finished since {since.ToLocalTime():yyyy-MM-dd HH:mm}.");
+    }
+
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+}

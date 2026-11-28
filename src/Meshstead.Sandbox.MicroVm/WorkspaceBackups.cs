@@ -71,6 +71,24 @@ internal sealed class WorkspaceBackups
     /// <summary>When backups were first set up here (persistent across restarts): the "none has finished" warning counts from it.</summary>
     public DateTimeOffset WatchedSince { get; private set; }
 
+    /// <summary>How long without a finished night before the status warns.</summary>
+    public static readonly TimeSpan Overdue = TimeSpan.FromHours(36);
+
+    /// <summary>The last night for the status (no night before any), and the hour the nights run at.</summary>
+    public Protocol.BackupSummary Summary() => Last is { } n
+        ? new(n.Night, n.FinishedAt.ToLocalTime(), n.Copied, n.Unchanged, n.Skipped, n.Failed, _settings.BackupHour)
+        : new(null, null, 0, 0, 0, 0, _settings.BackupHour);
+
+    /// <summary>The status's sentences: the last night's failures and skips, and no finished night for <see cref="Overdue"/>.</summary>
+    public IEnumerable<string> Warnings(DateTimeOffset now)
+    {
+        if (Last is { Failed: > 0 } failed) yield return $"Workspace backups: last night ({failed.Night:yyyy-MM-dd}) {failed.Failed} failed.";
+        if (Last is { Skipped: > 0 } skipped) yield return $"Workspace backups: last night ({skipped.Night:yyyy-MM-dd}) {skipped.Skipped} skipped for want of disk space.";
+        var since = Last?.FinishedAt ?? WatchedSince;
+        if (since != default && now - since > Overdue)
+            yield return $"Workspace backups: none has finished since {since.ToLocalTime().ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)}.";
+    }
+
     /// <summary>The service's start: the folders made, <c>staging/</c> emptied, unfinished nights removed, <see cref="Last"/> read.</summary>
     public void Start()
     {
