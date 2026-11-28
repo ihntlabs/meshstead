@@ -125,11 +125,14 @@ services:
         bind:
           create_host_path: false
       # The host's time zone, read-only: the nightly workspace backups run at the host's local hour (no TZ variable: .NET reads this
-      # file when TZ is unset, and an empty TZ would mean UTC).
+      # file when TZ is unset, and an empty TZ would mean UTC). Long form, so a host without the file fails the start instead of
+      # gaining a root-owned folder there.
       - type: bind
         source: /etc/localtime
         target: /etc/localtime
         read_only: true
+        bind:
+          create_host_path: false
     # No env_file: the sandbox gets its two tokens, its engine and its egress folder, nothing of the database's or the providers'.
     environment:
       Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
