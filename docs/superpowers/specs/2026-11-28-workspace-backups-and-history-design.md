@@ -44,7 +44,7 @@ as disposable; no other install exists). Points inside a turn, named checkpoints
 ## Goals (backups)
 
 1. **Every night**, at `Sandbox:BackupHour` (default `3`, minute 30, after the database's 03:15) in the host's local time: the
-   sandbox container is given the host's time zone (`/etc/localtime` read-only and `TZ` from the host; it runs on UTC today), my
+   sandbox container is given the host's time zone (`/etc/localtime` read-only, never created on the host; no `TZ`, since an empty one means UTC; it runs on UTC today), my
    call, so the hour means what the owner's clock says. The
    service copies every kept machine's workspace (people's and rooms'; never scratch) with `FrozenCopyAsync` into its `host/`
    folder, then compresses it into the backup folder and removes the uncompressed copy, still under the key's gate (a workspace

@@ -4,7 +4,8 @@ using YamlDotNet.RepresentationModel;
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// What <c>deploy/compose.yaml</c> lets the sandbox service reach. It holds only a rootless Podman socket, sits on an
+/// What <c>deploy/compose.yaml</c> lets the sandbox service reach. It holds only a rootless Podman socket and the egress folder (and
+/// reads the host's time zone file), sits on an
 /// internal network with the core alone, and gets nothing of the database's. These read the file as written (before
 /// Compose interpolates it), so they need no Docker.
 /// </summary>
@@ -85,13 +86,15 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
-    public void the_sandbox_mounts_only_the_podman_folder_and_the_egress_folder()
+    public void the_sandbox_mounts_only_the_podman_folder_the_egress_folder_and_the_time_zone()
     {
-        // Both writable (the service writes its seccomp profile into one and binds the workspaces' sockets in the other), and both
-        // long form: a missing folder must fail the start, not become a root-owned one where the socket or the sockets should go.
+        // The two folders writable (the service writes its seccomp profile into one and binds the workspaces' sockets in the other); the
+        // host's time zone read-only, for the nightly backups' hour. All long form: a missing source must fail the start, not become a
+        // root-owned folder on the host.
         _compose.Mounts("sandbox").ShouldBe([
             new ComposeFile.Mount(PodmanDirSource, PodmanDirTarget, CreatesHostPath: false, ReadOnly: false),
             new ComposeFile.Mount(EgressDirSource, EgressDirTarget, CreatesHostPath: false, ReadOnly: false),
+            new ComposeFile.Mount("/etc/localtime", "/etc/localtime", CreatesHostPath: false, ReadOnly: true),
         ]);
     }
 

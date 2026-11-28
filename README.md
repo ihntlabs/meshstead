@@ -292,7 +292,8 @@ per file), `Meshstead:Artifacts:MaxFilesPerTurn` (10 files per turn) and `Meshst
 (524,288,000 bytes, 500 MB, per chat).
 
 **Workspaces with microVMs** are backed up by the sandbox service itself; nothing to install. Every night at
-`MESHSTEAD_WORKSPACE_BACKUP_HOUR`:30 (default 03:30, the host's local time) it copies each person's and each room's workspace
+`MESHSTEAD_WORKSPACE_BACKUP_HOUR`:30 (default 03:30, the host's local time, read from its `/etc/localtime`: a host without
+that file does not start the sandbox, so link it to your zone first) it copies each person's and each room's workspace
 disk, one at a time, the way an undo point is taken: a machine that is awake at that hour has `/workspace` frozen for its copy
 (up to `MESHSTEAD_WORKSPACE_BACKUP_SECONDS`, default 600 s; its agent's writes wait meanwhile), a sleeping one is copied as it
 is. Each copy is compressed with zstd into `$MESHSTEAD_EGRESS_DIR/vm/backups/YYYY-MM-DD/<id16>.img.zst`, beside a
@@ -954,7 +955,8 @@ each with its sentence:
 audit row. Each change after it, on or off, leaves one audit row naming the admin and the time. Turning it off closes
 every connection the org's workspaces have open at once.
 
-**What the sandbox service can do:** it holds that one user's Podman socket and the egress folder, and nothing else:
+**What the sandbox service can do:** it holds that one user's Podman socket and the egress folder, and nothing else (it also reads
+the host's `/etc/localtime`, read-only, for its backup hour):
 not Docker's socket, not the database, not the core's files. It accepts requests only from `core`, on a network nothing
 else is on, behind the token. `/status` (the admin Sandbox page) warns when the egress folder is not the sandbox user's or not
 mode 0700, since any account that can reach a workspace's socket can use that workspace's network. **Holding the socket means everything that user can do**, including starting a container with the
