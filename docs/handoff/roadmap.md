@@ -199,6 +199,14 @@ Updated at each deploy by whoever deploys.
   `/api/rooms`, `/api/jobs` and the new `POST /api/admin/providers/{name}/chatgpt-sign-in` 401, restarts 0, dead letters 0,
   table `mt_doc_chatgptaccounttokens` created, people 4 and rooms 7, jobs-tick started, no core errors (only the libgssapi
   line). Not checked live: a sign-in from the Providers page (needs the owner's passkey and ChatGPT approval).
+- 2026-11-27 deploy 35: revision `d395c5d` (the agent is told its model and provider, PR #228; provider presets, the name
+  hint and an agent's model following its provider, PR #229; deploy 34 record, PR #227). Core only: no file under `deploy/` or
+  of the sandbox changed, and the sandbox was not restarted. On `d395c5d` itself, on APPSVR2: Core 2506/2506, Web 3086/3086,
+  Vue 794/794, typecheck clean; Sandbox, MicroVm and Containers not run. Rollback: `meshstead:def73b2` (sandbox tagged too),
+  `~/rollback/porchlight-def73b2`, `backups/meshstead-pre-d395c5d.dump` (354 entries). Checked: `/` and `/healthz` 200,
+  `/api/rooms`, `/api/jobs` and `/api/admin/providers` 401 (no new route), restarts 0 on all three, dead letters 0, providers 1
+  and agents 2, jobs-tick started, no `fail`/`crit` lines in the core log. The owner then tested it live and reported it good
+  (the Providers page drop-down and an agent naming its model).
 - 2026-11-25 after deploy 26: revision `5e8f597` (memory per agent, PR #208; what the skills check found, editing a skill and the name
   rule, PR #209; what sharing a skill does, PR #210; records, PR #207). Core only; no file under `deploy/` or of the sandbox changed,
   and the sandbox was not restarted. On `5e8f597`: Core 2481, Web 3006, Vue 759; Sandbox, MicroVm and Containers not run. Rollback:
