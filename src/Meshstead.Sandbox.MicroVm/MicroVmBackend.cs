@@ -100,10 +100,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
         _time = time;
         _log = log;
         _store = new VmWorkspaceStore(settings, _vm, this, delays, time, freeBytes, log);
+        Backups = new WorkspaceBackups(settings, _store, _vm, time, freeBytes, WorkspaceBackups.ZstdAsync, log);
         _egress = new VmEgressPlacement(settings);
     }
 
     public string Name => "microvm";
+
+    /// <summary>The nightly workspace backups (T13); run by the sandbox's backup scheduler.</summary>
+    public WorkspaceBackups Backups { get; }
 
     public string MemoryEventsPath => MemoryEvents;
 
@@ -125,10 +129,11 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     {
         List<string> warnings = [.. QuarantineWarnings()];
         if (_store.BelowFloor(out var free)) warnings.Add(VmWorkspaceStore.FloorWarning(free));
+        warnings.AddRange(Backups.Warnings(_time.GetUtcNow()));
         try
         {
             var root = RootImage.Read(_vm);
-            return Task.FromResult(new BackendStatus(true, root.Containers, warnings, root.Compose));
+            return Task.FromResult(new BackendStatus(true, root.Containers, warnings, root.Compose, Backups.Summary()));
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
         {

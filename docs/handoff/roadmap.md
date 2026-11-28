@@ -146,7 +146,10 @@ Ride along with the next sandbox PR: `nested=off` in `VmmArgv`'s `--cpus`, for o
 - T7 remainder: wire the rest of the shared contract suite to microVMs.
 - T11: sleep/wake/memory beyond what exists. T12: rooms and nested containers in a guest (a room VM has root again by the owner's ruling of 2026-11-25, `MESHSTEAD_SANDBOX_ROOM_ROOT`); now item
   2 of 5a. One test proves the mechanism (`BootHarnessTests.nested_podman_runs_in_the_stock_kernel`, host network only).
-- T13: migration (with the service stopped and verified) and backups (freeze, copy, thaw, compressed); it measures the
+- T13: backups BUILT 2026-11-28 (branch `design/t13-backups-history`; spec `2026-11-28-workspace-backups-and-history-design.md`):
+  nightly frozen copies of every workspace disk, compressed, kept on this machine, with a history list of undo points in the files
+  panel. Migration of container workspaces is not done, by the owner's choice (no install needs it). The original T13 line:
+  migration (with the service stopped and verified) and backups (freeze, copy, thaw, compressed); it measures the
   undo/backup disk cost the owner asked to see before the default flips.
 - T14: `auto` picks microVM where KVM is usable (x86_64 only); see "No KVM" in 5a. One-way door: once workspaces live in
   microVMs, a failing doctor under `auto` makes the sandbox refuse to run rather than fall back to stale volumes.

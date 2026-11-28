@@ -67,12 +67,13 @@ export type TurnChange = { path: string; size: number | null; kind: 'Added' | 'M
 /** A turn's changes to a workspace as the viewer sees them, newest first. */
 /** `changedFiles`: the turn's files were measured and found changed. False: not known, so the card says only that it ran commands. */
 /** `changes` and `changeCount`: the measured diff's first five entries and its true count; empty and zero when the viewer may not read the workspace as it is now, or nothing was measured. */
-export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; whyNot: string | null; changedFiles: boolean; changes: TurnChange[]; changeCount: number }
+/** `group`: the workspace's stable group (the files panel's history list filters by it); `otherChanges`: later turns an undo takes that the reader can't see. */
+export type Checkpoint = { turnId: string; agent: string; createdAt: string; undone: boolean; canUndo: boolean; canRedo: boolean; alsoUndoes: AlsoUndone[]; otherChanges?: number; whyNot: string | null; changedFiles: boolean; changes: TurnChange[]; changeCount: number; group?: string }
 /** The thread's checkpoints changed without a turn ending (a turn's files were measured after it had): re-read them. */
 export type CheckpointsChangedEvent = { threadId: string }
 
 /** A workspace the thread's turns touched, as the files panel lists it. `ref` is opaque (a turn's id), never a workspace key. */
-export type ThreadWorkspace = { ref: string; label: string; agent: string; lastUsedAt: string }
+export type ThreadWorkspace = { ref: string; label: string; agent: string; lastUsedAt: string; group?: string }
 /** One entry of a folder listing: `kind` is the sandbox's own ("file", "dir", "link", anything else); `changed` marks the latest measured turn's diff. */
 export type WorkspaceFileEntry = { name: string; kind: string; size: number; changed: boolean }
 /**

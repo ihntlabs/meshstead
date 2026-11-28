@@ -3,7 +3,8 @@ using Meshstead.Tools;
 namespace Meshstead.Web.Chat;
 
 /// <summary>One workspace a chat's turns touched, as the panel's list shows it: an opaque reference (the turn's id, no workspace key), a label, the agent, when last used.</summary>
-public sealed record ThreadWorkspaceView(string Ref, string Label, string Agent, DateTimeOffset LastUsedAt);
+/// <param name="Group">The workspace's stable group (<see cref="WorkspaceGroup"/>), the same the checkpoints list carries; <paramref name="Ref"/> stays the per-turn reference file reads use.</param>
+public sealed record ThreadWorkspaceView(string Ref, string Label, string Agent, DateTimeOffset LastUsedAt, string Group = "");
 
 /// <summary>One entry of a folder listing: its name, its kind ("file", "dir", "link", anything else as the sandbox named it), its size, and whether the thread's latest measured turn changed it.</summary>
 public sealed record WorkspaceFileEntry(string Name, string Kind, long Size, bool Changed);

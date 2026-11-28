@@ -153,6 +153,33 @@ public class WorkspacePanelSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ThenExactly("the workspaces", LastListed.Select(w => w.Ref), ownTurn.ToString("N"), roomTurn.ToString("N"));
     }
 
+    /// <summary>
+    /// T13's history list: each checkpoint carries its workspace's group, the same as the chat's workspaces list gives that workspace,
+    /// and <c>?group=</c> lists only that workspace's checkpoints.
+    /// </summary>
+    [BobcatSpec]
+    public async Task the_checkpoints_carry_their_workspaces_group_and_can_be_listed_by_it()
+    {
+        // Given a family with a shared room, a room turn that writes room.txt and a later turn to Jeff alone that writes jeff.txt
+        await AFamily();
+        var roomTurn = await TheRoomTurnWrites("room.txt", "one");
+        var ownTurn = await TheLaterAddressedTurnWrites("jeff.txt", "one");
+        await TheWorkspacesAreListed(_people.Jeff, _people.GThread);
+        var groups = LastListed.ToDictionary(w => w.Ref, w => w.Group);
+
+        // When Jeff lists the chat's checkpoints, all of them and then the room workspace's alone
+        var (_, all) = await F.ListCheckpointsAsync(_people.Jeff, _people.GThread);
+        var room = groups[roomTurn.ToString("N")];
+        var r = await F.Host.Scenario(s => { s.AsPerson(_people.Jeff); s.Get.Url($"/api/threads/{_people.GThread}/checkpoints?group={room}"); });
+        var only = JsonSerializer.Deserialize<List<ShownCheckpoint>>(await r.ReadAsTextAsync(), Json)!;
+
+        // Then each checkpoint's group is its workspace's, the two differ, and the filtered list is the room's turn alone
+        ClaimEqual("the room turn's group", all.Single(c => c.TurnId == roomTurn).Group, room);
+        ClaimEqual("the own turn's group", all.Single(c => c.TurnId == ownTurn).Group, groups[ownTurn.ToString("N")]);
+        ClaimEqual("the two groups differ", room == groups[ownTurn.ToString("N")], false);
+        ThenExactly("the room's checkpoints", only.Select(c => c.TurnId.ToString("N")), roomTurn.ToString("N"));
+    }
+
     /// <summary>A person of the org who is not in the room is told nothing of the chat's workspaces.</summary>
     [BobcatSpec]
     public async Task someone_not_in_the_room_reads_no_workspaces()
@@ -242,4 +269,4 @@ public class WorkspacePanelSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 }
 
 /// <summary>One workspace as <c>GET /api/threads/{id}/workspaces</c> shows it: an opaque reference (the turn's id), a label, the agent, when last used.</summary>
-public sealed record ShownWorkspace(string Ref, string Label, string Agent, DateTimeOffset LastUsedAt);
+public sealed record ShownWorkspace(string Ref, string Label, string Agent, DateTimeOffset LastUsedAt, string? Group = null);

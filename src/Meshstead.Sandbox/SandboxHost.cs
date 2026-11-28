@@ -126,14 +126,25 @@ public static class SandboxHost
         // The runner's StartAsync is the KVM and bounds check: the host does not start where a machine could run unbounded.
         services.AddHostedService(sp => sp.GetRequiredService<MicroVmSandboxRunner>());
         services.AddHostedService<IdleReaper>();
+        // After the runner: the nightly workspace backups use the backend its start made.
+        services.AddHostedService<BackupScheduler>();
     }
 
     /// <summary>The microVM backend's settings (<see cref="MicroVmSettings"/>), each a sentence that stops the start.</summary>
+    /// <summary>The workspace backups' settings out of range, each as a sentence.</summary>
+    internal static IEnumerable<string> BackupProblems(SandboxSettings s)
+    {
+        if (s.BackupHour is < 0 or > 23) yield return "Sandbox:BackupHour must be an hour from 0 to 23.";
+        if (s.BackupSeconds is < 1 or > 3600) yield return "Sandbox:BackupSeconds must be from 1 to 3600.";
+        if (s.BackupDays is < 1 or > 365) yield return "Sandbox:BackupDays must be from 1 to 365.";
+    }
+
     private sealed class MicroVmSettingsCheck : IValidateOptions<SandboxSettings>
     {
         public ValidateOptionsResult Validate(string? name, SandboxSettings settings)
         {
-            var wrong = MicroVmSettings.Problems(settings).ToList();
+            // The backup settings stop the start when wrong; they are not the doctor's checks, so a wrong one never turns auto into containers.
+            var wrong = MicroVmSettings.Problems(settings).Concat(BackupProblems(settings)).ToList();
             return wrong.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(wrong);
         }
     }

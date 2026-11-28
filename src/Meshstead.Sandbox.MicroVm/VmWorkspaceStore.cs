@@ -6,6 +6,12 @@ using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Sandbox.MicroVm;
 
+/// <summary>What a backup's copy of one workspace did (<see cref="VmWorkspaceStore.BackupCopyAsync"/>).</summary>
+internal enum BackupCopyOutcome { Copied, Unchanged, Skipped, Failed }
+
+/// <summary>A backup's copy of one workspace: what it did, and the image's size and modification time as it read them before the copy.</summary>
+internal sealed record BackupCopyResult(BackupCopyOutcome Outcome, long ImageBytes, DateTime Modified);
+
 /// <summary>How a guest's freeze of its workspace ended (<see cref="IGuestFreeze.FreezeAsync"/>).</summary>
 internal enum FreezeOutcome
 {
@@ -84,6 +90,12 @@ internal sealed class VmWorkspaceStore(
 
     /// <summary>The program that copies an image: sparse, and a reflink where the file system has them. Absolute: nothing the service runs resolves through PATH.</summary>
     public const string Cp = "/usr/bin/cp";
+
+    /// <summary>The program that reads a file's allocated blocks (a backup's disk budget): absolute, as <see cref="Cp"/>.</summary>
+    public const string Stat = "/usr/bin/stat";
+
+    /// <summary>A backup's copy of the image, in the key's <c>host/</c>, until it is renamed into the backups' staging folder.</summary>
+    public const string BackupCopyName = "backup";
 
     /// <summary>The program that hard-links one file to another name (a restore's "before undo" point): absolute, as <see cref="Cp"/>.</summary>
     public const string Ln = "/usr/bin/ln";
@@ -198,6 +210,8 @@ internal sealed class VmWorkspaceStore(
             if (Directory.Exists(folders.Sock))
                 foreach (var entry in Directory.EnumerateFileSystemEntries(folders.Sock))
                     if (new FileInfo(entry).LinkTarget is not null || !Directory.Exists(entry)) File.Delete(entry);
+            File.Delete(Path.Combine(folders.Host, BackupCopyName) + Partial);
+            File.Delete(Path.Combine(folders.Host, BackupCopyName));
             File.Delete(folders.KeyFile + Partial);
             File.Delete(folders.KeyFile);
             foreach (var folder in new[] { folders.Sock, folders.Disks, folders.Host, folders.Root })
@@ -520,7 +534,86 @@ internal sealed class VmWorkspaceStore(
         {
             DeleteQuietly(folders.WorkspaceImage + Partial);
             if (Directory.Exists(folders.Checkpoints)) SweepPartials(folders.Checkpoints);
+            DeleteQuietly(Path.Combine(folders.Host, BackupCopyName));
+            DeleteQuietly(Path.Combine(folders.Host, BackupCopyName) + Partial);
         }
+    }
+
+    /// <summary>
+    /// A night's copy of the key's workspace (WorkspaceBackups), to <paramref name="staged"/> (a file in the backups' staging folder, on
+    /// this file system). Under the key's machine hold and then its gate, in that order, as <see cref="FrozenCopyAsync"/> takes them (it
+    /// calls the held copy itself, never <see cref="FrozenCopyAsync"/> from inside them), within <paramref name="limit"/>:
+    /// <list type="bullet">
+    /// <item>A key that is no longer this install's, or has no disk, is <see cref="BackupCopyOutcome.Failed"/> and nothing is made.</item>
+    /// <item>When no machine runs for it and <paramref name="unchanged"/> says its image's size and time are the last copy's, it is
+    /// <see cref="BackupCopyOutcome.Unchanged"/> with no copy (decided under the locks, so no wake can write meanwhile).</item>
+    /// <item>When <paramref name="roomFor"/> refuses the image's allocated bytes it is <see cref="BackupCopyOutcome.Skipped"/>.</item>
+    /// <item>Otherwise the frozen copy (undo's, with its freeze, thaw and kill rules) is made to <c>host/backup</c> and renamed to
+    /// <paramref name="staged"/> with <c>rename(2)</c>.</item>
+    /// </list>
+    /// The size and time are read before the copy: a write after that read makes the next night's read differ, so it is copied again.
+    /// </summary>
+    public async Task<BackupCopyResult> BackupCopyAsync(string key, string staged, Func<long, DateTime, bool> unchanged, Func<long, bool> roomFor,
+        TimeSpan limit, CancellationToken ct)
+    {
+        var folders = For(key);
+        var copy = Path.Combine(folders.Host, BackupCopyName);
+        using var bound = new CancellationTokenSource(limit, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+        try
+        {
+            return await machines.HoldAsync(key, async guest =>
+            {
+                var gate = Gate(folders.Id16);
+                await gate.WaitAsync(linked.Token);
+                try
+                {
+                    if (OwnKey(folders) != key || !File.Exists(folders.WorkspaceImage)) return new BackupCopyResult(BackupCopyOutcome.Failed, 0, default);
+                    var image = new FileInfo(folders.WorkspaceImage);
+                    var (size, modified) = (image.Length, image.LastWriteTimeUtc);
+                    if (guest is null && unchanged(size, modified)) return new BackupCopyResult(BackupCopyOutcome.Unchanged, size, modified);
+                    if (!roomFor(await AllocatedBytesAsync(folders.WorkspaceImage, linked.Token)))
+                        return new BackupCopyResult(BackupCopyOutcome.Skipped, size, modified);
+                    var made = await CopyHeldAsync(folders, key, guest, copy, replace: true, linked.Token);
+                    if (made.Outcome != SnapshotOutcome.Made)
+                    {
+                        DeleteQuietly(copy);
+                        return new BackupCopyResult(BackupCopyOutcome.Failed, size, modified);
+                    }
+                    try
+                    {
+                        MachineFolders.RenameSameFileSystem(copy, staged);
+                    }
+                    catch (IOException e)
+                    {
+                        log.LogWarning("A backup copy of {Workspace} could not be staged: {Message}", key, e.Message);
+                        DeleteQuietly(copy);
+                        return new BackupCopyResult(BackupCopyOutcome.Failed, size, modified);
+                    }
+                    return new BackupCopyResult(BackupCopyOutcome.Copied, size, modified);
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            }, linked.Token);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            log.LogWarning("A backup copy of {Workspace} ran out of time", key);
+            DeleteQuietly(copy);
+            return new BackupCopyResult(BackupCopyOutcome.Failed, 0, default);
+        }
+    }
+
+    /// <summary>A file's allocated bytes (its blocks, not its length: an image is sparse).</summary>
+    internal static async Task<long> AllocatedBytesAsync(string path, CancellationToken ct)
+    {
+        var stat = await HostCommand.RunAsync(Stat, ["-c", "%b %B", "--", path], TimeSpan.FromSeconds(10), ct);
+        var parts = stat.Stdout.Trim().Split(' ');
+        if (stat.ExitCode != 0 || parts.Length != 2 || !long.TryParse(parts[0], out var blocks) || !long.TryParse(parts[1], out var unit))
+            throw new IOException($"Could not read the allocated size of {path}.");
+        return blocks * unit;
     }
 
     /// <summary>Removes every <c>*.partial</c> in a folder of the service's own (an unlink: a link is removed, never followed).</summary>

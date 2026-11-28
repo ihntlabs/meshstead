@@ -104,7 +104,7 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
         // What runs now: the machines the admission holds (both backends reserve through it), and, when the service was built with a
         // backend choice (the product's start always is), what the machines are and why.
         var running = _machines is { } held ? new RunningMachines(held.Admission.Keys().Count, (int)(held.Admission.ReservedBytes / (1024 * 1024))) : null;
-        return new SandboxStatus(Version, backend.Present, warnings, SandboxProtocol.Current, machine, choice?.Isolation, choice?.Reason, running);
+        return new SandboxStatus(Version, backend.Present, warnings, SandboxProtocol.Current, machine, choice?.Isolation, choice?.Reason, running, backend.Backups);
     }
 
     /// <summary>See <see cref="Sandbox.Checkpoints.RestoreAsync"/>: a failure throws <see cref="CheckpointFailedException"/>, with a fixed message.</summary>

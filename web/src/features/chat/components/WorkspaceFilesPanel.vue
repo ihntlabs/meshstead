@@ -10,6 +10,7 @@ import * as chatApi from '../api'
 import { useChat } from '../store'
 import type { ThreadWorkspace, WorkspaceFolder } from '../types'
 import WorkspaceFilesPanelBody from './WorkspaceFilesPanelBody.vue'
+import WorkspaceHistory from './WorkspaceHistory.vue'
 
 /**
  * The read-only files panel: the workspaces this chat's turns touched, one folder at a time (a folder's entries load only
@@ -68,6 +69,9 @@ const treeRows = computed(() => {
   return rows
 })
 
+/** The selected workspace's stable group, for its history list (null until one is picked, or for an older core). */
+const selectedGroup = computed(() => (workspaces.value ?? []).find((w) => w.ref === selectedRef.value)?.group ?? null)
+
 /** The workspace picker's options: a label a person recognizes, the agent's name, and when it last changed. */
 const pickerRows = computed(() =>
   (workspaces.value ?? []).map((w) => ({ ref: w.ref, text: `${w.label} · ${chat.agentName(w.agent)} · ${clockTime(w.lastUsedAt)}` })),
@@ -80,8 +84,15 @@ async function loadWorkspaces() {
   try {
     const list = await chatApi.listThreadWorkspaces(threadId)
     if (gen !== generation || props.threadId !== threadId) return
+    // A new turn moves a workspace's reference (it names the latest turn): the same workspace, by its group, stays selected.
+    const before = (workspaces.value ?? []).find((w) => w.ref === selectedRef.value)?.group
+    const moved = before && !list.some((w) => w.ref === selectedRef.value) ? list.find((w) => w.group === before) : undefined
     workspaces.value = list
-    if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
+    if (moved) {
+      selectedRef.value = moved.ref
+      for (const path of Object.keys(folders.value)) void loadFolder(path)
+      if (openFile.value) void loadFile(openFile.value)
+    } else if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
       // The newest read no longer names this workspace: the selection cannot stand, so the panel falls back to the list.
       generation++
       clearSelection()
@@ -234,6 +245,7 @@ const fileUrl = (path: string) =>
         @activate="activate"
         @retry-workspaces="loadWorkspaces"
       />
+      <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
     </div>
   </aside>
 
@@ -260,6 +272,7 @@ const fileUrl = (path: string) =>
           @activate="activate"
           @retry-workspaces="loadWorkspaces"
         />
+        <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
       </div>
     </SheetContent>
   </Sheet>

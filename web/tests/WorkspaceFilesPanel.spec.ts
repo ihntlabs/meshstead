@@ -419,3 +419,103 @@ describe('WorkspaceFilesPanel', () => {
     expect(wrapper.find('aside').exists()).toBe(false)
   })
 })
+
+describe('WorkspaceFilesPanel history', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  const a = { ...alpha, group: 'gA' }
+  const b = { ...beta, group: 'gB' }
+  const point = (turnId: string, over: Record<string, unknown> = {}) => ({
+    turnId, agent: 'jules', createdAt: '2026-11-21T09:00:00Z', undone: false, canUndo: true, canRedo: false, alsoUndoes: [],
+    otherChanges: 0, whyNot: null, changedFiles: true, changes: [], changeCount: 2, group: 'gA', ...over,
+  })
+  const newest = point('t3', { createdAt: '2026-11-21T09:20:00Z' })
+  const middle = point('t2', { createdAt: '2026-11-21T09:10:00Z' })
+  const oldest = point('t1', {
+    alsoUndoes: [
+      { turnId: 't2', person: 'Amanda', agent: 'jules', createdAt: middle.createdAt },
+      { turnId: 't3', person: 'Jeff', agent: 'jules', createdAt: newest.createdAt },
+    ],
+  })
+
+  async function open(points: unknown[], extra: Record<string, { status: number; body?: unknown }> = {}) {
+    const stub = stubApi({
+      'GET /api/threads/t1/workspaces': { status: 200, body: [a, b] },
+      'GET /api/threads/t1/workspaces/a1/files': { status: 200, body: root },
+      'GET /api/threads/t1/checkpoints': { status: 200, body: points },
+      ...extra,
+    })
+    const wrapper = mountPanel()
+    useChat().currentThreadId = 't1'
+    await flushPromises()
+    await pickWorkspace(wrapper, 'a1')
+    await flushPromises()
+    return { wrapper, ...stub }
+  }
+
+  it('lists_the_picked_workspaces_undo_points_newest_first', async () => {
+    const { wrapper, fetchMock } = await open([newest, middle, point('t0', { undone: true, canUndo: false, canRedo: true })])
+
+    const urls = fetchMock.mock.calls.map(([u]) => String(u))
+    expect(urls).toContain('/api/threads/t1/checkpoints?group=gA')
+    const entries = wrapper.get('aside').findAll('[data-history-entry]')
+    expect(entries.map((e) => e.attributes('data-history-entry'))).toEqual(['t3', 't2', 't0'])
+    expect(entries[0]!.text()).toContain('Jules')
+    expect(entries[0]!.text()).toContain('2 files')
+    expect(entries[2]!.text()).toContain('Undone')
+    expect(entries[2]!.find('[data-history-redo]').exists()).toBe(true)
+    expect(entries[2]!.find('[data-history-undo]').exists()).toBe(false)
+  })
+
+  it('undoing_an_older_point_names_the_later_turns_it_takes_and_posts_that_turn', async () => {
+    const { wrapper, calls } = await open([newest, middle, oldest], { 'POST /api/threads/t1/checkpoints/t1/undo': { status: 204 } })
+    const entry = wrapper.get('aside').get('[data-history-entry="t1"]')
+
+    await entry.get('[data-history-undo]').trigger('click')
+    const question = wrapper.get('aside').get('[data-history-confirm]')
+    expect(question.text()).toContain('Amanda with Jules')
+    expect(question.text()).toContain('Jeff with Jules')
+    expect(calls).not.toContain('POST /api/threads/t1/checkpoints/t1/undo')
+    await question.get('[data-history-confirm-yes]').trigger('click')
+    await flushPromises()
+
+    expect(calls).toContain('POST /api/threads/t1/checkpoints/t1/undo')
+  })
+
+  it('a_failed_undo_says_so_in_the_panel', async () => {
+    const { wrapper } = await open([newest], { 'POST /api/threads/t1/checkpoints/t3/undo': { status: 409, body: { title: 'Someone changed it since.' } } })
+
+    await wrapper.get('aside').get('[data-history-entry="t3"] [data-history-undo]').trigger('click')
+    await wrapper.get('aside').get('[data-history-confirm-yes]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('aside').get('[data-history-error]').text()).toBe('Someone changed it since.')
+  })
+
+  it('a_new_turn_keeps_the_picked_workspace_and_its_history', async () => {
+    const { wrapper, fetchMock } = await open([newest])
+    const moved = { ...a, ref: 'a2' }
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const body = url.endsWith('/workspaces') ? [moved, b] : url.includes('/files') ? root : [newest]
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+
+    await wrapper.setProps({ refreshKey: 1 })
+    await flushPromises()
+
+    expect((wrapper.get('aside').get('select').element as HTMLSelectElement).value).toBe('a2')
+    expect(wrapper.get('aside').find('[data-history-entry="t3"]').exists()).toBe(true)
+  })
+
+  it('no_undo_points_says_how_they_come', async () => {
+    const { wrapper } = await open([])
+
+    expect(wrapper.get('aside').get('[data-history-empty]').text()).toBe(
+      'No undo points yet. One is kept before an agent first changes files in a turn (the newest 10, for 7 days).',
+    )
+  })
+})

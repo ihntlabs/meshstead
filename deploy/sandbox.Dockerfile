@@ -30,7 +30,7 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 # mkfs.ext4, with which the microVM backend makes each workspace's disk and each machine's layer (MachineFolders.CreateSparseExt4).
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends e2fsprogs \
+    && apt-get install -y --no-install-recommends e2fsprogs zstd \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .
 # Compose runs it as the host user that owns the Podman socket; `app` is only the default.

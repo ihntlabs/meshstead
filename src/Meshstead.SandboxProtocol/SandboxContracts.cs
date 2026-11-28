@@ -102,7 +102,13 @@ public sealed record FileListing(IReadOnlyList<FileEntry> Entries, bool Cut);
 /// from a sandbox of protocol 3 or older, which a core of protocol 4 reads as "not said".
 /// </summary>
 public sealed record SandboxStatus(string Version, bool ImagePresent, IReadOnlyList<string> Warnings, int Protocol = 1, MachineInfo? Machine = null,
-    string? Isolation = null, string? IsolationReason = null, RunningMachines? Machines = null);
+    string? Isolation = null, string? IsolationReason = null, RunningMachines? Machines = null, BackupSummary? Backups = null);
+
+/// <summary>
+/// The nightly workspace backups (microVMs only): the last finished night (null before any), when it finished, with the sandbox's own
+/// offset, its counts, and the hour at whose half past they run (the sandbox's local time).
+/// </summary>
+public sealed record BackupSummary(DateOnly? Night, DateTimeOffset? FinishedAt, int Copied, int Unchanged, int Skipped, int Failed, int Hour);
 
 /// <summary>The values of <see cref="SandboxStatus.Isolation"/>.</summary>
 public static class SandboxIsolation

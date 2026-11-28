@@ -13,7 +13,7 @@ public sealed record ShownChange(string Path, long? Size, ManifestChangeKind Kin
 
 /// <summary>One checkpoint as <c>GET /api/threads/{id}/checkpoints</c> shows it.</summary>
 public sealed record ShownCheckpoint(Guid TurnId, string Agent, bool Undone, bool CanUndo, bool CanRedo, List<ShownAlso> AlsoUndoes, int OtherChanges,
-    string? WhyNot, bool ChangedFiles, List<ShownChange> Changes, int ChangeCount);
+    string? WhyNot, bool ChangedFiles, List<ShownChange> Changes, int ChangeCount, string? Group = null);
 
 public sealed record ShownAlso(Guid TurnId, string Person, string Agent);
 

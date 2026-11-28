@@ -400,7 +400,7 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     /// The thread's checkpoints that <paramref name="viewer"/> may see, newest first, at most <see cref="MaxListed"/>. A
     /// turn that left the files as they were is not one of them.
     /// </summary>
-    public async Task<IReadOnlyList<CheckpointInfo>> ListForThreadAsync(Guid threadId, PersonId viewer, CancellationToken ct)
+    public async Task<IReadOnlyList<CheckpointInfo>> ListForThreadAsync(Guid threadId, PersonId viewer, CancellationToken ct, string? group = null)
     {
         await using var query = store.QuerySession();
         var inThread = await query.Query<WorkspaceCheckpoint>().Where(c => c.ThreadId == threadId).ToListAsync(ct);
@@ -409,6 +409,9 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
         var org = await snapshots.GetAsync(new OrgId(inThread[0].OrgId), ct);
         var shown = inThread
             .Where(c => !Unchanged(c) && CheckpointAuthority.CanSee(viewer, c, org))
+            // One workspace's points when asked (the files panel's history list): before the cut, so another workspace's newer
+            // points cannot hide this one's.
+            .Where(c => group is null || WorkspaceGroup.Of(c.Workspace) == group)
             .OrderByDescending(c => c.CreatedAt)
             .Take(MaxListed)
             .ToList();

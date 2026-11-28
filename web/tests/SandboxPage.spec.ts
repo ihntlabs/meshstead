@@ -8,7 +8,7 @@ import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClie
 type Network = { on: boolean; since: string | null; byName: string | null }
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
 type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null } & Partial<Isolation>
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown } & Partial<Isolation>
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }
@@ -75,6 +75,16 @@ describe('SandboxPage', () => {
     expect(wrapper.findAll('[data-warning]')).toHaveLength(0)
     // The switch is the org's, not the sandbox's: it can be changed while the sandbox is down.
     expect(wrapper.get('[data-network-toggle]').text()).toBe('Turn off')
+  })
+
+  it('shows_the_last_night_of_workspace_backups_in_the_sandboxs_own_time', async () => {
+    const base = { configured: true, reachable: true, imagePresent: true, warnings: [], problem: null }
+    const night = await mountPage({ ...base, backups: { night: '2026-11-28', finishedAt: '2026-11-29T00:12:07-05:00', copied: 4, unchanged: 1, skipped: 0, failed: 0, hour: 23 } })
+    // A night that started at 23:30 and finished after midnight: the finish's own date and time.
+    expect(night.wrapper.get('[data-backups]').text()).toBe('Workspace backups: 2026-11-29 00:12, 4 copied, 1 unchanged, 0 skipped, 0 failed.')
+    vi.unstubAllGlobals()
+    const none = await mountPage({ ...base, backups: { night: null, finishedAt: null, copied: 0, unchanged: 0, skipped: 0, failed: 0, hour: 3 } })
+    expect(none.wrapper.get('[data-backups]').text()).toBe('Workspace backups: none yet (nightly at 03:30).')
   })
 
   it('says_connected_when_it_reaches_and_the_image_is_there', async () => {
