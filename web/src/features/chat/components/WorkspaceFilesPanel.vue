@@ -10,6 +10,7 @@ import * as chatApi from '../api'
 import { useChat } from '../store'
 import type { ThreadWorkspace, WorkspaceFolder } from '../types'
 import WorkspaceFilesPanelBody from './WorkspaceFilesPanelBody.vue'
+import WorkspaceHistory from './WorkspaceHistory.vue'
 
 /**
  * The read-only files panel: the workspaces this chat's turns touched, one folder at a time (a folder's entries load only
@@ -67,6 +68,9 @@ const treeRows = computed(() => {
   walk('.', 0)
   return rows
 })
+
+/** The selected workspace's stable group, for its history list (null until one is picked, or for an older core). */
+const selectedGroup = computed(() => (workspaces.value ?? []).find((w) => w.ref === selectedRef.value)?.group ?? null)
 
 /** The workspace picker's options: a label a person recognizes, the agent's name, and when it last changed. */
 const pickerRows = computed(() =>
@@ -234,6 +238,7 @@ const fileUrl = (path: string) =>
         @activate="activate"
         @retry-workspaces="loadWorkspaces"
       />
+      <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
     </div>
   </aside>
 
@@ -260,6 +265,7 @@ const fileUrl = (path: string) =>
           @activate="activate"
           @retry-workspaces="loadWorkspaces"
         />
+        <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
       </div>
     </SheetContent>
   </Sheet>

@@ -29,10 +29,10 @@ public static class ListCheckpointsEndpoint
     /// </summary>
     [WolverineGet("/api/threads/{threadId}/checkpoints")]
     public static async Task<IReadOnlyList<CheckpointView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Person caller,
-        IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots, ILoggerFactory logs, CancellationToken ct)
+        IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots, ILoggerFactory logs, CancellationToken ct, string? group = null)
     {
         var log = logs.CreateLogger("Meshstead.Web.Chat.ListCheckpoints");
-        var listed = await checkpoints.ListForThreadAsync(threadId, new PersonId(caller.Id), ct);
+        var listed = await checkpoints.ListForThreadAsync(threadId, new PersonId(caller.Id), ct, group);
         if (listed.Count == 0) return [];
         var names = await CheckpointAnswers.NamesAsync(session, thread.OrgId, ct);
         var org = await snapshots.GetAsync(new OrgId(thread.OrgId), ct);

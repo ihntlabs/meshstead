@@ -26,7 +26,7 @@ public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTi
 /// </para>
 /// </summary>
 public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset CreatedAt, bool Undone, bool CanUndo, bool CanRedo,
-    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot, bool ChangedFiles, IReadOnlyList<TurnChange> Changes, int ChangeCount)
+    AlsoUndone[] AlsoUndoes, int OtherChanges, string? WhyNot, bool ChangedFiles, IReadOnlyList<TurnChange> Changes, int ChangeCount, string Group = "")
 {
     public static CheckpointView For(CheckpointInfo info, IReadOnlyDictionary<Guid, string> names, bool includeDetails)
     {
@@ -40,7 +40,7 @@ public sealed record CheckpointView(Guid TurnId, string Agent, DateTimeOffset Cr
             undone ? 0 : info.Hidden,
             !undone && c.UndoPoint == UndoPoint.Ready && info.Undo.InTheWay.Count > 0 ? CheckpointAnswers.InTheWay(info.Undo.InTheWay, names) : null,
             ChangedFiles: c.Changes == FileChanges.Changed,
-            changes, count);
+            changes, count, WorkspaceGroup.Of(c.Workspace));
     }
 
     /// <summary>The first five of the diff: added, then modified, then deleted, each kind by path (<see cref="ManifestDiff.Between"/>'s order).</summary>

@@ -35,7 +35,7 @@ public static class ListThreadWorkspacesEndpoint
     }
 
     private static ThreadWorkspaceView ViewOf(WorkspaceCheckpoint checkpoint, Room? room, IReadOnlyDictionary<Guid, string> names) =>
-        new(checkpoint.TurnId.ToString("N"), LabelOf(checkpoint, room, names), checkpoint.Agent, checkpoint.LastChangedAt);
+        new(checkpoint.TurnId.ToString("N"), LabelOf(checkpoint, room, names), checkpoint.Agent, checkpoint.LastChangedAt, WorkspaceGroup.Of(checkpoint.Workspace));
 
     private static string LabelOf(WorkspaceCheckpoint checkpoint, Room? room, IReadOnlyDictionary<Guid, string> names) =>
         Scope.TryParse(checkpoint.Scope, out var scope) && scope.Kind == ScopeKind.Person

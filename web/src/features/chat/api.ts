@@ -21,7 +21,8 @@ export const listRunningTurns = (threadId: string) => api<RunningTurn[]>(`/api/t
 export const listApprovals = (threadId: string) => api<Approval[]>(`/api/threads/${threadId}/approvals`)
 export const grantApproval = (threadId: string, turnId: string, callId: string, mode: ApprovalMode = 'once') =>
   api(`/api/threads/${threadId}/approvals/${turnId}/${encodeURIComponent(callId)}/grant${mode === 'once' ? '' : `?mode=${mode}`}`, { method: 'POST' })
-export const listCheckpoints = (threadId: string) => api<Checkpoint[]>(`/api/threads/${threadId}/checkpoints`)
+export const listCheckpoints = (threadId: string, group?: string) =>
+  api<Checkpoint[]>(`/api/threads/${threadId}/checkpoints${group ? `?group=${encodeURIComponent(group)}` : ''}`)
 export const listThreadWorkspaces = (threadId: string) => api<ThreadWorkspace[]>(`/api/threads/${threadId}/workspaces`)
 export const listWorkspaceFiles = (threadId: string, reference: string, path = '.') =>
   api<WorkspaceFolder>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/files?path=${encodeURIComponent(path)}`)
