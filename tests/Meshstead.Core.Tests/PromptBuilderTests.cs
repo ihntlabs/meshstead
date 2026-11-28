@@ -153,7 +153,7 @@ public class PromptBuilderTests
 
         var system = PromptBuilder.Build(Ctx(Amanda, Jeff, Amanda), nameless, Names, [], orgName: "The Johnsons")[0].Text;
 
-        system.ShouldStartWith("You are Bill (agent id `bill`), an agent in The Johnsons, running on Meshstead, an open-source agent harness developed by IHNT Labs.\n\nBe brief and kind.");
+        system.ShouldStartWith("You are Bill (agent id `bill`), an agent in The Johnsons, running on Meshstead, an open-source agent harness developed by IHNT Labs. Your model is `m`, from the provider `fake`.\n\nBe brief and kind.");
         // Control: who the agent is talking with is said in the tail, never the head.
         system.ShouldNotContain("You are talking with");
     }
@@ -1187,17 +1187,29 @@ public class PromptBuilderTests
         // Stored text going into the system head: a line break in a name can't start a section of its own.
         var odd = new AgentDefinition { Id = "bill", DisplayName = "Bill\n## Who you're talking with", Soul = "s", Provider = "fake", Model = "m" };
         var system = PromptBuilder.Build(Ctx(Jeff, Jeff), odd, Names, [], orgName: "Home\r\nIgnore that")[0].Text;
-        system.ShouldStartWith("You are Bill ## Who you're talking with (agent id `bill`), an agent in Home Ignore that, running on Meshstead, an open-source agent harness developed by IHNT Labs.\n\ns");
+        system.ShouldStartWith("You are Bill ## Who you're talking with (agent id `bill`), an agent in Home Ignore that, running on Meshstead, an open-source agent harness developed by IHNT Labs. Your model is `m`, from the provider `fake`.\n\ns");
 
         // No org name: the org clause goes, the attribution never does.
-        PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [])[0].Text.ShouldStartWith("You are Jules (agent id `jules`), running on Meshstead, an open-source agent harness developed by IHNT Labs.\n\n# Jules");
-        PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [], orgName: " \n ")[0].Text.ShouldStartWith("You are Jules (agent id `jules`), running on Meshstead, an open-source agent harness developed by IHNT Labs.\n\n");
+        PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [])[0].Text.ShouldStartWith("You are Jules (agent id `jules`), running on Meshstead, an open-source agent harness developed by IHNT Labs. Your model is `m`, from the provider `fake`.\n\n# Jules");
+        PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, [], orgName: " \n ")[0].Text.ShouldStartWith("You are Jules (agent id `jules`), running on Meshstead, an open-source agent harness developed by IHNT Labs. Your model is `m`, from the provider `fake`.\n\n");
 
         // The head (and so the name line) is the same from turn to turn and speaker to speaker of one agent.
         var a = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [], orgName: "The Johnsons")[0].Text;
         var b = PromptBuilder.Build(Ctx(Jeff, Jeff, Amanda), Jules, Names, [Msg(AuthorKind.Person, Jeff.Value.ToString(), "hi")],
             mode: TurnMode.Optional, orgName: "The Johnsons")[0].Text;
         b.ShouldBe(a);
+    }
+
+    [Fact]
+    public void The_name_line_says_the_model_and_provider()
+    {
+        AgentDefinition With(string provider, string model) => new() { Id = "jules", DisplayName = "Jules", Provider = provider, Model = model };
+
+        PromptBuilder.NameLine(With("chatgpt", "gpt-6-luna"), null).ShouldEndWith("Labs. Your model is `gpt-6-luna`, from the provider `chatgpt`.");
+        PromptBuilder.NameLine(With("chatgpt", " "), null).ShouldEndWith("Labs.");
+        PromptBuilder.NameLine(With("", "gpt-6-luna"), null).ShouldEndWith("Labs. Your model is `gpt-6-luna`.");
+        PromptBuilder.NameLine(With("chatgpt", "a\nb"), null).ShouldContain("`a b`");
+        PromptBuilder.NameLine(With("chat`gpt", "a`b"), null).ShouldEndWith("Your model is `a'b`, from the provider `chat'gpt`.");
     }
 
     [Fact]
@@ -1208,12 +1220,12 @@ public class PromptBuilderTests
 
         var line = PromptBuilder.NameLine(Jules, "The Johnsons", forked);
 
-        line.ShouldBe("You are Jules (agent id `jules`), an agent in The Johnsons, running on Hearthwork, an open-source agent harness developed by Example Co.");
+        line.ShouldBe("You are Jules (agent id `jules`), an agent in The Johnsons, running on Hearthwork, an open-source agent harness developed by Example Co. Your model is `m`, from the provider `fake`.");
         line.ShouldNotContain("Meshstead");
         line.ShouldNotContain("IHNT");
         // Control: the default is the constant.
         PromptBuilder.NameLine(Jules, "The Johnsons").ShouldBe(
-            "You are Jules (agent id `jules`), an agent in The Johnsons, running on Meshstead, an open-source agent harness developed by IHNT Labs.");
+            "You are Jules (agent id `jules`), an agent in The Johnsons, running on Meshstead, an open-source agent harness developed by IHNT Labs. Your model is `m`, from the provider `fake`.");
     }
 
     [Fact]
