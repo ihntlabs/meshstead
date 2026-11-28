@@ -103,6 +103,12 @@ public sealed class SandboxSettings
     public int KeepCheckpoints { get; set; } = 10;
     public int CheckpointDays { get; set; } = 7;
     public int CheckpointSeconds { get; set; } = 30;
+    /// <summary>The hour (0-23, the sandbox's local time) at whose half past the nightly workspace backups run (microVMs only).</summary>
+    public int BackupHour { get; set; } = 3;
+    /// <summary>How long one workspace's backup copy may take, its guest frozen meanwhile if it is running (1-3600).</summary>
+    public int BackupSeconds { get; set; } = 600;
+    /// <summary>How many nights of workspace backups are kept (1-365); a workspace's newest archive is kept whatever its age.</summary>
+    public int BackupDays { get; set; } = 14;
     public int CheckpointWaitSeconds { get; set; } = 15;
     /// <summary>
     /// A usage count looks at no more than this many entries: past it the count stops and reads

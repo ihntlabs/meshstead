@@ -211,8 +211,15 @@ public sealed class MachineFolders
         if (Native.fsync(file) != 0) throw new IOException($"Could not sync {path} (errno {Marshal.GetLastPInvokeError()}).");
     }
 
+    /// <summary><c>rename(2)</c>: atomic, and an error (never a copy) when the two paths are on different file systems.</summary>
+    internal static void RenameSameFileSystem(string from, string to)
+    {
+        if (Native.rename(from, to) != 0) throw new IOException($"Could not rename {from} (errno {Marshal.GetLastPInvokeError()}).");
+    }
+
     private static class Native
     {
+        [DllImport("libc", SetLastError = true)] public static extern int rename([MarshalAs(UnmanagedType.LPUTF8Str)] string from, [MarshalAs(UnmanagedType.LPUTF8Str)] string to);
         [DllImport("libc", SetLastError = true)] public static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
         [DllImport("libc", SetLastError = true)] public static extern int fsync(int fd);
         [DllImport("libc", SetLastError = true)] public static extern int fsync(SafeFileHandle fd);

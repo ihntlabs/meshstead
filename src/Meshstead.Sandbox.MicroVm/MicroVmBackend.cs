@@ -100,10 +100,14 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
         _time = time;
         _log = log;
         _store = new VmWorkspaceStore(settings, _vm, this, delays, time, freeBytes, log);
+        Backups = new WorkspaceBackups(settings, _store, _vm, time, freeBytes, WorkspaceBackups.ZstdAsync, log);
         _egress = new VmEgressPlacement(settings);
     }
 
     public string Name => "microvm";
+
+    /// <summary>The nightly workspace backups (T13); run by the sandbox's backup scheduler.</summary>
+    public WorkspaceBackups Backups { get; }
 
     public string MemoryEventsPath => MemoryEvents;
 
