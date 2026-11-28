@@ -1,3 +1,5 @@
+using Meshstead.Sandbox.MicroVm;
+
 namespace Meshstead.Sandbox.Tests;
 
 /// <summary>When the nightly workspace backups run: the next local hour:30 that exists, once a night, across daylight saving.</summary>

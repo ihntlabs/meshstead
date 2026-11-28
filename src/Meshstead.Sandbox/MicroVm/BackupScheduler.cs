@@ -1,8 +1,7 @@
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.MicroVm;
 using Microsoft.Extensions.Options;
 
-namespace Meshstead.Sandbox;
+namespace Meshstead.Sandbox.MicroVm;
 
 /// <summary>
 /// Runs the nightly workspace backups (<see cref="WorkspaceBackups"/>) at <see cref="SandboxSettings.BackupHour"/>:30, the sandbox's

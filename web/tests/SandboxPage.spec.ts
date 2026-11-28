@@ -8,7 +8,7 @@ import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClie
 type Network = { on: boolean; since: string | null; byName: string | null }
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
 type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
-type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null } & Partial<Isolation>
+type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown } & Partial<Isolation>
 
 // Never touched: on, with nobody and no time named.
 const untouched: Network = { on: true, since: null, byName: null }

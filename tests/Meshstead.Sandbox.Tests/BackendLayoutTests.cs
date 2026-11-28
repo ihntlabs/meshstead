@@ -168,6 +168,7 @@ public sealed class BackendLayoutTests
         ["Meshstead.Sandbox.SandboxHost"] = "the registration: it makes the microVM placement, the computer's checks and the microVM runner",
         ["Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner"] =
             "the microVM runner: a SandboxRunner that checks KVM and the bounds, and makes the microVM backend, the workspace machines and the checkpoints",
+        ["Meshstead.Sandbox.MicroVm.BackupScheduler"] = "the nightly workspace backups: runs the microVM backend's WorkspaceBackups at its hour",
     };
 
     /// <summary>
