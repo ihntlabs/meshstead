@@ -191,6 +191,14 @@ Updated at each deploy by whoever deploys.
   checks) in the archived room "Stop test (Claude)": scout (deepseek-flash) ran a three-tool turn one call at a time and replied
   once, DeepSeek accepting the replayed `reasoning_content` (no 400); then a `list_clear` card was stopped: the card was
   withdrawn ("stopped"), no further model call, the turn passed `stopped`, and a second Stop was a 204 no-op.
+- 2026-11-27 deploy 34: revision `def73b2` (ChatGPT-account provider, PR #225; deferred minors in issue #226). Core only: no
+  file under `deploy/` or of the sandbox changed, and the sandbox was not restarted. On `1f1ee95` (the PR head, same tree as
+  `def73b2`), on APPSVR2: Core 2505/2505, Web 3084/3084, Vue 778/778; Sandbox, MicroVm and Containers not run. Rollback:
+  `meshstead:4ed4fc5` (sandbox tagged too), `~/rollback/porchlight-4ed4fc5`, `backups/meshstead-pre-def73b2.dump` (350
+  entries). The sync excluded `deploy/.env.bak-*`, which a plain `--delete` would have removed. Checked: `/` and `/healthz` 200,
+  `/api/rooms`, `/api/jobs` and the new `POST /api/admin/providers/{name}/chatgpt-sign-in` 401, restarts 0, dead letters 0,
+  table `mt_doc_chatgptaccounttokens` created, people 4 and rooms 7, jobs-tick started, no core errors (only the libgssapi
+  line). Not checked live: a sign-in from the Providers page (needs the owner's passkey and ChatGPT approval).
 - 2026-11-25 after deploy 26: revision `5e8f597` (memory per agent, PR #208; what the skills check found, editing a skill and the name
   rule, PR #209; what sharing a skill does, PR #210; records, PR #207). Core only; no file under `deploy/` or of the sandbox changed,
   and the sandbox was not restarted. On `5e8f597`: Core 2481, Web 3006, Vue 759; Sandbox, MicroVm and Containers not run. Rollback:

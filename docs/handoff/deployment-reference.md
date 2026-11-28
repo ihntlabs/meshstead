@@ -41,7 +41,8 @@ Run every compose command from `/srv/porchlight/deploy` and include `--project-d
 1. **Stage.** `git archive --format=tar <FULLSHA> | ssh jeff@10.0.0.11 'rm -rf ~/deploy-stage && mkdir ~/deploy-stage && tar -x -C ~/deploy-stage'`
 2. **Dry run.** `rsync -a --delete -n -i --exclude=/backups --exclude=/deploy/.env ~/deploy-stage/ /srv/porchlight/` and read
    every `*deleting` line: a plain extract leaves stale source files that break the build. The only expected deletion
-   outside moved sources is `REVISION`.
+   outside moved sources is `REVISION`. `deploy/.env.bak-*` backups also show as deletions: add `--exclude='/deploy/.env.bak-*'` to
+   both rsyncs.
 3. **Safety net.** `docker tag meshstead:local meshstead:<OLD>`, the same for `meshstead-sandbox`, and for the runtime image in
    the sandbox account's Podman (`sudo -u meshstead-sandbox podman tag ...`, with `XDG_RUNTIME_DIR=/run/user/1002`);
    `cp -a /srv/porchlight ~/rollback/porchlight-<OLD>`; a database dump
