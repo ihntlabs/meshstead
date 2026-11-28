@@ -46,11 +46,11 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
             echo "driver $(podman info --format '{{.Store.GraphDriverName}}')"
             echo "root-driver $(sudo podman info --format '{{.Store.GraphDriverName}}')"
             mkdir -p /workspace/img && cd /workspace/img
-            printf 'FROM {{{Alpine}}}\nRUN apk add --no-cache jq\nRUN rm /etc/motd && echo changed > /etc/issue\nRUN jq --version > /v && test ! -e /etc/motd && grep -q changed /etc/issue\n' > Containerfile
+            printf 'FROM {{{Alpine}}}\nRUN apk add --no-cache jq\nRUN rm /etc/motd && echo changed > /etc/issue\nRUN jq --version > /v && test ! -e /etc/motd && grep -q changed /etc/issue\nRUN (unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -T 5 -O /dev/null http://1.1.1.1/ && echo build-direct-ok || echo build-direct-refused) > /direct\n' > Containerfile
             docker pull -q {{{Alpine}}} > /tmp/pull.out 2>&1; echo "pull $?"
             docker build -q -t localhost/t12 . > /tmp/build.out 2>&1; echo "build $?"
             sudo podman build -q -t localhost/t12 . > /tmp/rootbuild.out 2>&1; echo "rootbuild $?"
-            docker run --rm localhost/t12 sh -c 'cat /v; apk add -q --no-cache curl && curl -fsS -o /dev/null https://dl-cdn.alpinelinux.org/alpine/ && echo run-net-ok' > /tmp/run.out 2>&1; echo "run $?"
+            docker run --rm localhost/t12 sh -c 'cat /v /direct; apk add -q --no-cache curl && curl -fsS -o /dev/null https://dl-cdn.alpinelinux.org/alpine/ && echo run-net-ok; curl -s --noproxy "*" -m 5 -o /dev/null http://1.1.1.1/ && echo run-direct-ok || echo run-direct-refused' > /tmp/run.out 2>&1; echo "run $?"
             cat /tmp/run.out
             docker push localhost/t12 push.test/t12 > /tmp/push.out 2>&1; echo "push $?"
             tail -n 3 /tmp/pull.out /tmp/build.out /tmp/rootbuild.out /tmp/push.out
@@ -64,6 +64,8 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
             Parse.After(run.Stdout, step).ShouldBe("0", run.Stdout);
         run.Stdout.ShouldContain("jq-", Case.Sensitive, run.Stdout);
         run.Stdout.ShouldContain("run-net-ok", Case.Sensitive, run.Stdout);
+        run.Stdout.ShouldContain("build-direct-refused", Case.Sensitive, run.Stdout);
+        run.Stdout.ShouldContain("run-direct-refused", Case.Sensitive, run.Stdout);
         Parse.After(run.Stdout, "push").ShouldNotBe("0", run.Stdout);
         hosts.ShouldContain("registry-1.docker.io");
         hosts.ShouldContain("dl-cdn.alpinelinux.org");
@@ -114,14 +116,14 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
                 hostname: dbhost
                 networks: {backend: {aliases: [database]}}
                 ports: ["5432:5432"]
-                command: sh -c 'while true; do printf "HTTP/1.0 200 OK\r\n\r\nhi-db" | nc -l -p 5432; done'
+                command: sh -c 'sleep 8; while true; do printf "HTTP/1.0 200 OK\r\n\r\nhi-db" | nc -l -p 5432; done'
                 healthcheck: {test: ["CMD-SHELL", "wget -Y off -q -O /dev/null http://127.0.0.1:5432/"], interval: 1s, retries: 30}
               web:
                 build: {context: ./web}
                 depends_on: {db: {condition: service_healthy}, cache: {condition: service_started}}
                 networks: [backend]
                 env_file: ./web.env
-                command: sh -c 'for h in db pg dbhost database; do for i in 1 2 3 4 5 6; do a=$$(wget -Y off -q -O- http://$$h:5432/) && break; sleep 0.3; done; echo "name $$h $$a"; done; wget -Y off -q -O- http://cachebox:6379/; echo; echo "greeting $$GREETING"; curl --version | head -1'
+                command: sh -c 'fail=0; for h in db pg dbhost database; do a=; for i in 1 2 3 4 5 6; do a=$$(wget -Y off -q -O- http://$$h:5432/) && break; sleep 0.3; done; echo "name $$h $$a"; [ "$$a" = hi-db ] || fail=1; done; wget -Y off -q -O- http://cachebox:6379/; echo; echo "greeting $$GREETING"; echo "np $$NO_PROXY"; for i in 1 2 3 4 5 6; do b=$$(curl -s -m 5 http://db:5432/) && break; sleep 0.3; done; echo "viaenv $$b"; exit $$fail'
             YAML
             cat > compose.extra.yaml <<'YAML'
             services:
@@ -135,7 +137,7 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
                 container_name: cachebox
                 command: sh -c 'while true; do printf "HTTP/1.0 200 OK\r\n\r\nhi-cache" | nc -l -p 6379; done'
             YAML
-            printf 'GREETING=hi\n' > web.env
+            printf 'GREETING=hi\nNO_PROXY=corp.example\n' > web.env
             printf 'FROM {{{Alpine}}}\nRUN apk add --no-cache curl\n' > web/Containerfile
             cd /workspace/proj
             echo "which $(command -v podman-compose) $(command -v docker-compose)"
@@ -143,6 +145,13 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
             podman ps -a --format '{{.Names}} {{.Status}}' | sed 's/^/state /'
             grep -c 'name [a-z]* hi-db' /tmp/up.out | sed 's/^/db-answers /'; grep -o 'name [a-z]* [a-z-]*' /tmp/up.out; grep -c 'hi-cache' /tmp/up.out | sed 's/^/cache-answers /'
             grep -o 'greeting [a-z]*' /tmp/up.out | head -1
+            grep -o 'np [^ ]*' /tmp/up.out | head -1
+            grep -o 'viaenv [a-z-]*' /tmp/up.out | head -1
+            docker compose {{{files}}} run --rm --no-deps cache grep -c -f etc/hostname etc/hostname > /tmp/ls.out 2>&1; echo "app-f $?"; tail -n 2 /tmp/ls.out | sed 's/^/app-f-out /'
+            timeout 60 docker compose {{{files}}} down > /dev/null 2>&1
+            timeout 120 docker compose {{{files}}} up -d > /tmp/detached.out 2>&1; echo "detached $?"
+            for i in $(seq 1 60); do [ "$(podman inspect t12_web_1 --format '{{.State.Status}}')" = exited ] && break; sleep 0.5; done
+            echo "detached-web $(podman inspect t12_web_1 --format '{{.State.ExitCode}}')"
             timeout 60 docker compose {{{files}}} down > /dev/null 2>&1
             timeout 120 docker compose --in-pod=true {{{files}}} up -d db > /tmp/upd.out 2>&1; echo "upd $?"
             echo "pods [$(podman pod ps -q)]"
@@ -165,6 +174,12 @@ public sealed class VmContainersTests(KvmFixture kvm, ITestOutputHelper output)
         Parse.After(run.Stdout, "db-answers").ShouldBe("4", run.Stdout);
         Parse.After(run.Stdout, "cache-answers").ShouldBe("1", run.Stdout);
         Parse.After(run.Stdout, "greeting").ShouldBe("hi", run.Stdout);
+        Parse.After(run.Stdout, "np").ShouldStartWith("corp.example,", customMessage: run.Stdout);
+        Parse.After(run.Stdout, "np").Split(',').ShouldContain("db", run.Stdout);
+        run.Stdout.ShouldContain("viaenv hi-db", Case.Sensitive, run.Stdout);
+        Parse.After(run.Stdout, "app-f").ShouldBe("0", run.Stdout);
+        Parse.After(run.Stdout, "detached").ShouldBe("0", run.Stdout);
+        Parse.After(run.Stdout, "detached-web").ShouldBe("0", "detached up started web before db was healthy: " + run.Stdout);
         Parse.After(run.Stdout, "upd").ShouldBe("0", run.Stdout);
         run.Stdout.ShouldContain("pods []", Case.Sensitive, run.Stdout);
         run.Stdout.ShouldContain("running [pg]", Case.Sensitive, run.Stdout);

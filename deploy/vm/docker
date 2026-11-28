@@ -5,4 +5,5 @@ if [ "${1:-}" = compose ]; then
   shift
   exec /usr/bin/meshstead-compose "$@"
 fi
-exec /usr/bin/podman "$@"
+# Named plain `podman`: the rootless pause process it may start keeps that name, which guest-busy does not count as work.
+exec -a podman /usr/bin/podman "$@"

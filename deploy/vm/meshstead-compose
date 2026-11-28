@@ -19,8 +19,10 @@ so a compose file whose services call each other by name runs as written. Servic
    `podman stop`, as Docker Compose does, and its attach ends with it. 1.3 signals the attach process instead: a container
    whose PID 1 ignores SIGTERM outlives it, and rootless Podman's re-executed child keeps the output pipe open, so `up` would
    never return.
-Explicit -f paths are made absolute first: 1.3 opens a relative path again after changing into its folder.
+Explicit -f paths (of podman-compose itself, before the command) are made absolute first: 1.3 opens a relative path again
+after changing into its folder. Options after the command are the command's or the application's, and are never touched.
 """
+import argparse
 import asyncio
 import os
 import shlex
@@ -36,6 +38,8 @@ DROP_PAIRS = {"--network", "--network-alias", "--hostname", "-p", "--publish"}
 DROP_FLAGS = {"-P", "--publish-all", "--no-hosts"}
 NO_PROXY_BASE = "localhost,127.0.0.1"
 HEALTH_EVERY_SECONDS = 1
+# Podman is run by the name `podman` (from PATH), as podman-compose runs it: the rootless pause process it may start keeps that
+# name, and guest-busy does not count a process named exactly that as work. Run as /usr/bin/podman, it would keep the machine awake.
 
 _names: list[str] = []
 _tasks: list = []
@@ -44,6 +48,22 @@ _tasks: list = []
 def fail(message: str) -> None:
     print(f"meshstead-compose: {message}", file=sys.stderr)
     sys.exit(2)
+
+
+def command_at(argv: list[str]) -> int:
+    """Where the command starts: the first word that is not one of podman-compose's global options or an option's value."""
+    parser = argparse.ArgumentParser(add_help=False)
+    pc.PodmanCompose._init_global_parser(parser)
+    takes_value = {opt for action in parser._actions if action.nargs != 0 for opt in action.option_strings}
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--":
+            return i + 1
+        if not a.startswith("-") or a == "-":
+            return i
+        i += 2 if a in takes_value else 1
+    return len(argv)
 
 
 def absolute_files(argv: list[str]) -> list[str]:
@@ -90,7 +110,30 @@ def collect_names(compose) -> list[str]:
     return names
 
 
-def own_no_proxy(cnt) -> str:
+def env_file_values(compose, cnt) -> dict[str, str]:
+    files = cnt.get("env_file") or []
+    if isinstance(files, (str, dict)):
+        files = [files]
+    values: dict[str, str] = {}
+    for f in files:
+        path = f.get("path") if isinstance(f, dict) else f
+        if not isinstance(path, str):
+            continue
+        path = os.path.join(getattr(compose, "dirname", "") or "", os.path.expanduser(path))
+        try:
+            with open(path, encoding="utf-8") as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, value = line.removeprefix("export ").partition("=")
+                    values[key.strip()] = value.strip().strip("'\"")
+        except OSError:
+            continue
+    return values
+
+
+def own_no_proxy(compose, cnt) -> str:
     env = cnt.get("environment") or {}
     if isinstance(env, dict):
         for key in ("no_proxy", "NO_PROXY"):
@@ -101,10 +144,14 @@ def own_no_proxy(cnt) -> str:
             key, _, value = str(item).partition("=")
             if key in ("no_proxy", "NO_PROXY") and value:
                 return value
+    from_files = env_file_values(compose, cnt)
+    for key in ("no_proxy", "NO_PROXY"):
+        if from_files.get(key):
+            return from_files[key]
     return NO_PROXY_BASE
 
 
-def rewrite(options: list[str], cnt) -> list[str]:
+def rewrite(options: list[str], compose, cnt) -> list[str]:
     out, i = [], 0
     while i < len(options):
         a = options[i]
@@ -116,7 +163,7 @@ def rewrite(options: list[str], cnt) -> list[str]:
             continue
         out.append(a)
         i += 1
-    entries = [e for e in own_no_proxy(cnt).split(",") if e]
+    entries = [e for e in own_no_proxy(compose, cnt).split(",") if e]
     for e in [*NO_PROXY_BASE.split(","), *_names]:
         if e not in entries:
             entries.append(e)
@@ -141,7 +188,7 @@ async def run_healthchecks(compose) -> None:
     while True:
         for name in names:
             p = await asyncio.create_subprocess_exec(
-                "/usr/bin/podman", "healthcheck", "run", name,
+                "podman", "healthcheck", "run", name,
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             await p.wait()
         await asyncio.sleep(HEALTH_EVERY_SECONDS)
@@ -151,7 +198,8 @@ def main() -> None:
     if pc.__version__ != SUPPORTED:
         fail(f"supports podman-compose {SUPPORTED} only (found {pc.__version__}).")
     argv = sys.argv[1:]
-    if any(a == "--project-directory" or a.startswith("--project-directory=") for a in argv):
+    at = command_at(argv)
+    if any(a == "--project-directory" or a.startswith("--project-directory=") for a in argv[:at]):
         fail("podman-compose 1.3 has no --project-directory: run the command from that folder.")
 
     async def no_networks(compose, cnt):
@@ -166,7 +214,7 @@ def main() -> None:
         command = cnt.get("command")
         tail = 0 if command is None else len(shlex.split(command) if isinstance(command, str) else command)
         image_at = len(args) - tail - 1
-        return rewrite(args[:image_at], cnt) + args[image_at:]
+        return rewrite(args[:image_at], compose, cnt) + args[image_at:]
 
     original_parse_args = pc.PodmanCompose._parse_args
 
@@ -196,7 +244,7 @@ def main() -> None:
             return await asyncio.shield(inner)
         except asyncio.CancelledError:
             stop = await asyncio.create_subprocess_exec(
-                "/usr/bin/podman", "stop", "-t", "10", str(cmd_args[-1]),
+                "podman", "stop", "-t", "10", str(cmd_args[-1]),
                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
             await stop.wait()
             return await inner
@@ -206,7 +254,7 @@ def main() -> None:
     pc.container_to_args = container_args
     pc.PodmanCompose._parse_args = parse_args
     pc.PodmanCompose._parse_compose_file = parse_file
-    sys.argv = [sys.argv[0], *absolute_files(argv)]
+    sys.argv = [sys.argv[0], *absolute_files(argv[:at]), *argv[at:]]
     pc.main()
 
 
