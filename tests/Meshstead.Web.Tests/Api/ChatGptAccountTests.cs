@@ -194,6 +194,16 @@ public class ChatGptAccountTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_new_sign_in_refuses_an_existing_account()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SignInAsync(admin, Name);
+        var r = await f.Host.Scenario(s => { s.AsPerson(admin); s.Post.Url($"/api/admin/providers/{Name}/chatgpt-sign-in?create=true"); s.StatusCodeShouldBe(409); });
+        (await r.ReadAsTextAsync()).ShouldContain($"A provider named {Name} already exists.");
+        await StartAsync(admin, Name); // signing the account in again still works
+    }
+
+    [Fact]
     public async Task Expired_sign_in_stores_nothing()
     {
         var admin = (await f.SetupOrgAsync()).PersonId;

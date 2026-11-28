@@ -101,3 +101,47 @@ export async function openedMenu(open: () => Promise<unknown>): Promise<HTMLElem
   if (added.length !== 1) throw new Error(`expected the click to open one menu, but ${added.length} appeared`)
   return added[0]
 }
+
+/** jsdom has no PointerEvent in every version; a mouse event with the pointer's type is what reka's select reads. */
+function selectPointer(type: string, at = 0): Event {
+  // jsdom has no pointer capture or scrolling into view, which the select's open menu calls.
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.releasePointerCapture ??= () => {}
+  Element.prototype.scrollIntoView ??= () => {}
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: at, clientY: at })
+  Object.defineProperty(e, 'pointerType', { value: 'mouse' })
+  return e
+}
+
+/**
+ * Opens the select whose trigger is `trigger` and picks the option labelled `label`, the way a person does. Options are looked up only in
+ * the listbox this opened (the menu is in a portal, and another select's may still be mounted). Throws on a disabled option.
+ */
+export async function chooseOption(trigger: Element, label: string) {
+  const before = new Set(document.querySelectorAll('[role="listbox"]'))
+  trigger.dispatchEvent(selectPointer('pointerdown'))
+  for (let i = 0; i < 4; i++) await flush()
+  const box = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((b) => !before.has(b))
+  if (!box) throw new Error('the select did not open')
+  const option = [...box.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.trim() === label)
+  if (!option) throw new Error(`no option "${label}"`)
+  if (option.hasAttribute('data-disabled')) throw new Error(`option "${label}" is disabled`)
+  // The open menu ignores a pointerup within 10px of the press that opened it, so the pointer moves away first.
+  document.dispatchEvent(selectPointer('pointermove', 50))
+  option.dispatchEvent(selectPointer('pointerdown', 50))
+  option.dispatchEvent(selectPointer('pointerup', 50))
+  for (let i = 0; i < 4; i++) await flush()
+}
+
+/** The options of the select whose trigger is `trigger`, opened and closed again: label and whether each is disabled. */
+export async function optionsOf(trigger: Element): Promise<{ label: string; disabled: boolean }[]> {
+  const before = new Set(document.querySelectorAll('[role="listbox"]'))
+  trigger.dispatchEvent(selectPointer('pointerdown'))
+  for (let i = 0; i < 4; i++) await flush()
+  const box = [...document.querySelectorAll<HTMLElement>('[role="listbox"]')].find((b) => !before.has(b))
+  if (!box) throw new Error('the select did not open')
+  const found = [...box.querySelectorAll<HTMLElement>('[role="option"]')].map((o) => ({ label: o.textContent?.trim() ?? '', disabled: o.hasAttribute('data-disabled') }))
+  document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+  for (let i = 0; i < 4; i++) await flush()
+  return found
+}

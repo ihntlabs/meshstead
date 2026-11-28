@@ -71,6 +71,23 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Create_refuses_an_existing_name()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+        await SaveAsync(admin);
+
+        var body = await PutAsync(admin, "deepseek",
+            new { kind = "openai-compatible", baseUrl = "https://other.test/v1", apiKey = "sk-other-0000000000", create = true }, 409);
+
+        body.ShouldContain("A provider named deepseek already exists.");
+        var view = await ViewAsync(admin, "deepseek");
+        view.GetProperty("baseUrl").GetString().ShouldBe(StubUrl);
+        view.GetProperty("keyLast4").GetString().ShouldBe(Key[^4..]);
+        await SaveAsync(admin, baseUrl: "https://other.test/v1"); // without create, a save still updates
+        (await ViewAsync(admin, "deepseek")).GetProperty("baseUrl").GetString().ShouldBe("https://other.test/v1");
+    }
+
+    [Fact]
     public async Task an_admin_saves_a_key_and_the_directory_resolves_it()
     {
         var admin = (await f.SetupOrgAsync()).PersonId;

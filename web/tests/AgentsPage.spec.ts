@@ -6,7 +6,7 @@ import AgentsPage from '@/features/admin/pages/AgentsPage.vue'
 import { useSession } from '@/features/auth/store'
 import { useChat } from '@/features/chat/store'
 import { keys } from '@/shared/query/keys'
-import { flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
+import { chooseOption, flush, queryPlugin, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
 // A signed-in person's chat store connects its hub; these specs are about the page, so the hub is a stand-in.
 vi.mock('@/shared/realtime/hub', () => ({
@@ -395,6 +395,69 @@ describe('AgentsPage', () => {
     expect(wrapper.text()).toContain('HTTP 401: Your api key is invalid')
   })
 
+  /** The page with a second provider; both say they can't list models, so the model is typed. */
+  async function mountTwoProviders() {
+    const stub = stubApi({
+      'GET /api/agents': { status: 200, body: [carlos] },
+      'GET /api/admin/providers': { status: 200, body: ['deepseek', 'openrouter'] },
+      'GET /api/admin/providers/deepseek/models': { status: 200, body: { models: null } },
+      'GET /api/admin/providers/openrouter/models': { status: 200, body: { models: null } },
+      'GET /api/admin/tools': { status: 200, body: [] },
+      'GET /api/admin/soul-templates': { status: 200, body: [] },
+      'GET /api/agents/carlos/platform-prompt': { status: 200, body: { nameLine: 'You are Carlos.', blocks: [], tailExample: '', listeningExample: '' } },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/admin/sandbox': { status: 200, body: capableSandbox },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const wrapper = mount(AgentsPage, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    for (let i = 0; i < 4; i++) await flush()
+    const pick = (name: string) => chooseOption(wrapper.get('#agent-provider').element, name)
+    const model = () => (wrapper.get('input#agent-model').element as HTMLInputElement).value
+    return { wrapper, pick, model, ...stub }
+  }
+
+  it('changing_the_provider_clears_the_model', async () => {
+    const { wrapper, pick, model } = await mountTwoProviders()
+    expect(model()).toBe('deepseek-v4.1-flash')
+
+    await pick('openrouter')
+
+    expect(model()).toBe('')
+    expect(wrapper.get('[data-save]').attributes('disabled')).toBeDefined()
+  })
+
+  it('changing_back_restores_the_saved_model', async () => {
+    const { wrapper, pick, model } = await mountTwoProviders()
+    await pick('openrouter')
+    await wrapper.get('input#agent-model').setValue('some/other-model')
+
+    await pick('deepseek')
+
+    expect(model()).toBe('deepseek-v4.1-flash')
+    expect(wrapper.find('[data-save-bar]').exists()).toBe(false) // nothing unsaved again
+  })
+
+  it('picking_the_same_provider_again_keeps_the_typed_model', async () => {
+    const { wrapper, pick, model } = await mountTwoProviders()
+    await wrapper.get('input#agent-model').setValue('deepseek-v4-pro')
+    await pick('deepseek')
+    expect(model()).toBe('deepseek-v4-pro')
+  })
+
+  it('a_model_typed_before_the_providers_arrive_is_kept', async () => {
+    const { wrapper, release } = await mountToolsPage({ deferProviders: true })
+    await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
+    await flush()
+    await wrapper.get('input#agent-model').setValue('typed-early')
+
+    release({ status: 200, body: ['deepseek'] })
+    for (let i = 0; i < 6; i++) await flush()
+
+    expect((wrapper.get('input#agent-model').element as HTMLInputElement).value).toBe('typed-early')
+  })
+
   it('a_new_agent_is_created_not_updated', async () => {
     const { wrapper, fetchMock } = await mountPage({ models: null })
     fetchMock.mockImplementation(async (url: RequestInfo | URL, init?: RequestInit) =>
@@ -403,6 +466,7 @@ describe('AgentsPage', () => {
     await wrapper.findAll('button').find((b) => b.text().includes('New agent'))!.trigger('click')
     await flush()
     await wrapper.get('input#agent-id').setValue('ada')
+    await wrapper.get('input#agent-model').setValue('deepseek-flash')
     await wrapper.get('form').trigger('submit')
     await flush()
 
@@ -720,6 +784,7 @@ describe('AgentsPage', () => {
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('')
     await wrapper.get('input#agent-id').setValue('ada')
     await wrapper.get('input#agent-role').setValue('  Keeps the lists.  ')
+    await wrapper.get('input#agent-model').setValue('deepseek-flash')
     await wrapper.get('form').trigger('submit')
     await flush()
     expect(JSON.parse(lastWith('POST')[1]!.body as string).role).toBe('  Keeps the lists.  ')

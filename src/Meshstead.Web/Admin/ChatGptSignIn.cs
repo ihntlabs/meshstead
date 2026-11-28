@@ -65,13 +65,18 @@ public sealed class ChatGptSignIns
 
 public static class StartChatGptSignInEndpoint
 {
-    public static async Task<ProblemDetails> ValidateAsync(string name, ProviderDirectory directory, [NotBody] Person caller,
+    /// <summary><paramref name="create"/>: the admin means a new provider (the page's New provider form), so an existing one is refused, not
+    /// signed in again.</summary>
+    public static async Task<ProblemDetails> ValidateAsync(string name, bool? create, ProviderDirectory directory, [NotBody] Person caller,
         IQuerySession session, CancellationToken ct)
     {
         if (!ProviderRules.ValidName(name))
             return new ProblemDetails { Status = 400, Title = "A provider name is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
         if (ProviderRules.NotConfigured(name, directory) is { } configured) return configured;
-        if (await session.LoadAsync<StoredProvider>(name, ct) is { Kind: not ProviderKinds.ChatGptAccount })
+        var stored = await session.LoadAsync<StoredProvider>(name, ct);
+        if (create == true && stored is not null)
+            return new ProblemDetails { Status = 409, Title = $"A provider named {name} already exists." };
+        if (stored is { Kind: not ProviderKinds.ChatGptAccount })
             return new ProblemDetails { Status = 400, Title = $"'{name}' is a different kind of provider." };
         if (await session.Query<StoredProvider>().AnyAsync(p => p.OrgId == caller.OrgId && p.Kind == ProviderKinds.ChatGptAccount && p.Id != name, ct))
             return new ProblemDetails { Status = 400, Title = ChatGptSignIns.OneAccount };

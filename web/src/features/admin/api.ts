@@ -20,14 +20,14 @@ export const listProviderModels = (provider: string) => api<ProviderModels>(`/ap
 
 export type ProviderSetting = { name: string; kind: string; baseUrl: string | null; source: 'config' | 'stored'; keySet: boolean; keyLast4: string | null; keyUnreadable: boolean; account?: { email: string | null; plan: string | null; needsSignIn: boolean } | null }
 export const listProviderSettings = () => api<ProviderSetting[]>('/api/admin/provider-settings')
-export const saveProvider = (name: string, input: { kind: string; baseUrl: string | null; apiKey: string | null }) =>
+export const saveProvider = (name: string, input: { kind: string; baseUrl: string | null; apiKey: string | null; create?: boolean }) =>
   api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'PUT', body: input })
 export const deleteProvider = (name: string) => api(`/api/admin/providers/${encodeURIComponent(name)}`, { method: 'DELETE' })
 /** A ChatGPT sign-in in progress: the code the admin types at `verificationUrl`. The server holds it and asks OpenAI; the page only asks the server. */
 export type ChatGptSignIn = { signInId: string; userCode: string; verificationUrl: string; expiresAt: string }
 export type ChatGptSignInState = { state: 'waiting' | 'done' | 'expired' | 'refused'; title?: string | null }
 const signInPath = (name: string) => `/api/admin/providers/${encodeURIComponent(name)}/chatgpt-sign-in`
-export const startChatGptSignIn = (name: string) => api<ChatGptSignIn>(signInPath(name), { method: 'POST' })
+export const startChatGptSignIn = (name: string, create = false) => api<ChatGptSignIn>(signInPath(name) + (create ? '?create=true' : ''), { method: 'POST' })
 export const pollChatGptSignIn = (name: string, id: string) =>
   api<ChatGptSignInState>(`${signInPath(name)}/${encodeURIComponent(id)}/check`, { method: 'POST' })
 export const cancelChatGptSignIn = (name: string, id: string) => api(`${signInPath(name)}/${encodeURIComponent(id)}`, { method: 'DELETE' })
