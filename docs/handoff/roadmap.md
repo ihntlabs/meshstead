@@ -205,8 +205,8 @@ Updated at each deploy by whoever deploys.
   Vue 794/794, typecheck clean; Sandbox, MicroVm and Containers not run. Rollback: `meshstead:def73b2` (sandbox tagged too),
   `~/rollback/porchlight-def73b2`, `backups/meshstead-pre-d395c5d.dump` (354 entries). Checked: `/` and `/healthz` 200,
   `/api/rooms`, `/api/jobs` and `/api/admin/providers` 401 (no new route), restarts 0 on all three, dead letters 0, providers 1
-  and agents 2, jobs-tick started, no `fail`/`crit` lines in the core log. Not checked live: the Providers page drop-down and
-  an agent's answer naming its model (need a login).
+  and agents 2, jobs-tick started, no `fail`/`crit` lines in the core log. The owner then tested it live and reported it good
+  (the Providers page drop-down and an agent naming its model).
 - 2026-11-25 after deploy 26: revision `5e8f597` (memory per agent, PR #208; what the skills check found, editing a skill and the name
   rule, PR #209; what sharing a skill does, PR #210; records, PR #207). Core only; no file under `deploy/` or of the sandbox changed,
   and the sandbox was not restarted. On `5e8f597`: Core 2481, Web 3006, Vue 759; Sandbox, MicroVm and Containers not run. Rollback:
