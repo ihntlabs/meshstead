@@ -56,7 +56,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     public async Task the_service_stops_when_the_engine_cannot_be_reached()
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={PodmanFixture.Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}", .. SandboxEgressArgs.For()]);
+            [$"--Sandbox:Token={PodmanFixture.Token}", $"--Sandbox:Backend={SandboxSettings.BackendContainers}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}", .. SandboxEgressArgs.For()]);
         builder.Logging.ClearProviders();
         var ex = await Should.ThrowAsync<Exception>(() => AlbaHost.For(builder, SandboxHost.Configure));
         ex.ToString().ShouldContain("can't be reached");

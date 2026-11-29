@@ -101,7 +101,7 @@ public sealed class PodmanFixture : IAsyncLifetime
     public Task<IAlbaHost> StartHostAsync(string prefix, Action<WebApplicationBuilder>? configure = null, string? egressFolder = null)
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}",
+            [$"--Sandbox:Token={Token}", $"--Sandbox:Backend={SandboxSettings.BackendContainers}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}",
                 .. SandboxEgressArgs.For(folder: egressFolder)]);
         builder.Logging.ClearProviders();
         configure?.Invoke(builder);
