@@ -29,7 +29,7 @@ public sealed partial class HttpsComposeTests
     {
         _services.Children.Keys.Select(k => ((YamlScalarNode)k).Value).ShouldBe(["caddy", "core"], ignoreOrder: true);
         var caddy = (YamlMappingNode)_services.Children["caddy"];
-        ((YamlSequenceNode)caddy.Children["ports"]).Children.Select(p => ((YamlScalarNode)p).Value).ShouldBe(["80:80", "443:443"]);
+        ((YamlSequenceNode)caddy.Children["ports"]).Children.Select(p => ((YamlScalarNode)p).Value).ShouldBe(["80:80", "443:443", "443:443/udp"]);
         // The core's port is the default file's, narrowed by a value (MESHSTEAD_CORE_PUBLISH), not by !reset, which Podman's Compose lacks.
         ((YamlMappingNode)_services.Children["core"]).Children.ContainsKey("ports").ShouldBeFalse();
         _text.ShouldNotContain("!reset");
