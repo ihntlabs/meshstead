@@ -234,9 +234,11 @@ compose_want=compose.yaml
 [ "$kvm_ok" = 0 ] || compose_want+=:compose.microvm.yaml
 [ -z "$domain" ] || compose_want+=:compose.https.yaml
 for entry in "${entries[@]}"; do
-  case $entry in '' | compose.yaml | compose.microvm.yaml | compose.https.yaml) continue ;; esac
+  # ./compose.microvm.yaml is compose.microvm.yaml: matched without a leading ./, and an operator's own entry kept as written.
+  name=${entry#./}
+  case $name in '' | compose.yaml | compose.microvm.yaml | compose.https.yaml) continue ;; esac
   case :$compose_want: in *":$entry:"*) continue ;; esac
-  if [ "$entry" = compose.containers.yaml ] && [ "$kvm_ok" = 1 ]; then
+  if [ "$name" = compose.containers.yaml ] && [ "$kvm_ok" = 1 ]; then
     die "COMPOSE_FILE in $env_file names compose.containers.yaml, the frozen Podman backend, and this computer has KVM, so setup would add compose.microvm.yaml: the two cannot be used together. Remove compose.containers.yaml from COMPOSE_FILE to use microVMs, and run this again; nothing was changed."
   fi
   compose_want+=:$entry

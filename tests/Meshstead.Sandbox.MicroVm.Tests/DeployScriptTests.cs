@@ -508,6 +508,24 @@ public sealed class DeployScriptTests : IDisposable
         Sha(containers.Env).ShouldBe(before);
     }
 
+    /// <summary>
+    /// A <c>./</c> before a file setup owns or refuses is the same file: a stale <c>./compose.microvm.yaml</c> is dropped without KVM, and
+    /// <c>./compose.containers.yaml</c> with KVM stops setup as the bare name does.
+    /// </summary>
+    [Fact]
+    public async Task compose_file_entries_spelled_with_dot_slash_are_reconciled_too()
+    {
+        var stale = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:./compose.microvm.yaml\n"));
+        (await SetupAsync(stale, NoBuild, env => env["MESHSTEAD_KVM_DEVICE"] = "/nonexistent/kvm")).ShouldSucceed("no KVM");
+        Value(stale, "COMPOSE_FILE").ShouldBe("compose.yaml");
+
+        KvmGid();
+        var containers = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:./compose.containers.yaml\n"));
+        var run = await SetupAsync(containers, NoBuild);
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain("compose.containers.yaml");
+    }
+
     /// <summary>The key is made by <c>keys.sh init</c> when there is none, and a second run leaves it alone.</summary>
     [Fact]
     public async Task the_secrets_key_is_made_once()
