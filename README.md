@@ -999,8 +999,10 @@ each with its sentence:
   bin/versions.env. Run deploy/setup.sh, which fetches it again.`, `The microVMs' shared folder has no bin/versions.env, which
   records the versions it was built from. Run deploy/setup.sh, which fetches them again.`, `The microVMs' root image is missing. Run deploy/setup.sh, which builds
   it.`, `The microVMs' root image has guest protocol <n>, and this sandbox needs <m>. Run deploy/setup.sh, which builds it
-  again.`, or `The container engine's socket is reachable from the sandbox; compose.microvm.yaml must hide it. Run docker compose
-  --project-directory deploy up -d --force-recreate sandbox.`;
+  again.`, or `The container engine's socket is reachable from the sandbox, which a microVM sandbox must never see:
+  compose.containers.yaml is in COMPOSE_FILE, or a mount gives the sandbox /run/podman. Take compose.containers.yaml out of
+  COMPOSE_FILE in deploy/.env (or remove the mount), then run docker compose --project-directory deploy up -d --force-recreate
+  sandbox.`;
 - a probe machine, booted for at most 10 seconds with no serial and no console, whose guest agent must answer and speak the root
   image's protocol (`A microVM could not be started here (...). Run deploy/setup.sh again, and read the sandbox's log.`).
 

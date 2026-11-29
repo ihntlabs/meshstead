@@ -42,7 +42,7 @@ internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = nu
     public const string NotSetUp = "microVMs are not set up on this computer. Run deploy/setup.sh, which sets them up where this computer supports KVM.";
     public const string NoRootImage = "The microVMs' root image is missing. Run deploy/setup.sh, which builds it.";
     public const string EngineReachable =
-        "The container engine's socket is reachable from the sandbox; compose.microvm.yaml must hide it. Run docker compose --project-directory deploy up -d --force-recreate sandbox.";
+        "The container engine's socket is reachable from the sandbox, which a microVM sandbox must never see: compose.containers.yaml is in COMPOSE_FILE, or a mount gives the sandbox /run/podman. Take compose.containers.yaml out of COMPOSE_FILE in deploy/.env (or remove the mount), then run docker compose --project-directory deploy up -d --force-recreate sandbox.";
 
     public static string NotPrivate(string folder) =>
         $"The microVM folder {folder} must belong to the sandbox account and be mode 0700. Run deploy/setup.sh, which sets it.";
