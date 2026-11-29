@@ -113,7 +113,8 @@ public sealed class DeployScriptTests : IDisposable
             esac
             exec /usr/bin/id "$@"
             """ + "\n", executable: true);
-        Put(Path.Combine(s.Bin, "hostname"), "#!/bin/bash\n[ \"$1\" = -I ] && echo '192.0.2.5 198.51.100.7 172.17.0.1 '\n", executable: true);
+        // hostname -I: <calls>.hostname when it exists, else three IPv4 addresses.
+        Put(Path.Combine(s.Bin, "hostname"), "#!/bin/bash\n[ \"$1\" = -I ] || exit 0\n[ -e \"$CALLS.hostname\" ] && exec cat \"$CALLS.hostname\"\necho '192.0.2.5 198.51.100.7 172.17.0.1 '\n", executable: true);
         Put(Path.Combine(s.Bin, "openssl"), "#!/bin/bash\n[ \"$*\" = 'rand -hex 32' ] && od -An -tx1 -N32 /dev/urandom | tr -d ' \\n' && echo\n", executable: true);
         Put(Path.Combine(s.Bin, "ss"), "#!/bin/bash\ncat \"$CALLS.ss\" 2>/dev/null\nexit 0\n", executable: true);
         // keys.sh: writes down its command and makes the key file, as the real one does.
@@ -276,6 +277,25 @@ public sealed class DeployScriptTests : IDisposable
         lines.ShouldContain("MESHSTEAD_SANDBOX_MEMORY_MB=3072 # mine");
         lines.Count(l => l.Contains("POSTGRES_PASSWORD", StringComparison.Ordinal)).ShouldBe(1, "a second password was added");
         lines.Count(l => l.Contains("MESHSTEAD_SANDBOX_MEMORY_MB", StringComparison.Ordinal)).ShouldBe(1);
+    }
+
+    /// <summary>
+    /// <c>hostname -I</c>'s addresses are written only where the core accepts them: IPv4, and IPv6 that is global (not 6to4 or Teredo)
+    /// or unique-local. A site-local <c>fec0::</c> (QEMU's user network) or a link-local <c>fe80::</c> would stop the core at boot, so they
+    /// are left out, and the output names them.
+    /// </summary>
+    [Fact]
+    public async Task host_addresses_the_core_would_refuse_are_left_out()
+    {
+        var s = NewScratch(s => OwnEnv(s));
+        File.WriteAllText(s.Calls + ".hostname", "10.0.2.15 172.17.0.1 fec0::5054:ff:fe12:3456 fd00::5 2001:db8::7 fe80::1 \n");
+
+        var run = await SetupAsync(s, NoBuild);
+
+        run.ShouldSucceed("run");
+        Value(s, "MESHSTEAD_HOST_ADDRESSES").ShouldBe("10.0.2.15,172.17.0.1,fd00::5,2001:db8::7");
+        run.Stdout.ShouldContain("fec0::5054:ff:fe12:3456");
+        run.Stdout.ShouldContain("fe80::1");
     }
 
     /// <summary>An operator's own <c>MESHSTEAD_SANDBOX_LIMIT_MB</c> survives a run: it is written only when unset.</summary>

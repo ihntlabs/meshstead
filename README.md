@@ -177,9 +177,10 @@ container only with crun and `--group-add keep-groups`; and `podman-compose` is 
 **The connector floor: `MESHSTEAD_HOST_ADDRESSES`.** What an agent's `web_fetch` can reach is limited by a floor that
 nothing switches off: loopback, link-local and the cloud metadata addresses are always refused. Compose also refuses the
 networks the core itself sits on (`Meshstead__Egress__FloorFromInterfaces`, which compose sets to `true`) and the machine's own
-addresses, which come from `MESHSTEAD_HOST_ADDRESSES` in `deploy/.env`. Find them with `hostname -I`, and list every address
-it prints, the Docker bridges' included, separated by commas, not spaces, for example
-`MESHSTEAD_HOST_ADDRESSES=192.168.1.20,fd12:3456::20`. The floor's own subnets cover only the core's own compose networks,
+addresses, which come from `MESHSTEAD_HOST_ADDRESSES` in `deploy/.env`. Setup writes it from `hostname -I`: every address it
+prints that the core accepts (below), the Docker bridges' included, separated by commas, not spaces, for example
+`MESHSTEAD_HOST_ADDRESSES=192.168.1.20,fd12:3456::20`, and it names any it left out (a link-local `fe80…` or a site-local `fec0…`,
+which QEMU's user network gives out). Set by hand, list the same: every IPv4 address and every IPv6 one the core accepts. The floor's own subnets cover only the core's own compose networks,
 so the setting has to name every address of the machine. Each entry is
 one address, as `hostname -I` prints it: an IPv4 address with no leading zeros, or an IPv6 address that is reached from
 outside (a unique-local `fd…` or a global one). An IPv4-mapped `::ffff:192.168.1.20` is read as `192.168.1.20`. The core refuses to start,

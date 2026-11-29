@@ -96,7 +96,7 @@ set_var() {
   rm -f -- "$out"
   written+=("$key")
 }
-kept=()
+kept=() host_note=''
 
 # ---- 1. The engine and Compose -------------------------------------------------------------------------------------
 # Docker: `docker info` answers, and `docker` is Docker (podman-docker's `docker` is Podman's CLI under that name). Rootful Podman:
@@ -175,9 +175,36 @@ if [ "$uid_set" = 0 ] && account=$(id -nu "$uid" 2>/dev/null); then
   die "user number $uid already belongs to the account $account on this computer, and the sandbox's number must be one no account has: set MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID in $env_file to a free number (or to $uid, to use it anyway) and run this again; nothing was changed."
 fi
 
+# The host's addresses, as many as the core accepts (src/Meshstead.Tools/BuiltIn/GuardFloor.cs refuses at boot an IPv6 entry it
+# would never dial): every IPv4 address, and an IPv6 address only when it has no zone and no IPv4 address in it, and is global
+# unicast (2000::/3, but not 6to4's 2002::/16 or Teredo's 2001:0::/32) or unique-local (fc00::/7). The rest (fe80:: link-local,
+# fec0:: site-local, which QEMU's user network gives out, ::1, multicast) the core refuses to list, so they are left out.
+core_lists() {
+  local a=$1 first second rest
+  [[ $a =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && return 0
+  [[ $a == *:* && $a != *%* && $a != *.* ]] || return 1
+  first=${a%%:*} rest=${a#*:}
+  second=${rest%%:*}
+  [[ $first =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
+  [[ $second =~ ^[0-9A-Fa-f]{0,4}$ ]] || return 1
+  first=$(( 16#$first )) second=$(( 16#${second:-0} ))
+  if (( first >= 0x2000 && first <= 0x3fff )); then
+    (( first != 0x2002 )) && ! (( first == 0x2001 && second == 0 ))
+  else
+    (( first >= 0xfc00 && first <= 0xfdff ))
+  fi
+}
 if [ -z "$(get MESHSTEAD_HOST_ADDRESSES)" ]; then
-  read -ra addresses <<< "$(hostname -I 2>/dev/null || true)"
+  read -ra found <<< "$(hostname -I 2>/dev/null || true)"
+  addresses=() left_out=()
+  for address in "${found[@]}"; do
+    if core_lists "$address"; then addresses+=("$address"); else left_out+=("$address"); fi
+  done
   if [ ${#addresses[@]} -gt 0 ]; then set_var MESHSTEAD_HOST_ADDRESSES "$(IFS=,; printf '%s' "${addresses[*]}")"; fi
+  if [ ${#left_out[@]} -gt 0 ]; then
+    host_note=$(IFS=,; printf '%s' "${left_out[*]}")
+    host_note="setup.sh: left out of MESHSTEAD_HOST_ADDRESSES: ${host_note//,/, } (IPv6 addresses the core never dials, so it refuses to list them)."
+  fi
 fi
 
 [ -n "$(get MESHSTEAD_ENGINE)" ] || set_var MESHSTEAD_ENGINE "$engine"
@@ -282,6 +309,7 @@ elif [ ${#written[@]} -gt 0 ]; then
 else
   echo "setup.sh: $env_file is already as it should be."
 fi
+[ -z "$host_note" ] || echo "$host_note"
 for line in "${kept[@]}"; do echo "setup.sh: $line: a value already set is never replaced; edit $env_file to change it."; done
 [ "$(stat -c %a -- "$env_file")" = 600 ] || chmod 0600 -- "$env_file"
 [ "$(stat -c %u:%g -- "$env_file")" = "$installer_uid:$installer_gid" ] || chown "$installer_uid:$installer_gid" "$env_file"
