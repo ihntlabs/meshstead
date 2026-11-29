@@ -7,9 +7,10 @@ using Meshstead.TestSupport;
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
-/// <c>deploy/vm/setup.sh</c> and <c>deploy/build-runtime.sh</c>, run in a scratch copy of <c>deploy/</c> with a fake <c>.env</c>, a fake
-/// device file for <c>/dev/kvm</c> (the script's <c>MESHSTEAD_KVM_DEVICE</c>) and stand-ins for <c>sudo</c>, <c>podman</c> and <c>docker</c> that
-/// only write down what they were asked: never a live deployment, never its <c>.env</c>, never Docker.
+/// <c>deploy/vm/setup.sh</c>, <c>deploy/vm/build-images.sh</c> and <c>deploy/containers/build-runtime.sh</c>, run in a scratch copy of
+/// <c>deploy/</c> with a fake <c>.env</c>, a fake device file for <c>/dev/kvm</c> (the script's <c>MESHSTEAD_KVM_DEVICE</c>) and stand-ins for
+/// <c>sudo</c>, <c>setpriv</c>, <c>chown</c>, <c>podman</c> and <c>docker</c> that only write down what they were asked: never a live
+/// deployment, never its <c>.env</c>, never Docker.
 /// </summary>
 public sealed class DeployScriptTests : IDisposable
 {
@@ -50,8 +51,8 @@ public sealed class DeployScriptTests : IDisposable
         var s = new Scratch { Root = root };
         Directory.CreateDirectory(s.Egress);
         Put(s.Device, "");
-        // The two scripts under test, as they are in the repository.
-        foreach (var script in new[] { "build-runtime.sh", "vm/setup.sh" })
+        // The scripts under test, as they are in the repository.
+        foreach (var script in new[] { "containers/build-runtime.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
         {
             Put(Path.Combine(s.Deploy, script), File.ReadAllText(Path.Combine(Repo, "deploy", script)), executable: true);
         }
@@ -59,9 +60,14 @@ public sealed class DeployScriptTests : IDisposable
         // Stand-ins: each writes down its command line. sudo runs the command as the caller (after `-u <user>`), with the variables it was given.
         Put(Path.Combine(s.Bin, "sudo"), "#!/bin/bash\necho \"sudo $*\" >> \"$CALLS\"\nshift 2\nexec /usr/bin/env \"$@\"\n", executable: true);
         Put(Path.Combine(s.Bin, "podman"), "#!/bin/bash\necho \"podman $*\" >> \"$CALLS\"\npwd >> \"$CALLS.cwd\"\n", executable: true);
-        Put(Path.Combine(s.Bin, "docker"), "#!/bin/bash\necho \"docker $*\" >> \"$CALLS\"\n", executable: true);
-        // The files build-runtime.sh copies into its build contexts, and the two scripts it runs there, written down only.
-        foreach (var file in new[] { "sandbox-runtime.Dockerfile", "egress-forwarder.py", "workspace/x", "vm/guest-init", "vm/guest-sleep", "vm/guest-busy", "vm/guest-root.Dockerfile", "vm/guest-storage.conf", "vm/docker", "vm/meshstead-compose", "vm/versions.env" })
+        // docker answers an image's id, labels and environment (build-images.sh writes root.json from them).
+        Put(Path.Combine(s.Bin, "docker"), "#!/bin/bash\necho \"docker $*\" >> \"$CALLS\"\ncase \"$*\" in\n" +
+            $"  *'{{{{.Id}}}}'*) echo sha256:{new string('a', 64)} ;;\n  *Labels*) echo '{{}}' ;;\n  *Env*) echo '[]' ;;\nesac\n", executable: true);
+        // setpriv runs the command as the caller; chown only writes down (the tests are not root).
+        Put(Path.Combine(s.Bin, "setpriv"), "#!/bin/bash\necho \"setpriv $*\" >> \"$CALLS\"\nwhile [[ $1 == --* ]]; do shift; done\nexec \"$@\"\n", executable: true);
+        Put(Path.Combine(s.Bin, "chown"), "#!/bin/bash\necho \"chown $*\" >> \"$CALLS\"\n", executable: true);
+        // The files the build scripts copy into their build contexts, and the scripts they run there, written down only.
+        foreach (var file in new[] { "sandbox-runtime.Dockerfile", "egress-forwarder.py", "workspace/x", "vm/guest-init", "vm/guest-sleep", "vm/guest-busy", "vm/guest-root.Dockerfile", "vm/guest-storage.conf", "vm/docker", "vm/meshstead-compose", "vm/versions.env", "vm/root-image.Dockerfile" })
             Put(Path.Combine(s.Deploy, file), "x");
         Put(Path.Combine(s.Deploy, "vm", "fetch.sh"), "#!/bin/bash\necho \"fetch.sh $*\" >> \"$CALLS\"\n", executable: true);
         Put(Path.Combine(s.Deploy, "vm", "build-root.sh"), "#!/bin/bash\necho \"build-root.sh $*\" >> \"$CALLS\"\n", executable: true);
@@ -316,36 +322,67 @@ public sealed class DeployScriptTests : IDisposable
         Value(s, "COMPOSE_FILE").ShouldBe("compose.yaml:a&b|c\\d.yaml:compose.microvm.yaml");
     }
 
-    // ---- build-runtime.sh ----------------------------------------------------------------------------------------
+    // ---- build-images.sh ----------------------------------------------------------------------------------------
 
     /// <summary>
-    /// The sandbox account cannot read the repository the script is run from, so its podman, tar and kit scripts must not start there: every
-    /// podman call is made from <c>/</c> whatever the caller's folder, and a relative <c>--from</c> is still the folder the caller meant.
+    /// It builds the runtime image, the guest image on it and the root image's builder, in that order, with docker, and its last line names the
+    /// root image and the guest image's id.
     /// </summary>
     [Fact]
-    public async Task build_runtime_works_from_the_root_folder_and_keeps_a_relative_from()
+    public async Task build_images_builds_runtime_guest_and_root_with_docker_in_that_order()
     {
         var s = NewScratch();
-        Directory.CreateDirectory(Path.Combine(s.Egress, "vm"));
-        Directory.CreateDirectory(Path.Combine(s.Root, "kit"));
+        var sandbox = Path.Combine(s.Root, "sandbox");
 
-        var run = await Run.Async("/bin/bash", ["-c", "cd \"$1\" && shift && exec /bin/bash \"$@\"", "x", s.Root, Path.Combine(s.Deploy, "build-runtime.sh"), "--from", "kit"],
-            TimeSpan.FromSeconds(60), new Dictionary<string, string> { ["PATH"] = s.Bin + ":/usr/bin:/bin", ["CALLS"] = s.Calls });
+        var run = await RunAsync(s, "vm/build-images.sh", sandbox);
 
-        run.ShouldSucceed("build-runtime.sh");
-        var cwds = File.ReadAllLines(s.Cwds);
-        cwds.Length.ShouldBe(2, "podman builds");
-        cwds.Where(c => c != "/").ShouldBeEmpty("a podman call did not start in /");
-        s.CallLines.ShouldContain("fetch.sh " + Path.Combine(s.Egress, "vm") + " --from " + Path.Combine(s.Root, "kit"));
+        run.ShouldSucceed("build-images.sh");
+        var builds = s.CallLines.Where(l => l.StartsWith("docker build", StringComparison.Ordinal)).ToList();
+        builds.Count.ShouldBe(3, string.Join("\n", s.CallLines));
+        builds[0].ShouldContain("-t meshstead-sandbox-runtime:local");
+        builds[1].ShouldContain("--build-arg RUNTIME_IMAGE=meshstead-sandbox-runtime:local -t meshstead-guest-root:local");
+        builds[2].ShouldContain("-t meshstead-root-builder:local");
+        s.CallLines.ShouldContain("fetch.sh " + Path.Combine(sandbox, "vm"));
+        run.Stdout.TrimEnd().Split('\n')[^1].ShouldBe($"build-images.sh: {sandbox}/vm/shared/root.img from aaaaaaaaaaaa");
     }
 
-    /// <summary>A container-only install (no microVM folder) builds the runtime image and nothing more: no fetch, no guest image, no root image.</summary>
+    /// <summary>The root image is copied out by a container with no network, running as the sandbox's number, into the shared folder; fetch.sh runs as that number too.</summary>
+    [Fact]
+    public async Task build_images_copies_out_as_the_sandbox_number()
+    {
+        var s = NewScratch();
+        var sandbox = Path.Combine(s.Root, "sandbox");
+
+        (await RunAsync(s, "vm/build-images.sh", sandbox)).ShouldSucceed("build-images.sh");
+
+        var copy = s.CallLines.Where(l => l.StartsWith("docker run", StringComparison.Ordinal)).ShouldHaveSingleItem();
+        copy.ShouldContain("--user 10002:10002");
+        copy.ShouldContain("--network none");
+        copy.ShouldContain($"-v {sandbox}/vm/shared:/dest ");
+        s.CallLines.ShouldContain(l => l.StartsWith("setpriv --reuid=10002 --regid=10002 --clear-groups ", StringComparison.Ordinal) && l.Contains("fetch.sh", StringComparison.Ordinal));
+    }
+
+    /// <summary>The default path has no Podman: a podman that fails the run if called is never called.</summary>
+    [Fact]
+    public async Task build_images_never_calls_podman()
+    {
+        var s = NewScratch();
+        Put(Path.Combine(s.Bin, "podman"), "#!/bin/bash\necho \"podman $*\" >> \"$CALLS\"\nexit 1\n", executable: true);
+
+        (await RunAsync(s, "vm/build-images.sh", Path.Combine(s.Root, "sandbox"))).ShouldSucceed("build-images.sh");
+
+        s.CallLines.ShouldNotContain(l => l.StartsWith("podman", StringComparison.Ordinal));
+    }
+
+    // ---- containers/build-runtime.sh ----------------------------------------------------------------------------
+
+    /// <summary>The container backend's build: the runtime image and nothing more (no fetch, no guest image, no root image).</summary>
     [Fact]
     public async Task build_runtime_on_a_container_only_install_builds_the_runtime_image_only()
     {
         var s = NewScratch();
 
-        (await RunAsync(s, "build-runtime.sh")).ShouldSucceed("build-runtime.sh");
+        (await RunAsync(s, "containers/build-runtime.sh")).ShouldSucceed("build-runtime.sh");
 
         var builds = s.CallLines.Where(l => l.StartsWith("podman build", StringComparison.Ordinal)).ToList();
         builds.ShouldHaveSingleItem().ShouldContain("-t meshstead-sandbox-runtime:local -f ");
@@ -353,43 +390,10 @@ public sealed class DeployScriptTests : IDisposable
             "a container-only install fetched or built what only microVMs boot from");
     }
 
-    /// <summary>Where the microVM folder exists it also fetches the pinned files, builds the guest image on the runtime image and the root image from it, in that order.</summary>
-    [Fact]
-    public async Task build_runtime_where_the_microvm_folder_exists_also_builds_the_guest_kit()
-    {
-        var s = NewScratch();
-        Directory.CreateDirectory(Path.Combine(s.Egress, "vm"));
-
-        (await RunAsync(s, "build-runtime.sh", "--from", "/pre/downloaded")).ShouldSucceed("build-runtime.sh");
-
-        var steps = s.CallLines.Where(l => l.StartsWith("podman build", StringComparison.Ordinal) || l.StartsWith("fetch.sh", StringComparison.Ordinal) || l.StartsWith("build-root.sh", StringComparison.Ordinal)).ToList();
-        steps.Count.ShouldBe(4, string.Join("\n", s.CallLines));
-        steps[0].ShouldContain("-t meshstead-sandbox-runtime:local");
-        steps[1].ShouldBe("fetch.sh " + Path.Combine(s.Egress, "vm") + " --from /pre/downloaded");
-        steps[2].ShouldContain("--build-arg RUNTIME_IMAGE=localhost/meshstead-sandbox-runtime:local -t localhost/meshstead-guest-root:local");
-        steps[3].ShouldBe("build-root.sh localhost/meshstead-guest-root:local " + Path.Combine(s.Egress, "vm"));
-        // The folder is the sandbox account's, mode 0700: the script's own user may not see it.
-        s.CallLines.ShouldContain(l => l.StartsWith("sudo -u ", StringComparison.Ordinal) && l.EndsWith("test -d " + Path.Combine(s.Egress, "vm"), StringComparison.Ordinal));
-    }
-
-    /// <summary>Configured for microVMs with no microVM folder, it fails and says so: the VMs would go on booting the old root.</summary>
-    [Fact]
-    public async Task build_runtime_fails_where_microvms_are_configured_and_their_folder_is_not_there()
-    {
-        var s = NewScratch();
-        File.AppendAllText(s.Env, "\nCOMPOSE_FILE=compose.yaml:compose.microvm.yaml\n");
-
-        var run = await RunAsync(s, "build-runtime.sh");
-
-        run.Exit.ShouldNotBe(0);
-        run.Stderr.ShouldContain(Path.Combine(s.Egress, "vm"));
-        s.CallLines.ShouldNotContain(l => l.Contains("guest-root", StringComparison.Ordinal) || l.StartsWith("fetch.sh", StringComparison.Ordinal));
-    }
-
     // ---- the scripts themselves ----------------------------------------------------------------------------------
 
     [Theory]
-    [InlineData("build-runtime.sh")]
+    [InlineData("containers/build-runtime.sh")]
     [InlineData("vm/setup.sh")]
     public async Task the_scripts_parse_and_are_executable(string script)
     {
@@ -413,7 +417,7 @@ public sealed class DeployScriptTests : IDisposable
         else
             Assert.SkipUnless(File.Exists(shellcheck), "shellcheck is not installed here (set MESHSTEAD_SHELLCHECK to its path; MESHSTEAD_REQUIRE_SHELLCHECK=1 makes this a failure).");
 
-        var run = await Run.Async(shellcheck, [Path.Combine(Repo, "deploy", "build-runtime.sh"), Path.Combine(Repo, "deploy", "vm", "setup.sh")], TimeSpan.FromSeconds(60));
+        var run = await Run.Async(shellcheck, [Path.Combine(Repo, "deploy", "containers", "build-runtime.sh"), Path.Combine(Repo, "deploy", "vm", "setup.sh")], TimeSpan.FromSeconds(60));
 
         run.ShouldSucceed("shellcheck");
     }

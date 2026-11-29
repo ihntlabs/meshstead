@@ -9,7 +9,8 @@
 #      service /dev/kvm and the kvm group, caps its memory and CPUs, and hides the container engine's socket from it;
 #   3. makes the microVM folder <MESHSTEAD_EGRESS_DIR>/vm, its shared/ and the empty shared/empty/ (0700), as the sandbox account itself;
 #      it refuses, changing nothing, if any of the three is a link, not a folder, or not that account's;
-#   4. runs deploy/build-runtime.sh, which fetches the pinned cloud-hypervisor and kernel and builds the guest and root images.
+#   4. runs deploy/containers/build-runtime.sh, which builds the runtime image (until deploy/setup.sh replaces this script, the root
+#      image is built by deploy/vm/build-images.sh, run as root).
 # A second run changes nothing in .env unless /dev/kvm's group changed. It does not stop, start or recreate anything: the sandbox
 # service takes the new settings when you recreate it (the last line says how), which ends every running machine. It touches no
 # account or group, and no container.
@@ -94,7 +95,7 @@ else
   echo "setup.sh: updated $env_file (MESHSTEAD_KVM_GID=$kvm_gid, memory ${memory} MB, ${cpus} CPUs, compose override on)."
 fi
 
-"$deploy/build-runtime.sh"
+"$deploy/containers/build-runtime.sh"
 
 echo "setup.sh: done. To use microVMs, recreate the sandbox service (this ends every running workspace machine):"
 echo "  docker compose --project-directory $deploy up -d --force-recreate sandbox"

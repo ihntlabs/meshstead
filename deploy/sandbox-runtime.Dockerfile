@@ -137,14 +137,14 @@ COPY workspace/hosts /etc/hosts
 COPY workspace/hostname /etc/hostname
 COPY workspace/npmrc /usr/local/etc/npmrc
 COPY workspace/pip.conf /etc/pip.conf
-COPY --chown=0:0 --chmod=0755 workspace/gh /usr/local/bin/gh
-RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
+COPY workspace/gh /usr/local/bin/gh
+RUN chown root:root /usr/local/bin/gh /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
       /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \
  && chmod 0644 /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
       /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/record-packages \
-      /usr/local/libexec/meshstead/replay-packages \
+      /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh \
  && visudo -c
 
 # `pip install` as typed, as the agent, in a person's own workspace. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the
@@ -163,8 +163,9 @@ RUN chown root:root /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /
 # The root-owned file in the site is deliberate (empty, never imported, and not a .pth). When a single-module package is the
 # only thing in the site, pip's uninstall (reinstall, upgrade, remove) moves the whole site folder aside: a rename inside root's
 # python3.13 folder, which the agent cannot write ("[Errno 13] Permission denied"). /usr/local/bin already holds other files.
-COPY --chown=0:0 --chmod=0755 workspace/agent-dirs /usr/local/libexec/meshstead/agent-dirs
-RUN site="$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
+COPY workspace/agent-dirs /usr/local/libexec/meshstead/agent-dirs
+RUN chown 0:0 /usr/local/libexec/meshstead/agent-dirs && chmod 0755 /usr/local/libexec/meshstead/agent-dirs \
+ && site="$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("purelib"))')" \
  && test "$site" = "$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("platlib"))')" \
  && test "$(python3 -I -S -c 'import sysconfig; print(sysconfig.get_path("scripts"))')" = /usr/local/bin \
  && install -d -o 0 -g 0 -m 0755 "$site" \
@@ -182,7 +183,8 @@ LABEL meshstead.workspace-image="1"
 # user. meshstead-egress is a symlink to python3, so the process has a name of its own and `pkill python` does not match it.
 RUN mkdir -p /usr/local/libexec/meshstead \
  && ln -s /usr/bin/python3 /usr/local/libexec/meshstead/meshstead-egress
-COPY --chown=0:0 --chmod=0444 egress-forwarder.py /usr/local/libexec/meshstead/egress.py
+COPY egress-forwarder.py /usr/local/libexec/meshstead/egress.py
+RUN chown 0:0 /usr/local/libexec/meshstead/egress.py && chmod 0444 /usr/local/libexec/meshstead/egress.py
 LABEL meshstead.egress-forwarder="1"
 
 # Containers inside a machine, as the agent (the packages are installed above). The settings: every container on the
@@ -205,7 +207,8 @@ LABEL meshstead.containers="1"
 
 # The microVM guest kit (deploy/vm/): guest-init is a microVM's PID 1, guest-sleep and guest-busy are what the host runs in it as
 # root. Root's, read-only to the agent. A container machine never runs them. The label says the image can be a microVM's root.
-COPY --chown=0:0 --chmod=0755 vm/guest-init vm/guest-sleep vm/guest-busy /usr/local/libexec/meshstead/
+COPY vm/guest-init vm/guest-sleep vm/guest-busy /usr/local/libexec/meshstead/
+RUN cd /usr/local/libexec/meshstead && chown 0:0 guest-init guest-sleep guest-busy && chmod 0755 guest-init guest-sleep guest-busy
 LABEL meshstead.guest="1"
 
 # No setuid or setgid program but sudo, after every install. A person's own workspace does all of their work through sudo, as root;

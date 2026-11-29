@@ -30,7 +30,11 @@ public sealed class KvmCollection : ICollectionFixture<KvmFixture>;
 /// hash of what makes it (the guest image's tag, which covers the runtime image's and the guest agent's sources,
 /// <c>build-root.sh</c>, <c>fetch.sh</c>, <c>versions.env</c>): the pinned VMM and
 /// kernel (<c>deploy/vm/fetch.sh</c>), the runtime image in the account's rootless Podman (built when missing) and the root image
-/// (<c>deploy/vm/build-root.sh</c>). A kit that cannot be made fails the rows: it is not a skip.
+/// (<c>deploy/vm/build-root.sh --podman-for-tests</c>). A kit that cannot be made fails the rows: it is not a skip.
+/// </para>
+/// <para>
+/// With <c>MESHSTEAD_TEST_ROOT_IMAGE</c> (a folder holding <c>root.img</c> and <c>root.json</c>, as <c>deploy/vm/build-images.sh</c>
+/// writes them) the kit boots that root image instead, and nothing is built: the kit's folder is named by that <c>root.json</c>.
 /// </para>
 /// </summary>
 public sealed partial class KvmFixture : IAsyncLifetime
@@ -90,12 +94,20 @@ public sealed partial class KvmFixture : IAsyncLifetime
         var root = Environment.GetEnvironmentVariable("MESHSTEAD_TEST_VM_DIR")
             ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "vm", "test");
         Directory.CreateDirectory(root, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        var recipe = GuestImage + "\n" + string.Join("\n", new[] { "build-root.sh", "fetch.sh", "versions.env" }
+        var given = Environment.GetEnvironmentVariable("MESHSTEAD_TEST_ROOT_IMAGE");
+        var givenJson = string.IsNullOrEmpty(given) ? null : Path.Combine(given, "root.json");
+        var recipe = (givenJson is null ? GuestImage : "given " + Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(givenJson))))
+            + "\n" + string.Join("\n", new[] { "build-root.sh", "fetch.sh", "versions.env" }
             .Select(f => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(Path.Combine(Deploy, "vm", f))))));
         VmDirectory = Path.Combine(root, "kit-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(recipe)))[..12]);
         Directory.CreateDirectory(VmDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         (await Run.Async("/bin/bash", [Path.Combine(Deploy, "vm", "fetch.sh"), VmDirectory], TimeSpan.FromMinutes(5))).ShouldSucceed("fetch.sh");
+        if (givenJson is not null)
+        {
+            UseGivenRootImage(given!, givenJson);
+            return;
+        }
         if ((await Run.Async(Podman, ["image", "exists", Image], TimeSpan.FromSeconds(30))).Exit != 0)
             await BuildImageAsync();
         if ((await Run.Async(Podman, ["image", "exists", GuestImage], TimeSpan.FromSeconds(30))).Exit != 0)
@@ -103,9 +115,31 @@ public sealed partial class KvmFixture : IAsyncLifetime
         var id = (await Run.Async(Podman, ["image", "inspect", "--format", "{{.Id}}", GuestImage], TimeSpan.FromSeconds(30))).Stdout.Trim();
         var rootJson = Path.Combine(MachineFolders.Shared(VmDirectory), "root.json");
         if (!File.Exists(rootJson) || !File.ReadAllText(rootJson).Contains(id, StringComparison.Ordinal))
-            (await Run.Async("/bin/bash", [Path.Combine(Deploy, "vm", "build-root.sh"), GuestImage, VmDirectory], TimeSpan.FromMinutes(5)))
+            (await Run.Async("/bin/bash", [Path.Combine(Deploy, "vm", "build-root.sh"), "--podman-for-tests", GuestImage, VmDirectory], TimeSpan.FromMinutes(5)))
                 .ShouldSucceed("build-root.sh");
         Record($"kit {VmDirectory} image {Image} guest {GuestImage} ({id[..12]})");
+    }
+
+    /// <summary>
+    /// Copies the given root image into the kit (once per root.json: the image first, then root.json, each renamed into place), then checks
+    /// that the root the rows boot is the one given: the kit's root.json, read as the service reads it, names the given image id.
+    /// </summary>
+    private void UseGivenRootImage(string given, string givenJson)
+    {
+        var shared = MachineFolders.Shared(VmDirectory);
+        var kitJson = Path.Combine(shared, "root.json");
+        if (!File.Exists(kitJson) || !File.ReadAllBytes(kitJson).AsSpan().SequenceEqual(File.ReadAllBytes(givenJson)))
+        {
+            foreach (var name in new[] { "root.img", "root.json" })
+            {
+                File.Copy(Path.Combine(given, name), Path.Combine(shared, name + ".partial"), overwrite: true);
+                File.Move(Path.Combine(shared, name + ".partial"), Path.Combine(shared, name), overwrite: true);
+            }
+        }
+        using var json = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(givenJson));
+        var id = json.RootElement.GetProperty("imageId").GetString();
+        RootImage.Read(VmDirectory).ImageId.ShouldBe(id, "the kit's root image is not the one MESHSTEAD_TEST_ROOT_IMAGE gives");
+        Record($"kit {VmDirectory} root image given by {given} ({id![..12]})");
     }
 
     public ValueTask DisposeAsync()
