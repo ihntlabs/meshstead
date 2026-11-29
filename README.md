@@ -153,8 +153,9 @@ see "The container backend (frozen)" under "The sandbox".
 - Your own reverse proxy (Traefik, nginx, another host's Caddy): run setup with `--url https://<your address>`, point the proxy at
   port 8780, and set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the address the proxy connects from. The core still
   publishes 8780 with `--domain` too, so a proxy that is already there keeps working.
-- `tailscale serve` on a private network with no public domain: it puts HTTPS, with the computer's Tailscale name, in front of port
-  8780. Give that address as `--url`. Set `Meshstead__Proxy__KnownProxies__0` as for your own proxy.
+- `tailscale serve` on a private network with no public domain: in front of port 8780 it should give HTTPS with the computer's
+  Tailscale name, but this route has not been tried. Which address the core should trust for it (`Meshstead__Proxy__KnownProxies__0`) is
+  not yet known.
 
 **Docker or Podman.** Docker Engine is the default. Rootful Podman is supported and tested too: setup uses Docker when `docker info`
 answers, otherwise rootful Podman when its socket does, and `--engine podman` chooses it (the engine is kept in `MESHSTEAD_ENGINE`).
@@ -450,14 +451,25 @@ the cgroup delegation, the boot unit and `deploy/vm/setup.sh` with `sudo deploy/
 2. Pull the new code and run `sudo deploy/setup.sh`. It keeps every value already in `deploy/.env`: the tokens, the sandbox's number
    (`MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID`), the public address. `MESHSTEAD_EGRESS_DIR` is now `MESHSTEAD_SANDBOX_DIR`:
    when the new name is not set, setup writes it with the old folder, which stays where it is (workspaces and backups do not move), and
-   leaves the old line, which nothing reads. It makes `COMPOSE_FILE` as above, so a microVM install keeps `compose.microvm.yaml`. An
-   install that runs the container backend on a computer with KVM must choose: setup refuses `compose.containers.yaml` there, since
-   microVMs would be added beside it, and says so before it writes anything.
+   leaves the old line, which nothing reads. It makes `COMPOSE_FILE` as above, so a microVM install keeps `compose.microvm.yaml`.
+   **An install that runs the container backend must read the next paragraph before this step.**
 3. `cd deploy && docker compose up -d`.
 4. Under microVMs the boot unit (`meshstead-sandbox-up.service`) is no longer needed: Docker restarts the sandbox itself, and a
    failed check makes it exit and retry. Disable and remove it, once you have seen the new layout work. The `meshstead-sandbox`
    account and its Podman are unused under microVMs; remove them when you like. An install on the container backend keeps its
    account, its Podman and its boot unit ("The container backend (frozen)").
+
+**An install that runs the container backend.** The default `compose.yaml` no longer mounts Podman's socket, so the container
+backend is now an opt-in file, `compose.containers.yaml`. To stay on containers, add it to `COMPOSE_FILE` in `deploy/.env`
+(`COMPOSE_FILE=compose.yaml:compose.containers.yaml`). It needs `MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID` and
+`MESHSTEAD_PODMAN_DIR`, which an install of that kind already has. Build the image as before, with `deploy/containers/build-runtime.sh`.
+On a computer without KVM you may run `sudo deploy/setup.sh` as well: it keeps that file in `COMPOSE_FILE`. On a computer with KVM
+setup refuses a `COMPOSE_FILE` that names it, before it writes anything, because it would add `compose.microvm.yaml` beside it and the
+two cannot be used together. So there, do not run setup: run compose yourself, and set `MESHSTEAD_SANDBOX_DIR` in `deploy/.env` to
+your old `MESHSTEAD_EGRESS_DIR` folder, since only setup copies the old name across and compose reads only the new one (without it the
+sandbox looks for `/var/lib/meshstead/sandbox` and fails to start). An old container install on a computer with KVM that runs
+`sudo deploy/setup.sh` without adding the file is moved to microVMs instead: its container workspaces do not come along (they are not
+migrated), and new workspaces are microVMs.
 
 The notes below are older. They name the old layout: `deploy/build-runtime.sh` is now `deploy/containers/build-runtime.sh` (frozen,
 container backend only; `sudo deploy/setup.sh` rebuilds everything for microVMs), `MESHSTEAD_EGRESS_DIR` is now
@@ -1029,7 +1041,11 @@ security fixes and nothing else, it is never chosen by itself (`auto` does not f
 is kept for an install that already runs it and for a computer without KVM that wants workspaces anyway. Its files are its own, so
 removing it later is removing one compose file and this section: `deploy/compose.containers.yaml` (the Podman folder and every
 container setting, and `Sandbox__Backend: containers`) and `deploy/containers/` (`build-runtime.sh`). It cannot be used with
-`compose.microvm.yaml`: on a computer with KVM, setup refuses a `COMPOSE_FILE` that names it.
+`compose.microvm.yaml`, and setup cannot be used with it on a computer with KVM: it refuses a `COMPOSE_FILE` that names
+`compose.containers.yaml` there, since it would add `compose.microvm.yaml` beside it. A container install on such a computer builds with
+`deploy/containers/build-runtime.sh`, runs compose itself (`COMPOSE_FILE=compose.yaml:compose.containers.yaml`, with
+`MESHSTEAD_SANDBOX_DIR` set to its data folder) and skips setup. An old container install that runs setup there without that file in
+`COMPOSE_FILE` is moved to microVMs, and its container workspaces do not come along.
 
 **Install, once, on the host** (Debian/Ubuntu; this is a deploy step, done by the operator):
 
