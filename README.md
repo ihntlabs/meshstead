@@ -53,17 +53,22 @@ published (Caddy adds 80 and 443 with `--domain`, below). Something in front of 
 **What you need.** A Linux computer, x86_64, with:
 
 - Docker Engine with Compose v2 (`docker compose version`). Rootful Podman works too: see "Docker or Podman" below.
+- git, and what setup runs on the host: `openssl`, `setpriv` (util-linux) and `ss` (iproute2). Debian and Ubuntu have the last three
+  already.
 - KVM, for the workspace tools: `/dev/kvm`, in a group that is not root's (a distribution's KVM setup does that). Without it
   Meshstead runs and the workspace tools are off: see "No KVM" below.
 - HTTPS for the address people open Meshstead at. Passkeys, the sign-in, need it everywhere except `http://localhost`: see
   "HTTPS" below.
 
-**Install.** From the repository, two commands:
+**Install.** Get the code, then two commands:
 
 ```bash
+git clone <this repository's URL> meshstead && cd meshstead
 sudo deploy/setup.sh        # asks for the public address once, unless you pass --url or --domain
 cd deploy && docker compose up -d
 ```
+
+If your account is not in the `docker` group, put `sudo` before each `docker compose` here and below (setup's summary says which).
 
 Setup builds the images (core, sandbox and what the microVMs boot from). It needs the network and takes about 15 minutes the first
 time. Then:
@@ -83,10 +88,10 @@ Setup takes these flags (the top of `deploy/setup.sh` lists them too):
 
 Then open the setup link from the log (`https://<your host>/setup#token=...`), name your organization, circle or team, and
 register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
-log, and the page removes it from the address bar. To print the link again (from the repo root):
+log, and the page removes it from the address bar. To print the link again (from `deploy/`):
 
 ```bash
-cd deploy && docker compose exec core dotnet Meshstead.Web.dll setup-link
+docker compose exec core dotnet Meshstead.Web.dll setup-link
 ```
 
 With a generated token (the default) it exits 1 once Meshstead is set up, because the token is gone.
@@ -100,7 +105,8 @@ hostname, so set it before anyone registers. (`Meshstead:Passkeys:ServerDomain` 
 **What setup does.** In order, each step changing only what is not yet as it should be, so it is safe to run again:
 
 1. Checks: root (through sudo), x86_64, the engine and Compose v2, and whether KVM is usable. Every refusal comes before it
-   writes anything.
+   writes anything. One run at a time: a second setup for the same install stops. An install already on microVMs whose `/dev/kvm`
+   is missing on this run (a module not loaded after a kernel update, say) stops too, rather than turn its workspaces off.
 2. `deploy/.env`: made from `.env.example` when missing, owned by the user who ran sudo, mode 0600 (`deploy/` is mode 0700). A value
    already set is never replaced, except `MESHSTEAD_KVM_GID` when `/dev/kvm`'s group changed. Written when unset: the three secrets
    (`POSTGRES_PASSWORD`, `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_EGRESS_TOKEN`, each from `openssl rand -hex 32`), the public address,
@@ -613,22 +619,19 @@ agent `share_file` in its tools to use it. Nothing else is needed: no new volume
 **Upgrading an existing install to this version.** This version adds the sandbox: workspaces where an agent
 runs commands and keeps files, with undo. Once, in this order, from the repo root.
 
-**Coming from an older version, do steps 1 and 2 here first, whatever else you follow.** From this version on,
-`deploy/compose.yaml` refuses to run without the four sandbox settings, and every older note below runs
-`docker compose` (through `backup.sh` or directly). So: steps 1 and 2 here; then the older note you need
+**Coming from an older version, do steps 1 and 2 here first, whatever else you follow.** Today `deploy/compose.yaml`
+refuses to run without `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_EGRESS_TOKEN` and `POSTGRES_PASSWORD` (the sandbox's number and
+folder have defaults), and every older note below runs `docker compose` (through `backup.sh` or directly). So: steps 1 and 2 here; then the older note you need
 ("Upgrading an install from before tools and approvals", and before that, if it applies, "Upgrading an install
 from before the public address"); then steps 3 to 5 here.
 
-1. **Prepare the host.** The new `sandbox` service drives a rootless Podman owned by a `meshstead-sandbox` user, with
-   the runtime image built in that user's storage. If your host has no Podman, install it before upgrading. Then do
-   steps 1–5 of "The container backend (frozen)" below (the user, its Podman socket, the image, and cgroup delegation).
+1. **Pull the new code.** The host needs no account and no Podman of its own: workspaces run in microVMs, or are off without
+   KVM. (To stay on the frozen container backend instead, follow "The container backend (frozen)".)
 
-2. **Write the four new settings into `deploy/.env` before anything else runs `docker compose`**:
-   `MESHSTEAD_SANDBOX_TOKEN`, `MESHSTEAD_SANDBOX_UID`, `MESHSTEAD_SANDBOX_GID` and `MESHSTEAD_PODMAN_DIR` (step 6 of
-   "The container backend (frozen)" says what each holds). Without them Compose refuses to start and says which one is missing, and that
-   includes `deploy/backup.sh`, which runs `docker compose`: so write them first, and back up after. Check with
-   `docker compose --project-directory deploy config -q`. Then `chmod 600 deploy/.env` and `chmod 700 deploy`, so the
-   sandbox's host user cannot read the database password.
+2. **Run `sudo deploy/setup.sh` before anything else runs `docker compose`.** It writes those settings (keeping any already
+   set), makes `deploy/.env` 0600 and `deploy/` 0700, and builds the images. Without the settings Compose refuses to start and
+   says which one is missing, and that includes `deploy/backup.sh`, which runs `docker compose`: so run setup first, and back
+   up after. Check with `docker compose --project-directory deploy config -q`.
 
 3. Back up: `./deploy/backup.sh`.
 
@@ -652,11 +655,11 @@ from before the public address"); then steps 3 to 5 here.
    `artifact_read` for the agents that should have them.
 
    Then set up what keeps the sandbox going: the nightly workspace backup (`backup-workspaces.sh`, under
-   "Workspaces are backed up by a second script" above) and the unit that starts the sandbox after a reboot (step 8
-   of "The container backend (frozen)").
+   "Workspaces are backed up by a second script" above) and, on the container backend only, the unit that starts the
+   sandbox after a reboot (step 8 of "The container backend (frozen)").
 
    To run without a sandbox instead, remove the `sandbox` service and the two `Meshstead__Sandbox__*` lines from
-   `core` in `deploy/compose.yaml`. The four settings are then not needed, and the sandbox tools do not appear in the
+   `core` in `deploy/compose.yaml`. The sandbox's settings are then not needed, and the sandbox tools do not appear in the
    agent form.
 
 What else changes:
@@ -1104,7 +1107,7 @@ container setting, and `Sandbox__Backend: containers`) and `deploy/containers/` 
    sudo -u meshstead-sandbox install -d -m 0700 /home/meshstead-sandbox/.local/share/meshstead/egress
    ```
 
-   Then `MESHSTEAD_SANDBOX_DIR` is that folder (it is mounted at `/run/meshstead-egress`). The tokens (`MESHSTEAD_SANDBOX_TOKEN` and
+   Then set `MESHSTEAD_SANDBOX_DIR` in `deploy/.env` to that folder (it is mounted at `/run/meshstead-egress`). The tokens (`MESHSTEAD_SANDBOX_TOKEN` and
    `MESHSTEAD_EGRESS_TOKEN`) are written by setup in step 7. The sandbox makes one socket for each workspace in that folder. **One
    folder per install:** never give a second install on the same machine (a staging stack, say) the same folder; its start would
    delete this one's sockets. The core's egress listener is port 8091, never published: the machine itself and the core's other
