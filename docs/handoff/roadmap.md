@@ -13,9 +13,9 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 Seam (`IMachineBackend`, `IWorkspaceStore`, `IEgressPlacement`, neutral `SandboxRunner`), `MicroVmBackend` (cloud-hypervisor
 children of the service, block-device root plus a per-workspace sparse ext4 image, own guest agent over vsock), `MicroVmDoctor`
-and `BackendSelection`, `deploy/vm/setup.sh` + `deploy/build-runtime.sh` + `deploy/compose.microvm.yaml`, takeover and
+and `BackendSelection`, `deploy/setup.sh` (it was `deploy/vm/setup.sh` + `deploy/build-runtime.sh`) + `deploy/compose.microvm.yaml`, takeover and
 quarantine of a compromised guest, egress over hybrid vsock with a forwarder in the guest, and crash-safe workspace undo/redo.
-Not built: sleep/wake beyond what exists, nested containers in a guest, migration and backups, the `auto` default. Read the plan
+Not built: sleep/wake beyond what exists, nested containers in a guest, migration and backups (backups are built since; see T13). Read the plan
 for the why.
 
 ## Work, in order
@@ -97,13 +97,17 @@ part way in a shared room; the push cards read the command's text, so a push ins
    then be approved by a person, and branch rules can stop it and not the person) and people can sign in instead of making a token.
    Working as the person stays the default. Open: who may use an agent's own identity in a shared room. Not checked against GitHub.
 2. T12: containers inside a VM: BUILT 2026-11-27 (branch `design/t12-nested-containers`; spec `2026-11-27-containers-in-microvms-design.md`, plan of the same date). Every microVM workspace with sudo runs containers: the overlay store on folders of the layer disk, `docker` as Podman, and compose files as written through `deploy/vm/meshstead-compose` (podman-compose 1.3.0 patched in process: every service on the machine's network, its names on 127.0.0.1, no pods, healthchecks run while compose runs). Left for later: containers in a room without root (its root is nosuid, so newuidmap has no capability), and real container networks with `-p` (a guest kernel with a bridge and netfilter: Debian's cloud kernel, not tried).
-3. The simple install, before anyone else installs. Target: Docker; one setup script that can run again (makes the secrets, finds
-   KVM, writes the settings); `docker compose up -d`. No host account, host Podman, cgroup delegation or boot unit. Open: building
-   the 2.4 GB root image during install first (no publishing pipeline exists), moving this install's workspaces and backups,
-   x86_64 only (`setup.sh` refuses others). Many people prefer Podman to Docker: keep the install free of Docker-only features, try
-   it with Podman as the engine, and support that if it passes (known hurdles: `podman compose` needs a compose provider, rootless
-   with runc drops the KVM group, and restart after a reboot is `podman-restart.service`). Also needs `MESHSTEAD_SANDBOX_*`, `MESHSTEAD_PODMAN_DIR` and `MESHSTEAD_EGRESS_*` to
-   stop being required by compose on a server that runs no sandbox. An exception to the freeze. Not designed or tried.
+3. BUILT 2026-11-29 (branch `design/simple-install`; spec `2026-11-28-simple-install-design.md`, plan of the same date), not yet merged or
+   deployed: the simple install. `sudo deploy/setup.sh` (safe to run again: secrets, the sandbox's number and folder, KVM, the images, the secrets
+   key), then `docker compose up -d`; no host account, host Podman, cgroup delegation or boot unit. microVMs by default (T14): `auto`
+   runs them where the sandbox is given KVM and otherwise runs no backend, and Admin says why; it never falls back to containers.
+   The container backend is frozen behind `compose.containers.yaml`. HTTPS by `--domain` (`compose.https.yaml`, Caddy), your own proxy
+   or `tailscale serve`. Docker or rootful Podman (rootless is a follow-up: its blockers are in the spec). The images build with the
+   engine, in setup, and compose no longer needs the sandbox settings on a server without KVM. Left: Task 8 of the plan, the owner's
+   merge, then this host's move to the layout (its `.env` keeps its number 1002 and its folder as `MESHSTEAD_SANDBOX_DIR`; the boot
+   unit is removed with the owner's yes), and the clean-VM install on Docker and on Podman, still to be run.
+   An exception to the freeze. Next: sign-in with a name and password (owner, 2026-11-28; its own design: some of the people who will
+   use Meshstead have no device that does passkeys well, so it is a first-class way in, with resets an admin can do).
 4. Home Assistant: the plugin has no tools and no way to connect it.
 5. Memory: DONE 2026-11-25 (PR #200, deploy 22), in Postgres with search by words. Next for it: the Hindsight provider, memory in
    downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
@@ -131,7 +135,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    provider's token). Not designed.
 
 **No KVM (owner, 2026-11-24).** A server without KVM runs all of Meshstead but the workspace tools, and Admin says why. It never
-falls back to a weaker wall by itself: `auto` picking containers when a VM check fails is to change with item 3. The container
+falls back to a weaker wall by itself: `auto` no longer picks containers (built with item 3). The container
 backend stays as an advanced opt-in, frozen (security fixes only) and out of the main instructions, until VMs have T12 and T13
 (migration and backups); then it is deleted unless a real installation needs it. A sandbox on a second machine with KVM is a later
 option: the core can already be given another address, but the compose file hardcodes it, the egress link between them is plain
@@ -153,7 +157,7 @@ Ride along with the next sandbox PR: `nested=off` in `VmmArgv`'s `--cpus`, for o
   undo/backup disk cost the owner asked to see before the default flips.
 - T14: `auto` picks microVM where KVM is usable (x86_64 only); see "No KVM" in 5a. One-way door: once workspaces live in
   microVMs, a failing doctor under `auto` makes the sandbox refuse to run rather than fall back to stale volumes.
-- Doctor check 5 (memory cap) limit: an upgrade must re-run `deploy/build-runtime.sh`.
+- Doctor check 5 (memory cap) limit: an upgrade must re-run `sudo deploy/setup.sh`.
 
 ### 7. Housekeeping
 

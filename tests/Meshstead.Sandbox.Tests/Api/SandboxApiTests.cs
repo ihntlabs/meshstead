@@ -86,18 +86,10 @@ public class SandboxApiTests
         await using var host = await Start(new FakeRunner(), token: new string('k', SandboxSettings.MinTokenLength));
     }
 
-    [Fact]
-    public async Task a_missing_endpoint_stops_startup()
-    {
-        var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), endpoint: null));
-        ex.ToString().ShouldContain("Sandbox:Endpoint");
-    }
-
     /// <summary>
-    /// Each egress setting the service cannot use stops it with the sentence that names it, and no sentence holds the token. The egress folder
-    /// may not be the Podman socket's folder, inside it, or hold it, as the service sees it or as the host does (else a workspace given its own
-    /// folder could be given the engine's). The controls: a sibling whose name only starts like the Podman folder's, and a folder whose longest
-    /// socket path is exactly 107 bytes.
+    /// Each egress setting the service cannot use stops it with the sentence that names it, and no sentence holds the token. The control: a
+    /// folder whose longest socket path is exactly 107 bytes. The settings that belong to the container backend (the engine's endpoint, the
+    /// egress folder against the Podman folder) are checked with its registration: <see cref="BackendRegistrationTests"/>.
     /// </summary>
     [Theory]
     [InlineData("no folder", EgressSettings.NoDirectory)]
@@ -112,12 +104,7 @@ public class SandboxApiTests
     [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
     [InlineData("a folder on the host under /run", EgressSettings.HostDirectoryNotKept)]
     [InlineData("a folder on the host under /var/run", EgressSettings.HostDirectoryNotKept)]
-    [InlineData("the Podman folder", EgressSettings.NestsWithPodman)]
-    [InlineData("inside the Podman folder", EgressSettings.NestsWithPodman)]
-    [InlineData("holding the Podman folder", EgressSettings.NestsWithPodman)]
-    [InlineData("inside the Podman folder on the host", EgressSettings.NestsWithPodman)]
     [InlineData("a socket path of 108 bytes", "Sandbox:EgressDirectory is too long: a workspace's socket path would be 108 bytes, over 107. Use a shorter folder.")]
-    [InlineData("a sibling of the Podman folder (control)", null)]
     [InlineData("a socket path of 107 bytes (control)", null)]
     public async Task the_service_refuses_to_start_on_egress_settings_it_cannot_use(string row, string? expected)
     {
@@ -125,48 +112,38 @@ public class SandboxApiTests
         var folder = SandboxEgressArgs.NewFolder();
         // A folder whose longest socket path ("/" + a 67-character key + "/egress.sock") is 107 bytes, or one byte more.
         var exact = $"/tmp/mseg-{Guid.NewGuid():N}"[..27];
-        var endpoint = row switch
+        var (directory, onHost, token, core) = row switch
         {
-            "the Podman folder" or "inside the Podman folder" => $"unix://{folder}/podman.sock",
-            "holding the Podman folder" => $"unix://{folder}/podman/podman.sock",
-            "a sibling of the Podman folder (control)" => $"unix://{folder}-podman/podman.sock",
-            _ => "unix:///nowhere/podman.sock",
-        };
-        var (directory, onHost, token, core, sharedOnHost) = row switch
-        {
-            "no folder" => ("", "", SandboxEgressArgs.Token, "core:8091", ""),
-            "a relative folder" => ("egress", "", SandboxEgressArgs.Token, "core:8091", ""),
-            "no token" => (folder, "", "", "core:8091", ""),
-            "a token of 31 characters" => (folder, "", secret, "core:8091", ""),
-            "a token with a space" => (folder, "", secret[..20] + " " + secret[20..] + "x", "core:8091", ""),
-            "a token of 257 characters" => (folder, "", secret + new string('x', 257 - secret.Length), "core:8091", ""),
-            "a token of 256 characters (control)" => (folder, "", secret + new string('x', 256 - secret.Length), "core:8091", ""),
-            "no core" => (folder, "", SandboxEgressArgs.Token, "", ""),
-            "a core with no port" => (folder, "", SandboxEgressArgs.Token, "core", ""),
-            "a relative folder on the host" => (folder, "egress", SandboxEgressArgs.Token, "core:8091", ""),
-            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091", ""),
-            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091", ""),
-            "the Podman folder" => (folder, "", SandboxEgressArgs.Token, "core:8091", ""),
-            "inside the Podman folder" => (Path.Join(folder, "egress"), "", SandboxEgressArgs.Token, "core:8091", ""),
-            "inside the Podman folder on the host" => (folder, "/srv/podman/egress", SandboxEgressArgs.Token, "core:8091", "/srv/podman"),
-            "a socket path of 108 bytes" => (exact + "y", "", SandboxEgressArgs.Token, "core:8091", ""),
-            "a socket path of 107 bytes (control)" => (exact, "", SandboxEgressArgs.Token, "core:8091", ""),
-            _ => (folder, "", SandboxEgressArgs.Token, "core:8091", ""),
+            "no folder" => ("", "", SandboxEgressArgs.Token, "core:8091"),
+            "a relative folder" => ("egress", "", SandboxEgressArgs.Token, "core:8091"),
+            "no token" => (folder, "", "", "core:8091"),
+            "a token of 31 characters" => (folder, "", secret, "core:8091"),
+            "a token with a space" => (folder, "", secret[..20] + " " + secret[20..] + "x", "core:8091"),
+            "a token of 257 characters" => (folder, "", secret + new string('x', 257 - secret.Length), "core:8091"),
+            "a token of 256 characters (control)" => (folder, "", secret + new string('x', 256 - secret.Length), "core:8091"),
+            "no core" => (folder, "", SandboxEgressArgs.Token, ""),
+            "a core with no port" => (folder, "", SandboxEgressArgs.Token, "core"),
+            "a relative folder on the host" => (folder, "egress", SandboxEgressArgs.Token, "core:8091"),
+            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091"),
+            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091"),
+            "a socket path of 108 bytes" => (exact + "y", "", SandboxEgressArgs.Token, "core:8091"),
+            "a socket path of 107 bytes (control)" => (exact, "", SandboxEgressArgs.Token, "core:8091"),
+            _ => (folder, "", SandboxEgressArgs.Token, "core:8091"),
         };
         Encoding.UTF8.GetByteCount(Path.Join(exact, new string('k', 67), "egress.sock")).ShouldBe(107);
         string[] egress =
         [
             $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressDirectoryOnHost={onHost}", $"--Sandbox:EgressToken={token}",
-            $"--Sandbox:EgressCore={core}", $"--Sandbox:SharedDirectoryOnHost={sharedOnHost}",
+            $"--Sandbox:EgressCore={core}",
         ];
         try
         {
             if (expected is null)
             {
-                await using var host = await Start(new FakeRunner(), endpoint: endpoint, egress: egress);
+                await using var host = await Start(new FakeRunner(), egress: egress);
                 return;
             }
-            var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), endpoint: endpoint, egress: egress));
+            var ex = await Should.ThrowAsync<Exception>(() => Start(new FakeRunner(), egress: egress));
             ex.ToString().ShouldContain(expected, Case.Sensitive, row);
             ex.ToString().ShouldNotContain("EGRESS-SECRET");
             ex.ToString().ShouldNotContain(SandboxEgressArgs.Token);
@@ -1379,6 +1356,28 @@ public class SandboxApiTests
         (status!.Isolation, status.IsolationReason, status.Machines).ShouldBe(("microvm", "Every microVM check passed on this computer.", new RunningMachines(2, 4096)));
     }
 
+    /// <summary>
+    /// The service as built on a host that does not give it <c>/dev/kvm</c> (<c>auto</c>): its status says why there are no workspace tools,
+    /// with no image, and a run is answered 503 with the same sentence.
+    /// </summary>
+    [Fact]
+    public async Task with_no_backend_status_says_why_and_a_run_is_refused()
+    {
+        const string NoKvm = "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.";
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=auto", "--Sandbox:KvmDevice=/nowhere/kvm"],
+            (_, _) => Task.FromResult<string?>("The sandbox can't use /dev/kvm. Run deploy/setup.sh, which gives the sandbox service /dev/kvm and the kvm group."));
+        builder.Logging.ClearProviders();
+        await using var host = await AlbaHost.For(builder, SandboxHost.Configure);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        status!.Warnings.ShouldContain(NoKvm);
+        (status.ImagePresent, status.Isolation, status.Protocol).ShouldBe((false, null, SandboxProtocol.Current));
+
+        using var run = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10));
+        run.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        (await run.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().ShouldBe(NoKvm);
+    }
+
     [Fact]
     public async Task the_new_routes_reach_the_runner_and_answer()
     {
@@ -1774,7 +1773,7 @@ public class SandboxApiTests
     public async Task an_empty_header_value_is_400_on_a_real_server()
     {
         var runner = new FakeRunner();
-        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", .. SandboxEgressArgs.For()], b =>
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For()], b =>
         {
             b.Services.AddSingleton<ISandboxRunner>(runner);
             b.Logging.ClearProviders();
@@ -1879,11 +1878,11 @@ public class SandboxApiTests
         () => new HttpRequestMessage(HttpMethod.Post, $"/v1/workspaces/{Key}/checkpoints/delete") { Content = JsonContent.Create(new DeleteCheckpointsRequest([Ckpt])) },
     ];
 
-    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, string? endpoint = "unix:///nowhere/podman.sock", TimeProvider? time = null,
+    private static Task<IAlbaHost> Start(FakeRunner runner, CapturedLogs? logs = null, string token = Token, TimeProvider? time = null,
         string? zipBytes = null, string[]? egress = null, string? manifestEntries = null, string? manifestMilliseconds = null,
         string? usageEntries = null, string? fingerprintEntries = null)
     {
-        string[] args = endpoint is null ? [$"--Sandbox:Token={token}"] : [$"--Sandbox:Token={token}", $"--Sandbox:Endpoint={endpoint}"];
+        string[] args = [$"--Sandbox:Token={token}"];
         if (zipBytes is not null) args = [.. args, $"--Sandbox:ZipBytes={zipBytes}"];
         if (manifestEntries is not null) args = [.. args, $"--Sandbox:ManifestEntries={manifestEntries}"];
         if (manifestMilliseconds is not null) args = [.. args, $"--Sandbox:ManifestMilliseconds={manifestMilliseconds}"];

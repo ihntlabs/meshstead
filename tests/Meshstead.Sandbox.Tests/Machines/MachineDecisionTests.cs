@@ -475,7 +475,6 @@ public sealed class MachineDecisionTests
             var settings = new SandboxSettings
             {
                 Token = new string('t', SandboxSettings.MinTokenLength),
-                Endpoint = "unix:///nowhere/podman.sock",
                 EgressDirectory = SandboxEgressArgs.NewFolder(),
                 EgressToken = SandboxEgressArgs.Token,
                 EgressCore = "127.0.0.1:9",

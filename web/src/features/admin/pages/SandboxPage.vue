@@ -17,14 +17,19 @@ const view = computed(() => status.data.value)
 
 const error = computed(() => (status.error.value ? (status.error.value instanceof ApiError ? status.error.value.message : 'It could not be loaded.') : null))
 
+// A sandbox with no workspace backend (no KVM here) says no isolation and no image, and its first warning says why.
 const line = (view: SandboxView) =>
   !view.configured
     ? "Not set up. Agents can't run commands or keep files until it is."
     : !view.reachable
-      ? `Can't be reached: ${view.problem}`
+      ? `Can't be reached: ${view.problem} Run docker compose logs sandbox to see why.`
       : view.imagePresent
         ? 'Connected.'
-        : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
+        : view.isolation == null && view.warnings.length
+          ? `Workspace tools are off: ${view.warnings[0]}`
+          : view.isolation === 'microvm'
+            ? 'Connected, but the image the microVMs boot from is missing. Run sudo deploy/setup.sh again (see the README).'
+            : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
 
 /** What the machines are: the two words the sandbox says, as the owner reads them. */
 // The sandbox's own wall time (its offset as sent), so it reads as the host's clock wherever the browser is.

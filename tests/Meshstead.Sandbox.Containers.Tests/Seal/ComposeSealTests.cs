@@ -1,13 +1,14 @@
 using System.Text.RegularExpressions;
+using Meshstead.TestSupport;
 using YamlDotNet.RepresentationModel;
 
 namespace Meshstead.Sandbox.Tests.Seal;
 
 /// <summary>
-/// What <c>deploy/compose.yaml</c> lets the sandbox service reach. It holds only a rootless Podman socket and the egress folder (and
-/// reads the host's time zone file), sits on an
-/// internal network with the core alone, and gets nothing of the database's. These read the file as written (before
-/// Compose interpolates it), so they need no Docker.
+/// What <c>deploy/compose.yaml</c> lets the sandbox service reach. It holds only its own data folder (and reads the host's time zone
+/// file), sits on an internal network with the core alone, and gets nothing of the database's; the Podman socket's folder is the
+/// frozen containers file's (<see cref="ContainersComposeTests"/>). These read the file as written (before Compose interpolates it), so
+/// they need no Docker, except the one row that has Compose render it.
 /// </summary>
 public sealed class ComposeSealTests
 {
@@ -19,13 +20,9 @@ public sealed class ComposeSealTests
 
     private static readonly string[] DatabaseWords = ["ConnectionStrings", "POSTGRES", "Password"];
 
-    private const string PodmanDirVariable = "MESHSTEAD_PODMAN_DIR";
-    private const string PodmanDirSource = "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}";
-    private const string PodmanDirTarget = "/run/podman";
-
-    // The egress folder (README, "The sandbox"): made by the sandbox user, mounted into the sandbox alone as a folder.
-    private const string EgressDirSource = "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}";
-    private const string EgressDirTarget = "/run/meshstead-egress";
+    // The sandbox's data folder (README, "The sandbox"): made by the sandbox user, mounted into the sandbox alone as a folder.
+    private const string SandboxDirSource = "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}";
+    private const string SandboxDirTarget = "/run/meshstead-egress";
     private const string EgressToken = "${MESHSTEAD_EGRESS_TOKEN:?set MESHSTEAD_EGRESS_TOKEN in .env}";
 
     // The secrets key's folder (deploy/keys.sh, README "Connections and the secrets key"): the one other host path given by
@@ -86,16 +83,31 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
-    public void the_sandbox_mounts_only_the_podman_folder_the_egress_folder_and_the_time_zone()
+    public void the_sandbox_mounts_only_its_folder_and_the_time_zone()
     {
-        // The two folders writable (the service writes its seccomp profile into one and binds the workspaces' sockets in the other); the
-        // host's time zone read-only, for the nightly backups' hour. All long form: a missing source must fail the start, not become a
-        // root-owned folder on the host.
+        // The folder writable (the service makes each workspace's socket folder in it); the host's time zone read-only, for the nightly
+        // backups' hour. Long form: a missing source must fail the start, not become a root-owned folder on the host.
         _compose.Mounts("sandbox").ShouldBe([
-            new ComposeFile.Mount(PodmanDirSource, PodmanDirTarget, CreatesHostPath: false, ReadOnly: false),
-            new ComposeFile.Mount(EgressDirSource, EgressDirTarget, CreatesHostPath: false, ReadOnly: false),
+            new ComposeFile.Mount(SandboxDirSource, SandboxDirTarget, CreatesHostPath: false, ReadOnly: false),
             new ComposeFile.Mount("/etc/localtime", "/etc/localtime", CreatesHostPath: false, ReadOnly: true),
         ]);
+    }
+
+    [Fact]
+    public void the_default_compose_names_no_podman_setting()
+    {
+        // The Podman socket's folder and endpoint belong to compose.containers.yaml alone.
+        var text = File.ReadAllText(Path.Combine(RepoRoot(), "deploy", "compose.yaml"));
+        text.ShouldNotContain("MESHSTEAD_PODMAN_DIR");
+        _compose.ServiceNames.Where(s => _compose.Environment(s).ContainsKey("Sandbox__Endpoint")).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void the_default_compose_renders()
+    {
+        Assert.SkipUnless(ComposeConfig.Available, "docker compose is not installed.");
+        var services = ComposeConfig.Render(Path.Combine(RepoRoot(), "deploy"), ["compose.yaml"]).GetProperty("services");
+        services.EnumerateObject().Select(s => s.Name).ShouldBe(["core", "postgres", "sandbox"], ignoreOrder: true);
     }
 
     /// <summary>
@@ -114,15 +126,6 @@ public sealed class ComposeSealTests
             "the runtime stage removes the image's /etc/localtime before USER");
     }
 
-    [Fact]
-    public void the_sandbox_is_told_its_podman_folder_on_the_host()
-    {
-        // The seccomp profile is written into the mounted folder and passed to Podman by its host path: the same text as
-        // the mount's source, so under Compose the two cannot disagree.
-        _compose.Mounts("sandbox").ShouldContain(m => m.Source == PodmanDirSource && m.Target == PodmanDirTarget);
-        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__SharedDirectoryOnHost", PodmanDirSource);
-    }
-
     /// <summary>
     /// The egress folder is mounted as a folder, never as a socket file (a file bind pins one inode, and the service makes a folder per
     /// workspace in it), into the sandbox alone, at the path the service is told, with the mount's own source as its host path, so the folder
@@ -132,12 +135,12 @@ public sealed class ComposeSealTests
     public void the_egress_folder_is_mounted_as_a_folder_not_a_socket()
     {
         var sandbox = _compose.Environment("sandbox");
-        _compose.Mounts("sandbox").ShouldContain(m => m.Source == EgressDirSource && m.Target == EgressDirTarget);
-        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectory", EgressDirTarget);
-        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectoryOnHost", EgressDirSource);
+        _compose.Mounts("sandbox").ShouldContain(m => m.Source == SandboxDirSource && m.Target == SandboxDirTarget);
+        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectory", SandboxDirTarget);
+        sandbox.ShouldContainKeyAndValue("Sandbox__EgressDirectoryOnHost", SandboxDirSource);
         _compose.ServiceNames.Where(s => s != "sandbox")
             .SelectMany(s => _compose.Mounts(s))
-            .Where(m => m.Source.Contains("MESHSTEAD_EGRESS_DIR", StringComparison.Ordinal) || m.Target == EgressDirTarget)
+            .Where(m => m.Source.Contains("MESHSTEAD_SANDBOX_DIR", StringComparison.Ordinal) || m.Target == SandboxDirTarget)
             .ShouldBeEmpty();
     }
 
@@ -155,13 +158,13 @@ public sealed class ComposeSealTests
     }
 
     /// <summary>
-    /// Only the core publishes a port, and only 8080 (as 8780 on the machine): its egress listener (8091) and the sandbox's API are reached
-    /// over the internal networks only, so nothing outside the machine reaches either.
+    /// Only the core publishes a port, and only 8080 (as 8780 on the machine, or MESHSTEAD_CORE_PUBLISH's address and port): its egress
+    /// listener (8091) and the sandbox's API are reached over the internal networks only, so nothing outside the machine reaches either.
     /// </summary>
     [Fact]
     public void the_core_publishes_8080_only()
     {
-        _compose.Sequence("core", "ports").ShouldBe(["8780:8080"]);
+        _compose.Sequence("core", "ports").ShouldBe(["${MESHSTEAD_CORE_PUBLISH:-8780}:8080"]);
         _compose.ServiceNames.Where(s => s != "core" && _compose.Service(s).Children.ContainsKey("ports")).ShouldBeEmpty();
         _compose.ServiceNames.Where(s => _compose.Service(s).Children.ContainsKey("expose")).ShouldBeEmpty();
     }
@@ -182,12 +185,6 @@ public sealed class ComposeSealTests
     }
 
     [Fact]
-    public void the_sandbox_reaches_podman_through_that_mount()
-    {
-        _compose.Environment("sandbox").ShouldContainKeyAndValue("Sandbox__Endpoint", $"unix://{PodmanDirTarget}/podman.sock");
-    }
-
-    [Fact]
     public void nothing_mounts_the_docker_socket()
     {
         var offending = _compose.ServiceNames
@@ -200,14 +197,13 @@ public sealed class ComposeSealTests
     [Fact]
     public void nothing_mounts_the_host_root_or_its_runtime_directories()
     {
-        // A host path given by a variable can't be checked here, so the only ones allowed are the sandbox's Podman directory and
-        // egress folder, and the core's read-only secrets key folder.
+        // A host path given by a variable can't be checked here, so the only ones allowed are the sandbox's data folder and the
+        // core's read-only secrets key folder.
         var offending = _compose.ServiceNames
             .SelectMany(s => _compose.Mounts(s).Select(m => (Service: s, m.Source, m.Target, m.ReadOnly)))
             .Where(m => IsHostRuntimePath(m.Source)
                 || (m.Source.Contains("${", StringComparison.Ordinal)
-                    && !(m.Service == "sandbox" && m.Source.StartsWith("${" + PodmanDirVariable + ":?", StringComparison.Ordinal))
-                    && !(m.Service == "sandbox" && m.Source == EgressDirSource && m.Target == EgressDirTarget)
+                    && !(m.Service == "sandbox" && m.Source == SandboxDirSource && m.Target == SandboxDirTarget)
                     && !(m.Service == "core" && m.Source == KeyDirSource && m.Target == KeyDirTarget && m.ReadOnly)))
             .Select(m => $"{m.Service}: {m.Source}");
         offending.ShouldBeEmpty();
@@ -234,7 +230,7 @@ public sealed class ComposeSealTests
     {
         var offending = _compose.Mounts("core")
             .Where(m => (m.Source + " " + m.Target).Contains("podman", StringComparison.OrdinalIgnoreCase)
-                || m.Source.Contains(PodmanDirVariable, StringComparison.Ordinal));
+                || m.Source.Contains("MESHSTEAD_PODMAN_DIR", StringComparison.Ordinal));
         offending.ShouldBeEmpty();
     }
 
@@ -256,7 +252,7 @@ public sealed class ComposeSealTests
     public void the_sandbox_does_not_run_as_root()
     {
         var user = _compose.Scalar("sandbox", "user");
-        user.ShouldNotBeNull("the sandbox must set user: the host user that owns the Podman socket");
+        user.ShouldNotBeNull("the sandbox must set user: its own unprivileged number");
         ComposeFile.IsRoot(user).ShouldBeFalse($"user '{user}' is root, in the root group, or defaults to one of them");
     }
 

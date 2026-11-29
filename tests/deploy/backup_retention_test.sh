@@ -60,7 +60,7 @@ run_script() {
 
 # A copy of the scripts beside no .env of the machine's own.
 mkdir -p "$tmp/deploy" "$tmp/home"
-cp "$root/deploy/backup.sh" "$root/deploy/backup-workspaces.sh" "$tmp/deploy/"
+cp "$root/deploy/backup.sh" "$root/deploy/env-file.sh" "$root/deploy/backup-workspaces.sh" "$tmp/deploy/"
 : > "$tmp/deploy/compose.yaml"
 
 # --- what is pruned, for 1, 14 and 365 days, and for a value with leading zeros -------------------------------------------
@@ -182,7 +182,7 @@ rm -f "$tmp/deploy/.env"
 if [[ -n "$real_docker" ]] && "$real_docker" compose version > /dev/null 2>&1; then
   mkdir -p "$tmp/compose"; cp "$root/deploy/compose.yaml" "$tmp/compose/"; : > "$tmp/compose/.env"
   render() { # <extra env assignments...> -> "OffBox LegacyOffBox" as compose renders them
-    env -i PATH="$PATH" HOME="$HOME" MESHSTEAD_SANDBOX_TOKEN=t POSTGRES_PASSWORD=p MESHSTEAD_SANDBOX_UID=1 MESHSTEAD_SANDBOX_GID=1 MESHSTEAD_PODMAN_DIR=/x "$@" \
+    env -i PATH="$PATH" HOME="$HOME" MESHSTEAD_SANDBOX_TOKEN=t MESHSTEAD_EGRESS_TOKEN=t POSTGRES_PASSWORD=p MESHSTEAD_SANDBOX_UID=1 MESHSTEAD_SANDBOX_GID=1 MESHSTEAD_PODMAN_DIR=/x "$@" \
       "$real_docker" compose -f "$tmp/compose/compose.yaml" config 2>&1 | awk '/Meshstead__Backup__OffBox:/ {a=$2} /Meshstead__Backup__LegacyOffBox:/ {b=$2} END {print a " " b}'
   }
   [[ "$(render)" == '"" ""' ]] && ok || bad "compose: neither name set did not render empty: $(render)"

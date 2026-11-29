@@ -1,6 +1,6 @@
 namespace Meshstead.Sandbox.Abstractions;
 
-/// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters and an endpoint.</summary>
+/// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters (the container backend's own engine settings are its <c>ContainerSettings</c>).</summary>
 public sealed class SandboxSettings
 {
     public const string Section = "Sandbox";
@@ -8,18 +8,6 @@ public sealed class SandboxSettings
 
     /// <summary>The bearer token the core sends. A secret: never logged, never returned.</summary>
     public string Token { get; set; } = "";
-    /// <summary>The engine's API socket, e.g. <c>unix:///run/podman/podman.sock</c>.</summary>
-    public string Endpoint { get; set; } = "";
-    /// <summary>
-    /// The folder the service writes its seccomp profile into, as the service sees it. Empty: the folder of
-    /// <see cref="Endpoint"/>'s unix socket (in Docker Compose, <c>/run/podman</c>). Required when Endpoint is not a unix socket.
-    /// </summary>
-    public string SharedDirectory { get; set; } = "";
-    /// <summary>
-    /// The same folder as Podman sees it: the host path when the service runs in a container (Compose sets it from
-    /// <c>MESHSTEAD_PODMAN_DIR</c>). A full path. Empty: <see cref="SharedDirectory"/>.
-    /// </summary>
-    public string SharedDirectoryOnHost { get; set; } = "";
     /// <summary>
     /// The folder the service makes each workspace's network socket in (<c>&lt;folder&gt;/&lt;key&gt;/egress.sock</c>), as the service sees
     /// it: a full path, on persistent storage, the sandbox user's own and mode 0700 (README). Made, 0700, when it is missing.
@@ -29,7 +17,7 @@ public sealed class SandboxSettings
     /// </para>
     /// </summary>
     public string EgressDirectory { get; set; } = "";
-    /// <summary>The same folder as Podman sees it (Compose sets it from <c>MESHSTEAD_EGRESS_DIR</c>). A full path. Empty: <see cref="EgressDirectory"/>.</summary>
+    /// <summary>The same folder as the host sees it (Compose sets it from <c>MESHSTEAD_SANDBOX_DIR</c>): where a container backend binds it from, and the path a warning names. A full path. Empty: <see cref="EgressDirectory"/>.</summary>
     public string EgressDirectoryOnHost { get; set; } = "";
     /// <summary>The core's egress listener, as <c>host:port</c> (<c>core:8091</c> in Compose).</summary>
     public string EgressCore { get; set; } = "";
@@ -70,6 +58,11 @@ public sealed class SandboxSettings
     /// <c>MESHSTEAD_KVM_GID</c>, in the microVM override only). 0: not given, and the microVM backend does not start.
     /// </summary>
     public int KvmGid { get; set; }
+    /// <summary>
+    /// The KVM device as the service sees it. Under <c>auto</c>, a device that is not there means no KVM here: the service runs no
+    /// backend (workspace tools are off) instead of refusing to start. A setting only so a test can point it elsewhere.
+    /// </summary>
+    public string KvmDevice { get; set; } = "/dev/kvm";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;
     /// <summary>

@@ -1,12 +1,11 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
-using Meshstead.Sandbox.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Sandbox.Containers;
 
-/// <summary>What the engine behind <see cref="SandboxSettings.Endpoint"/> is, and which limits it can apply.</summary>
+/// <summary>What the engine behind <see cref="ContainerSettings.Endpoint"/> is, and which limits it can apply.</summary>
 public interface IEngineInfo
 {
     /// <summary>Throws when the engine can't be reached.</summary>
@@ -20,7 +19,7 @@ public sealed record EngineInfo(bool IsPodman, bool Rootless, bool MemoryLimit, 
 /// Asks Podman's own endpoint, <c>libpod/info</c>, on the same socket: a plain HTTP request, since Docker.DotNet does not
 /// know it. An engine without it (Docker, rootless or not) is not Podman.
 /// </summary>
-sealed class PodmanEngineInfo(IOptions<SandboxSettings> settings) : IEngineInfo
+sealed class PodmanEngineInfo(IOptions<ContainerSettings> settings) : IEngineInfo
 {
     // Podman 4 serves its own routes only under a version prefix (the bare /libpod/info is a 404 there); 4.0.0 is the
     // oldest libpod API that Podman 4 and 5 both serve.

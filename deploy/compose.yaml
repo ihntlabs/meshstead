@@ -1,14 +1,19 @@
-# Meshstead on APPSVR2. Only port 8780 is published; Traefik (another LAN host) terminates TLS.
+# Meshstead: the default install. Only port 8780 is published; a proxy in front of it (compose.https.yaml's Caddy, or another
+# host's Traefik) terminates TLS. This file runs everywhere (Docker or Podman's Compose): the sandbox service starts microVMs
+# where compose.microvm.yaml gives it /dev/kvm, and otherwise runs no workspace backend (everything but the workspace tools works).
+# deploy/setup.sh writes .env and COMPOSE_FILE, which adds the optional files:
+#   compose.microvm.yaml     /dev/kvm for the sandbox, so workspaces run as microVMs
+#   compose.containers.yaml  the frozen, opt-in Podman backend (needs a rootless Podman socket on the host)
+#   compose.https.yaml       Caddy in front of the core, with a certificate for MESHSTEAD_DOMAIN
 #   cd /srv/meshstead && docker compose up -d --build
 # The project name decides the volume names (<name>_core-data, <name>_pg-data). An install that was
 # called Porchlight keeps its data by setting COMPOSE_PROJECT_NAME=porchlight in deploy/.env (README).
 # Networks: postgres sits on `db` and the sandbox service on `sandbox`, both internal (no route out); only core is on
-# the default network too (it publishes 8780 and calls model providers). The sandbox service holds only the socket of
-# a rootless Podman that belongs to an unprivileged host user (README, "The sandbox"); workspace containers live there,
-# not in Docker. Workspace network: each workspace's socket is in the egress folder the sandbox service holds, and the
-# service frames each connection to the core's egress listener on core:8091, over the `sandbox` network; that port is
-# not published, and the core serves only the sandbox service's address on it. Every service's log is rotated, so no
-# log can fill the disk.
+# the default network too (it publishes 8780 and calls model providers). The sandbox service holds only its own data folder
+# (README, "The sandbox"), which an unprivileged number owns, and the host's time zone file; workspaces run as microVMs the service
+# starts itself. Workspace network: each workspace's socket is in the data folder, and the service frames each connection to the
+# core's egress listener on core:8091, over the `sandbox` network; that port is not published, and the core serves only the sandbox
+# service's address on it. Every service's log is rotated, so no log can fill the disk.
 name: ${COMPOSE_PROJECT_NAME:-meshstead}
 
 services:
@@ -21,7 +26,9 @@ services:
     # dotnet as PID 1 ignores its own abort: a failed start would spin instead of exiting and being restarted.
     init: true
     ports:
-      - "8780:8080"
+      # 8780 on every interface, for a proxy on another host (Traefik); with compose.https.yaml, setup --domain writes
+      # MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780, so only Caddy (and this computer) reach the plain port.
+      - "${MESHSTEAD_CORE_PUBLISH:-8780}:8080"
     read_only: true
     tmpfs:
       - /tmp
@@ -96,11 +103,12 @@ services:
       dockerfile: deploy/sandbox.Dockerfile
     image: meshstead-sandbox:local
     restart: unless-stopped
-    # dotnet as PID 1 ignores its own abort: a failed start (Podman unreachable) would spin instead of exiting and
-    # being restarted. An init process as PID 1 lets it exit.
+    # dotnet as PID 1 ignores its own abort: a failed start would spin instead of exiting and being restarted. An init
+    # process as PID 1 lets it exit.
     init: true
-    # The host user that owns the Podman socket: the container can use that socket and nothing else of the host's.
-    user: "${MESHSTEAD_SANDBOX_UID:?set MESHSTEAD_SANDBOX_UID in .env}:${MESHSTEAD_SANDBOX_GID:?set MESHSTEAD_SANDBOX_GID in .env}"
+    # An unprivileged number that owns the data folder (deploy/setup.sh makes the folder with it; it needs no account). The
+    # containers file replaces it with the Podman account's.
+    user: "${MESHSTEAD_SANDBOX_UID:-10002}:${MESHSTEAD_SANDBOX_GID:-10002}"
     networks: [sandbox]
     read_only: true
     tmpfs:
@@ -108,19 +116,11 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     volumes:
-      # The socket's directory, not the socket: a file bind pins the inode, so a restarted podman.socket would leave
-      # the sandbox holding a dead one. Long form, so a missing directory fails the start instead of becoming a
-      # root-owned directory where Podman's socket should go.
+      # The sandbox's data folder (mode 0700, owned by the number above, on persistent storage): the service makes each workspace's
+      # socket folder in it, and under microVMs its vm/ folder holds the machines' images. A folder, not a socket, and long form,
+      # so a missing folder fails the start instead of becoming a root-owned one.
       - type: bind
-        source: "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}"
-        target: /run/podman
-        bind:
-          create_host_path: false
-      # The egress folder, which the sandbox user made (mode 0700, on persistent storage): the service makes each workspace's
-      # socket folder in it. A folder, not a socket, and long form, so a missing folder fails the start instead of
-      # becoming a root-owned one.
-      - type: bind
-        source: "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}"
+        source: "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
         target: /run/meshstead-egress
         bind:
           create_host_path: false
@@ -133,25 +133,22 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    # No env_file: the sandbox gets its two tokens, its engine and its egress folder, nothing of the database's or the providers'.
+    # No env_file: the sandbox gets its two tokens and its data folder, nothing of the database's or the providers'.
     environment:
       Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
-      Sandbox__Endpoint: "unix:///run/podman/podman.sock"
-      # The service writes its seccomp profile into the mounted folder and gives Podman that folder's host path: the
-      # same variable as the mount's source, so the two cannot disagree.
-      Sandbox__SharedDirectoryOnHost: "${MESHSTEAD_PODMAN_DIR:?set MESHSTEAD_PODMAN_DIR in .env}"
-      # Workspace network: the egress folder as the service sees it and as Podman does (the mount's source, so the two
-      # cannot disagree), the core's egress listener, and the token the core checks (the core's own setting above).
+      # Workspace network: the data folder as the service sees it and as the host does (the mount's source, so the two cannot
+      # disagree: the status page names the host's folder from it), the core's egress listener, and the token the core checks
+      # (the core's own setting above).
       Sandbox__EgressDirectory: /run/meshstead-egress
-      Sandbox__EgressDirectoryOnHost: "${MESHSTEAD_EGRESS_DIR:?set MESHSTEAD_EGRESS_DIR in .env}"
+      Sandbox__EgressDirectoryOnHost: "${MESHSTEAD_SANDBOX_DIR:-/var/lib/meshstead/sandbox}"
       Sandbox__EgressCore: "core:8091"
       Sandbox__EgressToken: "${MESHSTEAD_EGRESS_TOKEN:?set MESHSTEAD_EGRESS_TOKEN in .env}"
       # Optional. Each workspace machine's memory, and the most all running machines may use together (0: no such check;
       # set it to the sandbox account's systemd memory cap, less 1 GB, and a start past it is refused until another sleeps).
       Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
       Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
-      # Optional: auto (the default) runs microVMs where deploy/vm/setup.sh has set them up and every check passes, else containers;
-      # microvm refuses to start while a check fails; containers runs containers (README, "microVMs").
+      # Optional: auto (the default) runs microVMs where the service has /dev/kvm (compose.microvm.yaml) and every check passes, and
+      # runs no backend without /dev/kvm; microvm refuses to start while a check fails. compose.containers.yaml sets containers.
       Sandbox__Backend: "${MESHSTEAD_SANDBOX_BACKEND:-auto}"
       # Optional. false: agents in a shared room have no sudo in the room's microVM (README, "sudo").
       Sandbox__RoomRoot: "${MESHSTEAD_SANDBOX_ROOM_ROOT:-true}"

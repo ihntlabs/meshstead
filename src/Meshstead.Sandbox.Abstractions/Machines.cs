@@ -161,6 +161,9 @@ public interface IEgressPlacement
     /// <summary>The key's socket folder, as the service sees it. The key is a checked workspace key.</summary>
     string FolderPath(string key);
 
+    /// <summary>The egress folder as the host sees it (the path the service's warnings and log name, which an operator fixes there), as a full path.</summary>
+    string DirectoryOnHost { get; }
+
     /// <summary>The socket's file name in its folder.</summary>
     string SocketName { get; }
 

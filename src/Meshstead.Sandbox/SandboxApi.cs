@@ -45,6 +45,8 @@ static class SandboxApi
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("Meshstead.Sandbox.Api");
         var time = app.Services.GetRequiredService<TimeProvider>();
         var v1 = app.MapGroup("/v1");
+        // Before anything else: with no backend, every route that names a workspace is refused with the reason, before any work.
+        if (app.Services.GetService<BackendChoice>() is { Kind: BackendKind.None } none) v1.AddEndpointFilter(RefuseWorkspaces(none.Reason));
         // Before any route's own check or call: the machine header of a request for a workspace, read once for all of them.
         v1.AddEndpointFilter(ReadMachineHeader);
 
@@ -100,6 +102,15 @@ static class SandboxApi
             http.RequestServices.GetRequiredService<ISandboxRunner>().SetMachineFlag(key, containers);
         return await next(context);
     }
+
+    /// <summary>
+    /// A service with no backend (<see cref="BackendKind.None"/>) answers every route that names a workspace 503 with
+    /// <c>{"error": reason}</c>, before the machine header is read or the runner is asked anything. <c>/status</c> is answered as usual.
+    /// </summary>
+    private static Func<EndpointFilterInvocationContext, EndpointFilterDelegate, ValueTask<object?>> RefuseWorkspaces(string reason) =>
+        (context, next) => context.HttpContext.Request.RouteValues.ContainsKey("key")
+            ? ValueTask.FromResult<object?>(TypedResults.Json(new { error = reason }, statusCode: StatusCodes.Status503ServiceUnavailable))
+            : next(context);
 
     private static async Task<IResult> Status(ISandboxRunner runner, EgressSockets egress, ILogger log, CancellationToken aborted)
     {

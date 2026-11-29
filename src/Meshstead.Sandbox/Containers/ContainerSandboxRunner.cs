@@ -12,6 +12,7 @@ namespace Meshstead.Sandbox.Containers;
 sealed class ContainerSandboxRunner(
     IDockerClient docker,
     IOptions<SandboxSettings> options,
+    IOptions<ContainerSettings> container,
     IEngineInfo engine,
     EgressSockets egress,
     IRunnerDelays delays,
@@ -31,7 +32,7 @@ sealed class ContainerSandboxRunner(
     /// <summary>The startup checks (<see cref="ContainersDoctor"/>). Each failure stops the host with a message that names the fix.</summary>
     public async Task StartAsync(CancellationToken ct)
     {
-        var check = await new ContainersDoctor(engine, Settings, log).CheckAsync(ct);
+        var check = await new ContainersDoctor(engine, container.Value, log).CheckAsync(ct);
         var placement = Placement;
         _seal = new SealFlags(Settings, check.CpuLimit, check.Profile, placement);
         var backend = new PodmanBackend(docker, Settings, _seal, placement, Delays, Time, log);

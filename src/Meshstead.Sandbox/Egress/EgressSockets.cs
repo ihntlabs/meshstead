@@ -49,8 +49,8 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
     {
         var settings = options.Value;
         _directory = Path.GetFullPath(settings.EgressDirectory);
-        _onHost = string.IsNullOrEmpty(settings.EgressDirectoryOnHost) ? _directory : Path.GetFullPath(settings.EgressDirectoryOnHost);
         _placement = placement;
+        _onHost = placement.DirectoryOnHost;
         EgressSettings.TryCore(settings.EgressCore, out var host, out var port);
         _core = new CoreLink(host, port, settings.EgressToken, time);
         _time = time;

@@ -56,7 +56,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     public async Task the_service_stops_when_the_engine_cannot_be_reached()
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={PodmanFixture.Token}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}", .. SandboxEgressArgs.For()]);
+            [$"--Sandbox:Token={PodmanFixture.Token}", $"--Sandbox:Backend={SandboxSettings.BackendContainers}", "--Sandbox:Endpoint=unix:///nowhere/podman.sock", $"--Sandbox:Prefix={_prefix}", .. SandboxEgressArgs.For()]);
         builder.Logging.ClearProviders();
         var ex = await Should.ThrowAsync<Exception>(() => AlbaHost.For(builder, SandboxHost.Configure));
         ex.ToString().ShouldContain("can't be reached");
@@ -107,7 +107,7 @@ public sealed class SealTests(PodmanFixture podman) : IAsyncLifetime
     public async Task this_machine_is_rootless_podman_with_its_limits_delegated()
     {
         // The production engine check against the real engine: what every other test in this suite relies on.
-        var info = await new PodmanEngineInfo(Microsoft.Extensions.Options.Options.Create(podman.Settings(_prefix))).GetAsync(CancellationToken.None);
+        var info = await new PodmanEngineInfo(Microsoft.Extensions.Options.Options.Create(podman.Container())).GetAsync(CancellationToken.None);
         info.ShouldBe(new EngineInfo(true, true, true, true, info.CpuLimit));
     }
 

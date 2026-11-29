@@ -25,6 +25,8 @@ internal sealed class ContainerEgressPlacement : IEgressPlacement
         _onHost = string.IsNullOrEmpty(settings.EgressDirectoryOnHost) ? _directory : Path.GetFullPath(settings.EgressDirectoryOnHost);
     }
 
+    public string DirectoryOnHost => _onHost;
+
     public string FolderPath(string key) => Path.Join(_directory, Checked(key));
 
     /// <summary>The socket's name in its key's folder: the name the service's egress settings measure the longest socket path with.</summary>

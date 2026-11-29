@@ -3,62 +3,78 @@ using Meshstead.Sandbox.Protocol;
 
 namespace Meshstead.Sandbox;
 
+/// <summary>What makes the workspaces' machines: microVMs, containers, or nothing (workspace tools are off).</summary>
+internal enum BackendKind { MicroVm, Containers, None }
+
 /// <summary>
-/// The backend this installation runs, and why: <see cref="Isolation"/> is what <c>/status</c> says (<see cref="SandboxIsolation"/>) and
-/// <see cref="Reason"/> the one sentence behind it.
+/// The backend this installation runs, and why: <see cref="Isolation"/> is what <c>/status</c> says (<see cref="SandboxIsolation"/>; null for
+/// no backend) and <see cref="Reason"/> the one sentence behind it.
 /// </summary>
-internal sealed record BackendChoice(bool IsMicroVm, string Reason)
+internal sealed record BackendChoice(BackendKind Kind, string Reason)
 {
-    public string Isolation => IsMicroVm ? SandboxIsolation.MicroVm : SandboxIsolation.Containers;
+    public string? Isolation => Kind switch
+    {
+        BackendKind.MicroVm => SandboxIsolation.MicroVm,
+        BackendKind.Containers => SandboxIsolation.Containers,
+        _ => null,
+    };
 }
 
 /// <summary>
 /// <c>Sandbox:Backend</c>, one value for the whole installation (never per room or chat: the backends store workspaces differently):
 /// <c>containers</c> runs containers; <c>microvm</c> runs microVMs when every doctor check passes and otherwise refuses to start with
-/// the failing check's sentence, never falling back; <c>auto</c> runs microVMs when every check passes and otherwise runs containers,
-/// saying the sentence as the reason. Chosen once, before the service is built.
+/// the failing check's sentence; <c>auto</c> runs microVMs when every check passes, runs no backend (workspace tools off, everything else
+/// on) when the sandbox is not given <c>/dev/kvm</c>, and otherwise refuses to start as <c>microvm</c> does, so Docker retries. Containers
+/// run only when set. Chosen once, before the service is built.
 /// </summary>
 internal static class BackendSelection
 {
     public const string ContainersChosen = "Workspaces run as containers because the sandbox is set to containers (Sandbox:Backend).";
     public const string MicroVmChosen = "Every microVM check passed on this computer.";
+    public const string NoKvm = "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.";
     public static string DoctorFailed(Exception e) =>
-        $"The microVM checks stopped on an unexpected error ({e.GetType().Name}: {e.Message}). Run deploy/vm/setup.sh again, and read the sandbox's log.";
+        $"The microVM checks stopped on an unexpected error ({e.GetType().Name}: {e.Message}). Run deploy/setup.sh again, and read the sandbox's log.";
     public const string UnknownBackend = $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.";
 
     /// <summary>
     /// The choice for <paramref name="settings"/>; <paramref name="doctor"/> (the microVM doctor: null when every check passes, else the first
-    /// failing sentence) is asked only when microVMs are wanted. A value that names no backend
-    /// chooses containers here and stops the start in the settings' own validation, with its sentence.
+    /// failing sentence) is asked only when microVMs are wanted, and whether the sandbox was given KVM is whether
+    /// <see cref="SandboxSettings.KvmDevice"/> is there. A value that names no backend chooses containers here and stops the start in the
+    /// settings' own validation, with its sentence.
     /// </summary>
     public static async Task<BackendChoice> ChooseAsync(SandboxSettings settings, Func<SandboxSettings, CancellationToken, Task<string?>> doctor, CancellationToken ct)
     {
         var backend = settings.Backend ?? "";
-        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return Decide(backend, null);
-        if (!string.Equals(backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase) && !settings.IsMicroVm) return new BackendChoice(false, UnknownBackend);
+        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return Decide(backend, null, false, false);
+        if (!string.Equals(backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase) && !settings.IsMicroVm)
+            return new BackendChoice(BackendKind.Containers, UnknownBackend);
         string? problem;
+        var threw = false;
         try
         {
             problem = await doctor(settings, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
-            // The doctor's own catches name the failures it expects; anything else (a file it may not read) is a failed check too, so
-            // `auto` falls back with a sentence and `microvm` does not start, exactly as for a check that failed in the usual way.
+            // The doctor's own catches name the failures it expects; anything else (a file it may not read) is a failed check too, decided
+            // exactly as a check that failed in the usual way.
             problem = DoctorFailed(e);
+            threw = true;
         }
-        return Decide(backend, problem);
+        return Decide(backend, problem, File.Exists(settings.KvmDevice), threw);
     }
 
     /// <summary>
     /// The rule itself. <paramref name="problem"/> is the doctor's first failing sentence (null: every check passed). <c>microvm</c> with
-    /// a problem throws it, so the service does not start; <c>auto</c> with one chooses containers for that reason.
+    /// a problem throws it, so the service does not start; so does <c>auto</c> with one where <paramref name="kvmGiven"/> (the exit makes
+    /// Docker retry); <c>auto</c> with one and no KVM runs no backend, saying so. The doctor checks the device first, so without it its
+    /// problem is always the missing device, unless <paramref name="doctorThrew"/>: then the reason is the error's own sentence.
     /// </summary>
-    public static BackendChoice Decide(string backend, string? problem)
+    public static BackendChoice Decide(string backend, string? problem, bool kvmGiven, bool doctorThrew)
     {
-        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return new BackendChoice(false, ContainersChosen);
-        if (problem is null) return new BackendChoice(true, MicroVmChosen);
-        if (string.Equals(backend, SandboxSettings.BackendMicroVm, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(problem);
-        return new BackendChoice(false, problem);
+        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return new BackendChoice(BackendKind.Containers, ContainersChosen);
+        if (problem is null) return new BackendChoice(BackendKind.MicroVm, MicroVmChosen);
+        if (kvmGiven || string.Equals(backend, SandboxSettings.BackendMicroVm, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(problem);
+        return new BackendChoice(BackendKind.None, doctorThrew ? problem : NoKvm);
     }
 }

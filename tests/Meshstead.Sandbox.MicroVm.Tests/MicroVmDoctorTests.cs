@@ -42,7 +42,9 @@ public sealed class MicroVmDoctorTests : IDisposable
         public string Vm => Settings.VmFolder;
         public string Bin => Path.Combine(Vm, "shared", "bin");
         public string Shared => Path.Combine(Vm, "shared");
-        public string EngineSocket => Settings.Endpoint["unix://".Length..];
+        /// <summary>The folder the doctor looks in for the engine's socket (the product's is the fixed <see cref="MicroVmDoctor.EngineFolder"/>).</summary>
+        public required string EngineFolder { get; init; }
+        public string EngineSocket => Path.Combine(EngineFolder, "podman.sock");
     }
 
     private sealed class Host(Kit kit, IVmmLauncher launcher) : IMicroVmHost
@@ -79,12 +81,12 @@ public sealed class MicroVmDoctorTests : IDisposable
             Token = new string('t', SandboxSettings.MinTokenLength),
             Backend = SandboxSettings.BackendMicroVm,
             EgressDirectory = egress,
-            Endpoint = "unix://" + Path.Combine(scratch, "engine", "podman.sock"),
             Prefix = "msdoc-" + Guid.NewGuid().ToString("N")[..8],
             TotalMemoryMb = 1024,
             KvmGid = (int)HostStat.Of(device)!.Value.Gid,
+            KvmDevice = device,
         };
-        var kit = new Kit { Settings = settings, Cgroup = Path.Combine(scratch, "cgroup"), Device = device };
+        var kit = new Kit { Settings = settings, Cgroup = Path.Combine(scratch, "cgroup"), Device = device, EngineFolder = Path.Combine(scratch, "engine") };
         Directory.CreateDirectory(kit.Bin, Private);
         File.SetUnixFileMode(kit.Vm, Private);
         Write(Path.Combine(kit.Bin, "cloud-hypervisor"), ch, Private);
@@ -105,7 +107,7 @@ public sealed class MicroVmDoctorTests : IDisposable
         var recording = new RecordingLauncher(launcher);
         try
         {
-            return (await new MicroVmDoctor(new Host(kit, recording), limit).CheckAsync(kit.Settings, TestContext.Current.CancellationToken), recording);
+            return (await new MicroVmDoctor(new Host(kit, recording), limit, kit.EngineFolder).CheckAsync(kit.Settings, TestContext.Current.CancellationToken), recording);
         }
         finally
         {
@@ -168,7 +170,12 @@ public sealed class MicroVmDoctorTests : IDisposable
                 MicroVmSettings.TooLong(Encoding.UTF8.GetByteCount(Path.Join(kit.Settings.EgressDirectory, "vm", new string('d', 90), "k", new string('0', 16), "sock", "v_3128")))),
             "a kvm gid the service was not given" => Break(() => (kit.RealKvm, kit.Settings.KvmGid) = (true, kit.Settings.KvmGid + 1),
                 KvmProbe.WrongGroup(HostStat.Of(kit.Device)!.Value.Gid)),
-            "no /dev/kvm" => Break(() => (kit.RealKvm, kit.Device) = (true, kit.Device + "-missing"), KvmProbe.Unusable),
+            // The device is checked first: with no VM folder either, the missing device is the answer.
+            "no /dev/kvm" => Break(() =>
+            {
+                (kit.RealKvm, kit.Device, kit.Settings.KvmDevice) = (true, kit.Device + "-missing", kit.Device + "-missing");
+                Directory.Delete(kit.Vm, recursive: true);
+            }, KvmProbe.Unusable),
             "a /dev/kvm of the wrong API version" => Break(() =>
             {
                 // A file the service may open read-write, in its own group, whose KVM_GET_API_VERSION fails: not KVM. The same file
@@ -206,21 +213,18 @@ public sealed class MicroVmDoctorTests : IDisposable
     }
 
     /// <summary>
-    /// A doctor that cannot look does not pass: an engine folder it cannot list, a folder entry it cannot examine, and a folder whose name has a
-    /// space in it (the endpoint's text escapes it) each say the engine's socket is reachable, as the sentence for a socket it saw. The control:
-    /// the same kit with an empty folder it can read passes.
+    /// A doctor that cannot look does not pass: an engine folder it cannot list, and a folder entry it cannot examine, each say the engine's
+    /// socket is reachable, as the sentence for a socket it saw. The control: the same kit with an empty folder it can read passes.
     /// </summary>
     [Theory]
     [InlineData("a folder that cannot be listed")]
     [InlineData("an entry that cannot be examined")]
-    [InlineData("a socket in a folder with a space in its name")]
     public async Task an_engine_folder_the_doctor_cannot_look_into_is_reachable_not_a_pass(string row)
     {
         Assert.SkipWhen(Environment.IsPrivilegedProcess, "A privileged process can list any folder.");
         var kit = NewKit();
-        var engineFolder = Path.GetDirectoryName(kit.EngineSocket)!;
+        var engineFolder = kit.EngineFolder;
         (await CheckAsync(kit, Fake())).Problem.ShouldBeNull("control: an empty engine folder");
-        Socket? engine = null;
         try
         {
             switch (row)
@@ -233,11 +237,7 @@ public sealed class MicroVmDoctorTests : IDisposable
                     File.SetUnixFileMode(engineFolder, UnixFileMode.UserRead);
                     break;
                 default:
-                    var spaced = Path.Combine(Path.GetDirectoryName(engineFolder)!, "my engine");
-                    Directory.CreateDirectory(spaced);
-                    kit.Settings.Endpoint = "unix://" + Path.Combine(spaced, "podman.sock");
-                    engine = Listen(Path.Combine(spaced, "podman.sock"));
-                    break;
+                    throw new ArgumentOutOfRangeException(nameof(row));
             }
 
             var (problem, launcher) = await CheckAsync(kit, Fake());
@@ -247,15 +247,14 @@ public sealed class MicroVmDoctorTests : IDisposable
         }
         finally
         {
-            engine?.Dispose();
             File.SetUnixFileMode(engineFolder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
     }
 
     /// <summary>
     /// The real doctor on a kit whose <c>versions.env</c> the service may not read (an exception its own catches do not name): the doctor lets
-    /// it through, and the backend choice turns it into a failed check: <c>auto</c> picks containers with a sentence, <c>microvm</c> refuses to
-    /// start with it, and no machine was booted either way.
+    /// it through, and the backend choice turns it into a failed check: <c>auto</c> (the device is there) and <c>microvm</c> refuse to
+    /// start with its sentence, and no machine was booted either way.
     /// </summary>
     [Fact]
     public async Task an_unreadable_pins_file_is_a_failed_check_for_the_choice_not_a_crash()
@@ -267,39 +266,22 @@ public sealed class MicroVmDoctorTests : IDisposable
         var launcher = new RecordingLauncher(Fake());
         try
         {
-            var doctor = new MicroVmDoctor(new Host(kit, launcher));
+            var doctor = new MicroVmDoctor(new Host(kit, launcher), engineFolder: kit.EngineFolder);
             await Should.ThrowAsync<UnauthorizedAccessException>(() => doctor.CheckAsync(kit.Settings, TestContext.Current.CancellationToken));
 
-            kit.Settings.Backend = SandboxSettings.BackendAuto;
-            var auto = await BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken);
-            auto.IsMicroVm.ShouldBeFalse();
-            auto.Reason.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ");
-
-            kit.Settings.Backend = SandboxSettings.BackendMicroVm;
-            (await Should.ThrowAsync<InvalidOperationException>(() => BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken)))
-                .Message.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ");
+            // The kit's device is there, so auto refuses to start as microvm does.
+            foreach (var backend in new[] { SandboxSettings.BackendAuto, SandboxSettings.BackendMicroVm })
+            {
+                kit.Settings.Backend = backend;
+                (await Should.ThrowAsync<InvalidOperationException>(() => BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken)))
+                    .Message.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ", Case.Sensitive, backend);
+            }
             launcher.Spawns.ShouldBeEmpty();
         }
         finally
         {
             File.SetUnixFileMode(pins, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
-    }
-
-    /// <summary>The connect that backs the engine check: it answers for a live socket, and not for a missing path, a stale socket file or a path too long to be one.</summary>
-    [Fact]
-    public async Task connecting_to_an_engine_socket_is_true_only_for_a_live_one()
-    {
-        var folder = Path.Combine(Path.GetTempPath(), "msconn-" + Guid.NewGuid().ToString("N")[..10]);
-        _folders.Add(folder);
-        Directory.CreateDirectory(folder);
-        var live = Path.Combine(folder, "live.sock");
-        using (var listening = Listen(live))
-            (await MicroVmDoctor.CanConnectAsync(live, TestContext.Current.CancellationToken)).ShouldBeTrue("a live socket");
-
-        (await MicroVmDoctor.CanConnectAsync(live, TestContext.Current.CancellationToken)).ShouldBeFalse("a stale socket file with no listener");
-        (await MicroVmDoctor.CanConnectAsync(Path.Combine(folder, "missing.sock"), TestContext.Current.CancellationToken)).ShouldBeFalse("a missing path");
-        (await MicroVmDoctor.CanConnectAsync(Path.Combine(folder, new string('x', 200)), TestContext.Current.CancellationToken)).ShouldBeFalse("a path too long for a socket");
     }
 
     private static string Break(Action change, string sentence)

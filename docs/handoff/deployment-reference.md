@@ -4,6 +4,13 @@ Written 2026-11-20. Everything here was done by hand on this install; where a st
 `deploy/.env`. Deploys of reviewed work are pre-authorised by the owner: do them without asking, and tell him what you did
 and what you saw afterwards. Anything destructive beyond the routine below, or any new host change, is his to approve.
 
+**Layout note (2026-11-29).** The code now installs with `sudo deploy/setup.sh` and `docker compose up -d` (README, "Install"): no host
+account, no host Podman, no boot unit; the sandbox's data folder is `MESHSTEAD_SANDBOX_DIR` (this install's `MESHSTEAD_EGRESS_DIR`
+is the same folder under its old name, and setup writes the new name from it). This host still runs the old layout until the owner merges and Task 8 of the simple-install plan
+(`docs/superpowers/plans/2026-11-28-simple-install.md`) moves it: the sandbox account, its Podman and the boot unit under "The
+install" exist until then. The routine below is written for the layout after that move. The first deploy of it follows Task 8's own
+steps (back up `.env`, run `sudo deploy/setup.sh`, compare the old and new `.env` without printing a value), not step 4 alone.
+
 ## The install
 
 - Host: APPSVR2, `jeff@10.0.0.11` (24 cores, 28 GB, Ubuntu, Docker 29.1.3 with Compose 2.40.3). It is also the owner's
@@ -20,7 +27,9 @@ and what you saw afterwards. Anything destructive beyond the routine below, or a
 - `/dev/kvm` is `root:kvm` mode 660 with an ACL; `jeff` is not in the kvm group and must not be added.
 - Nightly backup: `15 3 * * *  /srv/porchlight/deploy/backup.sh` (log `/srv/porchlight/backups/backup.log`). It passes
   `-f compose.yaml`, which is fine for Postgres.
-- Boot: `/etc/systemd/system/meshstead-sandbox-up.service` (a oneshot as `jeff`) waits for
+- Boot (**gone after Task 8**: with the owner's yes the unit is copied to `~/rollback/`, disabled and removed; Docker restarts the
+  sandbox itself and, under `auto`, a failed doctor check exits and is retried, so no unit is needed. Do not reboot to test it).
+  Until then: `/etc/systemd/system/meshstead-sandbox-up.service` (a oneshot as `jeff`) waits for
   `/run/user/1002/podman/podman.sock` and runs `docker compose -p porchlight -f /srv/porchlight/deploy/compose.yaml up -d
   --no-deps sandbox`. **That `-f` ignores `COMPOSE_FILE`.** Once `compose.microvm.yaml` is in `COMPOSE_FILE`, the unit must
   use `--project-directory /srv/porchlight/deploy` instead of `-f`, or a reboot starts the sandbox without `/dev/kvm` and,
@@ -52,10 +61,11 @@ Run every compose command from `/srv/porchlight/deploy` and include `--project-d
 4. **Sync for real** (the same rsync without `-n`), `printf <shortsha> > /srv/porchlight/REVISION`, then build detached:
    `nohup sh -c "docker compose build core sandbox > ~/deploy-build-<NEW>.log 2>&1; echo BUILD_EXIT=\$? >> ~/deploy-build-<NEW>.log" &`
    and watch for `BUILD_EXIT=0`. The live containers keep serving the old build meanwhile.
-   A deploy that moves the sandbox protocol or the runtime image also rebuilds that image and the microVMs' root before step 5
-   (`sudo /srv/porchlight/deploy/build-runtime.sh`, after the compose build), and core and sandbox go up together. Run as `jeff` it
-   skips the microVM half and still says done (deploy 20): the VM folder is 0700. Check that `root.img` is new. Tag
-   `localhost/meshstead-guest-root:local` with the old revision first, as the runtime image is. Protocol 7 (`gh` in the workspace) is one: a core of 7 refuses a
+   Then `sudo /srv/porchlight/deploy/setup.sh` (it needs root: it makes the data folder's tree as the sandbox's number). It rebuilds
+   every image, the runtime image, the guest image and the microVMs' root, and rewrites `.env` only where a value is unset (it never
+   prints one), so run it on every deploy, after the compose build or on its own (`--no-build` skips the images). Core and sandbox go
+   up together in step 5. Check that `root.img` is new. Tag `meshstead-guest-root:local` and `meshstead-sandbox-runtime:local` with the old
+   revision first (in the engine; the old layout's copies are in the sandbox account's Podman, as in step 3). Protocol 7 (`gh` in the workspace) is one: a core of 7 refuses a
    connected person's command on a sandbox below 7. After it: `gh --version` in a workspace says 2.105.0, and a connection made before
    it is connected again for uploads and for the commit identity.
 5. **Up.** `docker compose up -d`; wait for `core` healthy; run the smoke list below.
@@ -76,12 +86,14 @@ backend the sandbox log shows the seccomp profile line (under microVMs, `/proc/1
 
 Restore `~/rollback/porchlight-<OLD>` over `/srv/porchlight` (keep `.env` and `backups/`), `docker tag meshstead:<OLD>
 meshstead:local` (and the sandbox, and the runtime image), `docker compose up -d`. Restore the boot unit from `~/rollback/`
-if you changed it. Remove `MESHSTEAD_SANDBOX_BACKEND` and the `COMPOSE_FILE` line (or set `containers`) if going back to
+if you changed it (before Task 8 only). Remove `MESHSTEAD_SANDBOX_BACKEND` and the `COMPOSE_FILE` line (or set `containers`) if going back to
 containers.
 
-## First microVM deploy (done 2026-11-20; kept as the procedure for a new install)
+## First microVM deploy (done 2026-11-20; the old layout, kept as history)
 
-This was done on 2026-11-20 (result under "Live" in `roadmap.md`). The order that worked: gate, stage, dry run, safety net, real
+This was done on 2026-11-20 (result under "Live" in `roadmap.md`), by hand, on the layout the simple install replaced. A new install
+follows the README's "Install" instead; the steps below name the old files (`deploy/vm/setup.sh` is now a stub that runs
+`deploy/setup.sh`). The order that worked: gate, stage, dry run, safety net, real
 sync and `REVISION`, then `setup.sh` and the compose build both detached (about 15 minutes), then
 `docker compose --project-directory /srv/porchlight/deploy up -d` (it recreated both core and sandbox, so no separate
 `--force-recreate` was needed), then the checks, then the boot unit. To read the sandbox's status without a login, call
@@ -92,15 +104,17 @@ sync and `REVISION`, then `setup.sh` and the compose build both detached (about 
 
 After steps 0-4 of the routine (the sync happens before `setup.sh`, because the script is part of the tree):
 
-1. `sudo /srv/porchlight/deploy/vm/setup.sh`. It needs `MESHSTEAD_SANDBOX_UID/GID` and `MESHSTEAD_EGRESS_DIR` already in
-   `.env` (they are). It writes `MESHSTEAD_KVM_GID`, `MESHSTEAD_SANDBOX_MEMORY_MB` (half the computer's memory, here about
+1. `sudo /srv/porchlight/deploy/vm/setup.sh` (now `sudo deploy/setup.sh`, which also writes the tokens and the number and folder when
+   unset). It needed `MESHSTEAD_SANDBOX_UID/GID` and `MESHSTEAD_EGRESS_DIR` already in
+   `.env` (they were). It wrote `MESHSTEAD_KVM_GID`, `MESHSTEAD_SANDBOX_MEMORY_MB` (half the computer's memory, here about
    14 GB), `MESHSTEAD_SANDBOX_CPUS` (CPUs less one), `MESHSTEAD_SANDBOX_LIMIT_MB` and `COMPOSE_FILE=compose.yaml:compose.microvm.yaml`
    to `.env`, makes `<egress>/vm`, and runs `deploy/build-runtime.sh` (fetches the pinned cloud-hypervisor and kernel, builds
    the runtime and root images; long and network-bound). It stops and starts nothing. Read the memory and CPU values it
    chose and tell the owner; they cap every machine together.
 2. Build core and sandbox detached (step 4 above), now with the override in `COMPOSE_FILE`.
-3. Set `MESHSTEAD_SANDBOX_BACKEND=auto` first (the default). Under `auto` a failing doctor check falls back to containers
-   and shows the reason; under `microvm` it refuses to start. When the Admin -> Sandbox page shows `Isolation: microVM` with
+3. Set `MESHSTEAD_SANDBOX_BACKEND=auto` first (the default). Then under `auto` a failing doctor check made it fall back to containers
+   and show the reason (since the simple install, `auto` never falls back: with KVM given and a check failing it exits and is
+   retried, with no KVM given it runs no backend); under `microvm` it refuses to start. When the Admin -> Sandbox page shows `Isolation: microVM` with
    no warning, you may set `microvm`; both are per installation. Existing container workspaces are disposable and are not
    migrated: they do not appear under microVMs.
 4. `docker compose --project-directory /srv/porchlight/deploy up -d` and then
@@ -115,7 +129,7 @@ Unproven until this first deploy, so look at each one and report, do not assume:
 - Admin -> Sandbox shows `Isolation: microVM` and the machines running; the sandbox log shows the doctor passed and its
   probe machine booted.
 - Inside the sandbox container (read-only commands only): PID 1 is the service itself (`init: false`, so `/proc/1/cmdline` is
-  the dotnet process, not docker-init); `/run/podman` is the empty read-only shadow and no engine socket exists; `/dev/kvm`
+  the dotnet process, not docker-init); there is no `/run/podman` and no engine socket (the default file mounts none); `/dev/kvm`
   is present; the process is non-dumpable.
 - A real chat turn that runs a command in a new workspace works, and so does a command that uses the network (egress over
   vsock). Check a second command in the same workspace (the machine persists) and that a file written in the first is there.

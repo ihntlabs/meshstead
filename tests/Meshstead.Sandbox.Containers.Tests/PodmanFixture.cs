@@ -64,10 +64,12 @@ public sealed class PodmanFixture : IAsyncLifetime
     public SandboxSettings Settings(string prefix) => new()
     {
         Token = Token,
-        Endpoint = Endpoint,
         Image = Image,
         Prefix = prefix,
     };
+
+    /// <summary>The container backend's own settings: this machine's engine, and no folder of Podman's of its own.</summary>
+    public ContainerSettings Container() => new() { Endpoint = Endpoint };
 
     /// <summary>
     /// A runner with its startup checks run against the real engine, and its own workspace network sockets: in a fresh folder
@@ -75,17 +77,21 @@ public sealed class PodmanFixture : IAsyncLifetime
     /// listens on unless it names one.
     /// </summary>
     internal async Task<ContainerSandboxRunner> StartRunnerAsync(string prefix, IRunnerDelays? delays = null, IDockerClient? docker = null,
-        TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<ContainerSandboxRunner>? log = null)
+        TimeProvider? time = null, Action<SandboxSettings>? configure = null, ILogger<ContainerSandboxRunner>? log = null,
+        Action<ContainerSettings>? configureContainer = null)
     {
         var configured = Settings(prefix);
         configured.EgressDirectory = SandboxEgressArgs.NewFolder();
         configured.EgressToken = SandboxEgressArgs.Token;
         configured.EgressCore = "127.0.0.1:9";
         configure?.Invoke(configured);
+        var container = Container();
+        configureContainer?.Invoke(container);
         var settings = Options.Create(configured);
+        var containerOptions = Options.Create(container);
         var egress = new EgressSockets(settings, new ContainerEgressPlacement(settings.Value), time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
-        var runner = new ContainerSandboxRunner(docker ?? Docker, settings, new PodmanEngineInfo(settings), egress, delays ?? new NoRunnerDelays(),
+        var runner = new ContainerSandboxRunner(docker ?? Docker, settings, containerOptions, new PodmanEngineInfo(containerOptions), egress, delays ?? new NoRunnerDelays(),
             time ?? TimeProvider.System, log ?? NullLogger<ContainerSandboxRunner>.Instance);
         await runner.StartAsync(CancellationToken.None);
         return runner;
@@ -95,7 +101,7 @@ public sealed class PodmanFixture : IAsyncLifetime
     public Task<IAlbaHost> StartHostAsync(string prefix, Action<WebApplicationBuilder>? configure = null, string? egressFolder = null)
     {
         var builder = SandboxHost.CreateBuilder(
-            [$"--Sandbox:Token={Token}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}",
+            [$"--Sandbox:Token={Token}", $"--Sandbox:Backend={SandboxSettings.BackendContainers}", $"--Sandbox:Endpoint={Endpoint}", $"--Sandbox:Image={Image}", $"--Sandbox:Prefix={prefix}",
                 .. SandboxEgressArgs.For(folder: egressFolder)]);
         builder.Logging.ClearProviders();
         configure?.Invoke(builder);

@@ -19,7 +19,6 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
     internal const string SocketName = EgressSocketNames.Container;
 
     public const string NoDirectory = "Sandbox:EgressDirectory must be set to a full path: the folder for the workspaces' network sockets.";
-    public const string NestsWithPodman = "Sandbox:EgressDirectory must not be the Podman socket's folder, inside it, or hold it.";
     public const string NoToken = "Sandbox:EgressToken is required and must be at least 32 and at most 256 printable characters with no spaces.";
     public const string NoCore = "Sandbox:EgressCore must be the core's egress listener as host:port, such as core:8091.";
     public const string HostDirectoryNotKept =
@@ -60,13 +59,6 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
         onHost = Normal(onHost);
         // The host's path, which the service cannot resolve from inside its container: /var/run is a link to /run on Debian and Ubuntu.
         if (Nests(onHost, "/run") || Nests(onHost, "/var/run")) yield return HostDirectoryNotKept;
-
-        // The Podman socket's folder, as the service sees it and as the host does: the egress folder may be neither, in neither, nor hold either.
-        var podman = PodmanFolder(s);
-        var podmanOnHost = string.IsNullOrEmpty(s.SharedDirectoryOnHost) ? podman : s.SharedDirectoryOnHost;
-        if ((podman is not null && Related(directory, Normal(podman)))
-            || (podmanOnHost is not null && Path.IsPathFullyQualified(podmanOnHost) && Related(onHost, Normal(podmanOnHost))))
-            yield return NestsWithPodman;
     }
 
     /// <summary>
@@ -90,22 +82,11 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
             && port is >= 1 and <= 65535;
     }
 
-    /// <summary>The folder the service writes its seccomp profile into: <see cref="SandboxSettings.SharedDirectory"/>, or the endpoint socket's.</summary>
-    private static string? PodmanFolder(SandboxSettings s)
-    {
-        if (!string.IsNullOrEmpty(s.SharedDirectory)) return Path.IsPathFullyQualified(s.SharedDirectory) ? s.SharedDirectory : null;
-        return Uri.TryCreate(s.Endpoint, UriKind.Absolute, out var endpoint) && endpoint.Scheme == "unix"
-            && Path.GetDirectoryName(endpoint.LocalPath) is { Length: > 0 } folder ? folder : null;
-    }
-
     private static string Normal(string path)
     {
         var full = Path.GetFullPath(path);
         return full.Length > 1 ? full.TrimEnd('/') : full;
     }
-
-    /// <summary>The same folder, or one inside the other.</summary>
-    private static bool Related(string a, string b) => Nests(a, b) || Nests(b, a);
 
     /// <summary><paramref name="inner"/> is <paramref name="outer"/> or inside it.</summary>
     private static bool Nests(string inner, string outer) =>
