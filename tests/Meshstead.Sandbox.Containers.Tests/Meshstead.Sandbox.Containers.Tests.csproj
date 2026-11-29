@@ -30,6 +30,8 @@
     <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
     <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
     <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
+    <!-- docker compose config over the deploy files (the compose rows). -->
+    <Compile Include="..\Shared\ComposeConfig.cs" Link="Shared\ComposeConfig.cs" />
     <Compile Include="..\Shared\SandboxContract\*.cs" Link="Shared\SandboxContract\%(Filename)%(Extension)" />
     <!-- Test helpers that the neutral tests use too (no tests in them): the clocks, the fake runner, the egress rig and fake core. -->
     <Compile Include="..\Meshstead.Sandbox.Tests\ManualTimeProvider.cs" Link="Shared\Sandbox\ManualTimeProvider.cs" />

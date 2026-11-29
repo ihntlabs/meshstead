@@ -1,0 +1,57 @@
+# HTTPS: Caddy in front of the core, for a host with a domain name that points at it and ports 80 and 443 free. An override of
+# compose.yaml, used only where COMPOSE_FILE in deploy/.env names it (deploy/setup.sh --domain <name> adds it, with
+# MESHSTEAD_DOMAIN, the core's public URL, and Meshstead__Proxy__KnownProxies__0 = MESHSTEAD_HTTPS_PROXY_IP). It adds:
+# - Caddy, publishing 80 (the certificate challenge, and a redirect to https) and 443, with its certificates and settings in
+#   volumes, and nothing else of the host's;
+# - a network `https` of its own, with a fixed subnet and Caddy at a fixed address in it. The core trusts forwarded headers from that
+#   address alone, so nothing else on the host can claim to be a client. Caddy reaches the core by name on it (core:8080);
+# - the core on that network too.
+# The core's own 8780 stays published, as in compose.yaml: a proxy that is already there (another host's Traefik) keeps working.
+# The default file's networks are unchanged: Caddy is on neither the database's nor the sandbox's.
+services:
+  caddy:
+    # caddy:2 (2.11.9) on 2026-11-29: the multi-arch index's digest. Move it on purpose (docker buildx imagetools inspect caddy:2).
+    image: caddy@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      # The file as written in this repository, read-only. Long form, so a missing file fails the start.
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+        bind:
+          create_host_path: false
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      MESHSTEAD_DOMAIN: "${MESHSTEAD_DOMAIN:?set MESHSTEAD_DOMAIN in .env}"
+    networks:
+      https:
+        ipv4_address: "${MESHSTEAD_HTTPS_PROXY_IP:-172.30.80.2}"
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+    depends_on: [core]
+    cpus: 1
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  core:
+    networks: [https]
+
+networks:
+  https:
+    ipam:
+      config:
+        - subnet: "${MESHSTEAD_HTTPS_SUBNET:-172.30.80.0/29}"
+
+volumes:
+  caddy-data:
+  caddy-config:
