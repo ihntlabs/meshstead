@@ -19,6 +19,9 @@
     <PackageReference Include="WolverineFx.RuntimeCompilation" />
   </ItemGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Auth\common-passwords.txt" LogicalName="common-passwords.txt" />
+  </ItemGroup>
+  <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Web.Tests" />
   </ItemGroup>
   <ItemGroup>
