@@ -42,8 +42,10 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1 (the top of deploy/setup.sh lists the flags)" ;;
   esac
 done
-valid_url() { [[ $1 =~ ^https://[^/[:space:]]+(/[^[:space:]]*)?$ || $1 =~ ^http://localhost(:[0-9]+)?(/[^[:space:]]*)?$ ]]; }
-if [ -n "$url" ] && ! valid_url "$url"; then die "--url must be https://<address> (only http://localhost may be plain http): $url"; fi
+# No $: Compose reads .env's values with interpolation, so a $ would give the core another address than the one typed.
+valid_url() { [[ $1 != *'$'* ]] && [[ $1 =~ ^https://[^/[:space:]]+(/[^[:space:]]*)?$ || $1 =~ ^http://localhost(:[0-9]+)?(/[^[:space:]]*)?$ ]]; }
+url_rule='https://<address>, without a $ (only http://localhost may be plain http)'
+if [ -n "$url" ] && ! valid_url "$url"; then die "--url must be $url_rule; nothing was changed."; fi
 label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
 if [ -n "$domain" ] && ! [[ $domain =~ ^$label(\.$label)+$ ]]; then die "--domain must be a host name, like meshstead.example.org: $domain"; fi
 case $engine_flag in '' | docker | podman) ;; *) die "--engine must be docker or podman, not $engine_flag" ;; esac
@@ -57,6 +59,12 @@ deploy=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$deploy/.." && pwd)
 env_file=$deploy/.env
 cd /
+# One run at a time for this install: a second would read the same .env and write other secrets over the first's. The lock is
+# the deploy folder itself, opened read-only (nothing to plant or truncate); build-images.sh runs under it. Closed (9<&-) for
+# everything run as another account.
+exec 9<"$deploy"
+flock -n 9 || die "another deploy/setup.sh is running for this install; wait for it to finish and run this again; nothing was changed."
+export MESHSTEAD_SETUP_LOCKED=1
 # Tests give another device, architecture and default folder; the defaults are the real ones.
 kvm=${MESHSTEAD_KVM_DEVICE:-/dev/kvm}
 arch=${MESHSTEAD_SETUP_ARCH:-$(uname -m)}
@@ -220,6 +228,7 @@ if [ -n "$domain" ]; then
   project=$(get COMPOSE_PROJECT_NAME); project=${project:-meshstead}
   # Read whole, then matched: a grep -q that stops reading early would fail its pipeline under pipefail.
   listening=$(ss -Hltn 2>/dev/null | awk '{print $4}' || true)
+  listening_udp=$(ss -Hlun 2>/dev/null | awk '{print $4}' || true)
   caddy_ports=$("$engine" ps --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=caddy \
     --format '{{.Ports}}' 2>/dev/null || true)
   for port in 80 443; do
@@ -227,6 +236,10 @@ if [ -n "$domain" ]; then
     [[ $caddy_ports != *":$port->"* ]] || continue
     die "port $port is in use on this computer, and compose.https.yaml's Caddy needs ports 80 and 443: free it (ss -ltnp shows what holds it), or run setup without --domain and put your own proxy in front of port 8780; nothing was changed."
   done
+  # And UDP 443, for HTTP/3.
+  if grep -Eq "[:.]443\$" <<< "$listening_udp" && [[ $caddy_ports != *":443->443/udp"* ]]; then
+    die "UDP port 443 is in use on this computer, and compose.https.yaml's Caddy needs it for HTTP/3: free it (ss -lunp shows what holds it), or run setup without --domain and put your own proxy in front of port 8780; nothing was changed."
+  fi
   proxy_ip=$(get MESHSTEAD_HTTPS_PROXY_IP); proxy_ip=${proxy_ip:-172.30.80.2}
   known=$(get Meshstead__Proxy__KnownProxies__0)
   if [ -z "$known" ]; then set_var Meshstead__Proxy__KnownProxies__0 "$proxy_ip"
@@ -264,6 +277,11 @@ compose_want=compose.yaml
 for entry in "${entries[@]}"; do
   # ./compose.microvm.yaml is compose.microvm.yaml: matched without a leading ./, and an operator's own entry kept as written.
   name=${entry#./}
+  # A microVM install whose /dev/kvm is missing right now (a module not loaded after a kernel update, say) is not turned into
+  # one without workspaces: setup stops and names both ways.
+  if [ "$name" = compose.microvm.yaml ] && [ "$kvm_ok" = 0 ]; then
+    die "COMPOSE_FILE in $env_file names compose.microvm.yaml, and $kvm_why. Workspaces ran in microVMs here, so setup stops rather than turn them off: fix KVM and run this again, or, to turn workspace tools off on purpose, remove compose.microvm.yaml from COMPOSE_FILE and run this again; nothing was changed."
+  fi
   case $name in '' | compose.yaml | compose.microvm.yaml | compose.https.yaml) continue ;; esac
   case :$compose_want: in *":$entry:"*) continue ;; esac
   if [ "$name" = compose.containers.yaml ] && [ "$kvm_ok" = 1 ]; then
@@ -290,7 +308,7 @@ if [ -z "$public" ]; then
   if [ -z "$url" ]; then
     [ -t 0 ] || die "Meshstead__PublicUrl is not set and there is no terminal to ask on: pass --url https://<the address people open Meshstead at> (or --domain <name>) and run this again; nothing was changed."
     read -r -p "The address people will open Meshstead at (https://...; passkeys are bound to it): " url
-    valid_url "$url" || die "that is not an https:// address (only http://localhost may be plain http): $url; nothing was changed."
+    valid_url "$url" || die "the address must be $url_rule; nothing was changed."
   fi
   set_var Meshstead__PublicUrl "$url"
 else
@@ -344,7 +362,7 @@ if [ ! -e "$sandbox_dir" ]; then
 fi
 # As the number, never as root (`install -d -o` run by root follows a link and gives its target away). setpriv, not sudo: sudo
 # refuses a number no account has.
-setpriv --reuid="$uid" --regid="$gid" --clear-groups install -d -m 0700 -- "$sandbox_dir/vm" "$sandbox_dir/vm/shared" "$sandbox_dir/vm/shared/empty" \
+setpriv --reuid="$uid" --regid="$gid" --clear-groups install 9<&- -d -m 0700 -- "$sandbox_dir/vm" "$sandbox_dir/vm/shared" "$sandbox_dir/vm/shared/empty" \
   || die "the sandbox's number (uid $uid) could not make its folders under $sandbox_dir."
 
 # ---- 5. The images -------------------------------------------------------------------------------------------------
@@ -383,7 +401,7 @@ cd_to=$deploy
 echo "Next: cd $cd_to && docker compose up -d"
 echo "Then the setup link, from its log: docker compose logs core | grep \"set up Meshstead\" (later: docker compose exec core dotnet Meshstead.Web.dll setup-link)"
 # Compose needs the engine's socket. Setup changes no group: it names the two ways.
-if [ "$installer_uid" != 0 ] && ! setpriv --reuid="$installer_uid" --regid="$installer_gid" --init-groups test -w "$docker_sock" 2>/dev/null; then
+if [ "$installer_uid" != 0 ] && ! setpriv --reuid="$installer_uid" --regid="$installer_gid" --init-groups test -w "$docker_sock" 2>/dev/null 9<&-; then
   who=${SUDO_USER:-uid $installer_uid}
   group=$(stat -L -c %G -- "$docker_sock" 2>/dev/null || true)
   if [ -n "$group" ] && [ "$group" != root ]; then

@@ -116,7 +116,8 @@ public sealed class DeployScriptTests : IDisposable
         // hostname -I: <calls>.hostname when it exists, else three IPv4 addresses.
         Put(Path.Combine(s.Bin, "hostname"), "#!/bin/bash\n[ \"$1\" = -I ] || exit 0\n[ -e \"$CALLS.hostname\" ] && exec cat \"$CALLS.hostname\"\necho '192.0.2.5 198.51.100.7 172.17.0.1 '\n", executable: true);
         Put(Path.Combine(s.Bin, "openssl"), "#!/bin/bash\n[ \"$*\" = 'rand -hex 32' ] && od -An -tx1 -N32 /dev/urandom | tr -d ' \\n' && echo\n", executable: true);
-        Put(Path.Combine(s.Bin, "ss"), "#!/bin/bash\ncat \"$CALLS.ss\" 2>/dev/null\nexit 0\n", executable: true);
+        // ss: -Hltn prints <calls>.ss, -Hlun <calls>.ss-udp.
+        Put(Path.Combine(s.Bin, "ss"), "#!/bin/bash\n[ \"$1\" = -Hlun ] && { cat \"$CALLS.ss-udp\" 2>/dev/null; exit 0; }\ncat \"$CALLS.ss\" 2>/dev/null\nexit 0\n", executable: true);
         // keys.sh: writes down its command and makes the key file, as the real one does.
         Put(Path.Combine(s.Deploy, "keys.sh"), "#!/bin/bash\necho \"keys.sh $*\" >> \"$CALLS\"\nmkdir -p \"$MESHSTEAD_KEY_DIR\" && : > \"$MESHSTEAD_KEY_DIR/kek\"\n", executable: true);
         // The files the build scripts copy into their build contexts, and the scripts they run there, written down only.
@@ -420,6 +421,20 @@ public sealed class DeployScriptTests : IDisposable
         s.CallLines.ShouldBeEmpty();
     }
 
+    /// <summary>Caddy offers HTTP/3 on UDP 443: something else holding it stops --domain too.</summary>
+    [Fact]
+    public async Task a_domain_with_udp_443_in_use_stops_before_anything_is_written()
+    {
+        var s = NewScratch();
+        File.WriteAllLines(s.Calls + ".ss-udp", ["UNCONN 0      0            0.0.0.0:443      0.0.0.0:*"]);
+
+        var run = await SetupAsync(s, ["--domain", "m.example.org", "--no-build"]);
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain("UDP port 443");
+        File.Exists(s.Env).ShouldBeFalse(".env was written");
+    }
+
     [Fact]
     public async Task a_domain_adds_the_https_file_its_url_and_caddy_as_the_known_proxy()
     {
@@ -440,7 +455,8 @@ public sealed class DeployScriptTests : IDisposable
     {
         var s = NewScratch();
         s.Listening(80, 443);
-        File.WriteAllText(s.Calls + ".ps", "0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp\n");
+        File.WriteAllLines(s.Calls + ".ss-udp", ["UNCONN 0      0            0.0.0.0:443      0.0.0.0:*"]);
+        File.WriteAllText(s.Calls + ".ps", "0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 0.0.0.0:443->443/udp, [::]:443->443/udp\n");
 
         (await SetupAsync(s, ["--domain", "m.example.org", "--no-build"])).ShouldSucceed("re-run with Caddy up");
     }
@@ -532,9 +548,7 @@ public sealed class DeployScriptTests : IDisposable
     [Fact]
     public async Task compose_file_is_reconciled()
     {
-        var stale = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:compose.microvm.yaml:compose.extra.yaml\n"));
-        (await SetupAsync(stale, NoBuild, env => env["MESHSTEAD_KVM_DEVICE"] = "/nonexistent/kvm")).ShouldSucceed("no KVM");
-        Value(stale, "COMPOSE_FILE").ShouldBe("compose.yaml:compose.extra.yaml");
+        await MicroVmsWithoutKvmStop("COMPOSE_FILE=compose.yaml:compose.microvm.yaml:compose.extra.yaml\n");
 
         KvmGid();
         var own = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=a&b|c\\d.yaml:compose.yaml\n"));
@@ -556,15 +570,79 @@ public sealed class DeployScriptTests : IDisposable
     [Fact]
     public async Task compose_file_entries_spelled_with_dot_slash_are_reconciled_too()
     {
-        var stale = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:./compose.microvm.yaml\n"));
-        (await SetupAsync(stale, NoBuild, env => env["MESHSTEAD_KVM_DEVICE"] = "/nonexistent/kvm")).ShouldSucceed("no KVM");
-        Value(stale, "COMPOSE_FILE").ShouldBe("compose.yaml");
+        await MicroVmsWithoutKvmStop("COMPOSE_FILE=compose.yaml:./compose.microvm.yaml\n");
 
         KvmGid();
         var containers = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:./compose.containers.yaml\n"));
         var run = await SetupAsync(containers, NoBuild);
         run.Exit.ShouldNotBe(0);
         run.Stderr.ShouldContain("compose.containers.yaml");
+    }
+
+    /// <summary>
+    /// Review Focus 1 (follow-ups): an install whose COMPOSE_FILE names the microVM file, run while /dev/kvm is missing, is not turned
+    /// into one without workspaces: setup stops, names the device and both ways, and leaves .env as it was.
+    /// </summary>
+    private async Task MicroVmsWithoutKvmStop(string composeLine)
+    {
+        var s = NewScratch(s => OwnEnv(s, composeLine));
+        var before = Sha(s.Env);
+
+        var run = await SetupAsync(s, NoBuild, env => env["MESHSTEAD_KVM_DEVICE"] = "/nonexistent/kvm");
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain("/nonexistent/kvm is missing");
+        run.Stderr.ShouldContain("remove compose.microvm.yaml from COMPOSE_FILE");
+        run.Stderr.ShouldContain("nothing was changed");
+        Sha(s.Env).ShouldBe(before);
+    }
+
+    /// <summary>Compose expands a $ in .env, so a URL holding one would not be the address the core starts with: refused, unechoed.</summary>
+    [Fact]
+    public async Task a_url_with_a_dollar_is_refused()
+    {
+        var s = NewScratch();
+
+        var run = await SetupAsync(s, ["--url", "https://m.example.org/$HOME", "--no-build"]);
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain("--url must be");
+        run.Stderr.ShouldContain("nothing was changed");
+        run.Stderr.ShouldNotContain("$HOME");
+        File.Exists(s.Env).ShouldBeFalse(".env was written");
+    }
+
+    /// <summary>Review Focus 4 (follow-ups): a second setup while one runs (the lock on deploy/) stops before reading .env.</summary>
+    [Fact]
+    public async Task a_second_setup_while_one_runs_stops_and_changes_nothing()
+    {
+        var s = NewScratch(s => OwnEnv(s));
+        var before = Sha(s.Env);
+        using var holder = Process.Start(new ProcessStartInfo("/usr/bin/flock", [s.Deploy, "/bin/sleep", "30"]))!;
+        try
+        {
+            // The holder has the lock once flock -n on the folder fails.
+            for (var i = 0; i < 50 && TryLock(s.Deploy); i++) await Task.Delay(100);
+            TryLock(s.Deploy).ShouldBeFalse("the holder never took the lock");
+
+            var run = await SetupAsync(s, NoBuild);
+
+            run.Exit.ShouldNotBe(0);
+            run.Stderr.ShouldContain("another deploy/setup.sh is running");
+            Sha(s.Env).ShouldBe(before);
+            s.CallLines.ShouldBeEmpty();
+        }
+        finally
+        {
+            holder.Kill();
+        }
+    }
+
+    private static bool TryLock(string path)
+    {
+        using var p = Process.Start("/usr/bin/flock", ["-n", path, "/bin/true"])!;
+        p.WaitForExit();
+        return p.ExitCode == 0;
     }
 
     /// <summary>The key is made by <c>keys.sh init</c> when there is none, and a second run leaves it alone.</summary>
