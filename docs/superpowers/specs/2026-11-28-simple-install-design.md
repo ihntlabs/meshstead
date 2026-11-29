@@ -26,7 +26,10 @@ them done by hand on the owner's install. The owner wants Meshstead "moving": in
 ## Non-goals
 
 - Downloading a prebuilt root image or app images (owner: build during setup; a publishing pipeline comes with a public release).
-- Podman as the engine. The install stays free of Docker-only features where that costs nothing, so it can be tried later.
+- Rootless Podman (owner, 2026-11-28: "Revisit rootless. It has to be possible"): a follow-up of its own. Known blockers, to start
+  it from: the sandbox's user number is remapped through the installing user's subuid range, so the folder's host owner is computed,
+  not 10002; the KVM group reaches the container only with crun and `--group-add keep-groups`; and `podman-compose` is not Compose v2
+  (T12 patched the same gaps inside the guest). Nothing in this project may make it harder: no Docker-only compose spelling.
 - ARM, macOS, Windows without KVM, the hosted sandbox (roadmap item 8).
 - Deleting the container backend, or moving container workspaces into microVMs.
 - Sign-in with a name and password. Wanted (owner, 2026-11-28: some of the people who will use it have no device that does passkeys
@@ -50,6 +53,16 @@ them done by hand on the owner's install. The owner wants Meshstead "moving": in
 - The root image must keep every file's owner, mode and extended attributes, `newuidmap`/`newgidmap`'s file capabilities included
   (T12 depends on them). `build-root.sh` checks them with `debugfs` after building; that check stays and fails the build loudly.
 - The seal tests (`ComposeSealTests`, `ComposeOverrideTests`, `BackendLayoutTests`) are updated to the new layout, never loosened.
+
+## The engine: Docker or rootful Podman (owner, 2026-11-28)
+
+Both are supported and tested. Rootful Podman means `podman.socket` enabled as root, with Compose v2 (`docker compose` or the
+`docker-compose` binary) pointed at it (`DOCKER_HOST=unix:///run/podman/podman.sock`). `setup.sh` finds the engine (Docker when
+`docker info` answers, else rootful Podman when its socket answers; `--engine docker|podman` chooses), records it as
+`MESHSTEAD_ENGINE` in `.env`, and builds and copies out with that engine's CLI (`podman build` and `podman run` take the same
+arguments used here). The compose files use only what both engines' Compose v2 path accepts: no `!reset` (the HTTPS file overrides
+`core`'s ports another way). After a reboot, Docker restarts the services itself; under Podman, setup says to enable
+`podman-restart.service` (a host change it does not make). The clean install is run once on each engine.
 
 ## Approaches considered
 
