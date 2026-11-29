@@ -51,6 +51,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/auth/passkey/register"] = Audience.Anonymous,
         ["POST /api/auth/passkey/signin/options"] = Audience.Anonymous,
         ["POST /api/auth/passkey/signin"] = Audience.Anonymous,
+        ["POST /api/auth/password/signin"] = Audience.Anonymous,
         ["POST /api/auth/signout"] = Audience.Anonymous,
         // The built web app's client-side routes (index.html); never /api or /hubs.
         [$"GET {SpaFallback}"] = Audience.Anonymous,

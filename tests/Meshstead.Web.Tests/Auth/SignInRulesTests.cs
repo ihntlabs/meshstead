@@ -23,6 +23,7 @@ public class SignInRulesTests(MeshsteadFixture f)
     {
         SignInRules.PasswordProblem("123456789", "jeff").ShouldBe(SignInRules.PasswordLengthTitle);
         SignInRules.PasswordProblem(new string('x', 129), "jeff").ShouldBe(SignInRules.PasswordLengthTitle);
+        SignInRules.PasswordProblem(new string('x', 128), "jeff").ShouldBeNull();
         SignInRules.PasswordProblem("1234567890", "jeff").ShouldBe(SignInRules.PasswordCommonTitle);
         SignInRules.PasswordProblem("Jeff.J1234", "jeff.j1234").ShouldBe(SignInRules.PasswordIsNameTitle);
         SignInRules.PasswordProblem(new string(' ', 10), "jeff").ShouldBe(SignInRules.PasswordCommonTitle);

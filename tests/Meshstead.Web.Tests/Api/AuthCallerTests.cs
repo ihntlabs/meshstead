@@ -10,7 +10,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Wolverine.Http;
-using SignInResult = Microsoft.AspNetCore.Identity.SignInResult;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -48,8 +47,11 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.Get.Url("/api/me"); s.StatusCodeShouldBe(401); });
     }
 
-    /// <summary>A sign-in manager whose attestation answers <paramref name="result"/> and records the credential it was handed.</summary>
-    private sealed class FakeCeremony(IServiceProvider sp, PasskeyAttestationResult result) : SignInManager<MeshsteadUser>(
+    /// <summary>
+    /// A sign-in manager whose attestation answers <paramref name="result"/>, whose assertion answers <see cref="Assertion"/>, and which
+    /// records the credential it was handed. <c>PasswordSignInTests</c> uses it too.
+    /// </summary>
+    internal sealed class FakeCeremony(IServiceProvider sp, PasskeyAttestationResult result) : SignInManager<MeshsteadUser>(
         sp.GetRequiredService<UserManager<MeshsteadUser>>(), sp.GetRequiredService<IHttpContextAccessor>(),
         sp.GetRequiredService<IUserClaimsPrincipalFactory<MeshsteadUser>>(), sp.GetRequiredService<IOptions<IdentityOptions>>(),
         sp.GetRequiredService<ILogger<SignInManager<MeshsteadUser>>>(), sp.GetRequiredService<IAuthenticationSchemeProvider>(),
@@ -57,8 +59,9 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
     {
         public string? Credential { get; private set; }
 
-        /// <summary>What the sign-in ceremony answers: a result, or a failure thrown.</summary>
-        public Func<Task<SignInResult>> SignIn { get; init; } = () => Task.FromResult(SignInResult.Failed);
+        /// <summary>What the sign-in's assertion answers: a result, or a failure thrown.</summary>
+        public Func<Task<PasskeyAssertionResult<MeshsteadUser>>> Assertion { get; init; } =
+            () => Task.FromResult(PasskeyAssertionResult.Fail<MeshsteadUser>(new PasskeyException("fake reason")));
 
         public override Task<PasskeyAttestationResult> PerformPasskeyAttestationAsync(string credentialJson)
         {
@@ -66,15 +69,15 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
             return Task.FromResult(result);
         }
 
-        public override Task<SignInResult> PasskeySignInAsync(string credentialJson)
+        public override Task<PasskeyAssertionResult<MeshsteadUser>> PerformPasskeyAssertionAsync(string credentialJson)
         {
             Credential = credentialJson;
-            return SignIn();
+            return Assertion();
         }
     }
 
     /// <summary>Made-up passkey bytes: nothing here is a real credential.</summary>
-    private static UserPasskeyInfo FakePasskey() =>
+    internal static UserPasskeyInfo FakePasskey() =>
         new([1, 2, 3], [4, 5, 6], DateTimeOffset.UnixEpoch, 0, [], isUserVerified: true, isBackupEligible: false, isBackedUp: false, [7], [8]);
 
     private static PasskeyUserEntity EntityFor(Guid person) => new() { Id = person.ToString(), Name = "n", DisplayName = "n" };
@@ -126,10 +129,11 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The sign-in's status is the ceremony's: 204 for a sign-in Identity accepts, 401 for one it refuses (a result, not a throw) and 401
-    /// for a credential it throws on, logged. Every result Identity can give, called directly with a faked ceremony; at the wire, a
-    /// request with the options' cookie sent back reaches the refused-result path too
-    /// (<c>AuthWireTests.a_sign_in_with_a_ceremony_underway_but_a_credential_no_authenticator_made_is_an_empty_401</c>).
+    /// The sign-in refuses what the assertion refuses: 401 for an assertion Identity does not verify (a result, not a throw) and 401 for a
+    /// credential it throws on, logged. Called directly with a faked ceremony; at the wire, a request with the options' cookie sent back
+    /// reaches the refused-result path too
+    /// (<c>AuthWireTests.a_sign_in_with_a_ceremony_underway_but_a_credential_no_authenticator_made_is_an_empty_401</c>). A verified
+    /// assertion signs in even while the password is locked (<c>PasswordSignInTests.a_passkey_signs_in_while_the_password_is_locked</c>).
     /// </summary>
     [Fact]
     public async Task the_sign_in_answers_the_ceremonys_status()
@@ -139,18 +143,11 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>();
         var none = PasskeyAttestationResult.Fail(new PasskeyException("unused"));
 
-        foreach (var (why, result, status) in new[]
-                 {
-                     ("accepted", SignInResult.Success, 204), ("refused", SignInResult.Failed, 401),
-                     ("locked out", SignInResult.LockedOut, 401), ("not allowed", SignInResult.NotAllowed, 401),
-                 })
-        {
-            var ceremony = new FakeCeremony(scope.ServiceProvider, none) { SignIn = () => Task.FromResult(result) };
-            (await PasskeySignInEndpoint.Post(cmd, ceremony, logger)).ShouldBe(status, why);
-            ceremony.Credential.ShouldBe("""{"id":"fake"}""", why);
-        }
+        var refused = new FakeCeremony(scope.ServiceProvider, none);
+        (await PasskeySignInEndpoint.Post(cmd, refused, logger)).ShouldBe(401, "an assertion Identity does not verify");
+        refused.Credential.ShouldBe("""{"id":"fake"}""", "the request's credential is what the ceremony is asked about");
 
-        var throwing = new FakeCeremony(scope.ServiceProvider, none) { SignIn = () => throw new PasskeyException("fake reason") };
+        var throwing = new FakeCeremony(scope.ServiceProvider, none) { Assertion = () => throw new PasskeyException("fake reason") };
         (await PasskeySignInEndpoint.Post(cmd, throwing, logger)).ShouldBe(401, "a credential Identity throws on");
         f.Logs.Entries.ShouldContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal));
     }
