@@ -115,6 +115,7 @@ public sealed class VmFolderTests
     private sealed class Elsewhere(string outside) : IEgressPlacement
     {
         public string FolderPath(string key) => Path.Join(outside, key);
+        public string DirectoryOnHost => outside;
         public string SocketName => "egress.sock";
         public UnixFileMode FolderMode => Mode0700;
         public UnixFileMode SocketMode => Mode0700;

@@ -31,10 +31,11 @@ internal sealed class EgressRig : IAsyncDisposable
         var settings = new SandboxSettings
         {
             EgressDirectory = folder,
+            EgressDirectoryOnHost = onHost,
             EgressToken = SandboxEgressArgs.Token,
             EgressCore = coreAddress ?? core.Address,
         };
-        Sockets = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings, new ContainerSettings { EgressDirectoryOnHost = onHost }), time, Log);
+        Sockets = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), time, Log);
     }
 
     public string Folder { get; }

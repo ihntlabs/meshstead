@@ -89,7 +89,7 @@ public sealed class PodmanFixture : IAsyncLifetime
         configureContainer?.Invoke(container);
         var settings = Options.Create(configured);
         var containerOptions = Options.Create(container);
-        var egress = new EgressSockets(settings, new ContainerEgressPlacement(settings.Value, container), time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        var egress = new EgressSockets(settings, new ContainerEgressPlacement(settings.Value), time ?? TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var runner = new ContainerSandboxRunner(docker ?? Docker, settings, containerOptions, new PodmanEngineInfo(containerOptions), egress, delays ?? new NoRunnerDelays(),
             time ?? TimeProvider.System, log ?? NullLogger<ContainerSandboxRunner>.Instance);

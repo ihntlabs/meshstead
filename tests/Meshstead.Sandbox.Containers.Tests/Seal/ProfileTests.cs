@@ -117,7 +117,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
             var container = new ContainerSettings { Endpoint = "tcp://127.0.0.1:1" };
             if (sharedDirectory is not null) container.SharedDirectory = sharedDirectory;
             var runner = new ContainerSandboxRunner(podman.Docker, Options.Create(settings), Options.Create(container), new StubEngine(),
-                new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings, container), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
+                new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
                 TimeProvider.System, NullLogger<ContainerSandboxRunner>.Instance);
             await runner.StartAsync(CancellationToken.None);
         }

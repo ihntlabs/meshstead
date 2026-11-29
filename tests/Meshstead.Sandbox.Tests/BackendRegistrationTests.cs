@@ -38,6 +38,28 @@ public sealed class BackendRegistrationTests
         app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<ContainerEgressPlacement>();
     }
 
+    /// <summary>
+    /// The microVM service's egress-folder warning (on <c>/status</c>) names the folder as the host sees it, as the operator must fix it
+    /// there: <c>Sandbox:EgressDirectoryOnHost</c> (Compose sets it), not the path inside the service's container.
+    /// </summary>
+    [Fact]
+    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
+    public void the_microvm_egress_folder_warning_names_the_host_folder()
+    {
+        var folder = SandboxEgressArgs.NewFolder();
+        File.SetUnixFileMode(folder, (UnixFileMode)Convert.ToInt32("755", 8));
+        string[] args =
+        [
+            $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", "--Sandbox:Backend=microvm", "--Sandbox:KvmGid=991",
+            $"--Sandbox:EgressDirectory={folder}", "--Sandbox:EgressDirectoryOnHost=/srv/egress", $"--Sandbox:EgressToken={SandboxEgressArgs.Token}", "--Sandbox:EgressCore=core:8091",
+        ];
+        using var app = SandboxHost.CreateBuilder(args, (_, _) => Task.FromResult<string?>(null)).Build();
+
+        var warnings = app.Services.GetRequiredService<EgressSockets>().Warnings();
+
+        warnings.ShouldHaveSingleItem().ShouldStartWith("The workspace network folder /srv/egress should belong to the sandbox user and be mode 0700; ");
+    }
+
     [Theory]
     [InlineData("--Sandbox:Backend=containers", "Sandbox:Endpoint is required")]
     [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto, containers or microvm.")]
@@ -49,13 +71,10 @@ public sealed class BackendRegistrationTests
 
     /// <summary>
     /// The container backend's settings, checked only with its registration: the egress folder may not be the Podman socket's folder, inside
-    /// it, or hold it, as the service sees it or as the host does, and the host's path is a full one outside <c>/run</c>. The controls: a
-    /// sibling whose name only starts like the Podman folder's, and a folder on the host that is kept.
+    /// it, or hold it, as the service sees it or as the host does. The controls: a sibling whose name only starts like the Podman folder's,
+    /// and a folder on the host that is kept.
     /// </summary>
     [Theory]
-    [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
-    [InlineData("a folder on the host under /run", ContainerSettingsCheck.HostDirectoryNotKept)]
-    [InlineData("a folder on the host under /var/run", ContainerSettingsCheck.HostDirectoryNotKept)]
     [InlineData("the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
     [InlineData("inside the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
     [InlineData("holding the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
@@ -67,9 +86,6 @@ public sealed class BackendRegistrationTests
         var folder = SandboxEgressArgs.NewFolder();
         var (directory, onHost, endpoint, sharedOnHost) = row switch
         {
-            "a relative folder on the host" => (folder, "egress", "unix:///nowhere/podman.sock", ""),
-            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", "unix:///nowhere/podman.sock", ""),
-            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", "unix:///nowhere/podman.sock", ""),
             "the Podman folder" => (folder, "", $"unix://{folder}/podman.sock", ""),
             "inside the Podman folder" => (Path.Join(folder, "egress"), "", $"unix://{folder}/podman.sock", ""),
             "holding the Podman folder" => (folder, "", $"unix://{folder}/podman/podman.sock", ""),

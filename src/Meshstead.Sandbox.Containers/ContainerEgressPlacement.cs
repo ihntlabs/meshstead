@@ -19,10 +19,10 @@ internal sealed class ContainerEgressPlacement : IEgressPlacement
     private readonly string _directory;
     private readonly string _onHost;
 
-    public ContainerEgressPlacement(SandboxSettings settings, ContainerSettings container)
+    public ContainerEgressPlacement(SandboxSettings settings)
     {
         _directory = Path.GetFullPath(settings.EgressDirectory);
-        _onHost = string.IsNullOrEmpty(container.EgressDirectoryOnHost) ? _directory : Path.GetFullPath(container.EgressDirectoryOnHost);
+        _onHost = string.IsNullOrEmpty(settings.EgressDirectoryOnHost) ? _directory : Path.GetFullPath(settings.EgressDirectoryOnHost);
     }
 
     public string DirectoryOnHost => _onHost;

@@ -64,14 +64,7 @@ public static class SandboxHost
             builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
             builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
         }
-        else
-        {
-            // The container placement reads the container backend's own settings: bound here (a test host with its own runner has a
-            // placement too), checked only by the engine runner's registration.
-            builder.Services.AddOptions<ContainerSettings>().Bind(builder.Configuration.GetSection(SandboxSettings.Section));
-            builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(
-                sp.GetRequiredService<IOptions<SandboxSettings>>().Value, sp.GetRequiredService<IOptions<ContainerSettings>>().Value));
-        }
+        else builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
         builder.Services.AddSingleton(sp => new EgressSockets(sp.GetRequiredService<IOptions<SandboxSettings>>(), sp.GetRequiredService<IEgressPlacement>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EgressSockets>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());
@@ -99,7 +92,8 @@ public static class SandboxHost
     private static void AddEngineRunner(WebApplicationBuilder builder)
     {
         var services = builder.Services;
-        // The engine's settings are checked here and nowhere else: the endpoint, and the egress folder against the Podman folder.
+        // The engine's settings are bound and checked here and nowhere else: the endpoint, and the egress folder against the Podman folder.
+        services.AddOptions<ContainerSettings>().Bind(builder.Configuration.GetSection(SandboxSettings.Section));
         services.AddSingleton<IValidateOptions<SandboxSettings>, ContainerSettingsCheck>();
         services.TryAddSingleton<IEngineInfo, PodmanEngineInfo>();
         services.TryAddSingleton<IRunnerDelays, NoRunnerDelays>();

@@ -16,12 +16,17 @@ public sealed class VmEgressPlacement : IEgressPlacement
 
     private readonly string _vmDirectory;
     private readonly string _prefix;
+    private readonly string _onHost;
 
     public VmEgressPlacement(SandboxSettings settings)
     {
         _vmDirectory = Path.GetFullPath(settings.VmFolder);
         _prefix = settings.Prefix;
+        var directory = Path.GetFullPath(settings.EgressDirectory);
+        _onHost = string.IsNullOrEmpty(settings.EgressDirectoryOnHost) ? directory : Path.GetFullPath(settings.EgressDirectoryOnHost);
     }
+
+    public string DirectoryOnHost => _onHost;
 
     public string FolderPath(string key) =>
         MachineFolders.For(_vmDirectory, _prefix, WorkspaceKey.IsValid(key) ? key : throw new ArgumentException("Not a workspace key.", nameof(key))).Sock;

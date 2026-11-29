@@ -17,6 +17,8 @@ public sealed class SandboxSettings
     /// </para>
     /// </summary>
     public string EgressDirectory { get; set; } = "";
+    /// <summary>The same folder as the host sees it (Compose sets it from <c>MESHSTEAD_EGRESS_DIR</c>): where a container backend binds it from, and the path a warning names. A full path. Empty: <see cref="EgressDirectory"/>.</summary>
+    public string EgressDirectoryOnHost { get; set; } = "";
     /// <summary>The core's egress listener, as <c>host:port</c> (<c>core:8091</c> in Compose).</summary>
     public string EgressCore { get; set; } = "";
     /// <summary>

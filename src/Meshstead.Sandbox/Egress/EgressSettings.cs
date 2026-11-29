@@ -21,9 +21,14 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
     public const string NoDirectory = "Sandbox:EgressDirectory must be set to a full path: the folder for the workspaces' network sockets.";
     public const string NoToken = "Sandbox:EgressToken is required and must be at least 32 and at most 256 printable characters with no spaces.";
     public const string NoCore = "Sandbox:EgressCore must be the core's egress listener as host:port, such as core:8091.";
+    public const string HostDirectoryNotKept =
+        "Sandbox:EgressDirectoryOnHost must not be under /run or /var/run, which are emptied at every reboot: use a folder in the sandbox user's home (see the README).";
 
     public static string TooLong(int bytes) =>
         $"Sandbox:EgressDirectory is too long: a workspace's socket path would be {bytes} bytes, over {MaxSocketPathBytes}. Use a shorter folder.";
+
+    public static string HostDirectoryNotFull(string value) =>
+        $"Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not {value}.";
 
     public ValidateOptionsResult Validate(string? name, SandboxSettings settings)
     {
@@ -44,6 +49,16 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
         // The container placement's socket path; the microVM backend's sockets are elsewhere, and measured by its own settings check.
         var bytes = Encoding.UTF8.GetByteCount(Path.Join(directory, new string('k', LongestKey), SocketName));
         if (bytes > MaxSocketPathBytes && !s.IsMicroVm) yield return TooLong(bytes);
+
+        var onHost = string.IsNullOrEmpty(s.EgressDirectoryOnHost) ? directory : s.EgressDirectoryOnHost;
+        if (!Path.IsPathFullyQualified(onHost))
+        {
+            yield return HostDirectoryNotFull(onHost);
+            yield break;
+        }
+        onHost = Normal(onHost);
+        // The host's path, which the service cannot resolve from inside its container: /var/run is a link to /run on Debian and Ubuntu.
+        if (Nests(onHost, "/run") || Nests(onHost, "/var/run")) yield return HostDirectoryNotKept;
     }
 
     /// <summary>
@@ -72,4 +87,8 @@ internal sealed class EgressSettings : IValidateOptions<SandboxSettings>
         var full = Path.GetFullPath(path);
         return full.Length > 1 ? full.TrimEnd('/') : full;
     }
+
+    /// <summary><paramref name="inner"/> is <paramref name="outer"/> or inside it.</summary>
+    private static bool Nests(string inner, string outer) =>
+        inner == outer || outer == "/" || inner.StartsWith(outer + "/", StringComparison.Ordinal);
 }

@@ -19,6 +19,4 @@ public sealed class ContainerSettings
     /// <c>MESHSTEAD_PODMAN_DIR</c>). A full path. Empty: <see cref="SharedDirectory"/>.
     /// </summary>
     public string SharedDirectoryOnHost { get; set; } = "";
-    /// <summary>The egress folder as Podman sees it (Compose sets it from <c>MESHSTEAD_EGRESS_DIR</c>). A full path. Empty: the egress folder as the service sees it.</summary>
-    public string EgressDirectoryOnHost { get; set; } = "";
 }

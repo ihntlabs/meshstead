@@ -89,7 +89,7 @@ public class SandboxApiTests
     /// <summary>
     /// Each egress setting the service cannot use stops it with the sentence that names it, and no sentence holds the token. The control: a
     /// folder whose longest socket path is exactly 107 bytes. The settings that belong to the container backend (the engine's endpoint, the
-    /// folders as Podman sees them) are checked with its registration: <see cref="BackendRegistrationTests"/>.
+    /// egress folder against the Podman folder) are checked with its registration: <see cref="BackendRegistrationTests"/>.
     /// </summary>
     [Theory]
     [InlineData("no folder", EgressSettings.NoDirectory)]
@@ -101,6 +101,9 @@ public class SandboxApiTests
     [InlineData("a token of 256 characters (control)", null)]
     [InlineData("no core", EgressSettings.NoCore)]
     [InlineData("a core with no port", EgressSettings.NoCore)]
+    [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
+    [InlineData("a folder on the host under /run", EgressSettings.HostDirectoryNotKept)]
+    [InlineData("a folder on the host under /var/run", EgressSettings.HostDirectoryNotKept)]
     [InlineData("a socket path of 108 bytes", "Sandbox:EgressDirectory is too long: a workspace's socket path would be 108 bytes, over 107. Use a shorter folder.")]
     [InlineData("a socket path of 107 bytes (control)", null)]
     public async Task the_service_refuses_to_start_on_egress_settings_it_cannot_use(string row, string? expected)
@@ -109,25 +112,29 @@ public class SandboxApiTests
         var folder = SandboxEgressArgs.NewFolder();
         // A folder whose longest socket path ("/" + a 67-character key + "/egress.sock") is 107 bytes, or one byte more.
         var exact = $"/tmp/mseg-{Guid.NewGuid():N}"[..27];
-        var (directory, token, core) = row switch
+        var (directory, onHost, token, core) = row switch
         {
-            "no folder" => ("", SandboxEgressArgs.Token, "core:8091"),
-            "a relative folder" => ("egress", SandboxEgressArgs.Token, "core:8091"),
-            "no token" => (folder, "", "core:8091"),
-            "a token of 31 characters" => (folder, secret, "core:8091"),
-            "a token with a space" => (folder, secret[..20] + " " + secret[20..] + "x", "core:8091"),
-            "a token of 257 characters" => (folder, secret + new string('x', 257 - secret.Length), "core:8091"),
-            "a token of 256 characters (control)" => (folder, secret + new string('x', 256 - secret.Length), "core:8091"),
-            "no core" => (folder, SandboxEgressArgs.Token, ""),
-            "a core with no port" => (folder, SandboxEgressArgs.Token, "core"),
-            "a socket path of 108 bytes" => (exact + "y", SandboxEgressArgs.Token, "core:8091"),
-            "a socket path of 107 bytes (control)" => (exact, SandboxEgressArgs.Token, "core:8091"),
-            _ => (folder, SandboxEgressArgs.Token, "core:8091"),
+            "no folder" => ("", "", SandboxEgressArgs.Token, "core:8091"),
+            "a relative folder" => ("egress", "", SandboxEgressArgs.Token, "core:8091"),
+            "no token" => (folder, "", "", "core:8091"),
+            "a token of 31 characters" => (folder, "", secret, "core:8091"),
+            "a token with a space" => (folder, "", secret[..20] + " " + secret[20..] + "x", "core:8091"),
+            "a token of 257 characters" => (folder, "", secret + new string('x', 257 - secret.Length), "core:8091"),
+            "a token of 256 characters (control)" => (folder, "", secret + new string('x', 256 - secret.Length), "core:8091"),
+            "no core" => (folder, "", SandboxEgressArgs.Token, ""),
+            "a core with no port" => (folder, "", SandboxEgressArgs.Token, "core"),
+            "a relative folder on the host" => (folder, "egress", SandboxEgressArgs.Token, "core:8091"),
+            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091"),
+            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", SandboxEgressArgs.Token, "core:8091"),
+            "a socket path of 108 bytes" => (exact + "y", "", SandboxEgressArgs.Token, "core:8091"),
+            "a socket path of 107 bytes (control)" => (exact, "", SandboxEgressArgs.Token, "core:8091"),
+            _ => (folder, "", SandboxEgressArgs.Token, "core:8091"),
         };
         Encoding.UTF8.GetByteCount(Path.Join(exact, new string('k', 67), "egress.sock")).ShouldBe(107);
         string[] egress =
         [
-            $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressToken={token}", $"--Sandbox:EgressCore={core}",
+            $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressDirectoryOnHost={onHost}", $"--Sandbox:EgressToken={token}",
+            $"--Sandbox:EgressCore={core}",
         ];
         try
         {
