@@ -129,7 +129,7 @@ the sandbox cannot read `deploy/.env`.
 
 **The public address** (`--url`, or `--domain`). Setup asks for it once, on a terminal, when neither flag gave it and `deploy/.env`
 has none. With no terminal it stops and asks for `--url`. It must be `https://<address>` (only `http://localhost` may be plain
-http). A value already in `deploy/.env` is kept; when a flag implies another (`--url`'s, or `--domain`'s `https://<domain>`), setup
+http), without a `$` (Compose would read it as a variable). A value already in `deploy/.env` is kept; when a flag implies another (`--url`'s, or `--domain`'s `https://<domain>`), setup
 says so in one line, naming the kept value and the flag's, and to change it you edit `deploy/.env`, then run setup again.
 
 **Upgrading.** Back up first (`./deploy/backup.sh`; see "Upgrades apply database changes at startup" below), then, from the
@@ -145,7 +145,7 @@ Setup stops nothing, so the old version keeps running until `up -d` replaces its
 running machine (the workspaces' files stay). Run compose from `deploy/`, or with `--project-directory deploy`: both read
 `deploy/.env` and its `COMPOSE_FILE`. `-f deploy/compose.yaml` ignores `COMPOSE_FILE`, so it leaves out the microVM and HTTPS files.
 
-**No KVM.** Where `/dev/kvm` is missing, is not a device, or belongs to root's group, setup goes on without the microVM parts and says
+**No KVM.** Where `/dev/kvm` is missing, is not a device, or belongs to root's group, setup goes on without the microVM parts (on an install that already runs microVMs it stops instead: see "What setup does") and says
 at the end why workspaces are off. Meshstead runs everything else. The sandbox service starts with no backend, and Admin → Sandbox says:
 "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else." Nothing falls back
 to a weaker wall by itself. Run setup again once KVM works. A computer without KVM can opt in to the frozen container backend instead:

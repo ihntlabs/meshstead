@@ -29,7 +29,7 @@ public sealed partial class HttpsComposeTests
     {
         _services.Children.Keys.Select(k => ((YamlScalarNode)k).Value).ShouldBe(["caddy", "core"], ignoreOrder: true);
         var caddy = (YamlMappingNode)_services.Children["caddy"];
-        ((YamlSequenceNode)caddy.Children["ports"]).Children.Select(p => ((YamlScalarNode)p).Value).ShouldBe(["80:80", "443:443", "443:443/udp"]);
+        ((YamlSequenceNode)caddy.Children["ports"]).Children.Select(p => ((YamlScalarNode)p).Value).ShouldBe(["80:80", "443:443"]);
         // The core's port is the default file's, narrowed by a value (MESHSTEAD_CORE_PUBLISH), not by !reset, which Podman's Compose lacks.
         ((YamlMappingNode)_services.Children["core"]).Children.ContainsKey("ports").ShouldBeFalse();
         _text.ShouldNotContain("!reset");
@@ -63,6 +63,8 @@ public sealed partial class HttpsComposeTests
         var caddyfile = File.ReadAllText(Path.Combine(Deploy, "Caddyfile"));
         caddyfile.ShouldContain("{$MESHSTEAD_DOMAIN}");
         caddyfile.ShouldContain("reverse_proxy core:8080");
+        // HTTP/3 off: UDP 443 is never published, so a host's VPN on it cannot stop Caddy starting.
+        caddyfile.ShouldContain("protocols h1 h2");
     }
 
     [Fact]

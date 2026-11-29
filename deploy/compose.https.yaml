@@ -1,7 +1,7 @@
 # HTTPS: Caddy in front of the core, for a host with a domain name that points at it and ports 80 and 443 free. An override of
 # compose.yaml, used only where COMPOSE_FILE in deploy/.env names it (deploy/setup.sh --domain <name> adds it, with
 # MESHSTEAD_DOMAIN, the core's public URL, and Meshstead__Proxy__KnownProxies__0 = MESHSTEAD_HTTPS_PROXY_IP). It adds:
-# - Caddy, publishing 80 (the certificate challenge, and a redirect to https) and 443 (TCP, and UDP for HTTP/3), with its certificates and settings in
+# - Caddy, publishing 80 (the certificate challenge, and a redirect to https) and 443 (TCP alone: the Caddyfile turns HTTP/3 off, so UDP 443 stays free for whatever else uses it), with its certificates and settings in
 #   volumes, and nothing else of the host's;
 # - a network `https` of its own, with a fixed subnet and Caddy at a fixed address in it. The core trusts forwarded headers from that
 #   address alone, so nothing else on the host can claim to be a client. Caddy reaches the core by name on it (core:8080);
@@ -17,8 +17,6 @@ services:
     ports:
       - "80:80"
       - "443:443"
-      # HTTP/3 (QUIC), which Caddy offers: without it a browser that tries it first falls back to TCP after a wait.
-      - "443:443/udp"
     volumes:
       # The file as written in this repository, read-only. Long form, so a missing file fails the start.
       - type: bind

@@ -10,7 +10,8 @@
 #   --no-build writes and makes everything but the images
 # In order, each step changing only what is not yet as it should be:
 #   1. checks: root through sudo, x86_64, the engine and Compose v2, and whether KVM is usable (/dev/kvm a device whose group is not
-#      root's). No KVM is not an error: workspace tools are then off, and the end says why;
+#      root's). No KVM is not an error on an install without microVMs: workspace tools are then off, and the end says why. One whose
+#      COMPOSE_FILE names compose.microvm.yaml stops instead, rather than turn its workspaces off;
 #   2. deploy/.env, made from .env.example when missing, the sudo user's, mode 0600 (deploy/ 0700). A value already set is never
 #      replaced, except MESHSTEAD_KVM_GID when /dev/kvm's group changed. Written when unset: the three secrets (openssl rand -hex 32),
 #      the public URL, the host's addresses (hostname -I), the sandbox's number (10002) and folder (/var/lib/meshstead/sandbox, or an
@@ -63,7 +64,7 @@ cd /
 # the deploy folder itself, opened read-only (nothing to plant or truncate); build-images.sh runs under it. Closed (9<&-) for
 # everything run as another account.
 exec 9<"$deploy"
-flock -n 9 || die "another deploy/setup.sh is running for this install; wait for it to finish and run this again; nothing was changed."
+flock -n 9 || die "another deploy/setup.sh (or deploy/vm/build-images.sh) is running for this install; wait for it to finish and run this again; nothing was changed."
 export MESHSTEAD_SETUP_LOCKED=1
 # Tests give another device, architecture and default folder; the defaults are the real ones.
 kvm=${MESHSTEAD_KVM_DEVICE:-/dev/kvm}
@@ -228,7 +229,6 @@ if [ -n "$domain" ]; then
   project=$(get COMPOSE_PROJECT_NAME); project=${project:-meshstead}
   # Read whole, then matched: a grep -q that stops reading early would fail its pipeline under pipefail.
   listening=$(ss -Hltn 2>/dev/null | awk '{print $4}' || true)
-  listening_udp=$(ss -Hlun 2>/dev/null | awk '{print $4}' || true)
   caddy_ports=$("$engine" ps --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=caddy \
     --format '{{.Ports}}' 2>/dev/null || true)
   for port in 80 443; do
@@ -236,10 +236,6 @@ if [ -n "$domain" ]; then
     [[ $caddy_ports != *":$port->"* ]] || continue
     die "port $port is in use on this computer, and compose.https.yaml's Caddy needs ports 80 and 443: free it (ss -ltnp shows what holds it), or run setup without --domain and put your own proxy in front of port 8780; nothing was changed."
   done
-  # And UDP 443, for HTTP/3.
-  if grep -Eq "[:.]443\$" <<< "$listening_udp" && [[ $caddy_ports != *":443->443/udp"* ]]; then
-    die "UDP port 443 is in use on this computer, and compose.https.yaml's Caddy needs it for HTTP/3: free it (ss -lunp shows what holds it), or run setup without --domain and put your own proxy in front of port 8780; nothing was changed."
-  fi
   proxy_ip=$(get MESHSTEAD_HTTPS_PROXY_IP); proxy_ip=${proxy_ip:-172.30.80.2}
   known=$(get Meshstead__Proxy__KnownProxies__0)
   if [ -z "$known" ]; then set_var Meshstead__Proxy__KnownProxies__0 "$proxy_ip"

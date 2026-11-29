@@ -122,8 +122,7 @@ public sealed class DeployScriptTests : IDisposable
         // hostname -I: <calls>.hostname when it exists, else three IPv4 addresses.
         Put(Path.Combine(s.Bin, "hostname"), "#!/bin/bash\n[ \"$1\" = -I ] || exit 0\n[ -e \"$CALLS.hostname\" ] && exec cat \"$CALLS.hostname\"\necho '192.0.2.5 198.51.100.7 172.17.0.1 '\n", executable: true);
         Put(Path.Combine(s.Bin, "openssl"), "#!/bin/bash\n[ \"$*\" = 'rand -hex 32' ] && od -An -tx1 -N32 /dev/urandom | tr -d ' \\n' && echo\n", executable: true);
-        // ss: -Hltn prints <calls>.ss, -Hlun <calls>.ss-udp.
-        Put(Path.Combine(s.Bin, "ss"), "#!/bin/bash\n[ \"$1\" = -Hlun ] && { cat \"$CALLS.ss-udp\" 2>/dev/null; exit 0; }\ncat \"$CALLS.ss\" 2>/dev/null\nexit 0\n", executable: true);
+        Put(Path.Combine(s.Bin, "ss"), "#!/bin/bash\ncat \"$CALLS.ss\" 2>/dev/null\nexit 0\n", executable: true);
         // keys.sh: writes down its command and makes the key file, as the real one does.
         Put(Path.Combine(s.Deploy, "keys.sh"), "#!/bin/bash\necho \"keys.sh $*\" >> \"$CALLS\"\nmkdir -p \"$MESHSTEAD_KEY_DIR\" && : > \"$MESHSTEAD_KEY_DIR/kek\"\n", executable: true);
         // The files the build scripts copy into their build contexts, and the scripts they run there, written down only.
@@ -430,20 +429,6 @@ public sealed class DeployScriptTests : IDisposable
         s.CallLines.ShouldBeEmpty();
     }
 
-    /// <summary>Caddy offers HTTP/3 on UDP 443: something else holding it stops --domain too.</summary>
-    [Fact]
-    public async Task a_domain_with_udp_443_in_use_stops_before_anything_is_written()
-    {
-        var s = NewScratch();
-        File.WriteAllLines(s.Calls + ".ss-udp", ["UNCONN 0      0            0.0.0.0:443      0.0.0.0:*"]);
-
-        var run = await SetupAsync(s, ["--domain", "m.example.org", "--no-build"]);
-
-        run.Exit.ShouldNotBe(0);
-        run.Stderr.ShouldContain("UDP port 443");
-        File.Exists(s.Env).ShouldBeFalse(".env was written");
-    }
-
     [Fact]
     public async Task a_domain_adds_the_https_file_its_url_and_caddy_as_the_known_proxy()
     {
@@ -464,8 +449,7 @@ public sealed class DeployScriptTests : IDisposable
     {
         var s = NewScratch();
         s.Listening(80, 443);
-        File.WriteAllLines(s.Calls + ".ss-udp", ["UNCONN 0      0            0.0.0.0:443      0.0.0.0:*"]);
-        File.WriteAllText(s.Calls + ".ps", "0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp, 0.0.0.0:443->443/udp, [::]:443->443/udp\n");
+        File.WriteAllText(s.Calls + ".ps", "0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp\n");
 
         (await SetupAsync(s, ["--domain", "m.example.org", "--no-build"])).ShouldSucceed("re-run with Caddy up");
     }
@@ -637,13 +621,13 @@ public sealed class DeployScriptTests : IDisposable
             var run = await SetupAsync(s, NoBuild);
 
             run.Exit.ShouldNotBe(0);
-            run.Stderr.ShouldContain("another deploy/setup.sh is running");
+            run.Stderr.ShouldContain("is running for this install");
             Sha(s.Env).ShouldBe(before);
             s.CallLines.ShouldBeEmpty();
         }
         finally
         {
-            holder.Kill();
+            holder.Kill(entireProcessTree: true);
         }
     }
 

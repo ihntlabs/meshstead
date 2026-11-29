@@ -1,6 +1,14 @@
 # Caddy in front of the core (compose.https.yaml). The domain comes from the environment (MESHSTEAD_DOMAIN in deploy/.env);
 # Caddy gets and renews its certificate for it, and sends the core the client's address in X-Forwarded-For and the scheme in
 # X-Forwarded-Proto, which the core trusts from Caddy's fixed address alone (Meshstead__Proxy__KnownProxies__0).
+# HTTP/1.1 and HTTP/2 only. HTTP/3 would need UDP 443 published, which a host's VPN (OpenVPN on 443/udp, say) may hold, and
+# Compose would then fail to start Caddy at all; a browser told of no HTTP/3 never waits on it.
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
 {$MESHSTEAD_DOMAIN} {
 	reverse_proxy core:8080
 }
