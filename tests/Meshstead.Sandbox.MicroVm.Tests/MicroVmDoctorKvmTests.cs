@@ -27,7 +27,8 @@ public sealed class MicroVmDoctorKvmTests(KvmFixture kvm)
         };
         var launcher = new RecordingLauncher(new VmmLauncher());
         // A test host has no container cap, so the bounds are the test's own; the KVM probe and the launcher are the product's.
-        var doctor = new MicroVmDoctor(new TestMicroVmHost(launcher, s => KvmProbe.Check(s.KvmGid)));
+        var doctor = new MicroVmDoctor(new TestMicroVmHost(launcher, s => KvmProbe.Check(s.KvmGid)),
+            engineFolder: Path.Combine(Path.GetDirectoryName(kvm.VmDirectory)!, "no-engine"));
 
         var problem = await doctor.CheckAsync(settings, TestContext.Current.CancellationToken);
 

@@ -27,8 +27,11 @@ namespace Meshstead.Sandbox.MicroVm;
 /// </list>
 /// Nothing the guest writes is read: the probe's whole answer is the agent's Hello frame.
 /// </summary>
-internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = null)
+internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = null, string? engineFolder = null)
 {
+    /// <summary>Where the container backend's compose file mounts the engine's socket (<c>/run/podman</c>), which a microVM service must not see a socket in.</summary>
+    public const string EngineFolder = "/run/podman";
+
     /// <summary>The longest the probe boot takes before its VMM is killed.</summary>
     public const int ProbeSeconds = 10;
 
@@ -59,6 +62,7 @@ internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = nu
         $"The probe machine's guest agent speaks protocol {said.ToString(CultureInfo.InvariantCulture)}, but the root image says {wanted.ToString(CultureInfo.InvariantCulture)}. Run deploy/build-runtime.sh, which builds the root image again.";
 
     private readonly TimeSpan _probeLimit = probeLimit ?? TimeSpan.FromSeconds(ProbeSeconds);
+    private readonly string _engineFolder = engineFolder ?? EngineFolder;
 
     /// <summary>Null when microVMs can run here; otherwise the first failing check's sentence.</summary>
     public async Task<string?> CheckAsync(SandboxSettings settings, CancellationToken ct)
@@ -81,7 +85,7 @@ internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = nu
     }
 
     /// <summary>Check 5: the shared files, the root image and its protocol, and the engine's socket.</summary>
-    private static async Task<(string? Problem, int GuestProtocol)> SharedProblemAsync(SandboxSettings settings, CancellationToken ct)
+    private async Task<(string? Problem, int GuestProtocol)> SharedProblemAsync(SandboxSettings settings, CancellationToken ct)
     {
         var vm = settings.VmFolder;
         var pins = await ReadPinsAsync(MachineFolders.Hypervisor(vm), ct);
@@ -104,25 +108,18 @@ internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = nu
             return (e.Message == RootImage.Outdated ? RootImage.Outdated : NoRootImage, 0);
         }
         if (root.GuestProtocol != GuestWire.Version) return (OldGuest(root.GuestProtocol, GuestWire.Version), 0);
-        return (await EngineSocketProblemAsync(settings, ct), root.GuestProtocol.Value);
+        return (EngineSocketProblem(_engineFolder), root.GuestProtocol.Value);
     }
 
-    /// <summary>The longest to wait for a connect to the engine's socket before it counts as listening.</summary>
-    private static readonly TimeSpan ConnectLimit = TimeSpan.FromSeconds(2);
-
     /// <summary>
-    /// The container engine's socket is not reachable: it cannot be connected to, and its folder (the endpoint's) holds no socket (the
-    /// override must have shadowed it). What cannot be looked at counts as reachable: a folder that cannot be listed, or an entry that
-    /// cannot be examined, is not proof of an empty one. No endpoint of its own (blank, or not a <c>unix:</c> one) names no socket, and a
-    /// folder that is not there holds none.
+    /// The container engine's socket is not reachable: its fixed folder (<see cref="EngineFolder"/>, where the container backend's compose
+    /// file mounts it) holds no socket (the override must have shadowed it), whatever it is named. What cannot be looked at counts as
+    /// reachable: a folder that cannot be listed, or an entry that cannot be examined, is not proof of an empty one. A folder that is
+    /// not there holds none.
     /// </summary>
-    private static async Task<string?> EngineSocketProblemAsync(SandboxSettings settings, CancellationToken ct)
+    private static string? EngineSocketProblem(string folder)
     {
-        if (!Uri.TryCreate(settings.Endpoint, UriKind.Absolute, out var endpoint) || endpoint.Scheme != "unix") return null;
-        // LocalPath, not AbsolutePath: the latter keeps a space as %20, which names a folder that is not there.
-        var folder = Path.GetDirectoryName(endpoint.LocalPath);
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
-        if (await CanConnectAsync(endpoint.LocalPath, ct)) return EngineReachable;
+        if (!Directory.Exists(folder)) return null;
         try
         {
             return Directory.EnumerateFileSystemEntries(folder).Any(e => HostStat.Of(e) is not { } stat || stat.IsSocket) ? EngineReachable : null;
@@ -130,27 +127,6 @@ internal sealed class MicroVmDoctor(IMicroVmHost host, TimeSpan? probeLimit = nu
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return EngineReachable;
-        }
-    }
-
-    /// <summary>True when something answers a connect to <paramref name="path"/> (or does not refuse it within <see cref="ConnectLimit"/>).</summary>
-    internal static async Task<bool> CanConnectAsync(string path, CancellationToken ct)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(ConnectLimit);
-        try
-        {
-            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            await socket.ConnectAsync(new UnixDomainSocketEndPoint(path), limit.Token);
-            return true;
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-        {
-            return true;
-        }
-        catch (Exception e) when (e is SocketException or ArgumentException or IOException)
-        {
-            return false;
         }
     }
 

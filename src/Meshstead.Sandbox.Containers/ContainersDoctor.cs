@@ -1,5 +1,3 @@
-using Meshstead.Sandbox.Abstractions;
-
 namespace Meshstead.Sandbox.Containers;
 
 /// <summary>What the container backend's start checks found: whether the CPU limit is enforced, the warnings for <c>/status</c>, and the profile written.</summary>
@@ -10,7 +8,7 @@ sealed record ContainersCheck(bool CpuLimit, IReadOnlyList<string> Warnings, Pro
 /// it cannot apply is a warning), and the seccomp profile must be written into the folder the service shares with Podman. Each
 /// failure throws with a message that names the fix, which stops the host.
 /// </summary>
-sealed class ContainersDoctor(IEngineInfo engine, SandboxSettings settings, ILogger log)
+sealed class ContainersDoctor(IEngineInfo engine, ContainerSettings settings, ILogger log)
 {
     public const string Unreachable =
         "The container engine at Sandbox:Endpoint can't be reached. The sandbox needs rootless Podman's API socket: as the sandbox user, run systemctl --user enable --now podman.socket, and set Sandbox:Endpoint to that socket (unix:///run/user/<uid>/podman/podman.sock).";

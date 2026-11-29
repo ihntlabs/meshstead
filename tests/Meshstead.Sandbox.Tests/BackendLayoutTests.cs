@@ -50,6 +50,20 @@ public sealed class BackendLayoutTests
         packages.ShouldContain("Docker.DotNet.Enhanced", "control: the container backend is the one that uses the engine");
     }
 
+    /// <summary>
+    /// The container engine's four settings are the container backend's (<c>ContainerSettings</c>, in its assembly), not the neutral
+    /// settings', so the microVM backend depends on none of them and the container backend can be removed with them.
+    /// </summary>
+    [Fact]
+    public void the_neutral_settings_name_no_container_engine_setting()
+    {
+        string[] engine = ["Endpoint", "SharedDirectory", "SharedDirectoryOnHost", "EgressDirectoryOnHost"];
+        typeof(SandboxSettings).GetProperties().Select(p => p.Name).Intersect(engine).ShouldBeEmpty("a container engine setting is on the neutral settings");
+        var container = typeof(PodmanBackend).Assembly.GetType("Meshstead.Sandbox.Containers.ContainerSettings");
+        container.ShouldNotBeNull("ContainerSettings is not in the container backend's assembly");
+        container.GetProperties().Select(p => p.Name).Order().ShouldBe(engine.Order());
+    }
+
     /// <summary>The engine's client package is a direct reference of the container backend's project and of no other project under src.</summary>
     [Fact]
     public void only_the_container_backend_references_the_engine_package()

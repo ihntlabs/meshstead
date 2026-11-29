@@ -52,9 +52,6 @@ public static class SandboxHost
             .Validate(s => s.Backend is not null && (s.IsMicroVm || string.Equals(s.Backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(s.Backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase)),
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.")
-            // The microVM backend runs no engine, so it needs none.
-            .Validate(s => microVm || !string.IsNullOrWhiteSpace(s.Endpoint),
-                $"{SandboxSettings.Section}:{nameof(SandboxSettings.Endpoint)} is required: the engine's API socket, e.g. unix:///run/podman/podman.sock.")
             .Validate(s => s.ZipBytes >= 1,
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.ZipBytes)} must be at least 1 (it defaults to {Protocol.SandboxLimits.MaxZipBytes}).")
             .ValidateOnStart();
@@ -67,7 +64,14 @@ public static class SandboxHost
             builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
             builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
         }
-        else builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+        else
+        {
+            // The container placement reads the container backend's own settings: bound here (a test host with its own runner has a
+            // placement too), checked only by the engine runner's registration.
+            builder.Services.AddOptions<ContainerSettings>().Bind(builder.Configuration.GetSection(SandboxSettings.Section));
+            builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(
+                sp.GetRequiredService<IOptions<SandboxSettings>>().Value, sp.GetRequiredService<IOptions<ContainerSettings>>().Value));
+        }
         builder.Services.AddSingleton(sp => new EgressSockets(sp.GetRequiredService<IOptions<SandboxSettings>>(), sp.GetRequiredService<IEgressPlacement>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EgressSockets>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());
@@ -95,10 +99,12 @@ public static class SandboxHost
     private static void AddEngineRunner(WebApplicationBuilder builder)
     {
         var services = builder.Services;
+        // The engine's settings are checked here and nowhere else: the endpoint, and the egress folder against the Podman folder.
+        services.AddSingleton<IValidateOptions<SandboxSettings>, ContainerSettingsCheck>();
         services.TryAddSingleton<IEngineInfo, PodmanEngineInfo>();
         services.TryAddSingleton<IRunnerDelays, NoRunnerDelays>();
         services.TryAddSingleton<IDockerClient>(sp => new DockerClientBuilder()
-            .WithEndpoint(new Uri(sp.GetRequiredService<IOptions<SandboxSettings>>().Value.Endpoint))
+            .WithEndpoint(new Uri(sp.GetRequiredService<IOptions<ContainerSettings>>().Value.Endpoint))
             // A command runs for minutes; each call is bounded by its own token, not by an HTTP timeout.
             .WithTimeout(Timeout.InfiniteTimeSpan)
             .Build());

@@ -46,4 +46,50 @@ public sealed class BackendRegistrationTests
         using var app = SandboxHost.CreateBuilder(Args(settings.Split('|'))).Build();
         Should.Throw<OptionsValidationException>(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value).Message.ShouldContain(sentence);
     }
+
+    /// <summary>
+    /// The container backend's settings, checked only with its registration: the egress folder may not be the Podman socket's folder, inside
+    /// it, or hold it, as the service sees it or as the host does, and the host's path is a full one outside <c>/run</c>. The controls: a
+    /// sibling whose name only starts like the Podman folder's, and a folder on the host that is kept.
+    /// </summary>
+    [Theory]
+    [InlineData("a relative folder on the host", "Sandbox:EgressDirectoryOnHost must be a full path (it starts with /), not egress.")]
+    [InlineData("a folder on the host under /run", ContainerSettingsCheck.HostDirectoryNotKept)]
+    [InlineData("a folder on the host under /var/run", ContainerSettingsCheck.HostDirectoryNotKept)]
+    [InlineData("the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
+    [InlineData("inside the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
+    [InlineData("holding the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
+    [InlineData("inside the Podman folder on the host", ContainerSettingsCheck.NestsWithPodman)]
+    [InlineData("a sibling of the Podman folder (control)", null)]
+    [InlineData("a kept folder on the host (control)", null)]
+    public void the_container_backend_refuses_egress_folders_it_cannot_use(string row, string? expected)
+    {
+        var folder = SandboxEgressArgs.NewFolder();
+        var (directory, onHost, endpoint, sharedOnHost) = row switch
+        {
+            "a relative folder on the host" => (folder, "egress", "unix:///nowhere/podman.sock", ""),
+            "a folder on the host under /run" => (folder, "/run/user/1001/meshstead-egress", "unix:///nowhere/podman.sock", ""),
+            "a folder on the host under /var/run" => (folder, "/var/run/user/1001/meshstead-egress", "unix:///nowhere/podman.sock", ""),
+            "the Podman folder" => (folder, "", $"unix://{folder}/podman.sock", ""),
+            "inside the Podman folder" => (Path.Join(folder, "egress"), "", $"unix://{folder}/podman.sock", ""),
+            "holding the Podman folder" => (folder, "", $"unix://{folder}/podman/podman.sock", ""),
+            "inside the Podman folder on the host" => (folder, "/srv/podman/egress", "unix:///nowhere/podman.sock", "/srv/podman"),
+            "a sibling of the Podman folder (control)" => (folder, "", $"unix://{folder}-podman/podman.sock", ""),
+            _ => (folder, "/srv/egress", "unix:///nowhere/podman.sock", ""),
+        };
+        var args = new[]
+        {
+            $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", "--Sandbox:Backend=containers", $"--Sandbox:Endpoint={endpoint}",
+            $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressToken={SandboxEgressArgs.Token}", "--Sandbox:EgressCore=core:8091",
+            $"--Sandbox:EgressDirectoryOnHost={onHost}", $"--Sandbox:SharedDirectoryOnHost={sharedOnHost}",
+        };
+        using var app = SandboxHost.CreateBuilder(args).Build();
+
+        if (expected is null)
+        {
+            Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, row);
+            return;
+        }
+        Should.Throw<OptionsValidationException>(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value).Message.ShouldContain(expected, Case.Sensitive, row);
+    }
 }

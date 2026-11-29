@@ -25,12 +25,11 @@ public sealed class UnreservedMachineTests
         var settings = new SandboxSettings
         {
             Token = new string('t', SandboxSettings.MinTokenLength),
-            Endpoint = "unix:///nowhere/podman.sock",
             EgressDirectory = SandboxEgressArgs.NewFolder(),
             EgressToken = SandboxEgressArgs.Token,
             EgressCore = "127.0.0.1:9",
         };
-        await using var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        await using var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings, new ContainerSettings()), TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var backend = new RecordingBackend();
         var machines = new WorkspaceMachines(backend, settings, egress, new NoRunnerDelays(), new ManualTimeProvider(), NullLogger.Instance);

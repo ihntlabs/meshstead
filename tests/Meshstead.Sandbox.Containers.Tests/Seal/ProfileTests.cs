@@ -92,11 +92,11 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
     public async Task the_service_refuses_a_host_folder_that_is_not_a_full_path()
     {
         var folder = NewFolder();
-        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Start(folder, s => s.SharedDirectoryOnHost = "podman"));
+        var ex = await Should.ThrowAsync<InvalidOperationException>(() => Start(folder, c => c.SharedDirectoryOnHost = "podman"));
         ex.Message.ShouldBe("Sandbox:SharedDirectoryOnHost must be a full path (it starts with /), not podman.");
 
         // Control: a full path starts.
-        await Start(folder, s => s.SharedDirectoryOnHost = folder);
+        await Start(folder, c => c.SharedDirectoryOnHost = folder);
     }
 
     [Fact]
@@ -113,11 +113,11 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         async Task StartOverTcp(string sharedDirectory)
         {
             var settings = podman.Settings(_prefix);
-            settings.Endpoint = "tcp://127.0.0.1:1";
             settings.EgressDirectory = Meshstead.TestSupport.SandboxEgressArgs.NewFolder();
-            if (sharedDirectory is not null) settings.SharedDirectory = sharedDirectory;
-            var runner = new ContainerSandboxRunner(podman.Docker, Options.Create(settings), new StubEngine(),
-                new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
+            var container = new ContainerSettings { Endpoint = "tcp://127.0.0.1:1" };
+            if (sharedDirectory is not null) container.SharedDirectory = sharedDirectory;
+            var runner = new ContainerSandboxRunner(podman.Docker, Options.Create(settings), Options.Create(container), new StubEngine(),
+                new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings, container), TimeProvider.System, NullLogger<EgressSockets>.Instance), new NoRunnerDelays(),
                 TimeProvider.System, NullLogger<ContainerSandboxRunner>.Instance);
             await runner.StartAsync(CancellationToken.None);
         }
@@ -133,7 +133,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         Directory.CreateDirectory(real);
         Directory.CreateSymbolicLink(link, real);
 
-        var runner = await Start(real, s => s.SharedDirectoryOnHost = link);
+        var runner = await Start(real, c => c.SharedDirectoryOnHost = link);
         var key = PodmanFixture.NewKey();
         var unshare = await PodmanFixture.Bash(runner, key, "unshare -U true");
         unshare.ExitCode.ShouldNotBe(0);
@@ -144,7 +144,7 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         // Control: a host path where the file is not. Every create fails, with one fixed message that names that path.
         var absent = Path.Join(tmp, "absent");
         var log = new CapturedLog();
-        var broken = await Start(real, s => s.SharedDirectoryOnHost = absent, log);
+        var broken = await Start(real, c => c.SharedDirectoryOnHost = absent, log);
         log.Informations.ShouldContain($"Seccomp profile written to {real}/{FileName}; Podman is given {absent}/{FileName}");
         var expected = $"Podman can't open the seccomp profile at {absent}/{FileName}: the path is wrong, or Podman's user can't read the file. Sandbox:SharedDirectoryOnHost must be the folder Sandbox:SharedDirectory as Podman sees it, and the file is readable only by the user the service runs as; under Docker Compose both folders come from MESHSTEAD_PODMAN_DIR and the service runs as the socket's owner.";
         var other = PodmanFixture.NewKey();
@@ -451,11 +451,11 @@ public sealed class ProfileTests(PodmanFixture podman) : IAsyncLifetime
         return folder;
     }
 
-    private Task<ContainerSandboxRunner> Start(string folder, Action<SandboxSettings> configure = null, ILogger<ContainerSandboxRunner> log = null) =>
-        podman.StartRunnerAsync(_prefix, configure: s =>
+    private Task<ContainerSandboxRunner> Start(string folder, Action<ContainerSettings> configure = null, ILogger<ContainerSandboxRunner> log = null) =>
+        podman.StartRunnerAsync(_prefix, configureContainer: c =>
         {
-            s.SharedDirectory = folder;
-            configure?.Invoke(s);
+            c.SharedDirectory = folder;
+            configure?.Invoke(c);
         }, log: log);
 
     /// <summary>The probe through the runner, as a command in the workspace: the script on stdin.</summary>
