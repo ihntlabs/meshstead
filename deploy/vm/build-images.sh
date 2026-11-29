@@ -43,7 +43,9 @@ vm=$sandbox/vm
 cd /
 
 # work: root's build contexts. stage: what the sandbox's number runs (fetch.sh, versions.env, the --from files), which it can read.
-work=$(mktemp -d)
+# work is in /var/tmp, not /tmp: it holds the guest image's archive (gigabytes), and /tmp is a tmpfs of half the RAM on Debian 13
+# and Fedora. /var/tmp is on disk on every distribution (FHS), and needs no folder of ours beside the sandbox's to exist.
+work=$(mktemp -d -p /var/tmp)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$work" "$stage"' EXIT
 
