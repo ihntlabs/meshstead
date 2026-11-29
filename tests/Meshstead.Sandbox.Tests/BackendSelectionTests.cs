@@ -42,7 +42,7 @@ public sealed class BackendSelectionTests
     [InlineData("MicroVM", false)]
     public void every_check_passing_runs_microvms(string backend, bool kvmGiven)
     {
-        var choice = BackendSelection.Decide(backend, null, kvmGiven);
+        var choice = BackendSelection.Decide(backend, null, kvmGiven, doctorThrew: false);
 
         (choice.Kind, choice.Reason, choice.Isolation).ShouldBe((BackendKind.MicroVm, BackendSelection.MicroVmChosen, SandboxIsolation.MicroVm));
     }
@@ -52,30 +52,30 @@ public sealed class BackendSelectionTests
     public void containers_is_chosen_only_when_set()
     {
         foreach (var (problem, kvm) in new[] { ((string?)null, true), (Sentence, false), (Sentence, true) })
-            BackendSelection.Decide("containers", problem, kvm).ShouldBe(new BackendChoice(BackendKind.Containers, BackendSelection.ContainersChosen));
-        BackendSelection.Decide("containers", null, true).Isolation.ShouldBe(SandboxIsolation.Containers);
-        BackendSelection.Decide("auto", Sentence, false).Kind.ShouldNotBe(BackendKind.Containers);
+            BackendSelection.Decide("containers", problem, kvm, doctorThrew: false).ShouldBe(new BackendChoice(BackendKind.Containers, BackendSelection.ContainersChosen));
+        BackendSelection.Decide("containers", null, true, doctorThrew: false).Isolation.ShouldBe(SandboxIsolation.Containers);
+        BackendSelection.Decide("auto", Sentence, false, doctorThrew: false).Kind.ShouldNotBe(BackendKind.Containers);
     }
 
     /// <summary>
-    /// <c>auto</c> on a host that does not give the sandbox <c>/dev/kvm</c>: no backend, and the reason says so in one sentence. A problem
-    /// that is not the missing device (the doctor stopped on an error) is the doctor's own sentence.
+    /// <c>auto</c> on a host that does not give the sandbox <c>/dev/kvm</c>: no backend, and the reason says so in one sentence. A doctor
+    /// that threw is the error's own sentence.
     /// </summary>
     [Fact]
     public void auto_without_kvm_runs_no_backend_and_says_why()
     {
-        var choice = BackendSelection.Decide("auto", Sentence, kvmGiven: false);
+        var choice = BackendSelection.Decide("auto", Sentence, kvmGiven: false, doctorThrew: false);
 
         (choice.Kind, choice.Reason).ShouldBe((BackendKind.None, NoKvm));
         choice.Isolation.ShouldBeNull();
-        BackendSelection.Decide("auto", "another sentence", kvmGiven: false).ShouldBe(new BackendChoice(BackendKind.None, "another sentence"));
+        BackendSelection.Decide("auto", "the doctor's error", kvmGiven: false, doctorThrew: true).ShouldBe(new BackendChoice(BackendKind.None, "the doctor's error"));
     }
 
     /// <summary><c>auto</c> where the sandbox has <c>/dev/kvm</c> and a check fails: the start throws the doctor's sentence, so Docker retries.</summary>
     [Fact]
     public async Task auto_with_kvm_and_a_failing_check_stops_the_start()
     {
-        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("auto", NotSetUp, kvmGiven: true)).Message.ShouldBe(NotSetUp);
+        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("auto", NotSetUp, kvmGiven: true, doctorThrew: false)).Message.ShouldBe(NotSetUp);
 
         var device = GivenDevice();
         try
@@ -123,8 +123,8 @@ public sealed class BackendSelectionTests
     [Fact]
     public void microvm_with_a_failing_check_refuses_with_its_sentence_and_never_falls_back()
     {
-        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("microvm", Sentence, false)).Message.ShouldBe(Sentence);
-        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("MICROVM", "another sentence", true)).Message.ShouldBe("another sentence");
+        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("microvm", Sentence, false, doctorThrew: false)).Message.ShouldBe(Sentence);
+        Should.Throw<InvalidOperationException>(() => BackendSelection.Decide("MICROVM", "another sentence", true, doctorThrew: false)).Message.ShouldBe("another sentence");
     }
 
     [Fact]

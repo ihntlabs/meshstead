@@ -36,9 +36,6 @@ internal static class BackendSelection
         $"The microVM checks stopped on an unexpected error ({e.GetType().Name}: {e.Message}). Run deploy/setup.sh again, and read the sandbox's log.";
     public const string UnknownBackend = $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.";
 
-    /// <summary>The doctor's sentence for a device that is not there (its first check: the device comes before the VM folder).</summary>
-    private const string DeviceMissing = Meshstead.Sandbox.MicroVm.KvmProbe.Unusable;
-
     /// <summary>
     /// The choice for <paramref name="settings"/>; <paramref name="doctor"/> (the microVM doctor: null when every check passes, else the first
     /// failing sentence) is asked only when microVMs are wanted, and whether the sandbox was given KVM is whether
@@ -48,10 +45,11 @@ internal static class BackendSelection
     public static async Task<BackendChoice> ChooseAsync(SandboxSettings settings, Func<SandboxSettings, CancellationToken, Task<string?>> doctor, CancellationToken ct)
     {
         var backend = settings.Backend ?? "";
-        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return Decide(backend, null, false);
+        if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return Decide(backend, null, false, false);
         if (!string.Equals(backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase) && !settings.IsMicroVm)
             return new BackendChoice(BackendKind.Containers, UnknownBackend);
         string? problem;
+        var threw = false;
         try
         {
             problem = await doctor(settings, ct);
@@ -61,20 +59,22 @@ internal static class BackendSelection
             // The doctor's own catches name the failures it expects; anything else (a file it may not read) is a failed check too, decided
             // exactly as a check that failed in the usual way.
             problem = DoctorFailed(e);
+            threw = true;
         }
-        return Decide(backend, problem, File.Exists(settings.KvmDevice));
+        return Decide(backend, problem, File.Exists(settings.KvmDevice), threw);
     }
 
     /// <summary>
     /// The rule itself. <paramref name="problem"/> is the doctor's first failing sentence (null: every check passed). <c>microvm</c> with
     /// a problem throws it, so the service does not start; so does <c>auto</c> with one where <paramref name="kvmGiven"/> (the exit makes
-    /// Docker retry); <c>auto</c> with one and no KVM runs no backend, saying so (or the doctor's sentence when the problem is another).
+    /// Docker retry); <c>auto</c> with one and no KVM runs no backend, saying so. The doctor checks the device first, so without it its
+    /// problem is always the missing device, unless <paramref name="doctorThrew"/>: then the reason is the error's own sentence.
     /// </summary>
-    public static BackendChoice Decide(string backend, string? problem, bool kvmGiven)
+    public static BackendChoice Decide(string backend, string? problem, bool kvmGiven, bool doctorThrew)
     {
         if (string.Equals(backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)) return new BackendChoice(BackendKind.Containers, ContainersChosen);
         if (problem is null) return new BackendChoice(BackendKind.MicroVm, MicroVmChosen);
         if (kvmGiven || string.Equals(backend, SandboxSettings.BackendMicroVm, StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(problem);
-        return new BackendChoice(BackendKind.None, problem == DeviceMissing ? NoKvm : problem);
+        return new BackendChoice(BackendKind.None, doctorThrew ? problem : NoKvm);
     }
 }
