@@ -99,6 +99,12 @@ describe('SandboxPage', () => {
     expect(wrapper.get('[data-status]').text()).toBe('Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).')
   })
 
+  it('says_what_to_run_when_the_microvm_root_image_is_missing', async () => {
+    const { wrapper } = await mountPage({ configured: true, reachable: true, imagePresent: false, isolation: 'microvm', warnings: [], problem: null })
+
+    expect(wrapper.get('[data-status]').text()).toBe('Connected, but the image the microVMs boot from is missing. Run sudo deploy/setup.sh again (see the README).')
+  })
+
   it('says_workspace_tools_are_off_when_the_sandbox_has_no_backend', async () => {
     // A sandbox with no KVM: it answers, runs no backend (no isolation, no image), and its one warning says why.
     const why = 'No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.'
@@ -110,7 +116,7 @@ describe('SandboxPage', () => {
   it('says_so_when_it_cannot_be_reached', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: false, imagePresent: false, warnings: [], problem: "The sandbox can't be reached." })
 
-    expect(wrapper.get('[data-status]').text()).toBe("Can't be reached: The sandbox can't be reached.")
+    expect(wrapper.get('[data-status]').text()).toBe("Can't be reached: The sandbox can't be reached. Run docker compose logs sandbox to see why.")
   })
 
   it('warnings_are_listed', async () => {
