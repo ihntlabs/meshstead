@@ -2,6 +2,5 @@
 # Caddy gets and renews its certificate for it, and sends the core the client's address in X-Forwarded-For and the scheme in
 # X-Forwarded-Proto, which the core trusts from Caddy's fixed address alone (Meshstead__Proxy__KnownProxies__0).
 {$MESHSTEAD_DOMAIN} {
-	encode zstd gzip
 	reverse_proxy core:8080
 }
