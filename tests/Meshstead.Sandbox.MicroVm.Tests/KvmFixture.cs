@@ -215,7 +215,7 @@ public sealed partial class KvmFixture : IAsyncLifetime
     /// <summary>The doctor's check 3: this process opens /dev/kvm read-write and KVM_GET_API_VERSION returns 12.</summary>
     private static Task<string?> ProbeAsync()
     {
-        const string NoKvm = "The sandbox can't use /dev/kvm. Run deploy/vm/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.";
+        const string NoKvm = "The sandbox can't use /dev/kvm. Run deploy/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.";
         if (!OperatingSystem.IsLinux() || !File.Exists("/dev/kvm")) return Task.FromResult<string?>("This computer has no /dev/kvm, so it cannot run microVMs.");
         try
         {

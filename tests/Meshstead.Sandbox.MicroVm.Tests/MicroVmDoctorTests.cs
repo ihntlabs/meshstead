@@ -84,6 +84,7 @@ public sealed class MicroVmDoctorTests : IDisposable
             Prefix = "msdoc-" + Guid.NewGuid().ToString("N")[..8],
             TotalMemoryMb = 1024,
             KvmGid = (int)HostStat.Of(device)!.Value.Gid,
+            KvmDevice = device,
         };
         var kit = new Kit { Settings = settings, Cgroup = Path.Combine(scratch, "cgroup"), Device = device, EngineFolder = Path.Combine(scratch, "engine") };
         Directory.CreateDirectory(kit.Bin, Private);
@@ -169,7 +170,12 @@ public sealed class MicroVmDoctorTests : IDisposable
                 MicroVmSettings.TooLong(Encoding.UTF8.GetByteCount(Path.Join(kit.Settings.EgressDirectory, "vm", new string('d', 90), "k", new string('0', 16), "sock", "v_3128")))),
             "a kvm gid the service was not given" => Break(() => (kit.RealKvm, kit.Settings.KvmGid) = (true, kit.Settings.KvmGid + 1),
                 KvmProbe.WrongGroup(HostStat.Of(kit.Device)!.Value.Gid)),
-            "no /dev/kvm" => Break(() => (kit.RealKvm, kit.Device) = (true, kit.Device + "-missing"), KvmProbe.Unusable),
+            // The device is checked first: with no VM folder either, the missing device is the answer.
+            "no /dev/kvm" => Break(() =>
+            {
+                (kit.RealKvm, kit.Device, kit.Settings.KvmDevice) = (true, kit.Device + "-missing", kit.Device + "-missing");
+                Directory.Delete(kit.Vm, recursive: true);
+            }, KvmProbe.Unusable),
             "a /dev/kvm of the wrong API version" => Break(() =>
             {
                 // A file the service may open read-write, in its own group, whose KVM_GET_API_VERSION fails: not KVM. The same file
@@ -247,8 +253,8 @@ public sealed class MicroVmDoctorTests : IDisposable
 
     /// <summary>
     /// The real doctor on a kit whose <c>versions.env</c> the service may not read (an exception its own catches do not name): the doctor lets
-    /// it through, and the backend choice turns it into a failed check: <c>auto</c> picks containers with a sentence, <c>microvm</c> refuses to
-    /// start with it, and no machine was booted either way.
+    /// it through, and the backend choice turns it into a failed check: <c>auto</c> (the device is there) and <c>microvm</c> refuse to
+    /// start with its sentence, and no machine was booted either way.
     /// </summary>
     [Fact]
     public async Task an_unreadable_pins_file_is_a_failed_check_for_the_choice_not_a_crash()
@@ -263,14 +269,13 @@ public sealed class MicroVmDoctorTests : IDisposable
             var doctor = new MicroVmDoctor(new Host(kit, launcher), engineFolder: kit.EngineFolder);
             await Should.ThrowAsync<UnauthorizedAccessException>(() => doctor.CheckAsync(kit.Settings, TestContext.Current.CancellationToken));
 
-            kit.Settings.Backend = SandboxSettings.BackendAuto;
-            var auto = await BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken);
-            auto.IsMicroVm.ShouldBeFalse();
-            auto.Reason.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ");
-
-            kit.Settings.Backend = SandboxSettings.BackendMicroVm;
-            (await Should.ThrowAsync<InvalidOperationException>(() => BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken)))
-                .Message.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ");
+            // The kit's device is there, so auto refuses to start as microvm does.
+            foreach (var backend in new[] { SandboxSettings.BackendAuto, SandboxSettings.BackendMicroVm })
+            {
+                kit.Settings.Backend = backend;
+                (await Should.ThrowAsync<InvalidOperationException>(() => BackendSelection.ChooseAsync(kit.Settings, doctor.CheckAsync, TestContext.Current.CancellationToken)))
+                    .Message.ShouldStartWith("The microVM checks stopped on an unexpected error (UnauthorizedAccessException: ", Case.Sensitive, backend);
+            }
             launcher.Spawns.ShouldBeEmpty();
         }
         finally

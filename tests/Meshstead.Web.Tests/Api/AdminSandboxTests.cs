@@ -219,7 +219,7 @@ public class AdminSandboxTests(MeshsteadFixture f) : IAsyncLifetime
         var before = await SandboxAsync(admin);
         (before.Isolation, before.IsolationReason, before.Machines).ShouldBe((null, null, null));
 
-        const string Reason = "microVMs are not set up on this computer. Run deploy/vm/setup.sh, which sets them up where this computer supports KVM.";
+        const string Reason = "microVMs are not set up on this computer. Run deploy/setup.sh, which sets them up where this computer supports KVM.";
         (f.Sandbox.Isolation, f.Sandbox.IsolationReason, f.Sandbox.Machines) = (SandboxIsolation.Containers, Reason, new RunningMachines(2, 4096));
         var containers = await SandboxAsync(admin);
         (containers.Isolation, containers.IsolationReason, containers.Machines).ShouldBe(("containers", Reason, new RunningState(2, 4096)));

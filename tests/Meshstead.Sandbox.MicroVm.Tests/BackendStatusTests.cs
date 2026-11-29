@@ -13,7 +13,7 @@ public sealed class BackendStatusTests
     [Fact]
     public async Task the_status_names_isolation_and_machines()
     {
-        await using var rig = await VmRig.FakeAsync(new FakeLauncher(), TimeProvider.System, choice: new BackendChoice(true, BackendSelection.MicroVmChosen));
+        await using var rig = await VmRig.FakeAsync(new FakeLauncher(), TimeProvider.System, choice: new BackendChoice(BackendKind.MicroVm, BackendSelection.MicroVmChosen));
 
         var idle = await rig.Runner.StatusAsync(CancellationToken.None);
         idle.Protocol.ShouldBe(SandboxProtocol.Current);

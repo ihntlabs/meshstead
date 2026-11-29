@@ -16,7 +16,7 @@ public sealed record BoundsReport(string? Refusal, IReadOnlyList<string> Warning
 /// </summary>
 public static class ContainerBounds
 {
-    public const string NoRoom = "The sandbox service's memory cap leaves no room for its machines. Run deploy/vm/setup.sh, which sets it.";
+    public const string NoRoom = "The sandbox service's memory cap leaves no room for its machines. Run deploy/setup.sh, which sets it.";
     public const string NoCpuCap = "The sandbox service has no CPU cap, so its machines together can take every CPU of this computer.";
 
     /// <summary>The service's own memory beside its machines', in MiB, which the container's cap must leave above the total.</summary>

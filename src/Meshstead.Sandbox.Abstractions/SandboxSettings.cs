@@ -58,6 +58,11 @@ public sealed class SandboxSettings
     /// <c>MESHSTEAD_KVM_GID</c>, in the microVM override only). 0: not given, and the microVM backend does not start.
     /// </summary>
     public int KvmGid { get; set; }
+    /// <summary>
+    /// The KVM device as the service sees it. Under <c>auto</c>, a device that is not there means no KVM here: the service runs no
+    /// backend (workspace tools are off) instead of refusing to start. A setting only so a test can point it elsewhere.
+    /// </summary>
+    public string KvmDevice { get; set; } = "/dev/kvm";
     public string Prefix { get; set; } = "meshstead-ws";
     public int IdleSeconds { get; set; } = 300;
     /// <summary>

@@ -26,16 +26,32 @@ public sealed class BackendRegistrationTests
         Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, "the microVM backend needs no engine endpoint");
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("--Sandbox:Backend=containers")]
-    [InlineData("--Sandbox:Backend=auto")]
-    public void anything_else_builds_the_container_runner(string backend)
+    [Fact]
+    public void containers_builds_the_container_runner()
     {
-        using var app = SandboxHost.CreateBuilder(Args([.. (backend.Length > 0 ? new[] { backend } : []), "--Sandbox:Endpoint=unix:///nowhere/podman.sock"])).Build();
+        using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=containers", "--Sandbox:Endpoint=unix:///nowhere/podman.sock")).Build();
 
         app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.Containers.ContainerSandboxRunner>();
         app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<ContainerEgressPlacement>();
+    }
+
+    /// <summary>
+    /// <c>auto</c> (the default) on a host that does not give the sandbox <c>/dev/kvm</c>: the runner that runs nothing, a placement that
+    /// makes no socket, and no engine, idle reaper or backup scheduler.
+    /// </summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("--Sandbox:Backend=auto")]
+    public void no_kvm_builds_no_backend(string backend)
+    {
+        using var app = SandboxHost.CreateBuilder(Args([.. (backend.Length > 0 ? new[] { backend } : []), "--Sandbox:KvmDevice=/nowhere/kvm"])).Build();
+
+        app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<NoBackendRunner>();
+        app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<NoEgressPlacement>();
+        app.Services.GetService<IDockerClient>().ShouldBeNull("no backend was given an engine client");
+        app.Services.GetService<SandboxRunner>().ShouldBeNull();
+        app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(h => h.GetType().Name).ShouldNotContain(n => n == nameof(IdleReaper) || n == "BackupScheduler");
+        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, "no backend needs no engine endpoint");
     }
 
     /// <summary>

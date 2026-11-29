@@ -12,10 +12,10 @@ namespace Meshstead.Sandbox.MicroVm;
 public static partial class KvmProbe
 {
     public const string Device = "/dev/kvm";
-    public const string Unusable = "The sandbox can't use /dev/kvm. Run deploy/vm/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.";
+    public const string Unusable = "The sandbox can't use /dev/kvm. Run deploy/setup.sh, which gives the sandbox service /dev/kvm and the kvm group.";
 
     public static string WrongGroup(long gid) =>
-        $"/dev/kvm belongs to group {gid.ToString(CultureInfo.InvariantCulture)}, which the sandbox service was not given. Run deploy/vm/setup.sh again.";
+        $"/dev/kvm belongs to group {gid.ToString(CultureInfo.InvariantCulture)}, which the sandbox service was not given. Run deploy/setup.sh again.";
 
     /// <summary>Null when this process can run microVMs; otherwise the first failing check's sentence.</summary>
     public static string? Check(int kvmGid, string device = Device)

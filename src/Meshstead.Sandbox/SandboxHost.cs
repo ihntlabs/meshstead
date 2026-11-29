@@ -17,7 +17,7 @@ public static class SandboxHost
     /// <summary>
     /// The service as deployed, with <paramref name="doctor"/> deciding whether microVMs can run here (<see cref="BackendSelection"/>):
     /// asked once, here, before anything is built, and only when <c>Sandbox:Backend</c> wants microVMs. <c>microvm</c> with a failing
-    /// check throws its sentence, which ends the start.
+    /// check throws its sentence, which ends the start, and so does <c>auto</c> where the sandbox has <c>/dev/kvm</c>.
     /// </summary>
     internal static WebApplicationBuilder CreateBuilder(string[] args, Func<SandboxSettings, CancellationToken, Task<string?>> doctor)
     {
@@ -26,12 +26,18 @@ public static class SandboxHost
             chosen = BackendSelection.ChooseAsync(settings, doctor, CancellationToken.None).GetAwaiter().GetResult());
     }
 
-    /// <summary>The backend's runner, as the choice names it: the microVM one or the container one.</summary>
+    /// <summary>The backend's runner, as the choice names it: the microVM one, the container one, or none.</summary>
     private static void AddRunner(WebApplicationBuilder builder, BackendChoice choice)
     {
         builder.Services.AddSingleton(choice);
-        if (choice.IsMicroVm) AddMicroVmRunner(builder);
-        else AddEngineRunner(builder);
+        switch (choice.Kind)
+        {
+            case BackendKind.MicroVm: AddMicroVmRunner(builder); break;
+            case BackendKind.Containers: AddEngineRunner(builder); break;
+            // No backend: a runner whose status says why, and no engine, idle reaper or backup scheduler. The API refuses every
+            // workspace route with the reason (SandboxApi), so nothing is run.
+            default: builder.Services.AddSingleton<ISandboxRunner>(new NoBackendRunner(choice.Reason)); break;
+        }
     }
 
     /// <summary>A test host passes its own runner; nothing that needs the engine is registered then.</summary>
@@ -44,7 +50,7 @@ public static class SandboxHost
         // The backend: the choice when there is one (the doctor's), else what the setting says (a test host with its own runner).
         var configured = new SandboxSettings();
         builder.Configuration.GetSection(SandboxSettings.Section).Bind(configured);
-        var microVm = choose?.Invoke(configured).IsMicroVm ?? configured.IsMicroVm;
+        var kind = choose?.Invoke(configured).Kind ?? (configured.IsMicroVm ? BackendKind.MicroVm : BackendKind.Containers);
         builder.Services.AddOptions<SandboxSettings>()
             .Bind(builder.Configuration.GetSection(SandboxSettings.Section))
             .Validate(s => s.Token is { Length: >= SandboxSettings.MinTokenLength },
@@ -58,13 +64,21 @@ public static class SandboxHost
         // The egress settings (EgressSettings) stop the start too, each with a sentence naming it; then each workspace's network socket.
         builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
-        // Where the sockets are made is the backend's: in each microVM's own folder, or in a folder per key that Podman binds.
-        if (microVm)
+        // Where the sockets are made is the backend's: in each microVM's own folder, or in a folder per key that Podman binds; with no
+        // backend, nowhere.
+        switch (kind)
         {
-            builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
-            builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+            case BackendKind.MicroVm:
+                builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
+                builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+                break;
+            case BackendKind.Containers:
+                builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+                break;
+            default:
+                builder.Services.TryAddSingleton<IEgressPlacement>(sp => new NoEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
+                break;
         }
-        else builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
         builder.Services.AddSingleton(sp => new EgressSockets(sp.GetRequiredService<IOptions<SandboxSettings>>(), sp.GetRequiredService<IEgressPlacement>(),
             sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<EgressSockets>>()));
         builder.Services.AddHostedService(sp => sp.GetRequiredService<EgressSockets>());

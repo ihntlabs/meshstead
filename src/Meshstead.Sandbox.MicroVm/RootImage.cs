@@ -23,7 +23,7 @@ public sealed record RootImage(string ImageId, string PathVariable, bool Contain
     /// <summary>The guest runs compose stacks on its own network (label <c>meshstead.guest-compose=1</c>, deploy/vm/guest-root.Dockerfile).</summary>
     public bool Compose { get; init; }
 
-    public const string Outdated = "The runtime image is older than this sandbox; run deploy/build-runtime.sh.";
+    public const string Outdated = "The runtime image is older than this sandbox; run deploy/setup.sh.";
 
     private const int MaxBytes = 1 << 20;
 

@@ -214,6 +214,16 @@ public class SandboxClientTests
         ex.Message.ShouldBe("The sandbox refused the request. " + Title);
     }
 
+    /// <summary>A sandbox with no backend answers 503 with its sentence; the agent's tool result carries it as it is.</summary>
+    [Fact]
+    public async Task a_503_with_an_error_carries_the_sandboxes_sentence()
+    {
+        const string Sentence = "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.";
+        var client = Client(Answering(_ => Json(HttpStatusCode.ServiceUnavailable, new { error = Sentence })));
+        var ex = await Should.ThrowAsync<SandboxUnavailableException>(() => client.RunAsync(Workspace, Run(), default));
+        ex.Message.ShouldBe(Sentence);
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.InternalServerError)]
     [InlineData(HttpStatusCode.Unauthorized)]

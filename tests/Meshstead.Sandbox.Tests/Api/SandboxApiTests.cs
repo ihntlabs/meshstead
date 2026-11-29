@@ -1356,6 +1356,28 @@ public class SandboxApiTests
         (status!.Isolation, status.IsolationReason, status.Machines).ShouldBe(("microvm", "Every microVM check passed on this computer.", new RunningMachines(2, 4096)));
     }
 
+    /// <summary>
+    /// The service as built on a host that does not give it <c>/dev/kvm</c> (<c>auto</c>): its status says why there are no workspace tools,
+    /// with no image, and a run is answered 503 with the same sentence.
+    /// </summary>
+    [Fact]
+    public async Task with_no_backend_status_says_why_and_a_run_is_refused()
+    {
+        const string NoKvm = "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.";
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=auto", "--Sandbox:KvmDevice=/nowhere/kvm"],
+            (_, _) => Task.FromResult<string?>("The sandbox can't use /dev/kvm. Run deploy/setup.sh, which gives the sandbox service /dev/kvm and the kvm group."));
+        builder.Logging.ClearProviders();
+        await using var host = await AlbaHost.For(builder, SandboxHost.Configure);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        status!.Warnings.ShouldContain(NoKvm);
+        (status.ImagePresent, status.Isolation, status.Protocol).ShouldBe((false, null, SandboxProtocol.Current));
+
+        using var run = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10));
+        run.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
+        (await run.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().ShouldBe(NoKvm);
+    }
+
     [Fact]
     public async Task the_new_routes_reach_the_runner_and_answer()
     {
