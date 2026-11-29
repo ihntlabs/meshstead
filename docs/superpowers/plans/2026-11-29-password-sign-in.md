@@ -46,8 +46,8 @@
   with no hash, or a locked login) and no early return before it. Name over 64 or password over 128 characters: the same 401 without
   hashing (length says nothing about an account).
 - "Signed out everywhere else": a new security stamp (old cookies refused within the 1-minute interval) and the person's open chat
-  connections aborted (`ConnectionRegistry` keeps each connection's `HubCallerContext`; `AbortPerson(Guid)`), except none is spared:
-  the person's own new sign-in reconnects.
+  connections aborted (`ConnectionRegistry` keeps each connection's `HubCallerContext`; `AbortPerson(Guid)`), all of them: the
+  person's own new session reconnects with its new cookie.
 - The passkey sign-in keeps everything `PasskeySignInAsync` does except the lockout check: `CanSignInAsync`, a failed
   `AddOrUpdatePasskeyAsync` refuses (401), and the cookie stays non-persistent as today.
 - `PasswordsAllowed.For(HttpContext) => true` is checked first by every password route (404 when false): SSO's later switch.
