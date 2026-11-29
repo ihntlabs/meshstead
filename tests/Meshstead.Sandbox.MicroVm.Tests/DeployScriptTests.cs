@@ -390,6 +390,7 @@ public sealed class DeployScriptTests : IDisposable
         Value(s, "MESHSTEAD_DOMAIN").ShouldBe("m.example.org");
         Value(s, "Meshstead__PublicUrl").ShouldBe("https://m.example.org");
         Value(s, "Meshstead__Proxy__KnownProxies__0").ShouldBe("172.30.80.2");
+        Value(s, "MESHSTEAD_CORE_PUBLISH").ShouldBe("127.0.0.1:8780", "with Caddy in front, the core's plain port stays on this computer");
     }
 
     /// <summary>On a re-run, 80 and 443 are held by this project's own Caddy: that is not a busy port.</summary>

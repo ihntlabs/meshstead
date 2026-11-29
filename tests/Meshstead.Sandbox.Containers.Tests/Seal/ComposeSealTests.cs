@@ -158,13 +158,13 @@ public sealed class ComposeSealTests
     }
 
     /// <summary>
-    /// Only the core publishes a port, and only 8080 (as 8780 on the machine): its egress listener (8091) and the sandbox's API are reached
-    /// over the internal networks only, so nothing outside the machine reaches either.
+    /// Only the core publishes a port, and only 8080 (as 8780 on the machine, or MESHSTEAD_CORE_PUBLISH's address and port): its egress
+    /// listener (8091) and the sandbox's API are reached over the internal networks only, so nothing outside the machine reaches either.
     /// </summary>
     [Fact]
     public void the_core_publishes_8080_only()
     {
-        _compose.Sequence("core", "ports").ShouldBe(["8780:8080"]);
+        _compose.Sequence("core", "ports").ShouldBe(["${MESHSTEAD_CORE_PUBLISH:-8780}:8080"]);
         _compose.ServiceNames.Where(s => s != "core" && _compose.Service(s).Children.ContainsKey("ports")).ShouldBeEmpty();
         _compose.ServiceNames.Where(s => _compose.Service(s).Children.ContainsKey("expose")).ShouldBeEmpty();
     }

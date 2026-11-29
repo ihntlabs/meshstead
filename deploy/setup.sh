@@ -14,9 +14,10 @@
 #   2. deploy/.env, made from .env.example when missing, the sudo user's, mode 0600 (deploy/ 0700). A value already set is never
 #      replaced, except MESHSTEAD_KVM_GID when /dev/kvm's group changed. Written when unset: the three secrets (openssl rand -hex 32),
 #      the public URL, the host's addresses (hostname -I), the sandbox's number (10002) and folder (/var/lib/meshstead/sandbox, or an
-#      older install's MESHSTEAD_EGRESS_DIR), the engine, with --domain the domain and Caddy as the known proxy, and with KVM the kvm
-#      group and the machines' memory, CPUs and limit. COMPOSE_FILE is reconciled: compose.yaml, compose.microvm.yaml exactly when KVM
-#      is usable, compose.https.yaml when a domain is set, then the operator's own entries in their order;
+#      older install's MESHSTEAD_EGRESS_DIR), the engine, with --domain the domain, Caddy as the known proxy and the core's port on
+#      127.0.0.1 alone (MESHSTEAD_CORE_PUBLISH), and with KVM the kvm group and the machines' memory, CPUs and limit. COMPOSE_FILE
+#      is reconciled: compose.yaml, compose.microvm.yaml exactly when KVM is usable, compose.https.yaml when a domain is set, then
+#      the operator's own entries in their order;
 #   3. the secrets key: deploy/keys.sh init when there is none (it prints the recovery key, once, straight to this terminal);
 #   4. the sandbox's folder, made by root and given to the sandbox's number, and its vm/ tree, made by that number itself;
 #   5. the images: docker compose build (core, sandbox) and, with KVM, the microVMs' root image (deploy/vm/build-images.sh);
@@ -203,6 +204,9 @@ if [ -n "$domain" ]; then
   if [ -z "$known" ]; then set_var Meshstead__Proxy__KnownProxies__0 "$proxy_ip"
   elif [ "$known" != "$proxy_ip" ]; then kept+=("Meshstead__Proxy__KnownProxies__0 stays $known (Caddy is $proxy_ip: set it there, or add it as the next KnownProxies entry)")
   fi
+  # With Caddy in front, the core's plain port is this computer's alone.
+  [ -n "$(get MESHSTEAD_CORE_PUBLISH)" ] || set_var MESHSTEAD_CORE_PUBLISH 127.0.0.1:8780
+  core_publish=$(get MESHSTEAD_CORE_PUBLISH)
 fi
 
 if [ "$kvm_ok" = 1 ]; then
@@ -327,7 +331,7 @@ fi
 if [ "$kvm_ok" = 1 ]; then echo "  Workspaces: microVMs ($kvm, group $kvm_gid)."
 else echo "  Workspaces: off. $kvm_why, so workspace tools are off; Meshstead runs everything else. Run setup again once KVM works."
 fi
-if [ -n "$domain" ]; then echo "  HTTPS: Caddy, for $domain, on ports 80 and 443."
+if [ -n "$domain" ]; then echo "  HTTPS: Caddy, for $domain, on ports 80 and 443; the core's plain port is published at $core_publish."
 else echo "  HTTPS: yours to put in front of port 8780 (a proxy, or tailscale serve); --domain <name> adds Caddy instead."
 fi
 if [ "$build" = 1 ]; then echo "  Images: built."; else echo "  Images: not built (--no-build)."; fi

@@ -149,10 +149,12 @@ see "The container backend (frozen)" under "The sandbox".
 - `sudo deploy/setup.sh --domain meshstead.example.org` adds `compose.https.yaml`: Caddy in front of the core, on ports 80 and 443
   (which must be free), with a certificate it gets and renews itself for that name. The name must already point at this computer. Setup
   sets `MESHSTEAD_DOMAIN`, the public address, and `Meshstead__Proxy__KnownProxies__0` (Caddy's fixed address on its own network,
-  `MESHSTEAD_HTTPS_PROXY_IP`, 172.30.80.2 unless set), so the core trusts the forwarded headers from Caddy alone.
+  `MESHSTEAD_HTTPS_PROXY_IP`, 172.30.80.2 unless set), so the core trusts the forwarded headers from Caddy alone. It also sets
+  `MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780`, so the core's plain-HTTP port answers only on this computer, never beside the HTTPS one
+  (`curl localhost:8780/health` and the setup link still work).
 - Your own reverse proxy (Traefik, nginx, another host's Caddy): run setup with `--url https://<your address>`, point the proxy at
-  port 8780, and set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the address the proxy connects from. The core still
-  publishes 8780 with `--domain` too, so a proxy that is already there keeps working.
+  port 8780, and set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the address the proxy connects from. Without
+  `--domain`, the core is published on port 8780 on every interface, so a proxy on another host reaches it.
 - `tailscale serve` on a private network with no public domain: in front of port 8780 it should give HTTPS with the computer's
   Tailscale name, but this route has not been tried. Which address the core should trust for it (`Meshstead__Proxy__KnownProxies__0`) is
   not yet known.

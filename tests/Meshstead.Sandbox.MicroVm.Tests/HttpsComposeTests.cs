@@ -6,8 +6,8 @@ namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
 /// <c>deploy/compose.https.yaml</c> and <c>deploy/Caddyfile</c>: Caddy in front of the core, on a network of its own at a fixed address
-/// (the core's known proxy), publishing 80 and 443. The core keeps its own 8780, so a proxy that is already there (a Traefik on
-/// another host) goes on working.
+/// (the core's known proxy), publishing 80 and 443. With it, the core's 8780 is published on 127.0.0.1 alone (setup --domain writes
+/// MESHSTEAD_CORE_PUBLISH); without that value it is published as before, for a proxy that is already there (a Traefik on another host).
 /// </summary>
 public sealed partial class HttpsComposeTests
 {
@@ -25,14 +25,27 @@ public sealed partial class HttpsComposeTests
     }
 
     [Fact]
-    public void the_https_file_publishes_80_and_443_from_caddy_and_core_keeps_8780()
+    public void the_https_file_publishes_80_and_443_from_caddy_and_core_only_on_localhost()
     {
         _services.Children.Keys.Select(k => ((YamlScalarNode)k).Value).ShouldBe(["caddy", "core"], ignoreOrder: true);
         var caddy = (YamlMappingNode)_services.Children["caddy"];
         ((YamlSequenceNode)caddy.Children["ports"]).Children.Select(p => ((YamlScalarNode)p).Value).ShouldBe(["80:80", "443:443"]);
-        // The core is neither unpublished nor republished here: the default file's 8780 stays, as it merges.
+        // The core's port is the default file's, narrowed by a value (MESHSTEAD_CORE_PUBLISH), not by !reset, which Podman's Compose lacks.
         ((YamlMappingNode)_services.Children["core"]).Children.ContainsKey("ports").ShouldBeFalse();
         _text.ShouldNotContain("!reset");
+
+        Assert.SkipUnless(ComposeConfig.Available, "docker compose is not installed.");
+        CorePort(ComposeConfig.StubEnv + "\nMESHSTEAD_CORE_PUBLISH=127.0.0.1:8780").ShouldBe("127.0.0.1:8780:8080");
+        CorePort(ComposeConfig.StubEnv).ShouldBe("*:8780:8080", "without the value the core is published as before");
+    }
+
+    /// <summary>The core's one published port, rendered with compose.https.yaml, as host address (* for every interface), port and target.</summary>
+    private static string CorePort(string env)
+    {
+        var port = ComposeConfig.Render(Deploy, ["compose.yaml", "compose.https.yaml"], env)
+            .GetProperty("services").GetProperty("core").GetProperty("ports").EnumerateArray().ShouldHaveSingleItem();
+        var host = port.TryGetProperty("host_ip", out var ip) ? ip.GetString() : "*";
+        return $"{host}:{port.GetProperty("published").GetString()}:{port.GetProperty("target").GetInt32()}";
     }
 
     [Fact]

@@ -26,7 +26,9 @@ services:
     # dotnet as PID 1 ignores its own abort: a failed start would spin instead of exiting and being restarted.
     init: true
     ports:
-      - "8780:8080"
+      # 8780 on every interface, for a proxy on another host (Traefik); with compose.https.yaml, setup --domain writes
+      # MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780, so only Caddy (and this computer) reach the plain port.
+      - "${MESHSTEAD_CORE_PUBLISH:-8780}:8080"
     read_only: true
     tmpfs:
       - /tmp
