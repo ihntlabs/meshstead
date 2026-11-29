@@ -135,8 +135,8 @@ not an option (it breaks goal 2). The plan says which route, from the spike.
 - `compose.https.yaml` (new, opt-in, owner's choice): Caddy in front of `core`, publishing 80 and 443, getting a Let's Encrypt
   certificate for one domain itself. Setup adds it to `COMPOSE_FILE` when run with `--domain <name>` (or when asked and given a domain),
   sets `Meshstead__PublicUrl` to `https://<name>` and the proxy's address in `Meshstead__Proxy__KnownProxies__0` (Caddy's fixed address
-  on the compose network), and checks that ports 80 and 443 are free. Without it, `core` stays on `localhost:8780` for an existing
-  proxy. Passkeys need HTTPS everywhere but `http://localhost`, so the README says plainly: a domain with this file, your own proxy,
+  on the compose network), and checks that ports 80 and 443 are free. Without it, `core` stays published on port 8780 as today, for an existing
+  proxy (APPSVR2's Traefik dials `10.0.0.11:8780`). Passkeys need HTTPS everywhere but `http://localhost`, so the README says plainly: a domain with this file, your own proxy,
   or `tailscale serve` for a private network with no public domain (the route given for a home server).
 
 ### Settings
