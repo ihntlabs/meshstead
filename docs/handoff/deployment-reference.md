@@ -6,10 +6,8 @@ and what you saw afterwards. Anything destructive beyond the routine below, or a
 
 **Layout note (2026-11-29).** The code now installs with `sudo deploy/setup.sh` and `docker compose up -d` (README, "Install"): no host
 account, no host Podman, no boot unit; the sandbox's data folder is `MESHSTEAD_SANDBOX_DIR` (this install's `MESHSTEAD_EGRESS_DIR`
-is the same folder under its old name, and setup writes the new name from it). This host still runs the old layout until the owner merges and Task 8 of the simple-install plan
-(`docs/superpowers/plans/2026-11-28-simple-install.md`) moves it: the sandbox account, its Podman and the boot unit under "The
-install" exist until then. The routine below is written for the layout after that move. The first deploy of it follows Task 8's own
-steps (back up `.env`, run `sudo deploy/setup.sh`, compare the old and new `.env` without printing a value), not step 4 alone.
+is the same folder under its old name, and setup writes the new name from it). This host moved to it in deploy 37 (2026-11-29, `roadmap.md`, "Live"): the boot unit is gone; the sandbox account and its Podman
+are still there, holding only the rollback images of the old layout. The routine below is written for this layout.
 
 ## The install
 

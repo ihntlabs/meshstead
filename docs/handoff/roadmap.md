@@ -97,8 +97,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    then be approved by a person, and branch rules can stop it and not the person) and people can sign in instead of making a token.
    Working as the person stays the default. Open: who may use an agent's own identity in a shared room. Not checked against GitHub.
 2. T12: containers inside a VM: BUILT 2026-11-27 (branch `design/t12-nested-containers`; spec `2026-11-27-containers-in-microvms-design.md`, plan of the same date). Every microVM workspace with sudo runs containers: the overlay store on folders of the layer disk, `docker` as Podman, and compose files as written through `deploy/vm/meshstead-compose` (podman-compose 1.3.0 patched in process: every service on the machine's network, its names on 127.0.0.1, no pods, healthchecks run while compose runs). Left for later: containers in a room without root (its root is nosuid, so newuidmap has no capability), and real container networks with `-p` (a guest kernel with a bridge and netfilter: Debian's cloud kernel, not tried).
-3. BUILT 2026-11-29 (branch `design/simple-install`; spec `2026-11-28-simple-install-design.md`, plan of the same date), not yet merged or
-   deployed: the simple install. `sudo deploy/setup.sh` (safe to run again: secrets, the sandbox's number and folder, KVM, the images, the secrets
+3. DEPLOYED 2026-11-29 (PR #237, deploy 37; spec `2026-11-28-simple-install-design.md`, plan of the same date): the simple install. `sudo deploy/setup.sh` (safe to run again: secrets, the sandbox's number and folder, KVM, the images, the secrets
    key), then `docker compose up -d`; no host account, host Podman, cgroup delegation or boot unit. microVMs by default (T14): `auto`
    runs them where the sandbox is given KVM and otherwise runs no backend, and Admin says why; it never falls back to containers.
    The container backend is frozen behind `compose.containers.yaml`. HTTPS by `--domain` (`compose.https.yaml`, Caddy), your own proxy
@@ -175,6 +174,22 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 ## Live
 
 Updated at each deploy by whoever deploys.
+
+- 2026-11-29 deploy 37: revision `c40d82d` (the simple install, PR #237): this host moved to the new layout. Gate: the tree is
+  `9b9f061`'s; every suite was green on `4859ab7` (PR #237) and after it only scripts, Vue and tests changed, re-run green (the deploy
+  classes 57/58 with shellcheck clean by hand, Vue 803/803). Core, sandbox and `sudo deploy/setup.sh` (runtime, guest and microVM root
+  images in Docker; new `root.img`, 2308 MiB); `.env` per key against `deploy/.env.bak-be34bfb`: only `MESHSTEAD_ENGINE` and
+  `MESHSTEAD_SANDBOX_DIR` added, 28 the same. The boot unit is disabled and removed (copy `~/rollback/meshstead-sandbox-up.service.be34bfb`);
+  both containers restart `unless-stopped`; not rebooted. Rollback: `meshstead:be34bfb`, `meshstead-sandbox:be34bfb`,
+  `localhost/meshstead-sandbox-runtime:be34bfb` and `localhost/meshstead-guest-root:be34bfb` in the sandbox account's Podman,
+  `~/rollback/vm-shared-be34bfb` (the old `root.img` and binaries), `~/rollback/porchlight-be34bfb`,
+  `backups/meshstead-pre-c40d82d.dump` (354 entries). Checked: `/` and `/healthz` 200, `/api/rooms`, `/api/jobs` and
+  `/api/admin/sandbox` 401, restarts 0 on all three, dead letters 0, people 4 and rooms 7, jobs-tick started, no core errors;
+  sandbox `Seccomp: 2`, PID 1 the dotnet process, `/dev/kvm` present, no `/run/podman`; status `isolation: microvm` ("Every microVM
+  check passed"), image present, no warnings, last night's backups 5 copied; a throwaway workspace ran a command (`gh` 2.105.0) and its
+  network was refused `NoCommand` by the core, as it is for a run the core did not start (a chat turn's network not tried).
+  **Found:** setup said `jeff cannot use /var/run/docker.sock without sudo` though jeff is in `docker`: under `setpriv --init-groups`,
+  `/usr/bin/test -w` on the socket fails where the shell's builtin passes. Wrong advice only; a follow-up.
 
 - 2026-11-28 deploy 36: revision `9439f56` (roadmap items 7 and 8, PR #231; containers in microVMs, PR #232; nightly workspace
   backups and the undo history list, PR #233; the time-zone bind under the compose seal, PR #234). Core, sandbox and the microVM
