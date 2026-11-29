@@ -33,6 +33,9 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends e2fsprogs zstd \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=build /app .
+# The base image's /etc/localtime is a symlink naming UTC: compose's bind of the host's file would land on the file it points to, and .NET
+# takes the zone from the symlink's name, so the nightly backups would run at their hour in UTC. Without it the bind lands here instead.
+RUN rm -f /etc/localtime
 # Compose runs it as the host user that owns the Podman socket; `app` is only the default.
 USER app
 ENV ASPNETCORE_ENVIRONMENT=Production \
