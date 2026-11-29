@@ -86,7 +86,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    on the host, which cloud-hypervisor does not need to run, so changing the VM tool would not remove them; microsandbox's own
    process has no confinement, and about 2,000 of our lines would go, not 5,000. Undo was equal, large writes 3 to 4 times slower.
    Not tested: a clean-VM install, Docker and its AppArmor profile, macOS, Windows. (Kata and gVisor were tried 2026-11-17 to 19.)
-1. DEPLOYED 2026-11-24 (PR #193, deploy 20): `gh` in the workspace, protocol 7. Left: the real-GitHub run the plan lists, owner and agent together. Below is what was decided.
+1. DONE: `gh` in the workspace, protocol 7 (PR #193, deploy 20). Proven on real GitHub: the owner's agent Scout opened a pull request for him (owner, 2026-11-28). Below is what was decided.
    The GitHub loop: open a pull request, read its checks, a commit identity, and a clear message when GitHub is not connected.
    Agents should not be limited in what they can do there (owner): the direction is `gh` in the workspace with the core signing its
    requests, not a few fixed tools. Found before the design: GitHub lists the Checks API as a gap of fine-grained tokens (Actions
@@ -190,6 +190,12 @@ Updated at each deploy by whoever deploys.
   read-only. **Found live:** the sandbox logged `Workspace backups run nightly at 03:30 (UTC)`. The base image's `/etc/localtime`
   is a symlink naming UTC, so the bind landed on the file it points to and .NET answered UTC (a probe container confirmed it):
   the first night would have run at 22:30 local. Fixed in the next PR (the image removes its own `/etc/localtime`).
+- 2026-11-28 deploy 36b: revision `be34bfb` (the sandbox image removes its own `/etc/localtime`, PR #235). Sandbox only: image
+  rebuilt and the sandbox recreated (ending the machines running then); core and the microVM root unchanged. Containers 464/470 (6
+  skipped) on the fix. Rollback: `meshstead-sandbox:9439f56` (core tagged `meshstead:9439f56` too). Checked: a throwaway container
+  of the new image with the same bind reports `America/New_York`, -05:00 in January and -04:00 in July; the sandbox logs
+  `Workspace backups run nightly at 03:30 (America/New_York)`; `/` and `/healthz` 200, `/api/rooms` and `/api/admin/sandbox` 401,
+  restarts 0 on all three, `Seccomp: 2`, no `fail`/`crit` lines. The first night runs at 03:30 on 2026-11-29; not yet seen.
 
 - 2026-11-26 deploy 27: revision `c3a9555` (off the record, PR #212; learned memory, PR #213), deployed by the Gemini/antigravity
   session; its suites and checks were not recorded here. Afterwards (Claude): `deploy/.env` gained a `halo` provider
