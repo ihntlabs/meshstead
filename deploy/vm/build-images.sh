@@ -8,7 +8,11 @@
 #   3. the guest image on it (meshstead-guest-root:local, deploy/vm/guest-root.Dockerfile);
 #   4. the root image's builder (meshstead-root-builder:local, deploy/vm/root-image.Dockerfile), from `save` of the guest image;
 #   5. root.img and root.json copied out of the builder by a container with no network, running as the sandbox's number, into
-#      <sandbox-dir>/vm/shared (as .partial, then renamed: a running VM keeps the old file open). The builder is then removed.
+#      <sandbox-dir>/vm/shared (as .partial, then renamed: a running VM keeps the old file open). The builder is then removed,
+#      whether the build finished or not.
+# One build at a time: deploy/setup.sh's lock (the deploy folder, flock), taken here when run alone. Under it, the work folders an
+# earlier run left (killed, say: meshstead-build.<install>.* in /var/tmp,
+# meshstead-stage.<install>.* in $TMPDIR) are removed first.
 # The engine is MESHSTEAD_ENGINE (docker, the default, or podman: only the CLI changes). The sandbox's number is
 # MESHSTEAD_SANDBOX_UID:MESHSTEAD_SANDBOX_GID (default 10002:10002); it needs no account, so it is taken with setpriv, never sudo.
 # Every build uses the legacy builder (DOCKER_BUILDKIT=0): nothing here needs buildx.
@@ -41,13 +45,24 @@ deploy=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 repo=$(cd "$deploy/.." && pwd)
 vm=$sandbox/vm
 cd /
+if [ "${MESHSTEAD_SETUP_LOCKED:-}" != 1 ]; then
+  exec 9<"$deploy"
+  flock -n 9 || die "deploy/setup.sh or another build-images.sh is running for this install; wait for it to finish and run this again"
+fi
 
 # work: root's build contexts. stage: what the sandbox's number runs (fetch.sh, versions.env, the --from files), which it can read.
 # work is in /var/tmp, not /tmp: it holds the guest image's archive (gigabytes), and /tmp is a tmpfs of half the RAM on Debian 13
 # and Fedora. /var/tmp is on disk on every distribution (FHS), and needs no folder of ours beside the sandbox's to exist.
-work=$(mktemp -d -p /var/tmp)
-stage=$(mktemp -d)
-trap 'rm -rf -- "$work" "$stage"' EXIT
+# Tests give another work root; the default is the real one.
+work_root=${MESHSTEAD_BUILD_TMP:-/var/tmp}
+# Named for this install (its deploy folder), so a second install on this computer never removes a build of the first's that is
+# running. The stage is given to the sandbox's number below, so a leftover one is that number's.
+tag=$(printf '%s' "$deploy" | sha256sum | cut -c1-8)
+find "$work_root" "${TMPDIR:-/tmp}" -maxdepth 1 \( -name "meshstead-build.$tag.*" -o -name "meshstead-stage.$tag.*" \) -type d \
+  \( -user "$EUID" -o -user "$uid" \) -exec rm -rf -- {} + 2>/dev/null || true
+work=$(mktemp -d -p "$work_root" "meshstead-build.$tag.XXXXXX")
+stage=$(mktemp -d -t "meshstead-stage.$tag.XXXXXX")
+trap 'rm -rf -- "$work" "$stage"; "$engine" image rm meshstead-root-builder:local >/dev/null 2>&1 || true' EXIT
 
 # 1. The pinned VMM and kernel (a no-op while their checksums match).
 mkdir "$stage/vm"
@@ -55,7 +70,7 @@ cp -- "$deploy/vm/fetch.sh" "$deploy/vm/versions.env" "$stage/vm/"
 if [ -n "$from" ]; then mkdir "$stage/from" && cp -R -- "$from/." "$stage/from/"; fi
 chmod -R go-rwx "$stage"
 chown -R "$uid:$gid" "$stage"
-setpriv --reuid="$uid" --regid="$gid" --clear-groups /bin/bash "$stage/vm/fetch.sh" "$vm" ${from:+--from "$stage/from"}
+setpriv --reuid="$uid" --regid="$gid" --clear-groups /bin/bash "$stage/vm/fetch.sh" "$vm" ${from:+--from "$stage/from"} 9<&-
 
 # 2. The runtime image, from exactly the files it reads (never deploy/.env).
 mkdir "$work/runtime"
@@ -81,6 +96,14 @@ env=$("$engine" image inspect --format '{{json .Config.Env}}' "$guest")
 mkdir "$work/root"
 cp -- "$deploy/vm/root-image.Dockerfile" "$deploy/vm/build-root.sh" "$work/root/"
 printf '{"imageId":"%s","labels":%s,"env":%s}\n' "$id" "$labels" "$env" > "$work/root/root.json"
+# Room for the guest image's archive, with a GiB to spare. Only the archive's: the engine's own store and the sandbox's folder,
+# if they run out, fail with the engine's error.
+size=$("$engine" image inspect --format '{{.Size}}' "$guest")
+[[ $size =~ ^[0-9]+$ ]] || die "unexpected image size for $guest: $size"
+need=$(( size + 1073741824 ))
+avail=$(df -B1 --output=avail -- "$work_root" | tail -n1 | tr -d ' ')
+[[ $avail =~ ^[0-9]+$ ]] || die "could not read the free space of $work_root: $avail"
+[ "$avail" -ge "$need" ] || die "$work_root has $(( avail / 1048576 )) MiB free, and the guest image's archive needs about $(( need / 1048576 )) MiB: free some and run this again"
 "$engine" save -o "$work/root/guest.tar" "$guest"
 "$engine" build -t meshstead-root-builder:local -f "$work/root/root-image.Dockerfile" "$work/root"
 rm -f -- "$work/root/guest.tar"
@@ -90,5 +113,4 @@ rm -f -- "$work/root/guest.tar"
   'umask 077 && cp /out/root.img /dest/root.img.partial && cp /out/root.json /dest/root.json.partial \
    && chmod 0600 /dest/root.img.partial /dest/root.json.partial && sync /dest/root.img.partial \
    && mv -f /dest/root.img.partial /dest/root.img && mv -f /dest/root.json.partial /dest/root.json'
-"$engine" image rm meshstead-root-builder:local >/dev/null
 echo "build-images.sh: $vm/shared/root.img from ${id:0:12}"

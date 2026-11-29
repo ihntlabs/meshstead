@@ -39,6 +39,7 @@ public sealed class DeployScriptTests : IDisposable
         public string Sandbox => Path.Combine(Root, "sandbox");
         public string Keys => Path.Combine(Root, "keys");
         public string Bin => Path.Combine(Root, "bin");
+        public string Tmp => Path.Combine(Root, "tmp");
         public string Calls => Path.Combine(Root, "calls.log");
         /// <summary>The folder each stand-in <c>podman</c> was run from, one line per call.</summary>
         public string Cwds => Calls + ".cwd";
@@ -67,6 +68,7 @@ public sealed class DeployScriptTests : IDisposable
         var root = Path.Combine(Path.GetTempPath(), "msdeploy-" + Guid.NewGuid().ToString("N")[..10]);
         _folders.Add(root);
         var s = new Scratch { Root = root };
+        Directory.CreateDirectory(s.Tmp);
         // The scripts under test, as they are in the repository.
         foreach (var script in new[] { "setup.sh", "env-file.sh", "containers/build-runtime.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
         {
@@ -91,6 +93,10 @@ public sealed class DeployScriptTests : IDisposable
             echo "$name $*" >> "$CALLS"
             [ "$name" = podman ] && pwd >> "$CALLS.cwd"
             case "$*" in
+              run\ *) [ ! -e "$CALLS.fail-run" ] || exit 1 ;;
+            esac
+            case "$*" in
+              *'{{.Size}}'*) echo "${FAKE_IMAGE_SIZE:-1000}" ;;
               *'{{.Id}}'*) echo sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
               *Labels*) echo '{}' ;;
               *Env*) echo '[]' ;;
@@ -149,6 +155,9 @@ public sealed class DeployScriptTests : IDisposable
         ["MESHSTEAD_SETUP_ARCH"] = "x86_64",
         ["MESHSTEAD_SETUP_SANDBOX_DIR"] = s.Sandbox,
         ["MESHSTEAD_KEY_DIR"] = s.Keys,
+        // build-images.sh's work folders, and every mktemp's, in the scratch.
+        ["MESHSTEAD_BUILD_TMP"] = s.Tmp,
+        ["TMPDIR"] = s.Tmp,
         ["SUDO_UID"] = Installer,
         ["SUDO_GID"] = Installer,
     };
@@ -850,6 +859,53 @@ public sealed class DeployScriptTests : IDisposable
         (await RunAsync(s, "vm/build-images.sh", Path.Combine(s.Root, "sandbox"))).ShouldSucceed("build-images.sh");
 
         s.CallLines.ShouldNotContain(l => l.StartsWith("podman", StringComparison.Ordinal));
+    }
+
+    /// <summary>Review Focus 3 (follow-ups): the guest image's archive needs its size and a GiB in the work folder; short of that, stop before saving.</summary>
+    [Fact]
+    public async Task build_images_stops_before_saving_when_the_work_folder_has_no_room()
+    {
+        var s = NewScratch();
+        Put(Path.Combine(s.Bin, "df"), "#!/bin/bash\necho '    Avail'\necho ' 1073741824'\n", executable: true);
+
+        var run = await Run.Async("/bin/bash", [Path.Combine(s.Deploy, "vm/build-images.sh"), s.Sandbox], TimeSpan.FromSeconds(60),
+            new Dictionary<string, string>(ScriptEnv(s)) { ["FAKE_IMAGE_SIZE"] = "3221225472" });
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain($"{s.Tmp} has 1024 MiB free");
+        run.Stderr.ShouldContain("needs about 4096 MiB");
+        s.CallLines.ShouldNotContain(l => l.StartsWith("docker save", StringComparison.Ordinal));
+    }
+
+    /// <summary>A build that fails after the builder image exists still removes it (the EXIT trap).</summary>
+    [Fact]
+    public async Task a_failed_build_removes_the_builder_image()
+    {
+        var s = NewScratch();
+        File.WriteAllText(s.Calls + ".fail-run", "");
+
+        var run = await RunAsync(s, "vm/build-images.sh", s.Sandbox);
+
+        run.Exit.ShouldNotBe(0);
+        s.CallLines.ShouldContain("docker image rm meshstead-root-builder:local");
+    }
+
+    /// <summary>Review Focus 3 (follow-ups): a killed build's work folder (named for this install) is removed by the next run; another install's is not.</summary>
+    [Fact]
+    public async Task old_work_folders_of_this_install_are_swept()
+    {
+        var s = NewScratch();
+        var tag = Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(s.Deploy)))[..8];
+        var mine = Path.Combine(s.Tmp, $"meshstead-build.{tag}.old");
+        var theirs = Path.Combine(s.Tmp, "meshstead-build.00000000.old");
+        Put(Path.Combine(mine, "guest.tar"), "x");
+        Put(Path.Combine(theirs, "guest.tar"), "x");
+
+        (await RunAsync(s, "vm/build-images.sh", s.Sandbox)).ShouldSucceed("build-images.sh");
+
+        Directory.Exists(mine).ShouldBeFalse("this install's old work folder was left");
+        Directory.Exists(theirs).ShouldBeTrue("another install's work folder was removed");
+        Directory.EnumerateDirectories(s.Tmp, "meshstead-*").ShouldBe([theirs], "this run left its own work folders");
     }
 
     // ---- containers/build-runtime.sh ----------------------------------------------------------------------------
