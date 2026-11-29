@@ -56,7 +56,7 @@ export PATH="$tmp/bin:$PATH"
 
 # A copy of the script beside no .env of the machine's own.
 mkdir -p "$tmp/deploy"
-cp "$root/deploy/keys.sh" "$tmp/deploy/"
+cp "$root/deploy/keys.sh" "$root/deploy/env-file.sh" "$tmp/deploy/"
 
 # <key dir or UNSET> <uid or UNSET> <args...>: runs the real script with stdin from $STDIN (empty unless set); its output
 # is in $tmp/out (stdout) and $tmp/err (stderr), and it returns the script's exit code.

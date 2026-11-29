@@ -76,22 +76,19 @@ else
   new_env=1
 fi
 
-# One value: the last KEY=value line, with one pair of surrounding quotes removed. The file is never executed.
-get() {
-  local v
-  v=$(sed -n "s/^$1=//p" "$work" | tail -n 1)
-  v=${v%$'\r'}
-  if [[ $v =~ ^\"(.*)\"$ || $v =~ ^\'(.*)\'$ ]]; then v=${BASH_REMATCH[1]}; fi
-  printf '%s' "$v"
-}
-# Sets a value, in place where its line is (every such line), else on a new line at the end. In bash alone: a secret never
+# One value, read as Compose reads it (deploy/env-file.sh: also "export KEY=value", "KEY = value" and a " # comment"; the
+# last line wins). The file is never executed.
+# shellcheck source-path=SCRIPTDIR source=env-file.sh
+. "$deploy/env-file.sh"
+get() { env_file_value "$work" "$1"; }
+# Sets a value, in place where its line is (every such line, in any shape get reads), else on a new line at the end. In bash alone: a secret never
 # becomes an argument of a process, which every user of this computer could read.
 written=()
 set_var() {
   local key=$1 value=$2 line found=0 out
   out=$(mktemp)
   while IFS= read -r line || [ -n "$line" ]; do
-    if [[ $line == "$key="* ]]; then printf '%s=%s\n' "$key" "$value"; found=1; else printf '%s\n' "$line"; fi
+    if env_file_is_line "$line" "$key"; then printf '%s=%s\n' "$key" "$value"; found=1; else printf '%s\n' "$line"; fi
   done < "$work" > "$out"
   [ "$found" = 1 ] || printf '%s=%s\n' "$key" "$value" >> "$out"
   cat -- "$out" > "$work"

@@ -60,7 +60,7 @@ run_script() {
 
 # A copy of the scripts beside no .env of the machine's own.
 mkdir -p "$tmp/deploy" "$tmp/home"
-cp "$root/deploy/backup.sh" "$root/deploy/backup-workspaces.sh" "$tmp/deploy/"
+cp "$root/deploy/backup.sh" "$root/deploy/env-file.sh" "$root/deploy/backup-workspaces.sh" "$tmp/deploy/"
 : > "$tmp/deploy/compose.yaml"
 
 # --- what is pruned, for 1, 14 and 365 days, and for a value with leading zeros -------------------------------------------

@@ -17,23 +17,10 @@ set -euo pipefail
 umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
 dir="${MESHSTEAD_BACKUP_DIR:-${PORCHLIGHT_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}}"
-# One setting from deploy/.env, the file compose reads: the last "KEY=value" line (also "export KEY=value" and "KEY = value"), an unquoted value cut at " #", one pair of
-# surrounding quotes removed. The file is never sourced, and only the keys asked for below are read.
-from_env_file() {
-  local key="$1" line value=""
-  [[ -r "$here/.env" ]] || return 0
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    if [[ "$line" =~ ^[[:space:]]*(export[[:space:]]+)?"$key"[[:space:]]*=[[:space:]]*(.*)$ ]]; then value="${BASH_REMATCH[2]}"; fi
-  done < "$here/.env"
-  value="${value%$'\r'}"
-  if [[ "$value" =~ ^\"([^\"]*)\"([[:space:]]+#.*)?[[:space:]]*$ || "$value" =~ ^\'([^\']*)\'([[:space:]]+#.*)?[[:space:]]*$ ]]; then
-    value="${BASH_REMATCH[1]}"
-  else
-    value="${value%%[[:space:]]#*}"
-    value="${value%"${value##*[![:space:]]}"}"
-  fi
-  printf '%s' "$value"
-}
+# One setting from deploy/.env, read as Compose reads it (deploy/env-file.sh). The file is never sourced.
+# shellcheck source-path=SCRIPTDIR source=env-file.sh
+. "$here/env-file.sh"
+from_env_file() { env_file_value "$here/.env" "$1"; }
 # The environment wins, then deploy/.env, which is where the app reads the same two settings from.
 offbox="${MESHSTEAD_BACKUP_OFFBOX:-${PORCHLIGHT_BACKUP_OFFBOX:-}}"
 [[ -n "$offbox" ]] || offbox="$(from_env_file MESHSTEAD_BACKUP_OFFBOX)"

@@ -68,7 +68,7 @@ public sealed class DeployScriptTests : IDisposable
         _folders.Add(root);
         var s = new Scratch { Root = root };
         // The scripts under test, as they are in the repository.
-        foreach (var script in new[] { "setup.sh", "containers/build-runtime.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
+        foreach (var script in new[] { "setup.sh", "env-file.sh", "containers/build-runtime.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
         {
             Put(Path.Combine(s.Deploy, script), File.ReadAllText(Path.Combine(Repo, "deploy", script)), executable: true);
         }
@@ -257,6 +257,25 @@ public sealed class DeployScriptTests : IDisposable
         Value(s, "Meshstead__PublicUrl").ShouldBe("https://b.example.org");
         Value(s, "MESHSTEAD_SANDBOX_MEMORY_MB").ShouldBe("3072");
         run.Stdout.ShouldContain("already as it should be");
+    }
+
+    /// <summary>
+    /// <c>.env</c> is read as Compose reads it: an <c>export KEY=value</c> line and a value with a <c># comment</c> are set values, so a run
+    /// keeps both lines as they were and adds no second password (Compose would take it, and the core would lose its database).
+    /// </summary>
+    [Fact]
+    public async Task values_written_as_compose_reads_them_are_kept()
+    {
+        var s = NewScratch(s => OwnEnv(s, "export POSTGRES_PASSWORD=old-password\nMESHSTEAD_SANDBOX_MEMORY_MB=3072 # mine\n"));
+        KvmGid();
+
+        (await SetupAsync(s, NoBuild)).ShouldSucceed("run");
+
+        var lines = File.ReadAllLines(s.Env);
+        lines.ShouldContain("export POSTGRES_PASSWORD=old-password");
+        lines.ShouldContain("MESHSTEAD_SANDBOX_MEMORY_MB=3072 # mine");
+        lines.Count(l => l.Contains("POSTGRES_PASSWORD", StringComparison.Ordinal)).ShouldBe(1, "a second password was added");
+        lines.Count(l => l.Contains("MESHSTEAD_SANDBOX_MEMORY_MB", StringComparison.Ordinal)).ShouldBe(1);
     }
 
     /// <summary>An operator's own <c>MESHSTEAD_SANDBOX_LIMIT_MB</c> survives a run: it is written only when unset.</summary>
@@ -742,7 +761,7 @@ public sealed class DeployScriptTests : IDisposable
         else
             Assert.SkipUnless(File.Exists(shellcheck), "shellcheck is not installed here (set MESHSTEAD_SHELLCHECK to its path; MESHSTEAD_REQUIRE_SHELLCHECK=1 makes this a failure).");
 
-        var scripts = new[] { "setup.sh", "vm/setup.sh", "vm/build-images.sh", "vm/build-root.sh", "containers/build-runtime.sh" }.Select(f => Path.Combine(Repo, "deploy", f)).ToList();
+        var scripts = new[] { "setup.sh", "env-file.sh", "vm/setup.sh", "vm/build-images.sh", "vm/build-root.sh", "containers/build-runtime.sh" }.Select(f => Path.Combine(Repo, "deploy", f)).ToList();
         var run = await Run.Async(shellcheck, scripts, TimeSpan.FromSeconds(60));
 
         run.ShouldSucceed("shellcheck");
