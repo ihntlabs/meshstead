@@ -5,7 +5,7 @@
 #   volumes, and nothing else of the host's;
 # - a network `https` of its own, with a fixed subnet and Caddy at a fixed address in it. The core trusts forwarded headers from that
 #   address alone, so nothing else on the host can claim to be a client. Caddy reaches the core by name on it (core:8080);
-# - the core on that network too.
+# - the core on that network too, at a fixed address of its own (MESHSTEAD_HTTPS_CORE_IP, 172.30.80.3).
 # The core's own 8780 is published on 127.0.0.1 alone: setup --domain writes MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780, which
 # compose.yaml's port reads (a value, which Podman's Compose renders too). curl localhost:8780 and setup-link keep working.
 # The default file's networks are unchanged: Caddy is on neither the database's nor the sandbox's.
@@ -45,7 +45,11 @@ services:
         max-file: "5"
 
   core:
-    networks: [https]
+    networks:
+      # A fixed address of its own: with none, Docker gives the core (created first, since Caddy depends on it) the subnet's first
+      # address, Caddy's, and Caddy fails to start ("Address already in use").
+      https:
+        ipv4_address: "${MESHSTEAD_HTTPS_CORE_IP:-172.30.80.3}"
 
 networks:
   https:

@@ -210,6 +210,7 @@ fi
 [ -n "$(get MESHSTEAD_ENGINE)" ] || set_var MESHSTEAD_ENGINE "$engine"
 
 # HTTPS: a domain set before stays; Caddy needs ports 80 and 443, free or already its own (a re-run).
+domain_flag=$domain
 domain_set=$(get MESHSTEAD_DOMAIN)
 if [ -n "$domain" ] && [ -z "$domain_set" ]; then set_var MESHSTEAD_DOMAIN "$domain"; domain_set=$domain
 elif [ -n "$domain" ] && [ "$domain" != "$domain_set" ]; then kept+=("MESHSTEAD_DOMAIN stays $domain_set (not --domain's $domain)")
@@ -292,8 +293,16 @@ if [ -z "$public" ]; then
     valid_url "$url" || die "that is not an https:// address (only http://localhost may be plain http): $url; nothing was changed."
   fi
   set_var Meshstead__PublicUrl "$url"
-elif [ -n "$url" ] && [ "$url" != "$public" ]; then
-  kept+=("Meshstead__PublicUrl stays $public (not --url's $url)")
+else
+  # A flag that implies another address: --url's, else --domain's https://<domain>. Kept, never replaced, and named: a kept
+  # http://localhost:8780 on a domain install would leave passkeys broken there.
+  implied='' from_flag=''
+  if [ -n "$url" ]; then implied=$url from_flag=--url
+  elif [ -n "$domain_flag" ]; then implied=https://$domain from_flag=--domain
+  fi
+  if [ -n "$implied" ] && [ "$implied" != "$public" ]; then
+    kept+=("Meshstead__PublicUrl stays $public, not $implied ($from_flag)")
+  fi
 fi
 
 # ---- 2. deploy/.env, written -------------------------------------------------------------------------------------
@@ -310,7 +319,7 @@ else
   echo "setup.sh: $env_file is already as it should be."
 fi
 [ -z "$host_note" ] || echo "$host_note"
-for line in "${kept[@]}"; do echo "setup.sh: $line: a value already set is never replaced; edit $env_file to change it."; done
+for line in "${kept[@]}"; do echo "setup.sh: $line: a value already set is never replaced; to change it, edit $env_file, then run setup again."; done
 [ "$(stat -c %a -- "$env_file")" = 600 ] || chmod 0600 -- "$env_file"
 [ "$(stat -c %u:%g -- "$env_file")" = "$installer_uid:$installer_gid" ] || chown "$installer_uid:$installer_gid" "$env_file"
 

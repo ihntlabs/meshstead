@@ -78,6 +78,32 @@ public sealed partial class HttpsComposeTests
         services.GetProperty("caddy").GetProperty("networks").GetProperty("https").GetProperty("ipv4_address").GetString().ShouldBe("172.30.80.2");
     }
 
+    /// <summary>
+    /// The core and Caddy both have fixed addresses on the https network, different ones, inside its subnet. With only Caddy's fixed, Docker
+    /// gives the core (created first: Caddy depends on it) the subnet's first address, which is Caddy's, and Caddy never starts.
+    /// </summary>
+    [Fact]
+    public void core_and_caddy_have_distinct_fixed_addresses_in_the_https_subnet()
+    {
+        Assert.SkipUnless(ComposeConfig.Available, "docker compose is not installed.");
+        var services = ComposeConfig.Render(Deploy, ["compose.yaml", "compose.https.yaml"]).GetProperty("services");
+        string? Address(string service)
+        {
+            var https = services.GetProperty(service).GetProperty("networks").GetProperty("https");
+            return https.ValueKind == System.Text.Json.JsonValueKind.Object && https.TryGetProperty("ipv4_address", out var a) ? a.GetString() : null;
+        }
+
+        var core = Address("core");
+        var caddy = Address("caddy");
+
+        core.ShouldNotBeNull("the core has no fixed address on the https network");
+        caddy.ShouldNotBeNull();
+        core.ShouldNotBe(caddy);
+        var subnet = System.Net.IPNetwork.Parse("172.30.80.0/29");
+        subnet.Contains(System.Net.IPAddress.Parse(core)).ShouldBeTrue(core);
+        subnet.Contains(System.Net.IPAddress.Parse(caddy)).ShouldBeTrue(caddy);
+    }
+
     [GeneratedRegex(@"@sha256:[0-9a-f]{64}\b")]
     private static partial Regex Digest();
 }

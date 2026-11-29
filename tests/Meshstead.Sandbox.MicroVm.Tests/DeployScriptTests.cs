@@ -298,6 +298,27 @@ public sealed class DeployScriptTests : IDisposable
         run.Stdout.ShouldContain("fe80::1");
     }
 
+    /// <summary>
+    /// A URL already set is kept when <c>--domain</c> or <c>--url</c> implies another (never replaced), and setup says so in one line naming
+    /// both and how to change it: a kept <c>http://localhost:8780</c> on a domain install would leave passkeys broken, silently.
+    /// </summary>
+    [Theory]
+    [InlineData("--domain", "m.example.org", "https://m.example.org")]
+    [InlineData("--url", "https://n.example.org", "https://n.example.org")]
+    public async Task a_kept_url_that_a_flag_differs_from_is_named(string flag, string value, string implied)
+    {
+        var s = NewScratch(s => OwnEnv(s).Replace("Meshstead__PublicUrl=https://m.example.org", "Meshstead__PublicUrl=http://localhost:8780", StringComparison.Ordinal));
+
+        var run = await SetupAsync(s, [flag, value, "--no-build"]);
+
+        run.ShouldSucceed("run");
+        Value(s, "Meshstead__PublicUrl").ShouldBe("http://localhost:8780");
+        var line = run.Stdout.Split('\n').Where(l => l.Contains("Meshstead__PublicUrl", StringComparison.Ordinal) && l.Contains("http://localhost:8780", StringComparison.Ordinal)).ToList().ShouldHaveSingleItem(run.Stdout);
+        line.ShouldContain(implied);
+        line.ShouldContain("edit");
+        line.ShouldContain("run setup again");
+    }
+
     /// <summary>An operator's own <c>MESHSTEAD_SANDBOX_LIMIT_MB</c> survives a run: it is written only when unset.</summary>
     [Fact]
     public async Task an_edited_limit_is_kept()

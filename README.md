@@ -123,7 +123,8 @@ the sandbox cannot read `deploy/.env`.
 
 **The public address** (`--url`, or `--domain`). Setup asks for it once, on a terminal, when neither flag gave it and `deploy/.env`
 has none. With no terminal it stops and asks for `--url`. It must be `https://<address>` (only `http://localhost` may be plain
-http). A value already in `deploy/.env` is kept; setup says so when a flag differs.
+http). A value already in `deploy/.env` is kept; when a flag implies another (`--url`'s, or `--domain`'s `https://<domain>`), setup
+says so in one line, naming the kept value and the flag's, and to change it you edit `deploy/.env`, then run setup again.
 
 **Upgrading.** Back up first (`./deploy/backup.sh`; see "Upgrades apply database changes at startup" below), then, from the
 repository:
@@ -149,7 +150,8 @@ see "The container backend (frozen)" under "The sandbox".
 - `sudo deploy/setup.sh --domain meshstead.example.org` adds `compose.https.yaml`: Caddy in front of the core, on ports 80 and 443
   (which must be free), with a certificate it gets and renews itself for that name. The name must already point at this computer. Setup
   sets `MESHSTEAD_DOMAIN`, the public address, and `Meshstead__Proxy__KnownProxies__0` (Caddy's fixed address on its own network,
-  `MESHSTEAD_HTTPS_PROXY_IP`, 172.30.80.2 unless set), so the core trusts the forwarded headers from Caddy alone. It also sets
+  `MESHSTEAD_HTTPS_PROXY_IP`, 172.30.80.2 unless set; the core has its own, `MESHSTEAD_HTTPS_CORE_IP`, 172.30.80.3), so the core
+  trusts the forwarded headers from Caddy alone. It also sets
   `MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780`, so the core's plain-HTTP port answers only on this computer, never beside the HTTPS one
   (`curl localhost:8780/health` and the setup link still work).
 - Your own reverse proxy (Traefik, nginx, another host's Caddy): run setup with `--url https://<your address>`, point the proxy at
