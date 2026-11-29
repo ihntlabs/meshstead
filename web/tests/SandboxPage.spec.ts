@@ -99,6 +99,14 @@ describe('SandboxPage', () => {
     expect(wrapper.get('[data-status]').text()).toBe('Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).')
   })
 
+  it('says_workspace_tools_are_off_when_the_sandbox_has_no_backend', async () => {
+    // A sandbox with no KVM: it answers, runs no backend (no isolation, no image), and its one warning says why.
+    const why = 'No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.'
+    const { wrapper } = await mountPage({ configured: true, reachable: true, imagePresent: false, isolation: null, warnings: [why], problem: null })
+
+    expect(wrapper.get('[data-status]').text()).toBe(`Workspace tools are off: ${why}`)
+  })
+
   it('says_so_when_it_cannot_be_reached', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: false, imagePresent: false, warnings: [], problem: "The sandbox can't be reached." })
 
