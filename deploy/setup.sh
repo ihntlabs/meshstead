@@ -396,8 +396,10 @@ cd_to=$deploy
 [ "$started_in" != "$repo" ] || cd_to=deploy
 echo "Next: cd $cd_to && docker compose up -d"
 echo "Then the setup link, from its log: docker compose logs core | grep \"set up Meshstead\" (later: docker compose exec core dotnet Meshstead.Web.dll setup-link)"
-# Compose needs the engine's socket. Setup changes no group: it names the two ways.
-if [ "$installer_uid" != 0 ] && ! setpriv --reuid="$installer_uid" --regid="$installer_gid" --init-groups test -w "$docker_sock" 2>/dev/null 9<&-; then
+# Compose needs the engine's socket. Setup changes no group: it names the two ways. The shell's own test asks the kernel; the
+# Rust coreutils' /usr/bin/test (Ubuntu 26.04) ignores supplementary groups, so it said no to a member of docker.
+# shellcheck disable=SC2016 # $1 is the inner shell's, on purpose
+if [ "$installer_uid" != 0 ] && ! setpriv --reuid="$installer_uid" --regid="$installer_gid" --init-groups /bin/sh -c 'test -w "$1"' sh "$docker_sock" 2>/dev/null 9<&-; then
   who=${SUDO_USER:-uid $installer_uid}
   group=$(stat -L -c %G -- "$docker_sock" 2>/dev/null || true)
   if [ -n "$group" ] && [ "$group" != root ]; then
