@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using Alba;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -11,7 +12,9 @@ namespace Meshstead.Web.Tests;
 /// <summary>
 /// Test-only authentication: header <c>X-Test-Person: &lt;guid&gt;</c> becomes a principal with
 /// claim <c>meshstead:person</c> and the name the app's sign-ins carry (the id, "N"). Header <c>X-Test-Signed-In-At</c>, when sent,
-/// becomes the ticket's sign-in time (<see cref="SignIns.SignedInAtItem"/>), as the app's cookie carries it. Registered only inside
+/// becomes the ticket's sign-in time (<see cref="SignIns.SignedInAtItem"/>), as the app's cookie carries it. Header
+/// <c>X-Test-Use-Cookie</c> hands the request to Identity's application cookie instead, for a test of a real cookie on a route this scheme
+/// otherwise answers for (the hub). Registered only inside
 /// <see cref="MeshsteadFixture"/>.
 /// </summary>
 public sealed class TestAuthHandler(
@@ -22,9 +25,13 @@ public sealed class TestAuthHandler(
     public const string HeaderName = "X-Test-Person";
     public const string PersonClaim = "meshstead:person";
     public const string SignedInAtHeader = "X-Test-Signed-In-At";
+    public const string UseCookieHeader = "X-Test-Use-Cookie";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.ContainsKey(UseCookieHeader))
+            return Context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
+
         if (!Request.Headers.TryGetValue(HeaderName, out var values))
             return Task.FromResult(AuthenticateResult.NoResult());
 

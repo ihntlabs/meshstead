@@ -63,9 +63,10 @@ public static class PasswordRegisterEndpoint
     /// Claims the invite (a version-checked write that commits first, so of two registrations racing on one invite the loser gets the
     /// invite's 403), then writes the login in one Identity write: the name, the password's hash, a new security stamp and a cleared
     /// lockout, all or nothing. A name another login took meanwhile is the 409, any other failure the titled 500; either way the claim
-    /// is undone. Then the person is marked as having a login and signed in with a persistent cookie carrying amr "pwd", as the
-    /// password sign-in issues: 204. Their open chats are closed once that answer is sent (old cookies stop working within the stamp
-    /// interval; <see cref="SignIns.CloseChatsOnceSent"/> says why not before).
+    /// is undone. Once Identity's write succeeds, the person's open chats are set to close when this request's answer is sent, even if
+    /// what follows throws (old cookies stop working within the stamp interval; <see cref="SignIns.CloseChatsOnceSent"/> says why not
+    /// before). Then the person is marked as having a login and signed in with a persistent cookie carrying amr "pwd", as the password
+    /// sign-in issues: 204.
     /// </summary>
     // Idiom deviation: the answer is decided by writes that must happen in a fixed order, after the gates (the claim, whose lost race is
     // the 403; Identity's write, whose duplicate name is the 409 and whose failure is a titled 500), so it is an IResult (skill
@@ -119,12 +120,14 @@ public static class PasswordRegisterEndpoint
                 : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: WriteFailedTitle);
         }
 
+        // The new password is in place: old chats close whatever happens next.
+        SignIns.CloseChatsOnceSent(context, connections, person.Id);
+
         person.HasLogin = true;
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
         await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
-        SignIns.CloseChatsOnceSent(context, connections, person.Id);
         return Results.NoContent();
     }
 

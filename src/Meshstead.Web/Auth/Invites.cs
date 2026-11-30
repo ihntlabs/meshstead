@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
+using Npgsql;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -36,23 +37,30 @@ internal static class Invites
         await LoadUsableAsync(session, code, now, ct) is { } usable ? (WolverineContinue.NoProblems, usable) : (InvalidInvite(), null);
 
     /// <summary>
-    /// Marks the invite used, in its own committed write, checked against the version the gate read: false when another write to it (a
-    /// racing claim) got there first. Committed before any Identity write, so a lost race writes nothing.
+    /// Marks the invite used, in its own committed write: one conditional UPDATE that changes the row only while it exists, is unused
+    /// and has not expired at <paramref name="now"/>, and answers whether it changed one. False when another claim got there first, the
+    /// admin withdrew the invite since the gate read it, or it expired since. Committed before any Identity write, so a lost claim
+    /// writes nothing.
     /// </summary>
+    // Idiom deviation: SQL on the invite table, not Marten's versioned Store. In Marten 9.59 a versioned Store (and
+    // UpdateExpectedVersion) is an upsert, so a claim on an invite the admin withdrew put it back; Marten's patch API does not say
+    // whether it matched a row. The new version keeps every other version-checked writer (the unclaim) honest; the table name is
+    // Marten's default for the document (Marten makes it), as the other raw-SQL readers name theirs.
     public static async Task<bool> ClaimAsync(IDocumentStore store, Invite invite, DateTimeOffset now, CancellationToken ct)
     {
         await using var claim = store.LightweightSession();
+        var command = new NpgsqlCommand($$"""
+            update {{store.Options.DatabaseSchemaName}}.mt_doc_invite
+            set data = jsonb_set(data, '{UsedAt}', @used::jsonb), mt_version = @version, mt_last_modified = now()
+            where id = @id and data->>'UsedAt' is null and (data->>'ExpiresAt')::timestamptz > @now
+            """);
+        command.Parameters.AddWithValue("used", store.Options.Serializer().ToJson(now));
+        command.Parameters.AddWithValue("version", Guid.NewGuid());
+        command.Parameters.AddWithValue("id", invite.Id);
+        command.Parameters.AddWithValue("now", now.ToUniversalTime());
+        if (await claim.ExecuteAsync(command, ct) != 1) return false;
         invite.UsedAt = now;
-        claim.Store(invite);
-        try
-        {
-            await claim.SaveChangesAsync(ct);
-            return true;
-        }
-        catch (Exception e) when (StoreRaces.IsLostRace(e))
-        {
-            return false;
-        }
+        return true;
     }
 
     /// <summary>

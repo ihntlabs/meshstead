@@ -4,6 +4,7 @@ using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
@@ -190,6 +191,47 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
 
             (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock)).ShouldBe(401);
             context.Response.Headers.SetCookie.ShouldNotContain(c => c != null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal));
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
+    }
+
+    /// <summary>
+    /// Two registrations on one invite: the other claimed it after this one's gate read it, so this one's claim loses, the invite's 403,
+    /// and no login or passkey is written. The person and invite are real and an <see cref="HttpContext"/> is on the accessor, so a
+    /// registration that went on anyway would store the passkey, sign in and answer 204.
+    /// </summary>
+    [Fact]
+    public async Task a_registration_on_an_invite_used_meanwhile_is_the_403_and_stores_nothing()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+        Invite first, stale;
+        Person person;
+        await using (var q = f.Query())
+        {
+            first = (await q.LoadAsync<Invite>(amanda.InviteCode))!;
+            stale = (await q.LoadAsync<Invite>(amanda.InviteCode))!;
+            person = (await q.LoadAsync<Person>(amanda.PersonId))!;
+        }
+        (await Invites.ClaimAsync(store, first, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeTrue("the other registration's claim");
+
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>();
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        accessor.HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        try
+        {
+            var cmd = new CompletePasskeyRegistration(amanda.InviteCode, JsonDocument.Parse("""{"id":"fake"}""").RootElement);
+            await using var session = store.LightweightSession();
+            var r = await PasskeyRegisterEndpoint.Post(cmd, new UsableInvite(stale, person), FakePasskey(), store, session,
+                scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), users, f.Clock, CancellationToken.None);
+
+            r.ShouldBeOfType<ProblemHttpResult>().StatusCode.ShouldBe(403);
+            (await users.FindByIdAsync(amanda.PersonId.ToString())).ShouldBeNull("no login, so no passkey");
         }
         finally
         {
