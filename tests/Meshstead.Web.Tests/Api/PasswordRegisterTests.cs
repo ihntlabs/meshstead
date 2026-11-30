@@ -218,6 +218,29 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
+    /// A claim on the copy a gate read loses when, since that read, the admin withdrew the invite (a new link deletes the unused ones)
+    /// or it expired; the withdrawn one is not put back.
+    /// </summary>
+    [Fact]
+    public async Task a_claim_on_a_withdrawn_or_expired_invite_loses()
+    {
+        var setup = await f.SetupOrgAsync();
+        var store = f.Host.Services.GetRequiredService<IDocumentStore>();
+
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        var withdrawn = await InviteAsync(amanda.InviteCode);
+        await NewLinkAsync(setup.PersonId, amanda.PersonId);
+        (await Invites.ClaimAsync(store, withdrawn, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeFalse("a withdrawn invite");
+        await using (var q = f.Query())
+            (await q.LoadAsync<Invite>(amanda.InviteCode)).ShouldBeNull("the withdrawn invite is not put back");
+
+        var gus = await f.AddPersonAsync(setup.PersonId, "Gus");
+        var expired = await InviteAsync(gus.InviteCode);
+        (await Invites.ClaimAsync(store, expired, expired.ExpiresAt.AddSeconds(1), CancellationToken.None)).ShouldBeFalse("an invite expired since the gate");
+        (await InviteAsync(gus.InviteCode)).UsedAt.ShouldBeNull();
+    }
+
+    /// <summary>
     /// "Signed out everywhere else": a cookie from a real sign-in, issued two minutes ago (past the one-minute interval), passes the
     /// security stamp check before the reset and is refused after it; the person's open chat connection is aborted.
     /// </summary>
