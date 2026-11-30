@@ -808,4 +808,54 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         pushed.GetProperty("job").GetProperty("name").GetString().ShouldBe("Page check");
         pushed.ToString().ShouldNotContain(w.MemberA.ToString(), customMessage: "the job's owner is not sent");
     }
+
+    private Task<IScenarioResult> FromNewAddressAsync(string url, object body) =>
+        f.Host.Scenario(s =>
+        {
+            var from = TestAddresses.Next();
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = from);
+            s.Post.Json(body).ToUrl(url);
+            s.IgnoreStatusCode();
+        });
+
+    /// <summary>
+    /// A cookie from a real password sign-in, under a minute old (so the cookie's own stamp check has not run again), used to open a chat
+    /// after a reset link set a new password: the hub checks the stamp itself and closes the connection.
+    /// </summary>
+    [Fact]
+    public async Task a_chat_opened_with_a_cookie_from_before_the_reset_is_closed()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await PasswordLogins.CreateAsync(f, amanda.PersonId, "amanda", "correct horse battery");
+        var signedIn = await FromNewAddressAsync("/api/auth/password/signin", new { name = "amanda", password = "correct horse battery" });
+        signedIn.Context.Response.StatusCode.ShouldBe(204);
+        var cookie = signedIn.Context.Response.Headers.SetCookie
+            .Single(c => c is not null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal))!.Split(';')[0];
+
+        var issued = await f.Host.Scenario(s => { s.AsPerson(setup.PersonId); s.Post.Url($"/api/people/{amanda.PersonId}/invite"); });
+        using (var json = JsonDocument.Parse(await issued.ReadAsTextAsync()))
+        {
+            var link = json.RootElement.GetProperty("inviteCode").GetString();
+            (await FromNewAddressAsync("/api/auth/password/register", new { inviteCode = link, name = (string?)null, password = "another long passphrase" }))
+                .Context.Response.StatusCode.ShouldBe(204, "the reset");
+        }
+
+        var server = f.Host.Server;
+        await using var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(server.BaseAddress, "/hubs/chat"), o =>
+            {
+                o.Transports = HttpTransportType.LongPolling;
+                o.HttpMessageHandlerFactory = _ => server.CreateHandler();
+                o.Headers["Cookie"] = cookie;
+                o.Headers[TestAuthHandler.UseCookieHeader] = "1";
+            })
+            .Build();
+        var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        connection.Closed += _ => { closed.TrySetResult(); return Task.CompletedTask; };
+
+        // The cookie still authenticates (the handshake completes, which it does before the hub's OnConnectedAsync); then the hub closes it.
+        await connection.StartAsync();
+        await closed.Task.WaitAsync(HubClient.Wait);
+    }
 }
