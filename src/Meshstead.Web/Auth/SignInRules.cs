@@ -75,7 +75,10 @@ public static class SignInRules
     }
 
     /// <summary>True once the person has chosen a sign-in name; a passkey-only login keeps the placeholder, their id in 32 hex digits.</summary>
-    public static bool HasChosenName(MeshsteadUser user) => user.UserName != user.PersonId.ToString("N");
+    public static bool HasChosenName(MeshsteadUser user) => HasChosenName(user.UserName, user.PersonId);
+
+    /// <summary><see cref="HasChosenName(MeshsteadUser)"/> for a login's name and person alone (a listing that reads no more of the login).</summary>
+    public static bool HasChosenName(string? userName, Guid personId) => userName != personId.ToString("N");
 
     private static bool IsLetterOrDigit(char c) => c is >= 'a' and <= 'z' or >= '0' and <= '9';
 

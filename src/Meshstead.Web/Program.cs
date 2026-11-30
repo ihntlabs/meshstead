@@ -471,6 +471,7 @@ builder.Host.UseWolverine(opts =>
     // Identity's managers sit on a runtime-configured DbContext (opaque factory registration).
     opts.CodeGeneration.AlwaysUseServiceLocationFor<SignInManager<MeshsteadUser>>();
     opts.CodeGeneration.AlwaysUseServiceLocationFor<UserManager<MeshsteadUser>>();
+    opts.CodeGeneration.AlwaysUseServiceLocationFor<IdentityDb>();
     opts.Policies.AutoApplyTransactions();
 });
 

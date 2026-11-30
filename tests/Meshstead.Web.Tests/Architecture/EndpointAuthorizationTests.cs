@@ -68,6 +68,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/jobs"] = Audience.AdminPolicy,
         ["GET /api/admin/network"] = Audience.AdminPolicy,
         ["GET /api/admin/org-audit"] = Audience.AdminPolicy,
+        ["GET /api/admin/people/sign-in"] = Audience.AdminPolicy,
         ["GET /api/admin/provider-settings"] = Audience.AdminPolicy,
         ["GET /api/admin/providers"] = Audience.AdminPolicy,
         ["GET /api/admin/providers/{name}/models"] = Audience.AdminPolicy,

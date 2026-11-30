@@ -47,6 +47,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/memory-reach",
         "GET /api/admin/network",
         "GET /api/admin/org-audit",
+        "GET /api/admin/people/sign-in",
         "GET /api/admin/provider-settings",
         "GET /api/admin/providers",
         "GET /api/admin/providers/{name}/models",
@@ -163,7 +164,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(119);
+        Routes.Length.ShouldBe(120);
         actual.ShouldBe(Routes);
     }
 
