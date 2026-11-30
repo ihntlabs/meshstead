@@ -14,6 +14,7 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
+import RememberedLines from '../components/RememberedLines.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
 import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
@@ -164,6 +165,7 @@ const subtitle = computed(() => {
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation @send="send" @checkpoints-changed="filesRefreshKey++">
           <template #end>
+            <RememberedLines v-if="threadId" :key="threadId" :thread-id="threadId" />
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>

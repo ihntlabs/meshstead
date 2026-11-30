@@ -147,6 +147,20 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return VisibilityPolicy.CanSee(person, VisibilityOf(memory), await snapshots.GetAsync(org, ct)) ? memory : null;
     }
 
+    /// <summary>
+    /// The notes saved in <paramref name="threadId"/> that <paramref name="person"/> may see, the newest <paramref name="max"/>, newest
+    /// first: the chat's "remembered" lines.
+    /// </summary>
+    public async Task<IReadOnlyList<Memory>> AddedInThreadAsync(OrgId org, PersonId person, Guid threadId, int max, CancellationToken ct)
+    {
+        var snapshot = await snapshots.GetAsync(org, ct);
+        var rows = await session.Query<Memory>().Where(m => m.OrgId == org.Value && m.ThreadId == threadId).OrderByDescending(m => m.At).Take(max).ToListAsync(ct);
+        return [.. rows.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
+    }
+
+    /// <summary>Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note.</summary>
+    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString();
+
     /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
     public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
     {

@@ -2,6 +2,8 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Memories;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Web.Tests.Memories;
 
@@ -176,5 +178,91 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         from.GetProperty("kind").GetString().ShouldBe("elsewhere");
         from.GetProperty("roomName").GetString().ShouldBe("");
         from.GetProperty("threadId").GetGuid().ShouldBe(Guid.Empty);
+    }
+
+    private async Task<JsonElement[]> RememberedAsync(Guid person, Guid thread, int expect = 200)
+    {
+        var r = await f.Host.Scenario(s => { s.AsPerson(person); s.Get.Url($"/api/threads/{thread}/remembered"); s.StatusCodeShouldBe(expect); });
+        return expect == 200 ? [.. JsonDocument.Parse(await r.ReadAsTextAsync()).RootElement.Clone().EnumerateArray()] : [];
+    }
+
+    private Task MarkAsync(Guid person, Guid id, bool basic, int expect) =>
+        f.Host.Scenario(s => { s.AsPerson(person); s.Put.Json(new { basic }).ToUrl($"/api/me/known/{id}/basic"); s.StatusCodeShouldBe(expect); });
+
+    [Fact]
+    public async Task the_remembered_line_is_for_the_people_of_that_chat()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var pj = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
+        var g = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "We ship on Fridays.");
+        var now = f.Clock.GetUtcNow();
+        await SeedAsync(s =>
+        {
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Finn turns 4 in December.", Sources = [pj], About = fam.Jeff, Basic = true, At = now.AddMinutes(-1) });
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = org, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Jeff's dog is Biscuit.", ThreadId = fam.PJThread, At = now });
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
+                Text = "Jeff ships on Fridays.", Sources = [g], About = fam.Jeff, At = now });
+        });
+
+        var mine = await RememberedAsync(fam.Jeff, fam.PJThread);
+        mine.Select(e => e.GetProperty("text").GetString()).ShouldBe(["Finn turns 4 in December.", "Jeff's dog is Biscuit."]);
+        mine[0].GetProperty("kind").GetString().ShouldBe("learned");
+        mine[0].GetProperty("agent").GetString().ShouldBe("jules");
+        mine[0].GetProperty("basic").GetBoolean().ShouldBeTrue();
+        mine[0].GetProperty("canMark").GetBoolean().ShouldBeTrue();
+        mine[1].GetProperty("basic").GetBoolean().ShouldBeFalse();
+        mine[1].GetProperty("canMark").GetBoolean().ShouldBeTrue();
+        await RememberedAsync(fam.Amanda, fam.PJThread, expect: 404);
+
+        foreach (var person in new[] { fam.Jeff, fam.Amanda })
+        {
+            var room = (await RememberedAsync(person, fam.GThread)).ShouldHaveSingleItem();
+            room.GetProperty("text").GetString().ShouldBe("Jeff ships on Fridays.");
+            room.GetProperty("canMark").GetBoolean().ShouldBeFalse();
+        }
+    }
+
+    [Fact]
+    public async Task only_its_person_flips_a_memory()
+    {
+        var fam = await f.FamilyAsync();
+        var org = await f.OrgOfAsync(fam.Jeff);
+        var admin = (await f.AddPersonAsync(fam.Jeff, "Ada", OrgRole.Admin)).PersonId;
+        var pj = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
+        var g = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "We ship on Fridays.");
+        Guid fact = Guid.NewGuid(), roomFact = Guid.NewGuid();
+        await SeedAsync(s =>
+        {
+            s.Insert(new LearnedMemory { Id = fact, OrgId = org, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Finn turns 4 in December.", Sources = [pj], About = fam.Jeff, Basic = true, At = f.Clock.GetUtcNow() });
+            s.Insert(new LearnedMemory { Id = roomFact, OrgId = org, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
+                Text = "Jeff ships on Fridays.", Sources = [g], About = fam.Jeff, At = f.Clock.GetUtcNow() });
+        });
+
+        async Task<bool> GivenInGAsync()
+        {
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var snapshot = await scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>().GetAsync(new OrgId(org), CancellationToken.None);
+            var ctx = new TurnContext(new OrgId(org), new RoomId(fam.G), new ThreadId(fam.GThread), new PersonId(fam.Amanda),
+                new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) }, new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
+            var recalled = await scope.ServiceProvider.GetRequiredService<LearnedStore>().RecallAsync(ctx, snapshot, "", null, null, CancellationToken.None);
+            return recalled.Memories.Any(m => m.Id == fact);
+        }
+
+        (await GivenInGAsync()).ShouldBeTrue();
+        await MarkAsync(fam.Jeff, fact, false, 204);
+        (await GivenInGAsync()).ShouldBeFalse();
+        await MarkAsync(fam.Jeff, fact, true, 204);
+        (await GivenInGAsync()).ShouldBeTrue();
+
+        await MarkAsync(fam.Amanda, fact, false, 404);
+        await MarkAsync(admin, fact, false, 404);
+        await MarkAsync(fam.Jeff, roomFact, true, 404);
+        await using var q = f.Query();
+        (await q.LoadAsync<LearnedMemory>(fact)).ShouldNotBeNull().Basic.ShouldBeTrue();
+        (await q.LoadAsync<LearnedMemory>(roomFact)).ShouldNotBeNull().Basic.ShouldBeFalse();
     }
 }

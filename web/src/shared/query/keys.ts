@@ -111,6 +111,8 @@ export const keys = {
     learned: () => ['memories', 'learned'] as const,
     /** One filtered list of what agents know (notes and learned facts), page by page. */
     known: (filter: { q?: string; agent?: string; from?: string }) => ['memories', 'known', filter] as const,
+    /** What was remembered in one chat, for its lines there. Under `root`, so a flip in Settings refreshes them. */
+    remembered: (threadId: string) => ['memories', 'remembered', threadId] as const,
   },
   skills: {
     /** Every skill query. Invalidate this when one is undone, shared or deleted. */

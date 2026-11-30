@@ -427,6 +427,8 @@ export const useChat = defineStore('chat', () => {
 
   function onThreadChanged(e: ThreadChangedEvent) {
     if (e.roomId === currentRoomId.value) void refreshListening()
+    // Something remembered in the chat is told as a chat change: its lines are read again.
+    void queryClient.invalidateQueries({ queryKey: keys.memories.remembered(e.threadId) })
   }
 
   /**

@@ -42,6 +42,7 @@ public class MessageNameTests
     [InlineData(typeof(Meshstead.Web.Lifecycle.RemoveWorkspace), "meshstead.workspace.remove.v1")]
     [InlineData(typeof(Meshstead.Web.Lifecycle.StopWorkspace), "meshstead.workspace.stop.v1")]
     [InlineData(typeof(SweepExpiredTurnBaselines), "meshstead.workspace.sweep-expired-turn-baselines.v1")]
+    [InlineData(typeof(MemoryAdded), "meshstead.memory.added.v1")]
     // RunTurn keeps the name messages already queued under it carry (its default, the type's full name).
     [InlineData(typeof(RunTurn), "Meshstead.Turns.RunTurn")]
     public void new_messages_have_stable_names(Type type, string name) =>

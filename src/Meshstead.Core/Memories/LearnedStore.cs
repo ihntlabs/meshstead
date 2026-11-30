@@ -467,6 +467,26 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         return (await UsableAsync(ctx.Audience, org, [memory], ct)).FirstOrDefault();
     }
 
+    /// <summary>
+    /// What agents learned in <paramref name="threadId"/> that <paramref name="person"/> may read (every source, as the Settings list
+    /// admits it), the newest <paramref name="max"/>, newest first: the chat's "remembered" lines.
+    /// </summary>
+    public async Task<IReadOnlyList<LearnedMemory>> AddedInThreadAsync(OrgId org, PersonId person, Guid threadId, int max, CancellationToken ct)
+    {
+        var rows = await q.Query<LearnedMemory>()
+            .Where(m => m.OrgId == org.Value && m.ThreadId == threadId)
+            .OrderByDescending(m => m.At).Take(max)
+            .ToListAsync(ct);
+        return await UsableAsync(new HashSet<PersonId> { person }, await snapshots.GetAsync(org, ct), rows, ct);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="person"/> may mark <paramref name="m"/> basic or private: a fact about them, from their own private chat,
+    /// whose chat still exists. Memory reach is the caller's to check (only "Where it was said" has basic memories).
+    /// </summary>
+    public static bool IsMarkableBy(LearnedMemory m, PersonId person) =>
+        m.Home == Scope.Person(person).ToString() && m.About == person.Value && m.KnownTo is null;
+
     /// <summary>This chat's active (unreplaced) learned memories for <paramref name="agent"/>, newest first.</summary>
     public Task<IReadOnlyList<LearnedMemory>> ForThreadAsync(IQuerySession session, Guid threadId, string agent, int max = 60, CancellationToken ct = default) =>
         session.Query<LearnedMemory>()

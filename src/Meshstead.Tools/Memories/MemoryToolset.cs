@@ -4,7 +4,9 @@ using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
+using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
 
 namespace Meshstead.Tools;
 
@@ -76,6 +78,9 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         var home = MemoryToolset.Home(ctx);
         var scope = services.GetRequiredService<ToolCallScope>();
         var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
+        // The chat's line for it: after the save has committed, so a page that re-reads finds it.
+        if (saved == MemorySave.Saved)
+            await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
         return saved switch
         {
             MemorySave.Saved => ToolResult.Ok("Remembered.", home),
