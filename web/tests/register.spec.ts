@@ -46,6 +46,20 @@ describe('RegisterPage', () => {
     expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
   })
 
+  it('a_failed_invite_lookup_can_be_tried_again', async () => {
+    const { wrapper, table } = await mountPage({
+      'POST /api/auth/invite': { status: 500, body: { title: 'Something went wrong.' } },
+    })
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
+
+    table['POST /api/auth/invite'] = { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } }
+    await buttonNamed(wrapper, 'Try again')!.trigger('click')
+    for (let i = 0; i < 3; i++) await flush()
+
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create my sign-in')).toBeDefined()
+  })
+
   it('offers_a_passkey_or_a_name_and_password_with_the_suggested_name', async () => {
     const { wrapper } = await mountPage({
       'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },

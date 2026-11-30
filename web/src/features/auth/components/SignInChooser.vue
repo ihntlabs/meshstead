@@ -23,14 +23,29 @@ const password = ref('')
 const busy = ref<'passkey' | 'password' | null>(null)
 const error = ref('')
 
-onMounted(async () => {
+/** True while the invite could not be read for a reason other than its being unusable, so asking again may work. */
+const canRetry = ref(false)
+const asking = ref(false)
+
+// After setup the invite exists only in this page's memory: a lookup that fails for any reason but a 403 must be retryable here,
+// or the first admin would have no way in.
+async function askInvite() {
+  asking.value = true
+  error.value = ''
+  canRetry.value = false
   try {
     invite.value = await getInvite(props.inviteCode)
     name.value = invite.value.suggested
   } catch (e) {
-    error.value = e instanceof ApiError && e.status === 403 ? INVITE_INVALID : problemMessage(e)
+    const unusable = e instanceof ApiError && e.status === 403
+    error.value = unusable ? INVITE_INVALID : problemMessage(e)
+    canRetry.value = !unusable
+  } finally {
+    asking.value = false
   }
-})
+}
+
+onMounted(askInvite)
 
 async function run(way: 'passkey' | 'password', step: () => Promise<void>, message: (e: unknown) => string) {
   busy.value = way
@@ -60,6 +75,10 @@ const withPassword = () =>
   <div class="flex flex-col gap-6">
     <p class="font-serif text-lg text-muted-foreground">Choose how you'll sign in.</p>
     <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
+    <Button v-if="!invite && canRetry" type="button" size="lg" variant="outline" :disabled="asking" @click="askInvite">
+      <Spinner v-if="asking" data-icon="inline-start" />
+      Try again
+    </Button>
     <template v-if="invite">
       <div class="flex flex-col gap-2">
         <Button type="button" size="lg" :disabled="busy !== null" @click="withPasskey">
