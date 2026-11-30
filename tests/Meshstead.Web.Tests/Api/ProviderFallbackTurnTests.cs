@@ -151,6 +151,24 @@ public class ProviderFallbackTurnTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_summary_that_fails_moves_the_turn()
+    {
+        var (fam, _, backup) = await WithBackupAsync();
+        // Both entries have a window the long thread overflows, so each must summarize before it answers; the summarizer is the agent's own model.
+        await f.SetContextWindowAsync(1_000);
+        f.Model.ReportedWindows[backup] = 1_000;
+        await f.SeedLongAsync(fam.GThread, fam.Jeff);
+        f.Model.Script(new FakeStep(Throw: Limit()), new FakeStep("SUMMARY", InputTokens: 900, OutputTokens: 40), new FakeStep("answer"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
+
+        var events = await f.ThreadEventsAsync(fam.GThread);
+        events.OfType<TurnProviderSwitched>().ShouldHaveSingleItem().Reason.ShouldBe(FallbackReason.UsageLimit);
+        events.OfType<TurnCompleted>().ShouldHaveSingleItem();
+        events.OfType<ThreadCompacted>().ShouldHaveSingleItem().Usage.ShouldNotBeNull().Model.ShouldBe(backup);
+    }
+
+    [Fact]
     public async Task a_backup_with_no_retry_delays_moves_at_once()
     {
         var (fam, _, _) = await WithBackupAsync();

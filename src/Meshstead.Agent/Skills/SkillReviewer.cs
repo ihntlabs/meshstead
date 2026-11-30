@@ -24,7 +24,7 @@ namespace Meshstead.Skills;
 /// </summary>
 public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory scopes, IAgentChatClientFactory providers, ContextWindows windows,
     CompactionSettings compaction, TurnSettings settings, IEnumerable<IKnownSecrets> secrets, IToolCatalog catalog, TimeProvider clock,
-    ILogger<SkillReviewer> logger)
+    ProviderSkips skips, ILogger<SkillReviewer> logger)
 {
     public const int MaxTranscriptChars = 80_000;
     public const int MaxPromptChars = 160_000;
@@ -57,7 +57,11 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
     private async Task<string> LoopAsync(Run run, CancellationToken ct)
     {
         var (found, context) = (run.Found, run.Context);
-        var (thread, agent, use) = (found.Thread, found.Agent, found.Use);
+        var (thread, use) = (found.Thread, found.Use);
+        // The first entry of the agent's chain not being passed over runs the whole review. Neither a failed call nor a provider that can't
+        // be used moves it inside its run (several calls, low stakes): it is passed over for a while, and the next review picks the backup.
+        var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
+        run.Entry = agent;
         var shared = use.PrivatePerson is null;
         var readPrivate = DecideNextHandler.ReadPrivate(context.Messages, context.Steps, use.Room!.Value, use.Org)
             || context.Steps.Any(s => s.ReadPrivate && StepWithholding.Speaks(s));
@@ -88,7 +92,16 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             found.OffRecordFrom);
         run.Citable = transcript.Citable;
 
-        var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
+        IChatClient client;
+        try
+        {
+            client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
+        }
+        catch (ProviderException)
+        {
+            skips.Fail(agent.Provider, agent.Model, FallbackReason.Unusable);
+            throw;
+        }
         var options = new ChatOptions
         {
             Tools =
@@ -110,7 +123,16 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             if (!await StillAsync(run, ct)) return SkillReview.Stopped;
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
-            var response = await client.GetResponseAsync(prompt, options, timeout.Token);
+            ChatResponse response;
+            try
+            {
+                response = await client.GetResponseAsync(prompt, options, timeout.Token);
+            }
+            catch (Exception e) when (ProviderFallback.ReasonFor(e, timeout.IsCancellationRequested && !ct.IsCancellationRequested) is { } why)
+            {
+                skips.Fail(agent.Provider, agent.Model, why);
+                throw;
+            }
             run.UpToVersion = transcript.UpToVersion;
             await RecordAsync(run, call, response.Usage, ct);
 
@@ -223,7 +245,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             session.Store(new ProviderCallRecord
             {
                 Id = CallId(run.Claim, call), ThreadId = run.Claim.ThreadId, Agent = run.Claim.Agent, Purpose = "skill review",
-                Provider = run.Found.Agent.Provider, Model = run.Found.Agent.Model, InputTokens = usage?.InputTokenCount,
+                Provider = run.Entry!.Provider, Model = run.Entry.Model, InputTokens = usage?.InputTokenCount,
                 OutputTokens = usage?.OutputTokenCount, CachedInputTokens = usage?.CachedInputTokenCount, At = clock.GetUtcNow(),
             });
             await session.SaveChangesAsync(ct);
@@ -280,6 +302,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         /// <summary>The version of each skill as this review last read or wrote it, by name.</summary>
         public Dictionary<string, Guid?> Viewed { get; } = new(StringComparer.Ordinal);
         public bool FromOutside { get; set; }
+        /// <summary>The agent as its chain's entry this review runs on: the provider and model its calls are recorded with.</summary>
+        public AgentDefinition? Entry { get; set; }
         public int Changes { get; set; }
     }
 }

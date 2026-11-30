@@ -3,6 +3,7 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Memories;
+using Meshstead.Providers;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Microsoft.Extensions.AI;
@@ -93,6 +94,34 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
             await RunLearnerAsync(fam.PJThread, turnId);
             Prompts.Count.ShouldBe(1);
         }
+    }
+
+    [Fact]
+    public async Task learning_uses_the_backup_while_the_primary_is_skipped()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var primary = $"primary-{Guid.NewGuid():N}";
+        var backup = $"backup-{Guid.NewGuid():N}";
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            var agent = (await session.LoadAsync<AgentDefinition>("jules")).ShouldNotBeNull();
+            agent.Model = primary;
+            agent.Fallbacks = [new ProviderChoice("fake", backup)];
+            session.Store(agent);
+            await session.SaveChangesAsync();
+        }
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "My daughter Ella starts college in August.");
+        f.Clock.Advance(Past);
+        f.Host.Services.GetRequiredService<ProviderSkips>().Fail("fake", primary, FallbackReason.UsageLimit);
+        var created = f.Model.CreatedFor.Count;
+
+        await RunLearnerAsync(fam.PJThread, null,
+            Learned(new { text = "Jeff's daughter Ella starts college in August.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null }));
+
+        f.Model.CreatedFor.Skip(created).ShouldBe([("fake", backup)]);
+        await using var q = f.Query();
+        (await q.Query<ProviderCallRecord>().Where(c => c.ThreadId == fam.PJThread && c.Purpose == "memory learning").ToListAsync())
+            .ShouldHaveSingleItem().Model.ShouldBe(backup);
     }
 
     [Fact]

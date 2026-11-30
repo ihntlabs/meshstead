@@ -32,6 +32,9 @@ namespace Meshstead.Turns;
 /// after <see cref="TurnSettings.RetryDelays"/>), from the same retry budget. Any other failure, or an empty summary,
 /// depends on the path that asked: after an overflow (<see cref="CompactThread.Overflowed"/>) the call cannot succeed
 /// without a summary, so the turn fails; after the size check, the step goes on unsummarised and its own call decides.
+/// The summary runs on the turn's entry of the agent's chain (<see cref="TurnRecord.ProviderEntry"/>) when the summarizer defaults to the
+/// agent's own model: a failure that moves a chain passes that model over for a while, and with a later entry moves the turn there
+/// (<see cref="ProviderMoves"/>), which sizes its prompt and summarizes again if it must. A summarizer the settings name never moves it.
 /// A transient database fault (<see cref="DatabaseFaults"/>) is neither: before the summary call it is let go, and Wolverine
 /// runs this message again; after it, only the write can meet one, and <see cref="TurnWriter"/> retries the write alone.
 /// </para>
@@ -52,8 +55,10 @@ public static class CompactThreadHandler
         IEnumerable<IKnownSecrets> secrets,
         TimeProvider clock,
         ILogger<CompactThread> logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        ProviderSkips? skips = null)
     {
+        skips ??= new ProviderSkips(clock);
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
         var next = new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt, Compacted: true);
 
@@ -75,7 +80,12 @@ public static class CompactThreadHandler
             return;
         }
 
-        var (record, ctx, trigger, agent, org, names, agentNames, _) = loaded;
+        var (record, ctx, trigger, primary, org, names, agentNames, _) = loaded;
+        // The entry of the agent's chain the turn runs on, clamped to the chain as ProviderChain.Pick does: the step that asked for this summary
+        // sized its prompt for it, so the window, the summarizer that defaults to the agent's own model, and the usage are all that entry's.
+        var entry = record.ProviderEntry < primary.Chain.Count ? record.ProviderEntry : 0;
+        var agent = primary.On(entry);
+        var hasNext = entry + 1 < primary.Chain.Count;
         var summaryId = SummaryIdFor(cmd.TurnId, cmd.Step);
         await using (var q = store.QuerySession())
         {
@@ -88,6 +98,8 @@ public static class CompactThreadHandler
 
         // The summary call is sized to the model that makes it: the configured summarizer, else the agent's own model.
         // An agent's own window setting applies only to its own model; any other is looked up as the provider reports it.
+        // Only the agent's own model is passed over, or moves the turn when it fails; one the settings name is left as it always was.
+        var viaAgent = compaction.Provider is null && compaction.Model is null;
         var provider = compaction.Provider ?? agent.Provider;
         var model = compaction.Model ?? agent.Model;
         var ownModel = string.Equals(provider, agent.Provider, StringComparison.OrdinalIgnoreCase) && model == agent.Model;
@@ -107,6 +119,8 @@ public static class CompactThreadHandler
         ThreadCompacted compacted;
         // Set just before the summary is asked for: until then nothing has been bought, and a database blip is Wolverine's to retry.
         var called = false;
+        // Why the agent's own model can't be used, when the provider lookup failed.
+        FallbackReason? unusable = null;
         try
         {
             timeout.CancelAfter(settings.Timeout);
@@ -133,7 +147,17 @@ public static class CompactThreadHandler
 
             var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker);
             // The summarizer's input is checked for held secrets as every prompt is (SecretScrubbingChatClient).
-            var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(summarizer, timeout.Token), secrets, logger);
+            IChatClient client;
+            try
+            {
+                // The summarizer's input is checked for held secrets as every prompt is (SecretScrubbingChatClient).
+                client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(summarizer, timeout.Token), secrets, logger);
+            }
+            catch (ProviderException) when (viaAgent)
+            {
+                unusable = FallbackReason.Unusable;
+                throw;
+            }
             called = true;
             var response = await client.GetResponseAsync(
                 [new ChatMessage(ChatRole.System, SummaryPrompt.For(budget.SummaryTokens)), new ChatMessage(ChatRole.User, input)],
@@ -159,11 +183,27 @@ public static class CompactThreadHandler
                 : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}"), 500);
 
             var decision = timedOut ? ErrorDecision.Fail : ErrorDecisions.Decide(e);
-            if (decision == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)
+            // With a later entry to move to, a transient error is tried again once, as a step's call is (see DecideNextHandler).
+            var retries = viaAgent && hasNext ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
+            if (unusable is null && decision == ErrorDecision.Retry && cmd.Attempt < retries)
             {
                 logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
                 await RetryAsync(reason, settings.RetryDelays[cmd.Attempt]);
                 return;
+            }
+            // The agent's own model is passed over for a while when it can't be used, or was called and failed the way that moves a chain
+            // (a failure while the input was read is not the provider's); with a later entry the step moves there and summarizes again if
+            // it must. Any other failure goes on as it always has.
+            if (viaAgent && (unusable ?? (called ? ProviderFallback.ReasonFor(e, timedOut) : null)) is { } why)
+            {
+                skips.Fail(agent.Provider, agent.Model, why);
+                if (hasNext)
+                {
+                    logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} moves on from {Provider} {Model}: {Reason}", cmd.Step, ctx.Turn,
+                        agent.Provider, agent.Model, reason);
+                    await MoveAsync(why);
+                    return;
+                }
             }
             if (!cmd.Overflowed)
             {
@@ -248,6 +288,15 @@ public static class CompactThreadHandler
             }
             if (retrying) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed before its retry could be recorded; leaving it closed.", ctx.Turn);
+        }
+
+        async Task MoveAsync(FallbackReason why)
+        {
+            // No summary was saved, so the step comes back uncompacted, sized for the entry it moves to.
+            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, compacted: false, entry, record.ProviderEntry,
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None);
+            if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
+            else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }
 
         async Task HandOnAsync()
