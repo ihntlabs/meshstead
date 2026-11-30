@@ -25,4 +25,10 @@ public sealed class LearnedMemory
     /// it is then usable only where every listener is one of them, under either memory reach. Set once, never widened.
     /// </summary>
     public List<Guid>? KnownTo { get; set; }
+
+    /// <summary>
+    /// A fact about <see cref="About"/> from their own private chat that they would tell anyone: its agent may use it in a shared room
+    /// they are in. Only the learner sets it (and its person may flip it); a row from before it existed reads false.
+    /// </summary>
+    public bool Basic { get; set; }
 }

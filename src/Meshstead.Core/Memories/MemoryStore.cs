@@ -42,6 +42,13 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public const string OffRecordRefusal = "This chat is off the record, so nothing is remembered.";
 
     /// <summary>
+    /// When a fact is basic: what its person would tell anyone. Worded and checked against the live model in
+    /// docs/research/2026-11-30-basic-sorting-spike.md; the learner's prompt and <c>memory_save</c>'s <c>basic</c> both say it.
+    /// </summary>
+    public const string BasicRule =
+        "Set \"basic\" to true only when the fact is about the speaker, comes only from their own words, and is the kind of thing they would happily say to anyone: their family and the people in their life, their work, where they live, likes and dislikes, hobbies, plans they have stated. Never basic: anything about someone else, opinions of others, complaints, health, money, legal or intimate matters, anything said as a secret or that they asked to keep private, or anything they might not want their family or housemates to hear. If you are unsure, set \"basic\" to false.";
+
+    /// <summary>
     /// A turn's one scope: its speaker's own in their private chat with the agent, else the room's. Never by how many people are
     /// listening: a shared room with one person in it is still a room.
     /// </summary>
@@ -55,7 +62,11 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// <summary><paramref name="text"/> as it is kept: one line, trimmed.</summary>
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
+    /// <summary>
+    /// Saves <paramref name="text"/> in the turn's scope. <paramref name="basic"/> is the model's word; it holds only for a person's
+    /// own note (their private chat), since a room's note was said in front of others.
+    /// </summary>
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -78,6 +89,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         {
             Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
             Tags = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
+            Basic = basic && scope.Kind == ScopeKind.Person, ThreadId = ctx.Thread.Value,
         });
         await session.SaveChangesAsync(ct);
         return MemorySave.Saved;

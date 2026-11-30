@@ -35,7 +35,7 @@ public sealed class MemoryLearner(
     public const int MaxShownMemories = 60;
     public const int MaxFactChars = 300;
 
-    private sealed record CandidateFact(string Text, string RawText, List<Guid> Sources, Guid? About, Guid? Replaces, DateTimeOffset MaxSourceAt);
+    private sealed record CandidateFact(string Text, string RawText, List<Guid> Sources, Guid? About, Guid? Replaces, DateTimeOffset MaxSourceAt, bool Basic);
 
     public async Task<bool> RunAsync(MemoryLearning claim, MemoryLearnCase found, long snapshotVersion, CancellationToken ct)
     {
@@ -372,6 +372,8 @@ public sealed class MemoryLearner(
                         Text = fact.Text,
                         Sources = fact.Sources,
                         About = fact.About,
+                        // The model's word holds only for a fact about the person of a private chat: a room's was said in front of others.
+                        Basic = fact.Basic && fresh.Room.Kind == RoomKind.Private && fact.About == fresh.Room.People[0],
                         Embedding = vector,
                         EmbeddingKey = vector is not null ? embeddings!.Key : null,
                         // To the microsecond, as Postgres keeps it: Settings pages by this time.
@@ -531,8 +533,9 @@ public sealed class MemoryLearner(
                         about = authors[0];
                 }
 
+                var basic = item.TryGetProperty("basic", out var basicEl) && basicEl.ValueKind == JsonValueKind.True;
                 results.Add(new CandidateFact(text, rawText, [.. citedMessages.Select(m => m.Id).Distinct()], about, replaces,
-                    citedMessages.Max(m => m.At)));
+                    citedMessages.Max(m => m.At), basic));
             }
         }
         catch (JsonException)

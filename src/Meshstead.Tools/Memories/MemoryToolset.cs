@@ -32,6 +32,21 @@ internal static class MemoryToolset
         }
     }
 
+    /// <summary>The boolean argument <paramref name="name"/>; false when the arguments hold no <c>true</c>.</summary>
+    public static bool Flag(ToolCall call, string name)
+    {
+        try
+        {
+            using var args = JsonDocument.Parse(call.ArgumentsJson);
+            return args.RootElement.ValueKind == JsonValueKind.Object && args.RootElement.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>A change to memory after the turn read something from outside is the speaker's to allow: a page must not write it.</summary>
     public static ApprovalNeed? AfterOutside(TurnContext ctx, IServiceProvider services, string reason) =>
         services.GetRequiredService<ToolCallScope>().ReadOutside ? new ApprovalNeed(reason, Scope.Person(ctx.Speaker)) : null;
@@ -48,7 +63,8 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
         + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
-        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
+        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."},"basic":{"type":"boolean","description":"""
+        + JsonSerializer.Serialize(MemoryStore.BasicRule) + """}},"required":["text"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
@@ -59,7 +75,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     {
         var home = MemoryToolset.Home(ctx);
         var scope = services.GetRequiredService<ToolCallScope>();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
         return saved switch
         {
             MemorySave.Saved => ToolResult.Ok("Remembered.", home),
