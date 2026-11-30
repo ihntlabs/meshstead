@@ -43,38 +43,58 @@ public static class PasskeyRegisterEndpoint
     }
 
     /// <summary>
-    /// Creates the login if the person has none, stores the passkey, marks the invite used and the person as having a login, and
-    /// signs them in: 204. A titled 500 if Identity cannot create the login or store the passkey, and then nothing of ours is written.
+    /// Claims the invite (a write that commits first, so of two registrations racing on one invite the loser gets the invite's 403 and
+    /// writes nothing), then creates the login if the person has none and stores the passkey. A titled 500 if Identity cannot create the
+    /// login or store the passkey, and the claim is undone (as it is when either throws), so the link can be used again. Then the person
+    /// is marked as having a login and signed in: 204.
     /// </summary>
-    // Idiom deviation: the answer is decided by Identity's own writes (the login, then the passkey: each a titled 500 when it fails),
-    // after the gates, so it is an IResult (skill wolverine-http-return-types, decision table, last row: a titled verdict only the
-    // write itself can reach). The method cannot be pure: Identity's writes are imperative calls (create the login, store the
-    // passkey, sign in) in a fixed order, and its titled 500s are decided by them. The invite and the person stay session writes
-    // beside those calls, in that order, rather than storage actions returned with Storage.Nothing<T>() on the 500 paths: moving only
-    // ours out would hide the order without making the method pure.
+    // Idiom deviation: the answer is decided by writes that must happen in a fixed order, after the gates (the claim, whose lost race is
+    // the 403; the login, then the passkey: each a titled 500 when it fails), so it is an IResult (skill wolverine-http-return-types,
+    // decision table, last row: a titled verdict only the write itself can reach). The method cannot be pure: the claim must commit
+    // before Identity writes and be undone if Identity fails, so it is its own session saved here, and the person is saved before the
+    // cookie is issued, rather than storage actions Wolverine would commit after the method returns (as PasswordRegisterEndpoint.Post).
+    // A failed passkey store gives the link back even if Identity kept the credential: the ceremony verified it for the invited
+    // person, so it is their own passkey, and a link left used would strand a first admin on an ordinary failure.
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/register")]
     public static async Task<IResult> Post(CompletePasskeyRegistration cmd, [NotBody] UsableInvite invite, [NotBody] UserPasskeyInfo passkey,
-        IDocumentSession session, SignInManager<MeshsteadUser> signIn, UserManager<MeshsteadUser> users, TimeProvider clock)
+        IDocumentStore store, IDocumentSession session, SignInManager<MeshsteadUser> signIn, UserManager<MeshsteadUser> users,
+        TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
-        var user = await users.FindByIdAsync(person.Id.ToString());
-        if (user is null)
+        if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
+            return Results.Problem(Invites.InvalidInvite());
+
+        MeshsteadUser? user;
+        string? failed = null;
+        try
         {
-            user = new MeshsteadUser { Id = person.Id, PersonId = person.Id, UserName = person.Id.ToString("N") };
-            var created = await users.CreateAsync(user);
-            if (!created.Succeeded)
-                return Results.Problem(statusCode: 500, title: "Could not create the login.");
+            user = await users.FindByIdAsync(person.Id.ToString());
+            if (user is null)
+            {
+                user = new MeshsteadUser { Id = person.Id, PersonId = person.Id, UserName = person.Id.ToString("N") };
+                if (!(await users.CreateAsync(user)).Succeeded)
+                    failed = "Could not create the login.";
+            }
+
+            if (failed is null && !(await users.AddOrUpdatePasskeyAsync(user, passkey)).Succeeded)
+                failed = "Could not store the passkey.";
+        }
+        catch
+        {
+            await Invites.UnclaimAsync(store, invite.Invite.Id);
+            throw;
         }
 
-        var stored = await users.AddOrUpdatePasskeyAsync(user, passkey);
-        if (!stored.Succeeded)
-            return Results.Problem(statusCode: 500, title: "Could not store the passkey.");
+        if (failed is not null)
+        {
+            await Invites.UnclaimAsync(store, invite.Invite.Id);
+            return Results.Problem(statusCode: 500, title: failed);
+        }
 
-        invite.Invite.UsedAt = clock.GetUtcNow();
         person.HasLogin = true;
-        session.Store(invite.Invite);
         session.Store(person);
+        await session.SaveChangesAsync(ct);
 
         // As every other sign-in does, and as Identity's passkey sign-in issues it: amr "pwd".
         await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
