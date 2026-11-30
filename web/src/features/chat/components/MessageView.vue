@@ -75,6 +75,7 @@ const when = computed(() => clockTime(props.message.at))
         @click="onProseClick"
         v-html="html"
       />
+      <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
       <ImageViewer v-if="viewing" v-model:open="viewerOpen" :src="viewing.src" :alt="viewing.alt" />
     </div>
   </article>

@@ -5,7 +5,7 @@ export type RoomKind = 'Private' | 'Shared'
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
 
-/** `job`: set on a job's message only; absent from an older server. */
+/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. */
 export type ChatMessage = {
   messageId: string
   threadId: string
@@ -16,6 +16,7 @@ export type ChatMessage = {
   at: string
   turnId: string | null
   job?: MessageJob | null
+  fallback?: string | null
 }
 
 export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
