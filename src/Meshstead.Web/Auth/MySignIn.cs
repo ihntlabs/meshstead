@@ -51,9 +51,13 @@ public static class SignIns
     /// there is none.
     /// </summary>
     public static string? SignedInAt(HttpContext context) =>
-        context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties?.Items.TryGetValue(SignedInAtItem, out var at) == true
-            ? at
-            : null;
+        SessionProperties(context)?.Items.TryGetValue(SignedInAtItem, out var at) == true ? at : null;
+
+    /// <summary>Whether the request's session is a remembered one (a persistent cookie); a session with no properties is not.</summary>
+    public static bool IsPersistent(HttpContext context) => SessionProperties(context)?.IsPersistent ?? false;
+
+    private static AuthenticationProperties? SessionProperties(HttpContext context) =>
+        context.Features.Get<IAuthenticateResultFeature>()?.AuthenticateResult?.Properties;
 
     /// <summary>True when the request's sign-in is at most <see cref="RecentWindow"/> old. No time, or one that does not parse, is long ago.</summary>
     public static bool SignedInRecently(HttpContext context, TimeProvider clock) =>
@@ -134,7 +138,7 @@ public static class SignIns
 
     /// <summary>
     /// After a credential write: the person's open chats are closed (other sessions' cookies stop working within the stamp interval) and
-    /// this session is signed in again, with the new stamp, a persistent cookie and amr "pwd" (the person now has a password).
+    /// this session is signed in again, with the new stamp, its own persistence and amr "pwd" (the person now has a password).
     /// </summary>
     public static async Task SignInAgainAsync(SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, MeshsteadUser login,
         AuthenticationProperties properties)
@@ -143,9 +147,15 @@ public static class SignIns
         await signIn.SignInWithClaimsAsync(login, properties, [new Claim("amr", "pwd")]);
     }
 
-    /// <summary>The same properties as this request's sign-in: its time kept, persistent.</summary>
-    public static AuthenticationProperties PropertiesKept(HttpContext context, TimeProvider clock) =>
-        SignedInAt(context) is { } at ? PropertiesAt(at, persistent: true) : PropertiesNow(clock);
+    /// <summary>
+    /// The properties a Settings re-sign-in issues its cookie with: the session's own persistence (a passkey's session cookie stays one),
+    /// and either a fresh sign-in time (a change or rename, which proved the password) or this session's own (adding a password, which
+    /// proved nothing new).
+    /// </summary>
+    public static AuthenticationProperties PropertiesAgain(HttpContext context, TimeProvider clock, bool keepTime) =>
+        keepTime && SignedInAt(context) is { } at
+            ? PropertiesAt(at, IsPersistent(context))
+            : PropertiesNow(clock, IsPersistent(context));
 
     /// <summary>A name another login has (without regard to case); the caller's own does not count.</summary>
     public static async Task<bool> IsTakenAsync(UserManager<MeshsteadUser> users, MeshsteadUser login, string name) =>
@@ -183,14 +193,14 @@ public static class ChangePasswordEndpoint
     /// <summary>
     /// Changes the caller's password: the current one must match (a login with no password, a locked one and a wrong password are the
     /// same titled 400, and a wrong one counts toward the lockout), then the new one is checked against the sign-in name. One write (new
-    /// hash, new stamp), the person's open chats closed, and this session signed in again with a fresh sign-in time: 204.
+    /// hash, new stamp), the person's open chats closed, and this session signed in again with a fresh sign-in time (its persistence kept): 204.
     /// </summary>
     // Idiom deviation: the 400 for a wrong current password is decided by the check itself, which writes (the failed-attempt count), and
     // the 409/500 by Identity's write, so it is an IResult (skill wolverine-http-return-types, decision table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password")]
     public static async Task<IResult> Post(ChangePassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, TimeProvider clock)
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, login, cmd.CurrentPassword))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -202,7 +212,7 @@ public static class ChangePasswordEndpoint
         if (await SignIns.WriteAsync(users, login, name, cmd.NewPassword) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesNow(clock));
+        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
         return Results.NoContent();
     }
 }
@@ -217,13 +227,13 @@ public static class RenameSignInEndpoint
     /// <summary>
     /// Renames the caller's sign-in: the password must match (as for a change: none, locked and wrong are one titled 400), then the name
     /// rules (400, or 409 when another login has it) and the password may not be the new name. One write (the name and a new stamp), the
-    /// person's open chats closed, and this session signed in again with a fresh sign-in time: 204.
+    /// person's open chats closed, and this session signed in again with a fresh sign-in time (its persistence kept): 204.
     /// </summary>
     // Idiom deviation: as ChangePasswordEndpoint.Post (the check writes the failed-attempt count, the write decides the 409/500).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/sign-in-name")]
     public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
-        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, TimeProvider clock)
+        SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
     {
         if (!await SignIns.IsCurrentPasswordAsync(users, login, cmd.Password))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
@@ -239,7 +249,7 @@ public static class RenameSignInEndpoint
         if (await SignIns.WriteAsync(users, login, name, newPassword: null) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesNow(clock));
+        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
         return Results.NoContent();
     }
 }
@@ -277,7 +287,7 @@ public static class AddPasswordEndpoint
 
     /// <summary>
     /// Sets the name and password in one write (with a new stamp), closes the person's open chats, and signs this session in again with
-    /// amr "pwd" and the original sign-in time kept: adding a password proves nothing new, so it must not start the ten minutes again. 204.
+    /// amr "pwd" and the original sign-in time and persistence kept: adding a password proves nothing new, so it must not start the ten minutes again. 204.
     /// </summary>
     // Idiom deviation: the 409/500 are decided by Identity's write itself, so it is an IResult (skill wolverine-http-return-types, decision
     // table, last row).
@@ -289,7 +299,7 @@ public static class AddPasswordEndpoint
         if (await SignIns.WriteAsync(users, login, SignInRules.Normalize(cmd.Name), cmd.Password) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesKept(context, clock));
+        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: true));
         return Results.NoContent();
     }
 }

@@ -154,7 +154,7 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// Adding a password asks for nothing already known, so it needs a sign-in in the last ten minutes, and the cookie it issues keeps
-    /// that sign-in's time rather than starting the ten minutes again.
+    /// that sign-in's time rather than starting the ten minutes again, and its persistence: a session cookie stays one.
     /// </summary>
     [Fact]
     public async Task adding_a_password_needs_a_recent_sign_in()
@@ -175,6 +175,9 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
         var ticket = Ticket(recent);
         ticket.Principal.FindFirst("amr")?.Value.ShouldBe("pwd");
         ticket.Properties.Items[SignIns.SignedInAtItem].ShouldBe(recentAt.ToString("O", CultureInfo.InvariantCulture), "the original sign-in time");
+        // The test handler's session is not persistent, as a passkey sign-in's is: adding a password must not make it outlive the browser.
+        recent.Context.Response.Headers.SetCookie.ShouldContain(c => c != null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal)
+            && !c.Contains("expires=", StringComparison.OrdinalIgnoreCase), "a session cookie, as the session was");
 
         Status(await SignInAsync("amanda", PasswordA)).ShouldBe(204);
 
