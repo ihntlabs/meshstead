@@ -17,7 +17,7 @@
 - Password: 10 to 128 characters, any characters, not all whitespace (the common-password title); refused if equal (ignoring case) to the sign-in name or in the shipped common list (compared in lower case). Identity's `RequireDigit/Lowercase/Uppercase/NonAlphanumeric` all false, `RequiredLength` 10, `RequiredUniqueChars` 1.
 - Lockout: `MaxFailedAccessAttempts` 5, `DefaultLockoutTimeSpan` 15 minutes, `AllowedForNewUsers` true.
 - Security stamp validation interval: 1 minute (`SecurityStampValidatorOptions.ValidationInterval`).
-- Rate limit: policy `"password"`, fixed window, 10 permits per minute per client address (`HttpContext.Connection.RemoteIpAddress` after forwarded headers), no queue; a request with no address is not limited. Over it: 429 with title exactly `Too many tries; wait a minute.`
+- Rate limit: policy `"password"`, fixed window, 10 permits per minute per client address (`HttpContext.Connection.RemoteIpAddress` after forwarded headers), no queue; a request with no address shares one limited "no-address" partition (fails closed). Over it: 429 with title exactly `Too many tries; wait a minute.`
 - Exact titles (problem details):
   - 401 sign-in: `That name and password don't match.` (wrong name, wrong password, locked: the same)
   - 400 name: `A sign-in name is 3 to 32 letters, digits, dots, dashes or underscores, starting with a letter or digit.`
