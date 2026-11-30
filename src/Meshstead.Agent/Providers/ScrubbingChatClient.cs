@@ -69,10 +69,10 @@ public sealed class ScrubbingChatClient(IChatClient inner, string? secret) : Del
         }
     }
 
-    /// <summary>The scrubbed stand-in for <paramref name="e"/>. Built from it, but never holding it.</summary>
+    /// <summary>The scrubbed stand-in for <paramref name="e"/>. Built from it, but never holding it; its marks travel on.</summary>
     private ProviderException Scrubbed(Exception e) =>
         new(ProviderErrors.Scrub(ProviderErrors.Describe(e), secret), ErrorDecisions.Decide(e), Status(e),
-            (e as ProviderException)?.UsageLimit ?? false);
+            (e as ProviderException)?.UsageLimit ?? false, (e as ProviderException)?.NotSent ?? false);
 
     private static int? Status(Exception e) => e switch
     {

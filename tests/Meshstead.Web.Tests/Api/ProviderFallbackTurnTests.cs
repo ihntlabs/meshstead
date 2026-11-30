@@ -77,6 +77,30 @@ public class ProviderFallbackTurnTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
     }
 
+    /// <summary>
+    /// A database blip while the held secrets are listed stops the prompt before it is sent: not the provider's failure. It is retried
+    /// as it is with no backup (every retry, not one), the step stays where it is, and the primary is not passed over.
+    /// </summary>
+    [Fact]
+    public async Task a_secret_check_blip_with_a_backup_retries_and_does_not_move()
+    {
+        var (fam, primary, _) = await WithBackupAsync();
+        // Far off, so the stored retries can't come due by themselves mid-test; the test plays the first.
+        Settings.RetryDelays = [TimeSpan.FromHours(1), TimeSpan.FromHours(1), TimeSpan.FromHours(1)];
+        f.Secrets.Fails = true;
+        f.Secrets.Transient = true;
+
+        var tracked = await f.PostTrackedAsync(fam.Jeff, fam.PJThread, "hi");
+        await tracked.PlayScheduledMessagesAsync(TurnTestData.TrackingTimeout);
+
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<TurnStepRetried>().Select(r => r.Attempt).ShouldBe([1, 2]);
+        events.OfType<TurnProviderSwitched>().ShouldBeEmpty();
+        events.OfType<TurnFailed>().ShouldBeEmpty();
+        f.Model.Calls.ShouldBeEmpty();
+        f.Host.Services.GetRequiredService<ProviderSkips>().Skipped("fake", primary).ShouldBeNull();
+    }
+
     [Fact]
     public async Task a_bad_request_does_not_move()
     {

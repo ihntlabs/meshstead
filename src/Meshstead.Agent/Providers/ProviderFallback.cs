@@ -8,11 +8,12 @@ public static class ProviderFallback
 {
     /// <summary>
     /// The reason to move on after <paramref name="e"/>, or null to fail as the turn does today (a bad request, or a conversation that
-    /// is too long for the provider, which a backup would most likely fail the same way). The caller asks only once the retries it
-    /// allows are spent.
+    /// is too long for the provider, which a backup would most likely fail the same way; or a prompt that was never sent, which is not
+    /// the provider's failure). Out of credit (402) is read as its usage limit. The caller asks only once the retries it allows are spent.
     /// </summary>
     public static FallbackReason? ReasonFor(Exception e, bool timedOut)
     {
+        if (e is ProviderException { NotSent: true }) return null;
         if (timedOut) return FallbackReason.NotAnswering;
         if (e is ProviderException { UsageLimit: true }) return FallbackReason.UsageLimit;
         switch (ErrorDecisions.Decide(e))
@@ -29,6 +30,7 @@ public static class ProviderFallback
         return status switch
         {
             401 or 403 => FallbackReason.KeyRefused,
+            402 => FallbackReason.UsageLimit,
             404 => FallbackReason.ModelMissing,
             _ => null,
         };

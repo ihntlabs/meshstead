@@ -146,7 +146,6 @@ public static class CompactThreadHandler
             }
 
             var input = CompactionInput.Lines(woven, upTo, context.Summary?.Text, Author, agent.DisplayName, budget.InputChars, ctx.Speaker);
-            // The summarizer's input is checked for held secrets as every prompt is (SecretScrubbingChatClient).
             IChatClient client;
             try
             {
@@ -183,25 +182,27 @@ public static class CompactThreadHandler
                 : e is ProviderException ? e.Message : $"{e.GetType().Name}: {ProviderErrors.Describe(e)}"), 500);
 
             var decision = timedOut ? ErrorDecision.Fail : ErrorDecisions.Decide(e);
-            // With a later entry to move to, a transient error is tried again once, as a step's call is (see DecideNextHandler).
-            var retries = viaAgent && hasNext ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
+            // The agent's own model moves the chain when it can't be used, or was called and failed the way that moves a chain (a failure
+            // while the input was read, or a summary never sent, is not the provider's).
+            var why = viaAgent ? unusable ?? (called ? ProviderFallback.ReasonFor(e, timedOut) : null) : null;
+            // With a later entry to move to, a transient error that would move is tried again once, as a step's call is (see DecideNextHandler).
+            var retries = hasNext && why is not null ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
             if (unusable is null && decision == ErrorDecision.Retry && cmd.Attempt < retries)
             {
                 logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
                 await RetryAsync(reason, settings.RetryDelays[cmd.Attempt]);
                 return;
             }
-            // The agent's own model is passed over for a while when it can't be used, or was called and failed the way that moves a chain
-            // (a failure while the input was read is not the provider's); with a later entry the step moves there and summarizes again if
-            // it must. Any other failure goes on as it always has.
-            if (viaAgent && (unusable ?? (called ? ProviderFallback.ReasonFor(e, timedOut) : null)) is { } why)
+            // Passed over for a while; with a later entry the step moves there and summarizes again if it must. Any other failure goes on as
+            // it always has.
+            if (why is { } moveFor)
             {
-                skips.Fail(agent.Provider, agent.Model, why);
+                skips.Fail(agent.Provider, agent.Model, moveFor);
                 if (hasNext)
                 {
                     logger.LogWarning(e, "Summary before step {Step} of turn {TurnId} moves on from {Provider} {Model}: {Reason}", cmd.Step, ctx.Turn,
                         agent.Provider, agent.Model, reason);
-                    await MoveAsync(why);
+                    await MoveAsync(moveFor);
                     return;
                 }
             }

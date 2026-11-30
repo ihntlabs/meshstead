@@ -22,11 +22,12 @@ ChatGPT account, whose usage limit fails a turn straight away.
 - **The chain is per agent:** an optional ordered list of up to **two** backup provider-and-model pairs, set by an admin on the agent's
   page. Empty by default; with none, nothing changes.
 - **It switches when the provider is down or unusable:** a transient error after the retries allowed, a timeout, a usage limit, an
-  auth or missing-model answer (HTTP 401, 403, 404), or a provider that can't be used at all (gone, no key, unsupported kind).
+  auth or missing-model answer (HTTP 401, 403, 404), out of credit (HTTP 402, read as its usage limit), or a provider that can't be
+  used at all (gone, no key, unsupported kind).
 - **It does not switch for** context full (the summary handles it) or any other request error: a backup would most likely fail the
-  same way.
+  same way. Nor for a prompt that was never sent (its held secrets couldn't be listed): that is not the provider's failure.
 - **With a backup set, a transient error is retried once (2 s), not three times,** so people don't wait about 40 seconds per turn in an
-  outage. With no backup, the retries stay as they are.
+  outage. With no backup, the retries stay as they are, and so do they for an error that would not switch.
 - **A provider that failed this way is skipped for 10 minutes** (for every agent whose chain names that provider and model), so the
   next turns go straight to the backup.
 - **The switch happens at the failed step; the rest of that turn stays on the backup.** The next turn starts from the top of the chain

@@ -18,7 +18,8 @@ public class ProviderFallbackTests
     public void a_timeout_moves_as_not_answering() =>
         ProviderFallback.ReasonFor(new OperationCanceledException(), timedOut: true).ShouldBe(FallbackReason.NotAnswering);
 
-    [Theory, InlineData(401, FallbackReason.KeyRefused), InlineData(403, FallbackReason.KeyRefused), InlineData(404, FallbackReason.ModelMissing)]
+    [Theory, InlineData(401, FallbackReason.KeyRefused), InlineData(403, FallbackReason.KeyRefused), InlineData(404, FallbackReason.ModelMissing),
+        InlineData(402, FallbackReason.UsageLimit)]
     public void an_auth_or_missing_model_answer_moves(int status, FallbackReason reason) =>
         ProviderFallback.ReasonFor(new ProviderException("no", ErrorDecision.Fail, status), false).ShouldBe(reason);
 
@@ -28,6 +29,10 @@ public class ProviderFallbackTests
         ProviderFallback.ReasonFor(new ProviderException("HTTP 400: bad", ErrorDecision.Fail, 400), false).ShouldBeNull();
         ProviderFallback.ReasonFor(new ProviderException("context length", ErrorDecision.Compress, 400), false).ShouldBeNull();
     }
+
+    [Fact]
+    public void a_prompt_that_was_never_sent_does_not_move() =>
+        ProviderFallback.ReasonFor(new ProviderException("x", ErrorDecision.Retry, null, notSent: true), false).ShouldBeNull();
 
     [Fact]
     public void a_failure_is_skipped_for_ten_minutes()

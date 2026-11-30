@@ -451,9 +451,14 @@ public static class DecideNextHandler
                 return;
             }
 
-            // With a later entry to move to, a transient error is tried again once (not at all with no delays set): people should not wait
-            // out every retry in an outage. The last entry keeps them all: nothing is left to move to.
-            var retries = hasNext ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
+            // Down, timed out, out of its allowance, refusing its key or without the model: the provider's failure, which moves the chain.
+            // Only once the model was called: a failure while the prompt was read (a timeout, a transport error from anything else), or a
+            // prompt never sent (its held secrets couldn't be listed), is not the provider's.
+            var why = called ? ProviderFallback.ReasonFor(e, timedOut) : null;
+            // With a later entry to move to, a transient error that would move is tried again once (not at all with no delays set): people
+            // should not wait out every retry in an outage. The last entry keeps them all, as does an error that would not move: nothing is
+            // gained by giving up on it sooner.
+            var retries = hasNext && why is not null ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
             if (decision == ErrorDecision.Retry && attempt < retries)
             {
                 logger.LogWarning(e, "Step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
@@ -469,18 +474,16 @@ public static class DecideNextHandler
                 return;
             }
 
-            // Down, timed out, out of its allowance, refusing its key or without the model: passed over for a while, the last entry too (another
-            // agent's chain may name it), and with a later entry the step moves there. Only once the model was called: a failure while the
-            // prompt was read (a timeout, a transport error from anything else) is not the provider's. Any other failure fails the turn, as it
-            // always has.
-            if (called && ProviderFallback.ReasonFor(e, timedOut) is { } why)
+            // The provider's failure: passed over for a while, the last entry too (another agent's chain may name it), and with a later entry
+            // the step moves there. Any other failure fails the turn, as it always has.
+            if (why is { } moveFor)
             {
-                skips.Fail(agent.Provider, agent.Model, why);
+                skips.Fail(agent.Provider, agent.Model, moveFor);
                 if (hasNext)
                 {
                     logger.LogWarning(e, "Step {Step} of turn {TurnId} moves on from {Provider} {Model}: {Reason}", cmd.Step, ctx.Turn,
                         agent.Provider, agent.Model, reason);
-                    await MoveAsync(why);
+                    await MoveAsync(moveFor);
                     return;
                 }
             }
