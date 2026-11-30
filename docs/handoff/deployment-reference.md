@@ -25,6 +25,11 @@ are still there, holding only the rollback images of the old layout. The routine
 - `/dev/kvm` is `root:kvm` mode 660 with an ACL; `jeff` is not in the kvm group and must not be added.
 - Nightly backup: `15 3 * * *  /srv/porchlight/deploy/backup.sh` (log `/srv/porchlight/backups/backup.log`). It passes
   `-f compose.yaml`, which is fine for Postgres.
+- Proxy: Traefik on 10.0.0.56 terminates TLS and reaches the core from that address, which `deploy/.env` names in
+  `Meshstead__Proxy__KnownProxies__0` (checked 2026-11-29, without printing it). Keep it so: forwarded headers are honored only
+  from a listed address, and the password routes' limit (10 tries a minute) is per client address only when
+  `Meshstead:Proxy:KnownProxies` names the proxy. Without it every request comes from the proxy's address, so the limit is
+  install-wide and one person's mistyping blocks everyone's password sign-in for a minute. If the proxy moves, update the `.env`.
 - Boot (**gone after Task 8**: with the owner's yes the unit is copied to `~/rollback/`, disabled and removed; Docker restarts the
   sandbox itself and, under `auto`, a failed doctor check exits and is retried, so no unit is needed. Do not reboot to test it).
   Until then: `/etc/systemd/system/meshstead-sandbox-up.service` (a oneshot as `jeff`) waits for

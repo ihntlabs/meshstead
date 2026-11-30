@@ -105,8 +105,13 @@ part way in a shared room; the push cards read the command's text, so a push ins
    engine, in setup, and compose no longer needs the sandbox settings on a server without KVM. Left: Task 8 of the plan, the owner's
    merge, then this host's move to the layout (its `.env` keeps its number 1002 and its folder as `MESHSTEAD_SANDBOX_DIR`; the boot
    unit is removed with the owner's yes), and the clean-VM install on Docker and on Podman, still to be run.
-   An exception to the freeze. Next: sign-in with a name and password (owner, 2026-11-28; its own design: some of the people who will
-   use Meshstead have no device that does passkeys well, so it is a first-class way in, with resets an admin can do).
+   An exception to the freeze.
+   Sign-in with a name and password: BUILT 2026-11-29 (branch `design/password-sign-in`; spec `2026-11-29-password-sign-in-design.md`,
+   plan of the same date). Asked for by the owner 2026-11-28: some of the people who will use Meshstead have no device that does
+   passkeys well, so it is a first-class way in. An invite link offers a passkey or a name and password; Settings → Sign-in adds or
+   changes a password; an admin resets one with a new link (People → "New sign-in link"), and People shows how each person signs in.
+   Five wrong tries lock the password for 15 minutes, never the passkey; 10 tries a minute per address. Left: the owner's merge and
+   the deploy (this host's `.env` names Traefik in `Meshstead__Proxy__KnownProxies__0`, checked 2026-11-29).
 4. Home Assistant: the plugin has no tools and no way to connect it.
 5. Memory: DONE 2026-11-25 (PR #200, deploy 22), in Postgres with search by words. Next for it: the Hindsight provider, memory in
    downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
