@@ -12,7 +12,7 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -28,6 +28,8 @@ public static class CreateAgentEndpoint
             return new ProblemDetails { Status = 409, Title = $"An agent '{cmd.Id}' already exists." };
         if (await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct) is { } wrongModel)
             return wrongModel;
+        if (await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks, providers, ct) is { } wrongBackup)
+            return wrongBackup;
         return WolverineContinue.NoProblems;
     }
 
@@ -50,5 +52,6 @@ public static class CreateAgentEndpoint
             ContextWindow = cmd.ContextWindow,
             CommandSeconds = cmd.CommandSeconds,
             Role = cmd.Role?.Trim() ?? "",
+            Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks),
         }));
 }
