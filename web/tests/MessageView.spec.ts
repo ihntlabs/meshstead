@@ -84,4 +84,12 @@ describe('MessageView', () => {
     expect(w.get('article').attributes('aria-label')).toBe('Amanda said')
     expect(w.get('time').attributes('datetime')).toBe('2026-11-09T20:15:00Z')
   })
+
+  it("shows the fallback line under an agent's reply", () => {
+    const line = 'Answered with b: a hit its usage limit.'
+    const w = mount(MessageView, { props: { message: { ...msg('done', 'Agent'), fallback: line } } })
+    expect(w.get('[data-fallback]').text()).toBe(line)
+    const plain = mount(MessageView, { props: { message: { ...msg('done', 'Agent'), fallback: null } } })
+    expect(plain.find('[data-fallback]').exists()).toBe(false)
+  })
 })

@@ -18,10 +18,12 @@ namespace Meshstead.Web.Admin;
 /// <summary>
 /// An admin's edit of an agent. <paramref name="Containers"/> is the agent's container flag (<see cref="AgentDefinition.MachineContainers"/>):
 /// whether it may run containers inside its machine; <paramref name="SkillReview"/> is whether it reviews its quiet chats to improve its
-/// skills (<see cref="AgentDefinition.SkillReviewOff"/>, inverted). Null, a body that does not say, leaves either as it is.
+/// skills (<see cref="AgentDefinition.SkillReviewOff"/>, inverted). Null, a body that does not say, leaves either as it is, and so
+/// <paramref name="Fallbacks"/> (the backups, <see cref="AgentDefinition.Fallbacks"/>): an empty list clears them.
 /// </summary>
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
+    List<ProviderChoice>? Fallbacks = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -82,6 +84,7 @@ public static class UpdateAgentEndpoint
         IToolCatalog catalog, ISandboxClient sandbox, CancellationToken ct) =>
         await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct)
         ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
+        ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
         ?? (cmd.Containers == true && !agent.MachineContainers ? await ContainersRefusalAsync(sandbox, ct) : null)
         ?? WolverineContinue.NoProblems;
 
@@ -123,6 +126,7 @@ public static class UpdateAgentEndpoint
         agent.Provider = cmd.Provider;
         agent.Model = cmd.Model.Trim();
         agent.Tools = AgentRules.StoredTools(cmd.Tools);
+        if (cmd.Fallbacks is not null) agent.Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks);
         agent.ContextWindow = cmd.ContextWindow;
         agent.CommandSeconds = cmd.CommandSeconds;
         agent.Role = cmd.Role?.Trim() ?? "";

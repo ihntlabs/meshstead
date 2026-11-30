@@ -1,5 +1,6 @@
 using JasperFx.Events;
 using Marten.Events.Projections;
+using Meshstead.Agents;
 
 namespace Meshstead.Rooms;
 
@@ -70,6 +71,17 @@ public sealed class TurnRecord
     /// and nowhere else, so it ends with the turn. A record stored before allowances existed reads it as empty.
     /// </summary>
     public List<TurnAllowance> Allowances { get; set; } = [];
+    /// <summary>
+    /// The entry of the agent's chain (<see cref="AgentDefinition.Chain"/>) the turn answers with (<see cref="TurnProviderSwitched"/>): 0, its
+    /// own provider and model, until a step moves it, and on every record stored before it existed.
+    /// </summary>
+    public int ProviderEntry { get; set; }
+    /// <summary>The provider the turn's first move left (<see cref="TurnProviderSwitched.FromProvider"/>); null until it moves.</summary>
+    public string? SwitchFromProvider { get; set; }
+    /// <summary>The model the turn's first move left (<see cref="TurnProviderSwitched.FromModel"/>); null until it moves.</summary>
+    public string? SwitchFromModel { get; set; }
+    /// <summary>Why the turn first moved (<see cref="TurnProviderSwitched.Reason"/>); null until it does. The reply's line names it.</summary>
+    public FallbackReason? SwitchReason { get; set; }
 }
 
 /// <summary>
@@ -149,6 +161,14 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 break;
             case TurnStepRetried r:
                 snapshot.LastActivityAt = r.At;
+                break;
+            case TurnProviderSwitched p:
+                snapshot.ProviderEntry = p.Entry;
+                // The reply's line names the turn's first move, kept across later ones.
+                snapshot.SwitchFromProvider ??= p.FromProvider;
+                snapshot.SwitchFromModel ??= p.FromModel;
+                snapshot.SwitchReason ??= p.Reason;
+                snapshot.LastActivityAt = p.At;
                 break;
             case ToolCallCompleted c:
                 snapshot.OpenCalls.RemoveAll(o => o.CallId == c.CallId);

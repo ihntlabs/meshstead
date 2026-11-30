@@ -18,7 +18,9 @@ public static class DeleteProviderEndpoint
     {
         if (ProviderRules.NotConfigured(name, directory) is { } configured) return configured;
         if (existing is null) return new ProblemDetails { Status = 404, Title = $"There is no provider named '{name}'." };
-        var users = await session.Query<AgentDefinition>().Where(a => a.Provider == name).Select(a => a.DisplayName).ToListAsync(ct);
+        // An agent that names it as a backup uses it too: deleting it would break that backup without a word.
+        var users = await session.Query<AgentDefinition>().Where(a => a.Provider == name || a.Fallbacks.Any(f => f.Provider == name))
+            .Select(a => a.DisplayName).ToListAsync(ct);
         if (users.Count > 0)
             return new ProblemDetails
             {
@@ -28,7 +30,7 @@ public static class DeleteProviderEndpoint
         return WolverineContinue.NoProblems;
     }
 
-    /// <summary>Deletes a stored provider and its key. A provider an agent uses, or one set in configuration, stays.</summary>
+    /// <summary>Deletes a stored provider and its key. A provider an agent uses (as its own or as a backup), or one set in configuration, stays.</summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/providers/{name}"), EmptyResponse]
     public static async Task Delete(string name, [Entity("name", Required = false)] StoredProvider? existing, [NotBody] Person caller,

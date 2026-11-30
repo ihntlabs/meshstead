@@ -21,7 +21,9 @@ public sealed record ThreadClosed(Guid By, DateTimeOffset At);
 /// A message in a thread. <see cref="AuthorId"/> is a PersonId (as a guid string), an AgentId slug or, for a job's message, the
 /// job's id (as a guid string), always taken from the authenticated author, never from the text. An agent's reply carries
 /// <see cref="InReplyTo"/>: the message its turn answered. A job's message carries <see cref="Job"/>: which of its messages it
-/// is and whom the job acts for; null on every other message, and on every message written before jobs.
+/// is and whom the job acts for; null on every other message, and on every message written before jobs. <see cref="Fallback"/>: on an agent's
+/// reply that one of its backups answered, the line that says so (<c>FallbackLine</c>); null on every other message, and on every message
+/// written before it existed.
 /// </summary>
 public sealed record MessagePosted(
     Guid MessageId,
@@ -38,7 +40,8 @@ public sealed record MessagePosted(
     Guid? TurnId,
     Guid? InReplyTo = null,
     JobPost? Job = null,
-    bool OffRecord = false);
+    bool OffRecord = false,
+    string? Fallback = null);
 
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);

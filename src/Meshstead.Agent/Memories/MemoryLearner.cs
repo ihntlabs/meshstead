@@ -29,6 +29,7 @@ public sealed class MemoryLearner(
     TurnSettings settings,
     IEnumerable<IKnownSecrets> secrets,
     TimeProvider clock,
+    ProviderSkips skips,
     ILogger<MemoryLearner> logger)
 {
     public const int MaxBatch = 200;
@@ -39,6 +40,9 @@ public sealed class MemoryLearner(
 
     public async Task<bool> RunAsync(MemoryLearning claim, MemoryLearnCase found, long snapshotVersion, CancellationToken ct)
     {
+        // The first entry of the agent's chain not being passed over: its model sizes the prompt, makes the call and is the one the usage names.
+        // A failed run keeps its cursor and runs again later, so it never moves inside its run; the next run picks the backup.
+        var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
         var hasMore = false;
         IReadOnlyList<MessageRecord> batch;
         IReadOnlyList<string> heldBefore;
@@ -58,7 +62,7 @@ public sealed class MemoryLearner(
             peopleNames = (await q.Query<Person>().Where(p => p.OrgId == found.Room.OrgId).ToListAsync(ct))
                 .ToDictionary(p => p.Id, p => p.DisplayName);
             shown = await learned.ForThreadAsync(q, claim.ThreadId, found.Agent.Id, MaxShownMemories, ct);
-            modelWindow = await windows.WindowAsync(found.Agent, providers, compaction.AssumedWindow, ct);
+            modelWindow = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -102,9 +106,21 @@ public sealed class MemoryLearner(
         }
 
         List<CandidateFact>? parsed;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Set just before the model is asked: a failure before that is not the provider's.
+        var called = false;
         try
         {
-            var client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(found.Agent, ct), secrets, logger);
+            IChatClient client;
+            try
+            {
+                client = SecretScrubbingChatClient.Wrap(await providers.CreateAsync(agent, ct), secrets, logger);
+            }
+            catch (ProviderException)
+            {
+                skips.Fail(agent.Provider, agent.Model, FallbackReason.Unusable);
+                throw;
+            }
             var prompt = LearningPrompt.Build(found.Agent.DisplayName, fittedShown, transcript.Text);
             var options = new ChatOptions
             {
@@ -112,19 +128,22 @@ public sealed class MemoryLearner(
                 // Not RequireSpecific: thinking modes (DeepSeek) refuse a forced tool choice; the prompt says to always call it.
                 ToolMode = ChatToolMode.Auto,
             };
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
             timeout.CancelAfter(settings.Timeout);
+            called = true;
             var response = await client.GetResponseAsync(prompt, options, timeout.Token);
-            await RecordCallAsync(claim, found.Agent, response.Usage, ct);
+            called = false;
+            await RecordCallAsync(claim, agent, response.Usage, ct);
             parsed = ParseAndValidate(response, transcript.Numbered, fittedShown);
         }
         catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
         {
+            if (called && ProviderFallback.ReasonFor(e, timeout.IsCancellationRequested && !ct.IsCancellationRequested) is { } why)
+                skips.Fail(agent.Provider, agent.Model, why);
             int? nextMaxBatchChars = null;
             if (ErrorDecisions.Decide(e) == ErrorDecision.Compress)
             {
                 if (e is ProviderException)
-                    windows.Learn(found.Agent.Provider, found.Agent.Model, e.Message, modelWindow);
+                    windows.Learn(agent.Provider, agent.Model, e.Message, modelWindow);
                 if (transcriptMaxChars > 200)
                     nextMaxBatchChars = Math.Max(200, transcriptMaxChars / 2);
             }

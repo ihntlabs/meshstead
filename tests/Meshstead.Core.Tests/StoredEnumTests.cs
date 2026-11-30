@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -126,4 +127,12 @@ public class StoredEnumTests
     [InlineData(DestinationAuditKind.Allowed, 0)] // DestinationAudit
     [InlineData(DestinationAuditKind.Removed, 1)]
     public void destination_audit_kind_numbers_never_change(DestinationAuditKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(FallbackReason.NotAnswering, 0)] // TurnProviderSwitched, TurnRecord
+    [InlineData(FallbackReason.UsageLimit, 1)]
+    [InlineData(FallbackReason.KeyRefused, 2)]
+    [InlineData(FallbackReason.ModelMissing, 3)]
+    [InlineData(FallbackReason.Unusable, 4)]
+    public void fallback_reason_numbers_never_change(FallbackReason value, int stored) => ((int)value).ShouldBe(stored);
 }

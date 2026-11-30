@@ -157,6 +157,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             at = record.At,
             turnId = record.TurnId,
             job = MessageJob.Of(record),
+            fallback = record.Fallback,
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.

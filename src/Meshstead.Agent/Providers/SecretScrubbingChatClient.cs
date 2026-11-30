@@ -55,8 +55,9 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
             var transient = DatabaseFaults.IsTransient(e);
             logger.LogWarning("The held secrets could not be listed ({Error}, {Kind}); the prompt was not sent", e.GetType().Name,
                 transient ? "transient" : "not transient");
-            // Built anew, with no inner exception: nothing a source threw travels on.
-            throw new ProviderException(SecretForms.PromptNotChecked, transient ? ErrorDecision.Retry : ErrorDecision.Fail, null);
+            // Built anew, with no inner exception: nothing a source threw travels on. Marked not sent: the provider was never asked, so it
+            // is not passed over and the step does not move to a backup (ProviderFallback.ReasonFor).
+            throw new ProviderException(SecretForms.PromptNotChecked, transient ? ErrorDecision.Retry : ErrorDecision.Fail, null, notSent: true);
         }
 
         var removed = 0;

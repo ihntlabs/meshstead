@@ -43,7 +43,7 @@ const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.fil
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const blank = () => ({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
+const blank = () => ({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
 type Draft = ReturnType<typeof blank>
 const form = ref<Draft>(blank())
 // The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
@@ -51,7 +51,8 @@ const form = ref<Draft>(blank())
 // admin's change to it. Only opening an agent, a save that succeeded and Discard set it: a refetch of the list changes nothing here.
 const baseline = ref<Draft>(blank())
 // A number field gives a number once it is edited and text until then: the same value either way.
-const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
+// The backups are copied row by row: the form's rows are never the baseline's.
+const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
 const dirty = computed(() => JSON.stringify(copy(form.value)) !== JSON.stringify(copy(baseline.value)))
 const loadedContainers = computed(() => baseline.value.containers)
 const chat = useChat()
@@ -86,6 +87,14 @@ const notOffered = computed(() => {
   return models && form.value.model && !models.includes(form.value.model) ? form.value.model : null
 })
 
+// An agent has at most this many backups (the server's AgentDefinition.MaxFallbacks).
+const maxBackups = 2
+const backupModelMissing = computed(() => form.value.fallbacks.some((f) => !f.model.trim()))
+function addBackup() {
+  if (form.value.fallbacks.length >= maxBackups) return
+  form.value.fallbacks.push({ provider: providers.value[0] ?? '', model: '' })
+}
+
 // Non-empty and not a whole number of 30 to 600: an empty field sends null, which means the default 180.
 const commandSecondsInvalid = computed(() => {
   const v = form.value.commandSeconds
@@ -93,8 +102,8 @@ const commandSecondsInvalid = computed(() => {
 })
 
 const pristine = () => {
-  const { tools, containers, skillReview, learns, ...text } = form.value
-  return tools.length === 0 && !containers && skillReview && learns && Object.values(text).every((v) => v === '')
+  const { tools, fallbacks, containers, skillReview, learns, ...text } = form.value
+  return tools.length === 0 && fallbacks.length === 0 && !containers && skillReview && learns && Object.values(text).every((v) => v === '')
 }
 
 // Saving changes what the list and the chat's directory of agents show, so both are refetched.
@@ -150,6 +159,7 @@ function open(agent: AgentSummary) {
     model: agent.model ?? '',
     soul: agent.soul ?? '',
     tools: [...(agent.tools ?? [])],
+    fallbacks: (agent.fallbacks ?? []).map((f) => ({ provider: f.provider, model: f.model })),
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
     commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
     containers: agent.containers === true,
@@ -263,10 +273,10 @@ const error = computed(() => {
 
 function save() {
   // The disabled button stops a click; this stops an Enter-key submit too.
-  if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim()) return
+  if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
   const draft = copy(form.value)
   const { id, ...rest } = draft
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
   if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
@@ -368,6 +378,25 @@ function save() {
                 <FieldDescription v-else>How long one command may run. Leave empty for 180.</FieldDescription>
               </Field>
             </div>
+            <FieldSet data-backups>
+              <FieldLegend variant="label">Backups</FieldLegend>
+              <FieldDescription>If this model fails, the agent answers with these, in order. Each one is sent the conversation.</FieldDescription>
+              <div v-for="(backup, i) in form.fallbacks" :key="i" data-backup class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
+                <Select v-model="backup.provider">
+                  <SelectTrigger :id="`agent-backup-provider-${i}`" class="w-full" :aria-label="`Backup ${i + 1} provider`"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <Input :id="`agent-backup-model-${i}`" v-model="backup.model" :aria-label="`Backup ${i + 1} model`" placeholder="Model" required />
+                <Button type="button" size="sm" variant="outline" :aria-label="`Remove backup ${i + 1}`" @click="form.fallbacks.splice(i, 1)">Remove backup</Button>
+              </div>
+              <div v-if="form.fallbacks.length < maxBackups">
+                <Button type="button" size="sm" variant="outline" data-add-backup @click="addBackup"><Plus data-icon="inline-start" />Add a backup</Button>
+              </div>
+            </FieldSet>
             <FieldSet>
               <FieldLegend variant="label">Tools</FieldLegend>
               <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use, even when it is turned on.</FieldDescription>
@@ -444,7 +473,7 @@ function save() {
         <span v-else class="text-muted-foreground" aria-live="polite">{{ busy ? 'Saving…' : isNew ? 'Not created yet' : 'Unsaved changes' }}</span>
       </p>
       <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy" @click="discard">Discard</Button>
-      <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || !form.model.trim() || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
+      <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
 
     <Dialog :open="asking !== null" @update:open="(now) => { if (!now) answer(false) }">

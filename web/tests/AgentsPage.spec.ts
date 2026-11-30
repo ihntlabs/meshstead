@@ -436,6 +436,23 @@ describe('AgentsPage', () => {
     return { wrapper, pick, model, ...stub }
   }
 
+  it('adds a backup and saves it', async () => {
+    const { wrapper, fetchMock } = await mountTwoProviders()
+    const addButton = () => wrapper.findAll('button').find((b) => b.text().includes('Add a backup'))
+    await addButton()!.trigger('click')
+    await chooseOption(wrapper.get('#agent-backup-provider-0').element, 'openrouter')
+    await wrapper.get('input#agent-backup-model-0').setValue('some/other-model')
+
+    await wrapper.get('form').trigger('submit')
+    await vi.waitFor(() => expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'PUT')).toBe(true))
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string).fallbacks).toEqual([{ provider: 'openrouter', model: 'some/other-model' }])
+    await addButton()!.trigger('click')
+    expect(wrapper.findAll('[data-backup]')).toHaveLength(2)
+    expect(addButton()).toBeUndefined()
+  })
+
   it('changing_the_provider_clears_the_model', async () => {
     const { wrapper, pick, model } = await mountTwoProviders()
     expect(model()).toBe('deepseek-v4.1-flash')

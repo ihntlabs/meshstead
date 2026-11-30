@@ -5,11 +5,21 @@ namespace Meshstead.Providers;
 /// the decision already taken from the original error. It deliberately has no inner exception, because the
 /// original error's message or response could hold the key.
 /// </summary>
-public sealed class ProviderException(string message, ErrorDecision decision, int? status) : Exception(message)
+public sealed class ProviderException(string message, ErrorDecision decision, int? status, bool usageLimit = false, bool notSent = false)
+    : Exception(message)
 {
     /// <summary>What the turn should do: retry, compact, or fail.</summary>
     public ErrorDecision Decision { get; } = decision;
 
     /// <summary>The provider's HTTP status, when it answered with one.</summary>
     public int? Status { get; } = status;
+
+    /// <summary>Whether the provider said its usage limit was reached (a plan's allowance, not a rate limit): the fallback chain moves on.</summary>
+    public bool UsageLimit { get; } = usageLimit;
+
+    /// <summary>
+    /// Whether the prompt never left: it failed before the provider was asked (the held secrets could not be listed). Not the provider's
+    /// failure, so the fallback chain does not move on, and the provider is not passed over.
+    /// </summary>
+    public bool NotSent { get; } = notSent;
 }

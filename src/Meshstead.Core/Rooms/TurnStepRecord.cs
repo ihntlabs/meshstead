@@ -73,6 +73,11 @@ public sealed class TurnStepRecord
     /// <summary>The sign-in that produced <see cref="ReasoningItems"/> (<see cref="TurnStepDecided.ReasoningSource"/>).</summary>
     public string? ReasoningSource { get; set; }
     /// <summary>
+    /// The provider that made the step (<see cref="TokenUsage.Provider"/> of its decision): a prompt for another provider shows the step as
+    /// context, not as calls. Null on a step no model made (a gated job's check), and on every record projected before it existed.
+    /// </summary>
+    public string? Provider { get; set; }
+    /// <summary>
     /// Position in the thread stream of the event that decided the step. Ignored by Marten's
     /// own versioning: on a multi-stream document it would overwrite this with the event's global
     /// sequence number on every later event.
@@ -110,6 +115,7 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     Reasoning = d.Reasoning,
                     ReasoningItems = d.ReasoningItems is null ? null : [.. d.ReasoningItems],
                     ReasoningSource = d.ReasoningSource,
+                    Provider = d.Usage?.Provider,
                     Version = e.Version,
                     Calls = [.. d.Calls.Select(c => new StepCall { CallId = c.CallId, Tool = c.Tool, ArgumentsJson = c.ArgumentsJson, State = StepCallState.Running })],
                 };

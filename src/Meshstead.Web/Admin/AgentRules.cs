@@ -48,6 +48,38 @@ internal static partial class AgentRules
         return null;
     }
 
+    /// <summary>
+    /// Refuses a list of backups (<see cref="AgentDefinition.Fallbacks"/>) for an agent whose own choice is <paramref name="provider"/> and
+    /// <paramref name="model"/>: more than <see cref="AgentDefinition.MaxFallbacks"/>; a provider that doesn't exist; a blank model; an entry
+    /// equal (provider ignoring case, model exactly, once trimmed) to the agent's own or an earlier one; or a model the provider doesn't offer
+    /// (<see cref="CheckModelAsync"/>). Null or empty is fine.
+    /// </summary>
+    public static async Task<ProblemDetails?> CheckFallbacksAsync(string provider, string model, IReadOnlyList<ProviderChoice>? fallbacks,
+        IAgentChatClientFactory providers, CancellationToken ct)
+    {
+        if (fallbacks is null or []) return null;
+        if (fallbacks.Count > AgentDefinition.MaxFallbacks)
+            return new ProblemDetails { Status = 400, Title = "An agent has at most two backups." };
+        var seen = new List<ProviderChoice> { new(provider, model.Trim()) };
+        foreach (var entry in fallbacks)
+        {
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Provider) || !await providers.HasProviderAsync(entry.Provider, ct))
+                return new ProblemDetails { Status = 400, Title = $"Unknown provider '{entry?.Provider}'." };
+            if (string.IsNullOrWhiteSpace(entry.Model))
+                return new ProblemDetails { Status = 400, Title = "A backup needs a model." };
+            var choice = new ProviderChoice(entry.Provider, entry.Model.Trim());
+            if (seen.Any(s => string.Equals(s.Provider, choice.Provider, StringComparison.OrdinalIgnoreCase) && string.Equals(s.Model, choice.Model, StringComparison.Ordinal)))
+                return new ProblemDetails { Status = 400, Title = "A backup can't repeat the agent's own model or another backup." };
+            if (await CheckModelAsync(choice.Provider, choice.Model, providers, ct) is { } wrongModel) return wrongModel;
+            seen.Add(choice);
+        }
+        return null;
+    }
+
+    /// <summary>The backups to store: each entry's model trimmed.</summary>
+    public static List<ProviderChoice> StoredFallbacks(IEnumerable<ProviderChoice>? fallbacks) =>
+        (fallbacks ?? []).Select(f => new ProviderChoice(f.Provider, f.Model.Trim())).ToList();
+
     /// <summary>The tool names to store: each once, in ordinal order, whatever order and repeats the caller sent.</summary>
     public static List<string> StoredTools(IEnumerable<string>? tools) =>
         (tools ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();

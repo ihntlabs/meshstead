@@ -1,11 +1,12 @@
 using System.Text.Json.Serialization;
+using Meshstead.Agents;
 
 namespace Meshstead.Web.Admin;
 
 /// <summary>
 /// Members see id and name; admins also see soul, provider, model, the tool list, the context window, the command
 /// time, the role, whether it may run containers inside its machine (<c>containers</c>) and whether it reviews its quiet chats to improve
-/// its skills (<c>skillReview</c>), both always there for an admin. An admin's view
+/// its skills (<c>skillReview</c>), both always there for an admin, as is <c>fallbacks</c> (the backup models, empty when none). An admin's view
 /// leaves <c>contextWindow</c>, <c>commandSeconds</c> and <c>role</c> out when none is set.
 /// </summary>
 public sealed record AgentView(
@@ -20,4 +21,5 @@ public sealed record AgentView(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Role = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Containers = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? SkillReview = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Learns = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? Learns = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<ProviderChoice>? Fallbacks = null);

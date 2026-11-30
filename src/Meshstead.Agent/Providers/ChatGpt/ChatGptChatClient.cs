@@ -148,7 +148,7 @@ public sealed class ChatGptChatClient(string model, Func<Guid?, CancellationToke
     private static ProviderException StreamFailure(string errorJson, List<string> used)
     {
         if (UsageLimit.TryRead(errorJson, DateTimeOffset.UtcNow, out var resetsIn))
-            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, null);
+            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, null, usageLimit: true);
 
         using var doc = JsonDocument.Parse(errorJson);
         var code = Text(doc.RootElement, "code");
@@ -161,7 +161,7 @@ public sealed class ChatGptChatClient(string model, Func<Guid?, CancellationToke
     {
         var status = e is ClientResultException { Status: > 0 } c ? c.Status : (int?)null;
         if (status == 429 && Body(e) is { } body && UsageLimit.TryRead(body, DateTimeOffset.UtcNow, out var resetsIn))
-            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, status);
+            return new ProviderException(UsageLimit.Message(resetsIn), ErrorDecision.Fail, status, usageLimit: true);
         return new ProviderException(Scrub(ProviderErrors.Describe(e), used), ErrorDecisions.Decide(e), status);
     }
 

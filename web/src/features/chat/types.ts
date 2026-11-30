@@ -5,7 +5,7 @@ export type RoomKind = 'Private' | 'Shared'
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
 
-/** `job`: set on a job's message only; absent from an older server. */
+/** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. */
 export type ChatMessage = {
   messageId: string
   threadId: string
@@ -16,6 +16,7 @@ export type ChatMessage = {
   at: string
   turnId: string | null
   job?: MessageJob | null
+  fallback?: string | null
 }
 
 export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
@@ -36,7 +37,7 @@ export type ThreadDeletedEvent = { roomId: string; threadId: string }
 /** A chat's state changed (e.g. off the record): the room and the chat. */
 export type ThreadChangedEvent = { roomId: string; threadId: string }
 export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' }
-export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean }
+export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */
 export type TurnStartedEvent = { turnId: string; threadId: string; agent: string; listening?: boolean; startedAt?: string }
