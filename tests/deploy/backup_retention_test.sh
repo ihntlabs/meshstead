@@ -34,6 +34,13 @@ chmod +x "$tmp/bin/"*
 export STUB_LOG="$tmp/stub.log"
 export PATH="$tmp/bin:$PATH"
 
+# Run the scripts under a UTF-8 locale when the machine has one: there bash's [0-9] matches other scripts' digits (٣, ３).
+locale_name=""
+for l in en_US.UTF-8 en_US.utf8; do
+  if locale -a 2>/dev/null | grep -qx "$l"; then locale_name="$l"; break; fi
+done
+[[ -n "$locale_name" ]] || echo "no en_US.UTF-8 locale: the other-scripts-digits cases ran in the default locale and prove less" >&2
+
 # Make <path> as old as <minutes> (a file, or a folder).
 age() { touch -d "@$(( $(date +%s) - $2 * 60 ))" "$1"; }
 
@@ -51,6 +58,7 @@ run_script() {
   local script="$1" dir="$2" days="$3"
   : > "$STUB_LOG"
   local -a env=(env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u PORCHLIGHT_BACKUP_OFFBOX)
+  [[ -z "$locale_name" ]] || env+=("LC_ALL=$locale_name")
   [[ "$days" == UNSET ]] || env+=("MESHSTEAD_BACKUP_DAYS=$days")
   case "$script" in
     backup.sh) "${env[@]}" MESHSTEAD_BACKUP_DIR="$dir" bash "$tmp/deploy/backup.sh" > "$tmp/out" 2>&1 ;;
@@ -115,16 +123,18 @@ for value in UNSET ""; do
 done
 
 # --- an invalid number deletes nothing, runs nothing and exits non-zero ------------------------------------------------------
-for value in 0 -3 400 366 1000 abc "+7" " 7" "7 " "1e2" "7.5" "0x10" "18446744073709551617" "10#18446744073709551617" "1,4" "٣"; do
+for value in 0 -3 400 366 1000 abc "+7" " 7" "7 " "1e2" "7.5" "0x10" "18446744073709551617" "10#18446744073709551617" "1,4" "٣" "３"; do
   dir="$tmp/i-b"; rm -rf "$dir"; mkdir -p "$dir"
   : > "$dir/meshstead-old.dump"; age "$dir/meshstead-old.dump" $(( 1000 * 1440 ))
   run_script backup.sh "$dir" "$value"; code=$?
   (( code != 0 )) && ok || bad "backup.sh accepted days '$value'"
+  grep -q 'must be a whole number from 1 to 365' "$tmp/out" && ok || bad "backup.sh days '$value': not the script's own refusal: $(cat "$tmp/out")"
   [[ -e "$dir/meshstead-old.dump" ]] && ok || bad "backup.sh deleted a backup for days '$value'"
   [[ ! -s "$STUB_LOG" ]] && ok || bad "backup.sh ran something for days '$value': $(cat "$STUB_LOG")"
   dir="$tmp/i-w"; rm -rf "$dir"; mkdir -p "$dir/meshstead-ws-old"; age "$dir/meshstead-ws-old" $(( 1000 * 1440 ))
   run_script backup-workspaces.sh "$dir" "$value"; code=$?
   (( code != 0 )) && ok || bad "backup-workspaces.sh accepted days '$value'"
+  grep -q 'must be a whole number from 1 to 365' "$tmp/out" && ok || bad "backup-workspaces.sh days '$value': not the script's own refusal: $(cat "$tmp/out")"
   [[ -d "$dir/meshstead-ws-old" ]] && ok || bad "backup-workspaces.sh deleted a folder for days '$value'"
   [[ ! -s "$STUB_LOG" ]] && ok || bad "backup-workspaces.sh ran something for days '$value': $(cat "$STUB_LOG")"
 done
