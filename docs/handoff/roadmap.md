@@ -113,7 +113,7 @@ part way in a shared room; the push cards read the command's text, so a push ins
    Five wrong tries lock the password for 15 minutes, never the passkey; 10 tries a minute per address. Left: the owner's merge and
    the deploy (this host's `.env` names Traefik in `Meshstead__Proxy__KnownProxies__0`, checked 2026-11-29).
 4. Home Assistant: the plugin has no tools and no way to connect it.
-5. Memory: DONE 2026-11-25 (PR #200, deploy 22), in Postgres with search by words. Next for it: a one-time import of Hermes's memories (5b item 9; owner, 2026-11-30: no Hindsight provider), memory in
+5. Memory: DONE 2026-11-25 (PR #200, deploy 22), in Postgres with search by words. Next for it: a one-time import of Hermes's memories (5b item 10; owner, 2026-11-30: no Hindsight provider), memory in
    downloads. Sandbox features are otherwise frozen. SSH to a person's own machines is drafted (branch `feat/ssh-hosts`, reviewed by
    Codex) and waits for the owner: which cards, and whether the Meshstead machine itself may be a host (recommended: no).
    Skills: the page says what the specifics check found, and a person may edit a skill (plan `2026-11-25-skill-fixes.md`).
@@ -162,9 +162,9 @@ channel contract, which can also run out of process. Small outside services are 
 
 This list replaces the order of 5a's open items 4, 5 (its next steps) and 7. 5a's items 6 (the test cut) and 8 (a hosted sandbox),
 and SSH hosts, are taken when the owner asks. Section 2's two open small fixes ride along with any PR and block nothing. Take the
-first not done. Items 2 (S2) and 6 (S3) have a design, `2026-11-16-scheduling-design.md`; the rest have none yet. Fallback goes
-before S2, which that spec had as next. "Both" means the owner's own use and any install; "product" means any install; "owner"
-means this deployment only.
+first not done. Items 2 (S2) and 7 (S3) have a design, `2026-11-16-scheduling-design.md`, and item 3 has dev workspaces
+D4; the rest have none yet. Fallback goes before S2, which that spec had as next. "Both" means the owner's own use and any
+install; "product" means any install; "owner" means this deployment only.
 
 1. **Provider fallback chain** (core; both; small). When a provider fails, the turn moves to the next one in the agent's chain.
    Hermes falls back to another model; Meshstead has nothing (parity M1d).
@@ -172,27 +172,35 @@ means this deployment only.
    job yolo and one shadowed job. Web push notifications (the main design's "web push later" for the PWA), so delivery needs no
    channel. Then the
    channel contract and link codes (core) and Telegram as the first channel (an in-tree plugin).
-3. **Outside services on an allow-list, with the guard adding credentials** (core; both; medium). 5a item 5's "commands reaching an
+3. **Live preview of a workspace's web app** (core; both; medium to large). An agent can build a whole web app in its workspace,
+   but nobody can open it: the microVM takes no inbound IP connection, and a shared HTML file is never run. Designed as dev
+   workspaces slice D4 (`2026-11-12-dev-workspaces-design.md` §7, reconciliation C11): people who may see the room open the app
+   on its own preview host, under a domain that is a different site from Meshstead's, with Meshstead's cookies kept out of the
+   app's requests, a ticket, an interstitial and declared ports only. It needs D3's declared servers first. Neither is built, and
+   both were written for containers, so they are re-read for microVMs before planning. An install other than a local one needs
+   that second domain, with a wildcard record and certificate. A static build published as files, served while the VM sleeps,
+   can follow. Not a tunnel out, and not an opening into the VM (owner, 2026-11-30).
+4. **Outside services on an allow-list, with the guard adding credentials** (core; both; medium). 5a item 5's "commands reaching an
    outside service" and 5a item 7, together. This is what lets small services (notes, recipes, a printer, DNS filtering) be skills
    and scripts instead of plugins.
-4. **Mail and calendar** (plugins; both; large). Standards first, JMAP and IMAP, then CalDAV; Google's own APIs after, since a
+5. **Mail and calendar** (plugins; both; large). Standards first, JMAP and IMAP, then CalDAV; Google's own APIs after, since a
    self-hoster cannot easily get a Google OAuth app approved. Core gains a general "something arrived" trigger for jobs (S4's
    `new_mail`, made general). Then the morning brief, mail triage and the mail sweep are ported as jobs.
-5. **Home Assistant tools** (plugin; both; small to medium). Was 5a item 4: the plugin has no tools and no way to connect it.
-6. **Shared-room jobs** (core; both; medium). Scheduling S3: a job that posts to a shared room, read in the web app (password
+6. **Home Assistant tools** (plugin; both; small to medium). Was 5a item 4: the plugin has no tools and no way to connect it.
+7. **Shared-room jobs** (core; both; medium). Scheduling S3: a job that posts to a shared room, read in the web app (password
    sign-in made that workable for people without passkeys).
-7. **MCP client, then a browser over it** (the client is core, the browser an MCP server; product; medium each). The browser's
+8. **MCP client, then a browser over it** (the client is core, the browser an MCP server; product; medium each). The browser's
    approvals and per-person browser profiles live in core (release plan, 0.3).
-8. **Search past conversations** (core; product; small to medium). Through the read path, so it finds only what the audience may see.
+9. **Search past conversations** (core; product; small to medium). Through the read path, so it finds only what the audience may see.
    Hermes has `session_search`; Meshstead has none.
-9. **Import Hermes's memories** (owner; small to medium). A one-time import of the Hindsight banks and the MEMORY.md and USER notes
+10. **Import Hermes's memories** (owner; small to medium). A one-time import of the Hindsight banks and the MEMORY.md and USER notes
    into Meshstead's memory, each as its agent's own, to test our memory on real data.
-10. **Agent teams and the work board, together** (core, with plugins on top; product; large). Agents hand work to each other through
+11. **Agent teams and the work board, together** (core, with plugins on top; product; large). Agents hand work to each other through
     cards. The card names the person whose authority it runs under (approval cards go to them), carries a budget and a record of who
     handled it (so a card bouncing between agents stops), and belongs to a room (the visibility rule holds). Delegation, with each
     result returned exactly once. Issue-tracker and coding-agent dispatch are plugins on top (parity M4). Today an agent's message
     never starts another agent's turn; only a person brings one in.
-11. **The owner's tail** (owner; last). Devices on an OpenAI-compatible endpoint, each linked to a person, and voice; a Teams adapter; an invoicing connection (money, so approval cards); the agent's own mailbox (needs a fresh
+12. **The owner's tail** (owner; last). Devices on an OpenAI-compatible endpoint, each linked to a person, and voice; a Teams adapter; an invoicing connection (money, so approval cards); the agent's own mailbox (needs a fresh
     design; the 2026-11-15 one is archived); porting the skills once the tools they need exist. Host scripts stay host cron, not
     Meshstead.
 
