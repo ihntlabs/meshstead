@@ -73,10 +73,12 @@ describe('RegisterPage', () => {
 
   it('with_a_chosen_name_asks_only_for_a_password_and_sends_no_name', async () => {
     const { wrapper, router, table, fetchMock } = await mountPage({
-      'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: true, suggested: '' } },
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: true, suggested: '', name: 'jeff.j' } },
       'POST /api/auth/password/register': { status: 204 },
     })
     expect(wrapper.find('#invite-name').exists()).toBe(false)
+    // A reset shows the name the person keeps, in case they forgot it too.
+    expect(wrapper.get('[data-kept-name]').text()).toBe('Your sign-in name is jeff.j')
 
     // Signed in once the registration lands.
     table['GET /api/me'] = { status: 200, body: me }

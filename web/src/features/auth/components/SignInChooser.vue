@@ -90,6 +90,9 @@ const withPassword = () =>
       </div>
       <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
         <h2 class="font-serif text-lg font-semibold">Or a name and password</h2>
+        <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
+          Your sign-in name is <span class="font-mono">{{ invite.name }}</span>
+        </p>
         <FieldGroup>
           <Field v-if="!invite.hasName">
             <FieldLabel for="invite-name">Sign-in name</FieldLabel>

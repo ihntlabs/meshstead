@@ -73,7 +73,7 @@ const rename = () =>
   })
 
 const add = () =>
-  send('add', () => addPassword(addName.value.trim(), addPasswordText.value), 'Password added.', () => {
+  send('add', () => addPassword(addName.value.trim(), addPasswordText.value), 'Password added. You are signed out everywhere else.', () => {
     addPasswordText.value = ''
   })
 </script>
@@ -97,6 +97,8 @@ const add = () =>
           <CardHeader><CardTitle>Change your password</CardTitle></CardHeader>
           <CardContent>
             <form data-form="change" class="flex flex-col gap-4" @submit.prevent="change">
+              <!-- So a browser saves the new password under this sign-in name, not another saved one. -->
+              <input type="text" autocomplete="username" :value="info.name" hidden readonly />
               <FieldGroup>
                 <Field>
                   <FieldLabel for="current-password">Current password</FieldLabel>

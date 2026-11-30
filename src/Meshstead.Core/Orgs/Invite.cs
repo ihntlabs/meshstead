@@ -4,7 +4,7 @@ using Marten.Schema;
 
 namespace Meshstead.Orgs;
 
-/// <summary>A one-time code that lets a person register a passkey. The id is the code.</summary>
+/// <summary>A one-time code that lets a person register a passkey or set (or reset) their password. The id is the code.</summary>
 public sealed class Invite
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(72);

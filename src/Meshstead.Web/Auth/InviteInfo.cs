@@ -11,9 +11,11 @@ public sealed record AskInvite(string InviteCode);
 
 /// <summary>
 /// What the register page needs to know about an invite: whom it is for, whether their login already has a chosen sign-in name (then
-/// the page asks only for a password), and, when it has none, a name to offer from their display name ("" when nothing valid is left).
+/// the page asks only for a password, and shows that name as <see cref="Name"/>, so a person who forgot it as well as the password
+/// learns it here; null when they have none), and, when it has none, a name to offer from their display name ("" when nothing valid is
+/// left). The name goes only to someone holding a usable invite for that person, who is about to sign in with it.
 /// </summary>
-public sealed record InviteInfo(string DisplayName, bool HasName, string Suggested);
+public sealed record InviteInfo(string DisplayName, bool HasName, string Suggested, string? Name = null);
 
 public static class InviteInfoEndpoint
 {
@@ -21,7 +23,7 @@ public static class InviteInfoEndpoint
     public static Task<(ProblemDetails, UsableInvite?)> LoadAsync(AskInvite cmd, IQuerySession session, TimeProvider clock, CancellationToken ct) =>
         Invites.GateAsync(session, cmd.InviteCode, clock.GetUtcNow(), ct);
 
-    /// <summary>The invited person's display name, whether they have a sign-in name, and a suggested one when they do not. Anonymous: the code says who.</summary>
+    /// <summary>The invited person's display name, their sign-in name when they have one, and a suggested one when they do not. Anonymous: the code says who.</summary>
     [AllowAnonymous]
     [WolverinePost("/api/auth/invite")]
     public static async Task<InviteInfo> Post(AskInvite cmd, [NotBody] UsableInvite invite, UserManager<MeshsteadUser> users)
@@ -29,7 +31,7 @@ public static class InviteInfoEndpoint
         var person = invite.Person;
         var login = await users.FindByIdAsync(person.Id.ToString());
         if (login is not null && SignInRules.HasChosenName(login))
-            return new InviteInfo(person.DisplayName, true, "");
+            return new InviteInfo(person.DisplayName, true, "", login.UserName);
 
         var suggested = SignInRules.Suggest(person.DisplayName);
         return new InviteInfo(person.DisplayName, false, SignInRules.NameProblem(suggested) is null ? suggested : "");

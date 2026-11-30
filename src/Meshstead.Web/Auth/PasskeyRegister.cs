@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using Marten;
 using Microsoft.AspNetCore.Authorization;
@@ -75,7 +76,8 @@ public static class PasskeyRegisterEndpoint
         session.Store(invite.Invite);
         session.Store(person);
 
-        await signIn.SignInAsync(user, SignIns.PropertiesNow(clock));
+        // As every other sign-in does, and as Identity's passkey sign-in issues it: amr "pwd".
+        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
         return Results.NoContent();
     }
 }
