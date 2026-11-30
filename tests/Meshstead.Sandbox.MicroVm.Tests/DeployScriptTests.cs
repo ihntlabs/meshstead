@@ -340,6 +340,18 @@ public sealed class DeployScriptTests : IDisposable
         Value(s, "MESHSTEAD_SANDBOX_LIMIT_MB").ShouldBe("9999");
     }
 
+    /// <summary>A memory setting with a leading zero is a decimal number: <c>08</c> is 8, not an octal error, and the limit is 8 + 512.</summary>
+    [Fact]
+    public async Task a_memory_with_a_leading_zero_is_read_as_decimal()
+    {
+        var s = NewScratch(s => OwnEnv(s, "MESHSTEAD_SANDBOX_MEMORY_MB=08\n"));
+        KvmGid();
+
+        (await SetupAsync(s, NoBuild)).ShouldSucceed("run");
+
+        Value(s, "MESHSTEAD_SANDBOX_LIMIT_MB").ShouldBe("520");
+    }
+
     /// <summary>
     /// Review Focus 2 (APPSVR2): <c>MESHSTEAD_EGRESS_DIR</c> set and no <c>MESHSTEAD_SANDBOX_DIR</c>. Setup names that folder as the sandbox's,
     /// keeps the number already set, and moves nothing: what is in the folder stays, and the default folder is not made.

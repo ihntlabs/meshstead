@@ -37,7 +37,8 @@ if [ -n "$from" ]; then [ -d "$from" ] || die "--from $from is not a folder"; fi
 engine=${MESHSTEAD_ENGINE:-docker}
 case $engine in docker | podman) ;; *) die "MESHSTEAD_ENGINE must be docker or podman, not $engine" ;; esac
 uid=${MESHSTEAD_SANDBOX_UID:-10002} gid=${MESHSTEAD_SANDBOX_GID:-10002}
-[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die "MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID must be numbers"
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
+[[ $uid =~ ^[[:digit:]]+$ && $gid =~ ^[[:digit:]]+$ ]] || die "MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID must be numbers"
 if [ "$uid" = 0 ] || [ "$gid" = 0 ]; then die "the sandbox's number must not be root's (0)"; fi
 export DOCKER_BUILDKIT=0
 
@@ -99,10 +100,12 @@ printf '{"imageId":"%s","labels":%s,"env":%s}\n' "$id" "$labels" "$env" > "$work
 # Room for the guest image's archive, with a GiB to spare. Only the archive's: the engine's own store and the sandbox's folder,
 # if they run out, fail with the engine's error.
 size=$("$engine" image inspect --format '{{.Size}}' "$guest")
-[[ $size =~ ^[0-9]+$ ]] || die "unexpected image size for $guest: $size"
+[[ $size =~ ^[[:digit:]]{1,15}$ ]] || die "unexpected image size for $guest: $size"
+size=$(( 10#$size ))
 need=$(( size + 1073741824 ))
 avail=$(df -B1 --output=avail -- "$work_root" | tail -n1 | tr -d ' ')
-[[ $avail =~ ^[0-9]+$ ]] || die "could not read the free space of $work_root: $avail"
+[[ $avail =~ ^[[:digit:]]{1,15}$ ]] || die "could not read the free space of $work_root: $avail"
+avail=$(( 10#$avail ))
 [ "$avail" -ge "$need" ] || die "$work_root has $(( avail / 1048576 )) MiB free, and the guest image's archive needs about $(( need / 1048576 )) MiB: free some and run this again"
 "$engine" save -o "$work/root/guest.tar" "$guest"
 "$engine" build -t meshstead-root-builder:local -f "$work/root/root-image.Dockerfile" "$work/root"

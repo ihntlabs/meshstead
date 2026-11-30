@@ -49,7 +49,8 @@ fi
 uid="${MESHSTEAD_CORE_UID:-}"
 [[ -n "$uid" ]] || uid="$(from_env_file MESHSTEAD_CORE_UID)"
 uid="${uid:-1654}"
-if [[ ! "$uid" =~ ^[0-9]{1,10}$ ]]; then
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
+if [[ ! "$uid" =~ ^[[:digit:]]{1,10}$ ]]; then
   echo "MESHSTEAD_CORE_UID must be a number (the uid core runs as); got '$uid'" >&2
   exit 2
 fi
