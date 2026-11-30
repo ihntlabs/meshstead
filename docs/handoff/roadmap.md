@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `3bfa597` (password sign-in, PR #240; its follow-ups, PR #242; the setup socket check, PR #239; the deploy scripts' number checks, PR #241; and everything below). All of it is live (deploy 38).
+- Code on origin/dev: `c4c34da` (basic and private memories, PR #244; password sign-in and its follow-ups, PRs #239-#242; and everything below). All of it is live (deploy 39).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -179,6 +179,14 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 ## Live
 
 Updated at each deploy by whoever deploys.
+
+- 2026-11-30 deploy 39: revision `c4c34da` (basic and private memories, PR #244). Gate on `c4c34da`: Core 2510, Web 3126, Sandbox 518,
+  Containers 466 + 6 skipped, MicroVm 329 + 7 skipped, Vue 814, typecheck clean. Core, sandbox and `sudo deploy/setup.sh` (new
+  `root.img`); `.env` byte-identical to `deploy/.env.bak-3bfa597`. Rollback: `meshstead:3bfa597`, `meshstead-sandbox:3bfa597`,
+  `meshstead-guest-root:3bfa597`, `meshstead-sandbox-runtime:3bfa597`, `~/rollback/vm-shared-3bfa597`, `~/rollback/porchlight-3bfa597`,
+  `backups/meshstead-pre-c4c34da.dump` (354 entries). Checked: `/` and `/healthz` 200; `/api/rooms`, `/api/jobs`, `/api/me/known`,
+  `/api/threads/{id}/remembered` and `PUT /api/me/known/{id}/basic` 401; restarts 0 on all three; dead letters 0; people 4 and rooms 7;
+  jobs-tick started; no core errors; sandbox `Seccomp: 2`. Not checked here: a memory marked live (the owner's to try).
 
 - 2026-11-30 deploy 38: revision `3bfa597` (password sign-in, PR #240; one invite redeems once and a reset closes chats opened on an
   old cookie, PR #242; setup's socket check, PR #239; number checks in the deploy scripts, PR #241). Gate: every suite green on `1b5be62`
