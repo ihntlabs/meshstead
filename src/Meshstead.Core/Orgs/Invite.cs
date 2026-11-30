@@ -1,9 +1,10 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using Marten.Schema;
 
 namespace Meshstead.Orgs;
 
-/// <summary>A one-time code that lets a person register a passkey. The id is the code.</summary>
+/// <summary>A one-time code that lets a person register a passkey or set (or reset) their password. The id is the code.</summary>
 public sealed class Invite
 {
     public static readonly TimeSpan Lifetime = TimeSpan.FromHours(72);
@@ -13,6 +14,10 @@ public sealed class Invite
     public Guid PersonId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
+
+    /// <summary>Marten's version (a Guid). A claim is checked against the version the gate read, so of two claims racing on one invite one loses.</summary>
+    [Version]
+    public Guid Version { get; set; }
 
     public static Invite Issue(Guid personId, DateTimeOffset now) => new()
     {

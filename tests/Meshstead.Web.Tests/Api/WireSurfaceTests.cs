@@ -47,6 +47,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/admin/memory-reach",
         "GET /api/admin/network",
         "GET /api/admin/org-audit",
+        "GET /api/admin/people/sign-in",
         "GET /api/admin/provider-settings",
         "GET /api/admin/providers",
         "GET /api/admin/providers/{name}/models",
@@ -70,6 +71,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/me/known",
         "GET /api/me/learned",
         "GET /api/me/memories",
+        "GET /api/me/sign-in",
         "GET /api/me/standing-approvals",
         "GET /api/network-activity",
         "GET /api/people",
@@ -100,14 +102,20 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/agents",
         "POST /api/agents/{agentId}/private-room",
         "POST /api/agents/{agentId}/skills/seen",
+        "POST /api/auth/invite",
         "POST /api/auth/passkey/register",
         "POST /api/auth/passkey/register/options",
         "POST /api/auth/passkey/signin",
         "POST /api/auth/passkey/signin/options",
+        "POST /api/auth/password/register",
+        "POST /api/auth/password/signin",
         "POST /api/auth/signout",
         "POST /api/jobs/{jobId}/pause",
         "POST /api/jobs/{jobId}/resume",
         "POST /api/jobs/{jobId}/run",
+        "POST /api/me/password",
+        "POST /api/me/password/new",
+        "POST /api/me/sign-in-name",
         "POST /api/people",
         "POST /api/people/{id}/invite",
         "POST /api/rooms",
@@ -156,7 +164,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(112);
+        Routes.Length.ShouldBe(120);
         actual.ShouldBe(Routes);
     }
 

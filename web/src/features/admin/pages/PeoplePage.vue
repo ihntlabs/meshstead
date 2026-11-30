@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import { signInWays } from '@/features/auth/messages'
 import type { PersonSummary } from '@/features/chat/types'
 import { ApiError } from '@/shared/api/client'
 import { nouns } from '@/shared/nouns'
@@ -14,7 +15,7 @@ import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { addPerson, inviteLink, listPeople, reissueInvite, type Role } from '../api'
+import { addPerson, inviteLink, listPeople, listSignIns, reissueInvite, type Role } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
 
@@ -23,6 +24,15 @@ const queryClient = useQueryClient()
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
 const people = computed(() => list.data.value ?? [])
+// How each person signs in, by person. While it loads (or if it cannot be read) a row says nothing about it.
+const signIns = useQuery({ queryKey: keys.people.signIns(), queryFn: listSignIns })
+const rows = computed(() => {
+  const byPerson = new Map((signIns.data.value ?? []).map((s) => [s.personId, s]))
+  return people.value.map((person) => {
+    const signIn = byPerson.get(person.id)
+    return { person, ways: signIn ? signInWays(signIn.passkey, signIn.password) : null, signInName: signIn?.name ?? null }
+  })
+})
 const name = ref('')
 const role = ref<Role>('Member')
 const invite = ref<{ personId: string; name: string; link: string } | null>(null)
@@ -63,7 +73,7 @@ async function newLink(person: PersonSummary) {
     <Card>
       <CardHeader>
         <CardTitle>Add a person</CardTitle>
-        <CardDescription>They get an invite link to set up a passkey on their own device.</CardDescription>
+        <CardDescription>They get an invite link to set up a passkey or a password on their own device.</CardDescription>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="add">
@@ -107,14 +117,20 @@ async function newLink(person: PersonSummary) {
         </li>
       </ul>
       <ul v-else class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft">
-        <li v-for="person in people" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
+        <li v-for="{ person, ways, signInName } in rows" :key="person.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5">
           <SpeakerAvatar :name="person.displayName" />
           <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate font-semibold">{{ person.displayName }}</span>
             <span class="text-sm text-muted-foreground">{{ roleHelp[person.role] }}</span>
+            <span v-if="ways" class="text-sm text-muted-foreground">
+              <span data-sign-in>Signs in with: {{ ways }}</span>
+              <template v-if="signInName">
+                · <span data-sign-in-name class="font-mono">{{ signInName }}</span>
+              </template>
+            </span>
           </span>
           <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
-          <Button variant="ghost" size="sm" class="max-sm:-ml-3 max-sm:basis-full max-sm:justify-start max-sm:pl-12" @click="newLink(person)">New invite link</Button>
+          <Button variant="ghost" size="sm" class="max-sm:-ml-3 max-sm:basis-full max-sm:justify-start max-sm:pl-12" @click="newLink(person)">New sign-in link</Button>
         </li>
       </ul>
     </section>

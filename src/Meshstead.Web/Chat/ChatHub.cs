@@ -18,7 +18,7 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session) 
             Context.Abort();
             return Task.CompletedTask;
         }
-        registry.Add(Context.ConnectionId, person);
+        registry.Add(Context, person);
         return base.OnConnectedAsync();
     }
 

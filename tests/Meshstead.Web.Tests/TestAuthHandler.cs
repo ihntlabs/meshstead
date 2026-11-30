@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Alba;
+using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -9,7 +10,9 @@ namespace Meshstead.Web.Tests;
 
 /// <summary>
 /// Test-only authentication: header <c>X-Test-Person: &lt;guid&gt;</c> becomes a principal with
-/// claim <c>meshstead:person</c> and the name the app's sign-ins carry (the id, "N"). Registered only inside <see cref="MeshsteadFixture"/>.
+/// claim <c>meshstead:person</c> and the name the app's sign-ins carry (the id, "N"). Header <c>X-Test-Signed-In-At</c>, when sent,
+/// becomes the ticket's sign-in time (<see cref="SignIns.SignedInAtItem"/>), as the app's cookie carries it. Registered only inside
+/// <see cref="MeshsteadFixture"/>.
 /// </summary>
 public sealed class TestAuthHandler(
     IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
@@ -18,6 +21,7 @@ public sealed class TestAuthHandler(
     public const string SchemeName = "Test";
     public const string HeaderName = "X-Test-Person";
     public const string PersonClaim = "meshstead:person";
+    public const string SignedInAtHeader = "X-Test-Signed-In-At";
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
@@ -29,7 +33,10 @@ public sealed class TestAuthHandler(
 
         // The name is the person's id ("N"), as the app's own sign-in names are (PasskeyRegister).
         var identity = new ClaimsIdentity([new Claim(PersonClaim, personId.ToString()), new Claim(ClaimTypes.Name, personId.ToString("N"))], SchemeName);
-        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), SchemeName);
+        var properties = new AuthenticationProperties();
+        if (Request.Headers.TryGetValue(SignedInAtHeader, out var at))
+            properties.Items[SignIns.SignedInAtItem] = at.ToString();
+        var ticket = new AuthenticationTicket(new ClaimsPrincipal(identity), properties, SchemeName);
         return Task.FromResult(AuthenticateResult.Success(ticket));
     }
 }

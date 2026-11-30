@@ -74,6 +74,42 @@ describe('SetupPage', () => {
     expect(JSON.parse(post![1]!.body as string).token).toBe(' a+b&c#d%e f ')
   })
 
+  it('after_the_form_it_offers_both_ways_and_a_password_finishes_setup', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: true } },
+      'POST /api/setup': { status: 200, body: { personId: 'p1', inviteCode: 'first-invite' } },
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },
+      'POST /api/auth/password/register': { status: 204 },
+      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'The Johnsons' } },
+    })
+    window.location.hash = '#token=abc123'
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/setup')
+    const wrapper = mount(SetupPage, { global: { plugins: [pinia, router] } })
+    await flush()
+
+    await wrapper.get('#org').setValue('The Johnsons')
+    await wrapper.get('#name').setValue('Jeff')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 3; i++) await flush()
+
+    // The chooser, for the invite setup issued: a passkey or a name and password.
+    expect(wrapper.find('#org').exists()).toBe(false)
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Create my passkey'))).toBe(true)
+    expect((wrapper.get('#invite-name').element as HTMLInputElement).value).toBe('jeff')
+
+    await wrapper.get('#invite-password').setValue('a long new password')
+    await wrapper.get('form[data-way="password"]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ inviteCode: 'first-invite', name: 'jeff', password: 'a long new password' })
+    // The chat page loads lazily, so the navigation lands a little later.
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
+  })
+
   it('without_a_link_it_explains_where_to_find_one', async () => {
     const { calls } = stubApi({ 'GET /api/setup/status': { status: 200, body: { needsSetup: true } } })
     const wrapper = await mountPage()

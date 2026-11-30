@@ -15,10 +15,23 @@ public static class IdentitySetup
             {
                 o.Stores.SchemaVersion = IdentitySchema.Version;
                 o.User.RequireUniqueEmail = false;
+                // Length and the common-password list are SignInRules' job; Identity checks only the length.
+                o.Password.RequiredLength = 10;
+                o.Password.RequiredUniqueChars = 1;
+                o.Password.RequireDigit = false;
+                o.Password.RequireLowercase = false;
+                o.Password.RequireUppercase = false;
+                o.Password.RequireNonAlphanumeric = false;
+                o.Lockout.MaxFailedAccessAttempts = 5;
+                o.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
+                o.Lockout.AllowedForNewUsers = true;
             })
             .AddMeshsteadIdentityStores()
             .AddSignInManager()
             .AddClaimsPrincipalFactory<MeshsteadClaimsFactory>();
+
+        // A changed password or security stamp refuses the old cookies within a minute.
+        services.Configure<SecurityStampValidatorOptions>(o => o.ValidationInterval = TimeSpan.FromMinutes(1));
 
         services.ConfigureApplicationCookie(o =>
         {

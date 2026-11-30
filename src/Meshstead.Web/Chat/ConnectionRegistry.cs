@@ -1,14 +1,16 @@
+using Microsoft.AspNetCore.SignalR;
+
 namespace Meshstead.Web.Chat;
 
-/// <summary>Which person owns each live hub connection, and which threads it has joined.</summary>
+/// <summary>Which person owns each live hub connection, which threads it has joined, and its context (so it can be closed).</summary>
 public sealed class ConnectionRegistry
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, (PersonId Person, HashSet<Guid> Threads)> _connections = new();
+    private readonly Dictionary<string, (PersonId Person, HashSet<Guid> Threads, HubCallerContext Context)> _connections = new();
 
-    public void Add(string connectionId, PersonId person)
+    public void Add(HubCallerContext context, PersonId person)
     {
-        lock (_lock) _connections[connectionId] = (person, []);
+        lock (_lock) _connections[context.ConnectionId] = (person, [], context);
     }
 
     public void Remove(string connectionId)
@@ -36,6 +38,18 @@ public sealed class ConnectionRegistry
     {
         lock (_lock)
             return _connections.Where(kv => kv.Value.Threads.Contains(thread)).Select(kv => (kv.Key, kv.Value.Person)).ToList();
+    }
+
+    /// <summary>
+    /// Closes every live connection of the person, as a sign-out everywhere does: each client reconnects, and only one whose cookie is
+    /// still good gets back in. The person's own new session is among them and reconnects with its new cookie.
+    /// </summary>
+    public void AbortPerson(Guid person)
+    {
+        List<HubCallerContext> contexts;
+        lock (_lock)
+            contexts = _connections.Values.Where(c => c.Person.Value == person).Select(c => c.Context).ToList();
+        foreach (var c in contexts) c.Abort();
     }
 
     public IReadOnlyList<string> ConnectionsOf(PersonId person)

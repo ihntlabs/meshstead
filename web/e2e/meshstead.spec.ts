@@ -63,7 +63,13 @@ const julesSaid = (page: Page) => page.getByRole('article', { name: 'Jules said'
 async function tickTools(page: Page, ...tools: string[]) {
   await page.goto('/admin/agents')
   await expect(page.getByLabel('Id', { exact: true })).toHaveValue('jules') // the form has loaded Jules
-  for (const tool of tools) await page.locator(`#agent-tool-${tool}`).check()
+  for (const tool of tools) {
+    // Tools sit in collapsed groups: open the tool's group first.
+    const group = page.locator('[data-tool-group]').filter({ has: page.locator(`#agent-tool-${tool}`) })
+    const opener = group.locator('[data-group-open]')
+    if ((await opener.getAttribute('aria-expanded')) !== 'true') await opener.click()
+    await page.locator(`#agent-tool-${tool}`).check()
+  }
   const saved = page.waitForResponse((r) => r.url().endsWith('/api/agents/jules') && r.request().method() === 'PUT')
   await page.getByRole('button', { name: 'Save changes' }).click()
   expect((await saved).ok()).toBe(true)
@@ -78,7 +84,8 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await expect(jeff.page).toHaveURL(/\/setup$/) // the page takes the token out of the address bar
   await jeff.page.getByLabel('What should we call your organization, circle or team?').fill('The Johnsons')
   await jeff.page.getByLabel('Your name').fill('Jeff')
-  await jeff.page.getByRole('button', { name: 'Set up and create my passkey' }).click()
+  await jeff.page.getByRole('button', { name: 'Set up', exact: true }).click()
+  await jeff.page.getByRole('button', { name: 'Create my passkey' }).click()
   await expect(jeff.page.getByText('Pick a room')).toBeVisible()
 
   // 2. As admin he creates agent jules (echo provider) and adds Amanda, copying her invite link.
@@ -93,6 +100,7 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await expect(jeff.page.getByText('Jules saved.')).toBeVisible()
 
   await jeff.page.getByRole('link', { name: 'People' }).click()
+  await expect(jeff.page).toHaveURL(/\/admin\/people$/) // the Agents page has a Name field too
   await jeff.page.getByLabel('Name', { exact: true }).fill('Amanda')
   await jeff.page.getByRole('button', { name: 'Add and get invite link' }).click()
   const inviteLink = await jeff.page.getByLabel('Invite link for Amanda').inputValue()
@@ -401,4 +409,35 @@ test('the_files_panel_shows_what_the_last_turns_changed', async () => {
   expect(Math.round(settled!.width)).toBe(360)
   await jeff.page.screenshot({ path: `${shots}files-panel-phone.png` })
   await jeff.page.setViewportSize({ width: 1280, height: 900 })
+})
+
+test('a_new_person_signs_in_with_a_name_and_password', async ({ browser }) => {
+  // Jeff adds Bea; she sets a name and password from her link (no passkey), signs out, and signs back in with them.
+  await jeff.page.goto('/')
+  await openSettings(jeff.page, 'People')
+  await expect(jeff.page).toHaveURL(/\/admin\/people$/)
+  await jeff.page.getByLabel('Name', { exact: true }).fill('Bea')
+  await jeff.page.getByRole('button', { name: 'Add and get invite link' }).click()
+  const inviteLink = await jeff.page.getByLabel('Invite link for Bea').inputValue()
+
+  const context = await browser.newContext()
+  try {
+    const page = await context.newPage()
+    await page.goto(inviteLink)
+    await page.getByLabel('Sign-in name', { exact: true }).fill('bea.e2e')
+    await page.getByLabel('Password', { exact: true }).fill('lantern harbour evening walk')
+    await page.getByRole('button', { name: 'Create my sign-in' }).click()
+    await expect(page.getByRole('navigation', { name: 'Rooms' })).toBeVisible()
+
+    await page.getByRole('button', { name: /Bea/ }).last().click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
+    await expect(page).toHaveURL(/\/signin$/)
+    await page.getByLabel('Sign-in name', { exact: true }).fill('bea.e2e')
+    await page.getByLabel('Password', { exact: true }).fill('lantern harbour evening walk')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page.getByRole('navigation', { name: 'Rooms' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Bea/ }).last()).toBeVisible() // signed in as Bea
+  } finally {
+    await context.close()
+  }
 })

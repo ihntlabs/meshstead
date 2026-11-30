@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory } from 'vue-router'
 import { createAppRouter } from '@/app/router'
 import RegisterPage from '@/features/auth/pages/RegisterPage.vue'
-import { flush, stubApi } from './helpers'
+import { flush, type Route, stubApi } from './helpers'
 
 vi.mock('@simplewebauthn/browser', () => ({
   startRegistration: vi.fn(async () => ({ id: 'cred' })),
@@ -12,27 +12,83 @@ vi.mock('@simplewebauthn/browser', () => ({
   browserSupportsWebAuthn: () => true,
 }))
 
+const me = { personId: 'p1', displayName: 'Jeff', role: 'Member', orgName: 'Home' }
+
+async function mountPage(routes: Record<string, Route>, code = 'abc') {
+  const table: Record<string, Route> = {
+    'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+    'GET /api/me': { status: 401 },
+    ...routes,
+  }
+  const stub = stubApi(table)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createAppRouter(createMemoryHistory())
+  await router.push(`/register?code=${code}`)
+  const wrapper = mount(RegisterPage, { global: { plugins: [pinia, router] } })
+  for (let i = 0; i < 3; i++) await flush()
+  return { wrapper, router, table, ...stub }
+}
+
+const buttonNamed = (wrapper: Awaited<ReturnType<typeof mountPage>>['wrapper'], text: string) =>
+  wrapper.findAll('button').find((b) => b.text().includes(text))
+
 describe('RegisterPage', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('register_page_shows_error_for_bad_invite', async () => {
-    const { calls } = stubApi({
-      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
-      'GET /api/me': { status: 401 },
-      'POST /api/auth/passkey/register/options': { status: 403, body: { title: "This invite link isn't valid any more." } },
-    })
-    const pinia = createPinia()
-    setActivePinia(pinia)
-    const router = createAppRouter(createMemoryHistory())
-    await router.push('/register?code=bad')
-    const wrapper = mount(RegisterPage, { global: { plugins: [pinia, router] } })
+    const { wrapper, calls } = await mountPage({
+      'POST /api/auth/invite': { status: 403, body: { title: "This invite link isn't valid any more." } },
+    }, 'bad')
 
-    await wrapper.get('button[type="submit"]').trigger('submit')
-    await flush()
-    await flush()
-
-    expect(calls).toContain('POST /api/auth/passkey/register/options')
+    expect(calls).toContain('POST /api/auth/invite')
     expect(wrapper.text()).toContain("This invite link isn't valid any more. Ask whoever invited you for a new one.")
-    expect(calls).not.toContain('POST /api/auth/passkey/register')
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
+  })
+
+  it('a_failed_invite_lookup_can_be_tried_again', async () => {
+    const { wrapper, table } = await mountPage({
+      'POST /api/auth/invite': { status: 500, body: { title: 'Something went wrong.' } },
+    })
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
+
+    table['POST /api/auth/invite'] = { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } }
+    await buttonNamed(wrapper, 'Try again')!.trigger('click')
+    for (let i = 0; i < 3; i++) await flush()
+
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create my sign-in')).toBeDefined()
+  })
+
+  it('offers_a_passkey_or_a_name_and_password_with_the_suggested_name', async () => {
+    const { wrapper } = await mountPage({
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },
+    })
+
+    expect(buttonNamed(wrapper, 'Create my passkey')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create my sign-in')).toBeDefined()
+    expect((wrapper.get('#invite-name').element as HTMLInputElement).value).toBe('jeff')
+    expect(wrapper.get('#invite-password').attributes('autocomplete')).toBe('new-password')
+  })
+
+  it('with_a_chosen_name_asks_only_for_a_password_and_sends_no_name', async () => {
+    const { wrapper, router, table, fetchMock } = await mountPage({
+      'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: true, suggested: '', name: 'jeff.j' } },
+      'POST /api/auth/password/register': { status: 204 },
+    })
+    expect(wrapper.find('#invite-name').exists()).toBe(false)
+    // A reset shows the name the person keeps, in case they forgot it too.
+    expect(wrapper.get('[data-kept-name]').text()).toBe('Your sign-in name is jeff.j')
+
+    // Signed in once the registration lands.
+    table['GET /api/me'] = { status: 200, body: me }
+    await wrapper.get('#invite-password').setValue('a long new password')
+    await wrapper.get('form[data-way="password"]').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const post = fetchMock.mock.calls.find(([input]) => String(input).includes('/password/register'))
+    expect(JSON.parse(post![1]!.body as string)).toEqual({ inviteCode: 'abc', name: null, password: 'a long new password' })
+    // The chat page loads lazily, so the navigation lands a little later.
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/'))
   })
 })

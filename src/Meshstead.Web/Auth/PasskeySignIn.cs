@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -13,18 +14,32 @@ public static class PasskeySignInEndpoint
     /// <summary>
     /// The sign-in ceremony: 204 with the sign-in cookie for a credential Identity accepts, an empty 401 for any other (a rejected
     /// credential, or one that does not parse). The status is chosen by the ceremony itself, which is the act, so it is the method's
-    /// <c>int</c> (skill wolverine-http-return-types, decision table: a status chosen after the write, with no body); the cookie is
-    /// Identity's, set on the response by <see cref="SignInManager{TUser}.PasskeySignInAsync"/>. The route is anonymous: the
-    /// credential, not a caller, says who is signing in.
+    /// <c>int</c> (skill wolverine-http-return-types, decision table: a status chosen after the write, with no body). The route is
+    /// anonymous: the credential, not a caller, says who is signing in.
     /// </summary>
+    /// <remarks>
+    /// It does what <see cref="SignInManager{TUser}.PasskeySignInAsync"/> does, step by step, except refuse a locked-out login: the
+    /// lockout guards the password, and five wrong guesses by a stranger must not shut the person out of their passkey. So: the
+    /// assertion, then <see cref="SignInManager{TUser}.CanSignInAsync"/>, then the passkey stored again (its new sign count and
+    /// authenticator data; a failed store refuses), then the cookie, non-persistent and with amr "pwd", as Identity issues it, and with
+    /// the sign-in time (<see cref="SignIns.PropertiesNow"/>).
+    /// </remarks>
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/signin")]
-    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, ILogger<CompletePasskeySignIn> logger)
+    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, ILogger<CompletePasskeySignIn> logger, TimeProvider clock)
     {
         try
         {
-            var result = await signIn.PasskeySignInAsync(cmd.Credential.GetRawText());
-            return result.Succeeded ? StatusCodes.Status204NoContent : StatusCodes.Status401Unauthorized;
+            var assertion = await signIn.PerformPasskeyAssertionAsync(cmd.Credential.GetRawText());
+            if (!assertion.Succeeded || !await signIn.CanSignInAsync(assertion.User))
+                return StatusCodes.Status401Unauthorized;
+
+            var stored = await signIn.UserManager.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);
+            if (!stored.Succeeded)
+                return StatusCodes.Status401Unauthorized;
+
+            await signIn.SignInWithClaimsAsync(assertion.User, SignIns.PropertiesNow(clock, persistent: false), [new Claim("amr", "pwd")]);
+            return StatusCodes.Status204NoContent;
         }
         catch (Exception e) when (e is PasskeyException or JsonException or InvalidOperationException or FormatException)
         {

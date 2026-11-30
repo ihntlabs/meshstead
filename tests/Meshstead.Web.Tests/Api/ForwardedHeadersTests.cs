@@ -1,4 +1,10 @@
 using System.Net;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -38,5 +44,27 @@ public class ForwardedHeadersTests(MeshsteadFixture f)
     {
         var result = await FromAsync(loopback);
         result.Context.Request.IsHttps.ShouldBeFalse();
+    }
+
+    /// <summary>
+    /// With no known proxy configured, nobody is trusted: ASP.NET Core checks the peer only against a list that is not empty, so the
+    /// forwarded headers are switched off instead. The options <c>Program</c> builds from an empty configuration, run through the middleware.
+    /// </summary>
+    [Fact]
+    public async Task without_known_proxies_forwarded_headers_are_ignored()
+    {
+        var options = new ForwardedHeadersOptions();
+        Program.ConfigureForwardedHeaders(options, new ConfigurationBuilder().Build());
+        var middleware = new ForwardedHeadersMiddleware(_ => Task.CompletedTask, NullLoggerFactory.Instance, Options.Create(options));
+        var context = new DefaultHttpContext();
+        context.Request.Scheme = "http";
+        context.Connection.RemoteIpAddress = IPAddress.Parse("10.0.0.9");
+        context.Request.Headers["X-Forwarded-Proto"] = "https";
+        context.Request.Headers["X-Forwarded-For"] = "192.168.1.50";
+
+        await middleware.Invoke(context);
+
+        context.Request.IsHttps.ShouldBeFalse();
+        context.Connection.RemoteIpAddress.ShouldBe(IPAddress.Parse("10.0.0.9"));
     }
 }

@@ -12,3 +12,22 @@ export function passkeyErrorMessage(error: unknown, action: 'create' | 'use'): s
     ? `The passkey couldn't be created: ${error instanceof Error ? error.message : 'unknown error'}.`
     : `Sign-in didn't work: ${error instanceof Error ? error.message : 'unknown error'}.`
 }
+
+export const TOO_MANY_TRIES = 'Too many tries; wait a minute.'
+
+/**
+ * A refused password request as the person reads it: the problem's own title (the server words every refusal), the rate limit's
+ * sentence when a 429 arrives without one, and otherwise what went wrong.
+ */
+export function problemMessage(error: unknown): string {
+  if (error instanceof ApiError) return error.title || (error.status === 429 ? TOO_MANY_TRIES : error.message)
+  return `That didn't work: ${error instanceof Error ? error.message : 'unknown error'}.`
+}
+
+/** How someone signs in, in the words the People and Settings pages use. */
+export function signInWays(passkey: boolean, password: boolean): string {
+  if (passkey && password) return 'passkey and password'
+  if (passkey) return 'passkey'
+  if (password) return 'password'
+  return 'not yet'
+}

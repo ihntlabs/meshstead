@@ -55,20 +55,13 @@ builder.Services.AddHostedService<TurnSettingsCheck>();
 builder.Services.AddHostedService<SandboxSettingsCheck>();
 
 // TLS ends at Traefik on another LAN host. Trust X-Forwarded-* only from the addresses in
-// Meshstead:Proxy:KnownProxies — not even loopback by default.
-builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>((o, config) =>
-{
-    o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    o.ForwardLimit = 1;
-    o.KnownIPNetworks.Clear();
-    o.KnownProxies.Clear();
-    foreach (var proxy in config.GetSection("Meshstead:Proxy:KnownProxies").GetChildren())
-        if (IPAddress.TryParse(proxy.Value, out var ip)) o.KnownProxies.Add(ip);
-});
+// Meshstead:Proxy:KnownProxies — not even loopback by default — and with none named, not at all.
+builder.Services.AddOptions<ForwardedHeadersOptions>().Configure<IConfiguration>(Program.ConfigureForwardedHeaders);
 builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddSingleton(TimeProvider.System);
 
 builder.Services.AddMeshsteadIdentity(builder.Configuration);
+PasswordRateLimit.Add(builder.Services);
 
 // The container's filesystem is read-only; keep the Data Protection keys in the data volume so sign-ins
 // survive restarts and upgrades, and stored provider keys stay readable.
@@ -211,7 +204,8 @@ builder.Services.AddMarten(sp =>
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
-        opts.Schema.For<Invite>().Index(i => i.PersonId);
+        // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
+        opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
         // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.
@@ -477,6 +471,7 @@ builder.Host.UseWolverine(opts =>
     // Identity's managers sit on a runtime-configured DbContext (opaque factory registration).
     opts.CodeGeneration.AlwaysUseServiceLocationFor<SignInManager<MeshsteadUser>>();
     opts.CodeGeneration.AlwaysUseServiceLocationFor<UserManager<MeshsteadUser>>();
+    opts.CodeGeneration.AlwaysUseServiceLocationFor<IdentityDb>();
     opts.Policies.AutoApplyTransactions();
 });
 
@@ -499,6 +494,9 @@ builder.Services.AddHostedService<RoomUpgradeStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+// After the forwarded headers, so the password routes' limit counts the client's address, not the proxy's; before authentication,
+// so a guesser over the limit costs no cookie work.
+app.UseRateLimiter();
 // Ruling 30: two writers racing to give a skill the same name end in the skills' live-key unique index (two first Shares of a name;
 // an Undo bringing a skill back while another write takes its name). That one failure is a 409; Wolverine's mapping of lost version
 // checks cannot see it (it is no ConcurrencyException). The filter declines every other exception, a unique violation on any other
@@ -563,4 +561,20 @@ app.MapFallbackToFile("{*path:regex(^(?!(api|hubs)(/|$)).*$):nonfile}", "index.h
 
 return await app.RunJasperFxCommands(args);
 
-public partial class Program { }
+public partial class Program
+{
+    /// <summary>
+    /// Honors X-Forwarded-For and X-Forwarded-Proto only from the addresses in <c>Meshstead:Proxy:KnownProxies</c>. With none, the
+    /// headers are switched off: ASP.NET Core checks the peer only against a list that is not empty, so an empty one would trust
+    /// every peer, and the client address the password limit counts would be whatever a caller sent.
+    /// </summary>
+    public static void ConfigureForwardedHeaders(ForwardedHeadersOptions o, IConfiguration config)
+    {
+        o.ForwardLimit = 1;
+        o.KnownIPNetworks.Clear();
+        o.KnownProxies.Clear();
+        foreach (var proxy in config.GetSection("Meshstead:Proxy:KnownProxies").GetChildren())
+            if (IPAddress.TryParse(proxy.Value, out var ip)) o.KnownProxies.Add(ip);
+        o.ForwardedHeaders = o.KnownProxies.Count > 0 ? ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto : ForwardedHeaders.None;
+    }
+}

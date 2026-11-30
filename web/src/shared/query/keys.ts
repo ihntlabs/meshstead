@@ -11,6 +11,14 @@ export const keys = {
     root: () => ['people'] as const,
     /** Everyone in the org. */
     all: () => ['people', 'all'] as const,
+    /** How each person signs in, for the admin's People page. Under `root`, so adding a person refreshes it. */
+    signIns: () => ['people', 'sign-ins'] as const,
+  },
+  signIn: {
+    /** Every query about the signed-in person's own sign-in. Invalidate this when their name or password changes. */
+    root: () => ['sign-in'] as const,
+    /** How the signed-in person signs in, for Settings → Sign-in. */
+    mine: () => ['sign-in', 'mine'] as const,
   },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */

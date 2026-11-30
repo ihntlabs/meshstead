@@ -57,7 +57,7 @@ published (Caddy adds 80 and 443 with `--domain`, below). Something in front of 
   already.
 - KVM, for the workspace tools: `/dev/kvm`, in a group that is not root's (a distribution's KVM setup does that). Without it
   Meshstead runs and the workspace tools are off: see "No KVM" below.
-- HTTPS for the address people open Meshstead at. Passkeys, the sign-in, need it everywhere except `http://localhost`: see
+- HTTPS for the address people open Meshstead at. Passkeys need it everywhere except `http://localhost`: see
   "HTTPS" below.
 
 **Install.** Get the code, then two commands:
@@ -87,7 +87,7 @@ Setup takes these flags (the top of `deploy/setup.sh` lists them too):
 - `--no-build`: do everything except build the images.
 
 Then open the setup link from the log (`https://<your host>/setup#token=...`), name your organization, circle or team, and
-register your passkey. The token rides in the link's fragment, so it never reaches a proxy or access
+choose how you'll sign in: a passkey, or a name and password. The token rides in the link's fragment, so it never reaches a proxy or access
 log, and the page removes it from the address bar. To print the link again (from `deploy/`):
 
 ```bash
@@ -97,6 +97,13 @@ docker compose exec core dotnet Meshstead.Web.dll setup-link
 With a generated token (the default) it exits 1 once Meshstead is set up, because the token is gone.
 With `Meshstead:SetupToken` configured it always prints the link, set up or not; the link stops working
 once setup is done.
+
+**Signing in.** Everyone signs in with a passkey or with a sign-in name and password, and can have both. An admin adds a person in
+Settings → People and sends them the invite link; on it they choose either way. Settings → Sign-in adds a password to a passkey, or
+changes it. A forgotten password, or a lost passkey, is reset with a new link: People → "New sign-in link". Setting a new password
+from it ends the old one at once and signs the person out everywhere else. Five wrong passwords lock that name's password for 15
+minutes (a passkey still works), and password tries are limited to 10 a minute per address: behind a proxy, that needs
+`Meshstead__Proxy__KnownProxies__0` ("HTTPS" below), or every try shares one limit.
 
 `Meshstead:PublicUrl` (env `Meshstead__PublicUrl`) is required: the address people open Meshstead at,
 for example `https://meshstead.example.org`. Meshstead will not start without it. Passkeys are bound to its
