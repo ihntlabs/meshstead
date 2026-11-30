@@ -92,7 +92,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     /// <summary>Whether <paramref name="m"/> is a basic memory of someone this turn may use one of (<see cref="BasicPeople"/>).</summary>
     public static bool IsBasicFor(LearnedMemory m, TurnContext ctx, OrgSnapshot org) =>
-        m.Basic && m.KnownTo is null && m.Agent == ctx.Agent.Value
+        m.Basic && m.KnownTo is null && m.ReplacedBy is null && m.Agent == ctx.Agent.Value
         && BasicPeople(ctx, org).Any(p => m.Home == Scope.Person(p).ToString());
 
     /// <summary>The homes of <see cref="BasicPeople"/>, for the candidate queries' basic clause.</summary>
@@ -101,10 +101,10 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     /// <summary>
     /// Which rows a turn's queries consider: its homes, a deleted chat's kept for all of its audience, and the basic ones of the people
-    /// present (never a kept one). Parameters: homes, <see cref="FrozenFor"/>, <see cref="BasicHomes"/>. Each is still admitted by <see cref="AdmitAsync"/>.
+    /// present (never a kept one, nor one replaced: a newer fact, even a private one, ends its following them). Parameters: homes, <see cref="FrozenFor"/>, <see cref="BasicHomes"/>. Each is still admitted by <see cref="AdmitAsync"/>.
     /// </summary>
     private const string Candidates =
-        "(data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb or (data->>'Basic' = 'true' and data->>'KnownTo' is null and data->>'Home' = any(?)))";
+        "(data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb or (data->>'Basic' = 'true' and data->>'KnownTo' is null and data->>'ReplacedBy' is null and data->>'Home' = any(?)))";
 
     /// <summary>
     /// What of <paramref name="rows"/> a turn may use, in their order: first what everyone it speaks to may read (<see cref="UsableAsync"/>);
@@ -120,7 +120,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         foreach (var person in people.OrderBy(p => p.Value))
         {
             var home = Scope.Person(person).ToString();
-            var theirs = rows.Where(m => !admitted.Contains(m.Id) && m.Basic && m.KnownTo is null && m.Home == home
+            var theirs = rows.Where(m => !admitted.Contains(m.Id) && m.Basic && m.KnownTo is null && m.ReplacedBy is null && m.Home == home
                 && m.Agent == ctx.Agent.Value && m.Sources.Count > 0).ToList();
             if (theirs.Count == 0) continue;
             var visible = (await reader.ReadByIdsAsync([.. theirs.SelectMany(m => m.Sources).Distinct()], new HashSet<PersonId> { person }, org, ct))

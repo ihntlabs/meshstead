@@ -64,7 +64,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
 
     /// <summary>
     /// Saves <paramref name="text"/> in the turn's scope. <paramref name="basic"/> is the model's word; it holds only for a person's
-    /// own note (their private chat), since a room's note was said in front of others.
+    /// own untagged note (their private chat), since a room's note was said in front of others and a tag guards what the turn read.
     /// </summary>
     public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
     {
@@ -85,11 +85,12 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         if ((await UsableAsync(session, ctx, org, ct)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
         var key = scope.ToString();
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
+        List<string> kept = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         session.Insert(new Memory
         {
             Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
-            Tags = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)],
-            Basic = basic && scope.Kind == ScopeKind.Person, ThreadId = ctx.Thread.Value,
+            Tags = kept,
+            Basic = basic && scope.Kind == ScopeKind.Person && !kept.Any(), ThreadId = ctx.Thread.Value,
         });
         await session.SaveChangesAsync(ct);
         return MemorySave.Saved;
@@ -158,8 +159,11 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return [.. rows.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
     }
 
-    /// <summary>Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note.</summary>
-    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString();
+    /// <summary>
+    /// Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note, untagged. A tag
+    /// is what the saving turn read under a tag rule, which a room's other people may not pass: such a note is never basic.
+    /// </summary>
+    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString() && note.Tags.Count == 0;
 
     /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
     public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
@@ -211,7 +215,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// used in a shared room without narrowing the reply (<see cref="LearnedStore.BasicPeople"/>).
     /// </summary>
     public static bool IsBasicFor(Memory note, TurnContext ctx, OrgSnapshot org) =>
-        note.Basic && note.Agent == ctx.Agent.Value
+        note.Basic && note.Tags.Count == 0 && note.Agent == ctx.Agent.Value
         && LearnedStore.BasicPeople(ctx, org).Any(p => note.Scope == Scope.Person(p).ToString() && VisibilityPolicy.CanSee(p, VisibilityOf(note), org));
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>

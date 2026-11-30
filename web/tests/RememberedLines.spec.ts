@@ -40,9 +40,9 @@ describe('the remembered lines', () => {
     expect(wrapper.find('[data-remembered] button').text()).toBe('Share in my rooms')
   })
 
-  it('offers nothing to flip to anyone but its person', async () => {
-    const { wrapper } = await mountLines([{ ...finn, canMark: false }])
-    expect(wrapper.find('[data-remembered]').exists()).toBe(true)
+  it('labels and offers nothing for what is not a person\'s own', async () => {
+    const { wrapper } = await mountLines([{ ...finn, basic: null, canMark: false }])
+    expect(wrapper.find('[data-remembered]').text()).toBe('Jules remembered: Finn turns 4')
     expect(wrapper.find('[data-remembered] button').exists()).toBe(false)
   })
 })

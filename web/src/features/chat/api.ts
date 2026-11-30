@@ -68,8 +68,8 @@ export const listRoomNotices = (roomId: string) => api<RoomNotice[]>(`/api/rooms
 
 /**
  * One thing remembered in a chat, for its line under the conversation. `canMark`: the signed-in person is its person and may flip
- * `basic` (shared in their rooms, or private).
+ * `basic` (shared in their rooms, or private); `basic` is null for anything else (a room's memory has no such label).
  */
-export type RememberedItem = { kind: 'note' | 'learned'; id: string; agent: string; text: string; basic: boolean; at: string; canMark: boolean }
+export type RememberedItem = { kind: 'note' | 'learned'; id: string; agent: string; text: string; basic: boolean | null; at: string; canMark: boolean }
 /** What was remembered in this chat that the signed-in person may read, oldest first. */
 export const listRemembered = (threadId: string) => api<RememberedItem[]>(`/api/threads/${threadId}/remembered`)

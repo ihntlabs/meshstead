@@ -39,7 +39,7 @@ const mark = useMutation({
 <template>
   <section v-if="remembered.data.value?.length" aria-label="Remembered" class="mt-4 flex flex-col gap-1 text-sm text-muted-foreground">
     <p v-for="item in remembered.data.value" :key="`${item.kind}:${item.id}`" data-remembered class="flex flex-wrap items-center gap-x-2">
-      <span class="break-words">{{ agentName(item.agent) }} remembered: {{ item.text }} {{ item.basic ? '(shared in your rooms)' : '(private)' }}</span>
+      <span class="break-words">{{ agentName(item.agent) }} remembered: {{ item.text }}{{ item.basic === null ? '' : item.basic ? ' (shared in your rooms)' : ' (private)' }}</span>
       <button
         v-if="item.canMark"
         type="button"

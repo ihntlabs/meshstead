@@ -196,6 +196,8 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await f.OrgOfAsync(fam.Jeff);
         var pj = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
         var g = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "We ship on Fridays.");
+        await f.TagRuleAsync(fam.Jeff, "hr", fam.Jeff);
+        var hr = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "My review is Monday.", tags: ["hr"]);
         var now = f.Clock.GetUtcNow();
         await SeedAsync(s =>
         {
@@ -205,6 +207,11 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
                 Text = "Jeff's dog is Biscuit.", ThreadId = fam.PJThread, At = now });
             s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
                 Text = "Jeff ships on Fridays.", Sources = [g], About = fam.Jeff, At = now });
+            // Each store's own admission for the caller, past the member gate: Amanda is in G and still reads neither.
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = org, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
+                Text = "Jeff's review is Monday.", Sources = [hr], About = fam.Jeff, At = now.AddMinutes(-2) });
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = org, Scope = $"room:{fam.G}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "The review is confidential.", Tags = ["hr"], ThreadId = fam.GThread, At = now.AddMinutes(-3) });
         });
 
         var mine = await RememberedAsync(fam.Jeff, fam.PJThread);
@@ -217,12 +224,12 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         mine[1].GetProperty("canMark").GetBoolean().ShouldBeTrue();
         await RememberedAsync(fam.Amanda, fam.PJThread, expect: 404);
 
-        foreach (var person in new[] { fam.Jeff, fam.Amanda })
-        {
-            var room = (await RememberedAsync(person, fam.GThread)).ShouldHaveSingleItem();
-            room.GetProperty("text").GetString().ShouldBe("Jeff ships on Fridays.");
-            room.GetProperty("canMark").GetBoolean().ShouldBeFalse();
-        }
+        (await RememberedAsync(fam.Jeff, fam.GThread)).Length.ShouldBe(3);
+        var room = (await RememberedAsync(fam.Amanda, fam.GThread)).ShouldHaveSingleItem();
+        room.GetProperty("text").GetString().ShouldBe("Jeff ships on Fridays.");
+        room.GetProperty("canMark").GetBoolean().ShouldBeFalse();
+        // A room's memory is neither shared in someone's rooms nor private: it has no label.
+        room.GetProperty("basic").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
     [Fact]
@@ -233,9 +240,14 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         var admin = (await f.AddPersonAsync(fam.Jeff, "Ada", OrgRole.Admin)).PersonId;
         var pj = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
         var g = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "We ship on Fridays.");
-        Guid fact = Guid.NewGuid(), roomFact = Guid.NewGuid();
+        await f.TagRuleAsync(fam.Jeff, "jeff-mail", fam.Jeff);
+        Guid fact = Guid.NewGuid(), roomFact = Guid.NewGuid(), aboutAmanda = Guid.NewGuid(), tagged = Guid.NewGuid();
         await SeedAsync(s =>
         {
+            s.Insert(new LearnedMemory { Id = aboutAmanda, OrgId = org, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Amanda is planning a surprise.", Sources = [pj], About = fam.Amanda, At = f.Clock.GetUtcNow() });
+            s.Insert(new Memory { Id = tagged, OrgId = org, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Jeff flies to Denver on Friday.", Tags = ["jeff-mail"], ThreadId = fam.PJThread, At = f.Clock.GetUtcNow() });
             s.Insert(new LearnedMemory { Id = fact, OrgId = org, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
                 Text = "Finn turns 4 in December.", Sources = [pj], About = fam.Jeff, Basic = true, At = f.Clock.GetUtcNow() });
             s.Insert(new LearnedMemory { Id = roomFact, OrgId = org, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
@@ -261,6 +273,9 @@ public class KnownListTests(MeshsteadFixture f) : IAsyncLifetime
         await MarkAsync(fam.Amanda, fact, false, 404);
         await MarkAsync(admin, fact, false, 404);
         await MarkAsync(fam.Jeff, roomFact, true, 404);
+        // Only a fact about him, and never a note that carries what a tag rule guards.
+        await MarkAsync(fam.Jeff, aboutAmanda, true, 404);
+        await MarkAsync(fam.Jeff, tagged, true, 404);
         await using var q = f.Query();
         (await q.LoadAsync<LearnedMemory>(fact)).ShouldNotBeNull().Basic.ShouldBeTrue();
         (await q.LoadAsync<LearnedMemory>(roomFact)).ShouldNotBeNull().Basic.ShouldBeFalse();

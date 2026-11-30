@@ -245,7 +245,6 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search, MemoryTools.Forget]);
         var orgId = await f.OrgOfAsync(fam.Jeff);
-        var amandas = await f.PrivateRoomAsync(fam.Amanda);
         var finnMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
         var bossMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I am tired of my boss.");
         var now = f.Clock.GetUtcNow();
@@ -282,10 +281,16 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
             (await q.LoadAsync<Memory>(note)).ShouldNotBeNull();
 
-        // Never in someone else's private chat.
-        var theirs = await SearchAsync(new Where(orgId, amandas, fam.Amanda, [fam.Amanda]));
-        theirs.ShouldNotContain("Finn");
-        theirs.ShouldNotContain("Biscuit");
+        // Never in someone else's private chat, even were Jeff counted in it: by its id with Amanda alone listening, and by the
+        // org's private rooms with both pinned.
+        var amandasId = Room.PrivateRoomId(new PersonId(fam.Amanda), new AgentId("jules"));
+        OrgSnapshot Members(IReadOnlySet<RoomId>? privateRooms) => new(new OrgId(orgId), new Dictionary<PersonId, OrgRole>(),
+            new Dictionary<RoomId, IReadOnlySet<PersonId>> { [new RoomId(amandasId)] = new HashSet<PersonId> { new(fam.Amanda), new(fam.Jeff) } },
+            [], PrivateRooms: privateRooms);
+        TurnContext InAmandas(params Guid[] audience) => new(new OrgId(orgId), new RoomId(amandasId), new ThreadId(Guid.NewGuid()), new PersonId(fam.Amanda),
+            audience.Select(p => new PersonId(p)).ToHashSet(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
+        LearnedStore.BasicPeople(InAmandas(fam.Amanda), Members(null)).ShouldBeEmpty();
+        LearnedStore.BasicPeople(InAmandas(fam.Amanda, fam.Jeff), Members(new HashSet<RoomId> { new(amandasId) })).ShouldBeEmpty();
 
         // Jeff leaves G; the audience is still pinned to both, and the room as the step reads it decides.
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { personId = fam.Amanda }).ToUrl($"/api/rooms/{fam.G}/owner"); s.StatusCodeShouldBe(204); });
@@ -294,6 +299,44 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         gone.ShouldNotContain("Finn");
         gone.ShouldNotContain("Biscuit");
         gone.ShouldNotContain("boss");
+    }
+
+    [Fact]
+    public async Task a_note_saved_after_reading_something_tagged_is_never_basic()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        await f.TagRuleAsync(fam.Jeff, "jeff-mail", fam.Jeff);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Jeff flies to Denver on Friday.", Basic = true, Tags = ["jeff-mail"], ThreadId = fam.PJThread, At = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules any plans this week?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Denver"));
+    }
+
+    [Fact]
+    public async Task a_basic_fact_replaced_by_a_private_one_stops_following_its_person()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var elm = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "We live on Elm Street.");
+        var oak = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "We moved to Oak Avenue, keep that between us.");
+        Guid old = Guid.NewGuid(), replacer = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = old, OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff lives on Elm Street.", Sources = [elm], About = fam.Jeff, Basic = true, ReplacedBy = replacer, At = f.Clock.GetUtcNow().AddMinutes(-1) });
+            s.Insert(new LearnedMemory { Id = replacer, OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff moved to Oak Avenue.", Sources = [oak], About = fam.Jeff, At = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules where does Jeff live?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Elm Street") || m.Text.Contains("Oak Avenue"));
     }
 
     [Fact]
