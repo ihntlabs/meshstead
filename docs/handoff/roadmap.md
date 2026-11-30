@@ -5,7 +5,7 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `4ed4fc5` (turns that loop and a Stop button, PR #222; the specifics check under load, PR #221; memory round 2, PRs #215-#220; and everything below). All of it is live (deploy 33).
+- Code on origin/dev: `3bfa597` (password sign-in, PR #240; its follow-ups, PR #242; the setup socket check, PR #239; the deploy scripts' number checks, PR #241; and everything below). All of it is live (deploy 38).
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -179,6 +179,19 @@ none), licences, the open design items in `docs/superpowers`, and a review at ea
 ## Live
 
 Updated at each deploy by whoever deploys.
+
+- 2026-11-30 deploy 38: revision `3bfa597` (password sign-in, PR #240; one invite redeems once and a reset closes chats opened on an
+  old cookie, PR #242; setup's socket check, PR #239; number checks in the deploy scripts, PR #241). Gate: every suite green on `1b5be62`
+  (Core 2510, Web 3114, Sandbox 518, Containers 466 + 6 skipped, MicroVm 328 + 7 skipped); #241 and #242 then merged, each green on its
+  own tree over `1b5be62` (Web 3117, Playwright 8/8 with `MESHSTEAD_E2E_SANDBOX_PORT=5291` since an unrelated app holds 5190 here;
+  the deploy shell test 303/303 and DeployScriptTests under `en_US.UTF-8`), and they touch disjoint files. Core, sandbox and
+  `sudo deploy/setup.sh` (new `root.img`, 2308 MiB); `.env` per key against `deploy/.env.bak-c40d82d`: the same. Setup no longer prints
+  the false docker.sock line. Rollback: `meshstead:c40d82d`, `meshstead-sandbox:c40d82d`, `meshstead-guest-root:c40d82d`,
+  `meshstead-sandbox-runtime:c40d82d` (in Docker), `~/rollback/vm-shared-c40d82d`, `~/rollback/porchlight-c40d82d`,
+  `backups/meshstead-pre-3bfa597.dump` (354 entries). Checked: `/` and `/healthz` 200; `/api/rooms`, `/api/jobs`, `/api/me/sign-in`,
+  `/api/admin/people/sign-in` 401; a wrong name and password 401; restarts 0 on all three; dead letters 0; people 4 and rooms 7;
+  jobs-tick started; no core errors; sandbox `Seccomp: 2`, `/dev/kvm` present. Not checked here: signing in with a password through
+  the UI (the owner's to try).
 
 - 2026-11-29 deploy 37: revision `c40d82d` (the simple install, PR #237): this host moved to the new layout. Gate: the tree is
   `9b9f061`'s; every suite was green on `4859ab7` (PR #237) and after it only scripts, Vue and tests changed, re-run green (the deploy
