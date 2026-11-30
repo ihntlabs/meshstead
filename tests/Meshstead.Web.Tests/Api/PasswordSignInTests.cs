@@ -89,7 +89,7 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
             f.Logs.Entries.ShouldNotContain(e => e.Contains(secret, StringComparison.OrdinalIgnoreCase), secret);
     }
 
-    /// <summary>The fifth wrong password locks the login for 15 minutes, against the right password too; once the lock ends it signs in and the count is clear.</summary>
+    /// <summary>The fifth wrong password locks the login for 15 minutes, against the right password too; once the lock ends it signs in, and a sign-in clears the count a wrong password left.</summary>
     [Fact]
     public async Task five_wrong_passwords_lock_the_account()
     {
@@ -109,8 +109,11 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
         end.ShouldNotBeNull().ShouldBe(DateTimeOffset.UtcNow.AddMinutes(15), TimeSpan.FromMinutes(1));
 
         await SetLockoutEndAsync(person, DateTimeOffset.UtcNow.AddSeconds(-1));
+        Task<int> FailedCountAsync() => WithUsersAsync(async users => (await users.FindByIdAsync(person.ToString()))!.AccessFailedCount);
+        (await SignInAsync("jeff.j", "not-the-password-4471")).Context.Response.StatusCode.ShouldBe(401);
+        (await FailedCountAsync()).ShouldBe(1, "control: a wrong password after the lock counts");
         (await SignInAsync("jeff.j", Password)).Context.Response.StatusCode.ShouldBe(204, "the lock has ended");
-        (await WithUsersAsync(async users => (await users.FindByIdAsync(person.ToString()))!.AccessFailedCount)).ShouldBe(0);
+        (await FailedCountAsync()).ShouldBe(0, "the right password clears the count");
     }
 
     /// <summary>

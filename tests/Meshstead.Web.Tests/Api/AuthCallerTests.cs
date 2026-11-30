@@ -49,10 +49,11 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// A sign-in manager whose attestation answers <paramref name="result"/>, whose assertion answers <see cref="Assertion"/>, and which
-    /// records the credential it was handed. <c>PasswordSignInTests</c> uses it too.
+    /// records the credential it was handed. <c>PasswordSignInTests</c> uses it too. Its user manager is the scope's unless
+    /// <paramref name="users"/> names another.
     /// </summary>
-    internal sealed class FakeCeremony(IServiceProvider sp, PasskeyAttestationResult result) : SignInManager<MeshsteadUser>(
-        sp.GetRequiredService<UserManager<MeshsteadUser>>(), sp.GetRequiredService<IHttpContextAccessor>(),
+    internal sealed class FakeCeremony(IServiceProvider sp, PasskeyAttestationResult result, UserManager<MeshsteadUser>? users = null) : SignInManager<MeshsteadUser>(
+        users ?? sp.GetRequiredService<UserManager<MeshsteadUser>>(), sp.GetRequiredService<IHttpContextAccessor>(),
         sp.GetRequiredService<IUserClaimsPrincipalFactory<MeshsteadUser>>(), sp.GetRequiredService<IOptions<IdentityOptions>>(),
         sp.GetRequiredService<ILogger<SignInManager<MeshsteadUser>>>(), sp.GetRequiredService<IAuthenticationSchemeProvider>(),
         sp.GetRequiredService<IUserConfirmation<MeshsteadUser>>())
@@ -150,6 +151,50 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var throwing = new FakeCeremony(scope.ServiceProvider, none) { Assertion = () => throw new PasskeyException("fake reason") };
         (await PasskeySignInEndpoint.Post(cmd, throwing, logger)).ShouldBe(401, "a credential Identity throws on");
         f.Logs.Entries.ShouldContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal));
+    }
+
+    /// <summary>A user manager whose store of a passkey always fails, as Identity reports a failed write: a result, not a throw.</summary>
+    private sealed class FailingPasskeyStore(IServiceProvider sp) : UserManager<MeshsteadUser>(
+        sp.GetRequiredService<IUserStore<MeshsteadUser>>(), sp.GetRequiredService<IOptions<IdentityOptions>>(),
+        sp.GetRequiredService<IPasswordHasher<MeshsteadUser>>(), sp.GetServices<IUserValidator<MeshsteadUser>>(),
+        sp.GetServices<IPasswordValidator<MeshsteadUser>>(), sp.GetRequiredService<ILookupNormalizer>(),
+        sp.GetRequiredService<IdentityErrorDescriber>(), sp, sp.GetRequiredService<ILogger<UserManager<MeshsteadUser>>>())
+    {
+        public override Task<IdentityResult> AddOrUpdatePasskeyAsync(MeshsteadUser user, UserPasskeyInfo passkey) =>
+            Task.FromResult(IdentityResult.Failed(new IdentityError { Code = "fake", Description = "fake failure" }));
+    }
+
+    /// <summary>
+    /// A verified assertion whose passkey cannot be stored again (its new sign count) is refused, as Identity's own passkey sign-in
+    /// refuses it. The login is real and an <see cref="HttpContext"/> is on the accessor, so a sign-in that went on anyway would issue
+    /// its cookie and answer 204.
+    /// </summary>
+    [Fact]
+    public async Task a_passkey_that_cannot_be_stored_again_is_a_401()
+    {
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var person = Guid.NewGuid();
+        await PasswordLogins.CreateAsync(f, person, "jeff.j", "correct horse battery");
+        var users = new FailingPasskeyStore(scope.ServiceProvider);
+        var user = (await users.FindByIdAsync(person.ToString()))!;
+        var accessor = scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>();
+        var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        accessor.HttpContext = context;
+        try
+        {
+            var ceremony = new FakeCeremony(scope.ServiceProvider, PasskeyAttestationResult.Fail(new PasskeyException("unused")), users)
+            {
+                Assertion = () => Task.FromResult(PasskeyAssertionResult.Success(FakePasskey(), user)),
+            };
+            var cmd = new CompletePasskeySignIn(JsonDocument.Parse("""{"id":"fake"}""").RootElement);
+
+            (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>())).ShouldBe(401);
+            context.Response.Headers.SetCookie.ShouldNotContain(c => c != null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal));
+        }
+        finally
+        {
+            accessor.HttpContext = null;
+        }
     }
 
     /// <summary>A code that is blank is refused before the store is asked: no command runs for it. Control: a real code is looked up.</summary>
