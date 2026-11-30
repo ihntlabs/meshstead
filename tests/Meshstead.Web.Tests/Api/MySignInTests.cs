@@ -1,0 +1,185 @@
+using System.Globalization;
+using System.Text.Json;
+using Meshstead.Identity;
+using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
+
+namespace Meshstead.Web.Tests.Api;
+
+/// <summary>
+/// Settings → Sign-in: <c>GET /api/me/sign-in</c> says how the caller signs in; <c>POST /api/me/password</c> changes the password
+/// (the current one required), <c>POST /api/me/sign-in-name</c> renames the sign-in (the password required), and
+/// <c>POST /api/me/password/new</c> adds a name and password to a passkey-only login, only within ten minutes of signing in.
+/// </summary>
+[Collection("meshstead")]
+public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private const string PasswordA = "correct horse battery";
+    private const string PasswordB = "another long passphrase";
+
+    private Task<IScenarioResult> PostAsync(Guid person, string url, object body, DateTimeOffset? signedInAt = null) =>
+        f.Host.Scenario(s =>
+        {
+            var from = TestAddresses.Next();
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = from);
+            s.AsPerson(person);
+            if (signedInAt is { } at)
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, at.ToString("O", CultureInfo.InvariantCulture));
+            s.Post.Json(body).ToUrl(url);
+            s.IgnoreStatusCode();
+        });
+
+    private Task<IScenarioResult> SignInAsync(string name, string password) =>
+        f.Host.Scenario(s =>
+        {
+            var from = TestAddresses.Next();
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = from);
+            s.Post.Json(new { name, password }).ToUrl("/api/auth/password/signin");
+            s.IgnoreStatusCode();
+        });
+
+    private async Task<MySignInInfo> InfoAsync(Guid person)
+    {
+        var r = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(person);
+            s.Get.Url("/api/me/sign-in");
+            s.StatusCodeShouldBe(200);
+        });
+        return (await r.ReadAsJsonAsync<MySignInInfo>()).ShouldNotBeNull();
+    }
+
+    private static int Status(IScenarioResult r) => r.Context.Response.StatusCode;
+
+    private static async Task<string?> TitleAsync(IScenarioResult r)
+    {
+        using var json = JsonDocument.Parse(await r.ReadAsTextAsync());
+        return json.RootElement.GetProperty("title").GetString();
+    }
+
+    /// <summary>The sign-in cookie the response set, opened: its claims and its properties.</summary>
+    private AuthenticationTicket Ticket(IScenarioResult r)
+    {
+        var cookie = r.Context.Response.Headers.SetCookie.FirstOrDefault(c => c is not null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal)
+            && !c.StartsWith("meshstead.auth=;", StringComparison.Ordinal)).ShouldNotBeNull("a sign-in cookie");
+        var value = cookie["meshstead.auth=".Length..].Split(';')[0];
+        var options = f.Host.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(IdentityConstants.ApplicationScheme);
+        return options.TicketDataFormat.Unprotect(value).ShouldNotBeNull("a cookie the app can read");
+    }
+
+    private async Task<T> WithUsersAsync<T>(Func<UserManager<MeshsteadUser>, Task<T>> act)
+    {
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        return await act(scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>());
+    }
+
+    private Task<MeshsteadUser> LoginAsync(Guid person) => WithUsersAsync(async users => (await users.FindByIdAsync(person.ToString()))!);
+
+    /// <summary>The login the passkey registration makes: the placeholder name, no password, one passkey.</summary>
+    private Task PasskeyLoginAsync(Guid person) =>
+        WithUsersAsync(async users =>
+        {
+            var user = new MeshsteadUser { Id = person, PersonId = person, UserName = person.ToString("N") };
+            (await users.CreateAsync(user)).Succeeded.ShouldBeTrue();
+            (await users.AddOrUpdatePasskeyAsync(user, AuthCallerTests.FakePasskey())).Succeeded.ShouldBeTrue();
+            return true;
+        });
+
+    [Fact]
+    public async Task me_sign_in_says_how_i_sign_in()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda Jones");
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff J");
+        await PasskeyLoginAsync(amanda.PersonId);
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
+
+        (await InfoAsync(amanda.PersonId)).ShouldBe(new MySignInInfo(null, true, false, "amanda.jones"));
+        (await InfoAsync(jeff.PersonId)).ShouldBe(new MySignInInfo("jeff.j", false, true, ""));
+    }
+
+    /// <summary>A wrong current password is refused and counted toward the lockout; a login with no password has nothing to match.</summary>
+    [Fact]
+    public async Task changing_needs_the_current_password()
+    {
+        var setup = await f.SetupOrgAsync();
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff J");
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
+        await PasskeyLoginAsync(amanda.PersonId);
+        var stampBefore = (await LoginAsync(jeff.PersonId)).SecurityStamp;
+
+        var wrong = await PostAsync(jeff.PersonId, "/api/me/password", new { currentPassword = "not-the-password-4471", newPassword = PasswordB });
+        Status(wrong).ShouldBe(400);
+        (await TitleAsync(wrong)).ShouldBe(SignInRules.WrongCurrentTitle);
+        (await LoginAsync(jeff.PersonId)).AccessFailedCount.ShouldBe(1, "a wrong current password counts");
+
+        var none = await PostAsync(amanda.PersonId, "/api/me/password", new { currentPassword = PasswordA, newPassword = PasswordB });
+        Status(none).ShouldBe(400, "no password yet");
+        (await TitleAsync(none)).ShouldBe(SignInRules.WrongCurrentTitle);
+
+        var right = await PostAsync(jeff.PersonId, "/api/me/password", new { currentPassword = PasswordA, newPassword = PasswordB });
+        Status(right).ShouldBe(204);
+        Ticket(right).Principal.FindFirst("amr")?.Value.ShouldBe("pwd", "this session is signed in again");
+
+        Status(await SignInAsync("jeff.j", PasswordA)).ShouldBe(401, "the old password");
+        Status(await SignInAsync("jeff.j", PasswordB)).ShouldBe(204, "the new password");
+        (await LoginAsync(jeff.PersonId)).SecurityStamp.ShouldNotBe(stampBefore);
+    }
+
+    [Fact]
+    public async Task renaming_needs_the_password()
+    {
+        var setup = await f.SetupOrgAsync();
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff J");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
+
+        var wrong = await PostAsync(jeff.PersonId, "/api/me/sign-in-name", new { name = "jeffj", password = "not-the-password-4471" });
+        Status(wrong).ShouldBe(400);
+        (await TitleAsync(wrong)).ShouldBe(SignInRules.WrongCurrentTitle);
+
+        var right = await PostAsync(jeff.PersonId, "/api/me/sign-in-name", new { name = "JeffJ", password = PasswordA });
+        Status(right).ShouldBe(204);
+        Ticket(right).ShouldNotBeNull();
+
+        Status(await SignInAsync("jeffj", PasswordA)).ShouldBe(204, "the new name");
+        Status(await SignInAsync("jeff.j", PasswordA)).ShouldBe(401, "the old name");
+    }
+
+    /// <summary>
+    /// Adding a password asks for nothing already known, so it needs a sign-in in the last ten minutes, and the cookie it issues keeps
+    /// that sign-in's time rather than starting the ten minutes again.
+    /// </summary>
+    [Fact]
+    public async Task adding_a_password_needs_a_recent_sign_in()
+    {
+        var setup = await f.SetupOrgAsync();
+        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
+        await PasskeyLoginAsync(amanda.PersonId);
+        var body = new { name = "amanda", password = PasswordA };
+        var now = f.Clock.GetUtcNow();
+
+        var stale = await PostAsync(amanda.PersonId, "/api/me/password/new", body, now.AddMinutes(-11));
+        Status(stale).ShouldBe(403);
+        (await TitleAsync(stale)).ShouldBe(SignInRules.NotRecentTitle);
+
+        var recentAt = now.AddMinutes(-2);
+        var recent = await PostAsync(amanda.PersonId, "/api/me/password/new", body, recentAt);
+        Status(recent).ShouldBe(204);
+        var ticket = Ticket(recent);
+        ticket.Principal.FindFirst("amr")?.Value.ShouldBe("pwd");
+        ticket.Properties.Items[SignIns.SignedInAtItem].ShouldBe(recentAt.ToString("O", CultureInfo.InvariantCulture), "the original sign-in time");
+
+        Status(await SignInAsync("amanda", PasswordA)).ShouldBe(204);
+
+        var again = await PostAsync(amanda.PersonId, "/api/me/password/new", body, f.Clock.GetUtcNow());
+        Status(again).ShouldBe(409);
+        (await TitleAsync(again)).ShouldBe(SignInRules.AlreadyHasPasswordTitle);
+    }
+}

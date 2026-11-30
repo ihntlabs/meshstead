@@ -120,6 +120,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // Git provider are the same 404); the list and the connect act only on the caller's own records.
         ["DELETE /api/me/git/connections/{id}"] = Audience.InlineGate,
         ["GET /api/me/git/connections"] = Audience.Member,
+        // Settings → Sign-in (MySignIn): the caller's own login only, from the principal.
+        ["GET /api/me/sign-in"] = Audience.Member,
+        ["POST /api/me/password"] = Audience.Member,
+        ["POST /api/me/sign-in-name"] = Audience.Member,
+        ["POST /api/me/password/new"] = Audience.Member,
         ["GET /api/me/learned"] = Audience.Member,
         ["GET /api/me/known"] = Audience.Member,
         ["DELETE /api/me/learned/{id}"] = Audience.InlineGate,
@@ -294,7 +299,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         var admin = (await f.SetupOrgAsync("Admin display name", "Org display name")).PersonId;
         var member = (await f.AddPersonAsync(admin, "Member display name")).PersonId;
         var stranger = Guid.NewGuid();
-        using var client = f.Host.Server.CreateClient();
 
         var wrong = new List<string>();
         var sent = 0;
@@ -306,10 +310,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
             async Task Expect(string who, Guid? person, int expected)
             {
                 sent++;
-                using var request = new HttpRequestMessage(new HttpMethod(verb == "*" ? "GET" : verb), url);
-                if (person is { } id) request.Headers.Add(TestAuthHandler.HeaderName, id.ToString());
-                using var response = await client.SendAsync(request);
-                if ((int)response.StatusCode != expected) wrong.Add($"{route}: {who} got {(int)response.StatusCode}, not {expected}");
+                // Each request from its own address: the password routes' limiter lives as long as the host, and a request with no
+                // address would spend the shared "no-address" budget other tests count on.
+                var context = await f.Host.Server.SendAsync(c =>
+                {
+                    c.Request.Method = verb == "*" ? "GET" : verb;
+                    c.Request.Path = url;
+                    c.Connection.RemoteIpAddress = TestAddresses.Next();
+                    if (person is { } id) c.Request.Headers[TestAuthHandler.HeaderName] = id.ToString();
+                });
+                var status = context.Response.StatusCode;
+                if (status != expected) wrong.Add($"{route}: {who} got {status}, not {expected}");
             }
 
             await Expect("anonymous", null, 401);

@@ -39,7 +39,7 @@ public static class PasswordSignInEndpoint
     [AllowAnonymous]
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/auth/password/signin")]
-    public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn)
+    public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn, TimeProvider clock)
     {
         // Length says nothing about an account, so these are refused without the hash.
         if (cmd.Name is not { Length: <= MaxTypedName } name || cmd.Password is not { Length: <= MaxTypedPassword } password)
@@ -63,13 +63,13 @@ public static class PasswordSignInEndpoint
         if (!await signIn.CanSignInAsync(user))
             return Failed();
 
-        // As Identity's own password sign-in does: the cookie carries amr "pwd".
-        await signIn.SignInWithClaimsAsync(user, isPersistent: true, [new Claim("amr", "pwd")]);
+        // As Identity's own password sign-in does: the cookie carries amr "pwd". And when this sign-in happened (SignIns).
+        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
         return Results.NoContent();
     }
 
     private static IResult Failed() => Results.Problem(statusCode: StatusCodes.Status401Unauthorized, title: SignInRules.SignInFailedTitle);
 
-    private static string DummyHash(IPasswordHasher<MeshsteadUser> hasher) =>
+    internal static string DummyHash(IPasswordHasher<MeshsteadUser> hasher) =>
         _dummyHash ??= hasher.HashPassword(new MeshsteadUser(), RandomNumberGenerator.GetHexString(32));
 }

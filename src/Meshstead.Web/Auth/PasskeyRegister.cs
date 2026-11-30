@@ -75,7 +75,7 @@ public static class PasskeyRegisterEndpoint
         session.Store(invite.Invite);
         session.Store(person);
 
-        await signIn.SignInAsync(user, isPersistent: true);
+        await signIn.SignInAsync(user, SignIns.PropertiesNow(clock));
         return Results.NoContent();
     }
 }

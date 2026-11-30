@@ -124,7 +124,7 @@ public static class PasswordRegisterEndpoint
 
         connections.AbortPerson(person.Id);
 
-        await signIn.SignInWithClaimsAsync(user, isPersistent: true, [new Claim("amr", "pwd")]);
+        await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
         return Results.NoContent();
     }
 

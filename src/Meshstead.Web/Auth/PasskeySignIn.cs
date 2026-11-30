@@ -21,11 +21,12 @@ public static class PasskeySignInEndpoint
     /// It does what <see cref="SignInManager{TUser}.PasskeySignInAsync"/> does, step by step, except refuse a locked-out login: the
     /// lockout guards the password, and five wrong guesses by a stranger must not shut the person out of their passkey. So: the
     /// assertion, then <see cref="SignInManager{TUser}.CanSignInAsync"/>, then the passkey stored again (its new sign count and
-    /// authenticator data; a failed store refuses), then the cookie, non-persistent and with amr "pwd", as Identity issues it.
+    /// authenticator data; a failed store refuses), then the cookie, non-persistent and with amr "pwd", as Identity issues it, and with
+    /// the sign-in time (<see cref="SignIns.PropertiesNow"/>).
     /// </remarks>
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/signin")]
-    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, ILogger<CompletePasskeySignIn> logger)
+    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, ILogger<CompletePasskeySignIn> logger, TimeProvider clock)
     {
         try
         {
@@ -37,7 +38,7 @@ public static class PasskeySignInEndpoint
             if (!stored.Succeeded)
                 return StatusCodes.Status401Unauthorized;
 
-            await signIn.SignInWithClaimsAsync(assertion.User, isPersistent: false, [new Claim("amr", "pwd")]);
+            await signIn.SignInWithClaimsAsync(assertion.User, SignIns.PropertiesNow(clock, persistent: false), [new Claim("amr", "pwd")]);
             return StatusCodes.Status204NoContent;
         }
         catch (Exception e) when (e is PasskeyException or JsonException or InvalidOperationException or FormatException)

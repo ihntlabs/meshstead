@@ -70,6 +70,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "GET /api/me/known",
         "GET /api/me/learned",
         "GET /api/me/memories",
+        "GET /api/me/sign-in",
         "GET /api/me/standing-approvals",
         "GET /api/network-activity",
         "GET /api/people",
@@ -111,6 +112,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         "POST /api/jobs/{jobId}/pause",
         "POST /api/jobs/{jobId}/resume",
         "POST /api/jobs/{jobId}/run",
+        "POST /api/me/password",
+        "POST /api/me/password/new",
+        "POST /api/me/sign-in-name",
         "POST /api/people",
         "POST /api/people/{id}/invite",
         "POST /api/rooms",
@@ -159,7 +163,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             .Order(StringComparer.Ordinal)
             .ToList();
 
-        Routes.Length.ShouldBe(115);
+        Routes.Length.ShouldBe(119);
         actual.ShouldBe(Routes);
     }
 
