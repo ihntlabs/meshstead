@@ -58,29 +58,20 @@ public sealed class AgentDefinition
 
     /// <summary>
     /// This agent as it answers with entry <paramref name="entry"/> of its <see cref="Chain"/>: itself for entry 0, otherwise a copy
-    /// with that entry's provider and model and no context window of its own (a window belongs to a provider and model).
+    /// with that entry's provider and model and no context window of its own (a window belongs to a provider and model). The copy is
+    /// whole, so a property added later comes with it; its lists are its own.
     /// </summary>
     public AgentDefinition On(int entry)
     {
         if (entry == 0) return this;
         var choice = Chain[entry];
-        return new AgentDefinition
-        {
-            Id = Id,
-            OrgId = OrgId,
-            DisplayName = DisplayName,
-            Soul = Soul,
-            Provider = choice.Provider,
-            Model = choice.Model,
-            Tools = Tools,
-            ContextWindow = null,
-            CommandSeconds = CommandSeconds,
-            Role = Role,
-            SkillReviewOff = SkillReviewOff,
-            MemoryLearningOff = MemoryLearningOff,
-            MachineContainers = MachineContainers,
-            Fallbacks = Fallbacks,
-        };
+        var copy = (AgentDefinition)MemberwiseClone();
+        copy.Provider = choice.Provider;
+        copy.Model = choice.Model;
+        copy.ContextWindow = null;
+        copy.Tools = [.. Tools];
+        copy.Fallbacks = [.. Fallbacks];
+        return copy;
     }
 
     public const int MaxFallbacks = 2;

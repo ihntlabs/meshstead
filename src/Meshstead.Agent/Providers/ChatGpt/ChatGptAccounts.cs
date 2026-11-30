@@ -210,7 +210,8 @@ public sealed class ChatGptAccounts(IDocumentStore store, ISecretProtector prote
 
     private static ProviderException Lost() => new(SignInLost, ErrorDecision.Fail, 401);
 
-    private static ProviderException NotConfigured(string provider) => new($"Provider '{provider}' is not configured.", ErrorDecision.Fail, null);
+    /// <summary>No sign-in stored for <paramref name="provider"/>: read as a refused key (401), as a lost sign-in is, so an agent's chain moves on.</summary>
+    private static ProviderException NotConfigured(string provider) => new($"Provider '{provider}' is not configured.", ErrorDecision.Fail, 401);
 
     /// <summary>What <see cref="ChatGptAccountTokens.Protected"/> holds, decrypted. Never leaves this class.</summary>
     private sealed record Secret(string Access, string Refresh, string Id, string AccountId, DateTimeOffset AccessExpiresAt, string? Email, string? Plan)
