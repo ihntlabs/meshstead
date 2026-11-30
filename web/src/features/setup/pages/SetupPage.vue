@@ -6,8 +6,7 @@ import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { registerPasskey } from '@/features/auth/api'
-import { passkeyErrorMessage } from '@/features/auth/messages'
+import SignInChooser from '@/features/auth/components/SignInChooser.vue'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import AuthLayout from '@/shared/ui/AuthLayout.vue'
@@ -22,7 +21,7 @@ const orgName = ref('')
 const yourName = ref('')
 const busy = ref(false)
 const error = ref('')
-/** Set once the org exists, so a failed passkey step can be retried without re-running setup. */
+/** Set once the org exists; the page then offers the ways to sign in, and a failed one can be retried without re-running setup. */
 const inviteCode = ref('')
 
 function setupError(e: unknown): string {
@@ -42,28 +41,30 @@ async function submit() {
   busy.value = true
   error.value = ''
   try {
-    if (!inviteCode.value) inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value)).inviteCode
+    inviteCode.value = (await completeSetup(token.value, orgName.value, yourName.value)).inviteCode
   } catch (e) {
     error.value = setupError(e)
-    busy.value = false
-    return
-  }
-  try {
-    await registerPasskey(inviteCode.value)
-    session.setupFinished()
-    await session.load(true)
-    await router.replace('/')
-  } catch (e) {
-    error.value = passkeyErrorMessage(e, 'create')
   } finally {
     busy.value = false
   }
+}
+
+async function signedIn() {
+  session.setupFinished()
+  await session.load(true)
+  await router.replace('/')
 }
 </script>
 
 <template>
   <AuthLayout>
-    <form v-if="token || inviteCode" class="flex flex-col gap-6" @submit.prevent="submit">
+    <div v-if="inviteCode" class="flex flex-col gap-6">
+      <div class="flex flex-col gap-3">
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
+      </div>
+      <SignInChooser :invite-code="inviteCode" @done="signedIn" />
+    </div>
+    <form v-else-if="token" class="flex flex-col gap-6" @submit.prevent="submit">
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
         <p class="font-serif text-lg text-muted-foreground">
@@ -71,7 +72,7 @@ async function submit() {
         </p>
       </div>
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
-      <FieldGroup v-if="!inviteCode">
+      <FieldGroup>
         <Field>
           <FieldLabel for="org">What should we call your organization, circle or team?</FieldLabel>
           <Input id="org" v-model="orgName" placeholder="Maple Street, or Acme Ltd" maxlength="100" required />
@@ -83,7 +84,7 @@ async function submit() {
       </FieldGroup>
       <Button type="submit" size="lg" :disabled="busy">
         <Spinner v-if="busy" data-icon="inline-start" />
-        {{ inviteCode ? 'Create my passkey' : 'Set up and create my passkey' }}
+        Set up
       </Button>
     </form>
     <div v-else class="flex flex-col gap-6">

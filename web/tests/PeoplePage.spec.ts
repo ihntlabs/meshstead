@@ -11,9 +11,12 @@ type Person = { id: string; displayName: string; role: 'Admin' | 'Member' }
 const gardener: Person = { id: 'p1', displayName: 'The gardener', role: 'Admin' }
 const reader: Person = { id: 'p2', displayName: 'The reader', role: 'Member' }
 
-async function mountPage(people: Person[], peopleRoute: Route = { status: 200, body: people }) {
+type SignIn = { personId: string; name: string | null; passkey: boolean; password: boolean }
+
+async function mountPage(people: Person[], peopleRoute: Route = { status: 200, body: people }, signIns: SignIn[] = []) {
   const stub = stubApi({
     'GET /api/people': peopleRoute,
+    'GET /api/admin/people/sign-in': { status: 200, body: signIns },
     'POST /api/people': { status: 201, body: { personId: 'p3', inviteCode: 'welcome123' } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
@@ -38,6 +41,31 @@ describe('PeoplePage', () => {
     expect(wrapper.text()).toContain('Can add people, agents and rooms.')
     expect(wrapper.text()).toContain('The reader')
     expect(wrapper.text()).toContain('A full part of the organization.')
+  })
+
+  it('each_row_says_how_the_person_signs_in', async () => {
+    const people: Person[] = [
+      { id: 'a', displayName: 'Ana', role: 'Member' },
+      { id: 'b', displayName: 'Ben', role: 'Member' },
+      { id: 'c', displayName: 'Cy', role: 'Member' },
+      { id: 'd', displayName: 'Di', role: 'Member' },
+    ]
+    const { wrapper } = await mountPage(people, undefined, [
+      { personId: 'a', name: null, passkey: true, password: false },
+      { personId: 'b', name: 'ben', passkey: false, password: true },
+      { personId: 'c', name: 'cy', passkey: true, password: true },
+      { personId: 'd', name: null, passkey: false, password: false },
+    ])
+
+    const rows = wrapper.findAll('li')
+    expect(rows.map((r) => r.get('[data-sign-in]').text())).toEqual([
+      'Signs in with: passkey',
+      'Signs in with: password',
+      'Signs in with: passkey and password',
+      'Signs in with: not yet',
+    ])
+    expect(rows[1].get('[data-sign-in-name]').text()).toBe('ben')
+    expect(rows[0].find('[data-sign-in-name]').exists()).toBe(false)
   })
 
   it('the_role_choices_are_member_and_admin', async () => {
@@ -66,6 +94,7 @@ describe('PeoplePage', () => {
   it('a_failed_first_load_shows_why_and_no_empty_state', async () => {
     stubApi({
       'GET /api/people': { status: 500, body: { title: 'The list could not be read.' } },
+      'GET /api/admin/people/sign-in': { status: 200, body: [] },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
     } satisfies Record<string, Route>)

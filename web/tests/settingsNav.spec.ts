@@ -115,6 +115,7 @@ describe('the settings space', () => {
       '/settings/jobs',
       '/settings/memory',
       '/settings/network',
+      '/settings/sign-in',
       '/settings/skills',
       '/admin/people',
       '/admin/agents',

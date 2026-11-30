@@ -78,7 +78,8 @@ test('two_people_private_and_shared', async ({ browser }) => {
   await expect(jeff.page).toHaveURL(/\/setup$/) // the page takes the token out of the address bar
   await jeff.page.getByLabel('What should we call your organization, circle or team?').fill('The Johnsons')
   await jeff.page.getByLabel('Your name').fill('Jeff')
-  await jeff.page.getByRole('button', { name: 'Set up and create my passkey' }).click()
+  await jeff.page.getByRole('button', { name: 'Set up', exact: true }).click()
+  await jeff.page.getByRole('button', { name: 'Create my passkey' }).click()
   await expect(jeff.page.getByText('Pick a room')).toBeVisible()
 
   // 2. As admin he creates agent jules (echo provider) and adds Amanda, copying her invite link.

@@ -22,4 +22,18 @@ export async function signInWithPasskey(): Promise<void> {
   await api('/api/auth/passkey/signin', { method: 'POST', body: { credential } })
 }
 
+/** Signs in with a sign-in name and password. A refusal is the 401 (or the 429 of too many tries), titled. */
+export const signInWithPassword = (name: string, password: string) =>
+  api('/api/auth/password/signin', { method: 'POST', body: { name, password } })
+
+/** Whom an invite is for, whether they already have a sign-in name, and one to suggest when they do not. */
+export type InviteInfo = { displayName: string; hasName: boolean; suggested: string }
+
+/** What the register page needs to know about an invite; a 403 when it can no longer be used. */
+export const getInvite = (inviteCode: string) => api<InviteInfo>('/api/auth/invite', { method: 'POST', body: { inviteCode } })
+
+/** Sets a name (null when the person already has one) and password from an invite, and signs them in. */
+export const registerPassword = (inviteCode: string, name: string | null, password: string) =>
+  api('/api/auth/password/register', { method: 'POST', body: { inviteCode, name, password } })
+
 export const signOut = () => api('/api/auth/signout', { method: 'POST' })

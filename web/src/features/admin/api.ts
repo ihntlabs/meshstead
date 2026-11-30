@@ -9,6 +9,9 @@ export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Wr
 export const listPeople = () => api<PersonSummary[]>('/api/people')
 export const addPerson = (displayName: string, role: Role) =>
   api<{ personId: string; inviteCode: string }>('/api/people', { method: 'POST', body: { displayName, role } })
+/** How one person signs in, as an admin sees it: their chosen sign-in name (null while they have none) and which ways they have. */
+export type PersonSignIn = { personId: string; name: string | null; passkey: boolean; password: boolean }
+export const listSignIns = () => api<PersonSignIn[]>('/api/admin/people/sign-in')
 export const reissueInvite = (personId: string) => api<{ personId: string; inviteCode: string }>(`/api/people/${personId}/invite`, { method: 'POST' })
 
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
