@@ -1423,6 +1423,26 @@ public class PromptBuilderTests
         ResultText(prompt[3]).ShouldBe("<tool_output untrusted=\"true\">\nSale today.\n</tool_output>");
     }
 
+    /// <summary>
+    /// A step another provider made (the agent moved to a backup, or an admin changed its provider) is shown as context, as the check step
+    /// is: a provider can refuse a call it did not make.
+    /// </summary>
+    [Fact]
+    public void a_step_by_another_provider_is_context_not_calls()
+    {
+        var trigger = Msg(AuthorKind.Person, Jeff.Value.ToString(), "go");
+        var step = Step(trigger, "jules", 1, Done("c1", "out-1"));
+        step.Provider = "a";
+        IList<ChatMessage> On(string provider) => PromptBuilder.Build(Ctx(Jeff, Jeff),
+            new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = provider, Model = "m" }, Names, [trigger], steps: [step], toolsOffered: true);
+
+        var other = On("b");
+        other.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldBeEmpty();
+        other[2].Role.ShouldBe(ChatRole.User);
+        other[2].Text.ShouldContain("<tool_output untrusted=\"true\">\nout-1\n</tool_output>");
+        On("a").SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
+    }
+
     /// <summary>Check output shown as context can no more close its wrapper than a tool's result can.</summary>
     [Fact]
     public void check_output_shown_as_context_cannot_close_its_wrapper()

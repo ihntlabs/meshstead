@@ -45,6 +45,7 @@ public static class StepWithholding
         Text = null,
         SourceTags = [.. step.SourceTags],
         ReadPrivate = step.ReadPrivate,
+        Provider = step.Provider,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c => new StepCall
         {

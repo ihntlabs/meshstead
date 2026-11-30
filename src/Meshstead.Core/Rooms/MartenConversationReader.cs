@@ -199,6 +199,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Reasoning = live ? step.Reasoning : null,
         ReasoningItems = live && step.ReasoningItems is not null ? [.. step.ReasoningItems] : null,
         ReasoningSource = live ? step.ReasoningSource : null,
+        Provider = step.Provider,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c =>
         {

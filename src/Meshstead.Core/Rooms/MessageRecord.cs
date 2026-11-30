@@ -26,6 +26,9 @@ public sealed class MessageRecord
     /// <summary>Whether the message was posted while the chat was off the record.</summary>
     public bool OffRecord { get; set; }
 
+    /// <summary>For an agent's reply that a backup answered: the line that says so (<see cref="MessagePosted.Fallback"/>); null otherwise.</summary>
+    public string? Fallback { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope, Tags, SharedWith);
 }

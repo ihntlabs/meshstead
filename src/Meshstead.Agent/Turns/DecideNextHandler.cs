@@ -46,6 +46,14 @@ namespace Meshstead.Turns;
 /// decision: the decision that comes back carries <c>Compacted</c>, skips the check, and if it still overflows the
 /// turn fails with <see cref="ContextFull"/>. It never loops.
 /// </para>
+/// <para>
+/// The step runs on an entry of the agent's chain (<see cref="AgentDefinition.Chain"/>): the one its turn's record holds
+/// (<see cref="TurnRecord.ProviderEntry"/>), or the first after it that is not being passed over (<see cref="ProviderSkips"/>), which the step
+/// records first (<see cref="TurnProviderSwitched"/>). When that entry can't be used, or fails in a way that moves the chain
+/// (<see cref="ProviderFallback.ReasonFor"/>) once the retries it allows are spent, it is passed over for a while, and with a later entry the
+/// step moves there (<see cref="ProviderMoves"/>); a transient error is then tried again only once. A reply a backup gave carries the line
+/// that says so (<see cref="FallbackLine"/>). An agent with no backups runs exactly as it did without them.
+/// </para>
 /// </summary>
 public static class DecideNextHandler
 {
@@ -82,8 +90,10 @@ public static class DecideNextHandler
         ILogger<DecideNext> logger,
         CancellationToken ct,
         ChatGptAccounts? accounts = null,
-        ISandboxShape? shape = null)
+        ISandboxShape? shape = null,
+        ProviderSkips? skips = null)
     {
+        skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
         // the thread lock, by every write.
         bool Live(TurnRecord? r) => r is { Status: TurnStatus.Started, OpenCalls.Count: 0 } && r.Step == cmd.Step - 1;
@@ -155,7 +165,38 @@ public static class DecideNextHandler
             return;
         }
 
-        // From here on the step always ends: decided, retried, or the turn failed.
+        // The entry of the agent's chain this step answers with: the one the record holds, or the first after it not being passed over, which
+        // is recorded first (a lost write ends the step). A chain an edit made shorter than the record's entry starts from the top, with no
+        // write. Everything from here on uses that entry: the window, the usage, the reasoning source, what is learned of the window, the prompt.
+        var primary = agent;
+        var attempt = cmd.Attempt;
+        // The entry the record holds: every move's write checks it, so a move another delivery of this step made first writes nothing.
+        var held = record.ProviderEntry;
+        // The turn's first move, which the reply's line names: the record's, or the one recorded here.
+        (ProviderChoice From, FallbackReason Reason)? firstMove =
+            record is { SwitchFromProvider: { } fromProvider, SwitchFromModel: { } fromModel, SwitchReason: { } fromReason }
+                ? (new ProviderChoice(fromProvider, fromModel), fromReason) : null;
+        var pick = ProviderChain.Pick(primary, held, skips);
+        if (pick.PassedOver is { } over)
+        {
+            var passed = primary.Chain[over];
+            var because = pick.SkippedBecause!.Value;
+            var recorded = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, r => Live(r) && r!.ProviderEntry == held,
+                Append(new TurnProviderSwitched(cmd.TurnId, cmd.Step, pick.Entry, passed.Provider, passed.Model, because, clock.GetUtcNow())), ct);
+            if (!recorded)
+            {
+                logger.LogInformation("Step {Step} of turn {TurnId} was closed or moved before it could pass over {Provider} {Model}; ignoring it.",
+                    cmd.Step, cmd.TurnId, passed.Provider, passed.Model);
+                return;
+            }
+            held = pick.Entry;
+            attempt = 0;
+            firstMove ??= (passed, because);
+        }
+        agent = primary.On(pick.Entry);
+        var hasNext = pick.Entry + 1 < primary.Chain.Count;
+
+        // From here on the step always ends: decided, retried, moved, or the turn failed.
         string? reply = null;
         string? text = null;
         // Text an optional turn wrote but did not post (beside stay_quiet or beside its tool calls); kept on the step, never shown or sent on.
@@ -178,8 +219,8 @@ public static class DecideNextHandler
         // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
         IReadOnlySet<string> seenUrls = new HashSet<string>();
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
-        // can't be read) fails the turn with the factory's own sentence; any other failure here propagates,
-        // as a failed load does.
+        // can't be read) is passed over for a while, and the step moves to the next entry; with none, it fails the turn with the
+        // factory's own sentence. Any other failure here propagates, as a failed load does.
         IChatClient client;
         try
         {
@@ -188,6 +229,14 @@ public static class DecideNextHandler
         }
         catch (ProviderException e)
         {
+            skips.Fail(agent.Provider, agent.Model, FallbackReason.Unusable);
+            if (hasNext)
+            {
+                logger.LogWarning(e, "Step {Step} of turn {TurnId} can't use {Provider} {Model}; moving on: {Reason}", cmd.Step, ctx.Turn,
+                    agent.Provider, agent.Model, e.Message);
+                await MoveAsync(FallbackReason.Unusable);
+                return;
+            }
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, e.Message);
             await FailAsync(Truncate(e.Message, 500));
             return;
@@ -402,19 +451,36 @@ public static class DecideNextHandler
                 return;
             }
 
-            if (decision == ErrorDecision.Retry && cmd.Attempt < settings.RetryDelays.Count)
+            // With a later entry to move to, a transient error is tried again once (not at all with no delays set): people should not wait
+            // out every retry in an outage. The last entry keeps them all: nothing is left to move to.
+            var retries = hasNext ? Math.Min(1, settings.RetryDelays.Count) : settings.RetryDelays.Count;
+            if (decision == ErrorDecision.Retry && attempt < retries)
             {
                 logger.LogWarning(e, "Step {Step} of turn {TurnId} failed; trying again: {Reason}", cmd.Step, ctx.Turn, reason);
-                var delay = settings.RetryDelays[cmd.Attempt];
+                var delay = settings.RetryDelays[attempt];
                 // The retry event renews the lease, so the wait and the next attempt are inside it.
                 var retrying = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
-                    w.Stream.AppendOne(new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt + 1, reason, clock.GetUtcNow()));
-                    await w.Outbox.ScheduleAsync(cmd with { Attempt = cmd.Attempt + 1 }, delay);
+                    w.Stream.AppendOne(new TurnStepRetried(cmd.TurnId, cmd.Step, attempt + 1, reason, clock.GetUtcNow()));
+                    await w.Outbox.ScheduleAsync(cmd with { Attempt = attempt + 1 }, delay);
                 }, CancellationToken.None);
                 if (retrying) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
                 else logger.LogWarning("Turn {TurnId} was closed before its retry could be recorded; leaving it closed.", ctx.Turn);
                 return;
+            }
+
+            // Down, timed out, out of its allowance, refusing its key or without the model: passed over for a while, the last entry too (another
+            // agent's chain may name it), and with a later entry the step moves there. Any other failure fails the turn, as it always has.
+            if (ProviderFallback.ReasonFor(e, timedOut) is { } why)
+            {
+                skips.Fail(agent.Provider, agent.Model, why);
+                if (hasNext)
+                {
+                    logger.LogWarning(e, "Step {Step} of turn {TurnId} moves on from {Provider} {Model}: {Reason}", cmd.Step, ctx.Turn,
+                        agent.Provider, agent.Model, reason);
+                    await MoveAsync(why);
+                    return;
+                }
             }
 
             logger.LogWarning(e, "Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
@@ -457,6 +523,8 @@ public static class DecideNextHandler
 
         // A job's turn that replies exactly [SILENT] has nothing to say: its reply is kept on the step, and nothing is posted.
         var silent = Initiators.ByJob(ctx.InitiatedBy) && JobTools.IsSilent(reply);
+        // A backup answered: the reply says which, and why the turn first moved. Built from model and provider names only, never an error's text.
+        var fallback = pick.Entry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[pick.Entry], first.From, first.Reason) : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, sourceTags, now,
             UnpostedText: reply is null ? unposted : null, ReadPrivate: readPrivate);
         // The reply carries what the turn has read, as its tool results do (TurnOutputs).
@@ -466,7 +534,7 @@ public static class DecideNextHandler
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
             said.Scope.ToString(), [.. said.Tags.Order(StringComparer.Ordinal)], [.. said.SharedWith.Select(p => p.Value).Order()],
-            now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId);
+            now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback);
         var spoke = false;
         bool saved;
         try
@@ -530,14 +598,14 @@ public static class DecideNextHandler
         // Overflowed says which path asked: an overflow, whose call cannot succeed without a summary, or the size check.
         async Task CompactFirstAsync(string why, bool overflowed)
         {
-            var renewal = new TurnStepRetried(cmd.TurnId, cmd.Step, cmd.Attempt, why, clock.GetUtcNow());
+            var renewal = new TurnStepRetried(cmd.TurnId, cmd.Step, attempt, why, clock.GetUtcNow());
             bool sent;
             try
             {
                 sent = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
                 {
                     w.Stream.AppendOne(renewal);
-                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Attempt, overflowed));
+                    await w.Outbox.PublishAsync(new CompactThread(cmd.ThreadId, cmd.TurnId, cmd.Step, attempt, overflowed));
                 }, CancellationToken.None);
             }
             catch (Exception e)
@@ -547,6 +615,16 @@ public static class DecideNextHandler
                 return;
             }
             if (!sent) logger.LogWarning("Turn {TurnId} was closed before it could be summarized; leaving it closed.", ctx.Turn);
+        }
+
+        // Moves the step to the chain's next entry (ProviderMoves): under the step's guard and the entry the record holds, so a turn closed first,
+        // or a move another delivery made first, writes nothing. Then the chat drops whatever the failed call streamed, as after a retry.
+        async Task MoveAsync(FallbackReason why)
+        {
+            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Compacted, pick.Entry,
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), r => Live(r) && r!.ProviderEntry == held, CancellationToken.None);
+            if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
+            else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }
 
         // Ends a turn a person stopped, before its model is called: decided under the thread lock, then the bubble is cleared.

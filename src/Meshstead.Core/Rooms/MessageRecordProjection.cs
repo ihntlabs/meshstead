@@ -24,6 +24,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         Job = e.Data.Job,
         Version = e.Version,
         OffRecord = e.Data.OffRecord,
+        Fallback = e.Data.Fallback,
     };
 
     /// <summary>

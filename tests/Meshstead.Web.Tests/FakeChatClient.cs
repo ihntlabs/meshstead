@@ -33,6 +33,7 @@ public sealed class FakeChatClient : IChatClient
     private readonly Queue<FakeStep> _script = new();
     // Every call id this fake has answered with, for OwnCallsOnly.
     private readonly HashSet<string> _made = new(StringComparer.Ordinal);
+    private readonly List<(string Provider, string Model)> _created = [];
     private TaskCompletionSource? _gate;
     private (TaskCompletionSource Reached, TaskCompletionSource Release)? _midStream;
     private (int Call, TaskCompletionSource Reached, TaskCompletionSource Release)? _held;
@@ -78,6 +79,12 @@ public sealed class FakeChatClient : IChatClient
 
     public IReadOnlyList<IList<ChatMessage>> Calls { get { lock (_lock) return _calls.ToList(); } }
 
+    /// <summary>The provider and model of each client the factory made for this fake (<see cref="FakeAwareChatClientFactory"/>), in order.</summary>
+    public IReadOnlyList<(string Provider, string Model)> CreatedFor { get { lock (_lock) return _created.ToList(); } }
+
+    /// <summary>Records a client made for <paramref name="provider"/> and <paramref name="model"/>.</summary>
+    public void Created(string provider, string model) { lock (_lock) _created.Add((provider, model)); }
+
     /// <summary>The next call waits for <paramref name="gate"/> (honouring cancellation) before streaming.</summary>
     public void BlockNextCall(TaskCompletionSource gate) { lock (_lock) _gate = gate; }
 
@@ -122,7 +129,7 @@ public sealed class FakeChatClient : IChatClient
 
     public void Reset()
     {
-        lock (_lock) { _calls.Clear(); _tools.Clear(); _lastToolMode = null; _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); }
+        lock (_lock) { _calls.Clear(); _tools.Clear(); _lastToolMode = null; _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); _created.Clear(); }
         OwnCallsOnly = false;
         SendMessage = null;
         PlainText = null;
@@ -340,29 +347,32 @@ public sealed class FakeChatClient : IChatClient
 }
 
 /// <summary>
-/// Test-only: provider "fake" resolves to the fixture's <see cref="FakeChatClient"/>, wrapped in a
-/// <see cref="ScrubbingChatClient"/> as every real client is, so the turn sees the same exceptions it would
-/// see in production. Every other provider goes to the real factory.
+/// Test-only: provider "fake", and any provider named "fake-…" (so an agent's backup can be another provider), resolves to the fixture's
+/// <see cref="FakeChatClient"/>, wrapped in a <see cref="ScrubbingChatClient"/> as every real client is, so the turn sees the same exceptions it
+/// would see in production. Each client made is recorded (<see cref="FakeChatClient.CreatedFor"/>). Every other provider goes to the real factory.
 /// </summary>
 public sealed class FakeAwareChatClientFactory(IAgentChatClientFactory inner, FakeChatClient fake, DatabaseBlips? blips = null) : IAgentChatClientFactory
 {
     public const string Provider = "fake";
 
+    private static bool IsFake(string provider) => provider == Provider || provider.StartsWith(Provider + "-", StringComparison.Ordinal);
+
     public async Task<bool> HasProviderAsync(string provider, CancellationToken ct) =>
-        provider == Provider || await inner.HasProviderAsync(provider, ct);
+        IsFake(provider) || await inner.HasProviderAsync(provider, ct);
 
     public Task<IChatClient> CreateAsync(AgentDefinition agent, CancellationToken ct)
     {
-        if (agent.Provider != Provider) return inner.CreateAsync(agent, ct);
+        if (!IsFake(agent.Provider)) return inner.CreateAsync(agent, ct);
         blips?.Lookup();
+        fake.Created(agent.Provider, agent.Model);
         return Task.FromResult<IChatClient>(new ScrubbingChatClient(fake, null));
     }
 
     public Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct) =>
-        provider == Provider ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
+        IsFake(provider) ? Task.FromResult(new ProviderModels(fake.Models)) : inner.ListModelsAsync(provider, ct);
 
     public Task<int?> ContextWindowAsync(string provider, string model, CancellationToken ct) =>
-        provider == Provider
+        IsFake(provider)
             ? Task.FromResult(fake.ReportedWindows.TryGetValue(model, out var window) ? window : (int?)null)
             : inner.ContextWindowAsync(provider, model, ct);
 }

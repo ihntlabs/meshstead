@@ -1,6 +1,9 @@
 namespace Meshstead.Agents;
 
-/// <summary>Why a provider was passed over for the next entry of an agent's chain.</summary>
+/// <summary>
+/// Why a provider was passed over for the next entry of an agent's chain. Stored as a number (<c>TurnProviderSwitched</c>, <c>TurnRecord</c>):
+/// new members go at the end, and these numbers never change.
+/// </summary>
 public enum FallbackReason
 {
     /// <summary>It stayed down or timed out after the retries allowed.</summary>

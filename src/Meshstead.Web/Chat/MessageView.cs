@@ -4,10 +4,11 @@ namespace Meshstead.Web.Chat;
 
 /// <summary>
 /// A message as the chat shows it. <see cref="Job"/>: for a job's message (<see cref="AuthorKind.Job"/>), which of its messages it is
-/// and the job's name when it was posted; null on every other message.
+/// and the job's name when it was posted; null on every other message. <see cref="Fallback"/>: on an agent's reply that a backup answered, the
+/// line that says which model answered and why (<see cref="MessageRecord.Fallback"/>); null otherwise.
 /// </summary>
 public sealed record MessageView(Guid MessageId, Guid ThreadId, AuthorKind AuthorKind, string AuthorId, string AuthorName, string Text, DateTimeOffset At, Guid? TurnId,
-    MessageJob? Job = null);
+    MessageJob? Job = null, string? Fallback = null);
 
 /// <summary>What a job's message carries to the chat: its part and the job's name. Never whom the job acts for.</summary>
 public sealed record MessageJob(JobPart Part, string Name)
