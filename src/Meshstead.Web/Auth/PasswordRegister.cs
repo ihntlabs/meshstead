@@ -63,8 +63,9 @@ public static class PasswordRegisterEndpoint
     /// Claims the invite (a version-checked write that commits first, so of two registrations racing on one invite the loser gets the
     /// invite's 403), then writes the login in one Identity write: the name, the password's hash, a new security stamp and a cleared
     /// lockout, all or nothing. A name another login took meanwhile is the 409, any other failure the titled 500; either way the claim
-    /// is undone. Then the person is marked as having a login, their open chats are closed (old cookies stop working within the
-    /// stamp interval), and they are signed in with a persistent cookie carrying amr "pwd", as the password sign-in issues: 204.
+    /// is undone. Then the person is marked as having a login and signed in with a persistent cookie carrying amr "pwd", as the
+    /// password sign-in issues: 204. Their open chats are closed once that answer is sent (old cookies stop working within the stamp
+    /// interval; <see cref="SignIns.CloseChatsOnceSent"/> says why not before).
     /// </summary>
     // Idiom deviation: the answer is decided by writes that must happen in a fixed order, after the gates (the claim, whose lost race is
     // the 403; Identity's write, whose duplicate name is the 409 and whose failure is a titled 500), so it is an IResult (skill
@@ -76,7 +77,7 @@ public static class PasswordRegisterEndpoint
     [WolverinePost("/api/auth/password/register")]
     public static async Task<IResult> Post(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite, [NotBody] PasswordTarget target,
         IDocumentStore store, IDocumentSession session, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn,
-        ConnectionRegistry connections, TimeProvider clock, CancellationToken ct)
+        ConnectionRegistry connections, HttpContext context, TimeProvider clock, CancellationToken ct)
     {
         var person = invite.Person;
         if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
@@ -122,9 +123,8 @@ public static class PasswordRegisterEndpoint
         session.Store(person);
         await session.SaveChangesAsync(ct);
 
-        connections.AbortPerson(person.Id);
-
         await signIn.SignInWithClaimsAsync(user, SignIns.PropertiesNow(clock), [new Claim("amr", "pwd")]);
+        SignIns.CloseChatsOnceSent(context, connections, person.Id);
         return Results.NoContent();
     }
 

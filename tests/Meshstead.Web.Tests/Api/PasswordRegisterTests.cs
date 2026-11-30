@@ -7,9 +7,7 @@ using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
-using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -180,7 +178,7 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
 
         var info = await PostAsync("/api/auth/invite", new { inviteCode = link });
         Status(info).ShouldBe(200);
-        (await info.ReadAsJsonAsync<InviteInfo>()).ShouldBe(new InviteInfo("Jeff J", true, ""));
+        (await info.ReadAsJsonAsync<InviteInfo>()).ShouldBe(new InviteInfo("Jeff J", true, "", "jeff.j"));
 
         Status(await RegisterAsync(link, "other", PasswordB)).ShouldBe(204);
 
@@ -217,19 +215,6 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
         var store = f.Host.Services.GetRequiredService<IDocumentStore>();
         (await Invites.ClaimAsync(store, first, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeTrue("the first claim");
         (await Invites.ClaimAsync(store, second, DateTimeOffset.UtcNow, CancellationToken.None)).ShouldBeFalse("a claim read before the first committed");
-    }
-
-    /// <summary>A hub connection's context that records its abort.</summary>
-    private sealed class RecordingConnection : HubCallerContext
-    {
-        public bool Aborted { get; private set; }
-        public override string ConnectionId { get; } = Guid.NewGuid().ToString("N");
-        public override string? UserIdentifier => null;
-        public override ClaimsPrincipal? User => null;
-        public override IDictionary<object, object?> Items { get; } = new Dictionary<object, object?>();
-        public override IFeatureCollection Features { get; } = new FeatureCollection();
-        public override CancellationToken ConnectionAborted => CancellationToken.None;
-        public override void Abort() => Aborted = true;
     }
 
     /// <summary>
@@ -279,6 +264,6 @@ public class PasswordRegisterTests(MeshsteadFixture f) : IAsyncLifetime
         Status(await RegisterAsync(link, null, PasswordB)).ShouldBe(204);
 
         (await ValidateAsync()).ShouldBeNull("the old cookie is refused");
-        connection.Aborted.ShouldBeTrue("the open chat is closed");
+        (await connection.WhenAborted()).ShouldBeTrue("the open chat is closed");
     }
 }

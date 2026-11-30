@@ -2,8 +2,10 @@ using System.Globalization;
 using System.Text.Json;
 using Meshstead.Identity;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Options;
 
@@ -133,6 +135,35 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
         (await LoginAsync(jeff.PersonId)).SecurityStamp.ShouldNotBe(stampBefore);
     }
 
+    /// <summary>
+    /// The person's open chats close only once the answer carrying the new cookie has gone: closed earlier, this tab's hub reconnects
+    /// with the old cookie, which the stamp check refuses and signs out, deleting the new one.
+    /// </summary>
+    [Fact]
+    public async Task a_change_closes_open_chats_after_the_new_cookie_is_sent()
+    {
+        var setup = await f.SetupOrgAsync();
+        var jeff = await f.AddPersonAsync(setup.PersonId, "Jeff J");
+        await PasswordLogins.CreateAsync(f, jeff.PersonId, "jeff.j", PasswordA);
+        HttpContext? request = null;
+        bool? sentAtAbort = null;
+        var connection = new RecordingConnection(() => sentAtAbort = request?.Response.HasStarted);
+        f.Host.Services.GetRequiredService<ConnectionRegistry>().Add(connection, new PersonId(jeff.PersonId));
+
+        var r = await f.Host.Scenario(s =>
+        {
+            var from = TestAddresses.Next();
+            s.ConfigureHttpContext(c => { c.Connection.RemoteIpAddress = from; request = c; });
+            s.AsPerson(jeff.PersonId);
+            s.Post.Json(new { currentPassword = PasswordA, newPassword = PasswordB }).ToUrl("/api/me/password");
+            s.IgnoreStatusCode();
+        });
+
+        Status(r).ShouldBe(204);
+        (await connection.WhenAborted()).ShouldBeTrue("the open chat is closed");
+        sentAtAbort.ShouldBe(true, "the answer had started (its cookie sent) when the chat closed");
+    }
+
     [Fact]
     public async Task renaming_needs_the_password()
     {
@@ -146,7 +177,7 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
 
         var right = await PostAsync(jeff.PersonId, "/api/me/sign-in-name", new { name = "JeffJ", password = PasswordA });
         Status(right).ShouldBe(204);
-        Ticket(right).ShouldNotBeNull();
+        Ticket(right).Principal.Identity!.Name.ShouldBe(jeff.PersonId.ToString("N"), "the cookie's name is the person id, never the sign-in name");
 
         Status(await SignInAsync("jeffj", PasswordA)).ShouldBe(204, "the new name");
         Status(await SignInAsync("jeff.j", PasswordA)).ShouldBe(401, "the old name");

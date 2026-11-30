@@ -80,11 +80,13 @@ public static class SignIns
         PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
 
     /// <summary>
-    /// True when <paramref name="password"/> is the login's current password. Every false does one hash verification, as the password
-    /// sign-in's failures do: a login with no password and a locked login are checked against the dummy hash, so "none", "locked" and
-    /// "wrong" take alike; a wrong one counts toward the lockout. A password over 128 characters is false without hashing.
+    /// True when <paramref name="password"/> is the login's current password, and then the failed-attempt count is cleared at once, so a
+    /// rule that refuses the new value after it does not leave earlier typos counting. Every false does one hash verification, as the
+    /// password sign-in's failures do: a login with no password and a locked login are checked against the dummy hash, so "none",
+    /// "locked" and "wrong" take alike; a wrong one counts toward the lockout (<see cref="CountFailureAsync"/>). A password over 128
+    /// characters is false without hashing.
     /// </summary>
-    public static async Task<bool> IsCurrentPasswordAsync(UserManager<MeshsteadUser> users, MeshsteadUser login, string? password)
+    public static async Task<bool> IsCurrentPasswordAsync(UserManager<MeshsteadUser> users, IdentityDb db, MeshsteadUser login, string? password)
     {
         if (password is not { Length: <= MaxTypedPassword })
             return false;
@@ -96,11 +98,33 @@ public static class SignIns
         }
 
         if (await users.CheckPasswordAsync(login, password))
+        {
+            await users.ResetAccessFailedCountAsync(login);
             return true;
+        }
 
-        // A lost race on the count (a concurrency failure in its result) is still the same refusal.
-        await users.AccessFailedAsync(login);
+        await CountFailureAsync(users, db, login);
         return false;
+    }
+
+    /// <summary>
+    /// Counts a wrong password toward the lockout in one SQL update, as <see cref="UserManager{TUser}.AccessFailedAsync"/> would but
+    /// atomically: the count goes up by one on the row itself, and the try that reaches the limit (5) sets the lockout end (15 minutes)
+    /// and clears the count, as Identity does. Identity's own read-modify-write loses the count when wrong guesses arrive at once (each
+    /// reads the same count; one write wins), which would stretch the lockout; here each guess counts. A new concurrency stamp, so a
+    /// write holding the old row fails rather than overwriting the count.
+    /// </summary>
+    // The system clock, not TimeProvider: Identity's IsLockedOutAsync reads the lockout end against DateTimeOffset.UtcNow.
+    public static Task CountFailureAsync(UserManager<MeshsteadUser> users, IdentityDb db, MeshsteadUser login)
+    {
+        var max = users.Options.Lockout.MaxFailedAccessAttempts;
+        DateTimeOffset? until = DateTimeOffset.UtcNow.Add(users.Options.Lockout.DefaultLockoutTimeSpan);
+        var stamp = Guid.NewGuid().ToString();
+        var id = login.Id;
+        return db.Users.Where(u => u.Id == id).ExecuteUpdateAsync(set => set
+            .SetProperty(u => u.LockoutEnd, u => u.AccessFailedCount + 1 >= max ? until : u.LockoutEnd)
+            .SetProperty(u => u.AccessFailedCount, u => u.AccessFailedCount + 1 >= max ? 0 : u.AccessFailedCount + 1)
+            .SetProperty(u => u.ConcurrencyStamp, stamp));
     }
 
     /// <summary>
@@ -137,15 +161,28 @@ public static class SignIns
     }
 
     /// <summary>
-    /// After a credential write: the person's open chats are closed (other sessions' cookies stop working within the stamp interval) and
-    /// this session is signed in again, with the new stamp, its own persistence and amr "pwd" (the person now has a password).
+    /// After a credential write: this session is signed in again, with the new stamp, its own persistence and amr "pwd" (the person now
+    /// has a password), and the person's open chats are closed once the answer is sent (<see cref="CloseChatsOnceSent"/>; other
+    /// sessions' cookies stop working within the stamp interval).
     /// </summary>
-    public static async Task SignInAgainAsync(SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, MeshsteadUser login,
-        AuthenticationProperties properties)
+    public static async Task SignInAgainAsync(HttpContext context, SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections,
+        MeshsteadUser login, AuthenticationProperties properties)
     {
-        connections.AbortPerson(login.PersonId);
         await signIn.SignInWithClaimsAsync(login, properties, [new Claim("amr", "pwd")]);
+        CloseChatsOnceSent(context, connections, login.PersonId);
     }
+
+    /// <summary>
+    /// Closes the person's open chats after this response has been sent, not before: closed earlier, this tab's hub reconnects at once
+    /// with the old cookie, the stamp check refuses it and signs it out, and that answer's cookie deletion lands after the new cookie,
+    /// signing out the very session that just set the password. Once the response is sent, the new cookie is in the browser first.
+    /// </summary>
+    public static void CloseChatsOnceSent(HttpContext context, ConnectionRegistry connections, Guid person) =>
+        context.Response.OnCompleted(() =>
+        {
+            connections.AbortPerson(person);
+            return Task.CompletedTask;
+        });
 
     /// <summary>
     /// The properties a Settings re-sign-in issues its cookie with: the session's own persistence (a passkey's session cookie stays one),
@@ -199,10 +236,10 @@ public static class ChangePasswordEndpoint
     // the 409/500 by Identity's write, so it is an IResult (skill wolverine-http-return-types, decision table, last row).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/password")]
-    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
+    public static async Task<IResult> Post(ChangePassword cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
         SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
     {
-        if (!await SignIns.IsCurrentPasswordAsync(users, login, cmd.CurrentPassword))
+        if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.CurrentPassword))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
 
         var name = login.UserName!;
@@ -212,7 +249,7 @@ public static class ChangePasswordEndpoint
         if (await SignIns.WriteAsync(users, login, name, cmd.NewPassword) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
         return Results.NoContent();
     }
 }
@@ -232,10 +269,10 @@ public static class RenameSignInEndpoint
     // Idiom deviation: as ChangePasswordEndpoint.Post (the check writes the failed-attempt count, the write decides the 409/500).
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/me/sign-in-name")]
-    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users,
+    public static async Task<IResult> Post(RenameSignIn cmd, [NotBody] MeshsteadUser login, UserManager<MeshsteadUser> users, IdentityDb db,
         SignInManager<MeshsteadUser> signIn, ConnectionRegistry connections, HttpContext context, TimeProvider clock)
     {
-        if (!await SignIns.IsCurrentPasswordAsync(users, login, cmd.Password))
+        if (!await SignIns.IsCurrentPasswordAsync(users, db, login, cmd.Password))
             return SignIns.Refused(StatusCodes.Status400BadRequest, SignInRules.WrongCurrentTitle);
 
         if (SignInRules.NameProblem(cmd.Name) is { } nameProblem)
@@ -249,7 +286,7 @@ public static class RenameSignInEndpoint
         if (await SignIns.WriteAsync(users, login, name, newPassword: null) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
+        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: false));
         return Results.NoContent();
     }
 }
@@ -299,7 +336,7 @@ public static class AddPasswordEndpoint
         if (await SignIns.WriteAsync(users, login, SignInRules.Normalize(cmd.Name), cmd.Password) is { } failed)
             return failed;
 
-        await SignIns.SignInAgainAsync(signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: true));
+        await SignIns.SignInAgainAsync(context, signIn, connections, login, SignIns.PropertiesAgain(context, clock, keepTime: true));
         return Results.NoContent();
     }
 }

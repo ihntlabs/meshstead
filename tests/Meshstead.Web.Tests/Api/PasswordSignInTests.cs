@@ -31,6 +31,14 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
 
     private Task<IScenarioResult> SignInAsync(string? name, string? password) => SignInAsync(name, password, TestAddresses.Next());
 
+    private Task<IScenarioResult> BadRegistrationAsync(IPAddress? from) =>
+        f.Host.Scenario(s =>
+        {
+            s.ConfigureHttpContext(c => c.Connection.RemoteIpAddress = from);
+            s.Post.Json(new { inviteCode = "not-an-invite", name = "someone", password = "another long passphrase" }).ToUrl("/api/auth/password/register");
+            s.IgnoreStatusCode();
+        });
+
     private static string? AuthCookie(IScenarioResult r) => AuthCookie(r.Context.Response.Headers.SetCookie);
 
     private static string? AuthCookie(IEnumerable<string?> setCookies) =>
@@ -116,6 +124,20 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
         (await FailedCountAsync()).ShouldBe(0, "the right password clears the count");
     }
 
+    /// <summary>Wrong passwords sent at once each count, rather than racing over one count: ten from ten addresses lock the login.</summary>
+    [Fact]
+    public async Task wrong_passwords_sent_at_once_all_count()
+    {
+        var person = Guid.NewGuid();
+        await PasswordLogins.CreateAsync(f, person, "jeff.j", Password);
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => SignInAsync("jeff.j", "not-the-password-4471")));
+
+        results.ShouldAllBe(r => r.Context.Response.StatusCode == 401);
+        (await WithUsersAsync(async users => await users.IsLockedOutAsync((await users.FindByIdAsync(person.ToString()))!)))
+            .ShouldBeTrue("ten wrong tries at once lock the login");
+    }
+
     /// <summary>
     /// Review Focus 2: a stranger's wrong guesses lock the password, not the person. The passkey route is called directly with a
     /// ceremony that verifies for that login (a request cannot run a WebAuthn ceremony here), and an <see cref="HttpContext"/> on the
@@ -158,8 +180,8 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// Ten tries a minute from one address, then the titled 429; another address has its own ten. A request with no address shares one
-    /// budget with every other such request: it is limited too. (Task 3's registration routes will share the budget; until they exist,
-    /// all ten are sign-ins.)
+    /// budget with every other such request: it is limited too. Two of the ten are registrations with a bad invite: the password routes
+    /// share one budget.
     /// </summary>
     [Fact]
     public async Task the_eleventh_attempt_in_a_minute_from_one_address_is_429()
@@ -169,7 +191,10 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var (why, from) in new[] { ("one address", TestAddresses.Next()), ("no address", (IPAddress?)null) })
         {
             for (var i = 1; i <= 10; i++)
-                (await SignInAsync("jeff.j", "not-the-password-4471", from)).Context.Response.StatusCode.ShouldBe(401, $"{why}: try {i}");
+                if (i is 4 or 8)
+                    (await BadRegistrationAsync(from)).Context.Response.StatusCode.ShouldBe(403, $"{why}: try {i}, a registration");
+                else
+                    (await SignInAsync("jeff.j", "not-the-password-4471", from)).Context.Response.StatusCode.ShouldBe(401, $"{why}: try {i}");
 
             var eleventh = await SignInAsync("jeff.j", Password, from);
             eleventh.Context.Response.StatusCode.ShouldBe(429, why);
@@ -222,7 +247,7 @@ public class PasswordSignInTests(MeshsteadFixture f) : IAsyncLifetime
             users.PasswordHasher = counter;
 
             var result = await PasswordSignInEndpoint.Post(new PasswordSignIn(name, password), users,
-                scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), f.Clock);
+                scope.ServiceProvider.GetRequiredService<IdentityDb>(), scope.ServiceProvider.GetRequiredService<SignInManager<MeshsteadUser>>(), f.Clock);
 
             result.ShouldBeAssignableTo<IStatusCodeHttpResult>().ShouldNotBeNull(why).StatusCode.ShouldBe(401, why);
             counter.Verifications.ShouldBe(1, why);

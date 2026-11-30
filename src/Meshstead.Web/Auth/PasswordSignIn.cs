@@ -39,7 +39,8 @@ public static class PasswordSignInEndpoint
     [AllowAnonymous]
     [EnableRateLimiting(PasswordRateLimit.Policy)]
     [WolverinePost("/api/auth/password/signin")]
-    public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn, TimeProvider clock)
+    public static async Task<IResult> Post(PasswordSignIn cmd, UserManager<MeshsteadUser> users, IdentityDb db, SignInManager<MeshsteadUser> signIn,
+        TimeProvider clock)
     {
         // Length says nothing about an account, so these are refused without the hash.
         if (cmd.Name is not { Length: <= MaxTypedName } name || cmd.Password is not { Length: <= MaxTypedPassword } password)
@@ -54,8 +55,8 @@ public static class PasswordSignInEndpoint
 
         if (!await users.CheckPasswordAsync(user, password))
         {
-            // A lost race on the count (a concurrency failure in its result) is still this 401.
-            await users.AccessFailedAsync(user);
+            // Counted atomically, so wrong guesses sent at once each count.
+            await SignIns.CountFailureAsync(users, db, user);
             return Failed();
         }
 
