@@ -81,6 +81,11 @@ public class ProviderFallbackTests
     public void the_line_names_providers_when_the_models_match() =>
         FallbackLine.For(new("openrouter", "m"), new("halo", "m"), FallbackReason.NotAnswering).ShouldBe("Answered with openrouter: halo isn't answering.");
 
+    [Theory, InlineData(FallbackReason.KeyRefused, "refused its key"), InlineData(FallbackReason.ModelMissing, "isn't available"),
+        InlineData(FallbackReason.Unusable, "can't be used")]
+    public void the_line_words_the_other_reasons(FallbackReason reason, string why) =>
+        FallbackLine.For(new("b", "to"), new("a", "from"), reason).ShouldBe($"Answered with to: from {why}.");
+
     [Fact]
     public void a_backup_entry_uses_its_providers_window()
     {

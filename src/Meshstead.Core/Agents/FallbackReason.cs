@@ -9,7 +9,7 @@ public enum FallbackReason
     UsageLimit,
     /// <summary>It refused the key (HTTP 401 or 403).</summary>
     KeyRefused,
-    /// <summary>It does not have the model (HTTP 404).</summary>
+    /// <summary>The model isn't available from it (HTTP 404).</summary>
     ModelMissing,
     /// <summary>It could not be used at all: gone, no key, or a kind that is not supported.</summary>
     Unusable,

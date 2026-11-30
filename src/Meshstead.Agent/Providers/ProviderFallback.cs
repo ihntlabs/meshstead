@@ -77,7 +77,7 @@ public static class FallbackLine
         {
             FallbackReason.UsageLimit => "hit its usage limit",
             FallbackReason.KeyRefused => "refused its key",
-            FallbackReason.ModelMissing => "doesn't have that model",
+            FallbackReason.ModelMissing => "isn't available",
             FallbackReason.Unusable => "can't be used",
             _ => "isn't answering",
         };
