@@ -21,7 +21,8 @@ env_file=$deploy/.env
 # One value of deploy/.env, read as a plain KEY=value line (the file is never executed).
 env_value() { sed -n "s/^$1=//p" "$env_file" | tail -n 1; }
 uid=$(env_value MESHSTEAD_SANDBOX_UID)
-[[ $uid =~ ^[0-9]+$ ]] || die "MESHSTEAD_SANDBOX_UID is not set in $env_file"
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
+[[ $uid =~ ^[[:digit:]]+$ ]] || die "MESHSTEAD_SANDBOX_UID is not set in $env_file"
 user=$(id -nu "$uid") || die "no account has uid $uid (MESHSTEAD_SANDBOX_UID)"
 
 as_sandbox() { sudo -u "$user" "XDG_RUNTIME_DIR=/run/user/$uid" "$@"; }

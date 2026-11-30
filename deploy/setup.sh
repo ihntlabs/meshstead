@@ -43,8 +43,9 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument: $1 (the top of deploy/setup.sh lists the flags)" ;;
   esac
 done
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
 # No $: Compose reads .env's values with interpolation, so a $ would give the core another address than the one typed.
-valid_url() { [[ $1 != *'$'* ]] && [[ $1 =~ ^https://[^/[:space:]]+(/[^[:space:]]*)?$ || $1 =~ ^http://localhost(:[0-9]+)?(/[^[:space:]]*)?$ ]]; }
+valid_url() { [[ $1 != *'$'* ]] && [[ $1 =~ ^https://[^/[:space:]]+(/[^[:space:]]*)?$ || $1 =~ ^http://localhost(:[[:digit:]]+)?(/[^[:space:]]*)?$ ]]; }
 url_rule='https://<address>, without a $ (only http://localhost may be plain http)'
 if [ -n "$url" ] && ! valid_url "$url"; then die "--url must be $url_rule; nothing was changed."; fi
 label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
@@ -54,7 +55,7 @@ case $from in '' | /*) ;; *) from=$PWD/$from ;; esac
 if [ -n "$from" ] && [ ! -d "$from" ]; then die "--from $from is not a folder"; fi
 
 installer_uid=${SUDO_UID:-0} installer_gid=${SUDO_GID:-${SUDO_UID:-0}}
-[[ $installer_uid =~ ^[0-9]+$ && $installer_gid =~ ^[0-9]+$ ]] || die "SUDO_UID and SUDO_GID must be numbers"
+[[ $installer_uid =~ ^[[:digit:]]+$ && $installer_gid =~ ^[[:digit:]]+$ ]] || die "SUDO_UID and SUDO_GID must be numbers"
 started_in=$PWD
 deploy=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo=$(cd "$deploy/.." && pwd)
@@ -172,7 +173,7 @@ uid_set=0
 [ -z "$uid" ] || uid_set=1
 [ -n "$uid" ] || { uid=10002; set_var MESHSTEAD_SANDBOX_UID "$uid"; }
 [ -n "$gid" ] || { gid=10002; set_var MESHSTEAD_SANDBOX_GID "$gid"; }
-[[ $uid =~ ^[0-9]+$ && $gid =~ ^[0-9]+$ ]] || die "MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID in $env_file must be numbers; nothing was changed."
+[[ $uid =~ ^[[:digit:]]+$ && $gid =~ ^[[:digit:]]+$ ]] || die "MESHSTEAD_SANDBOX_UID and MESHSTEAD_SANDBOX_GID in $env_file must be numbers; nothing was changed."
 refuse_number() {
   if [ "$2" = 0 ] || [ "$2" = "$installer_uid" ] || [ "$2" = "$3" ]; then
     die "$1 is $2, which is root's or yours (the user who ran sudo), and a sandbox with it could read deploy/.env: set $1 to another number in $env_file and run this again; nothing was changed."
@@ -190,12 +191,12 @@ fi
 # fec0:: site-local, which QEMU's user network gives out, ::1, multicast) the core refuses to list, so they are left out.
 core_lists() {
   local a=$1 first second rest
-  [[ $a =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && return 0
+  [[ $a =~ ^[[:digit:]]{1,3}(\.[[:digit:]]{1,3}){3}$ ]] && return 0
   [[ $a == *:* && $a != *%* && $a != *.* ]] || return 1
   first=${a%%:*} rest=${a#*:}
   second=${rest%%:*}
-  [[ $first =~ ^[0-9A-Fa-f]{1,4}$ ]] || return 1
-  [[ $second =~ ^[0-9A-Fa-f]{0,4}$ ]] || return 1
+  [[ $first =~ ^[[:xdigit:]]{1,4}$ ]] || return 1
+  [[ $second =~ ^[[:xdigit:]]{0,4}$ ]] || return 1
   first=$(( 16#$first )) second=$(( 16#${second:-0} ))
   if (( first >= 0x2000 && first <= 0x3fff )); then
     (( first != 0x2002 )) && ! (( first == 0x2001 && second == 0 ))
@@ -249,18 +250,20 @@ fi
 if [ "$kvm_ok" = 1 ]; then
   [ "$(get MESHSTEAD_KVM_GID)" = "$kvm_gid" ] || set_var MESHSTEAD_KVM_GID "$kvm_gid"
   memory=$(get MESHSTEAD_SANDBOX_MEMORY_MB)
-  if ! [[ $memory =~ ^[0-9]+$ ]] || [ "$memory" -eq 0 ]; then
+  if ! [[ $memory =~ ^[[:digit:]]{1,9}$ ]] || [ "$memory" -eq 0 ]; then
     gb=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 / 1024 / 2 ))
     [ "$gb" -ge 1 ] || die "this computer has too little memory for microVMs (they get half of it, in whole GB); nothing was changed."
     memory=$(( gb * 1024 ))
     set_var MESHSTEAD_SANDBOX_MEMORY_MB "$memory"
   fi
+  memory=$(( 10#$memory ))
   cpus=$(get MESHSTEAD_SANDBOX_CPUS)
-  if ! [[ $cpus =~ ^[0-9]+$ ]] || [ "$cpus" -eq 0 ]; then
+  if ! [[ $cpus =~ ^[[:digit:]]{1,9}$ ]] || [ "$cpus" -eq 0 ]; then
     cpus=$(( $(nproc) - 1 ))
     [ "$cpus" -ge 1 ] || cpus=1
     set_var MESHSTEAD_SANDBOX_CPUS "$cpus"
   fi
+  cpus=$(( 10#$cpus ))
   [ -n "$(get MESHSTEAD_SANDBOX_LIMIT_MB)" ] || set_var MESHSTEAD_SANDBOX_LIMIT_MB "$(( memory + 512 ))"
 fi
 

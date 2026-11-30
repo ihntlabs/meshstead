@@ -28,7 +28,8 @@ offbox="${MESHSTEAD_BACKUP_OFFBOX:-${PORCHLIGHT_BACKUP_OFFBOX:-}}"
 days="${MESHSTEAD_BACKUP_DAYS:-}"
 [[ -n "$days" ]] || days="$(from_env_file MESHSTEAD_BACKUP_DAYS)"
 days="${days:-14}"
-if [[ ! "$days" =~ ^[0-9]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
+if [[ ! "$days" =~ ^[[:digit:]]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
   echo "$(date -Is) MESHSTEAD_BACKUP_DAYS must be a whole number from 1 to 365; got '$days'" >&2
   exit 2
 fi

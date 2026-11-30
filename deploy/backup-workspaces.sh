@@ -14,7 +14,8 @@ set -euo pipefail
 umask 077
 base="${MESHSTEAD_WORKSPACE_BACKUP_DIR:-$HOME/backups}"
 days="${MESHSTEAD_BACKUP_DAYS:-14}"
-if [[ ! "$days" =~ ^[0-9]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
+# [[:digit:]], not [0-9]: under a UTF-8 locale [0-9] also matches other scripts' digits (٣, ３), which arithmetic then refuses.
+if [[ ! "$days" =~ ^[[:digit:]]{1,3}$ ]] || (( 10#$days < 1 || 10#$days > 365 )); then
   echo "MESHSTEAD_BACKUP_DAYS must be a whole number from 1 to 365; got '$days'" >&2
   exit 2
 fi
