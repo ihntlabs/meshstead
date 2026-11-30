@@ -103,3 +103,10 @@
 1. A basic memory never in a private chat, never for a person who isn't in the room by this step's snapshot, never from `KnownTo`, and never without every source reading back for its person.
 2. The line's list goes through the member gate and the usual admission, so it shows nobody anything they couldn't already read.
 3. A note's `Basic` takes the model's word: a note has no cited messages to check `About` against. It is still limited to the speaker's own private chat.
+
+## Codex (2026-11-30), all taken
+
+1. Forgetting: a basic memory admitted for someone other than the speaker is not forgettable by the speaker. `memory_forget` (notes via `MemoryStore.ForgetAsync`, learned via `LearnedStore` at :57/:408) uses the admission **without** the basic pass; only the memory's own person forgets it (their chat, or Settings). Test: in G, Amanda's `memory_forget` of Jeff's basic note answers "There is no memory with that id here." and the note stays.
+2. The remembered route's gate is `RoomAccess.MemberOfThreadAsync` (it resolves the thread's room and refuses closed chats), not `MemberAsync`.
+3. The per-thread reads are new methods on `LearnedStore` and `MemoryStore` (`AddedInThreadAsync`), not endpoint queries (`ReadPathTests`).
+4. The list is the **newest** 50, shown oldest first.
