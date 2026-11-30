@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Jobs;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
@@ -100,7 +101,13 @@ public static class LearnFromChatHandler
         }
 
         var hasMore = await learner.RunAsync(claim, found, snapshotVersion, ct);
-        return hasMore ? [new LearnFromChat(cmd.ThreadId, cmd.TurnId)] : [];
+        var next = new OutgoingMessages();
+        // The chat's line for what this run kept: the claim says, as the run committed it.
+        await using (var q = store.QuerySession())
+            if (await q.LoadAsync<MemoryLearning>(claim.Id, ct) is { Outcome: MemoryLearning.Done, Learned: > 0 } done && done.Attempt == claim.Attempt)
+                next.Add(new MemoryAdded(found.Room.Id, cmd.ThreadId));
+        if (hasMore) next.Add(new LearnFromChat(cmd.ThreadId, cmd.TurnId));
+        return next;
     }
 
     /// <summary>The agent's non-job turns of this chat that began after this delivery's turn.</summary>

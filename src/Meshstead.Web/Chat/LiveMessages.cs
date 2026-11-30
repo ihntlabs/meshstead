@@ -96,6 +96,13 @@ public static class LifecycleNoticeHandler
     public static Task Handle(LifecycleNotice m, HubRoomNotifier notifier) => notifier.Send(m);
 }
 
+/// <summary>Something was remembered in a chat: told to the room's people as a chat change (no hub event of its own), so its line is re-read.</summary>
+public static class MemoryAddedHandler
+{
+    public static async Task<OutgoingMessages> Handle(Meshstead.Messages.MemoryAdded m, IQuerySession q, CancellationToken ct) =>
+        await q.LoadAsync<Room>(m.RoomId, ct) is { } room ? [LifecycleNotice.ThreadChanged(room, m.ThreadId)] : [];
+}
+
 /// <summary>Someone other than its owner took back a standing rule: its owner's open pages are told, after the commit.</summary>
 [MessageIdentity("meshstead.standing-approval.taken-back.v1")]
 public sealed record StandingApprovalTakenBackNotice(Guid Owner, Guid RuleId);

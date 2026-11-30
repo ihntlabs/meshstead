@@ -4,7 +4,9 @@ using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
+using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
 
 namespace Meshstead.Tools;
 
@@ -32,6 +34,21 @@ internal static class MemoryToolset
         }
     }
 
+    /// <summary>The boolean argument <paramref name="name"/>; false when the arguments hold no <c>true</c>.</summary>
+    public static bool Flag(ToolCall call, string name)
+    {
+        try
+        {
+            using var args = JsonDocument.Parse(call.ArgumentsJson);
+            return args.RootElement.ValueKind == JsonValueKind.Object && args.RootElement.TryGetProperty(name, out var value)
+                && value.ValueKind == JsonValueKind.True;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     /// <summary>A change to memory after the turn read something from outside is the speaker's to allow: a page must not write it.</summary>
     public static ApprovalNeed? AfterOutside(TurnContext ctx, IServiceProvider services, string reason) =>
         services.GetRequiredService<ToolCallScope>().ReadOutside ? new ApprovalNeed(reason, Scope.Person(ctx.Speaker)) : null;
@@ -48,7 +65,8 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
         + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
-        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
+        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."},"basic":{"type":"boolean","description":"""
+        + JsonSerializer.Serialize(MemoryStore.BasicRule) + """}},"required":["text"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
@@ -59,7 +77,10 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     {
         var home = MemoryToolset.Home(ctx);
         var scope = services.GetRequiredService<ToolCallScope>();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
+        // The chat's line for it: after the save has committed, so a page that re-reads finds it.
+        if (saved == MemorySave.Saved)
+            await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
         return saved switch
         {
             MemorySave.Saved => ToolResult.Ok("Remembered.", home),
@@ -119,7 +140,9 @@ public sealed class MemorySearchTool : ITool
 
         // A result holding a person's own memory, found in a shared room, is that person's alone: kept in the room's history,
         // a later member would read it.
-        var home = notes.Any(m => LearnedStore.Narrows(m.Scope, ctx, org.MemoryReachEveryone)) || learned.Memories.Any(m => LearnedStore.Narrows(m, ctx, org.MemoryReachEveryone))
+        // A basic memory of a person present does not narrow it: theirs to have said anywhere they are.
+        var home = notes.Any(m => !MemoryStore.IsBasicFor(m, ctx, org) && LearnedStore.Narrows(m.Scope, ctx, org.MemoryReachEveryone))
+            || learned.Memories.Any(m => LearnedStore.Narrows(m, ctx, org))
             ? Visibility.Of(Scope.Person(ctx.Speaker))
             : MemoryToolset.Home(ctx);
         if (notes.Count == 0 && learned.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);

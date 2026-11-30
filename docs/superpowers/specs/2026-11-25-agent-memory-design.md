@@ -1,6 +1,6 @@
 # Agent memory: a trustworthy person
 
-Owner's decision, 2026-11-25 (evening): own it. Amended 2026-11-26 (owner): learning also runs after an hour in a busy chat; notes only when asked; one memory page; a person's basic facts follow them into their rooms. Replaces section 7 of `2026-11-09-porchlight-design.md` where they differ, and this file's earlier "bank per wall" draft. Reasoning and reviews: `docs/research/2026-11-25-memory-clean-sheet/` (Fable, Codex and Gemini, independently; a test of Hindsight 0.10.3).
+Owner's decision, 2026-11-25 (evening): own it. Amended 2026-11-26 (owner): learning also runs after an hour in a busy chat; notes only when asked; one memory page; a person's basic facts follow them into their rooms. Amended 2026-11-30 (owner): every new memory, learned or saved, is marked basic or private; a line in the chat says so, with an undo; what is said in a room stays for people added later. Replaces section 7 of `2026-11-09-porchlight-design.md` where they differ, and this file's earlier "bank per wall" draft. Reasoning and reviews: `docs/research/2026-11-25-memory-clean-sheet/` (Fable, Codex and Gemini, independently; a test of Hindsight 0.10.3).
 
 ## The owner's words
 
@@ -10,7 +10,7 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 ## The one rule
 
-**A memory has no label of its own. It cites the messages it came from, and a turn may use it only when everyone the turn speaks to may read every one of those messages now.** One exception, below under "Basic facts follow a person": a basic fact about a person, from that person's own words in their private chat, may be used wherever that person is among the listeners.
+**A memory has no label of its own. It cites the messages it came from, and a turn may use it only when everyone the turn speaks to may read every one of those messages now.** One exception, below under "Basic facts follow a person": a basic memory about a person, from that person's private chat, may be used in any shared room where that person is present.
 
 - "Read" is the existing message rule (`VisibilityPolicy`, read through `IConversationReader.ReadByIdsAsync`): the chat is open, every listener is in the message's room now, and every tag rule passes. Someone who joins a room can read its history, so its memories; someone who leaves loses both. Memory never disagrees with what is on the screen.
 - The promise, and the permanent automated check: **change only a source a listener may not read, and nothing that listener's turn is given changes** (which memories, their order, the cards), unless the source is a basic fact's and its person is also listening.
@@ -33,9 +33,12 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 ## Basic facts follow a person
 
-- When it learns from a private chat, the learner also marks a fact **basic** when it is about the person who said it, comes only from that person's own messages, and is the kind of thing they would say to anyone: family and the people in their life, their work, where they live, likes and dislikes, plans they have stated. Never basic: anything about someone else, opinions of others, complaints, health, money, legal or intimate matters, or anything said as a secret.
-- A basic fact may be used in any chat where its person is among the listeners (their rooms; never someone else's private chat), on their card and among recalled memories, still only by the agent that learned it, and only while every source still reads back for that person alone. It does not make the turn private.
-- Settings shows such a fact as "Known in your rooms", with "Keep private" (and "Share in my rooms" on a fact of theirs that is not basic). Only its person sees or changes it. A fact learned in a room never follows anyone elsewhere.
+Amended 2026-11-30 (owner): "I don't want to over engineer a memory system here." Basic facts are by definition things a person would tell anyone, so a slip costs little; the protection is the sorting, and the person seeing each memory and undoing it.
+
+- Every new memory is marked **basic** or **private**: a learned fact, and a note the agent saves with `memory_save` (it learns, and it can also add memories itself). Basic only when it is about the person who said it, from their own words, in their private chat, and the kind of thing they would happily say to anyone: family and the people in their life, their work, where they live, likes and dislikes, hobbies, plans they have stated. Never basic: anything about someone else, opinions of others, complaints, health, money, legal or intimate matters, anything said as a secret or asked to be kept private, or anything they might not want their family or housemates to hear. Unsure is private. A memory from a room is never basic. (A spike on the live model, `docs/research/2026-11-30-basic-sorting-spike.md`, marked no sensitive fact basic.)
+- Under "Where it was said", a basic memory may be used by the agent that has it in any shared room where its person is present when the step reads the room, only while its sources still read back for that person; never in anyone else's private chat; never one kept from a deleted chat. It does not make the turn private. A private memory stays as everything above says. Under "Everyone here" nothing changes.
+- When a memory is added, a line appears in that chat: "{Agent} remembered: {text} (shared in your rooms)" or "(private)", for the people of that chat (a private chat: only its person). The line and Settings, Memory, offer "Keep private" / "Share in my rooms", to the memory's person alone.
+- The owner's rule: "if something is said in a shared room then someone new is added to the same room, that stays in memory." It already holds, since readability is by current membership; the exceptions are a reply narrowed to one person, and what was said off the record.
 
 ## Recall
 
@@ -60,7 +63,7 @@ Also: clicking through memories one by one is "a real flaw"; the graph and meani
 
 ## Forgetting
 
-- Settings, Memory, is one list of what agents know that the caller may read: their own notes (marked Pinned; edit, share between agents, forget; a note records no chat, so it has no link) and learned facts (marked Learned; forget) from their private chats and from rooms they are in, newest first, 50 at a time, with a search box and filters by agent and by where it came from; each with its date and a link to the chat it came from. Anyone to whom a memory is usable may forget it.
+- Settings, Memory, is one list of what agents know that the caller may read: their own notes (marked Pinned; edit, share between agents, forget; a note saved from 2026-11-30 records its chat for that chat's line, and Settings shows no link for a note) and learned facts (marked Learned; forget) from their private chats and from rooms they are in, newest first, 50 at a time, with a search box and filters by agent and by where it came from; each with its date and a link to the chat it came from. Anyone to whom a memory is usable may forget it.
 - Forgetting deletes the memory and records each of its sources as never to be learned from again by that agent, so a run already reading them keeps nothing from them.
 - Deleting a chat or a room keeps what agents learned from it, frozen to the people who could read it at that moment: usable only where every listener is one of them, never widened. "Also forget what agents learned here" deletes them instead, in the same transaction.
 - Replies already given, and backups, are not changed. Nor is what a chat already holds: an earlier reply, a tool result or a summary that used a memory stays in that chat, as anything else read there does today. The rule governs what memory gives a turn, not what a chat remembers of itself; tracking that is a later decision.

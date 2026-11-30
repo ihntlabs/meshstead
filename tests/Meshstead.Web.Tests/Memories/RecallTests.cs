@@ -241,6 +241,123 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task a_basic_memory_follows_its_person_into_their_rooms()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search, MemoryTools.Forget]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var finnMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "Finn turns 4 in December.");
+        var bossMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I am tired of my boss.");
+        var now = f.Clock.GetUtcNow();
+        var note = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Finn turns 4 in December.", Sources = [finnMsg], About = fam.Jeff, Basic = true, At = now.AddMinutes(-2) });
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff is tired of his boss.", Sources = [bossMsg], About = fam.Jeff, At = now.AddMinutes(-1) });
+            s.Insert(new Memory { Id = note, OrgId = orgId, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Jeff's dog is Biscuit.", Basic = true, ThreadId = fam.PJThread, At = now });
+            await s.SaveChangesAsync();
+        }
+
+        // In G, with Jeff listening: the basic fact on his card and the basic note, never the private fact, and the reply stays the room's.
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what do you know about me?");
+        var call = f.Model.Calls[^1];
+        call.ShouldContain(m => m.Text.Contains("Jeff: Finn turns 4 in December."));
+        call.ShouldContain(m => m.Text.Contains("Jeff's dog is Biscuit."));
+        call.ShouldNotContain(m => m.Text.Contains("tired of his boss"));
+        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse();
+
+        var inG = new Where(orgId, fam.G, fam.Amanda, [fam.Jeff, fam.Amanda]);
+        async Task<string> SearchAsync(Where where) =>
+            (await f.ExecutedListAsync(where.ListCall(MemoryTools.Search, JsonSerializer.Serialize(new { query = "" })))).Content;
+        var found = await SearchAsync(inG);
+        found.ShouldContain("Finn turns 4");
+        found.ShouldContain("Biscuit");
+
+        // Usable in G is not Amanda's to forget: only Jeff forgets his own.
+        var forget = await f.ExecutedListAsync(inG.ListCall(MemoryTools.Forget, JsonSerializer.Serialize(new { id = note })));
+        forget.Content.ShouldBe("There is no memory with that id here.");
+        await using (var q = f.Query())
+            (await q.LoadAsync<Memory>(note)).ShouldNotBeNull();
+
+        // Never in someone else's private chat, even were Jeff counted in it: by its id with Amanda alone listening, and by the
+        // org's private rooms with both pinned.
+        var amandasId = Room.PrivateRoomId(new PersonId(fam.Amanda), new AgentId("jules"));
+        OrgSnapshot Members(IReadOnlySet<RoomId>? privateRooms) => new(new OrgId(orgId), new Dictionary<PersonId, OrgRole>(),
+            new Dictionary<RoomId, IReadOnlySet<PersonId>> { [new RoomId(amandasId)] = new HashSet<PersonId> { new(fam.Amanda), new(fam.Jeff) } },
+            [], PrivateRooms: privateRooms);
+        TurnContext InAmandas(params Guid[] audience) => new(new OrgId(orgId), new RoomId(amandasId), new ThreadId(Guid.NewGuid()), new PersonId(fam.Amanda),
+            audience.Select(p => new PersonId(p)).ToHashSet(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
+        LearnedStore.BasicPeople(InAmandas(fam.Amanda), Members(null)).ShouldBeEmpty();
+        LearnedStore.BasicPeople(InAmandas(fam.Amanda, fam.Jeff), Members(new HashSet<RoomId> { new(amandasId) })).ShouldBeEmpty();
+
+        // Jeff leaves G; the audience is still pinned to both, and the room as the step reads it decides.
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { personId = fam.Amanda }).ToUrl($"/api/rooms/{fam.G}/owner"); s.StatusCodeShouldBe(204); });
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Amanda }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
+        var gone = await SearchAsync(inG);
+        gone.ShouldNotContain("Finn");
+        gone.ShouldNotContain("Biscuit");
+        gone.ShouldNotContain("boss");
+    }
+
+    [Fact]
+    public async Task a_note_saved_after_reading_something_tagged_is_never_basic()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        await f.TagRuleAsync(fam.Jeff, "jeff-mail", fam.Jeff);
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
+                Text = "Jeff flies to Denver on Friday.", Basic = true, Tags = ["jeff-mail"], ThreadId = fam.PJThread, At = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules any plans this week?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Denver"));
+    }
+
+    [Fact]
+    public async Task a_basic_fact_replaced_by_a_private_one_stops_following_its_person()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var elm = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "We live on Elm Street.");
+        var oak = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "We moved to Oak Avenue, keep that between us.");
+        Guid old = Guid.NewGuid(), replacer = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = old, OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff lives on Elm Street.", Sources = [elm], About = fam.Jeff, Basic = true, ReplacedBy = replacer, At = f.Clock.GetUtcNow().AddMinutes(-1) });
+            s.Insert(new LearnedMemory { Id = replacer, OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
+                Text = "Jeff moved to Oak Avenue.", Sources = [oak], About = fam.Jeff, At = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules where does Jeff live?");
+        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Elm Street") || m.Text.Contains("Oak Avenue"));
+    }
+
+    [Fact]
+    public async Task what_was_said_in_a_room_stays_for_someone_added_later()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var gMsg = await f.SeedMessageAsync(fam.GThread, fam.Amanda, "The cabin key is under the blue pot.");
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"room:{fam.G}", ThreadId = fam.GThread,
+                Text = "The cabin key is under the blue pot.", Sources = [gMsg], At = f.Clock.GetUtcNow() });
+            await s.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, fam.Gus }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
+        await f.PostAndWaitAsync(fam.Gus, fam.GThread, "@jules where is the cabin key?");
+        f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("The cabin key is under the blue pot."));
+    }
+
+    [Fact]
     public void a_room_whose_people_changed_since_the_turn_began_uses_who_is_there_now()
     {
         // The audience was pinned when the turn began ({Jeff}); Bob has joined B since. The snapshot read for the step decides.

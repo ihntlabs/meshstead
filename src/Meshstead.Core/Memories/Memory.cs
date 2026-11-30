@@ -28,4 +28,10 @@ public sealed class Memory
     public bool AllAgents { get; set; }
 
     public DateTimeOffset At { get; set; }
+
+    /// <summary>A person's own note, about them, that its agent may use in a shared room they are in. Never set on a room's note.</summary>
+    public bool Basic { get; set; }
+
+    /// <summary>The chat it was saved in, for that chat's "remembered" line; null on a note saved before it was kept.</summary>
+    public Guid? ThreadId { get; set; }
 }

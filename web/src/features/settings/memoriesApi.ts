@@ -24,7 +24,8 @@ export const listLearned = () => api<LearnedMemory[]>('/api/me/learned')
 export const forgetLearned = (id: string) => api(`/api/me/learned/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
 /** One thing agents know: a pinned note, or a learned fact with where it came from. */
-export type KnownItem = { kind: 'note' | 'learned'; id: string; text: string; agent: string; allAgents: boolean; at: string; from: LearnedFrom | null }
+/** `basic`: null when the signed-in person may not flip it, else whether it is shared in their rooms. */
+export type KnownItem = { kind: 'note' | 'learned'; id: string; text: string; agent: string; allAgents: boolean; at: string; from: LearnedFrom | null; basic?: boolean | null }
 export type KnownPage = { items: KnownItem[]; next: string | null }
 export type KnownFilter = { q?: string; agent?: string; from?: string }
 
@@ -38,3 +39,7 @@ export const listKnown = (filter: KnownFilter, after?: string | null) => {
   const text = query.toString()
   return api<KnownPage>(`/api/me/known${text ? `?${text}` : ''}`)
 }
+
+/** Shares one of the signed-in person's own memories in their rooms (`true`), or keeps it private. */
+export const setMemoryBasic = (id: string, basic: boolean) =>
+  api(`/api/me/known/${encodeURIComponent(id)}/basic`, { method: 'PUT', body: { basic } })

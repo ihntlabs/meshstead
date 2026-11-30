@@ -16,7 +16,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { editMemory, forgetLearned, forgetMemory, type KnownItem, listKnown, shareMemory } from '../memoriesApi'
+import { editMemory, forgetLearned, forgetMemory, type KnownItem, listKnown, setMemoryBasic, shareMemory } from '../memoriesApi'
 
 const ALL = 'all'
 
@@ -73,6 +73,10 @@ const share = useMutation({
   mutationFn: ({ id, allAgents }: { id: string; allAgents: boolean }) => shareMemory(id, allAgents),
   onSuccess: refresh,
 })
+const mark = useMutation({
+  mutationFn: ({ id, basic }: { id: string; basic: boolean }) => setMemoryBasic(id, basic),
+  onSuccess: refresh,
+})
 const forget = useMutation({
   mutationFn: ({ kind, id }: { kind: 'note' | 'learned'; id: string }) => (kind === 'learned' ? forgetLearned(id) : forgetMemory(id)),
   onSuccess: refresh,
@@ -82,7 +86,7 @@ const forget = useMutation({
 })
 
 const error = computed(() => {
-  const e = save.error.value ?? share.error.value ?? forget.error.value ?? known.error.value
+  const e = save.error.value ?? share.error.value ?? mark.error.value ?? forget.error.value ?? known.error.value
   if (!e) return null
   return e instanceof ApiError ? e.message : 'Something went wrong. Try again.'
 })
@@ -93,7 +97,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 <template>
   <AdminPage
     title="What agents know"
-    description="What your agents learned from your chats, and the notes they pinned when asked. Something learned in a room is used only where everyone listening can read that room; something you said in private stays in your private chats. Off the record, in a chat's menu, stops anything being learned from it. Forgetting stops new use; replies already given keep what they said."
+    description="What your agents learned from your chats, and the notes they pinned when asked. Something learned in a room is used only where everyone listening can read that room; something you said in private stays in your private chats, unless it is shared in your rooms: a basic fact about you that the agent you told may use where you are. Off the record, in a chat's menu, stops anything being learned from it. Forgetting stops new use; replies already given keep what they said."
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
@@ -164,6 +168,15 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
             </label>
           </div>
           <div class="flex shrink-0 gap-2">
+            <Button
+              v-if="item.basic === true || item.basic === false"
+              variant="outline"
+              size="sm"
+              class="min-h-9 pointer-coarse:min-h-11"
+              data-basic
+              :disabled="mark.isPending.value"
+              @click="mark.mutate({ id: item.id, basic: !item.basic })"
+            >{{ item.basic ? 'Keep private' : 'Share in my rooms' }}</Button>
             <Button v-if="item.kind === 'note'" variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-edit @click="editing = { id: item.id, text: item.text }">Edit</Button>
             <Button
               variant="outline"

@@ -67,15 +67,69 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     /// Whether using a memory from <paramref name="home"/> narrows what the turn makes (never under "Everyone here"): in a private chat, as before (anything not
     /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
     /// </summary>
-    /// <summary>The same for a learned memory: a deleted chat's keeps its audience under either reach, so one from a person's own narrows.</summary>
-    public static bool Narrows(LearnedMemory m, TurnContext ctx, bool everyone = false) =>
-        Narrows(m.Home, ctx, everyone && m.KnownTo is null);
+    /// <summary>
+    /// The same for a learned memory: a deleted chat's keeps its audience under either reach, so one from a person's own narrows. A basic
+    /// one of a person present does not: it is theirs to have said anywhere they are.
+    /// </summary>
+    public static bool Narrows(LearnedMemory m, TurnContext ctx, OrgSnapshot org) =>
+        !IsBasicFor(m, ctx, org) && Narrows(m.Home, ctx, org.MemoryReachEveryone && m.KnownTo is null);
 
     public static bool Narrows(string home, TurnContext ctx, bool everyone = false) =>
         everyone ? false
         : JobTools.InPrivateChat(ctx)
             ? TurnOutputs.IsPrivate(home, ctx)
             : Scope.TryParse(home, out var s) ? s.Kind == ScopeKind.Person : true;
+
+    /// <summary>
+    /// The people whose basic memories a turn may use: under "Where it was said", in a shared room, those it speaks to who are in the room
+    /// as this step's snapshot has it. Nobody in a private chat, so a person's basic memory never reaches someone else's.
+    /// </summary>
+    public static IReadOnlySet<PersonId> BasicPeople(TurnContext ctx, OrgSnapshot org) =>
+        org.MemoryReachEveryone || JobTools.InPrivateChat(ctx) || org.PrivateRooms?.Contains(ctx.Room) == true
+            || !org.RoomMembers.TryGetValue(ctx.Room, out var here)
+            ? new HashSet<PersonId>()
+            : ctx.Audience.Where(here.Contains).ToHashSet();
+
+    /// <summary>Whether <paramref name="m"/> is a basic memory of someone this turn may use one of (<see cref="BasicPeople"/>).</summary>
+    public static bool IsBasicFor(LearnedMemory m, TurnContext ctx, OrgSnapshot org) =>
+        m.Basic && m.KnownTo is null && m.ReplacedBy is null && m.Agent == ctx.Agent.Value
+        && BasicPeople(ctx, org).Any(p => m.Home == Scope.Person(p).ToString());
+
+    /// <summary>The homes of <see cref="BasicPeople"/>, for the candidate queries' basic clause.</summary>
+    private static string[] BasicHomes(TurnContext ctx, OrgSnapshot org) =>
+        [.. BasicPeople(ctx, org).Select(p => Scope.Person(p).ToString()).Order(StringComparer.Ordinal)];
+
+    /// <summary>
+    /// Which rows a turn's queries consider: its homes, a deleted chat's kept for all of its audience, and the basic ones of the people
+    /// present (never a kept one, nor one replaced: a newer fact, even a private one, ends its following them). Parameters: homes, <see cref="FrozenFor"/>, <see cref="BasicHomes"/>. Each is still admitted by <see cref="AdmitAsync"/>.
+    /// </summary>
+    private const string Candidates =
+        "(data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb or (data->>'Basic' = 'true' and data->>'KnownTo' is null and data->>'ReplacedBy' is null and data->>'Home' = any(?)))";
+
+    /// <summary>
+    /// What of <paramref name="rows"/> a turn may use, in their order: first what everyone it speaks to may read (<see cref="UsableAsync"/>);
+    /// then, of the rest, each basic memory of a person present whose every source that person may read now.
+    /// </summary>
+    private async Task<IReadOnlyList<LearnedMemory>> AdmitAsync(TurnContext ctx, OrgSnapshot org, IReadOnlyList<LearnedMemory> rows, CancellationToken ct)
+    {
+        var usable = await UsableAsync(ctx.Audience, org, rows, ct);
+        var people = BasicPeople(ctx, org);
+        if (people.Count == 0) return usable;
+        var admitted = usable.Select(m => m.Id).ToHashSet();
+        var added = false;
+        foreach (var person in people.OrderBy(p => p.Value))
+        {
+            var home = Scope.Person(person).ToString();
+            var theirs = rows.Where(m => !admitted.Contains(m.Id) && m.Basic && m.KnownTo is null && m.ReplacedBy is null && m.Home == home
+                && m.Agent == ctx.Agent.Value && m.Sources.Count > 0).ToList();
+            if (theirs.Count == 0) continue;
+            var visible = (await reader.ReadByIdsAsync([.. theirs.SelectMany(m => m.Sources).Distinct()], new HashSet<PersonId> { person }, org, ct))
+                .Select(m => m.Id).ToHashSet();
+            foreach (var m in theirs.Where(m => m.Sources.All(visible.Contains)))
+                added |= admitted.Add(m.Id);
+        }
+        return added ? [.. rows.Where(m => admitted.Contains(m.Id))] : usable;
+    }
 
     private static IReadOnlyList<string> PersonHomes(PersonId person, OrgSnapshot org) =>
         HomesFor(inPrivateChat: true, person, default, org);
@@ -176,11 +230,11 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
+                      and {Candidates}
                     order by (data->>'At')::timestamptz desc, id
                     limit ? offset ?
                     """;
-                page = await q.QueryAsync<LearnedMemory>(sql, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), PageSize, offset);
+                page = await q.QueryAsync<LearnedMemory>(sql, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), BasicHomes(ctx, org), PageSize, offset);
             }
             else if (hasVector)
             {
@@ -198,7 +252,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                       from {table}
                       where CAST(data->>'OrgId' as uuid) = ?
                         and data->>'Agent' = ?
-                        and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
+                        and {Candidates}
                     ) s
                     where (s.fts_rank > 0 or s.cosine >= ?)
                     order by (s.cosine + 0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
@@ -206,7 +260,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     limit ? offset ?
                     """;
                 page = await q.QueryAsync<LearnedMemory>(sql, ct,
-                    query, embeddingKey!, vectorLiteral!, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), MinVectorCosine, PageSize, offset);
+                    query, embeddingKey!, vectorLiteral!, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), BasicHomes(ctx, org), MinVectorCosine, PageSize, offset);
             }
             else
             {
@@ -218,7 +272,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                       from {table}
                       where CAST(data->>'OrgId' as uuid) = ?
                         and data->>'Agent' = ?
-                        and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
+                        and {Candidates}
                     ) s
                     where s.fts_rank > 0
                     order by (0.6 * least(1.0, 10.0 * s.fts_rank) + 0.2 * exp(-s.age_days / 180.0)) desc,
@@ -226,13 +280,13 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     limit ? offset ?
                     """;
                 page = await q.QueryAsync<LearnedMemory>(sql, ct,
-                    query, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), PageSize, offset);
+                    query, clock.GetUtcNow(), ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), BasicHomes(ctx, org), PageSize, offset);
             }
 
             if (page.Count == 0) break;
 
-            var usable = await UsableAsync(ctx.Audience, org, page, ct);
-            var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+            var usable = await AdmitAsync(ctx, org, page, ct);
+            var active = await SuppressReplacedAsync(q, usable, rows => AdmitAsync(ctx, org, rows, ct), ct);
             foreach (var item in active)
             {
                 selected.Add(item);
@@ -270,13 +324,13 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data - 'Embedding' from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
+                      and {Candidates}
                       and data->>'About' is not null
                       and CAST(data->>'About' as uuid) = any(?)
                       and ((data->>'At')::timestamptz < ?::timestamptz or ((data->>'At')::timestamptz = ?::timestamptz and id > ?))
                     order by (data->>'At')::timestamptz desc, id asc
                     limit ?
-                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), pendingGuids, cursor, cursor, id, PageSize);
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), BasicHomes(ctx, org), pendingGuids, cursor, cursor, id, PageSize);
             }
             else
             {
@@ -284,12 +338,12 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
                     select data - 'Embedding' from {table}
                     where CAST(data->>'OrgId' as uuid) = ?
                       and data->>'Agent' = ?
-                      and (data->>'Home' = any(?) or data->'KnownTo' @> ?::jsonb)
+                      and {Candidates}
                       and data->>'About' is not null
                       and CAST(data->>'About' as uuid) = any(?)
                     order by (data->>'At')::timestamptz desc, id asc
                     limit ?
-                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), pendingGuids, PageSize);
+                    """, ct, ctx.Org.Value, ctx.Agent.Value, homes, FrozenFor(ctx), BasicHomes(ctx, org), pendingGuids, PageSize);
             }
 
             if (page.Count == 0) break;
@@ -297,8 +351,8 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
             var remaining = page.Where(m => m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson).ToList();
             if (remaining.Count > 0)
             {
-                var usable = await UsableAsync(ctx.Audience, org, remaining, ct);
-                var active = await SuppressReplacedAsync(q, ctx.Audience, org, usable, ct);
+                var usable = await AdmitAsync(ctx, org, remaining, ct);
+                var active = await SuppressReplacedAsync(q, usable, rows => AdmitAsync(ctx, org, rows, ct), ct);
                 foreach (var m in active)
                 {
                     if (m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson)
@@ -321,18 +375,18 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     }
 
     /// <summary>
-    /// Excludes memories whose <see cref="LearnedMemory.ReplacedBy"/> points to a replacer that is itself usable by
-    /// <paramref name="audience"/>. If a replacer is missing or hidden to this audience, the original memory stays visible.
+    /// Excludes memories whose <see cref="LearnedMemory.ReplacedBy"/> points to a replacer that is itself admitted by
+    /// <paramref name="admit"/> (the same admission as the memories'). If a replacer is missing or hidden here, the original memory stays visible.
     /// </summary>
-    private async Task<IReadOnlyList<LearnedMemory>> SuppressReplacedAsync(IQuerySession session, IReadOnlySet<PersonId> audience,
-        OrgSnapshot org, IReadOnlyList<LearnedMemory> admitted, CancellationToken ct)
+    private static async Task<IReadOnlyList<LearnedMemory>> SuppressReplacedAsync(IQuerySession session, IReadOnlyList<LearnedMemory> admitted,
+        Func<IReadOnlyList<LearnedMemory>, Task<IReadOnlyList<LearnedMemory>>> admit, CancellationToken ct)
     {
         if (admitted.Count == 0) return admitted;
         var replacerIds = admitted.Select(m => m.ReplacedBy).OfType<Guid>().Distinct().ToArray();
         if (replacerIds.Length == 0) return admitted;
 
         var replacers = await session.LoadManyAsync<LearnedMemory>(ct, replacerIds);
-        var usableReplacers = (await UsableAsync(audience, org, replacers, ct)).Select(m => m.Id).ToHashSet();
+        var usableReplacers = (await admit(replacers)).Select(m => m.Id).ToHashSet();
         if (usableReplacers.Count == 0) return admitted;
 
         return [.. admitted.Where(m => m.ReplacedBy is not { } r || !usableReplacers.Contains(r))];
@@ -353,7 +407,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
         IReadOnlySet<PersonId> viewer = new HashSet<PersonId> { person };
         var usable = await UsableAsync(viewer, snapshot, candidates, ct);
-        return await SuppressReplacedAsync(q, viewer, snapshot, usable, ct);
+        return await SuppressReplacedAsync(q, usable, rows => UsableAsync(viewer, snapshot, rows, ct), ct);
     }
 
     /// <summary>
@@ -382,7 +436,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
             values.Add(known.Take);
             var page = await q.QueryAsync<LearnedMemory>(sql, ct, [.. values]);
             var usable = await UsableAsync(viewer, snapshot, page, ct);
-            found.AddRange((await SuppressReplacedAsync(q, viewer, snapshot, usable, ct)).Take(known.Take - found.Count));
+            found.AddRange((await SuppressReplacedAsync(q, usable, rows => UsableAsync(viewer, snapshot, rows, ct), ct)).Take(known.Take - found.Count));
             if (page.Count < known.Take) break;
             batch = batch.After(page[^1].At, page[^1].Id);
         }
@@ -412,6 +466,26 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         if (memory.KnownTo is null && !HomesFor(ctx, org).Contains(memory.Home, StringComparer.Ordinal)) return null;
         return (await UsableAsync(ctx.Audience, org, [memory], ct)).FirstOrDefault();
     }
+
+    /// <summary>
+    /// What agents learned in <paramref name="threadId"/> that <paramref name="person"/> may read (every source, as the Settings list
+    /// admits it), the newest <paramref name="max"/>, newest first: the chat's "remembered" lines.
+    /// </summary>
+    public async Task<IReadOnlyList<LearnedMemory>> AddedInThreadAsync(OrgId org, PersonId person, Guid threadId, int max, CancellationToken ct)
+    {
+        var rows = await q.Query<LearnedMemory>()
+            .Where(m => m.OrgId == org.Value && m.ThreadId == threadId)
+            .OrderByDescending(m => m.At).Take(max)
+            .ToListAsync(ct);
+        return await UsableAsync(new HashSet<PersonId> { person }, await snapshots.GetAsync(org, ct), rows, ct);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="person"/> may mark <paramref name="m"/> basic or private: a fact about them, from their own private chat,
+    /// whose chat still exists. Memory reach is the caller's to check (only "Where it was said" has basic memories).
+    /// </summary>
+    public static bool IsMarkableBy(LearnedMemory m, PersonId person) =>
+        m.Home == Scope.Person(person).ToString() && m.About == person.Value && m.KnownTo is null;
 
     /// <summary>This chat's active (unreplaced) learned memories for <paramref name="agent"/>, newest first.</summary>
     public Task<IReadOnlyList<LearnedMemory>> ForThreadAsync(IQuerySession session, Guid threadId, string agent, int max = 60, CancellationToken ct = default) =>
