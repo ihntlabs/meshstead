@@ -204,7 +204,8 @@ builder.Services.AddMarten(sp =>
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
-        opts.Schema.For<Invite>().Index(i => i.PersonId);
+        // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
+        opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
         // Leave, the people list and a transfer can race; the loser gets a 409, never a last write that puts someone back.
         opts.Schema.For<Room>().Index(r => r.OrgId).UseOptimisticConcurrency(true);
         // Ids only, never a name (see RoomRecords). The audit outlives the room; notices go with it.

@@ -1,5 +1,6 @@
 using System.Buffers.Text;
 using System.Security.Cryptography;
+using Marten.Schema;
 
 namespace Meshstead.Orgs;
 
@@ -13,6 +14,10 @@ public sealed class Invite
     public Guid PersonId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? UsedAt { get; set; }
+
+    /// <summary>Marten's version (a Guid). A claim is checked against the version the gate read, so of two claims racing on one invite one loses.</summary>
+    [Version]
+    public Guid Version { get; set; }
 
     public static Invite Issue(Guid personId, DateTimeOffset now) => new()
     {

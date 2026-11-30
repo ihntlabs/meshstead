@@ -1,0 +1,132 @@
+using System.Security.Claims;
+using Marten;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Meshstead.Identity;
+using Meshstead.Web.Chat;
+using Wolverine.Http;
+
+namespace Meshstead.Web.Auth;
+
+public sealed record CompletePasswordRegistration(string InviteCode, string? Name, string Password);
+
+/// <summary>Who the registration writes: the person's login if they have one, and the sign-in name the password is set under.</summary>
+public sealed record PasswordTarget(MeshsteadUser? Login, string Name);
+
+public static class PasswordRegisterEndpoint
+{
+    /// <summary>The title of the 500 when Identity cannot write the login; the invite is then left usable.</summary>
+    public const string WriteFailedTitle = "Could not save the password.";
+
+    /// <summary>A 404 while passwords are switched off (<see cref="PasswordsAllowed"/>), before anything else.</summary>
+    public static ProblemDetails Before(HttpContext context) =>
+        PasswordsAllowed.For(context) ? WolverineContinue.NoProblems : new ProblemDetails { Status = StatusCodes.Status404NotFound };
+
+    /// <summary>
+    /// The invite the code names, if it can still be used; otherwise the 403 <see cref="Invites.InvalidInvite"/>, before any rule.
+    /// The route is anonymous: the invite code, not a caller, says who is registering.
+    /// </summary>
+    public static Task<(ProblemDetails, UsableInvite?)> LoadAsync(CompletePasswordRegistration cmd, IQuerySession session, TimeProvider clock, CancellationToken ct) =>
+        Invites.GateAsync(session, cmd.InviteCode, clock.GetUtcNow(), ct);
+
+    /// <summary>
+    /// Every rule, before anything is written. A person whose login has a chosen name keeps it (a name sent is ignored); otherwise the
+    /// name is required: the name rule's 400, or the 409 when another login has it (without regard to case). Then the password, against
+    /// that name: its rule's 400. Nothing typed is logged or echoed.
+    /// </summary>
+    public static async Task<(ProblemDetails, PasswordTarget?)> ValidateAsync(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite,
+        UserManager<MeshsteadUser> users)
+    {
+        var login = await users.FindByIdAsync(invite.Person.Id.ToString());
+        string name;
+        if (login is not null && SignInRules.HasChosenName(login))
+            name = login.UserName!;
+        else
+        {
+            if (SignInRules.NameProblem(cmd.Name) is { } nameProblem)
+                return (Problem(StatusCodes.Status400BadRequest, nameProblem), null);
+            name = SignInRules.Normalize(cmd.Name!);
+            if (await users.FindByNameAsync(name) is not null)
+                return (Problem(StatusCodes.Status409Conflict, SignInRules.NameTakenTitle), null);
+        }
+
+        if (SignInRules.PasswordProblem(cmd.Password, name) is { } passwordProblem)
+            return (Problem(StatusCodes.Status400BadRequest, passwordProblem), null);
+
+        return (WolverineContinue.NoProblems, new PasswordTarget(login, name));
+    }
+
+    /// <summary>
+    /// Claims the invite (a version-checked write that commits first, so of two registrations racing on one invite the loser gets the
+    /// invite's 403), then writes the login in one Identity write: the name, the password's hash, a new security stamp and a cleared
+    /// lockout, all or nothing. A name another login took meanwhile is the 409, any other failure the titled 500; either way the claim
+    /// is undone. Then the person is marked as having a login, their open chats are closed (old cookies stop working within the
+    /// stamp interval), and they are signed in with a persistent cookie carrying amr "pwd", as the password sign-in issues: 204.
+    /// </summary>
+    // Idiom deviation: the answer is decided by writes that must happen in a fixed order, after the gates (the claim, whose lost race is
+    // the 403; Identity's write, whose duplicate name is the 409 and whose failure is a titled 500), so it is an IResult (skill
+    // wolverine-http-return-types, decision table, last row: a titled verdict only the write itself can reach). The method cannot be
+    // pure: the claim must commit before Identity writes and be undone if Identity fails, so it is its own session saved here, and
+    // the person is saved before the cookie is issued, rather than storage actions Wolverine would commit after the method returns.
+    [AllowAnonymous]
+    [EnableRateLimiting(PasswordRateLimit.Policy)]
+    [WolverinePost("/api/auth/password/register")]
+    public static async Task<IResult> Post(CompletePasswordRegistration cmd, [NotBody] UsableInvite invite, [NotBody] PasswordTarget target,
+        IDocumentStore store, IDocumentSession session, UserManager<MeshsteadUser> users, SignInManager<MeshsteadUser> signIn,
+        ConnectionRegistry connections, TimeProvider clock, CancellationToken ct)
+    {
+        var person = invite.Person;
+        if (!await Invites.ClaimAsync(store, invite.Invite, clock.GetUtcNow(), ct))
+            return Results.Problem(Invites.InvalidInvite());
+
+        var user = target.Login ?? new MeshsteadUser { Id = person.Id, PersonId = person.Id };
+        user.UserName = target.Name;
+        user.PasswordHash = users.PasswordHasher.HashPassword(user, cmd.Password);
+        user.SecurityStamp = Guid.NewGuid().ToString("N");
+        user.AccessFailedCount = 0;
+        user.LockoutEnd = null;
+        user.LockoutEnabled = true;
+
+        bool written, duplicate = false;
+        try
+        {
+            // One write: a new login is created with everything on it, an existing one updated (UserManager normalizes the name).
+            var result = target.Login is null ? await users.CreateAsync(user) : await users.UpdateAsync(user);
+            written = result.Succeeded;
+            duplicate = result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.DuplicateUserName));
+        }
+        catch (DbUpdateException e) when (StoreRaces.IsLostRace(e))
+        {
+            // The unique name index refused it: another registration took the name after the check.
+            written = false;
+            duplicate = true;
+        }
+        catch
+        {
+            await Invites.UnclaimAsync(store, invite.Invite.Id);
+            throw;
+        }
+
+        if (!written)
+        {
+            await Invites.UnclaimAsync(store, invite.Invite.Id);
+            return duplicate
+                ? Results.Problem(statusCode: StatusCodes.Status409Conflict, title: SignInRules.NameTakenTitle)
+                : Results.Problem(statusCode: StatusCodes.Status500InternalServerError, title: WriteFailedTitle);
+        }
+
+        person.HasLogin = true;
+        session.Store(person);
+        await session.SaveChangesAsync(ct);
+
+        connections.AbortPerson(person.Id);
+
+        await signIn.SignInWithClaimsAsync(user, isPersistent: true, [new Claim("amr", "pwd")]);
+        return Results.NoContent();
+    }
+
+    private static ProblemDetails Problem(int status, string title) => new() { Status = status, Title = title };
+}
