@@ -470,8 +470,10 @@ public static class DecideNextHandler
             }
 
             // Down, timed out, out of its allowance, refusing its key or without the model: passed over for a while, the last entry too (another
-            // agent's chain may name it), and with a later entry the step moves there. Any other failure fails the turn, as it always has.
-            if (ProviderFallback.ReasonFor(e, timedOut) is { } why)
+            // agent's chain may name it), and with a later entry the step moves there. Only once the model was called: a failure while the
+            // prompt was read (a timeout, a transport error from anything else) is not the provider's. Any other failure fails the turn, as it
+            // always has.
+            if (called && ProviderFallback.ReasonFor(e, timedOut) is { } why)
             {
                 skips.Fail(agent.Provider, agent.Model, why);
                 if (hasNext)
@@ -621,8 +623,8 @@ public static class DecideNextHandler
         // or a move another delivery made first, writes nothing. Then the chat drops whatever the failed call streamed, as after a retry.
         async Task MoveAsync(FallbackReason why)
         {
-            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Compacted, pick.Entry,
-                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), r => Live(r) && r!.ProviderEntry == held, CancellationToken.None);
+            var moved = await ProviderMoves.MoveAsync(writer, cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Compacted, pick.Entry, held,
+                new ProviderChoice(agent.Provider, agent.Model), why, clock.GetUtcNow(), Live, CancellationToken.None);
             if (moved) await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             else logger.LogWarning("Turn {TurnId} was closed, or its step had moved, before the move could be recorded; leaving it.", ctx.Turn);
         }

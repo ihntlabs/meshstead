@@ -134,6 +134,22 @@ public class ProviderFallbackTurnTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnFailed>().ShouldHaveSingleItem().Reason.ShouldBe("the backup is out");
     }
 
+    /// <summary>A failure while the prompt is read, before the model is called, is not the provider's: it is not skipped, and the step doesn't move.</summary>
+    [Fact]
+    public async Task a_failure_before_the_call_does_not_move()
+    {
+        var (fam, primary, _) = await WithBackupAsync();
+        // A transport error, which a provider's would move the step, from the prompt's own read.
+        f.Blips.FailRead(1, new IOException("Test: the read failed"));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
+
+        var events = await f.ThreadEventsAsync(fam.PJThread);
+        events.OfType<TurnFailed>().ShouldHaveSingleItem();
+        events.OfType<TurnProviderSwitched>().ShouldBeEmpty();
+        f.Host.Services.GetRequiredService<ProviderSkips>().Skipped("fake", primary).ShouldBeNull();
+    }
+
     [Fact]
     public async Task a_backup_with_no_retry_delays_moves_at_once()
     {
