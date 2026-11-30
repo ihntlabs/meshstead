@@ -126,6 +126,7 @@ builder.Services.AddSingleton(_ =>
 });
 // What overflow errors taught about models' windows; kept until restart.
 builder.Services.AddSingleton<ContextWindows>();
+builder.Services.AddSingleton<ProviderSkips>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());

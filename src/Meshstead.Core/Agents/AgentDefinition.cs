@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meshstead.Tools;
 
 namespace Meshstead.Agents;
@@ -45,6 +46,44 @@ public sealed class AgentDefinition
     /// </summary>
     public bool MachineContainers { get; set; }
 
+    /// <summary>
+    /// Backup providers and models, in order: the agent moves to the next when the one before it is down or unusable.
+    /// At most <see cref="MaxFallbacks"/>; empty by default, and agents stored before it existed load with none.
+    /// </summary>
+    public List<ProviderChoice> Fallbacks { get; set; } = [];
+
+    /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
+    [JsonIgnore]
+    public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];
+
+    /// <summary>
+    /// This agent as it answers with entry <paramref name="entry"/> of its <see cref="Chain"/>: itself for entry 0, otherwise a copy
+    /// with that entry's provider and model and no context window of its own (a window belongs to a provider and model).
+    /// </summary>
+    public AgentDefinition On(int entry)
+    {
+        if (entry == 0) return this;
+        var choice = Chain[entry];
+        return new AgentDefinition
+        {
+            Id = Id,
+            OrgId = OrgId,
+            DisplayName = DisplayName,
+            Soul = Soul,
+            Provider = choice.Provider,
+            Model = choice.Model,
+            Tools = Tools,
+            ContextWindow = null,
+            CommandSeconds = CommandSeconds,
+            Role = Role,
+            SkillReviewOff = SkillReviewOff,
+            MemoryLearningOff = MemoryLearningOff,
+            MachineContainers = MachineContainers,
+            Fallbacks = Fallbacks,
+        };
+    }
+
+    public const int MaxFallbacks = 2;
     public const int MaxRoleLength = 160;
     /// <summary>The longest a display name may be: an agent's, and (as <c>Names.MaxLength</c> in the web project) a room's, a person's or an org's.</summary>
     public const int MaxNameLength = 100;
