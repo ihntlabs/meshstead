@@ -103,7 +103,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, OrgSnapshot org, CancellationToken ct)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var usable = await UsableAsync(session, ctx, org, ct);
+        var usable = await UsableAsync(session, ctx, org, ct, withBasic: true);
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
@@ -122,7 +122,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     {
         var shown = new List<Memory>();
         var chars = 0;
-        foreach (var memory in (await UsableAsync(query, ctx, org, ct)).Take(MaxInPrompt))
+        foreach (var memory in (await UsableAsync(query, ctx, org, ct, withBasic: true)).Take(MaxInPrompt))
         {
             if ((chars += memory.Text.Length) > MaxPromptChars) break;
             shown.Add(memory);
@@ -170,18 +170,35 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return found;
     }
 
-    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
+    /// <summary>
+    /// The turn's notes, newest first. With <paramref name="withBasic"/> (what a turn is given and finds), a shared room also has the basic
+    /// notes of the people present (<see cref="IsBasicFor"/>); without it (forgetting, and the same-words check), only what everyone it
+    /// speaks to may see, so a room turn can't forget someone's basic note.
+    /// </summary>
+    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, bool withBasic = false)
     {
         var scope = ScopeOf(ctx);
         var key = scope.ToString();
         // A shared room also reads the rooms whose people include all of its own (LearnedStore.HomesFor); a private chat, its one scope.
-        string[] keys = org.MemoryReachEveryone ? [.. LearnedStore.AllHomes(org)]
+        string[] homes = org.MemoryReachEveryone ? [.. LearnedStore.AllHomes(org)]
             : JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
+        string[] basic = withBasic ? [.. LearnedStore.BasicPeople(ctx, org).Select(p => Scope.Person(p).ToString())] : [];
+        string[] keys = [.. homes, .. basic];
         var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(keys)).OrderByDescending(m => m.At).ToListAsync(ct);
-        // Under "Everyone here" only a note's tags still narrow it: its scope no longer does.
-        return [.. all.Where(m => (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
-            && VisibilityPolicy.UsableFor(ctx.Audience, org.MemoryReachEveryone ? VisibilityOf(m) with { Scope = Scope.Org(ctx.Org) } : VisibilityOf(m), org))];
+        // Under "Everyone here" only a note's tags still narrow it: its scope no longer does. A present person's home read only for their
+        // basic notes admits nothing else of theirs.
+        return [.. all.Where(m => (homes.Contains(m.Scope) && (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
+            && VisibilityPolicy.UsableFor(ctx.Audience, org.MemoryReachEveryone ? VisibilityOf(m) with { Scope = Scope.Org(ctx.Org) } : VisibilityOf(m), org))
+            || (withBasic && IsBasicFor(m, ctx, org)))];
     }
+
+    /// <summary>
+    /// Whether <paramref name="note"/> is the basic note of a person present that this turn's agent saved, and that person may see it:
+    /// used in a shared room without narrowing the reply (<see cref="LearnedStore.BasicPeople"/>).
+    /// </summary>
+    public static bool IsBasicFor(Memory note, TurnContext ctx, OrgSnapshot org) =>
+        note.Basic && note.Agent == ctx.Agent.Value
+        && LearnedStore.BasicPeople(ctx, org).Any(p => note.Scope == Scope.Person(p).ToString() && VisibilityPolicy.CanSee(p, VisibilityOf(note), org));
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>
         scope.Kind != ScopeKind.Person || memory.AllAgents || memory.Agent == agent.Value;

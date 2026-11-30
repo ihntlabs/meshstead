@@ -258,6 +258,22 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
         await AssertMatchesBaselineAsync("hidden replacer on visible memory");
+
+        // Case 6: a basic fact of Jeff's kept from his deleted private chat is for him alone, never a room's, even with him listening.
+        await StoreLearnedAsync(new LearnedMemory
+        {
+            OrgId = orgId,
+            Agent = "jules",
+            Home = $"person:{fam.Jeff}",
+            ThreadId = Guid.NewGuid(),
+            Text = "Deploy deploy kept basic fact",
+            Sources = [privMsg],
+            About = fam.Jeff,
+            Basic = true,
+            KnownTo = [fam.Jeff],
+            At = baseTime.AddDays(15),
+        });
+        await AssertMatchesBaselineAsync("a kept basic fact");
     }
 
     [Fact]
