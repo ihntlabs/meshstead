@@ -298,6 +298,24 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
         await DeleteAsync(fam.Jeff, "deepseek", 404);
     }
 
+    [Fact]
+    public async Task a_provider_named_only_as_a_backup_cannot_be_deleted()
+    {
+        var fam = await f.FamilyAsync();
+        await SaveAsync(fam.Jeff);
+        // Its own provider stays echo: only the backup names deepseek.
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            var agent = (await session.LoadAsync<Meshstead.Agents.AgentDefinition>("jules")).ShouldNotBeNull();
+            agent.Fallbacks = [new Meshstead.Agents.ProviderChoice("deepseek", "m")];
+            session.Store(agent);
+            await session.SaveChangesAsync();
+        }
+
+        (await DeleteAsync(fam.Jeff, "deepseek", 409)).ShouldContain("is in use by");
+        (await Directory.FindAsync("deepseek", CancellationToken.None)).ShouldNotBeNull();
+    }
+
     /// <summary>A family whose agent uses a stored provider that answers 401 and quotes the key back.</summary>
     private async Task<Family> FamilyOnAKeyQuotingProviderAsync()
     {
