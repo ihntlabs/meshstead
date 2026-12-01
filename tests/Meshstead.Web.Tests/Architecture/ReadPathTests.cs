@@ -34,8 +34,6 @@ public class ReadPathTests
             "Artifacts are read only through ArtifactStore, which applies VisibilityPolicy for the whole audience."),
         new(typeof(ChatArtifact), typeof(ChatArtifactStore), StoreReads.AnyRead,
             "A file shared into a chat is read only through ChatArtifactStore, which applies VisibilityPolicy for the viewer and checks the thread."),
-        new(typeof(WorkspaceTaint), typeof(Workspaces), StoreReads.AnyRead,
-            "A workspace's taint is read only through Workspaces, which every sandbox tool goes through."),
         new(typeof(WorkspaceCheckpoint), typeof(CheckpointStore), StoreReads.AnyRead,
             "Checkpoint records are read only through CheckpointStore, which decides who may see, undo and redo them."),
         new(typeof(Skill), typeof(SkillStore), StoreReads.AnyRead,

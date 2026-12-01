@@ -20,7 +20,6 @@ public sealed class StepCall
     /// <summary>What came back; null until the call is done.</summary>
     public string? Content { get; set; }
     public string Scope { get; set; } = "";
-    public List<string> Tags { get; set; } = [];
     public List<Guid> SharedWith { get; set; } = [];
     public bool Truncated { get; set; }
     /// <summary>
@@ -55,11 +54,6 @@ public sealed class TurnStepRecord
     /// <summary>The message the turn was answering.</summary>
     public Guid InReplyTo { get; set; }
     public string? Text { get; set; }
-    /// <summary>
-    /// Every tag on what the step's prompt held (<see cref="TurnStepDecided.SourceTags"/>): an audience that may not see
-    /// them is not shown the step's text or its calls' arguments. Empty on a record projected before it existed.
-    /// </summary>
-    public List<string> SourceTags { get; set; } = [];
     /// <summary>
     /// The step's prompt held a record scoped to something other than its room or org
     /// (<see cref="TurnStepDecided.ReadPrivate"/>): what it said may carry it. False on a record projected before it existed.
@@ -110,7 +104,6 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     Agent = d.Agent,
                     InReplyTo = d.InReplyTo,
                     Text = d.Text,
-                    SourceTags = [.. d.SourceTags ?? []],
                     ReadPrivate = d.ReadPrivate,
                     Reasoning = d.Reasoning,
                     ReasoningItems = d.ReasoningItems is null ? null : [.. d.ReasoningItems],
@@ -125,7 +118,6 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.Outcome = c.Outcome;
                 done.Content = c.Content;
                 done.Scope = c.Scope;
-                done.Tags = [.. c.Tags];
                 done.SharedWith = [.. c.SharedWith];
                 done.Truncated = c.Truncated;
                 done.Outside = c.Outside;

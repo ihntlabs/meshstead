@@ -680,43 +680,6 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_allowance_does_not_run_a_call_its_asker_may_no_longer_approve()
-    {
-        var fam = await FamilyAsync();
-        // No tag rules yet: the note is in the prompt, so the turn has read something tagged "health".
-        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "the clinic said Tuesday", tags: ["health"]);
-        var walled = false;
-        Sandbox.OnRun = (_, _) =>
-        {
-            // While the allowed call runs, health notes become Amanda's alone: Jeff can no longer see this turn's cards.
-            if (!walled)
-            {
-                walled = true;
-                f.Host.Scenario(s =>
-                {
-                    s.AsPerson(fam.Jeff);
-                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-                    s.StatusCodeShouldBe(204);
-                }).GetAwaiter().GetResult();
-            }
-            return new RunResult(0, "", "", RunEnd.Exited, false);
-        };
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it twice.",
-            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
-            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
-        Asked(events, "c1").SourceTags.ShouldContain("health");
-
-        (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
-
-        walled.ShouldBeTrue();
-        Sandbox.Runs.Count.ShouldBe(1);
-        var after = await f.ThreadEventsAsync(fam.PJThread);
-        after.OfType<ApprovalDecided>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
-        (await RecordAsync(Asked(events, "c1").TurnId)).Allowances.ShouldHaveSingleItem();
-    }
-
-    [Fact]
     public async Task an_approved_call_must_still_match_the_key_of_its_own_mode()
     {
         var fam = await FamilyAsync();
@@ -757,52 +720,4 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         Net.Web.Requests.Count(r => r == "c.example /collect?d=1").ShouldBe(4);
     }
 
-    [Fact]
-    public async Task the_card_an_allowance_falls_back_to_is_for_the_room_as_it_is_now()
-    {
-        var fam = await FamilyAsync();
-        // The note is in the prompt (no tag rules yet), so the turn has read something tagged "health".
-        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "the clinic said Tuesday", tags: ["health"]);
-        var walled = false;
-        Sandbox.OnRun = (_, _) =>
-        {
-            // While the allowed call runs, health notes become Amanda's alone: the allowance no longer holds for Jeff.
-            if (!walled)
-            {
-                walled = true;
-                f.Host.Scenario(s =>
-                {
-                    s.AsPerson(fam.Jeff);
-                    s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-                    s.StatusCodeShouldBe(204);
-                }).GetAwaiter().GetResult();
-            }
-            return new RunResult(0, "", "", RunEnd.Exited, false);
-        };
-        // Between the turn being loaded and the card being written, Amanda leaves the room: the first commit of the
-        // fallback card fails as a lost race does, and the write runs again under the lock with the room as it is now.
-        f.CommitFailure.Arm(async (e, ct) =>
-        {
-            if (e is not ApprovalRequested { CallId: "c2" }) return false;
-            await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
-            var room = (await session.LoadAsync<Room>(fam.G, ct))!;
-            room.People.Remove(fam.Amanda);
-            session.Store(room);
-            await session.SaveChangesAsync(ct);
-            return true;
-        });
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules reset it twice",
-            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
-            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
-        Asked(events, "c1").Audience.Order().ShouldBe(new[] { fam.Jeff, fam.Amanda }.Order());
-
-        (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
-
-        walled.ShouldBeTrue();
-        f.CommitFailure.Fired.ShouldBe(1);
-        Sandbox.Runs.Count.ShouldBe(1);
-        var card = Asked(await f.ThreadEventsAsync(fam.GThread), "c2");
-        card.Audience.ShouldBe([fam.Jeff], "the card is for who is in the room now, not who was when the turn was loaded");
-        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().Audience.ShouldBe([fam.Jeff]);
-    }
 }

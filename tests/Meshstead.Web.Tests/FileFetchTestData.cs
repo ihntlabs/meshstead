@@ -24,7 +24,7 @@ public static class FileFetchTestData
     /// <paramref name="thread"/>'s stream (the inline projection makes the <see cref="ChatArtifact"/>). Returns the artifact id.
     /// </summary>
     public static async Task<string> SeedFileAsync(this MeshsteadFixture f, Guid thread, string scope, SeedFile? file = null,
-        List<string>? tags = null, bool writeBytes = true)
+        bool writeBytes = true)
     {
         file ??= SeedFile.Text();
         var id = ArtifactIds.New();
@@ -35,7 +35,7 @@ public static class FileFetchTestData
             Convert.ToHexStringLower(SHA256.HashData(file.Bytes)), file.Display, file.Source, FileProvenance.Workspace(), file.FileExtension);
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c1",
-            data.Summary(), data.ToJson(), scope, tags ?? [], [], DateTimeOffset.UtcNow));
+            data.Summary(), data.ToJson(), scope, [], DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
         return id;
     }

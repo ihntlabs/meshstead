@@ -119,9 +119,9 @@ public sealed class ReadFileTool : ITool
         }
         catch (SandboxUnavailableException e)
         {
-            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+            return ToolResult.Fail(e.Message, Visibility.Of(workspace.Scope));
         }
-        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        var visibility = Visibility.Of(workspace.Scope);
 
         if (file is null) return ToolResult.Fail($"There is no file at {ask.Path}.", visibility);
         if (file.Binary) return ToolResult.Ok($"{ask.Path} is not text ({FileRun.Number(file.Size)} bytes).", visibility);
@@ -248,7 +248,6 @@ public sealed class WriteFileTool : ITool
         var workspace = Workspaces.For(ctx);
         var sandbox = services.GetRequiredService<ISandboxClient>();
 
-        await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         WriteFileResult? answered = null;
         try
@@ -258,7 +257,7 @@ public sealed class WriteFileTool : ITool
         }
         catch (SandboxUnavailableException e)
         {
-            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+            return ToolResult.Fail(e.Message, Visibility.Of(workspace.Scope));
         }
         finally
         {
@@ -271,7 +270,7 @@ public sealed class WriteFileTool : ITool
         var characters = file.Content.EnumerateRunes().Count();
         var wrote = $"Wrote {file.Path} ({FileRun.Number(characters)} {(characters == 1 ? "character" : "characters")}).";
         var text = CommandRun.UndoNote(result.Checkpoint) is { } note ? $"{wrote}\n{note}" : wrote;
-        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        var visibility = Visibility.Of(workspace.Scope);
         return ToolResult.Ok(text, visibility);
     }
 
@@ -346,9 +345,9 @@ public sealed class ListFilesTool : ITool
         }
         catch (SandboxUnavailableException e)
         {
-            return ToolResult.Fail(e.Message, await Workspaces.VisibilityAsync(workspace, services, ct));
+            return ToolResult.Fail(e.Message, Visibility.Of(workspace.Scope));
         }
-        var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+        var visibility = Visibility.Of(workspace.Scope);
 
         if (listing is null) return ToolResult.Fail($"There is no folder at {path}.", visibility);
         var lines = listing.Entries

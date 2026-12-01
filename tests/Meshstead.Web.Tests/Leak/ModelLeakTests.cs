@@ -10,32 +10,6 @@ public class ModelLeakTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     [Fact]
-    public async Task work_message_never_reaches_model_when_amanda_present()
-    {
-        var fam = await f.FamilyAsync(provider: "fake");
-        await f.WorkTagRuleAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
-
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
-
-        var call = f.Model.Calls.ShouldHaveSingleItem();
-        call.AllText().ShouldNotContain(t => t.Contains("9000"));
-        call.AllText().ShouldContain("[Jeff] @jules hi");
-    }
-
-    [Fact]
-    public async Task work_message_reaches_model_in_jeffs_private_room()
-    {
-        var fam = await f.FamilyAsync(provider: "fake");
-        await f.WorkTagRuleAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
-
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "hi");
-
-        f.Model.Calls.ShouldHaveSingleItem().AllText().ShouldContain(t => t.Contains("9000"));
-    }
-
-    [Fact]
     public async Task person_scoped_message_filtered_by_audience()
     {
         var fam = await f.FamilyAsync(provider: "fake");

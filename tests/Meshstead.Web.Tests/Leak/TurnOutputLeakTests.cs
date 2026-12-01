@@ -54,27 +54,6 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.AgentMessagesAsync(thread)).Single(m => m.Text == text);
 
     [Fact]
-    public async Task a_reply_from_a_turn_that_read_a_work_tagged_message_is_hidden_from_a_later_audience_the_tag_hides()
-    {
-        var fam = await FamilyAsync();
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch is on the 4th", tags: ["work"]);
-        f.Model.Script(new FakeStep("reply-3131: the 4th"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules when is it?");
-
-        var reply = await ReplyAsync(fam.GThread, "reply-3131: the 4th");
-        reply.Tags.ShouldBe(["work"]);
-        reply.Scope.ShouldBe($"room:{fam.G}");
-        // Control: while Amanda may see work, she sees the reply.
-        (await TextsSeenByAsync(fam.Amanda, fam.GThread)).ShouldContain("reply-3131: the 4th");
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        (await TextsSeenByAsync(fam.Amanda, fam.GThread)).ShouldNotContain("reply-3131: the 4th");
-        (await TextsSeenByAsync(fam.Jeff, fam.GThread)).ShouldContain("reply-3131: the 4th");
-        (await NextPromptAsync(fam.Amanda, fam.GThread)).ShouldNotContain(t => t.Contains("reply-3131"));
-    }
-
-    [Fact]
     public async Task a_reply_from_a_turn_that_read_a_private_workspace_result_is_hidden_from_a_member_added_later()
     {
         var fam = await FamilyAsync();
@@ -99,97 +78,6 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await TextsSeenByAsync(fam.Amanda, thread)).ShouldNotContain("reply-9191: it is 9090");
         var prompt = await NextPromptAsync(fam.Amanda, thread);
         prompt.ShouldNotContain(t => t.Contains("9090") || t.Contains("9191") || t.Contains("echo-9292"));
-    }
-
-    [Fact]
-    public async Task a_visible_echo_of_tagged_arguments_is_hidden_from_the_narrower_audience()
-    {
-        var fam = await FamilyAsync();
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch code is in the work notes", tags: ["work"]);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", Echo("echo-5555"))]), new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules echo it");
-
-        var echoed = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        echoed.Scope.ShouldBe($"room:{fam.G}");
-        echoed.Tags.ShouldBe(["work"]);
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        var narrowed = await NextPromptAsync(fam.Amanda, fam.GThread);
-        narrowed.ShouldNotContain(t => t.Contains("echo-5555"));
-        narrowed.ShouldContain(PromptBuilder.WithheldResult);
-
-        // Control: once Amanda may see work again, the echo is shown.
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        (await NextPromptAsync(fam.Amanda, fam.GThread)).ShouldContain(t => t.Contains("echo-5555"));
-    }
-
-    [Fact]
-    public async Task an_ordinary_turns_reply_and_results_stay_visible_to_everyone()
-    {
-        var fam = await FamilyAsync();
-        await f.WorkTagRuleAsync(fam.Jeff);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", Echo("echo-1212"))]), new FakeStep("reply-1313"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules echo it");
-
-        var reply = await ReplyAsync(fam.GThread, "reply-1313");
-        reply.Scope.ShouldBe($"room:{fam.G}");
-        reply.Tags.ShouldBeEmpty();
-        var echoed = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        echoed.Scope.ShouldBe($"room:{fam.G}");
-        echoed.Tags.ShouldBeEmpty();
-        (await TextsSeenByAsync(fam.Amanda, fam.GThread)).ShouldContain("reply-1313");
-        var prompt = await NextPromptAsync(fam.Amanda, fam.GThread);
-        prompt.ShouldContain(t => t.Contains("echo-1212"));
-        prompt.ShouldContain(t => t.Contains("reply-1313"));
-    }
-
-    [Fact]
-    public async Task a_turn_still_sees_its_own_earlier_calls_while_a_later_turn_does_not()
-    {
-        var fam = await FamilyAsync();
-        // The room's workspace holds work files, and work is Jeff's alone: Amanda may not see what comes out of it.
-        await f.WorkTagRuleAsync(fam.Jeff);
-        await using (var scope = f.Host.Services.CreateAsyncScope())
-        {
-            var call = scope.ServiceProvider.GetRequiredService<ToolCallScope>();
-            call.SourceTags = ["work"];
-            await Workspaces.TaintAsync(new Workspace(WorkspaceKey.ForRoom(fam.G), Scope.Room(new RoomId(fam.G))), scope.ServiceProvider, default);
-        }
-        f.Sandbox.Files[WorkspaceKey.ForRoom(fam.G)] = new() { ["plan-7272.txt"] = "x" };
-
-        var before = f.Model.Calls.Count;
-        f.Model.Script(
-            new FakeStep("Reading plan-7273 first.", Calls: [new FakeCall("c1", "read_file", JsonSerializer.Serialize(new { path = "plan-7272.txt" }))]),
-            new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the plan");
-
-        // The turn's next step: its own call and what it said beside it are there; the result is withheld.
-        var own = f.Model.Calls[before + 1];
-        own.Everything().ShouldContain(PromptBuilder.WithheldResult);
-        var call1 = own.SelectMany(m => m.Contents).OfType<FunctionCallContent>().ShouldHaveSingleItem();
-        call1.Arguments!["path"]!.ToString().ShouldBe("plan-7272.txt");
-        own.Everything().ShouldContain(t => t.Contains("plan-7273"));
-
-        // A later turn: the step is withheld whole.
-        var later = await NextPromptAsync(fam.Amanda, fam.GThread);
-        later.ShouldContain(PromptBuilder.WithheldResult);
-        later.ShouldNotContain(t => t.Contains("plan-727"));
-
-        // The reader itself: only the turn named as live keeps its step's words.
-        var turn = (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().First(d => d.Calls.Count > 0).TurnId;
-        await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().QuerySession();
-        await using var scope2 = f.Host.Services.CreateAsyncScope();
-        var org = await scope2.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>()
-            .GetAsync(new OrgId((await session.LoadAsync<ConversationThread>(fam.GThread))!.OrgId), default);
-        var audience = new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) };
-        var reader = new MartenConversationReader(session);
-        var asLive = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, org, default, new TurnId(turn))).Steps.Single(s => s.TurnId == turn);
-        asLive.Text.ShouldBe("Reading plan-7273 first.");
-        asLive.Calls.ShouldHaveSingleItem().ArgumentsJson.ShouldContain("plan-7272.txt");
-        var asLater = (await reader.ReadContextAsync(new ThreadId(fam.GThread), audience, org, default, new TurnId(Guid.NewGuid()))).Steps.Single(s => s.TurnId == turn);
-        asLater.Text.ShouldBeNull();
-        asLater.Calls.ShouldHaveSingleItem().ArgumentsJson.ShouldBe(StepWithholding.NoArguments);
     }
 
     /// <summary>
@@ -407,21 +295,5 @@ public class TurnOutputLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var prompt = await NextPromptAsync(fam.Amanda, thread);
         prompt.ShouldContain(t => t.Contains(Leaky));
         prompt.ShouldContain(t => t.Contains("Sending code-9090 out."));
-    }
-
-    [Fact]
-    public async Task a_refusal_carries_what_the_turn_had_read()
-    {
-        var fam = await FamilyAsync();
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch code is in the work notes", tags: ["work"]);
-        // A tool name the model made up can carry what it read.
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "launch_4242_tool", "{}")]), new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules launch it");
-
-        var refused = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        refused.Outcome.ShouldBe(ToolOutcome.Refused);
-        refused.Content.ShouldContain("launch_4242_tool");
-        refused.Tags.ShouldBe(["work"]);
     }
 }

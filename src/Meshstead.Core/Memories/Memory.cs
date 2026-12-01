@@ -15,9 +15,6 @@ public sealed class Memory
     /// <summary>One line of at most <see cref="MemoryStore.MaxChars"/> characters.</summary>
     public string Text { get; set; } = "";
 
-    /// <summary>The tags of what the turn that saved it had read: a read of it carries them.</summary>
-    public List<string> Tags { get; set; } = [];
-
     /// <summary>Who was speaking when it was saved.</summary>
     public Guid SavedBy { get; set; }
 

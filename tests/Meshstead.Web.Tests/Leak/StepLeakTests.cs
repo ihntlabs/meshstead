@@ -60,32 +60,6 @@ public class StepLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_arguments_of_a_visible_call_in_a_step_that_read_tagged_content_are_withheld_from_an_audience_the_tag_hides()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
-        // While Amanda may see work, a room turn reads a work message and passes what it says to a tool whose result is the room's.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Jeff, fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the launch code is token-7070", tags: ["work"]);
-        f.Model.Script(new FakeStep("Looking up token-7071.", Calls: [new FakeCall("c1", "echo_tool", Echo("token-7070"))]), new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules look it up");
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem().Scope.ShouldBe($"room:{fam.G}");
-
-        // Then work becomes Jeff's alone.
-        await f.WorkTagRuleAsync(fam.Jeff);
-        var prompt = await AmandaAsksAsync(fam, fam.GThread);
-
-        var call = CallsIn(prompt).ShouldHaveSingleItem();
-        call.CallId.ShouldBe("c1");
-        call.Arguments.ShouldBeEmpty();
-        prompt.Everything().ShouldNotContain(t => t.Contains("token-7071"));
-    }
-
-    [Fact]
     public async Task a_later_step_in_the_same_turn_is_withheld_after_an_earlier_withheld_call()
     {
         var (fam, room, thread) = await WorkbenchAsync();

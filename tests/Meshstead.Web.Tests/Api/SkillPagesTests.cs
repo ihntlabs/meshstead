@@ -79,7 +79,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", [], ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
 
     private async Task<SkillOutcome> WithStoreAsync(Func<SkillStore, Task<SkillOutcome>> act)
     {
@@ -191,33 +191,6 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         (await ListAsync(o.World.MemberA)).GetProperty("hiddenCount").GetInt32().ShouldBe(0);
         // Nor is a member in none of the rooms (the route is open to any person of the org).
         (await ListAsync(o.World.Guest)).GetProperty("hiddenCount").GetInt32().ShouldBe(0, "nor is a member in no room");
-    }
-
-    [Fact]
-    public async Task an_admin_is_counted_what_a_tag_rule_hides_in_a_room_they_are_in()
-    {
-        var w = await f.SkillWorldAsync();
-        // The admin's own room, with member A; a rule shows "secret" to member A alone.
-        var adminsRoom = await f.CreateSharedRoomAsync(w.Admin, "Admin's room", [w.MemberA], [Agent]);
-        await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
-        await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "hush-steps", "1. Hush.", description: "quiet lantern", tags: ["secret"]);
-        await f.SeedSkillAsync(w.Org, Agent, ReachOf(adminsRoom), "open-steps", "1. Open.");
-        // The agent's own skill the rule hides is not counted: only skills of rooms are.
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "hush-own-steps", "1. Hush.", description: "quiet harbour", tags: ["secret"]);
-
-        var list = await GetAsync(w.Admin, $"/api/agents/{Agent}/skills");
-
-        // Decided (Task 8 review 1, M1): an admin is told how many a room holds that they may not see, in a room they are in as well.
-        Names(list.Json.GetProperty("skills")).ShouldBe(["open-steps"]);
-        list.Json.GetProperty("hiddenCount").GetInt32().ShouldBe(1);
-        list.Body.ShouldNotContain("hush-steps");
-        list.Body.ShouldNotContain("quiet lantern");
-        list.Body.ShouldNotContain("hush-own-steps");
-        list.Body.ShouldNotContain("quiet harbour");
-        // A member off the rule in the same room is told nothing of it.
-        var b = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
-        await f.SeedSkillAsync(w.Org, Agent, ReachOf(b), "b-hush-steps", "1. Hush.", tags: ["secret"]);
-        (await ListAsync(w.MemberB)).GetProperty("hiddenCount").GetInt32().ShouldBe(0);
     }
 
     [Fact]
@@ -540,32 +513,19 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_removed_skill_is_listed_only_to_whoever_would_see_it_live()
     {
         var w = await f.SkillWorldAsync();
-        // Behind a tag rule: a skill of the shared room that a rule shows to member A alone, changed in a turn of the room's chat, removed.
-        await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
-        var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
-        var hushed = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "hush-steps", "1. Hush.", tags: ["secret"]);
-        var inTurn = await f.SeedChangeAsync(hushed.Id, SkillAuthor.Agent, thread: thread, turn: Guid.NewGuid(), callId: "c1", person: w.MemberA);
         // In another room: a skill of member B's room (A is not in it), changed by the reviewer, removed.
         var bRoom = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [Agent]);
         var bOnly = await f.SeedSkillAsync(w.Org, Agent, ReachOf(bRoom), "b-room-steps", "1. B's room.");
         var reviewed = await f.SeedChangeAsync(bOnly.Id, SkillAuthor.Reviewer);
-        foreach (var skill in new[] { hushed, bOnly }) await f.DeleteSkillAsync(skill);
+        await f.DeleteSkillAsync(bOnly);
 
-        // Member B is off the rule: neither the chat's notices nor Recent changes name the removed skill.
-        (await GetAsync(w.MemberB, $"/api/threads/{thread}/skill-changes")).ShouldBe(new Reply(200, "[]"));
-        var bChanges = (await ChangesAsync(w.MemberB)).GetRawText();
-        bChanges.ShouldNotContain("hush-steps");
-        bChanges.ShouldNotContain(inTurn.Id.ToString());
         // Member A is not in B's room: Recent changes does not name its removed skill, nor count its change.
         var aChanges = await ChangesAsync(w.MemberA);
         aChanges.GetRawText().ShouldNotContain("b-room-steps");
         aChanges.GetRawText().ShouldNotContain(reviewed.Id.ToString());
         Unread(aChanges).ShouldBe(0);
 
-        // Controls: whoever would see each one live is still shown its removal, with Undo.
-        var notices = (await OkAsync(w.MemberA, $"/api/threads/{thread}/skill-changes")).EnumerateArray().ToList();
-        notices.Select(n => (n.GetProperty("changeId").GetGuid(), n.GetProperty("canUndo").GetBoolean())).ShouldBe([(inTurn.Id, true)]);
-        Change(aChanges, inTurn.Id).GetProperty("canUndo").GetBoolean().ShouldBeTrue();
+        // Control: whoever would see it live is still shown its removal, with Undo.
         var theirs = await ChangesAsync(w.MemberB);
         Change(theirs, reviewed.Id).GetProperty("canUndo").GetBoolean().ShouldBeTrue();
         Unread(theirs).ShouldBe(1);
@@ -607,11 +567,8 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberA], [Agent]);
         var thread = await f.StartThreadAsync(w.MemberA, room);
         var said = await f.SeedMessageAsync(thread, w.MemberA, "No: backups always go in backups/\nand only the last five are kept.");
-        var tagged = await f.SeedMessageAsync(thread, w.MemberA, "Secret: the vault code is under the mat\nand nowhere else.", tags: ["secret"]);
-        await f.TagRuleAsync(w.Admin, "secret", w.MemberA);
         var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "backup-steps", "1. Back up.");
         var cites = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [said], thread: thread);
-        var citesTagged = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.PersonCorrection, evidenceMessages: [tagged], thread: thread);
         // A citation that did not count (the reviewer's own conclusion) shows no line, whoever reads it.
         var notCounted = await f.SeedChangeAsync(skill.Id, SkillAuthor.Reviewer, evidence: SkillEvidence.AgentConclusion, evidenceMessages: [said], thread: thread);
         // A cited id is a message of the version's own chat: one of another chat (A's private one, which A may read) is never shown.
@@ -631,17 +588,14 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
 
         var writer = await ChangesAsync(w.MemberA);
         Line(writer, cites.Id).ShouldBe("No: backups always go in backups/", "the first line of the cited message, for someone in the room");
-        Line(writer, citesTagged.Id).ShouldBe("Secret: the vault code is under the mat", "control: the one person on the tag's rule reads it");
         Line(writer, notCounted.Id).ShouldBeNull();
         Line(writer, citesElsewhere.Id).ShouldBeNull("a message of another chat");
         Line(writer, agentsCites.Id).ShouldBeNull("an agent's own skill has no room, so its change shows no line");
         writer.GetRawText().ShouldNotContain("blue pot");
 
-        // A member who joined after the review: in the room, and off the tag's rule.
+        // A member who joined after the review: in the room now.
         var joined = await ChangesAsync(w.MemberB);
         Line(joined, cites.Id).ShouldBe("No: backups always go in backups/", "control: a message of the room they are in now");
-        Line(joined, citesTagged.Id).ShouldBeNull("a message they may not read");
-        joined.GetRawText().ShouldNotContain("vault code");
 
         // An admin outside the room may see the agent's own skill, and reads no word of the message.
         var admin = await ChangesAsync(w.Admin);
@@ -652,8 +606,6 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var history = (await OkAsync(w.MemberB, $"/api/skills/{skill.Id}")).GetProperty("history");
         history.EnumerateArray().Single(h => h.GetProperty("changeId").GetGuid() == cites.Id).GetProperty("citedLine").GetString()
             .ShouldBe("No: backups always go in backups/");
-        history.EnumerateArray().Single(h => h.GetProperty("changeId").GetGuid() == citesTagged.Id).GetProperty("citedLine").ValueKind
-            .ShouldBe(JsonValueKind.Null);
     }
 
     [Fact]

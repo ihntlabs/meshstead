@@ -56,8 +56,8 @@ public sealed class ShareFileTool : ITool
         var title = root.TryGetProperty(TitleProperty, out var given) && given.ValueKind == JsonValueKind.String ? given.GetString() : null;
 
         var workspace = Workspaces.For(ctx);
-        async Task<ToolResult> FailAsync(string message) =>
-            ToolResult.Fail(message, await Workspaces.VisibilityAsync(workspace, services, ct));
+        Task<ToolResult> FailAsync(string message) =>
+            Task.FromResult(ToolResult.Fail(message, Visibility.Of(workspace.Scope)));
 
         var settings = services.GetRequiredService<ArtifactSettings>();
         var (sharedThisTurn, used) = await services.GetRequiredService<ChatArtifactStore>().UsageAsync(ctx.Thread.Value, ctx.Turn.Value, ct);
@@ -106,7 +106,7 @@ public sealed class ShareFileTool : ITool
             var kept = false;
             try
             {
-                var visibility = await Workspaces.VisibilityAsync(workspace, services, ct);
+                var visibility = Visibility.Of(workspace.Scope);
 
                 var shown = ArtifactTitles.Clean(title, path[(path.LastIndexOf('/') + 1)..]);
                 var result = ToolResult.Ok($"Shared as '{shown}'. It shows in the chat; don't link it.", visibility)

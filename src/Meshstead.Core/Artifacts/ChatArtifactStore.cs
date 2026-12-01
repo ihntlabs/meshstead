@@ -70,5 +70,5 @@ public sealed class ChatArtifactStore(IQuerySession session)
 
     /// <summary>Who may see <paramref name="artifact"/>, from its stored fields. A scope that can't be read is visible to nobody.</summary>
     public static Visibility VisibilityOf(ChatArtifact artifact) =>
-        RecordVisibility.From(artifact.Scope, artifact.Tags, artifact.SharedWith);
+        RecordVisibility.From(artifact.Scope, artifact.SharedWith);
 }

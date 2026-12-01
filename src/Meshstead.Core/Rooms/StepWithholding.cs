@@ -4,8 +4,7 @@ namespace Meshstead.Rooms;
 /// What of a step an audience is shown besides its calls' results. What the agent said beside its calls and what it asked
 /// them to do can carry what it had read, so a step's text and every call's arguments are withheld when a call in that
 /// step is withheld, when an earlier step of the same turn had one, or when the caller says the step itself may not be
-/// shown (the history reader: its <see cref="TurnStepRecord.SourceTags"/> are not the audience's to see). The calls stay,
-/// with no arguments, so each still pairs with its result.
+/// shown. The calls stay, with no arguments, so each still pairs with its result.
 /// </summary>
 public static class StepWithholding
 {
@@ -43,7 +42,6 @@ public static class StepWithholding
         Agent = step.Agent,
         InReplyTo = step.InReplyTo,
         Text = null,
-        SourceTags = [.. step.SourceTags],
         ReadPrivate = step.ReadPrivate,
         Provider = step.Provider,
         Version = step.Version,
@@ -56,7 +54,6 @@ public static class StepWithholding
             Outcome = c.Outcome,
             Content = c.Content,
             Scope = c.Scope,
-            Tags = [.. c.Tags],
             SharedWith = [.. c.SharedWith],
             Truncated = c.Truncated,
             Outside = c.Outside,

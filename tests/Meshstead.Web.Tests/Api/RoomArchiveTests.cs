@@ -553,7 +553,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
                 new TurnStepDecided(turn, 1, trigger, "jules", null,
-                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, [], now));
+                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, now));
             await session.SaveChangesAsync();
             return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
                 card.StandingKey, card.StandingLabel, card.TurnLabel));
@@ -629,7 +629,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
                 new TurnStepDecided(turn, 1, trigger, "jules", null,
-                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, [], now));
+                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, now));
             await session.SaveChangesAsync();
             return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
                 card.StandingKey, card.StandingLabel, card.TurnLabel));

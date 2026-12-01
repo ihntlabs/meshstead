@@ -226,9 +226,7 @@ public sealed class ListReadTool : ITool
         };
         if (others > 0)
             parts.Add(others == 1 ? "1 other list can be read by name." : $"{others.ToString(CultureInfo.InvariantCulture)} other lists can be read by name.");
-        // What is shown carries the tags of every list it shows.
-        var tags = mine.SelectMany(l => l.Tags).ToHashSet(StringComparer.Ordinal);
-        return ToolResult.Ok(string.Join("\n\n", parts), new Visibility(home, tags, new HashSet<PersonId>()));
+        return ToolResult.Ok(string.Join("\n\n", parts), Visibility.Of(home));
     }
 }
 

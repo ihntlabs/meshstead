@@ -19,7 +19,6 @@ public class LearningTranscriptTests
         string text,
         DateTimeOffset? at = null,
         bool offRecord = false,
-        string[]? tags = null,
         string? scope = null,
         Guid[]? sharedWith = null) => new()
     {
@@ -30,7 +29,6 @@ public class LearningTranscriptTests
         AuthorId = authorId,
         Text = text,
         OffRecord = offRecord,
-        Tags = [.. tags ?? []],
         Scope = scope ?? Scope.Room(new RoomId(RoomId)).ToString(),
         SharedWith = [.. sharedWith ?? []],
         At = at ?? Base.AddMinutes(version),
@@ -46,7 +44,6 @@ public class LearningTranscriptTests
             Msg(2, AuthorKind.Agent, "jules", "b"),
             Msg(3, AuthorKind.Person, PersonId.ToString(), "c", offRecord: true),
             Msg(4, AuthorKind.Job, Guid.NewGuid().ToString(), "d"),
-            Msg(5, AuthorKind.Person, PersonId.ToString(), "e", tags: ["work"]),
             Msg(6, AuthorKind.Person, PersonId.ToString(), "f", sharedWith: [OtherPersonId]),
             Msg(7, AuthorKind.Person, PersonId.ToString(), "g", at: outsideFrom),
             Msg(8, AuthorKind.Person, PersonId.ToString(), "h", at: outsideFrom.AddMinutes(1)),

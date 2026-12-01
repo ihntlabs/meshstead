@@ -77,7 +77,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     {
         var home = MemoryToolset.Home(ctx);
         var scope = services.GetRequiredService<ToolCallScope>();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.SourceTags, scope.ReadPrivate, clock.GetUtcNow(), ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.ReadPrivate, clock.GetUtcNow(), ct);
         // The chat's line for it: after the save has committed, so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
             await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
@@ -149,8 +149,7 @@ public sealed class MemorySearchTool : ITool
 
         var lines = notes.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}")
             .Concat(learned.Memories.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}"));
-        return ToolResult.Ok(string.Join("\n", lines),
-            home with { Tags = notes.SelectMany(m => m.Tags).ToHashSet(StringComparer.Ordinal) });
+        return ToolResult.Ok(string.Join("\n", lines), home);
     }
 }
 

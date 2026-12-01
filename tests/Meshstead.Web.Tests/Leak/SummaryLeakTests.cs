@@ -8,7 +8,7 @@ namespace Meshstead.Web.Tests.Leak;
 
 /// <summary>
 /// Leak suite, summaries: a summary is built from what its whole audience may see, and is used only by an
-/// audience inside that one, allowed by every tag its sources carried. Asserted with <see cref="TurnTestData.Everything"/>.
+/// audience inside that one. Asserted with <see cref="TurnTestData.Everything"/>.
 /// </summary>
 [Collection("meshstead")]
 public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
@@ -24,8 +24,6 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        await f.WorkTagRuleAsync(fam.Jeff);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
         await f.SeedMessageAsync(fam.GThread, fam.Jeff, "secret 4242", scope: $"person:{fam.Jeff}");
         var seeded = await f.SeedLongAsync(fam.GThread, fam.Jeff);
         // Room to read everything, so the secrets would be there if the audience rule let them in.
@@ -37,10 +35,7 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var summarizer = f.Model.Calls[0];
         summarizer.IsSummarizer().ShouldBeTrue();
         summarizer.Everything().ShouldContain(t => t.Contains(seeded[0]), "the summarizer read the old history");
-        summarizer.Everything().ShouldNotContain(t => t.Contains("9000"));
         summarizer.Everything().ShouldNotContain(t => t.Contains("4242"));
-        var summary = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
-        summary.SourceTags.ShouldNotContain("work");
     }
 
     [Fact]
@@ -71,26 +66,6 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_tag_rule_added_later_hides_an_older_summary()
-    {
-        var fam = await f.FamilyAsync(provider: "fake");
-        await f.SetContextWindowAsync(1_000);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["work"]);
-        await f.SeedLongAsync(fam.GThread, fam.Jeff);
-        f.Model.Script(new FakeStep("SUMMARY-OLD"), new FakeStep("answer"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("work");
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        f.Model.Script(new FakeStep("SUMMARY-NEW"), new FakeStep("answer 2"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules and then?");
-
-        f.Model.Calls.Count.ShouldBeGreaterThan(2);
-        CallsFrom(2).ShouldNotContain(t => t.Contains("SUMMARY-OLD"));
-        CallsFrom(2).ShouldNotContain(t => t.Contains("quarterly"));
-    }
-
-    [Fact]
     public async Task removing_someone_keeps_the_summary_for_those_who_remain()
     {
         var fam = await f.FamilyAsync(provider: "fake");
@@ -108,40 +83,4 @@ public class SummaryLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
     }
 
-    [Fact]
-    public async Task an_older_summary_is_used_when_the_newest_is_not_allowed()
-    {
-        var fam = await f.FamilyAsync(provider: "fake");
-        await f.SetContextWindowAsync(1_000);
-        var room = await f.CreateSharedRoomAsync(fam.Jeff, "Jeff's corner", [fam.Jeff], ["jules"]);
-        var thread = await f.StartThreadAsync(fam.Jeff, room);
-        await f.SeedLongAsync(thread, fam.Jeff);
-        f.Model.Script(new FakeStep("SUMMARY-JEFF"), new FakeStep("answer"));
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what now?");
-
-        // Amanda joins; something tagged "kids" is said, and summarised for both of them.
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
-        await f.SeedMessageAsync(thread, fam.Amanda, "the surprise party", tags: ["kids"]);
-        await f.SeedLongAsync(thread, fam.Amanda, count: 40, from: 100);
-        f.Model.Script(new FakeStep("SUMMARY-BOTH"), new FakeStep("answer 2"));
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules and then?");
-        (await f.ThreadEventsAsync(thread)).OfType<ThreadCompacted>().Last().SourceTags.ShouldContain("kids");
-
-        // "kids" is now Amanda's alone, and she leaves: Jeff may not use the newest summary, but he may use his own.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "kids", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
-        var before = f.Model.Calls.Count;
-        f.Model.Script(new FakeStep("SUMMARY-3"), new FakeStep("answer 3"));
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules and now?");
-
-        var third = CallsFrom(before);
-        third.ShouldNotContain(t => t.Contains("SUMMARY-BOTH"));
-        third.ShouldNotContain(t => t.Contains("surprise"));
-        third.ShouldContain(t => t.Contains("SUMMARY-JEFF"), "Jeff's own older summary is the one his turn may use");
-    }
 }

@@ -251,7 +251,7 @@ public static class Approvals
         await ToolSends.SendAsync(w, new ExecuteTool(threadId, record.Id, approval.Step,
             new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget, MaxResultChars: open.MaxResultChars,
-            SourceTags: ToolSends.SourceTags(record), ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
+            ReadPrivate: ToolSends.ReadPrivate(record), SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
             // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from), so
             // the tool finds its need again: skill_manage asks after outside content (outside the owner's own private chat, or for a delete),
@@ -289,7 +289,6 @@ public static class Approvals
     {
         var speaker = new PersonId(record.Speaker);
         var room = new RoomId(thread.RoomId);
-        var read = ToolSends.SourceTags(record);
         var readPrivate = ToolSends.ReadPrivate(record);
         Visibility visibility;
         if (AgentId.TryParse(record.Agent, out var agent))
@@ -297,15 +296,15 @@ public static class Approvals
             var audience = record.Audience is { } pinned ? pinned.Select(p => new PersonId(p)).ToHashSet() : [speaker];
             var ctx = new TurnContext(new OrgId(thread.OrgId), room, new ThreadId(thread.Id), speaker, audience, agent,
                 ActingAgent: null, InitiatedBy: Initiators.StoredOr(record.InitiatedBy, speaker), new TurnId(record.Id));
-            visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, read, readPrivate, org);
+            visibility = TurnOutputs.For(Visibility.Of(Scope.Room(room)), ctx, readPrivate, org);
         }
         else
         {
             // No agent to scope it to: the speaker's alone, never wider.
-            visibility = new Visibility(Scope.Person(speaker), read.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
+            visibility = Visibility.Of(Scope.Person(speaker));
         }
         return new ToolCallCompleted(record.Id, step, callId, outcome, content, visibility.Scope.ToString(),
-            [.. visibility.Tags.Order(StringComparer.Ordinal)], [.. visibility.SharedWith.Select(p => p.Value).Order()], false, now);
+            [.. visibility.SharedWith.Select(p => p.Value).Order()], false, now);
     }
 
     /// <summary>
@@ -527,13 +526,13 @@ public static class ToolApprovalNeededHandler
     private sealed record Cover(Guid By, string Mode, string Key, Guid? Rule);
 
     /// <summary>
-    /// The card the call asks for: for <paramref name="ctx"/>'s audience (who may see it), quoting what the turn has read,
+    /// The card the call asks for: for <paramref name="ctx"/>'s audience (who may see it),
     /// with the need's keys, so the card says what it may be widened to.
     /// </summary>
     private static ApprovalRequested Asked(ToolApprovalNeeded msg, TurnRecord record, OpenCall call, TurnContext ctx, TurnSettings settings,
         DateTimeOffset now) =>
         new(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
-            record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()], [.. record.SourceTags],
+            record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()],
             msg.Reason, now + settings.ApprovalLifetime, now, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel,
             msg.ReadOutside);
 }

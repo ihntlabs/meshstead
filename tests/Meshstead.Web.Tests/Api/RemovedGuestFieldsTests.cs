@@ -61,7 +61,6 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         var e = (await f.ThreadEventsAsync(w.Thread)).OfType<MessagePosted>().Where(m => m.MessageId == id).ShouldHaveSingleItem();
         (e.ThreadId, e.RoomId, e.OrgId, e.AuthorKind, e.AuthorId).ShouldBe((w.Thread, w.Room, w.Org, AuthorKind.Person, w.Owner.ToString()));
         (e.Text, e.Scope, e.TurnId).ShouldBe(("A message from before the guest flag went.", $"room:{w.Room}", (Guid?)null));
-        e.Tags.ShouldBeEmpty();
 
         await RebuildAsync<MessageRecordProjection>();
         (await f.MessagesAsync(w.Other, w.Thread)).Texts().ShouldContain("A message from before the guest flag went.");
@@ -75,7 +74,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var w = await WorldAsync();
         var asked = await f.SeedMessageAsync(w.Thread, w.Owner, "please look");
-        await AppendAsync(w.Thread, new TurnStepDecided(w.Turn, 1, asked, "jules", "Looking.", [new RequestedCall("call_1", "echo_tool", "{}")], null, [],
+        await AppendAsync(w.Thread, new TurnStepDecided(w.Turn, 1, asked, "jules", "Looking.", [new RequestedCall("call_1", "echo_tool", "{}")], null,
             DateTimeOffset.UtcNow));
         await AppendFrozenAsync(w, "tool_call_completed_guest_visible.json", "tool_call_completed", typeof(ToolCallCompleted), withTheGuestKey, "GuestVisible");
 
@@ -210,8 +209,8 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = await f.SeedMessageAsync(w.Thread, w.Owner, "please look");
         var now = DateTimeOffset.UtcNow;
         await AppendAsync(w.Thread,
-            new TurnStepDecided(w.Turn, 1, asked, "jules", "Looking.", [new RequestedCall("call_1", "echo_tool", "{}")], null, [], now),
-            new ToolCallCompleted(w.Turn, 1, "call_1", ToolOutcome.Succeeded, "The call's result.", $"room:{w.Room}", [], [], false, now));
+            new TurnStepDecided(w.Turn, 1, asked, "jules", "Looking.", [new RequestedCall("call_1", "echo_tool", "{}")], null, now),
+            new ToolCallCompleted(w.Turn, 1, "call_1", ToolOutcome.Succeeded, "The call's result.", $"room:{w.Room}", [], false, now));
         return new(TurnStepRecord.IdFor(w.Turn, 1), typeof(StepCall), [["Calls", "0", "GuestVisible"]],
             async () => string.Join("|", (await ContextAsync(w.Thread, w.Owner, w.Other)).Steps.SelectMany(s => s.Calls)
                 .Select(c => $"{c.CallId} {c.State} {c.Outcome} withheld:{c.Withheld} {c.Content}")),
@@ -221,7 +220,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task<ProjectedRow> CardRowAsync(World w)
     {
         var now = DateTimeOffset.UtcNow;
-        await AppendAsync(w.Thread, new ApprovalRequested(w.Turn, 1, "call_2", "jules", "echo_tool", "{}", w.Owner, $"room:{w.Room}", [w.Owner], [],
+        await AppendAsync(w.Thread, new ApprovalRequested(w.Turn, 1, "call_2", "jules", "echo_tool", "{}", w.Owner, $"room:{w.Room}", [w.Owner],
             "A card made for its asker alone.", now.AddHours(1), now));
         return new(w.Thread, typeof(PendingApproval), [["PendingApprovals", TurnStepRecord.CallKey(w.Turn, "call_2"), "BuiltWithGuest"]],
             async () => $"owner: {string.Join(",", await CardsAsync(w.Owner, w.Thread))}; other: {string.Join(",", await CardsAsync(w.Other, w.Thread))}",
@@ -230,7 +229,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<ProjectedRow> SummaryRowAsync(World w)
     {
-        await f.AppendSummaryAsync(w.Thread, [w.Owner], "A SUMMARY FOR THE OWNER", []);
+        await f.AppendSummaryAsync(w.Thread, [w.Owner], "A SUMMARY FOR THE OWNER");
         var id = (await f.ThreadEventsAsync(w.Thread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SummaryId;
         return new(id, typeof(ThreadSummaryRecord), [["BuiltWithGuest"]],
             async () => $"owner: {(await ContextAsync(w.Thread, w.Owner)).Summary?.Text}; wider: {(await ContextAsync(w.Thread, w.Owner, w.Other)).Summary?.Text}",
@@ -260,12 +259,10 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Owner);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { w.Owner } } }).ToUrl("/api/org/tag-rules");
+            s.Put.Json(new { everyone = true }).ToUrl("/api/admin/memory-reach");
             s.StatusCodeShouldBe(204);
         });
         (await StoredAtAsync("mt_doc_organization", w.Org, ["GuestsSeeEarlierFiles"])).ShouldBeNull("the next save writes only what the type has");
-        await using var q = f.Query();
-        (await q.LoadAsync<Organization>(w.Org)).ShouldNotBeNull().TagRules.ShouldHaveSingleItem().Tag.ShouldBe("work");
         NoLongerHas(typeof(Organization), "GuestsSeeEarlierFiles");
     }
 
@@ -285,32 +282,6 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         read.Content.ShouldContain("eggs");
         read.Content.ShouldContain("milk");
         NoLongerHas(typeof(SharedList), "WrittenWithoutGuest");
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task a_workspace_record_with_the_guest_mark_is_read_by_a_member(bool withTheGuestKey)
-    {
-        var w = await WorldAsync();
-        var key = WorkspaceKey.ForRoom(w.Room);
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.Store(new WorkspaceTaint { Id = key, Tags = ["work"] });
-            await session.SaveChangesAsync();
-        }
-        if (withTheGuestKey) await MergeAsync("mt_doc_workspacetaint", key, """{"WrittenWithoutGuest": true}""");
-        (await StoredAtAsync("mt_doc_workspacetaint", key, ["WrittenWithoutGuest"])).ShouldBe(withTheGuestKey ? "true" : null);
-        f.Sandbox.Files[key] = new() { ["plan.txt"] = "4242" };
-
-        var turn = Guid.NewGuid();
-        var read = await ExecutedAsync(new ExecuteTool(w.Thread, turn, 1, new ToolCall("c1", "read_file", JsonSerializer.Serialize(new { path = "plan.txt" })),
-            new TurnContextWire(w.Org, w.Room, w.Thread, w.Other, [w.Owner, w.Other], "jules", turn), DateTimeOffset.UtcNow.AddMinutes(1),
-            BudgetSeconds: 210, SourceTags: []));
-
-        (read.Outcome, read.Content).ShouldBe((ToolOutcome.Succeeded, "4242"));
-        read.Tags.ShouldContain("work", "the record's tags still mark what comes out of the workspace");
-        NoLongerHas(typeof(WorkspaceTaint), "WrittenWithoutGuest");
     }
 
     [Theory]
@@ -366,7 +337,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 Id = id, Tool = "write_file", StartedAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow,
                 Reply = new ToolExecuted(w.Thread, w.Turn, 1, "c1", ToolOutcome.Succeeded, "An answer kept from before the guest flags went.",
-                    $"room:{w.Room}", ["work"], [], false, [new PartOutput(w.Part, TurnPartKinds.File, 1, "File: old.txt", "{}")]),
+                    $"room:{w.Room}", [], false, [new PartOutput(w.Part, TurnPartKinds.File, 1, "File: old.txt", "{}")]),
             });
             await session.SaveChangesAsync();
         }
@@ -382,7 +353,6 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
             BudgetSeconds: 210));
 
         (again.Outcome, again.Content).ShouldBe((ToolOutcome.Succeeded, "An answer kept from before the guest flags went."));
-        again.Tags.ShouldBe(["work"]);
         again.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(w.Part);
         NoLongerHas(typeof(ToolExecuted), "GuestVisible");
         NoLongerHas(typeof(PartOutput), "WrittenWithoutGuest");

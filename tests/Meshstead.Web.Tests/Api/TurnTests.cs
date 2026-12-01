@@ -37,7 +37,6 @@ public class TurnTests(MeshsteadFixture f) : IAsyncLifetime
         reply.AuthorId.ShouldBe("jules");
         reply.Text.ShouldBe("hello there");
         reply.TurnId.ShouldBe(started.TurnId);
-        reply.Tags.ShouldBeEmpty();
         reply.SharedWith.ShouldBeEmpty();
         events.OfType<TurnCompleted>().ShouldHaveSingleItem().TurnId.ShouldBe(started.TurnId);
 

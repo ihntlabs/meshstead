@@ -12,7 +12,7 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
         if (org is null)
         {
             // Unknown org: nobody is in it, so nothing is visible.
-            return new OrgSnapshot(id, new Dictionary<PersonId, OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+            return new OrgSnapshot(id, new Dictionary<PersonId, OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>());
         }
 
         // A person whose stored role this build does not know (a removed role, or one from a later build) is not in the org: in no
@@ -33,7 +33,6 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             id,
             people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
             roomMembers,
-            org.TagRules.Select(r => r.ToRule()).ToList(),
             people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone),
             rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet(),
             org.MemoryReachEveryone);

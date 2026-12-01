@@ -286,7 +286,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         var amandasId = Room.PrivateRoomId(new PersonId(fam.Amanda), new AgentId("jules"));
         OrgSnapshot Members(IReadOnlySet<RoomId>? privateRooms) => new(new OrgId(orgId), new Dictionary<PersonId, OrgRole>(),
             new Dictionary<RoomId, IReadOnlySet<PersonId>> { [new RoomId(amandasId)] = new HashSet<PersonId> { new(fam.Amanda), new(fam.Jeff) } },
-            [], PrivateRooms: privateRooms);
+            PrivateRooms: privateRooms);
         TurnContext InAmandas(params Guid[] audience) => new(new OrgId(orgId), new RoomId(amandasId), new ThreadId(Guid.NewGuid()), new PersonId(fam.Amanda),
             audience.Select(p => new PersonId(p)).ToHashSet(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
         LearnedStore.BasicPeople(InAmandas(fam.Amanda), Members(null)).ShouldBeEmpty();
@@ -299,23 +299,6 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         gone.ShouldNotContain("Finn");
         gone.ShouldNotContain("Biscuit");
         gone.ShouldNotContain("boss");
-    }
-
-    [Fact]
-    public async Task a_note_saved_after_reading_something_tagged_is_never_basic()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
-        var orgId = await f.OrgOfAsync(fam.Jeff);
-        await f.TagRuleAsync(fam.Jeff, "jeff-mail", fam.Jeff);
-        await using (var s = f.Host.DocumentStore().LightweightSession())
-        {
-            s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"person:{fam.Jeff}", Agent = "jules", SavedBy = fam.Jeff,
-                Text = "Jeff flies to Denver on Friday.", Basic = true, Tags = ["jeff-mail"], ThreadId = fam.PJThread, At = f.Clock.GetUtcNow() });
-            await s.SaveChangesAsync();
-        }
-
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules any plans this week?");
-        f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Denver"));
     }
 
     [Fact]
@@ -369,7 +352,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 [new RoomId(g)] = new HashSet<PersonId> { new(jeff), new(amanda) },
                 [new RoomId(b)] = inB.Select(p => new PersonId(p)).ToHashSet(),
-            }, [], PrivateRooms: new HashSet<RoomId>());
+            }, PrivateRooms: new HashSet<RoomId>());
 
         LearnedStore.HomesFor(ctx, Snapshot(jeff)).ShouldBe([$"room:{b}", $"room:{g}", $"person:{jeff}"], ignoreOrder: true);
         LearnedStore.HomesFor(ctx, Snapshot(jeff, bob)).ShouldBe([$"room:{b}"]);

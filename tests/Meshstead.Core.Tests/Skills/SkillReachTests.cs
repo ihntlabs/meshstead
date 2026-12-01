@@ -63,17 +63,6 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void a_tag_rule_keeps_a_skill_from_an_audience_holding_someone_off_the_rule()
-    {
-        var skill = InRoom(Shared);
-        skill.Tags = ["work"];
-        var onlyMember = Snapshot(tagRules: [new TagRule("work", Set(Member))]);
-
-        Usable(skill, Use(Shared, Member), onlyMember).ShouldBeTrue("the control: everyone listening is on the rule");
-        Usable(skill, Use(Shared, Member, OtherMember), onlyMember).ShouldBeFalse("someone is off the rule");
-    }
-
-    [Fact]
     public void someone_who_left_the_room_no_longer_uses_its_skills()
     {
         var skill = InRoom(Shared);
@@ -127,16 +116,6 @@ public class SkillReachTests
     }
 
     [Fact]
-    public void a_note_keeps_the_same_tag_rules_as_its_skill()
-    {
-        var skill = InRoom(Shared);
-        skill.Tags = ["work"];
-        var onlyMember = Snapshot(tagRules: [new TagRule("work", Set(Member))]);
-        SkillReach.NoteUsable(skill, Use(Shared, Member), onlyMember).ShouldBeTrue("the control: the room's one on the rule, alone");
-        SkillReach.NoteUsable(skill, Use(Shared, Member, OtherMember), onlyMember).ShouldBeFalse("someone is off the rule");
-    }
-
-    [Fact]
     public void visible_asks_the_same_question_for_one_person_in_the_skills_own_room()
     {
         var skill = InRoom(Shared);
@@ -157,16 +136,14 @@ public class SkillReachTests
     public void visible_if_live_is_visible_with_the_removal_set_aside_and_nothing_else()
     {
         var skill = InRoom(Shared);
-        skill.Tags = ["work"];
-        var onlyMember = Snapshot(tagRules: [new TagRule("work", Set(Member))]);
-        SkillReach.VisibleIfLive(skill, Member, onlyMember).ShouldBeTrue("a live skill: the same as Visible");
-        SkillReach.Visible(skill, Member, onlyMember).ShouldBeTrue();
+        var org = Snapshot();
+        SkillReach.VisibleIfLive(skill, Member, org).ShouldBeTrue("a live skill: the same as Visible");
+        SkillReach.Visible(skill, Member, org).ShouldBeTrue();
 
         skill.DeletedAt = DateTimeOffset.UtcNow;
-        SkillReach.Visible(skill, Member, onlyMember).ShouldBeFalse("a removed skill is seen by no one");
-        SkillReach.VisibleIfLive(skill, Member, onlyMember).ShouldBeTrue("as if live: the person on the rule, in its room");
-        SkillReach.VisibleIfLive(skill, OtherMember, onlyMember).ShouldBeFalse("its tag rule still holds");
-        SkillReach.VisibleIfLive(skill, Admin, onlyMember).ShouldBeFalse("and its room");
+        SkillReach.Visible(skill, Member, org).ShouldBeFalse("a removed skill is seen by no one");
+        SkillReach.VisibleIfLive(skill, Member, org).ShouldBeTrue("as if live: in its room");
+        SkillReach.VisibleIfLive(skill, Admin, org).ShouldBeFalse("not in its room");
     }
 
     [Fact]

@@ -300,7 +300,7 @@ public class ParkedTurnTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approval_card_reaches_only_those_who_may_see_it_each_with_their_own_buttons()
     {
         var fam = await FamilyAsync();
-        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "my appointment is on Tuesday", tags: ["health"]);
+        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "my appointment is on Tuesday");
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await using var gus = await HubClient.ConnectAsync(f, fam.Gus);
@@ -330,13 +330,8 @@ public class ParkedTurnTests(MeshsteadFixture f) : IAsyncLifetime
         await gus.WaitForAsync((n, _) => n == "sentinel");
         gus.Received.Select(r => r.Name).ShouldBe(["sentinel"]);
 
-        // The rule comes after the card: Jeff may no longer see it, so he is not told how it ended.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
+        // Jeff leaves the room before the card is resolved, so he is not told how it ended.
+        await SetRoomAsync(fam.G, fam.Amanda);
         jeff.Clear();
 
         await DecideTrackedAsync(fam.Amanda, fam.GThread, asked, "deny");

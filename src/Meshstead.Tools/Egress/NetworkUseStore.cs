@@ -81,14 +81,11 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
         var since = now - Retention;
         var scopes = new List<string> { Scope.Person(viewer).ToString() };
         scopes.AddRange(org.RoomMembers.Where(r => r.Value.Contains(viewer)).Select(r => Scope.Room(r.Key).ToString()));
-        // The tags whose rule leaves this viewer out: rows carrying one are never read (CanSee would drop them, so this only spares the
-        // read, and a viewer whose rooms hold many rows tagged against them is not walked through all of them, 100 at a time).
-        var hidden = org.TagRules.Where(r => !r.VisibleOnlyTo.Contains(viewer)).Select(r => r.Tag).Distinct(StringComparer.Ordinal).ToList();
 
         var visible = new List<NetworkUse>();
         for (var skip = 0; visible.Count <= PageSize; skip += BatchSize)
         {
-            var batch = await ListQuery(session, org.Id.Value, since, now, scopes, hidden, skip).ToListAsync(ct);
+            var batch = await ListQuery(session, org.Id.Value, since, now, scopes, skip).ToListAsync(ct);
             visible.AddRange(batch.Where(n => CanSee(viewer, n, org)));
             if (batch.Count < BatchSize) break;
         }
@@ -96,29 +93,26 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
     }
 
     /// <summary>
-    /// One batch of the list's read: the org, the last <see cref="Retention"/> up to <paramref name="now"/>, the scope arm, and (when
-    /// there are any) not carrying a tag in <paramref name="hiddenTags"/>, newest first from <paramref name="skip"/>. A tag in a different case slips past the SQL and
-    /// <see cref="VisibilityPolicy.CanSee"/> drops it: the floor does not depend on this query.
+    /// One batch of the list's read: the org, the last <see cref="Retention"/> up to <paramref name="now"/>, and the scope arm,
+    /// newest first from <paramref name="skip"/>.
     /// </summary>
     internal static IQueryable<NetworkUse> ListQuery(IQuerySession session, Guid org, DateTimeOffset since, DateTimeOffset now,
-        IReadOnlyCollection<string> scopes, IReadOnlyCollection<string> hiddenTags, int skip)
+        IReadOnlyCollection<string> scopes, int skip)
     {
         var scopeList = scopes.ToArray();
-        var hidden = hiddenTags.ToArray();
-        var rows = session.Query<NetworkUse>()
-            .Where(n => n.OrgId == org && n.ClosedAt >= since && n.ClosedAt <= now && scopeList.Contains(n.Scope));
-        if (hidden.Length > 0) rows = rows.Where(n => !n.Tags.Any(t => hidden.Contains(t)));
-        return rows.OrderByDescending(n => n.ClosedAt).ThenBy(n => n.Id).Skip(skip).Take(BatchSize);
+        return session.Query<NetworkUse>()
+            .Where(n => n.OrgId == org && n.ClosedAt >= since && n.ClosedAt <= now && scopeList.Contains(n.Scope))
+            .OrderByDescending(n => n.ClosedAt).ThenBy(n => n.Id).Skip(skip).Take(BatchSize);
     }
 
-    /// <summary>Whether <paramref name="viewer"/> may read the row: its own label (scope and tags) through the one visibility rule. A scope that cannot be read is no one's.</summary>
+    /// <summary>Whether <paramref name="viewer"/> may read the row: its own scope through the one visibility rule. A scope that cannot be read is no one's.</summary>
     private static bool CanSee(PersonId viewer, NetworkUse row, OrgSnapshot org) =>
         Scope.TryParse(row.Scope, out var scope)
-        && VisibilityPolicy.CanSee(viewer, new Visibility(scope, row.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>()), org);
+        && VisibilityPolicy.CanSee(viewer, Visibility.Of(scope), org);
 
     /// <summary>
     /// The row for a command: the record as it is, its host as the record keeps it (a name carrying a key is null, on the row's verdict
-    /// as well as on a missing host: <see cref="EgressRow.HostHidden"/>), and the label's scope and tags. Built, not stored.
+    /// as well as on a missing host: <see cref="EgressRow.HostHidden"/>), and the label's scope. Built, not stored.
     /// </summary>
     internal static NetworkUse Of(TurnContext ctx, EgressRecord record, Visibility label, DateTimeOffset closedAt) => new()
     {
@@ -129,7 +123,6 @@ public sealed class NetworkUseStore(IDocumentStore store, TimeProvider clock, IL
         Agent = ctx.Agent.Value,
         ClosedAt = closedAt,
         Scope = label.Scope.ToString(),
-        Tags = [.. label.Tags.Order(StringComparer.Ordinal)],
         Allowed = record.Allowed,
         Refused = record.Refused,
         Up = record.Up,

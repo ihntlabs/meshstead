@@ -79,7 +79,7 @@ internal static class DownloadZip
     /// <summary>
     /// Decides the zip for <paramref name="viewer"/>: the files of each chat through <see cref="ChatArtifactStore.ListForViewerAsync"/>, the
     /// room's lists through <see cref="ListStore.InRoomForViewerAsync"/> when <paramref name="listsOf"/> is given, and the
-    /// workspace, when one is asked for, only if <see cref="Workspaces.ViewerMayReadAsync"/> allows it (a workspace the viewer may
+    /// workspace, when one is asked for, only if <see cref="Workspaces.ViewerMayRead"/> allows it (a workspace the viewer may
     /// not read is not asked of the sandbox and not mentioned).
     /// </summary>
     public static async Task<Plan> PlanAsync(IReadOnlyList<ConversationThread> chats, RoomId? listsOf, Workspace? workspace, PersonId viewer,
@@ -90,7 +90,7 @@ internal static class DownloadZip
             folders.Add(new Chat(chat.Title, await artifacts.ListForViewerAsync(chat.Id, viewer, org, ct)));
         var lists = listsOf is { } room ? await ListStore.InRoomForViewerAsync(query, room, viewer, org, ct) : [];
 
-        var readable = workspace is not null && await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct, logger);
+        var readable = workspace is not null && Workspaces.ViewerMayRead(workspace, viewer, org);
         return new Plan(folders, lists, readable ? workspace : null);
     }
 

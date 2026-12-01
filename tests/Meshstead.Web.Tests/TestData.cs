@@ -52,7 +52,7 @@ public static class TestData
         {
             var chat = (await session.LoadAsync<ConversationThread>(thread))!;
             session.Events.Append(thread,
-                new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [], [],
+                new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [],
                     DateTimeOffset.UtcNow, null, Job: new JobPost(part, owner, name)),
                 new TurnQueued(TurnIds.ForTrigger(id, agent).Value, agent, id, TurnMode.Required));
             await session.SaveChangesAsync();
@@ -73,7 +73,7 @@ public static class TestData
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
         var chat = (await session.LoadAsync<ConversationThread>(thread))!;
         session.Events.Append(thread,
-            new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [], [],
+            new MessagePosted(id, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, job.ToString(), text, $"room:{chat.RoomId}", [],
                 DateTimeOffset.UtcNow, null, Job: part is { } p ? new JobPost(p, owner, name) : null));
         await session.SaveChangesAsync();
         return id;

@@ -14,7 +14,7 @@ public class TurnAudienceBuilderTests
     private static readonly Guid Amanda = Guid.NewGuid();
     private static readonly Guid Bob = Guid.NewGuid();
     private static readonly OrgSnapshot Org = new(new OrgId(Guid.NewGuid()), new Dictionary<PersonId, OrgRole>(),
-        new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+        new Dictionary<RoomId, IReadOnlySet<PersonId>>());
 
     private static (MessageRecord Trigger, Room Room) Scene(params Guid[] people)
     {

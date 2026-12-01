@@ -103,8 +103,6 @@ public static class ExecuteToolHandler
             call.Context = ctx;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
-            // What the turn had read: a workspace the call changes takes it on.
-            call.SourceTags = cmd.SourceTags ?? [];
             // Whether it had read anything narrower than its room (a skill write is refused for it), or a result from outside (a skill
             // write then asks first).
             call.ReadPrivate = cmd.ReadPrivate;
@@ -354,7 +352,6 @@ public static class ExecuteToolHandler
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
                 Scope = final.Scope,
-                Tags = [.. final.Tags],
                 SharedWith = [.. final.SharedWith],
                 Text = kept,
                 Length = length,
@@ -507,17 +504,13 @@ public static class ExecuteToolHandler
     /// echo its arguments, and they came from that. A turn that has read something private narrows it on the way out
     /// (<see cref="NarrowedAsync"/>).
     /// </summary>
-    private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false)
-    {
-        var visibility = own with { Tags = own.Tags.Concat(cmd.SourceTags ?? []).ToHashSet(StringComparer.Ordinal) };
-        return With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], [], truncated), visibility);
-    }
+    private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false) =>
+        With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], truncated), own);
 
     /// <summary><paramref name="done"/> with <paramref name="visibility"/>. Everything else, its parts included, is kept.</summary>
     private static ToolExecuted With(ToolExecuted done, Visibility visibility) => done with
     {
         Scope = visibility.Scope.ToString(),
-        Tags = [.. visibility.Tags.Order(StringComparer.Ordinal)],
         SharedWith = [.. visibility.SharedWith.Select(p => p.Value).Order()],
     };
 
@@ -529,18 +522,18 @@ public static class ExecuteToolHandler
     private static async Task<ToolExecuted> NarrowedAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger, CancellationToken ct)
     {
         if (ContextOf(cmd) is not { } ctx || !Scope.TryParse(done.Scope, out var scope)) return done;
-        var own = new Visibility(scope, done.Tags.ToHashSet(StringComparer.Ordinal), done.SharedWith.Select(p => new PersonId(p)).ToHashSet());
+        var own = new Visibility(scope, done.SharedWith.Select(p => new PersonId(p)).ToHashSet());
         try
         {
             await using var s = scopes.CreateAsyncScope();
             var org = await s.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
-            return With(done, TurnOutputs.For(own, ctx, [], readPrivate: true, org));
+            return With(done, TurnOutputs.For(own, ctx, readPrivate: true, org));
         }
         catch (Exception e)
         {
             logger.LogError(e, "Who may see the answer of tool call {CallId} for turn {TurnId} could not be decided; it is kept from everyone",
                 cmd.Call.CallId, cmd.TurnId);
-            return With(done, TurnOutputs.Nobody(ctx, own.Tags));
+            return With(done, TurnOutputs.Nobody(ctx));
         }
     }
 

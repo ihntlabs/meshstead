@@ -238,65 +238,6 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
     }
 
-    /// <summary>
-    /// The workspace's current taint decides, not only the recorded scope: what was since given to Jeff alone is not there
-    /// for Amanda, whichever read she tries, and the sandbox is never asked.
-    /// </summary>
-    [BobcatTheory]
-    [BobcatExamples("""
-        | which          |
-        | the folder list |
-        | the file read   |
-        """)]
-    public async Task a_workspace_the_caller_may_not_read_now_is_not_there_and_the_sandbox_is_never_asked(string which)
-    {
-        // Given a family room whose turn wrote notes.txt
-        await AFamilyRoom();
-        var turn = await TheRoomTurnWrites("notes.txt", "one");
-        // And the workspace was since given something only Jeff may read
-        await TheWorkspaceIsTaintedForJeffAlone();
-        WatchSandboxReads();
-
-        // When Amanda tries the workspace's read
-        await WhenRequested($"Amanda tries {which}", _people.Amanda, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
-
-        // Then the answer is the fixed 404 problem body, and no sandbox read was made
-        ClaimEqual("the body", await Answered!.ReadAsTextAsync(), ProblemBodies.NotFound);
-        ThenNone("sandbox reads", SandboxReads());
-    }
-
-    /// <summary>A workspace record that cannot be read fails closed, whichever read was tried, and the sandbox is never asked.</summary>
-    [BobcatTheory]
-    [BobcatExamples("""
-        | which          |
-        | the folder list |
-        | the file read   |
-        """)]
-    public async Task a_workspace_whose_record_cannot_be_read_is_not_there_and_the_sandbox_is_never_asked(string which)
-    {
-        // Given a family room whose turn wrote notes.txt
-        await AFamilyRoom();
-        var turn = await TheRoomTurnWrites("notes.txt", "one");
-        // And the next read of a workspace record fails, once, as a dropped connection would
-        var failing = FailOneTaintRead.On(F.Host.DocumentStore());
-        WatchSandboxReads();
-
-        // When Jeff tries the workspace's read
-        failing.Arm();
-        await WhenRequested($"Jeff tries {which}", _people.Jeff, s => s.Get.Url(RouteOf(which, RefOf(turn))), answers: 404);
-
-        // Then the answer is the fixed 404 problem body, and no sandbox read was made. The claims gather rather than throw on
-        // purpose: the burn read below must run even when a mutation made the act answer 200, or its armed failure leaks into
-        // the next spec.
-        var body = Answered is { } answered ? await answered.ReadAsTextAsync() : null;
-        ClaimEqual("the body", body, ProblemBodies.NotFound);
-        ThenNone("sandbox reads", SandboxReads());
-        // And the one failed record read is spent: the record reads cleanly again (under a mutation that never reads it, this
-        // read is the one that fails - after consuming the armed failure - so the spec is red here and the failure cannot
-        // leak into the next spec)
-        await TheRecordReadsCleanly();
-    }
-
     // ------------------------------------------------------------- Wrong kinds and outages
 
     /// <summary>
@@ -515,31 +456,6 @@ public class WorkspacePanelFilesSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     private string RouteOf(string which, string reference) => which == "the folder list"
         ? $"/api/threads/{_people.GThread}/workspaces/{reference}/files"
         : $"/api/threads/{_people.GThread}/workspaces/{reference}/file?path=notes.txt";
-
-    /// <summary>The armed one-shot record-read failure is consumed by the act's own taint read; this read must succeed, and under
-    /// a mutation that skips the taint read it is the one that fails, keeping the armed failure inside this spec.</summary>
-    [Then("the workspace's record reads cleanly again")]
-    public async Task TheRecordReadsCleanly()
-    {
-        // Not F.Query(): its QueryCounter session logger would bypass the armed failure this read must consume (FailOneTaintRead).
-        await using var q = F.Host.DocumentStore().QuerySession();
-        var taint = await q.LoadAsync<WorkspaceTaint>(CheckpointTestData.RoomKey(_people.G));
-        Claim(taint is not null, "the workspace's record could not be read afterwards");
-    }
-
-    [Given("the workspace was since given something only Jeff may read")]
-    public async Task TheWorkspaceIsTaintedForJeffAlone()
-    {
-        await using var session = F.Host.DocumentStore().LightweightSession();
-        var org = (await session.LoadAsync<Organization>(_org)).ShouldNotBeNull();
-        org.TagRules.Add(new TagRuleDoc { Tag = "secret-project", VisibleOnlyTo = [_people.Jeff] });
-        session.Store(org);
-        var key = CheckpointTestData.RoomKey(_people.G);
-        var taint = await session.LoadAsync<WorkspaceTaint>(key) ?? new WorkspaceTaint { Id = key };
-        taint.Tags = [.. taint.Tags, "secret-project"];
-        session.Store(taint);
-        await session.SaveChangesAsync();
-    }
 
     [When("the workspace's {folder} folder is listed")]
     public async Task TheFolderIsListed(Guid person, string reference, string folder = ".")

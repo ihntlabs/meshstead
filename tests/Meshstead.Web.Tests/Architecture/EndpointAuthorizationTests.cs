@@ -94,7 +94,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/agents/{id}"] = Audience.AdminPolicy,
         ["POST /api/people"] = Audience.AdminPolicy,
         ["POST /api/people/{id}/invite"] = Audience.AdminPolicy,
-        ["PUT /api/org/tag-rules"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,

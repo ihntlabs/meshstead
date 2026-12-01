@@ -135,20 +135,6 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_tag_rule_added_later_hides_a_rooms_file()
-    {
-        var fam = await f.FamilyAsync();
-        var id = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", tags: ["work"]);
-        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(200); // control: before the rule
-
-        await f.WorkTagRuleAsync(fam.Jeff); // work: visible only to the owner
-
-        (await FetchStatusAsync(fam.Amanda, fam.GThread, id)).ShouldBe(404);
-        (await f.ListFilesAsync(fam.Amanda, fam.GThread))!.ShouldBeEmpty();
-        (await FetchStatusAsync(fam.Jeff, fam.GThread, id)).ShouldBe(200);
-    }
-
-    [Fact]
     public async Task a_person_added_later_may_fetch_when_the_rule_passes_now()
     {
         var fam = await f.FamilyAsync();
@@ -212,15 +198,13 @@ public class FileLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         await using var member = await HubClient.ConnectAsync(f, fam.Amanda);
         await member.JoinAsync(fam.GThread);
-        await f.WorkTagRuleAsync(fam.Jeff);
         var turn = await f.StartTurnWithTwoOpenCallsAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda);
         var forTheRoom = ArtifactIds.New();
         await f.ReplyWithFilesAsync(fam.GThread, turn, "c1", $"room:{fam.G}", forTheRoom);
         var ownersOwn = await f.SeedFileAsync(fam.GThread, $"person:{fam.Jeff}");
-        var work = await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", tags: ["work"]);
         await HubClient.SentinelAsync(f, fam.GThread, member);
 
-        (await f.ListFilesAsync(fam.Jeff, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([forTheRoom, ownersOwn, work]);
+        (await f.ListFilesAsync(fam.Jeff, fam.GThread))!.Select(i => i.PartIdOf()).ShouldBe([forTheRoom, ownersOwn]);
         var memberList = (await f.ListFilesAsync(fam.Amanda, fam.GThread))!;
         memberList.Select(i => i.PartIdOf()).ShouldBe([forTheRoom]);
         (await f.ListFilesAsync(fam.Gus, fam.GThread)).ShouldBeNull(); // not in the room: 404

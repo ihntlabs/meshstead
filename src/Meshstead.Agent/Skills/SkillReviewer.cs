@@ -80,7 +80,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         }
         // A description kept from outside is read with the list, so it marks what is written as the conversation's own mark does.
         run.FromOutside = !shared && (thread.ReadOutside || index.FromOutside);
-        run.Tags.UnionWith(DecideNextHandler.SourceTags(context.Messages, context.Steps, summary: null, index.Tags));
 
         // What the fixed text and the list of skills take: the conversation has what is left of half the prompt, and the rest is for the calls.
         var empty = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, "").Sum(m => m.Text.Length);
@@ -176,7 +175,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             if (read.Ok)
             {
                 run.Viewed[name] = read.Version;
-                run.Tags.UnionWith(read.Tags);
                 run.FromOutside |= read.FromOutside;
             }
             return read.Text;
@@ -192,7 +190,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         }
         var cited = evidence.Where(run.Citable.ContainsKey).Distinct().ToList();
         var write = new SkillWrite(run.Found.Use, SkillAuthor.Reviewer, Person: null, new ThreadId(run.Found.Thread.Id), Turn: null, SecretForms.ScrubText(call.CallId, held),
-            [.. run.Tags.Order(StringComparer.Ordinal)], ReadPrivate: false, ReadOutside: false,
+            ReadPrivate: false, ReadOutside: false,
             cited.Count > 0 ? SkillEvidence.PersonCorrection : SkillEvidence.AgentConclusion, [.. cited.Select(n => run.Citable[n].Id)],
             run.FromOutside, expected);
         var answer = await SkillCommands.ManageAsync(skills, write, arguments, ct);
@@ -234,7 +232,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var found = run.Found;
         await using var scope = scopes.CreateAsyncScope();
         await using var q = store.QuerySession();
-        return found.SameAs(await SkillReviewCase.LoadAsync(q, scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(), found.Thread.Id, found.Agent.Id, ct), run.Tags);
+        return found.SameAs(await SkillReviewCase.LoadAsync(q, scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>(), found.Thread.Id, found.Agent.Id, ct));
     }
 
     // The call was bought whatever the database does: its record has an id of its own, so a repeat stores it once.
@@ -297,8 +295,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         public ConversationContext Context { get; } = context;
         public IReadOnlyDictionary<int, MessageRecord> Citable { get; set; } = new Dictionary<int, MessageRecord>();
         public long UpToVersion { get; set; } = claim.UpToVersion;
-        /// <summary>The tags of everything read, which every change takes on.</summary>
-        public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
         /// <summary>The version of each skill as this review last read or wrote it, by name.</summary>
         public Dictionary<string, Guid?> Viewed { get; } = new(StringComparer.Ordinal);
         public bool FromOutside { get; set; }

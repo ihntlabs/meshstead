@@ -28,8 +28,7 @@ public class CheckpointAuthorityTests
             [Study] = [Jeff, Amanda],
             [JeffsRoom] = [Jeff],
             [AmandasRoom] = [Amanda],
-        }).ToDictionary(r => r.Key, r => (IReadOnlySet<PersonId>)r.Value.ToHashSet()),
-        []);
+        }).ToDictionary(r => r.Key, r => (IReadOnlySet<PersonId>)r.Value.ToHashSet()));
 
     private static WorkspaceCheckpoint RoomTurn(PersonId speaker, int minute = 0, RoomId? room = null, Guid? thread = null)
     {

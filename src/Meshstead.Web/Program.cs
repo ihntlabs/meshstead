@@ -259,8 +259,6 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
         opts.Schema.For<Artifact>();
-        // Written by every changing sandbox call; two at once must both leave their tags (Workspaces retries the loser).
-        opts.Schema.For<WorkspaceTaint>().UseOptimisticConcurrency(true);
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
         // an undo stamping the same record must not lose each other's write (CheckpointStore retries the loser).
         opts.Schema.For<WorkspaceCheckpoint>().Index(c => c.ThreadId).Index(c => c.Workspace).UseOptimisticConcurrency(true);

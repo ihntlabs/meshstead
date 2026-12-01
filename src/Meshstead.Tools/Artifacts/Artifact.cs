@@ -25,7 +25,6 @@ public sealed class Artifact
 
     /// <summary>In the canonical text form of a <see cref="Meshstead.Scope"/>. One that can't be read is visible to nobody.</summary>
     public string Scope { get; set; } = "";
-    public List<string> Tags { get; set; } = [];
     public List<Guid> SharedWith { get; set; } = [];
 
     /// <summary>The text kept: at most <see cref="ToolSettings.MaxArtifactChars"/> characters.</summary>

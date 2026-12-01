@@ -25,8 +25,7 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 
 /// <summary>
 /// The model decided a step: some text, some tool calls, or both. A step with no calls is the turn's
-/// last. <see cref="SourceTags"/> are every tag on the messages and step results that step's prompt
-/// contained, that is, what the turn has read. <see cref="CallsEndBy"/>, for a step that sent calls, is when the last
+/// last. <see cref="CallsEndBy"/>, for a step that sent calls, is when the last
 /// of them must have ended: <see cref="At"/> plus the start window, the longest budget among them, and a margin. The
 /// turn's lease runs at least that long (<c>TurnLease</c>). Null for a step without calls, and on every event written
 /// before it existed.
@@ -52,7 +51,6 @@ public sealed record TurnStepDecided(
     string? Text,
     List<RequestedCall> Calls,
     TokenUsage? Usage,
-    List<string> SourceTags,
     DateTimeOffset At,
     DateTimeOffset? CallsEndBy = null,
     string? UnpostedText = null,
@@ -84,7 +82,6 @@ public sealed record ToolCallCompleted(
     ToolOutcome Outcome,
     string Content,
     string Scope,
-    List<string> Tags,
     List<Guid> SharedWith,
     bool Truncated,
     DateTimeOffset At,
@@ -93,8 +90,7 @@ public sealed record ToolCallCompleted(
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
 /// <see cref="Target"/> is the scope, as text, of what the call acts on, found by the tool from its own data.
-/// <see cref="Audience"/> (who the turn spoke to when it asked) and <see cref="SourceTags"/> (every tag on what the
-/// turn had read) decide who may see the approval card.
+/// <see cref="Audience"/> (who the turn spoke to when it asked) decides who may see the approval card.
 /// <see cref="SeenUrls"/> is the call's list of addresses the turn had seen (Task 17), kept so that the approved call is sent
 /// with it; an event written before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what "allow for this turn" and "always
@@ -115,7 +111,6 @@ public sealed record ApprovalRequested(
     Guid Owner,
     string Target,
     List<Guid> Audience,
-    List<string> SourceTags,
     string Reason,
     DateTimeOffset ExpiresAt,
     DateTimeOffset At,
@@ -191,7 +186,6 @@ public sealed record ThreadCompacted(
     List<Guid> Audience,
     long UpToVersion,
     string Text,
-    List<string> SourceTags,
     TokenUsage? Usage,
     DateTimeOffset At,
     bool ReadPrivate = false) : ITurnEvent;
@@ -199,7 +193,7 @@ public sealed record ThreadCompacted(
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.
 /// <see cref="PartId"/> names it; for a file it is the artifact id. <see cref="Summary"/> is what a reader that does not know
-/// the kind or its version draws. <see cref="Scope"/>, <see cref="Tags"/> and <see cref="SharedWith"/> are the final
+/// the kind or its version draws. <see cref="Scope"/> and <see cref="SharedWith"/> are the final
 /// visibility of the result that carried it: a part is never wider than its result.
 /// <para>Versioning under Marten:</para>
 /// <list type="bullet">
@@ -225,7 +219,6 @@ public sealed record TurnPartAdded(
     string Summary,
     string DataJson,
     string Scope,
-    List<string> Tags,
     List<Guid> SharedWith,
     DateTimeOffset At) : ITurnStepEvent;
 

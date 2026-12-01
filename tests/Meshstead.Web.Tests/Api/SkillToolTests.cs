@@ -84,8 +84,6 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task saving_a_skill_puts_a_notice_in_the_turn()
     {
         var w = await f.SkillWorldAsync();
-        // What the turn read carries a tag only member A may see: member B is in the room and may not see the result.
-        await f.TagRuleAsync(w.Admin, "work", w.MemberA);
         var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
         await using var inRoom = await HubClient.ConnectAsync(f, w.MemberA);
         await using var notShown = await HubClient.ConnectAsync(f, w.MemberB);
@@ -95,8 +93,7 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = await OpenCallAsync(thread, w.MemberA, SkillTools.Manage, args, w.MemberA);
 
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout)
-            .InvokeMessageAndWaitAsync(w.SkillCall(SkillTools.Manage, args, w.Shared, [w.MemberA], thread: thread, turn: turn, callId: "c1",
-                sourceTags: ["work"]));
+            .InvokeMessageAndWaitAsync(w.SkillCall(SkillTools.Manage, args, w.Shared, [w.MemberA], thread: thread, turn: turn, callId: "c1"));
 
         var part = (await f.ThreadEventsAsync(thread)).OfType<TurnPartAdded>().ShouldHaveSingleItem();
         part.Kind.ShouldBe(TurnPartKinds.SkillChange);
@@ -107,14 +104,11 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         var skill = (await f.AllSkillsAsync()).ShouldHaveSingleItem();
         (data.ChangeId, data.SkillId, data.Name, data.Action).ShouldBe((skill.CurrentVersion, skill.Id, "deploy-checklist", SkillChangePartData.Saved));
         part.PartId.ShouldBe("sc-" + skill.CurrentVersion.ToString("N"));
-        part.Tags.ShouldContain("work");
 
         var sent = await inRoom.WaitForAsync((n, _) => n == "turnPart");
         sent.GetProperty("part").GetProperty("kind").GetString().ShouldBe("skill-change");
         sent.GetProperty("part").GetProperty("summary").GetString().ShouldBe("Saved the skill deploy-checklist");
         sent.GetProperty("part").GetProperty("data").GetProperty("action").GetString().ShouldBe("saved");
-        await HubClient.SentinelAsync(f, thread, notShown);
-        notShown.Received.Select(r => r.Name).ShouldNotContain("turnPart", "a person in the room who may not see the result is not shown its notice");
     }
 
     /// <summary>
@@ -218,10 +212,10 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task viewing_a_skill_carries_its_tags_into_the_turn()
+    public async Task viewing_a_skill_returns_its_body()
     {
         var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View]);
-        await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "garden-plan", "1. Water.", tags: ["garden"], privateTo: w.MemberA);
+        await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "garden-plan", "1. Water.", privateTo: w.MemberA);
         var thread = await f.StartThreadAsync(w.MemberA, w.PrivateA);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", SkillTools.View, """{"name":"garden-plan"}""")]), new FakeStep("done"));
 
@@ -230,7 +224,6 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         var viewed = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         viewed.Outcome.ShouldBe(ToolOutcome.Succeeded);
         viewed.Content.ShouldContain("1. Water.");
-        viewed.Tags.ShouldContain("garden");
     }
 
     [Fact]
@@ -470,7 +463,7 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread,
             new TurnStarted(turn, asker, Agent, trigger, At: now, Audience: [.. audience]),
-            new TurnStepDecided(turn, 1, trigger, Agent, null, [new RequestedCall("c1", tool, args), new RequestedCall("c2", tool, args)], null, [], now));
+            new TurnStepDecided(turn, 1, trigger, Agent, null, [new RequestedCall("c1", tool, args), new RequestedCall("c2", tool, args)], null, now));
         await session.SaveChangesAsync();
         return turn;
     }

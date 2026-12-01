@@ -44,11 +44,9 @@ public sealed class Skill
     public Guid CurrentVersion { get; set; }
     public long BodyBytes { get; set; }
     public long FilesBytes { get; set; }
-    /// <summary>The union of the source tags of every turn that wrote the skill: it only grows.</summary>
-    public List<string> Tags { get; set; } = [];
     /// <summary>
     /// Some of what the skill holds was kept from a turn that had read content from outside, with no person's approval (friction slice 2:
-    /// a save in the owner's own private chat needs no card). Like <see cref="Tags"/> it only grows, and a fork or a share carries it;
+    /// a save in the owner's own private chat needs no card). It only grows, and a fork or a share carries it;
     /// <c>skill_view</c> marks the chat that reads such a skill as having read from outside, so its words never count as the owner's own
     /// (a job asked for after reading it waits on its card). False on a skill stored before it existed: none was kept that way then.
     /// </summary>

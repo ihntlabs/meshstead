@@ -29,7 +29,7 @@ public class UsageTests(MeshsteadFixture f) : IAsyncLifetime
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(fam.PJThread, new ThreadCompacted(Guid.NewGuid(), fam.PJThread, Guid.Empty, Guid.Empty, Guid.NewGuid(), agent, [], 1,
-            "summary", [], new TokenUsage("fake", model, input, output, null), at));
+            "summary", new TokenUsage("fake", model, input, output, null), at));
         await session.SaveChangesAsync();
     }
 

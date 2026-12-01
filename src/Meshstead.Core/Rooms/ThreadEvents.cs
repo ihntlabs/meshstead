@@ -34,7 +34,6 @@ public sealed record MessagePosted(
     string AuthorId,
     string Text,
     string Scope,
-    List<string> Tags,
     List<Guid> SharedWith,
     DateTimeOffset At,
     Guid? TurnId,

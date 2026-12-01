@@ -257,14 +257,14 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, speaker, "jules", trigger, At: now, Audience: [.. audience]),
                 new TurnStepDecided(turn, 1, trigger, "jules", $"step {marker}",
-                    [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, [], now),
-                new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], [], $"why {marker}",
+                    [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, now),
+                new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], $"why {marker}",
                     now.AddHours(1), now),
-                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], 1, $"summary {marker}", [], usage, now));
+                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], 1, $"summary {marker}", usage, now));
             session.Store(new ToolRun
             {
                 Id = ToolRun.IdFor(turn, "c1"), Tool = "write_file", StartedAt = now, FinishedAt = now,
-                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], [], false),
+                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], false),
             });
             session.Store(new HiddenThread { Id = HiddenThread.IdFor(speaker, thread), PersonId = speaker, ThreadId = thread, At = now });
             await session.SaveChangesAsync();
@@ -360,7 +360,6 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var chat in chats) (await RowsAsync(chat)).ShouldAllBe(r => r.Value > 0, "each chat to delete has every kind of row");
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldNotBeNull();
             (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == roomKey)).ShouldBeGreaterThan(0);
             (await q.Query<SharedList>().CountAsync(l => l.Scope == scope)).ShouldBe(2);
             (await q.Query<RoomNotice>().CountAsync(n => n.RoomId == org.Room)).ShouldBe(1);
@@ -392,7 +391,6 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         }
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldBeNull();
             (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == roomKey || c.RoomId == org.Room)).ShouldBe(0);
             (await q.Query<SharedList>().CountAsync(l => l.Scope == scope)).ShouldBe(0);
             (await q.Query<RoomNotice>().CountAsync(n => n.RoomId == org.Room)).ShouldBe(0);
@@ -424,7 +422,6 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         Directory.Exists(FolderOf(kept.Thread)).ShouldBeTrue();
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<WorkspaceTaint>(besideKey)).ShouldNotBeNull();
             (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == besideKey)).ShouldBeGreaterThan(0);
             (await q.Query<SharedList>().CountAsync(l => l.Scope == besideScope)).ShouldBe(1);
             (await q.Query<SharedList>().CountAsync(l => l.Scope == $"person:{org.Owner}")).ShouldBe(1);
@@ -1375,7 +1372,6 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = f.Query())
         {
             (await q.Events.FetchStreamStateAsync(org.Thread)).ShouldBeNull();
-            (await q.LoadAsync<WorkspaceTaint>(roomKey)).ShouldBeNull();
         }
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
 

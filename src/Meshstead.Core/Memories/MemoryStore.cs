@@ -29,7 +29,7 @@ public enum MemorySave
 
 /// <summary>
 /// The one place memories are read and written. A turn saves, searches and recalls in one scope (<see cref="ScopeOf"/>), and uses only
-/// the memories there that everyone in its audience may see, tags included (<see cref="VisibilityPolicy.UsableFor"/>), and, of a
+/// the memories there that everyone in its audience may see (<see cref="VisibilityPolicy.UsableFor"/>), and, of a
 /// person's own, those that are its agent's or that the person gave to all their agents.
 /// </summary>
 public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSource snapshots)
@@ -54,19 +54,18 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// </summary>
     public static Scope ScopeOf(TurnContext ctx) => JobTools.InPrivateChat(ctx) ? Scope.Person(ctx.Speaker) : Scope.Room(ctx.Room);
 
-    /// <summary>Who may see <paramref name="memory"/>: its scope and its tags. A scope that can't be read is nobody's.</summary>
-    public static Visibility VisibilityOf(Memory memory) => new(
-        Scope.TryParse(memory.Scope, out var scope) ? scope : Scope.Person(new PersonId(Guid.Empty)),
-        memory.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
+    /// <summary>Who may see <paramref name="memory"/>: its scope. A scope that can't be read is nobody's.</summary>
+    public static Visibility VisibilityOf(Memory memory) => Visibility.Of(
+        Scope.TryParse(memory.Scope, out var scope) ? scope : Scope.Person(new PersonId(Guid.Empty)));
 
     /// <summary><paramref name="text"/> as it is kept: one line, trimmed.</summary>
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
     /// <summary>
     /// Saves <paramref name="text"/> in the turn's scope. <paramref name="basic"/> is the model's word; it holds only for a person's
-    /// own untagged note (their private chat), since a room's note was said in front of others and a tag guards what the turn read.
+    /// own note (their private chat), since a room's note was said in front of others.
     /// </summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, IEnumerable<string> tags, bool readPrivate, DateTimeOffset now, CancellationToken ct)
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, bool readPrivate, DateTimeOffset now, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -85,12 +84,10 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         if ((await UsableAsync(session, ctx, org, ct)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
         var key = scope.ToString();
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
-        List<string> kept = [.. tags.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
         session.Insert(new Memory
         {
             Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
-            Tags = kept,
-            Basic = basic && scope.Kind == ScopeKind.Person && !kept.Any(), ThreadId = ctx.Thread.Value,
+            Basic = basic && scope.Kind == ScopeKind.Person, ThreadId = ctx.Thread.Value,
         });
         await session.SaveChangesAsync(ct);
         return MemorySave.Saved;
@@ -160,10 +157,9 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>
-    /// Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note, untagged. A tag
-    /// is what the saving turn read under a tag rule, which a room's other people may not pass: such a note is never basic.
+    /// Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note.
     /// </summary>
-    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString() && note.Tags.Count == 0;
+    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString();
 
     /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
     public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
@@ -203,7 +199,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         string[] basic = withBasic ? [.. LearnedStore.BasicPeople(ctx, org).Select(p => Scope.Person(p).ToString())] : [];
         string[] keys = [.. homes, .. basic];
         var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(keys)).OrderByDescending(m => m.At).ToListAsync(ct);
-        // Under "Everyone here" only a note's tags still narrow it: its scope no longer does. A present person's home read only for their
+        // Under "Everyone here" its scope no longer narrows it. A present person's home read only for their
         // basic notes admits nothing else of theirs.
         return [.. all.Where(m => (homes.Contains(m.Scope) && (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
             && VisibilityPolicy.UsableFor(ctx.Audience, org.MemoryReachEveryone ? VisibilityOf(m) with { Scope = Scope.Org(ctx.Org) } : VisibilityOf(m), org))
@@ -215,7 +211,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// used in a shared room without narrowing the reply (<see cref="LearnedStore.BasicPeople"/>).
     /// </summary>
     public static bool IsBasicFor(Memory note, TurnContext ctx, OrgSnapshot org) =>
-        note.Basic && note.Tags.Count == 0 && note.Agent == ctx.Agent.Value
+        note.Basic && note.Agent == ctx.Agent.Value
         && LearnedStore.BasicPeople(ctx, org).Any(p => note.Scope == Scope.Person(p).ToString() && VisibilityPolicy.CanSee(p, VisibilityOf(note), org));
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>

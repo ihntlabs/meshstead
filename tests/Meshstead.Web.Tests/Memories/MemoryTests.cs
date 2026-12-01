@@ -95,19 +95,6 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_tagged_memory_is_not_used_where_its_tag_rule_shuts_someone_out()
-    {
-        await FamilyAsync();
-        await f.TagRuleAsync(_fam.Jeff, "work", _fam.Jeff);
-        await f.ExecutedListAsync(SharedRoom.ListCall("memory_save", Text("The launch is in May")) with { SourceTags = ["work"] });
-
-        (await SearchAsync(SharedRoom, "launch")).ShouldNotContain("May");
-        var own = await f.ExecutedListAsync(new Where(_org, _fam.G, _fam.Jeff, [_fam.Jeff]).ListCall("memory_search", Query("launch")));
-        own.Content.ShouldContain("May");
-        own.Tags.ShouldBe(["work"]);
-    }
-
-    [Fact]
     public async Task nothing_is_kept_for_a_room_the_speaker_has_left()
     {
         await FamilyAsync();

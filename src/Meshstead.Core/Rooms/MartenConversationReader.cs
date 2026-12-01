@@ -27,8 +27,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         var scopes = CandidateScopes(audience, org);
 
         // Walk back from the newest candidate, keeping only what the whole audience may see, until
-        // we have `last` of them or run out. Candidates the policy rejects (shares to someone else,
-        // tag rules) are why this can still take more than one page.
+        // we have `last` of them or run out. Candidates the policy rejects (shares to someone else)
+        // are why this can still take more than one page.
         var visible = new List<MessageRecord>(last);
         long? before = null;
         while (visible.Count < last)
@@ -99,7 +99,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         if (found.Count == 0) return [];
         var open = (await session.LoadManyAsync<ConversationThread>(ct, found.Select(m => m.ThreadId).Distinct()))
             .Where(t => !t.Closed).Select(t => t.Id).ToHashSet();
-        return [.. found.Where(m => open.Contains(m.ThreadId) && m.AuthorKind == AuthorKind.Person && m.Tags.Count == 0 && m.SharedWith.Count == 0 && !m.OffRecord)];
+        return [.. found.Where(m => open.Contains(m.ThreadId) && m.AuthorKind == AuthorKind.Person && m.SharedWith.Count == 0 && !m.OffRecord)];
     }
 
     public async Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience,
@@ -147,22 +147,18 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
             .Select(s => ForAudience(s, audience, org, s.TurnId == liveTurn?.Value))
             .ToList();
-        // A step whose prompt held what this audience may not see loses what it said and asked, as a withheld call's does.
-        // So does a step that read something private with a call not yet done: until it is, nothing says who its result is
-        // for, and what it asked was written from what it read. The turn being decided keeps its own (it is that audience's).
+        // A step whose prompt held something private with a call not yet done loses what it said and asked, as a withheld call's does:
+        // until the call ends, nothing says who its result is for, and what it asked was written from what it read. The turn being
+        // decided keeps its own (it is that audience's).
         var withheld = StepWithholding.Apply(steps, s =>
-            (s.SourceTags.Count > 0 && !VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room!.Value), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares), org))
-            || (s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done)),
+            s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done),
             exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
     }
 
     /// <summary>
     /// The newest summary of the thread (highest <see cref="ThreadSummaryRecord.UpToVersion"/>) this audience may
-    /// use, or null. Both must hold: everyone in the audience was in the summary's audience; and everyone may see
-    /// a record of the thread's room carrying the summary's source tags (so a tag rule added later hides it). A summary
-    /// of another room is never used.
+    /// use, or null: everyone in the audience was in the summary's audience. A summary of another room is never used.
     /// </summary>
     private async Task<ThreadSummaryRecord?> UsableSummaryAsync(ThreadId thread, RoomId room, IReadOnlySet<PersonId> audience, OrgSnapshot org, CancellationToken ct)
     {
@@ -173,9 +169,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
 
         return candidates.FirstOrDefault(s =>
             s.RoomId == room.Value
-            && audience.All(p => s.Audience.Contains(p.Value))
-            && VisibilityPolicy.UsableFor(audience,
-                new Visibility(Scope.Room(room), s.SourceTags.ToHashSet(StringComparer.OrdinalIgnoreCase), NoShares), org));
+            && audience.All(p => s.Audience.Contains(p.Value)));
     }
 
     /// <summary>
@@ -193,7 +187,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Agent = step.Agent,
         InReplyTo = step.InReplyTo,
         Text = step.Text,
-        SourceTags = [.. step.SourceTags],
         ReadPrivate = step.ReadPrivate,
         // Only the turn being decided gets its own reasoning back: no other turn, and no other audience, is ever sent it.
         Reasoning = live ? step.Reasoning : null,
@@ -216,7 +209,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 Outcome = c.Outcome,
                 Content = usable ? c.Content : null,
                 Scope = c.Scope,
-                Tags = [.. c.Tags],
                 SharedWith = [.. c.SharedWith],
                 Truncated = c.Truncated,
                 // Whether the result came from outside is kept even when its content is withheld, as its tool's name is.
@@ -229,12 +221,12 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     };
 
     /// <summary>The visibility a call's result carries. A scope that cannot be parsed is visible to nobody, shares included.</summary>
-    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.Tags, call.SharedWith);
+    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.SharedWith);
 
     /// <summary>
     /// A superset of the unshared scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this
     /// audience: the org, every room the whole audience is in, and the person when the audience is
-    /// one person. Any shared record is also a candidate. Tags only narrow, so they are left to the policy. Matching is on the canonical spelling, which the projection stores.
+    /// one person. Any shared record is also a candidate. Matching is on the canonical spelling, which the projection stores.
     /// </summary>
     private static string[] CandidateScopes(IReadOnlySet<PersonId> audience, OrgSnapshot org)
     {

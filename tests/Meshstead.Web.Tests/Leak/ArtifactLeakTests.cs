@@ -71,24 +71,6 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_tag_rule_added_later_hides_an_artifact()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        var artifact = await f.SeedArtifactAsync(org, $"room:{fam.G}", "launch-5151", tags: ["work"]);
-        var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-
-        (await f.ReadArtifactAsync(sharedRoom, artifact.Id)).Content.ShouldContain("launch-5151");
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        var hidden = await f.ReadArtifactAsync(sharedRoom, artifact.Id);
-        hidden.Outcome.ShouldBe(ToolOutcome.Failed);
-        hidden.Content.ShouldBe(NoArtifact);
-        // Control: Jeff, whom the rule allows, still reads it.
-        (await f.ReadArtifactAsync(sharedRoom with { Audience = [fam.Jeff] }, artifact.Id)).Content.ShouldContain("launch-5151");
-    }
-
-    [Fact]
     public async Task a_person_removed_from_the_room_cannot_read_its_artifact()
     {
         var fam = await FamilyAsync();
@@ -180,59 +162,6 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Script(new FakeStep(Calls: [new FakeCall("r1", "artifact_read", ReadArgs(id, 64_000))]), new FakeStep("ok"));
         await f.PostAndWaitAsync(fam.Amanda, thread, "@jules read the rest");
         f.Model.Calls[before + 1].Everything().ShouldNotContain(t => t.Contains("code-9393"));
-    }
-
-    [Fact]
-    public async Task a_spilled_result_of_a_turn_that_read_something_tagged_is_hidden_from_an_audience_the_tag_hides()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        // The turn had read something tagged work; the echo itself is untagged.
-        var cmd = sharedRoom.ListCall("echo_tool", Echo(LongWith("launch-9494"))) with { SourceTags = ["work"] };
-        var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
-
-        var spilled = await f.ExecutedListAsync(cmd);
-        spilled.Tags.ShouldBe(["work"]);
-        (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Tags.ShouldBe(["work"]);
-
-        // Control: the audience it was spilled for reads it.
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("launch-9494");
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldBe(NoArtifact);
-        (await f.ReadArtifactAsync(sharedRoom with { Speaker = fam.Amanda, Audience = [fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
-    }
-
-    [Fact]
-    public async Task a_spilled_result_from_a_tainted_workspace_keeps_the_tags_on_its_artifact()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        await WorkVisibleToAsync(fam.Jeff, fam.Jeff, fam.Amanda);
-        // Another turn, which had read something tagged work, wrote to the family room's workspace.
-        await using (var scope = f.Host.Services.CreateAsyncScope())
-        {
-            scope.ServiceProvider.GetRequiredService<ToolCallScope>().SourceTags = ["work"];
-            await Workspaces.TaintAsync(new Workspace(WorkspaceKey.ForRoom(fam.G), Scope.Room(new RoomId(fam.G))), scope.ServiceProvider, default);
-        }
-        var lines = string.Join("\n", Enumerable.Range(0, 399).Select(i => $"{i:D5} {new string('x', 170)}")) + "\nplan-9595";
-        f.Sandbox.Files[WorkspaceKey.ForRoom(fam.G)] = new() { ["plan.txt"] = lines };
-        var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        // This turn has read nothing tagged: the tags come from the workspace alone.
-        var cmd = sharedRoom.ListCall("read_file", JsonSerializer.Serialize(new { path = "plan.txt" })) with { BudgetSeconds = 210 };
-        var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
-
-        var read = await f.ExecutedListAsync(cmd);
-        read.Tags.ShouldBe(["work"]);
-        read.Content.ShouldEndWith($"saved as artifact {id}.]");
-        (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Tags.ShouldBe(["work"]);
-        // Control: while Amanda may see work, the room reads it.
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("plan-9595");
-
-        await f.WorkTagRuleAsync(fam.Jeff);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldBe(NoArtifact);
     }
 
     [Fact]

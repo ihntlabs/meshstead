@@ -89,7 +89,6 @@ public class RoomTests(MeshsteadFixture f) : IAsyncLifetime
         var record = (await q.Query<MessageRecord>().ToListAsync()).ShouldHaveSingleItem();
         record.AuthorId.ShouldBe(fam.Amanda.ToString());
         record.Scope.ShouldBe($"room:{fam.G}");
-        record.Tags.ShouldBeEmpty();
         record.SharedWith.ShouldBeEmpty();
     }
 

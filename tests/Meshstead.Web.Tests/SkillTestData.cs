@@ -55,7 +55,7 @@ public static class SkillTestData
     /// order skills.
     /// </summary>
     public static async Task<Skill> SeedSkillAsync(this MeshsteadFixture f, Guid org, string agent, string reach, string name, string body,
-        string description = "A test skill", string note = "", string[]? tags = null, Guid? privateTo = null,
+        string description = "A test skill", string note = "", Guid? privateTo = null,
         bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null, IReadOnlyList<SkillFile>? files = null)
     {
         files ??= [];
@@ -74,7 +74,6 @@ public static class SkillTestData
             CurrentVersion = versionId,
             BodyBytes = System.Text.Encoding.UTF8.GetByteCount(body),
             FilesBytes = files.Sum(x => (long)System.Text.Encoding.UTF8.GetByteCount(x.Text)),
-            Tags = [.. tags ?? []],
             PrivateTo = privateTo,
             Imported = imported,
             CreatedAt = at,
@@ -190,28 +189,19 @@ public static class SkillTestData
         await session.SaveChangesAsync();
     }
 
-    /// <summary>A tag rule through the API: records with <paramref name="tag"/> are visible only to <paramref name="visibleOnlyTo"/>.</summary>
-    public static async Task TagRuleAsync(this MeshsteadFixture f, Guid admin, string tag, params Guid[] visibleOnlyTo) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag, visibleOnlyTo } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     /// <summary>
     /// A call of <paramref name="tool"/> by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the
     /// speaker), as the agent module sends it, started by <paramref name="initiatedBy"/> (null: the speaker's message). <paramref name="args"/>
     /// is sent as it is when it is a string, else as its JSON.
     /// </summary>
     public static ExecuteTool SkillCall(this SkillWorld w, string tool, object args, Guid room, Guid[] audience, Guid? thread = null,
-        Guid? turn = null, string callId = "call_1", bool readPrivate = false, bool readOutside = false, List<string>? sourceTags = null,
+        Guid? turn = null, string callId = "call_1", bool readPrivate = false, bool readOutside = false,
         List<Initiator>? initiatedBy = null)
     {
         var t = turn ?? Guid.NewGuid();
         var wire = new TurnContextWire(w.Org, room, thread ?? Guid.NewGuid(), audience[0], [.. audience], SkillWorld.Agent, t, initiatedBy);
         return new ExecuteTool(wire.Thread, t, 1, new ToolCall(callId, tool, args as string ?? JsonSerializer.Serialize(args)), wire,
-            DateTimeOffset.UtcNow.AddMinutes(1), SourceTags: sourceTags, ReadPrivate: readPrivate, ReadOutside: readOutside);
+            DateTimeOffset.UtcNow.AddMinutes(1), ReadPrivate: readPrivate, ReadOutside: readOutside);
     }
 
     /// <summary>Every skill head in the store, deleted ones included.</summary>

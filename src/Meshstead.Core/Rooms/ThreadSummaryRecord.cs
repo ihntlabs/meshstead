@@ -6,7 +6,7 @@ namespace Meshstead.Rooms;
 /// <summary>
 /// A summary of a thread's older history, projected from <see cref="ThreadCompacted"/>. It was built for one
 /// audience and is read only through <see cref="IConversationReader"/>, which uses it only for an audience inside
-/// <see cref="Audience"/> and allowed by every tag in <see cref="SourceTags"/>. There is deliberately no property named
+/// <see cref="Audience"/>. There is deliberately no property named
 /// <c>Version</c>: Marten would overwrite it.
 /// </summary>
 public sealed class ThreadSummaryRecord
@@ -21,8 +21,6 @@ public sealed class ThreadSummaryRecord
     /// <summary>The thread is summarised up to and including this stream version.</summary>
     public long UpToVersion { get; set; }
     public string Text { get; set; } = "";
-    /// <summary>Every tag on what the summary was built from, the summary it folded in included.</summary>
-    public List<string> SourceTags { get; set; } = [];
     /// <summary>
     /// What it was built from held a record scoped to something other than the thread's room or org (or the summary it
     /// folded in did): a turn that reads it has read something private (<see cref="TurnOutputs"/>). False when built before it existed.
@@ -43,7 +41,6 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         Audience = [.. e.Data.Audience],
         UpToVersion = e.Data.UpToVersion,
         Text = e.Data.Text,
-        SourceTags = [.. e.Data.SourceTags],
         ReadPrivate = e.Data.ReadPrivate,
         At = e.Data.At,
     };

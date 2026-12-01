@@ -26,7 +26,7 @@ public static class ToolExecutedHandler
     {
         var now = clock.GetUtcNow();
         var completed = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, msg.Outcome, msg.Content, msg.Scope,
-            [.. msg.Tags], [.. msg.SharedWith], msg.Truncated, now, msg.Outside);
+            [.. msg.SharedWith], msg.Truncated, now, msg.Outside);
         await ToolReplies.CompleteAsync(msg.ThreadId, msg.TurnId, msg.Step, msg.CallId, _ => completed, store, writer, notifier, clock, logger, ct,
             PartsOf(msg, now));
     }
@@ -49,7 +49,7 @@ public static class ToolExecutedHandler
             var summary = p.Summary ?? "";
             if (summary.Length > MaxSummaryChars) summary = summary[..TextCuts.End(summary, MaxSummaryChars)];
             parts.Add(new TurnPartAdded(msg.TurnId, msg.Step, id, p.Kind, p.KindVersion, msg.CallId, summary, p.DataJson,
-                msg.Scope, [.. msg.Tags], [.. msg.SharedWith], now));
+                msg.Scope, [.. msg.SharedWith], now));
         }
 
         return parts;

@@ -87,7 +87,6 @@ public static class DeleteThreadHandler
             else
             {
                 cleared = workspace.Key;
-                session.Delete<WorkspaceTaint>(cleared);
                 // The workspace goes whole: its checkpoints (other chats' too) and their baselines, in one statement, in
                 // this unit of work.
                 checkpoints.DeleteCheckpointsOfWorkspace(session, cleared);

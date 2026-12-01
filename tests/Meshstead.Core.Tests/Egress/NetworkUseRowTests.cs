@@ -39,13 +39,12 @@ public class NetworkUseRowTests
         var allowed = new EgressRow("pypi.test", 443, EgressAnswer.Ok, 4, 9_000, 3_100_000, EgressEnd.CommandEnded);
         var refused = new EgressRow("192.168.1.20", 4430, EgressAnswer.No(EgressRefusal.Port, 4430), 1, 0, 0, null);
         var record = new EgressRecord(4, 1, 9_000, 3_100_000, [allowed, refused], 12);
-        var label = new Visibility(Scope.Room(Ctx.Room), new HashSet<string> { "work", "family" }, new HashSet<PersonId>());
+        var label = Visibility.Of(Scope.Room(Ctx.Room));
 
         var use = NetworkUseStore.Of(Ctx, record, label, At);
 
         (use.OrgId, use.RoomId, use.ThreadId, use.Agent, use.ClosedAt).ShouldBe((Ctx.Org.Value, Ctx.Room.Value, Ctx.Thread.Value, "jules", At));
         use.Scope.ShouldBe($"room:{Ctx.Room.Value}");
-        use.Tags.ShouldBe(["family", "work"]);
         (use.Allowed, use.Refused, use.Up, use.Down, use.More).ShouldBe((4, 1, 9_000L, 3_100_000L, 12));
         use.Rows.Select(r => $"{r.Host}:{r.Port} {r.Refusal} {r.Figure} x{r.Count} up {r.Up} down {r.Down} {r.Cut}").ShouldBe(
         [

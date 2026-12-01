@@ -309,11 +309,10 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task it_reads_only_what_the_whole_room_may_see()
     {
         var w = await WorldAsync();
-        await f.TagRuleAsync(w.Admin, "work", w.MemberA);
         var thread = await f.StartThreadAsync(w.MemberA, w.Shared);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "echo_tool", """{"text":"asked for"}""")]), new FakeStep("said to all"));
         await f.PostAndWaitAsync(w.MemberA, thread, "@helper echo it");
-        await f.SeedMessageAsync(thread, w.MemberA, "TAGGED", tags: ["work"]);
+        await f.SeedMessageAsync(thread, w.MemberA, "PRIVATE", scope: $"person:{w.MemberA}");
         await f.PostAndWaitAsync(w.MemberA, thread, "@helper thanks, do that every time");
         f.Clock.Advance(Past);
         Mark();
@@ -322,7 +321,7 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
 
         Shown.ShouldContain("said to all");
         Shown.ShouldContain("→ echo_tool {\"text\":\"asked for\"}: ok");
-        Shown.ShouldNotContain("TAGGED");
+        Shown.ShouldNotContain("PRIVATE");
     }
 
     [Theory]
@@ -428,12 +427,10 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     [Theory]
     [InlineData("joined")]
     [InlineData("closed")]
-    [InlineData("tag rule")]
     public async Task a_change_in_who_may_read_the_chat_during_a_call_ends_it_unsaved(string row)
     {
         var w = await WorldAsync();
         var thread = await ChatAsync(w.MemberA, w.Shared);
-        await f.SeedMessageAsync(thread, w.MemberA, "a tagged remark", tags: ["work"]);
         f.Clock.Advance(Past);
         Mark();
         var (reached, release) = (new TaskCompletionSource(), new TaskCompletionSource());
@@ -452,7 +449,6 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
             if (row == "closed") session.Events.Append(thread, new ThreadClosed(w.MemberA, DateTimeOffset.UtcNow));
             await session.SaveChangesAsync();
         }
-        if (row == "tag rule") await f.TagRuleAsync(w.Admin, "work", w.MemberA);
         release.SetResult();
         await running;
 

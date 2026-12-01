@@ -80,11 +80,6 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
         using (var json = JsonDocument.Parse(await rooms.ReadAsTextAsync()))
             json.RootElement.EnumerateArray().Select(e => e.GetProperty("id").GetGuid()).ShouldBe([fam.G]);
 
-        // The admin's org's settings change (a blank caller's org does not exist: a 500).
-        (await SendAsync(fam.Jeff, s => s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules")))
-            .Context.Response.StatusCode.ShouldBe(204);
-        await using (var q = f.Query()) (await q.LoadAsync<Organization>(org)).ShouldNotBeNull().TagRules.ShouldHaveSingleItem().Tag.ShouldBe("work");
-
         // A rule of the admin's org is taken back, by the admin, and its owner is told.
         var (rule, handle) = await RuleAsync(org, fam.Amanda, "room:x");
         Alba.IScenarioResult? revoked = null;
@@ -185,8 +180,6 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
                 s => s.Put.Json(new[] { fam.Jeff, fam.Amanda }).ToUrl($"/api/rooms/{archived}/people")),
             ("the owner leaving themselves out", 409, "Hand this room to someone before you leave.",
                 s => s.Put.Json(new[] { fam.Amanda }).ToUrl($"/api/rooms/{fam.G}/people")),
-            ("a tag rule with no tag", 400, "Each rule needs a tag (up to 64 characters) and a list of people.",
-                s => s.Put.Json(new[] { new { tag = " ", visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules")),
         };
         foreach (var (why, status, title, request) in rows)
         {
@@ -257,29 +250,5 @@ public class AdminCallerTests(MeshsteadFixture f) : IAsyncLifetime
         root.ShouldBeAssignableTo<JasperFx.ConcurrencyException>(root.GetType().FullName);
         (await RuleEventsAsync(rule)).Select(e => e.GetType()).ShouldBe([typeof(StandingApprovalCreated), typeof(StandingApprovalRevoked)],
             "created, then the owner's revoke; the admin's never landed");
-    }
-
-    /// <summary>
-    /// The tag rules' <c>Validate</c> reads only the body, and is declared before the <c>LoadAsync</c> that reads the org (plan
-    /// 2026-11-16, Task 1.3's exception to template note 18): Wolverine runs a class's before-methods in declaration order, so a bad
-    /// body is refused before the org is read, as it was when the org was read in the method. Read from the chain Wolverine built.
-    /// </summary>
-    [Fact]
-    public async Task the_tag_rules_check_the_body_before_reading_the_org()
-    {
-        var chain = f.Host.Services.GetServices<EndpointDataSource>().SelectMany(s => s.Endpoints)
-            .Select(e => e.Metadata.GetMetadata<HttpChain>())
-            .First(c => c?.Method.HandlerType == typeof(PutTagRulesEndpoint))!;
-        var woven = chain.Middleware.OfType<MethodCall>().Where(m => m.HandlerType == typeof(PutTagRulesEndpoint)).Select(m => m.Method.Name).ToList();
-        woven.ShouldBe(["Validate", "LoadAsync"], "the body's check, then the org");
-
-        var fam = await f.FamilyAsync();
-        var bad = await SendAsync(fam.Jeff, s => s.Put.Json(new[] { new { tag = new string('t', 65), visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules"));
-        bad.Context.Response.StatusCode.ShouldBe(400);
-        // Control: a good body is stored on the admin's org.
-        (await SendAsync(fam.Jeff, s => s.Put.Json(new[] { new { tag = "Work", visibleOnlyTo = new[] { fam.Jeff } } }).ToUrl("/api/org/tag-rules")))
-            .Context.Response.StatusCode.ShouldBe(204);
-        await using var q = f.Query();
-        (await q.LoadAsync<Organization>(await f.OrgOfAsync(fam.Jeff))).ShouldNotBeNull().TagRules.Single().Tag.ShouldBe("work");
     }
 }
