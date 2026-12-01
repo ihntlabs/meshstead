@@ -700,8 +700,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         Tools.Files.Unwritten = [1];
         Tools.Files.Content = "0123456789";
 
-        // A turn that read something private: narrowed on the way out, on the spilled path.
-        var reply = await ExecutedAsync(Call("file_tool") with { ReadPrivate = true });
+        var reply = await ExecutedAsync(Call("file_tool"));
 
         reply.Truncated.ShouldBeTrue();
         reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
@@ -710,19 +709,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         artifact.Text.ShouldBe("0123456789\n" + NotShown("lost.txt", "its bytes were not found"));
         artifact.Scope.ShouldBe(reply.Scope);
-        reply.Scope.ShouldNotBe(RoomScope);
-    }
-
-    [Fact]
-    public async Task a_narrowed_result_keeps_its_parts()
-    {
-        Tools.Files.Files = [(Text("kept"), "kept.txt")];
-
-        var reply = await ExecutedAsync(Call("file_tool") with { ReadPrivate = true });
-
-        reply.Scope.ShouldNotBe(RoomScope);
-        reply.Truncated.ShouldBeFalse();
-        reply.Parts.ShouldNotBeNull().ShouldHaveSingleItem().PartId.ShouldBe(Tools.Files.Ids[0]);
+        reply.Scope.ShouldBe(RoomScope);
     }
 
     private async Task<string> StoreAsync(Guid thread, string text)

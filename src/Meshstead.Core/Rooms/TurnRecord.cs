@@ -55,11 +55,6 @@ public sealed class TurnRecord
     /// <summary>Times the turn summarised the thread's older history.</summary>
     public int Compactions { get; set; }
     /// <summary>
-    /// Whether any step has read a record scoped to something other than the turn's room or org
-    /// (<see cref="TurnStepDecided.ReadPrivate"/>): from then on what the turn puts out is only for its audience.
-    /// </summary>
-    public bool ReadPrivate { get; set; }
-    /// <summary>
     /// Who the turn speaks to: the room's people when it started (<see cref="TurnStarted.Audience"/>). Null for a turn
     /// started before audiences were pinned, which speaks to the room as it is at each step.
     /// </summary>
@@ -153,7 +148,6 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.ProviderCalls++;
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
-                snapshot.ReadPrivate |= d.ReadPrivate;
                 break;
             case TurnStepRetried r:
                 snapshot.LastActivityAt = r.At;

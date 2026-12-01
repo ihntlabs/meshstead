@@ -410,25 +410,6 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_deleted_private_chats_fact_still_narrows_under_everyone_here()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
-        var orgId = await f.OrgOfAsync(fam.Jeff);
-        var b = await f.CreateSharedRoomAsync(fam.Jeff, "B", [fam.Jeff], ["jules"]);
-        var bThread = await f.StartThreadAsync(fam.Jeff, b);
-        var pjMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I am planning a surprise party.");
-        await StoreLearnedAsync(new LearnedMemory { OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
-            Text = "Jeff is planning a surprise party.", Sources = [pjMsg], About = fam.Jeff, At = f.Clock.GetUtcNow() });
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new { everyone = true }).ToUrl("/api/admin/memory-reach"); s.StatusCodeShouldBe(204); });
-        await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ =>
-            f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/threads/{fam.PJThread}"); s.StatusCodeShouldBe(202); })));
-
-        await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules any plans?");
-        f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Jeff is planning a surprise party."));
-        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"person:{fam.Jeff}", "its audience is still Jeff alone");
-    }
-
-    [Fact]
     public async Task forgetting_a_head_or_middle_replacement_relinks_predecessors()
     {
         var fam = await f.FamilyAsync();

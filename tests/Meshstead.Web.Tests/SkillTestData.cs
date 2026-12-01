@@ -195,13 +195,13 @@ public static class SkillTestData
     /// is sent as it is when it is a string, else as its JSON.
     /// </summary>
     public static ExecuteTool SkillCall(this SkillWorld w, string tool, object args, Guid room, Guid[] audience, Guid? thread = null,
-        Guid? turn = null, string callId = "call_1", bool readPrivate = false, bool readOutside = false,
+        Guid? turn = null, string callId = "call_1", bool readOutside = false,
         List<Initiator>? initiatedBy = null)
     {
         var t = turn ?? Guid.NewGuid();
         var wire = new TurnContextWire(w.Org, room, thread ?? Guid.NewGuid(), audience[0], [.. audience], SkillWorld.Agent, t, initiatedBy);
         return new ExecuteTool(wire.Thread, t, 1, new ToolCall(callId, tool, args as string ?? JsonSerializer.Serialize(args)), wire,
-            DateTimeOffset.UtcNow.AddMinutes(1), ReadPrivate: readPrivate, ReadOutside: readOutside);
+            DateTimeOffset.UtcNow.AddMinutes(1), ReadOutside: readOutside);
     }
 
     /// <summary>Every skill head in the store, deleted ones included.</summary>

@@ -30,15 +30,12 @@ public sealed class SkillManageTool : ITool
     /// speaker's own message in their private chat (<see cref="JobTools.InPrivateChatBySpeaker"/>) and not a delete: only their own words
     /// are there to keep, so it is kept with its notice. A shared room, another person's message, an agent's turn and a job's run still
     /// ask. The card is the speaker's (only they approve; they or an admin may deny), and it offers no "for this reply" and no "always": a
-    /// person sees every such change before it is kept. Nobody is asked about a call the store refuses whatever a person says: one whose
-    /// arguments won't do, or one from a turn that read something private outside the speaker's own private room (Ruling 1). It
-    /// runs, and fails with the store's own sentence, its result narrowed as any such refusal's is.
+    /// person sees every such change before it is kept.
     /// </summary>
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var scope = services.GetRequiredService<ToolCallScope>();
-        var refusedAnyway = SkillUse.Of(ctx).RefusesPrivateRead(scope.ReadPrivate);
-        var reason = Asks(call, ctx, scope) && !refusedAnyway ? SkillCommands.CardReason(call.ArgumentsJson) : null;
+        var reason = Asks(call, ctx, scope) ? SkillCommands.CardReason(call.ArgumentsJson) : null;
         return Task.FromResult(reason is null ? null : new ApprovalNeed(reason, Scope.Person(ctx.Speaker)));
     }
 
@@ -47,10 +44,10 @@ public sealed class SkillManageTool : ITool
         var scope = services.GetRequiredService<ToolCallScope>();
         var asks = Asks(call, ctx, scope);
         // A person approved this call on its card after seeing it, or it needed none: what the turn read from outside no longer refuses
-        // it. Every other rule of the store (the room, what the turn read privately, the arguments, the name, the limits) still applies.
+        // it. Every other rule of the store (the room, the arguments, the name, the limits) still applies.
         // Kept with no card after outside content: the version and the skill are marked, so a later view of it marks its chat (I1c).
         var write = new SkillWrite(SkillUse.Of(ctx), SkillAuthor.Agent, ctx.Speaker, ctx.Thread, ctx.Turn, call.CallId,
-            scope.ReadPrivate, asks && !scope.Approved, FromOutside: scope.ReadOutside && !asks);
+            asks && !scope.Approved, FromOutside: scope.ReadOutside && !asks);
         var answer = await SkillCommands.ManageAsync(services.GetRequiredService<SkillStore>(), write, call.ArgumentsJson, ct);
         // Kept with no card after outside content: the answer says so, so the agent tells the person.
         if (answer.Ok && scope.ReadOutside && !asks) answer = answer with { Text = answer.Text + KeptAfterOutside };

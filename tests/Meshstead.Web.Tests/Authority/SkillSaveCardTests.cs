@@ -228,9 +228,8 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// Nobody is asked about a change the store refuses whatever a person says (Review 1, I1, I3, M6): a turn that read something
-    /// private, in a shared room (the card would show its arguments to the whole audience, and a yes could never save it), or
-    /// arguments the store's own checks refuse. The call runs and fails with the store's sentence.
+    /// Nobody is asked about a change the store refuses whatever a person says (Review 1, I1, I3, M6): arguments the store's
+    /// own checks refuse. The call runs and fails with the store's sentence.
     /// </summary>
     [Fact]
     public async Task a_call_the_store_refuses_anyway_asks_nobody()
@@ -241,8 +240,6 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
 
         (string Row, ExecuteTool Call, string Sentence)[] rows =
         [
-            ("a private read in a shared room",
-                w.SkillCall(SkillTools.Manage, Create("from-private"), w.Shared, shared, callId: "c1", readPrivate: true, readOutside: true), SkillCopy.ReadPrivate),
             ("a name that breaks the rule",
                 w.SkillCall(SkillTools.Manage, Create("Not A Name"), w.Shared, shared, callId: "c2", readOutside: true), SkillCopy.NameRule),
             ("a new name that breaks the rule",
@@ -258,9 +255,9 @@ public class SkillSaveCardTests(MeshsteadFixture f) : IAsyncLifetime
         }
         (await f.AllSkillVersionsAsync()).Count.ShouldBe(1, "only the seeded version");
 
-        // Control: a private read in the speaker's own private room is theirs to keep there, so that save is kept, and with no card there.
+        // Control: in the speaker's own private room, saving after outside content needs no card.
         var own = await f.ExecuteListAsync(w.SkillCall(SkillTools.Manage, Create("from-private"), w.PrivateA, [w.MemberA], callId: "c5",
-            readPrivate: true, readOutside: true));
+            readOutside: true));
         own.ShouldBeOfType<ToolExecuted>().Outcome.ShouldBe(ToolOutcome.Succeeded);
         (await f.AllSkillsAsync()).Select(s => s.Name).Order().ShouldBe(["from-private", "tidy-up"]);
     }

@@ -93,14 +93,12 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        // Private chat PJ turn: gets both Jeff's own and G's room memory, and step.ReadPrivate = true (G is narrower than PJ).
+        // Private chat PJ turn: gets both Jeff's own and G's room memory.
         var pjFresh = await f.StartThreadAsync(fam.Jeff, fam.PJ, "Deploy ask");
         await f.PostAndWaitAsync(fam.Jeff, pjFresh, "When do we deploy?");
         var pjCall = f.Model.Calls[^1];
         pjCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Jeff deploys appsvr2 over SSH."));
         pjCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Room G deploys Postgres 16 weekly."));
-
-        (await f.ThreadEventsAsync(pjFresh)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeTrue();
 
         // A job's turn in Jeff's private room gets the same:
         var job = new Job
@@ -208,14 +206,13 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
 
-        // B's only person is Jeff, who is in G: B is given G's fact and jules's G note, not scout's, and is not narrowed.
+        // B's only person is Jeff, who is in G: B is given G's fact and jules's G note, not scout's.
         await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules what do you know about the team and the plants?");
         var bCall = f.Model.Calls[^1];
         bCall.ShouldContain(m => m.Text.Contains("The team ships on Fridays."));
         bCall.ShouldContain(m => m.Text.Contains("Standup is at 9."));
         bCall.ShouldNotContain(m => m.Text.Contains("Scout note ZQX."));
-        (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse();
-        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"room:{b}", "another room's memory does not narrow the reply");
+        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"room:{b}");
 
         // C has Bob, who is not in G: nothing of G's. G has Amanda and Gus, who are not in B: nothing of B's.
         await f.PostAndWaitAsync(fam.Jeff, cThread, "@jules what do you know about the team?");
@@ -223,7 +220,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules who waters the plants?");
         f.Model.Calls[^1].ShouldNotContain(m => m.Text.Contains("Jeff waters the plants."));
 
-        // Jeff's private fact reaches B, where he is the only person, and narrows what B is given back.
+        // Jeff's private fact reaches B, where he is the only person, and outputs stay scoped to B.
         var pjMsg = await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "I am planning a surprise party.");
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
@@ -233,11 +230,10 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         }
         await f.PostAndWaitAsync(fam.Jeff, bThread, "@jules any plans?");
         f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Jeff is planning a surprise party."));
-        (await f.ThreadEventsAsync(bThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeTrue();
-        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"person:{fam.Jeff}", "a person's own memory narrows the reply to them");
+        (await f.AgentMessagesAsync(bThread)).Last().Scope.ShouldBe($"room:{b}", "a room reply belongs to its room");
         var found = await f.ExecutedListAsync(new Where(orgId, b, fam.Jeff, [fam.Jeff]).ListCall(MemoryTools.Search, JsonSerializer.Serialize(new { query = "party" })));
         found.Content.ShouldContain("surprise party");
-        found.Scope.ShouldBe($"person:{fam.Jeff}", "a search that finds a private fact is narrowed to its person");
+        found.Scope.ShouldBe($"room:{b}", "a search in a room belongs to its room");
     }
 
     [Fact]
@@ -266,7 +262,6 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         call.ShouldContain(m => m.Text.Contains("Jeff: Finn turns 4 in December."));
         call.ShouldContain(m => m.Text.Contains("Jeff's dog is Biscuit."));
         call.ShouldNotContain(m => m.Text.Contains("tired of his boss"));
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse();
 
         var inG = new Where(orgId, fam.G, fam.Amanda, [fam.Jeff, fam.Amanda]);
         async Task<string> SearchAsync(Where where) =>

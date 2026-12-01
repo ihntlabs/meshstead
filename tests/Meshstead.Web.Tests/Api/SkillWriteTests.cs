@@ -22,7 +22,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A write by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the speaker).</summary>
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1");
 
     /// <summary>The host's store, or one built in the same scope with <paramref name="bundled"/> skills (the host ships none yet).</summary>
     private async Task<T> WithStoreAsync<T>(Func<SkillStore, Task<T>> act, IBundledSkills? bundled = null)
@@ -257,35 +257,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_turn_that_read_private_material_in_a_shared_room_saves_no_skill()
-    {
-        var w = await f.SkillWorldAsync();
-
-        var shared = await CreateAsync(Write(w, w.Shared, w.MemberA, w.MemberB) with { ReadPrivate = true }, "deploy-checks");
-        shared.Result.ShouldBe(SkillResult.Refused);
-        shared.Message.ShouldBe(SkillCopy.ReadPrivate);
-        (await SkillsAsync()).ShouldBeEmpty();
-
-        // Control: in the speaker's own private room, what the turn read is theirs.
-        var own = await CreateAsync(Write(w, w.PrivateA, w.MemberA) with { ReadPrivate = true }, "deploy-checks");
-        own.Result.ShouldBe(SkillResult.Done, own.Message);
-        own.Skill!.PrivateTo.ShouldBe(w.MemberA);
-
-        // A private room heard by two is not one person's: the second is put in the room straight in the store, so only the
-        // audience-of-one test can refuse it (the room check passes).
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var room = (await session.LoadAsync<Room>(w.PrivateB))!;
-            room.People.Add(w.MemberA);
-            session.Store(room);
-            await session.SaveChangesAsync();
-        }
-        var heardByTwo = await CreateAsync(Write(w, w.PrivateB, w.MemberB, w.MemberA) with { ReadPrivate = true }, "backup-steps");
-        heardByTwo.Result.ShouldBe(SkillResult.Refused);
-        heardByTwo.Message.ShouldBe(SkillCopy.ReadPrivate);
-    }
-
-    [Fact]
     public async Task every_change_keeps_who_made_it_from_which_conversation_and_what_was_there_before()
     {
         var w = await f.SkillWorldAsync();
@@ -293,7 +264,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var created = await CreateAsync(first, "deploy-checks", body: "1. Build.");
 
         var second = new SkillWrite(Use(w.Org, Agent, w.Shared, w.MemberA, w.MemberB), SkillAuthor.Reviewer, new PersonId(w.MemberB),
-            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2", ReadPrivate: false);
+            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2");
         await PatchBodyAsync(second, "deploy-checks", "1. Build.\n2. Test.");
 
         var versions = await VersionsAsync(created.Skill!.Id);
@@ -514,7 +485,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
 
     public static TheoryData<string> Refusals() => new(
         "not-found", "exists", "name", "description", "body", "files-bytes", "files-count", "skills", "path", "text", "find-none",
-        "find-many", "read-private", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
+        "find-many", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
         "needs-remove-file", "needs-split", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
         "no-such-file", "view-no-such-file", "view-not-found", "changed", "outside", "lone-surrogate", "view-lone-surrogate", "note",
         "note-text", "patch-no-change", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
@@ -587,11 +558,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "find-many":
                 json = """{"action":"patch","name":"deploy-checks","find":"Run the step.","replace":"x"}""";
                 expected = "\"find\" matches 2 places; give more of the text around it.";
-                break;
-            case "read-private":
-                write = Write(w, w.Shared, w.MemberA, w.MemberB) with { ReadPrivate = true };
-                json = """{"action":"create","name":"new-steps","description":"d","body":"b"}""";
-                expected = "This turn read something that isn't this conversation's, so it can't save a skill here. Tell the person what you would have saved, and go on with the task.";
                 break;
             case "shared-elsewhere":
                 json = """{"action":"delete","name":"shared-checks"}""";

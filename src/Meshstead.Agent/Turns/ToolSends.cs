@@ -26,9 +26,6 @@ public static class ToolSends
         else await w.Outbox.PublishAsync(message);
     }
 
-    /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
-    public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;
-
     /// <summary>
     /// Whether the turn has read content from outside (<see cref="ExecuteTool.ReadOutside"/>, skills plan Ruling 25): a
     /// step of this turn (<paramref name="turn"/>; an earlier turn's never counts) holds a result that came from outside

@@ -76,8 +76,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var home = MemoryToolset.Home(ctx);
-        var scope = services.GetRequiredService<ToolCallScope>();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), scope.ReadPrivate, clock.GetUtcNow(), ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), clock.GetUtcNow(), ct);
         // The chat's line for it: after the save has committed, so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
             await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
@@ -89,8 +88,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
             MemorySave.Full => ToolResult.Fail(home.Scope.Kind == ScopeKind.Person
                 ? "There are too many memories here. Forget some in Settings, Memory." : "There are too many memories here. Forget some first.", home),
             MemorySave.NotHere => ToolResult.Fail("This can't be remembered here any more.", home),
-            MemorySave.OffRecord => ToolResult.Fail(MemoryStore.OffRecordRefusal, home),
-            _ => ToolResult.Fail("This reply read something private, so it can't be remembered for the whole room.", home),
+            _ => ToolResult.Fail(MemoryStore.OffRecordRefusal, home),
         };
     }
 
@@ -138,13 +136,7 @@ public sealed class MemorySearchTool : ITool
         // Notes after the wait too, as recall reads them, so both follow the same membership.
         var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct);
 
-        // A result holding a person's own memory, found in a shared room, is that person's alone: kept in the room's history,
-        // a later member would read it.
-        // A basic memory of a person present does not narrow it: theirs to have said anywhere they are.
-        var home = notes.Any(m => !MemoryStore.IsBasicFor(m, ctx, org) && LearnedStore.Narrows(m.Scope, ctx, org.MemoryReachEveryone))
-            || learned.Memories.Any(m => LearnedStore.Narrows(m, ctx, org))
-            ? Visibility.Of(Scope.Person(ctx.Speaker))
-            : MemoryToolset.Home(ctx);
+        var home = MemoryToolset.Home(ctx);
         if (notes.Count == 0 && learned.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
 
         var lines = notes.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}")

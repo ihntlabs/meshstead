@@ -530,36 +530,6 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         artifact.Title.ShouldBe("notes.txt");
     }
 
-    [Fact]
-    public async Task a_part_carries_its_results_final_visibility()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["file_tool"]);
-        f.Tools.Files.Files = [(System.Text.Encoding.UTF8.GetBytes("for us"), "ours.txt")];
-        // Step 1 reads something that is the speaker's, shared with the room's other person: the turn has read privately.
-        // Step 2's tool says the room may see its file; the result, and so its part, is narrowed to the two of them.
-        f.Model.Script(
-            Calling(new FakeCall("c1", "file_tool", """{"private":true}""")),
-            Calling(new FakeCall("c2", "file_tool", "{}")),
-            new FakeStep("done"));
-
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules make us a file");
-
-        var events = await f.ThreadEventsAsync(fam.GThread);
-        var completed = events.OfType<ToolCallCompleted>().Single(e => e.CallId == "c2");
-        completed.Scope.ShouldBe($"person:{fam.Jeff}");
-        completed.SharedWith.ShouldBe([fam.Amanda]);
-
-        var part = events.OfType<TurnPartAdded>().ShouldHaveSingleItem();
-        part.CallId.ShouldBe("c2");
-        part.Scope.ShouldNotBe($"room:{fam.G}");
-        part.Scope.ShouldBe(completed.Scope);
-        part.SharedWith.ShouldBe(completed.SharedWith);
-
-        var artifact = (await LoadAsync(part.PartId)).ShouldNotBeNull();
-        artifact.Scope.ShouldBe($"person:{fam.Jeff}");
-        artifact.SharedWith.ShouldBe([fam.Amanda]);
-    }
-
     /// <summary>A running turn whose step 1 asked for two calls, so that one reply leaves it running.</summary>
     private async Task<(Seeded S, Guid Turn)> RunningTurnAsync()
     {

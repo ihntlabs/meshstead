@@ -63,9 +63,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
         run.Entry = agent;
         var shared = use.PrivatePerson is null;
-        var readPrivate = DecideNextHandler.ReadPrivate(context.Messages, context.Steps, use.Room!.Value, use.Org)
-            || context.Steps.Any(s => s.ReadPrivate && StepWithholding.Speaks(s));
-        if (use.RefusesPrivateRead(readPrivate)) return SkillReview.ReadPrivate;
 
         var held = await HeldAsync(ct);
 
@@ -190,7 +187,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         }
         var cited = evidence.Where(run.Citable.ContainsKey).Distinct().ToList();
         var write = new SkillWrite(run.Found.Use, SkillAuthor.Reviewer, Person: null, new ThreadId(run.Found.Thread.Id), Turn: null, SecretForms.ScrubText(call.CallId, held),
-            ReadPrivate: false, ReadOutside: false,
+            ReadOutside: false,
             cited.Count > 0 ? SkillEvidence.PersonCorrection : SkillEvidence.AgentConclusion, [.. cited.Select(n => run.Citable[n].Id)],
             run.FromOutside, expected);
         var answer = await SkillCommands.ManageAsync(skills, write, arguments, ct);

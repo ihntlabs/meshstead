@@ -21,11 +21,6 @@ public sealed class ThreadSummaryRecord
     /// <summary>The thread is summarised up to and including this stream version.</summary>
     public long UpToVersion { get; set; }
     public string Text { get; set; } = "";
-    /// <summary>
-    /// What it was built from held a record scoped to something other than the thread's room or org (or the summary it
-    /// folded in did): a turn that reads it has read something private (<see cref="TurnOutputs"/>). False when built before it existed.
-    /// </summary>
-    public bool ReadPrivate { get; set; }
     public DateTimeOffset At { get; set; }
 }
 
@@ -41,7 +36,6 @@ public sealed partial class ThreadSummaryRecordProjection : EventProjection
         Audience = [.. e.Data.Audience],
         UpToVersion = e.Data.UpToVersion,
         Text = e.Data.Text,
-        ReadPrivate = e.Data.ReadPrivate,
         At = e.Data.At,
     };
 }

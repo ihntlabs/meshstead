@@ -56,7 +56,6 @@ public class MemoryReachTests(MeshsteadFixture f) : IAsyncLifetime
 
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules when is the anniversary?");
         f.Model.Calls[^1].ShouldContain(m => m.Text.Contains("Amanda's anniversary is in June."));
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Last().ReadPrivate.ShouldBeFalse("nothing is private because of memory");
 
         await SetReachAsync(fam.Jeff, everyone: false);
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "@jules when is the anniversary?");

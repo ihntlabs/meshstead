@@ -108,17 +108,6 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task something_private_is_not_saved_for_a_whole_room()
-    {
-        await FamilyAsync();
-
-        var reply = await f.ExecutedListAsync(SharedRoom.ListCall("memory_save", Text("Jeff's salary")) with { ReadPrivate = true });
-
-        reply.Outcome.ShouldBe(ToolOutcome.Failed);
-        (await SearchAsync(SharedRoom, "salary")).ShouldNotContain("Jeff's salary");
-    }
-
-    [Fact]
     public async Task after_a_web_page_a_save_waits_for_the_person()
     {
         await FamilyAsync();

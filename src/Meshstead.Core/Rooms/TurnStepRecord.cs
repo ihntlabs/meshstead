@@ -54,11 +54,6 @@ public sealed class TurnStepRecord
     /// <summary>The message the turn was answering.</summary>
     public Guid InReplyTo { get; set; }
     public string? Text { get; set; }
-    /// <summary>
-    /// The step's prompt held a record scoped to something other than its room or org
-    /// (<see cref="TurnStepDecided.ReadPrivate"/>): what it said may carry it. False on a record projected before it existed.
-    /// </summary>
-    public bool ReadPrivate { get; set; }
     public List<StepCall> Calls { get; set; } = [];
     /// <summary>The step's reasoning (<see cref="TurnStepDecided.Reasoning"/>): for the same turn's later steps only.</summary>
     public string? Reasoning { get; set; }
@@ -104,7 +99,6 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                     Agent = d.Agent,
                     InReplyTo = d.InReplyTo,
                     Text = d.Text,
-                    ReadPrivate = d.ReadPrivate,
                     Reasoning = d.Reasoning,
                     ReasoningItems = d.ReasoningItems is null ? null : [.. d.ReasoningItems],
                     ReasoningSource = d.ReasoningSource,

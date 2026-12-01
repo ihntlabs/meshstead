@@ -11,9 +11,7 @@ namespace Meshstead.Web.Tests.Leak;
 
 /// <summary>
 /// Leak suite, artifacts: an artifact is read only when everyone the turn speaks to may see it, judged against the org
-/// as it is now; one they may not, one from another org and one that isn't there all answer the same. A spilled
-/// result's artifact carries the result's final visibility: the tags of what its turn had read and, after a private
-/// read, only the audience that may see it.
+/// as it is now; one they may not, one from another org and one that isn't there all answer the same.
 /// </summary>
 [Collection("meshstead")]
 public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
@@ -23,17 +21,7 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static readonly string[] AgentTools = ["artifact_read", "echo_tool", "terminal", "read_file"];
 
-    private static string Echo(string text) => JsonSerializer.Serialize(new { text });
-
     private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
-
-    private async Task WorkVisibleToAsync(Guid admin, params Guid[] people) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = people } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
 
     private async Task SetPeopleAsync(Guid admin, Guid room, params Guid[] people) =>
         await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
@@ -126,77 +114,5 @@ public class ArtifactLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var prompt = f.Model.Calls[before].Everything().ToList();
         prompt.ShouldNotContain(t => t.Contains("salary-8181"));
         prompt.ShouldContain(PromptBuilder.WithheldResult);
-    }
-
-    [Fact]
-    public async Task a_spilled_result_of_a_turn_that_read_something_private_is_not_read_by_a_member_who_joins_later()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        // Jeff alone: his command runs in his own workspace, so the turn has read something private.
-        var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
-        var thread = await f.StartThreadAsync(fam.Jeff, bench);
-        f.Sandbox.OnRun = (_, _) => new RunResult(0, "the code is 9090", "", RunEnd.Exited, false);
-        f.Model.Script(
-            new FakeStep(Calls: [new FakeCall("c1", "terminal", JsonSerializer.Serialize(new { command = "cat notes.txt" }))]),
-            // The echo is the room's by the tool's own account; it is long, so it spills.
-            new FakeStep(Calls: [new FakeCall("c2", "echo_tool", Echo(LongWith("code-9393")))]),
-            new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules what's the code?");
-
-        var spilled = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
-        spilled.Scope.ShouldBe($"person:{fam.Jeff}");
-        var id = ToolRun.IdFor(spilled.TurnId, "c2");
-        spilled.Content.ShouldEndWith($"saved as artifact {id}.]");
-        (await f.AllArtifactsAsync()).ShouldHaveSingleItem().Scope.ShouldBe($"person:{fam.Jeff}");
-
-        // Control: the audience it was spilled for reads it.
-        var jeff = new Where(org, bench, fam.Jeff, [fam.Jeff]);
-        (await f.ReadArtifactAsync(jeff, id, offset: 64_000)).Content.ShouldContain("code-9393");
-
-        await SetPeopleAsync(fam.Jeff, bench, fam.Jeff, fam.Amanda);
-        (await f.ReadArtifactAsync(jeff with { Speaker = fam.Amanda, Audience = [fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
-        (await f.ReadArtifactAsync(jeff with { Audience = [fam.Jeff, fam.Amanda] }, id)).Content.ShouldBe(NoArtifact);
-        // And through a turn of hers.
-        var before = f.Model.Calls.Count;
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("r1", "artifact_read", ReadArgs(id, 64_000))]), new FakeStep("ok"));
-        await f.PostAndWaitAsync(fam.Amanda, thread, "@jules read the rest");
-        f.Model.Calls[before + 1].Everything().ShouldNotContain(t => t.Contains("code-9393"));
-    }
-
-    [Fact]
-    public async Task a_spill_after_a_private_read_shared_with_both_keeps_the_share_and_no_one_else_reads_it()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        var lee = (await f.AddPersonAsync(fam.Jeff, "Lee")).PersonId;
-        // A private record of Jeff's, shared with Amanda: both of the family room may see it, and nobody else.
-        var shared = await f.SeedArtifactAsync(org, $"person:{fam.Jeff}", "shared-5353", sharedWith: [fam.Amanda]);
-        f.Model.Script(
-            new FakeStep(Calls: [new FakeCall("c1", "artifact_read", ReadArgs(shared.Id))]),
-            new FakeStep(Calls: [new FakeCall("c2", "echo_tool", Echo(LongWith("spill-5454")))]),
-            new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read it and pass it on");
-
-        var spilled = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
-        var id = ToolRun.IdFor(spilled.TurnId, "c2");
-        spilled.Content.ShouldEndWith($"saved as artifact {id}.]");
-        var artifact = (await f.AllArtifactsAsync()).Single(a => a.Id == id);
-        // Narrowed to the turn's audience: Jeff's, shared with Amanda; and the answer says the same.
-        artifact.Scope.ShouldBe($"person:{fam.Jeff}");
-        artifact.SharedWith.ShouldBe([fam.Amanda]);
-        spilled.Scope.ShouldBe(artifact.Scope);
-        spilled.SharedWith.ShouldBe(artifact.SharedWith);
-
-        // Control: each of the two reads it, together and alone.
-        var sharedRoom = new Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda]);
-        (await f.ReadArtifactAsync(sharedRoom, id, offset: 64_000)).Content.ShouldContain("spill-5454");
-        var amandaAlone = new Where(org, await f.PrivateRoomAsync(fam.Amanda), fam.Amanda, [fam.Amanda]);
-        (await f.ReadArtifactAsync(amandaAlone, id, offset: 64_000)).Content.ShouldContain("spill-5454");
-
-        // Outside the share: two other members.
-        (await f.ReadArtifactAsync(sharedRoom with { Speaker = lee, Audience = [lee] }, id)).Content.ShouldBe(NoArtifact);
-        (await f.ReadArtifactAsync(sharedRoom with { Speaker = fam.Gus, Audience = [fam.Gus] }, id)).Content.ShouldBe(NoArtifact);
-        (await f.ReadArtifactAsync(sharedRoom with { Audience = [fam.Jeff, fam.Amanda, lee] }, id)).Content.ShouldBe(NoArtifact);
     }
 }

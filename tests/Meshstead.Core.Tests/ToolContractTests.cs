@@ -296,10 +296,10 @@ public class ToolContractTests
         old.Context.Speaker.ShouldBe(Guid.Parse("a1b2c3d4-0000-4000-8000-000000000003"));
 
         // The payload is the whole shape that build wrote: what this build writes, less the fields it added or removed
-        // (audienceHasGuest, sourceTags).
+        // (audienceHasGuest, sourceTags, readPrivate).
         var current = JsonNode.Parse(Encoding.UTF8.GetString(wolverine.Write(new Envelope(old with { CardStandingKey = "test-account:account-a" }))))!;
         current["cardStandingKey"]!.GetValue<string>().ShouldBe("test-account:account-a");
-        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).Where(m => m is not ("audienceHasGuest" or "sourceTags"))
+        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).Where(m => m is not ("audienceHasGuest" or "sourceTags" or "readPrivate"))
             .ShouldBe(Members(current).Where(m => m != "cardStandingKey"));
     }
 
@@ -359,60 +359,6 @@ public class ToolContractTests
     }
 
     [Fact]
-    public void a_step_and_a_call_written_before_read_private_read_as_not_private()
-    {
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var marten = new Marten.StoreOptions().Serializer();
-        var json = marten.ToJson(new TurnStepDecided(Guid.NewGuid(), 1, Guid.NewGuid(), "jules", "x", [], null, now, ReadPrivate: true));
-        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
-        var step = marten.FromJson<TurnStepDecided>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate"))));
-        step.ReadPrivate.ShouldBeFalse();
-
-        var wolverine = new WolverineOptions().DefaultSerializer;
-        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "echo_tool", "{}"),
-            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
-            now, ReadPrivate: true);
-        var wire = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
-        wire.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
-        var old = Encoding.UTF8.GetBytes(WrittenBefore(wire, "ReadPrivate"));
-        var read = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = old }).ShouldBeOfType<ExecuteTool>();
-        read.ReadPrivate.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void once_a_step_has_read_something_private_the_turn_stays_so()
-    {
-        // A later step's prompt may no longer hold it (a summary took its place): the record remembers.
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var turn = Guid.NewGuid();
-        var projection = new TurnRecordProjection();
-        TurnStepDecided Step(int n, bool readPrivate) =>
-            new(turn, n, Guid.NewGuid(), "jules", null, [new RequestedCall($"c{n}", "echo_tool", "{}")], null, now, ReadPrivate: readPrivate);
-
-        var record = projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(1, false)));
-        record.ReadPrivate.ShouldBeFalse();
-        record = projection.Evolve(record, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(2, true)));
-        record.ReadPrivate.ShouldBeTrue();
-        record = projection.Evolve(record, turn, new JasperFx.Events.Event<TurnStepDecided>(Step(3, false)));
-        record.ReadPrivate.ShouldBeTrue();
-    }
-
-    [Fact]
-    public void a_summary_written_before_read_private_reads_as_not_private()
-    {
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var marten = new Marten.StoreOptions().Serializer();
-        var json = marten.ToJson(new ThreadCompacted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "jules",
-            [Guid.NewGuid()], 7, "SUMMARY", null, now, ReadPrivate: true));
-        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
-
-        var old = marten.FromJson<ThreadCompacted>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate"))));
-
-        old.ReadPrivate.ShouldBeFalse();
-        old.Text.ShouldBe("SUMMARY");
-    }
-
-    [Fact]
     public void a_turn_started_before_audiences_were_pinned_reads_as_unpinned()
     {
         var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
@@ -431,33 +377,6 @@ public class ToolContractTests
         projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStarted>(old with { TurnId = turn })).Audience.ShouldBeNull();
         projection.Evolve(null, turn, new JasperFx.Events.Event<TurnStarted>(new TurnStarted(turn, jeff, "jules", Guid.NewGuid(), Audience: [jeff])))
             .Audience.ShouldBe([jeff]);
-    }
-
-    [Fact]
-    public void a_step_record_stored_before_read_private_reads_as_not_private()
-    {
-        var marten = new Marten.StoreOptions().Serializer();
-        var json = marten.ToJson(new TurnStepRecord { Id = "t:1", Text = "x", ReadPrivate = true });
-        json.ShouldContain("\"ReadPrivate\"", Case.Insensitive);
-
-        marten.FromJson<TurnStepRecord>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadPrivate")))).ReadPrivate.ShouldBeFalse();
-    }
-
-    [Fact]
-    public void a_steps_record_says_whether_its_prompt_held_something_private()
-    {
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var projection = new TurnStepRecordProjection();
-        TurnStepRecord Project(bool readPrivate)
-        {
-            var turn = Guid.NewGuid();
-            var decided = new TurnStepDecided(turn, 1, Guid.NewGuid(), "jules", "x", [new RequestedCall("c1", "echo_tool", "{}")], null, now,
-                ReadPrivate: readPrivate);
-            return projection.Evolve(null, TurnStepRecord.IdFor(turn, 1), new JasperFx.Events.Event<TurnStepDecided>(decided))!;
-        }
-
-        Project(true).ReadPrivate.ShouldBeTrue();
-        Project(false).ReadPrivate.ShouldBeFalse();
     }
 
     [Fact]
@@ -658,10 +577,11 @@ public class ToolContractTests
         read.Call.ShouldBe(new ToolCall("call_1", "echo_tool", "{}"));
         read.Context.Speaker.ShouldBe(Guid.Parse("0a000000-0000-4000-8000-000000000004"));
         read.Context.Audience.ShouldBe([Guid.Parse("0a000000-0000-4000-8000-000000000004"), Guid.Parse("0a000000-0000-4000-8000-000000000005")]);
-        (read.Approved, read.ReadPrivate, read.ReadOutside).ShouldBe((false, false, false));
+        (read.Approved, read.ReadOutside).ShouldBe((false, false));
         read.StartBy.ShouldBe(new DateTimeOffset(2026, 11, 17, 9, 31, 0, TimeSpan.Zero));
         NoLongerHas(typeof(ExecuteTool), "AudienceHasGuest");
         NoLongerHas(typeof(ExecuteTool), "SourceTags");
+        NoLongerHas(typeof(ExecuteTool), "ReadPrivate");
     }
 
     [Theory]

@@ -63,25 +63,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         [.. org.People.Keys.Select(p => Scope.Person(p).ToString()).Concat(org.RoomMembers.Keys.Select(r => Scope.Room(r).ToString()))
             .Order(StringComparer.Ordinal)];
 
-    /// <summary>
-    /// Whether using a memory from <paramref name="home"/> narrows what the turn makes (never under "Everyone here"): in a private chat, as before (anything not
-    /// its own); in a shared room, only a person's own (another room whose people include all of these does not).
-    /// </summary>
-    /// <summary>
-    /// The same for a learned memory: a deleted chat's keeps its audience under either reach, so one from a person's own narrows. A basic
-    /// one of a person present does not: it is theirs to have said anywhere they are.
-    /// </summary>
-    public static bool Narrows(LearnedMemory m, TurnContext ctx, OrgSnapshot org) =>
-        !IsBasicFor(m, ctx, org) && Narrows(m.Home, ctx, org.MemoryReachEveryone && m.KnownTo is null);
-
-    public static bool Narrows(string home, TurnContext ctx, bool everyone = false) =>
-        everyone ? false
-        : JobTools.InPrivateChat(ctx)
-            ? TurnOutputs.IsPrivate(home, ctx)
-            : Scope.TryParse(home, out var s) ? s.Kind == ScopeKind.Person : true;
-
-    /// <summary>
-    /// The people whose basic memories a turn may use: under "Where it was said", in a shared room, those it speaks to who are in the room
+    /// <summary>The people whose basic memories a turn may use: under "Where it was said", in a shared room, those it speaks to who are in the room
     /// as this step's snapshot has it. Nobody in a private chat, so a person's basic memory never reaches someone else's.
     /// </summary>
     public static IReadOnlySet<PersonId> BasicPeople(TurnContext ctx, OrgSnapshot org) =>

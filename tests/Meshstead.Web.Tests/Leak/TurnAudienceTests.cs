@@ -86,19 +86,18 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
 
         await GrantAsync(fam.Jeff, thread, asked);
 
-        // The reply is narrowed to the audience: Jeff, shared with no one.
-        // The approved call ran with the same audience: its result is not shared with her either.
+        // The reply and approved call belong to the room, while live Hub pushes only go to the turn's pinned audience.
         var granted = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
-        granted.Scope.ShouldBe($"person:{fam.Jeff}");
+        granted.Scope.ShouldBe($"room:{room}");
         granted.SharedWith.ShouldBeEmpty();
         var reply = (await f.AgentMessagesAsync(thread)).Single(m => m.Text == "reply-2424 there friend");
-        reply.Scope.ShouldBe($"person:{fam.Jeff}");
+        reply.Scope.ShouldBe($"room:{room}");
         reply.SharedWith.ShouldBeEmpty();
         // The group's sentinel: she is in the thread, and has had everything sent to her before it.
         await HubClient.SentinelAsync(f, thread, amanda);
         amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(0);
         amanda.Received.Count(e => e.Name == "approvalRequested").ShouldBe(0);
-        (await f.MessagesAsync(fam.Amanda, thread)).Texts().ShouldNotContain("reply-2424 there friend");
+        (await f.MessagesAsync(fam.Amanda, thread)).Texts().ShouldContain("reply-2424 there friend");
     }
 
     [Fact]
@@ -174,25 +173,5 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         var reply = (await f.AgentMessagesAsync(fam.GThread)).Single(m => m.Text == "reply-1515");
         reply.Scope.ShouldBe($"room:{fam.G}");
         (await f.MessagesAsync(fam.Amanda, fam.GThread)).Texts().ShouldContain("reply-1515");
-    }
-
-    [Fact]
-    public async Task a_pinned_turn_that_read_something_private_marks_its_step_read_private()
-    {
-        var fam = await FamilyAsync();
-        // Jeff's own note, shared with Amanda: private, and readable by this audience.
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "my note", scope: $"person:{fam.Jeff}", sharedWith: [fam.Amanda]);
-        var before = f.Model.Calls.Count;
-        f.Model.Script(
-            new FakeStep("Reading plan-8383.", Calls: [new FakeCall("c1", "terminal", Command("cat plan-8384.txt"))]),
-            new FakeStep(Calls: [new FakeCall("c2", "echo_tool", JsonSerializer.Serialize(new { text = "x" }))]),
-            new FakeStep("done"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules read the plan");
-
-        // Step 2 read something private (the note), so step 2 runs with ReadPrivate set; pinned, it keeps its own words.
-        (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnStepDecided>().Single(d => d.Step == 2).ReadPrivate.ShouldBeTrue();
-        var third = f.Model.Calls[before + 2].Everything().ToList();
-        third.ShouldContain(t => t.Contains("plan-8383"));
-        third.ShouldContain(t => t.Contains("plan-8384"));
     }
 }

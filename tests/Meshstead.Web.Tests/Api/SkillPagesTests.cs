@@ -79,7 +79,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1");
 
     private async Task<SkillOutcome> WithStoreAsync(Func<SkillStore, Task<SkillOutcome>> act)
     {
