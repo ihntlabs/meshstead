@@ -1023,15 +1023,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             return Stage(w, head, isNew, made, draft, people, now);
         }, ct);
 
-    // Rules 1 and 2: a room that is here with everyone in it, and a turn that read nothing private it may not keep here.
     private static SkillOutcome? Gate(SkillWrite w, OrgSnapshot org, string name)
     {
         var use = w.Use;
         if (use.Room is not { } room || use.Audience.Count == 0
             || !org.RoomMembers.TryGetValue(room, out var members) || !use.Audience.All(members.Contains))
             return NotFound(name);
-        // Ruling 1: in the person's own private room, what the turn read is theirs, and only they can use the skill.
-        if (use.RefusesPrivateRead(w.ReadPrivate)) return Refused(SkillCopy.ReadPrivate);
         return null;
     }
 

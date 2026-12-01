@@ -33,9 +33,6 @@ public sealed record RequestedCall(string CallId, string Tool, string ArgumentsJ
 /// beside the tool calls it made (the <c>send_message</c> text, or else the plain text), and on a step past the limit that
 /// failed for want of an answer. It is kept so the data shows it, and it is never read back into a prompt, a projection or a
 /// payload. An event written before it existed reads it as null.
-/// <see cref="ReadPrivate"/> is true when the step's prompt held a record scoped to something other than the thread's
-/// room or org (a person's own workspace, say): what the turn puts out from then on is only for the people it spoke
-/// to (<see cref="TurnOutputs"/>). An event written before it existed reads it as false.
 /// <see cref="Reasoning"/> is what the model reasoned before a step that asked for tool calls, scrubbed of held secrets: it goes back to
 /// the model on the same turn's later steps only, and is never shown, summarised or sent on another turn. Null for every other step,
 /// for a provider that gives none, and on every event written before it existed.
@@ -54,7 +51,6 @@ public sealed record TurnStepDecided(
     DateTimeOffset At,
     DateTimeOffset? CallsEndBy = null,
     string? UnpostedText = null,
-    bool ReadPrivate = false,
     string? Reasoning = null,
     List<ReasoningItem>? ReasoningItems = null,
     string? ReasoningSource = null) : ITurnStepEvent;
@@ -172,9 +168,7 @@ public sealed record TurnResumed(Guid TurnId, DateTimeOffset At) : ITurnEvent;
 
 /// <summary>
 /// The thread's older history was summarised so the next prompt fits. The summary covers the thread up to
-/// <see cref="UpToVersion"/>. <see cref="ReadPrivate"/>: what it was built from held a record scoped to something other
-/// than the room or org (<see cref="TurnOutputs.IsPrivate"/>), or the summary it folded in did. An event written
-/// before it existed reads it as false.
+/// <see cref="UpToVersion"/>.
 /// </summary>
 public sealed record ThreadCompacted(
     Guid SummaryId,
@@ -187,8 +181,7 @@ public sealed record ThreadCompacted(
     long UpToVersion,
     string Text,
     TokenUsage? Usage,
-    DateTimeOffset At,
-    bool ReadPrivate = false) : ITurnEvent;
+    DateTimeOffset At) : ITurnEvent;
 
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.

@@ -8,8 +8,6 @@ public sealed class SkillReview
 {
     public const string Running = "running";
     public const string Done = "done";
-    /// <summary>A shared room whose conversation holds something narrower than the room: nothing was asked and nothing written.</summary>
-    public const string ReadPrivate = "read-private";
     /// <summary>The conversation, its room, its people or the agent's settings changed while it ran.</summary>
     public const string Stopped = "stopped";
     public const string Failed = "failed";

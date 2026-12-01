@@ -227,24 +227,6 @@ public class SkillToolTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_shared_room_turn_that_read_private_material_saves_no_skill()
-    {
-        var w = await f.SkillWorldAsync();
-        Guid[] audience = [w.MemberA, w.MemberB];
-
-        var refused = await RanAsync(w.SkillCall(SkillTools.Manage, Create("from-private"), w.Shared, audience, readPrivate: true));
-
-        refused.Outcome.ShouldBe(ToolOutcome.Failed);
-        refused.Content.ShouldBe(SkillCopy.ReadPrivate);
-        (await f.AllSkillsAsync()).ShouldBeEmpty();
-
-        // Control: the same call from a turn that read nothing narrower than the room is saved.
-        var saved = await RanAsync(w.SkillCall(SkillTools.Manage, Create("from-private"), w.Shared, audience, readPrivate: false));
-        saved.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        (await f.AllSkillsAsync()).ShouldHaveSingleItem().Name.ShouldBe("from-private");
-    }
-
-    [Fact]
     public async Task a_long_skill_is_cut_and_kept_whole_as_an_artifact()
     {
         var w = await f.SkillWorldAsync();

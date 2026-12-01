@@ -327,27 +327,6 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task it_writes_nothing_in_a_shared_room_that_read_private_material(bool shared)
-    {
-        var w = await WorldAsync();
-        // A shared room with one person in it: they may read it all, and it is still not the room's to keep.
-        var room = shared ? await f.CreateSharedRoomAsync(w.MemberA, "Alone", [], [SkillWorld.Agent]) : w.PrivateA;
-        var thread = await f.StartThreadAsync(w.MemberA, room);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "secret_tool", "{}")]), new FakeStep("ok"));
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper look");
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper no, the other way");
-        f.Clock.Advance(Past);
-        Mark();
-
-        await ReviewAsync(thread, null, shared ? [] : [new FakeStep("nothing")]);
-
-        Prompts.Count.ShouldBe(shared ? 0 : 1);
-        (await StoredAsync(thread))!.Outcome.ShouldBe(shared ? SkillReview.ReadPrivate : SkillReview.Done);
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
     public async Task after_outside_content_a_private_review_is_marked_and_removes_nothing_and_a_shared_one_sees_no_agents_words(bool shared)
     {
         var w = await WorldAsync();

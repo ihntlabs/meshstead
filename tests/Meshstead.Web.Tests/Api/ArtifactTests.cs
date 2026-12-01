@@ -100,8 +100,7 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var jeff = new Where(org, bench, fam.Jeff, [fam.Jeff]);
         var whole = Numbered(8_000);
-        // A turn that had read something private: its results are for Jeff alone.
-        var cmd = jeff.ListCall("echo_write_tool", Echo(whole)) with { ReadPrivate = true };
+        var cmd = jeff.ListCall("echo_write_tool", Echo(whole));
 
         var first = await f.ExecutedListAsync(cmd);
         var again = await f.ExecutedListAsync(cmd);
@@ -110,9 +109,9 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         // The run's stored answer already names the artifact.
         again.Content.ShouldBe(first.Content);
         again.Content.ShouldEndWith($"saved as artifact {ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId)}.]");
-        again.Scope.ShouldBe($"person:{fam.Jeff}");
+        again.Scope.ShouldBe($"room:{bench}");
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
-        artifact.Scope.ShouldBe($"person:{fam.Jeff}");
+        artifact.Scope.ShouldBe($"room:{bench}");
     }
 
     [Fact]
@@ -204,54 +203,6 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var read = (await f.ThreadEventsAsync(fam.GThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
         read.Outcome.ShouldBe(ToolOutcome.Succeeded);
         read.Content.ShouldContain("tail-4747");
-    }
-
-    /// <summary>
-    /// The org as each load finds it: the first load is the real one, and every later one fails, as a database that
-    /// went away would. Counts the loads.
-    /// </summary>
-    private sealed class FirstLoadOnly(IOrgSnapshotSource inner) : IOrgSnapshotSource
-    {
-        public int Loads;
-
-        public Task<OrgSnapshot> GetAsync(OrgId org, CancellationToken ct) =>
-            Interlocked.Increment(ref Loads) == 1 ? inner.GetAsync(org, ct) : throw new InvalidOperationException("Test: the org can't be read now.");
-    }
-
-    /// <summary>Scopes from the host, except that each resolves <see cref="IOrgSnapshotSource"/> as <paramref name="snapshots"/>.</summary>
-    private sealed class WithSnapshots(IServiceScopeFactory inner, IOrgSnapshotSource snapshots) : IServiceScopeFactory
-    {
-        public IServiceScope CreateScope() => new Scope(inner.CreateScope(), snapshots);
-
-        private sealed class Scope(IServiceScope scope, IOrgSnapshotSource snapshots) : IServiceScope, IServiceProvider
-        {
-            public IServiceProvider ServiceProvider => this;
-            public object? GetService(Type type) => type == typeof(IOrgSnapshotSource) ? snapshots : scope.ServiceProvider.GetService(type);
-            public void Dispose() => scope.Dispose();
-        }
-    }
-
-    [Fact]
-    public async Task a_spilled_result_and_its_artifact_are_narrowed_once_so_they_cannot_differ()
-    {
-        var fam = await f.FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        var bench = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
-        var cmd = new Where(org, bench, fam.Jeff, [fam.Jeff]).ListCall("echo_tool", Echo(Numbered(8_000))) with { ReadPrivate = true };
-        await f.EnsureThreadAsync(cmd.ThreadId);
-        var services = f.Host.Services;
-        await using var scope = services.CreateAsyncScope();
-        var snapshots = new FirstLoadOnly(scope.ServiceProvider.GetRequiredService<IOrgSnapshotSource>());
-
-        var answer = (await ExecuteToolHandler.Handle(cmd, services.GetRequiredService<ToolRegistry>(), services.GetRequiredService<ToolSettings>(),
-            services.GetRequiredService<Marten.IDocumentStore>(), new WithSnapshots(services.GetRequiredService<IServiceScopeFactory>(), snapshots),
-            TimeProvider.System, NullLogger<ExecuteTool>.Instance, CancellationToken.None)).ShouldBeOfType<ToolExecuted>();
-
-        snapshots.Loads.ShouldBe(1, "the narrowing was worked out more than once");
-        var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
-        answer.Scope.ShouldBe($"person:{fam.Jeff}");
-        artifact.Scope.ShouldBe(answer.Scope);
-        artifact.SharedWith.ShouldBe(answer.SharedWith);
     }
 
     /// <summary>True when <paramref name="text"/> holds no half of a surrogate pair on its own.</summary>

@@ -45,10 +45,6 @@ public static class SkillCopy
 
     public static string FindMatchesMany(int places) => $"\"find\" matches {places} places; give more of the text around it.";
 
-    /// <summary>A turn that read something narrower than its room (Ruling 1: except in the speaker's own private room).</summary>
-    public const string ReadPrivate =
-        "This turn read something that isn't this conversation's, so it can't save a skill here. Tell the person what you would have saved, and go on with the task.";
-
     public static string SharedElsewhere(string name) =>
         $"'{name}' is shared with other conversations; only a person can remove it there. Tell the person: they can remove it on the agent's Skills page.";
 

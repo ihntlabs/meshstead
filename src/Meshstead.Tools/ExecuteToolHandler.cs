@@ -38,16 +38,7 @@ public static class ExecuteToolHandler
     public static async Task<object?> Handle(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
-        var answer = await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
-        return answer switch
-        {
-            // Its visibility was decided once, with its artifact's: never worked out again.
-            Final final => final.Reply,
-            // Marked as from outside, or not, where its result was (Stamped): an earlier run's answer as it was stored, a throw with its
-            // tool's mark, and every other answer (given before the tool ran, or for a tool that stopped, timed out or gave nothing) unmarked.
-            ToolExecuted done => await FinalAsync(done, cmd, scopes, logger, ct),
-            _ => answer,
-        };
+        return await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
     }
 
     /// <summary>
@@ -62,17 +53,6 @@ public static class ExecuteToolHandler
     /// </summary>
     private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult result) =>
         reply with { Outside = reply.Outside || (def.BringsOutsideContent && result.Outcome == ToolOutcome.Succeeded) || result.FromOutside };
-
-    /// <summary>An answer already given its final visibility (a spilled result's, shared with its artifact).</summary>
-    private sealed record Final(ToolExecuted Reply);
-
-    /// <summary>
-    /// The answer as it goes back: a turn that has read something private makes it only for those it spoke to who may see
-    /// it (<see cref="NarrowedAsync"/>). A spilled result's artifact is given this same visibility (<see cref="SpillAsync"/>).
-    /// </summary>
-    private static async Task<ToolExecuted> FinalAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger,
-        CancellationToken ct) =>
-        cmd.ReadPrivate ? await NarrowedAsync(done, cmd, scopes, logger, ct) : done;
 
     private static async Task<object?> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
@@ -103,9 +83,7 @@ public static class ExecuteToolHandler
             call.Context = ctx;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
-            // Whether it had read anything narrower than its room (a skill write is refused for it), or a result from outside (a skill
-            // write then asks first).
-            call.ReadPrivate = cmd.ReadPrivate;
+            // Whether the turn had read a result from outside (a skill write then asks first).
             call.ReadOutside = cmd.ReadOutside;
             call.MaxResultChars = ResultCap(settings, cmd);
             // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
@@ -165,10 +143,10 @@ public static class ExecuteToolHandler
                        ?? Uncertain(cmd, def.Name, room);
             }
 
-            (var reply, running, var final) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, scopes, settings, clock, logger, ct);
+            (var reply, running) = await InvokeAsync(tool, cmd, call.Budget, ctx, room, services, settings, clock, logger, ct);
 
             if (claimed) await FinishAsync(store, runId, def.Name, reply, clock, logger);
-            return final ? new Final(reply) : reply;
+            return reply;
         }
         catch (Exception e)
         {
@@ -233,11 +211,10 @@ public static class ExecuteToolHandler
     }
 
     /// <summary>
-    /// Runs the tool under its budget. Also returns the tool's own task, which may still be running if it was given up on,
-    /// and whether the reply already has its final visibility (a spilled result's, see <see cref="SpillAsync"/>).
+    /// Runs the tool under its budget. Also returns the tool's own task, which may still be running if it was given up on.
     /// </summary>
-    private static async Task<(ToolExecuted Reply, Task? Running, bool Final)> InvokeAsync(ITool tool, ExecuteTool cmd, TimeSpan budget, TurnContext ctx, Visibility room,
-        IServiceProvider services, IServiceScopeFactory scopes, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
+    private static async Task<(ToolExecuted Reply, Task? Running)> InvokeAsync(ITool tool, ExecuteTool cmd, TimeSpan budget, TurnContext ctx, Visibility room,
+        IServiceProvider services, ToolSettings settings, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var def = tool.Definition;
         using var timeout = new CancellationTokenSource(budget, clock);
@@ -257,7 +234,7 @@ public static class ExecuteToolHandler
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} was stopped before it finished."
                 : UncertainText(def.Name);
-            return (Reply(cmd, ToolOutcome.Failed, content, room), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running);
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested)
         {
@@ -266,7 +243,7 @@ public static class ExecuteToolHandler
             var content = def.Effect == ToolEffect.Read
                 ? $"{def.Name} did not finish within {seconds} seconds."
                 : $"{def.Name} did not finish within {seconds} seconds and may still have made its change. Check before trying again.";
-            return (Reply(cmd, ToolOutcome.Failed, content, room), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, content, room), running);
         }
         catch (Exception e)
         {
@@ -276,20 +253,20 @@ public static class ExecuteToolHandler
             var message = Cut(clean, MaxErrorChars);
             logger.LogWarning("Tool {Tool} failed on call {CallId} for turn {TurnId}: {Error}: {Message}", def.Name, cmd.Call.CallId, cmd.TurnId,
                 e.GetType().Name, message);
-            return (Reply(cmd, ToolOutcome.Failed, message, room) with { Outside = def.BringsOutsideContent }, running, false);
+            return (Reply(cmd, ToolOutcome.Failed, message, room) with { Outside = def.BringsOutsideContent }, running);
         }
 
         if (result is null)
-            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave no result.", room), running);
         if (result.Visibility is null)
         {
             // Nobody may be shown what it made: its files go with it.
             await ToolOutputChecks.DiscardAsync(result.Outputs, cmd, services);
-            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running, false);
+            return (Reply(cmd, ToolOutcome.Failed, $"{def.Name} gave a result without saying who may see it.", room), running);
         }
 
         // What it shows besides its text, checked here; only a result that succeeded shows anything. What wasn't shown is
-        // said in the text, before its length is checked. The parts take the reply's visibility, whatever narrows it later.
+        // said in the text, before its length is checked. The parts take the reply's visibility.
         List<PartOutput> parts = [];
         var notes = "";
         if (result.Outcome != ToolOutcome.Succeeded)
@@ -318,30 +295,25 @@ public static class ExecuteToolHandler
         // The two returns with a result are the only answers stamped: nothing else the model is shown was read.
         var cap = ResultCap(settings, cmd);
         if (text.Length <= cap && !windowCut)
-            return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running, false);
+            return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running);
 
-        // Too long for the prompt: cut, and kept whole as an artifact. Still through Reply, so it carries what the turn had read, and
-        // stamped before SpillAsync makes its final copy, so a write's run stores it marked.
+        // Too long for the prompt: cut, and kept whole as an artifact.
         var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
             with { Parts = shown }, def, result);
-        return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, scopes, settings, cap, clock, logger, ct), running, true);
+        return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, settings, cap, clock, logger, ct), running);
     }
 
     /// <summary>
     /// Keeps <paramref name="whole"/> (up to <see cref="ToolSettings.MaxArtifactChars"/>; <paramref name="length"/> is how long the
     /// result was, when <see cref="CleanAsync"/> scanned and kept only its start) as an artifact, and returns
-    /// <paramref name="cut"/> naming it, with its final visibility (<see cref="FinalAsync"/>) worked out once here: the
-    /// artifact and the answer get that one value, so they can't differ. Never just the tool's own: after a private read
-    /// it is only for those of the turn's audience who may see it. Its id is the call's (<see cref="ToolRun.IdFor"/>): a
+    /// <paramref name="cut"/> naming it. Its id is the call's (<see cref="ToolRun.IdFor"/>): a
     /// call run again keeps one artifact. A write's run stores the answer that names it, so a later delivery gives the
     /// same answer. When it can't be saved, the answer keeps the old notice, and only the artifact's id is logged.
     /// </summary>
     private static async Task<ToolExecuted> SpillAsync(ToolExecuted cut, string whole, int length, ExecuteTool cmd, TurnContext ctx, IServiceProvider services,
-        IServiceScopeFactory scopes, ToolSettings settings, int cap, TimeProvider clock, ILogger logger, CancellationToken ct)
+        ToolSettings settings, int cap, TimeProvider clock, ILogger logger, CancellationToken ct)
     {
         var id = ToolRun.IdFor(cmd.TurnId, cmd.Call.CallId);
-        // Never throws: an org that can't be read makes it visible to nobody.
-        var final = await FinalAsync(cut, cmd, scopes, logger, ct);
         try
         {
             var kept = Cut(whole, settings.MaxArtifactChars);
@@ -351,8 +323,8 @@ public static class ExecuteToolHandler
                 OrgId = ctx.Org.Value,
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
-                Scope = final.Scope,
-                SharedWith = [.. final.SharedWith],
+                Scope = cut.Scope,
+                SharedWith = [.. cut.SharedWith],
                 Text = kept,
                 Length = length,
                 Cut = kept.Length < length,
@@ -360,13 +332,13 @@ public static class ExecuteToolHandler
                 CreatedAt = clock.GetUtcNow(),
             };
             await services.GetRequiredService<ArtifactStore>().SaveAsync(artifact, ct);
-            return final with { Content = Cut(whole, cap) + "\n" + CutNotice(cap, artifact) };
+            return cut with { Content = Cut(whole, cap) + "\n" + CutNotice(cap, artifact) };
         }
         catch (Exception)
         {
             // The id only: never the result, nor an exception that might quote it.
             logger.LogError("Artifact {ArtifactId} could not be saved; its result is answered cut, without it", id);
-            return final;
+            return cut;
         }
     }
 
@@ -513,42 +485,6 @@ public static class ExecuteToolHandler
         Scope = visibility.Scope.ToString(),
         SharedWith = [.. visibility.SharedWith.Select(p => p.Value).Order()],
     };
-
-    /// <summary>
-    /// <paramref name="done"/> for exactly those the turn spoke to who may see it by itself (<see cref="TurnOutputs"/>),
-    /// judged against the org as it is now. When the org can't be read, it is visible to nobody. A message too
-    /// malformed to give a context is answered as it is: its answer is fixed text.
-    /// </summary>
-    private static async Task<ToolExecuted> NarrowedAsync(ToolExecuted done, ExecuteTool cmd, IServiceScopeFactory scopes, ILogger logger, CancellationToken ct)
-    {
-        if (ContextOf(cmd) is not { } ctx || !Scope.TryParse(done.Scope, out var scope)) return done;
-        var own = new Visibility(scope, done.SharedWith.Select(p => new PersonId(p)).ToHashSet());
-        try
-        {
-            await using var s = scopes.CreateAsyncScope();
-            var org = await s.ServiceProvider.GetRequiredService<Meshstead.Orgs.IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
-            return With(done, TurnOutputs.For(own, ctx, readPrivate: true, org));
-        }
-        catch (Exception e)
-        {
-            logger.LogError(e, "Who may see the answer of tool call {CallId} for turn {TurnId} could not be decided; it is kept from everyone",
-                cmd.Call.CallId, cmd.TurnId);
-            return With(done, TurnOutputs.Nobody(ctx));
-        }
-    }
-
-    /// <summary>The call's turn, or null for a message too malformed to say (it is answered all the same).</summary>
-    private static TurnContext? ContextOf(ExecuteTool cmd)
-    {
-        try
-        {
-            return cmd.Context?.ToContext();
-        }
-        catch (Exception)
-        {
-            return null;
-        }
-    }
 
     private static bool IsJsonObject(string? json)
     {

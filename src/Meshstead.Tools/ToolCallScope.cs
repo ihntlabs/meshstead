@@ -26,8 +26,6 @@ public sealed class ToolCallScope
     public string? ApprovedKey;
     /// <summary>The addresses the turn has seen (Task 17).</summary>
     public IReadOnlyList<string>? SeenUrls;
-    /// <summary>Whether the turn has read something narrower than its room (<c>ExecuteTool.ReadPrivate</c>).</summary>
-    public bool ReadPrivate;
     /// <summary>
     /// Whether the turn has read a result of a tool that brings in content from outside (<c>ExecuteTool.ReadOutside</c>): a skill
     /// write then asks its speaker first (skills plan, Ruling 32).

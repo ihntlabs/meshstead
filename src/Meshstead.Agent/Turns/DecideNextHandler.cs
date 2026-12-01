@@ -155,12 +155,12 @@ public static class DecideNextHandler
             // A gated job's first step is decided here, with no model call (scheduling design §4 step 2): one call of job_check, which
             // returns what the check found as a tool's result, from outside. The prompt is not read, so the step read nothing and costs
             // nothing (no usage, so no provider call is recorded). The call is sent and answered as any read call is, but no model made
-            // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside,
-            // read-private, tags and seen addresses are empty because this step's prompt is never built: they matter only to a call that
+            // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside
+            // and seen addresses are empty because this step's prompt is never built: they matter only to a call that
             // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null, encrypted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
-                usage: null, readPrivate: false, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets, org,
+                usage: null, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
@@ -210,8 +210,6 @@ public static class DecideNextHandler
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
         TokenUsage? usage = null;
-        // Whether this step's prompt holds a record scoped narrower than (or other than) the room: see TurnOutputs.
-        bool readPrivate;
         // Whether this turn's own steps hold a result that came from outside, or its history holds a job's message
         // that is not the speaker's own instruction (ToolSends.ReadOutside): its skill saves then wait for the speaker's card.
         var readOutside = false;
@@ -283,10 +281,6 @@ public static class DecideNextHandler
             IReadOnlyList<Memory> memories = [];
             IReadOnlyList<string> learnedLines = [];
             IReadOnlyList<(string Name, IReadOnlyList<string> Lines)> cardEntries = [];
-            IReadOnlyList<LearnedMemory> usedLearned = [];
-            IReadOnlyList<LearnedMemory> usedCards = [];
-            // Whether what memory gave the step is narrower than the room (a basic memory of a person present is not).
-            var memoryNarrows = false;
             if (agent.Tools.Contains(MemoryTools.Search))
             {
                 await using var q = store.QuerySession();
@@ -303,15 +297,10 @@ public static class DecideNextHandler
                 memories = await MemoryStore.ForPromptAsync(q, ctx, recallOrg, timeout.Token);
                 var learnedStore = new LearnedStore(q, reader, snapshots, clock);
                 var recalled = await learnedStore.RecallAsync(ctx, recallOrg, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true);
-                (learnedLines, usedLearned) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
-                (cardEntries, usedCards) = LearnedStore.SelectCardsForPrompt(
+                (learnedLines, _) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
+                (cardEntries, _) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
-                memoryNarrows = memories.Any(m => !MemoryStore.IsBasicFor(m, ctx, recallOrg) && LearnedStore.Narrows(m.Scope, ctx, recallOrg.MemoryReachEveryone))
-                    || usedLearned.Any(m => LearnedStore.Narrows(m, ctx, recallOrg))
-                    || usedCards.Any(m => LearnedStore.Narrows(m, ctx, recallOrg));
             }
-            readPrivate = ReadPrivate(history, steps, ctx) || context.Summary?.ReadPrivate == true
-                || memoryNarrows;
             readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
             // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
             seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
@@ -505,7 +494,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage,
-                readPrivate, readOutside, chatReadOutside, seenUrls, secrets, org, now, Live, writer, notifier, settings, logger, ct,
+                readOutside, chatReadOutside, seenUrls, secrets, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
         }
@@ -518,7 +507,7 @@ public static class DecideNextHandler
             failureMessage = TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
-                UnpostedText: unposted, ReadPrivate: readPrivate));
+                UnpostedText: unposted));
             return;
         }
 
@@ -527,14 +516,11 @@ public static class DecideNextHandler
         // A backup answered: the reply says which, and why the turn first moved. Built from model and provider names only, never an error's text.
         var fallback = pick.Entry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[pick.Entry], first.From, first.Reason) : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
-            UnpostedText: reply is null ? unposted : null, ReadPrivate: readPrivate);
-        // The reply carries what the turn has read, as its tool results do (TurnOutputs).
-        var said = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx,
-            ToolSends.ReadPrivate(record, readPrivate), org);
+            UnpostedText: reply is null ? unposted : null);
         var posted = reply is null || silent ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
-            said.Scope.ToString(), [.. said.SharedWith.Select(p => p.Value).Order()],
+            Scope.Room(ctx.Room).ToString(), [],
             now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback);
         var spoke = false;
         bool saved;
@@ -714,8 +700,7 @@ public static class DecideNextHandler
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
         (List<ReasoningItem> Items, string Source)? encrypted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
-        bool readPrivate, bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
-        OrgSnapshot org,
+        bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
@@ -757,9 +742,7 @@ public static class DecideNextHandler
                 // Read on the thread this attempt locked: a Send away that lands before the commit is seen.
                 stopped = w.Stream.Aggregate!.StopReason(w.Record!);
                 var used = w.Record!.CallIds.ToHashSet(StringComparer.Ordinal);
-                var narrow = ToolSends.ReadPrivate(w.Record, readPrivate);
-                // A refusal's words are fixed, but they can name the tool the model asked for: they carry what the turn read too.
-                var refusedVisibility = TurnOutputs.For(Visibility.Of(Scope.Room(ctx.Room)), ctx, narrow, org);
+                var refusedVisibility = Visibility.Of(Scope.Room(ctx.Room));
 
                 // Which calls are refused is decided first, so the decision can say when the calls it sends end.
                 var refusals = requested.Select((call, i) =>
@@ -773,7 +756,7 @@ public static class DecideNextHandler
                 DateTimeOffset? callsEndBy = sent.Count == 0 ? null
                     : startBy + sent.Max(c => c.BudgetSeconds is { } b ? TimeSpan.FromSeconds(b) : tools[c.Tool].Timeout) + TurnSettings.CallMargin;
                 w.Stream.AppendOne(new TurnStepDecided(cmd.TurnId, cmd.Step, inReplyTo, ctx.Agent.Value, text, stored, usage, now,
-                    CallsEndBy: callsEndBy, UnpostedText: unposted, ReadPrivate: readPrivate, Reasoning: keptReasoning,
+                    CallsEndBy: callsEndBy, UnpostedText: unposted, Reasoning: keptReasoning,
                     ReasoningItems: keptItems, ReasoningSource: keptItems is null ? null : encrypted!.Value.Source));
 
                 var open = new List<OpenCall>();
@@ -790,7 +773,6 @@ public static class DecideNextHandler
                     var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
                         new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
-                        ReadPrivate: narrow,
                         SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: ToolSends.ReadOutsideFor(call.Tool, readOutside, chatReadOutside)),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
@@ -860,19 +842,6 @@ public static class DecideNextHandler
     internal static ToolCallCompleted Completed(DecideNext cmd, string callId, ToolOutcome outcome, string content, Visibility visibility, DateTimeOffset at) =>
         new(cmd.TurnId, cmd.Step, callId, outcome, content, visibility.Scope.ToString(),
             [.. visibility.SharedWith.Select(p => p.Value).Order()], false, at);
-
-    /// <summary>
-    /// Whether the prompt holds a message or a readable step result scoped to something other than the turn's room or
-    /// org (<see cref="TurnOutputs.IsPrivate"/>).
-    /// </summary>
-    private static bool ReadPrivate(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, TurnContext ctx) =>
-        ReadPrivate(history, steps, ctx.Room, ctx.Org);
-
-    internal static bool ReadPrivate(IReadOnlyList<MessageRecord> history, IReadOnlyList<TurnStepRecord> steps, RoomId room, OrgId org) =>
-        history.Any(m => TurnOutputs.IsPrivate(m.Scope, room, org))
-        || steps.SelectMany(s => s.Calls)
-            .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
-            .Any(c => TurnOutputs.IsPrivate(c.Scope, room, org));
 
     /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>
     internal static AIFunctionDeclaration Declaration(ToolDefinition tool)

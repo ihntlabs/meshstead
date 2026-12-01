@@ -17,9 +17,6 @@ public enum MemorySave
     /// <summary>There are <see cref="MemoryStore.MaxPerScope"/> already.</summary>
     Full,
 
-    /// <summary>The turn read something narrower than the room, so it is not kept for the whole room.</summary>
-    Private,
-
     /// <summary>Not everyone the turn speaks to belongs to its scope any more.</summary>
     NotHere,
 
@@ -65,7 +62,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// Saves <paramref name="text"/> in the turn's scope. <paramref name="basic"/> is the model's word; it holds only for a person's
     /// own note (their private chat), since a room's note was said in front of others.
     /// </summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, bool readPrivate, DateTimeOffset now, CancellationToken ct)
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, DateTimeOffset now, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -75,7 +72,6 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
             && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
             return MemorySave.OffRecord;
         var scope = ScopeOf(ctx);
-        if (readPrivate && scope.Kind != ScopeKind.Person) return MemorySave.Private;
         var line = Line(text);
         var org = await snapshots.GetAsync(ctx.Org, ct);
         // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.

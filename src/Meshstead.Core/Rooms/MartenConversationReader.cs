@@ -147,12 +147,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
             .OrderBy(s => s.Version).ThenBy(s => s.TurnId).ThenBy(s => s.Step)
             .Select(s => ForAudience(s, audience, org, s.TurnId == liveTurn?.Value))
             .ToList();
-        // A step whose prompt held something private with a call not yet done loses what it said and asked, as a withheld call's does:
-        // until the call ends, nothing says who its result is for, and what it asked was written from what it read. The turn being
-        // decided keeps its own (it is that audience's).
-        var withheld = StepWithholding.Apply(steps, s =>
-            s.ReadPrivate && s.TurnId != liveTurn?.Value && s.Calls.Any(c => c.State != StepCallState.Done),
-            exempt: s => s.TurnId == liveTurn?.Value);
+        // A step with a withheld call loses what it said and asked. The turn being decided keeps its own (it is that audience's).
+        var withheld = StepWithholding.Apply(steps, exempt: s => s.TurnId == liveTurn?.Value);
         return new ConversationContext(messages, withheld, summary);
     }
 
@@ -187,7 +183,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         Agent = step.Agent,
         InReplyTo = step.InReplyTo,
         Text = step.Text,
-        ReadPrivate = step.ReadPrivate,
         // Only the turn being decided gets its own reasoning back: no other turn, and no other audience, is ever sent it.
         Reasoning = live ? step.Reasoning : null,
         ReasoningItems = live && step.ReasoningItems is not null ? [.. step.ReasoningItems] : null,

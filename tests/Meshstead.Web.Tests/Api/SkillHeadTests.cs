@@ -27,7 +27,7 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A write by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the speaker).</summary>
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, SkillWorld.Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1");
 
     /// <summary>One write through the host's store; it must be done.</summary>
     private async Task StoreAsync(Func<SkillStore, Task<SkillOutcome>> act)

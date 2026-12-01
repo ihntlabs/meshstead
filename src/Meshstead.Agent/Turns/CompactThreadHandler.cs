@@ -168,8 +168,7 @@ public static class CompactThreadHandler
                 [.. ctx.Audience.Select(p => p.Value).Order()],
                 upTo, text,
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
-                clock.GetUtcNow(),
-                ReadPrivate: CompactionInput.ReadPrivate(woven, upTo, context.Summary?.ReadPrivate == true, ctx));
+                clock.GetUtcNow());
         }
         catch (Exception e) when (!ct.IsCancellationRequested && (called || !DatabaseFaults.IsTransient(e)))
         {

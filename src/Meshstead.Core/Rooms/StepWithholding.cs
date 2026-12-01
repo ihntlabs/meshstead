@@ -42,7 +42,6 @@ public static class StepWithholding
         Agent = step.Agent,
         InReplyTo = step.InReplyTo,
         Text = null,
-        ReadPrivate = step.ReadPrivate,
         Provider = step.Provider,
         Version = step.Version,
         Calls = [.. step.Calls.Select(c => new StepCall

@@ -120,31 +120,6 @@ public class CompactionTests
     }
 
     [Fact]
-    public void a_summary_has_read_something_private_when_its_input_or_the_summary_it_folds_in_did()
-    {
-        var room = new RoomId(Guid.NewGuid());
-        var ctx = new TurnContext(new OrgId(Guid.NewGuid()), room, new ThreadId(Guid.NewGuid()), new PersonId(Guid.NewGuid()),
-            new HashSet<PersonId>(), new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
-        PromptEntry Scoped(long version, string scope) =>
-            new(new MessageRecord { Id = IdOf(version), Version = version, Text = "x", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Scope = scope }, null);
-        List<PromptEntry> roomOnly = [Scoped(1, $"room:{room.Value}"), Scoped(2, $"room:{room.Value}")];
-        List<PromptEntry> withPrivate = [Scoped(1, $"room:{room.Value}"), Scoped(2, $"person:{Guid.NewGuid()}")];
-
-        CompactionInput.ReadPrivate(roomOnly, upTo: 2, previous: false, ctx).ShouldBeFalse();
-        CompactionInput.ReadPrivate(roomOnly, upTo: 2, previous: true, ctx).ShouldBeTrue();
-        CompactionInput.ReadPrivate(withPrivate, upTo: 2, previous: false, ctx).ShouldBeTrue();
-        // Past the boundary, it is not in the summary.
-        CompactionInput.ReadPrivate(withPrivate, upTo: 1, previous: false, ctx).ShouldBeFalse();
-
-        // A step whose own prompt held something private: what it said may carry it, though nothing private is shown here.
-        var step = new TurnStepRecord { Version = 2, Agent = "jules", Text = "said", ReadPrivate = true,
-            Calls = [new StepCall { CallId = "c1", Tool = "echo_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = "x", Scope = $"room:{room.Value}" }] };
-        CompactionInput.ReadPrivate([Scoped(1, $"room:{room.Value}"), new(null, step)], upTo: 2, previous: false, ctx).ShouldBeTrue();
-        step.ReadPrivate = false;
-        CompactionInput.ReadPrivate([Scoped(1, $"room:{room.Value}"), new(null, step)], upTo: 2, previous: false, ctx).ShouldBeFalse();
-    }
-
-    [Fact]
     public void the_summarizer_input_clears_tool_output_and_drops_the_oldest_lines_first()
     {
         List<PromptEntry> woven = [Said(1, "oldest words"), Looked(2, "bonus 9000"), Said(3, "middle words"), Said(4, "newest words"), Said(5, "after the cut")];

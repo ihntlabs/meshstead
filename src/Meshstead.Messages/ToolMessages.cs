@@ -25,8 +25,6 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// <see cref="BudgetSeconds"/> is the call's stored budget, copied from its open call by every send: the tool runs for at
 /// most that or its own timeout, whichever is shorter. A long tool's message from before budgets existed has none, and
 /// gets the default long budget, never the tool's full timeout.
-/// When <see cref="ReadPrivate"/> (the turn has read something narrower than its room), the result is only for the turn's
-/// audience. A message from before it existed reads it as false.
 /// <see cref="SeenUrls"/> is the normalized addresses (<see cref="UrlText.Normalize"/>) in this call's arguments that the turn
 /// had seen: in a person's message, or in a result of a tool that <see cref="ToolDefinition.ProvidesAddresses"/> (Task 17).
 /// It fails closed: <c>web_fetch</c> runs without asking only for an address in it, and null (a message from before it
@@ -55,7 +53,7 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null,
-    bool ReadPrivate = false, List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
+    List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
     int? MaxResultChars = null, string? CardStandingKey = null);
 
 /// <summary>
