@@ -7,31 +7,22 @@ using Meshstead.TestSupport;
 namespace Meshstead.Sandbox.Tests;
 
 /// <summary>
-/// The sandbox's projects keep their backends apart (the microVM plan, §2), read from the project files themselves (every
+/// The sandbox's projects keep their boundaries clean, read from the project files themselves (every
 /// ProjectReference followed, every PackageReference collected), so no build of a project outside this test's graph is needed:
 /// <list type="bullet">
 /// <item>Abstractions (the seam) references only the protocol project, and no container engine package;</item>
-/// <item>the container backend reaches only Abstractions and the sandbox's protocol: not the microVM backend, not the host;</item>
-/// <item>the microVM backend reaches only Abstractions and the protocol projects: no container engine package, not the host,
-/// not the container backend;</item>
-/// <item>no backend references the host, and no project but the container backend references the container engine's package;</item>
+/// <item>the microVM backend reaches only Abstractions and the protocol projects: no container engine package and not the host;</item>
+/// <item>no project under src references a container engine package;</item>
 /// <item>the guest agent, which runs inside every microVM, references only the guest protocol, and the protocol nothing;</item>
-/// <item>the sandbox's Dockerfile copies every project the sandbox references;</item>
-/// <item>read from what NuGet restored, not only from the project files: the engine's packages are only in the container backend's
-/// assets and the host's (<see cref="the_engine_is_restored_only_for_the_container_backend"/>; the microVM backend and the guest are
-/// checked in Meshstead.Sandbox.MicroVm.Tests).</item>
+/// <item>the sandbox's Dockerfile copies every project the sandbox references.</item>
 /// </list>
-/// And, read from the host's own compiled code: no type of the host uses the container engine's client
-/// (<see cref="no_host_type_outside_the_container_backend_uses_the_engine"/>) or names a type of the container backend
-/// (<see cref="no_neutral_host_type_names_the_container_backend"/>), but the two that register and start that backend
-/// (<see cref="Registration"/>).
+/// And, read from the host's own compiled code: no type of the host outside <see cref="VmRegistration"/> names a type of the microVM backend.
 /// </summary>
 public sealed class BackendLayoutTests
 {
     private const string Abstractions = "Meshstead.Sandbox.Abstractions";
     private const string MicroVm = "Meshstead.Sandbox.MicroVm";
     private const string Host = "Meshstead.Sandbox";
-    private const string Containers = "Meshstead.Sandbox.Containers";
     private static readonly string[] ProtocolProjects = ["Meshstead.SandboxProtocol", "Meshstead.GuestProtocol"];
 
     [Fact]
@@ -42,31 +33,9 @@ public sealed class BackendLayoutTests
         packages.ShouldNotContain(p => p.StartsWith("Docker.DotNet", StringComparison.OrdinalIgnoreCase));
     }
 
+    /// <summary>No project under src references Docker.DotNet.</summary>
     [Fact]
-    public void the_container_backend_reaches_only_the_seam_and_the_protocol()
-    {
-        var (projects, packages) = Closure(Containers);
-        projects.ShouldBe([Abstractions, "Meshstead.SandboxProtocol"]);
-        packages.ShouldContain("Docker.DotNet.Enhanced", "control: the container backend is the one that uses the engine");
-    }
-
-    /// <summary>
-    /// The container engine's three settings are the container backend's (<c>ContainerSettings</c>, in its assembly), not the neutral
-    /// settings', so the microVM backend depends on none of them and the container backend can be removed with them.
-    /// </summary>
-    [Fact]
-    public void the_neutral_settings_name_no_container_engine_setting()
-    {
-        string[] engine = ["Endpoint", "SharedDirectory", "SharedDirectoryOnHost"];
-        typeof(SandboxSettings).GetProperties().Select(p => p.Name).Intersect(engine).ShouldBeEmpty("a container engine setting is on the neutral settings");
-        var container = typeof(PodmanBackend).Assembly.GetType("Meshstead.Sandbox.Containers.ContainerSettings");
-        container.ShouldNotBeNull("ContainerSettings is not in the container backend's assembly");
-        container.GetProperties().Select(p => p.Name).Order().ShouldBe(engine.Order());
-    }
-
-    /// <summary>The engine's client package is a direct reference of the container backend's project and of no other project under src.</summary>
-    [Fact]
-    public void only_the_container_backend_references_the_engine_package()
+    public void no_src_project_references_docker_dotnet()
     {
         var src = Path.Combine(RepoRoot(), "src");
         Directory.EnumerateFiles(src, "*.csproj", SearchOption.AllDirectories)
@@ -74,22 +43,7 @@ public sealed class BackendLayoutTests
                 .Select(e => (string?)e.Attribute("Include")).OfType<string>()
                 .Where(p => p.StartsWith("Docker.DotNet", StringComparison.OrdinalIgnoreCase))
                 .Select(p => $"{Path.GetFileNameWithoutExtension(file)}: {p}"))
-            .Order(StringComparer.Ordinal).ShouldBe([$"{Containers}: Docker.DotNet.Enhanced"]);
-    }
-
-    /// <summary>
-    /// What NuGet restored, not only what the project files name (a package that depends on the engine brings it in): of the projects
-    /// this test project restores, the engine's packages are in the container backend's assets and the host's (through it), and in
-    /// neither the seam's nor the protocol's. The microVM backend and the guest are checked in Meshstead.Sandbox.MicroVm.Tests, which
-    /// restores them.
-    /// </summary>
-    [Fact]
-    public void the_engine_is_restored_only_for_the_container_backend()
-    {
-        RestoredPackages.Engine(RestoredPackages.Of(Containers)).ShouldContain("Docker.DotNet.Enhanced", "control: the assets file is read");
-        RestoredPackages.Engine(RestoredPackages.Of(Host)).ShouldContain("Docker.DotNet.Enhanced", "the host has it through the container backend");
-        foreach (var project in new[] { Abstractions, "Meshstead.SandboxProtocol" })
-            RestoredPackages.Engine(RestoredPackages.Of(project)).ShouldBeEmpty($"{project} restores the container engine");
+            .Order(StringComparer.Ordinal).ShouldBeEmpty();
     }
 
     [Fact]
@@ -99,7 +53,6 @@ public sealed class BackendLayoutTests
         projects.ShouldContain(Abstractions);
         projects.ShouldAllBe(p => p == Abstractions || ProtocolProjects.Contains(p));
         projects.ShouldNotContain(Host);
-        projects.ShouldNotContain(Containers);
         packages.ShouldNotContain(p => p.StartsWith("Docker.DotNet", StringComparison.OrdinalIgnoreCase), "the microVM backend must not use a container engine");
     }
 
@@ -116,61 +69,8 @@ public sealed class BackendLayoutTests
     [Fact]
     public void no_backend_references_the_host()
     {
-        foreach (var backend in new[] { Abstractions, Containers, MicroVm })
+        foreach (var backend in new[] { Abstractions, MicroVm })
             Closure(backend).Projects.ShouldNotContain(Host, backend);
-    }
-
-    /// <summary>
-    /// The host's types that may name the container backend and use the engine's client, by full name (not by namespace: the runner
-    /// keeps the backend's namespace, and its log category with it, in the host's assembly). Each must still do both (an exception
-    /// that outlived its reason is red too). The plan's T6 decides whether the runner becomes a backend factory in the backend's project.
-    /// </summary>
-    private static readonly Dictionary<string, string> Registration = new(StringComparer.Ordinal)
-    {
-        ["Meshstead.Sandbox.SandboxHost"] = "the registration: it makes the engine's client and the container placement (and becomes BackendRegistration)",
-        ["Meshstead.Sandbox.Containers.ContainerSandboxRunner"] =
-            "the container runner: a SandboxRunner that makes the seal, the container backend, the workspace machines and the checkpoints",
-    };
-
-    /// <summary>
-    /// The container engine's client (Docker.DotNet) is used by no type of the host's assembly but <see cref="Registration"/>. Read from
-    /// the compiled host: every type's base, interfaces, fields, properties, method signatures, generic constraints, custom attributes,
-    /// locals, the types its <c>catch</c> clauses take (a plain typed catch is in the method's exception table, not its code) and every
-    /// type, method and field its code refers to, with nested and compiler-made types (lambdas, async state machines) counted as the
-    /// type that declares them. So an engine call reached through a variable, a field or another type's method shows, not only a
-    /// <c>using</c>. Control: the same scan of the container backend's assembly sees its own use of the engine.
-    /// </summary>
-    [Fact]
-    public void no_host_type_outside_the_container_backend_uses_the_engine()
-    {
-        Users(typeof(PodmanBackend).Assembly, IsEngine).Keys
-            .ShouldContain(typeof(PodmanBackend).FullName!, "control: the scan does not see the container backend's engine calls");
-
-        var uses = Users(typeof(SandboxHost).Assembly, IsEngine);
-        uses.Keys.Where(t => !Registration.ContainsKey(t))
-            .Select(t => $"{t}: {string.Join(", ", uses[t].Order(StringComparer.Ordinal).Take(3))}")
-            .Order(StringComparer.Ordinal).ShouldBeEmpty("a host type outside the registration uses the container engine");
-        Registration.Keys.Where(t => !uses.ContainsKey(t)).ShouldBeEmpty("an exception that no longer uses the engine: drop it from the list");
-    }
-
-    /// <summary>
-    /// No type of the host's assembly but <see cref="Registration"/> names a type of the container backend: one of the container
-    /// backend's assembly, or one of the host's own in that backend's namespace (the container runner, which lives in the host). The
-    /// same scan as the engine's. The neutral host (the runner, the workspace machines, the checkpoints, the egress sockets, the API)
-    /// reaches a backend only through the seam. Control: the registration does name it.
-    /// </summary>
-    [Fact]
-    public void no_neutral_host_type_names_the_container_backend()
-    {
-        var backend = typeof(PodmanBackend).Assembly;
-        var host = typeof(SandboxHost).Assembly;
-        backend.GetName().Name.ShouldBe(Containers);
-        typeof(ContainerSandboxRunner).Assembly.ShouldBe(host, "control: the container runner is the host's");
-        var names = Users(host, t => t.Assembly == backend || (t.Assembly == host && t.Namespace == Containers));
-        names.Keys.Where(t => !Registration.ContainsKey(t))
-            .Select(t => $"{t}: {string.Join(", ", names[t].Order(StringComparer.Ordinal).Take(3))}")
-            .Order(StringComparer.Ordinal).ShouldBeEmpty("a neutral host type names the container backend");
-        Registration.Keys.Where(t => !names.ContainsKey(t)).ShouldBeEmpty("an exception that no longer names the backend: drop it from the list");
     }
 
     /// <summary>
@@ -217,7 +117,7 @@ public sealed class BackendLayoutTests
         restore.ShouldBeGreaterThan(0, "the Dockerfile restores the sandbox project");
         publish.ShouldBeGreaterThan(restore, "the Dockerfile publishes the sandbox project after the restore");
         List<string> expected = [.. Closure(Host).Projects.Append(Host).Order(StringComparer.Ordinal)];
-        expected.ShouldContain(Containers, "control: the sandbox references the container backend");
+        expected.ShouldContain(MicroVm, "control: the sandbox references the microVM backend");
 
         static List<string> Copied(IEnumerable<string> lines, string pattern) =>
             [.. lines.Select(l => Regex.Match(l, pattern)).Where(m => m.Success).Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal)];
@@ -267,9 +167,6 @@ public sealed class BackendLayoutTests
     private static IEnumerable<Type> Attributes(MemberInfo member) =>
         member.GetCustomAttributesData().SelectMany(a => new[] { a.AttributeType }
             .Concat(a.ConstructorArguments.Concat(a.NamedArguments.Select(n => n.TypedValue)).Select(v => v.Value).OfType<Type>()));
-
-    private static bool IsEngine(Type t) =>
-        (t.Namespace ?? "").StartsWith("Docker.DotNet", StringComparison.Ordinal) || (t.Assembly.GetName().Name ?? "").StartsWith("Docker.DotNet", StringComparison.Ordinal);
 
     /// <summary>A type with its generic arguments and element types, all the way down.</summary>
     private static IEnumerable<Type> Expand(Type t)

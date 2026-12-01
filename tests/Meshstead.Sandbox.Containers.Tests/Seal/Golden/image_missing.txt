@@ -1,6 +1,0 @@
-== the service starts
-containers.ListContainersAsync({"All":true,"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
-volumes.ListAsync({"Filters":{"label":{"meshstead.sandbox.owner=<prefix>":true}}}, ~) -> []
-== the first command, with the configured image missing
-containers.InspectContainerAsync(<prefix>-<p-person>, ~) -> not found
-images.InspectImageAsync(<missing image>, ~) -> not found

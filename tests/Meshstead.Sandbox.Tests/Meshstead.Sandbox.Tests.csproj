@@ -13,10 +13,6 @@
     <Using Include="Microsoft.Extensions.DependencyInjection" />
     <!-- The seam's types and the service's settings. -->
     <Using Include="Meshstead.Sandbox.Abstractions" />
-    <!-- The container types a few neutral rows still name: the egress rows and the machine decision rows build the sockets over the
-         container placement (ContainerEgressPlacement), and the key and header rows read the seal's constants (SealFlags). The
-         container backend reaches this project through the host's reference to it. -->
-    <Using Include="Meshstead.Sandbox.Containers" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="xunit.v3" />

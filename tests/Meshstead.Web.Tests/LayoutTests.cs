@@ -6,7 +6,6 @@ public class LayoutTests
     [Theory]
     [InlineData("Meshstead.Sandbox")]
     [InlineData("Meshstead.Sandbox.Abstractions")]
-    [InlineData("Meshstead.Sandbox.Containers")]
     [InlineData("Meshstead.Sandbox.MicroVm")]
     [InlineData("Meshstead.GuestProtocol")]
     [InlineData("Meshstead.SandboxProtocol")]

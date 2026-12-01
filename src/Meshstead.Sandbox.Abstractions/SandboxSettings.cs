@@ -1,6 +1,6 @@
 namespace Meshstead.Sandbox.Abstractions;
 
-/// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters (the container backend's own engine settings are its <c>ContainerSettings</c>).</summary>
+/// <summary>Bound from the <c>Sandbox</c> section. The host refuses to start without a token of at least 32 characters.</summary>
 public sealed class SandboxSettings
 {
     public const string Section = "Sandbox";
@@ -28,14 +28,13 @@ public sealed class SandboxSettings
     public string EgressToken { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     /// <summary>
-    /// What makes the workspaces' machines: <c>containers</c> (rootless Podman), <c>microvm</c> (a cloud-hypervisor microVM per
-    /// machine, each with its own kernel) or <c>auto</c>: microVMs when the doctor finds every check passing, else containers. One value for
-    /// the whole installation. <c>microvm</c> never falls back: the service does not start while a check fails. Compose sets it from
-    /// <c>MESHSTEAD_SANDBOX_BACKEND</c>.
+    /// What makes the workspaces' machines: <c>microvm</c> (a cloud-hypervisor microVM per machine, each with its own kernel)
+    /// or <c>auto</c>: microVMs when the doctor finds every check passing, or no backend when <c>/dev/kvm</c> is absent. One value
+    /// for the whole installation. <c>microvm</c> never falls back: the service does not start while a check fails. Compose sets it
+    /// from <c>MESHSTEAD_SANDBOX_BACKEND</c>.
     /// </summary>
     public string Backend { get; set; } = BackendAuto;
     public const string BackendAuto = "auto";
-    public const string BackendContainers = "containers";
     public const string BackendMicroVm = "microvm";
 
     /// <summary>Whether <see cref="Backend"/> names the microVM backend (case aside).</summary>

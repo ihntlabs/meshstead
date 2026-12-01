@@ -31,23 +31,7 @@
     <PackageReference Include="WolverineFx.Bobcat" />
   </ItemGroup>
   <ItemGroup>
-    <Compile Include="..\Shared\SandboxImageBuild.cs" Link="Shared\SandboxImageBuild.cs" />
-    <Compile Include="..\Shared\SandboxEgressArgs.cs" Link="Shared\SandboxEgressArgs.cs" />
-    <Compile Include="..\Shared\SandboxContract\ProtocolFourCore.cs" Link="Shared\SandboxContract\ProtocolFourCore.cs" />
-    <Compile Include="..\Shared\PinnedAlpine.cs" Link="Shared\PinnedAlpine.cs" />
-    <!-- The credential-brokered Git seal rows: the loopback smart-HTTP fixture, the real-listener rig over the production
-         broker transport, and the contract both backends run. -->
-    <Compile Include="..\Shared\TestCertificates.cs" Link="Shared\TestCertificates.cs" />
-    <Compile Include="..\Shared\TestGitServer.cs" Link="Shared\TestGitServer.cs" />
-    <Compile Include="..\Shared\TestGitHubApi.cs" Link="Shared\TestGitHubApi.cs" />
-    <Compile Include="..\Shared\GhSandboxContract.cs" Link="Shared\GhSandboxContract.cs" />
-    <Compile Include="..\Shared\GitBrokerRig.cs" Link="Shared\GitBrokerRig.cs" />
-    <Compile Include="..\Shared\GitSandboxContract.cs" Link="Shared\GitSandboxContract.cs" />
-  </ItemGroup>
-  <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Web\Meshstead.Web.csproj" />
-    <!-- The real sandbox service, started in-process by the end-to-end tests. Under an alias: it has a Program of its own. -->
-    <ProjectReference Include="..\..\src\Meshstead.Sandbox\Meshstead.Sandbox.csproj" Aliases="sandbox" />
   </ItemGroup>
   <ItemGroup>
     <None Include="TestData\**" CopyToOutputDirectory="PreserveNewest" />

@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using System.Text;
 using System.Threading.Channels;
 using Meshstead.Sandbox.Abstractions;
+using Meshstead.Sandbox.Tests.Egress;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -243,8 +244,8 @@ public sealed class ExecDecisionTests
                 $"the start took a memory events path the wrapper would read as shell: {path}");
             Should.Throw<InvalidOperationException>(() => runner.Machines, "a refused start was half made");
         }
-        // Controls: the container backend's path, and this backend's own, start.
-        new TestRunner(rig.Settings, rig.Clock).Start(new RecordingBackend { MemoryEventsPath = Containers.PodmanBackend.MemoryEvents }, rig.Machines, rig.Checkpoints);
+        // Controls: a cgroup memory events path, and this backend's own, start.
+        new TestRunner(rig.Settings, rig.Clock).Start(new RecordingBackend { MemoryEventsPath = "/sys/fs/cgroup/memory.events" }, rig.Machines, rig.Checkpoints);
         new TestRunner(rig.Settings, rig.Clock).Start(new RecordingBackend(), rig.Machines, rig.Checkpoints);
     }
 
@@ -347,7 +348,7 @@ public sealed class ExecDecisionTests
                 EgressToken = SandboxEgressArgs.Token,
                 EgressCore = "127.0.0.1:9",
             };
-            var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+            var egress = new EgressSockets(Options.Create(settings), new TestEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
             await egress.StartAsync(CancellationToken.None);
             return new Rig(settings, egress);
         }

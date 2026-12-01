@@ -283,9 +283,6 @@ for entry in "${entries[@]}"; do
   fi
   case $name in '' | compose.yaml | compose.microvm.yaml | compose.https.yaml) continue ;; esac
   case :$compose_want: in *":$entry:"*) continue ;; esac
-  if [ "$name" = compose.containers.yaml ] && [ "$kvm_ok" = 1 ]; then
-    die "COMPOSE_FILE in $env_file names compose.containers.yaml, the frozen Podman backend, and this computer has KVM, so setup would add compose.microvm.yaml: the two cannot be used together. Remove compose.containers.yaml from COMPOSE_FILE to use microVMs, and run this again; nothing was changed."
-  fi
   compose_want+=:$entry
 done
 [ "$compose_now" = "$compose_want" ] || set_var COMPOSE_FILE "$compose_want"

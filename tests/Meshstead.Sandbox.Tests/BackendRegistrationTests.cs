@@ -1,4 +1,3 @@
-using Docker.DotNet;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Options;
 
@@ -6,8 +5,7 @@ namespace Meshstead.Sandbox.Tests;
 
 /// <summary>
 /// What <c>Sandbox:Backend</c> makes the service build (read from its container, never started): <c>microvm</c> the microVM runner and
-/// placement, with no engine client and no engine endpoint needed; anything else the container runner, as before; and a value that
-/// is none of the three stops the start with a sentence.
+/// placement; <c>auto</c> without KVM builds <see cref="NoBackendRunner"/>; and any other value stops the start with a sentence.
 /// </summary>
 public sealed class BackendRegistrationTests
 {
@@ -15,29 +13,19 @@ public sealed class BackendRegistrationTests
         [$"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", .. SandboxEgressArgs.For(), .. more];
 
     [Fact]
-    public void microvm_builds_the_microvm_runner_and_no_engine()
+    public void microvm_builds_the_microvm_runner()
     {
         using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=microvm", "--Sandbox:KvmGid=991"), (_, _) => Task.FromResult<string?>(null)).Build();
 
         app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner>();
         app.Services.GetRequiredService<SandboxRunner>().ShouldBeSameAs(app.Services.GetRequiredService<ISandboxRunner>(), "the idle reaper's runner is another one");
         app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<Meshstead.Sandbox.MicroVm.VmEgressPlacement>();
-        app.Services.GetService<IDockerClient>().ShouldBeNull("the microVM backend was given an engine client");
-        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, "the microVM backend needs no engine endpoint");
-    }
-
-    [Fact]
-    public void containers_builds_the_container_runner()
-    {
-        using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=containers", "--Sandbox:Endpoint=unix:///nowhere/podman.sock")).Build();
-
-        app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.Containers.ContainerSandboxRunner>();
-        app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<ContainerEgressPlacement>();
+        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value);
     }
 
     /// <summary>
     /// <c>auto</c> (the default) on a host that does not give the sandbox <c>/dev/kvm</c>: the runner that runs nothing, a placement that
-    /// makes no socket, and no engine, idle reaper or backup scheduler.
+    /// makes no socket, and no idle reaper or backup scheduler.
     /// </summary>
     [Theory]
     [InlineData("")]
@@ -48,10 +36,9 @@ public sealed class BackendRegistrationTests
 
         app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<NoBackendRunner>();
         app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<NoEgressPlacement>();
-        app.Services.GetService<IDockerClient>().ShouldBeNull("no backend was given an engine client");
         app.Services.GetService<SandboxRunner>().ShouldBeNull();
         app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(h => h.GetType().Name).ShouldNotContain(n => n == nameof(IdleReaper) || n == "BackupScheduler");
-        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, "no backend needs no engine endpoint");
+        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value);
     }
 
     /// <summary>
@@ -77,51 +64,11 @@ public sealed class BackendRegistrationTests
     }
 
     [Theory]
-    [InlineData("--Sandbox:Backend=containers", "Sandbox:Endpoint is required")]
-    [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto, containers or microvm.")]
+    [InlineData("--Sandbox:Backend=containers", "Sandbox:Backend must be auto or microvm.")]
+    [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto or microvm.")]
     public void a_setting_the_backend_cannot_use_stops_the_start(string settings, string sentence)
     {
         using var app = SandboxHost.CreateBuilder(Args(settings.Split('|'))).Build();
         Should.Throw<OptionsValidationException>(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value).Message.ShouldContain(sentence);
-    }
-
-    /// <summary>
-    /// The container backend's settings, checked only with its registration: the egress folder may not be the Podman socket's folder, inside
-    /// it, or hold it, as the service sees it or as the host does. The controls: a sibling whose name only starts like the Podman folder's,
-    /// and a folder on the host that is kept.
-    /// </summary>
-    [Theory]
-    [InlineData("the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
-    [InlineData("inside the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
-    [InlineData("holding the Podman folder", ContainerSettingsCheck.NestsWithPodman)]
-    [InlineData("inside the Podman folder on the host", ContainerSettingsCheck.NestsWithPodman)]
-    [InlineData("a sibling of the Podman folder (control)", null)]
-    [InlineData("a kept folder on the host (control)", null)]
-    public void the_container_backend_refuses_egress_folders_it_cannot_use(string row, string? expected)
-    {
-        var folder = SandboxEgressArgs.NewFolder();
-        var (directory, onHost, endpoint, sharedOnHost) = row switch
-        {
-            "the Podman folder" => (folder, "", $"unix://{folder}/podman.sock", ""),
-            "inside the Podman folder" => (Path.Join(folder, "egress"), "", $"unix://{folder}/podman.sock", ""),
-            "holding the Podman folder" => (folder, "", $"unix://{folder}/podman/podman.sock", ""),
-            "inside the Podman folder on the host" => (folder, "/srv/podman/egress", "unix:///nowhere/podman.sock", "/srv/podman"),
-            "a sibling of the Podman folder (control)" => (folder, "", $"unix://{folder}-podman/podman.sock", ""),
-            _ => (folder, "/srv/egress", "unix:///nowhere/podman.sock", ""),
-        };
-        var args = new[]
-        {
-            $"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", "--Sandbox:Backend=containers", $"--Sandbox:Endpoint={endpoint}",
-            $"--Sandbox:EgressDirectory={directory}", $"--Sandbox:EgressToken={SandboxEgressArgs.Token}", "--Sandbox:EgressCore=core:8091",
-            $"--Sandbox:EgressDirectoryOnHost={onHost}", $"--Sandbox:SharedDirectoryOnHost={sharedOnHost}",
-        };
-        using var app = SandboxHost.CreateBuilder(args).Build();
-
-        if (expected is null)
-        {
-            Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value, row);
-            return;
-        }
-        Should.Throw<OptionsValidationException>(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value).Message.ShouldContain(expected, Case.Sensitive, row);
     }
 }

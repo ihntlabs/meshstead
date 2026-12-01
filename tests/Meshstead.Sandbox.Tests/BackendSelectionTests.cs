@@ -1,14 +1,13 @@
-using Docker.DotNet;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.TestSupport;
 
 namespace Meshstead.Sandbox.Tests;
 
 /// <summary>
-/// <c>Sandbox:Backend</c> is one value for the installation: <c>containers</c> runs containers and never asks the doctor; <c>microvm</c> runs
-/// microVMs when every check passes and otherwise REFUSES to start with the failing check's sentence; <c>auto</c> runs microVMs when every
-/// check passes, runs no backend when the sandbox is not given <c>/dev/kvm</c> (workspace tools are off, with the sentence as the reason
-/// <c>/status</c> gives), and otherwise refuses to start as <c>microvm</c> does. Containers run only when set.
+/// <c>Sandbox:Backend</c> is one value for the installation: <c>microvm</c> runs microVMs when every check passes and otherwise
+/// REFUSES to start with the failing check's sentence; <c>auto</c> runs microVMs when every check passes, runs no backend when the
+/// sandbox is not given <c>/dev/kvm</c> (workspace tools are off, with the sentence as the reason <c>/status</c> gives), and otherwise
+/// refuses to start as <c>microvm</c> does.
 /// </summary>
 public sealed class BackendSelectionTests
 {
@@ -17,7 +16,7 @@ public sealed class BackendSelectionTests
     private const string NotSetUp = "microVMs are not set up on this computer. Run deploy/setup.sh, which sets them up where this computer supports KVM.";
 
     private static string[] Args(params string[] more) =>
-        [$"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", .. SandboxEgressArgs.For(), "--Sandbox:Endpoint=unix:///nowhere/podman.sock", .. more];
+        [$"--Sandbox:Token={new string('t', SandboxSettings.MinTokenLength)}", .. SandboxEgressArgs.For(), .. more];
 
     /// <summary>A device path that is there (a file of the test's own): the sandbox is given KVM, as far as the choice can tell.</summary>
     private static string GivenDevice()
@@ -45,16 +44,6 @@ public sealed class BackendSelectionTests
         var choice = BackendSelection.Decide(backend, null, kvmGiven, doctorThrew: false);
 
         (choice.Kind, choice.Reason, choice.Isolation).ShouldBe((BackendKind.MicroVm, BackendSelection.MicroVmChosen, SandboxIsolation.MicroVm));
-    }
-
-    /// <summary>Containers run when the setting says so, whatever the doctor or the device; <c>auto</c> and <c>microvm</c> never choose them.</summary>
-    [Fact]
-    public void containers_is_chosen_only_when_set()
-    {
-        foreach (var (problem, kvm) in new[] { ((string?)null, true), (Sentence, false), (Sentence, true) })
-            BackendSelection.Decide("containers", problem, kvm, doctorThrew: false).ShouldBe(new BackendChoice(BackendKind.Containers, BackendSelection.ContainersChosen));
-        BackendSelection.Decide("containers", null, true, doctorThrew: false).Isolation.ShouldBe(SandboxIsolation.Containers);
-        BackendSelection.Decide("auto", Sentence, false, doctorThrew: false).Kind.ShouldNotBe(BackendKind.Containers);
     }
 
     /// <summary>
@@ -91,13 +80,6 @@ public sealed class BackendSelectionTests
         }
     }
 
-    /// <summary>The sentence the page shows for an installation set to containers: one clean sentence, with the setting named once.</summary>
-    [Fact]
-    public void the_containers_sentence_reads_as_one_clean_sentence()
-    {
-        BackendSelection.ContainersChosen.ShouldBe("Workspaces run as containers because the sandbox is set to containers (Sandbox:Backend).");
-    }
-
     /// <summary>
     /// A doctor that throws something its own catches do not name (a file it may not read) is a failed check, not a crash of the start: under
     /// <c>auto</c> without KVM the installation runs no backend with a sentence naming the error; under <c>microvm</c> it does not start, with
@@ -128,17 +110,16 @@ public sealed class BackendSelectionTests
     }
 
     [Fact]
-    public async Task containers_never_asks_the_doctor_and_a_name_that_is_no_backend_does_not_either()
+    public async Task unknown_backend_names_never_ask_the_doctor()
     {
         var asked = 0;
         var containers = await BackendSelection.ChooseAsync(new SandboxSettings { Backend = "containers" }, Doctor(Sentence, () => asked++), default);
         var kata = await BackendSelection.ChooseAsync(new SandboxSettings { Backend = "kata" }, Doctor(Sentence, () => asked++), default);
 
         asked.ShouldBe(0);
-        // Chosen by the setting, not as an unknown name: its reason is its own.
-        containers.ShouldBe(new BackendChoice(BackendKind.Containers, BackendSelection.ContainersChosen));
         // The settings' own validation stops the start with this sentence.
-        kata.ShouldBe(new BackendChoice(BackendKind.Containers, BackendSelection.UnknownBackend));
+        containers.ShouldBe(new BackendChoice(BackendKind.None, BackendSelection.UnknownBackend));
+        kata.ShouldBe(new BackendChoice(BackendKind.None, BackendSelection.UnknownBackend));
     }
 
     [Fact]
@@ -169,7 +150,6 @@ public sealed class BackendSelectionTests
         using var microvm = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=auto", "--Sandbox:KvmGid=991"), Doctor(null)).Build();
         microvm.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<Meshstead.Sandbox.MicroVm.MicroVmSandboxRunner>();
         microvm.Services.GetRequiredService<BackendChoice>().ShouldBe(new BackendChoice(BackendKind.MicroVm, BackendSelection.MicroVmChosen));
-        microvm.Services.GetService<IDockerClient>().ShouldBeNull("auto chose microVMs and was given an engine client");
     }
 
     /// <summary>Under <c>microvm</c> the start itself throws the doctor's sentence (the process ends with it); no runner of either kind is built.</summary>
