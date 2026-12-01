@@ -20,22 +20,14 @@ Start like this, in order, and do not skip the reading:
    docs the working agreement links to, and an existing endpoint of the same kind under `src/Meshstead.Web/`. Put the same
    instruction in every sub-agent brief.
 
-Deploy 15 includes the P-1 retry, `DatabaseBlipTests` race fix and corrected preview warning. Your work, in this order:
-
-1. **Remaining small product fixes** (roadmap item 2): the already-started mise `curl` timeout fix and the README threat-model
-   read-through. The three earlier small fixes are done and deployed.
-2. **What a turn changed, and a files panel** (roadmap item 3, spec `docs/superpowers/specs/2026-11-20-workspace-changes-design.md`).
-   First write one implementation plan in `docs/superpowers/plans/` that resolves the spec's open items, send it to the owner
-   and start on his yes. Build it as four PRs: (a) manifest, baseline, diff, card; (b) panel endpoints; (c) panel UI;
-   (d) retire the fingerprint. Item (b) decides who may read which workspace: give it a security-grade review by an agent
-   other than its implementer, with a failing scenario for each finding.
+Your work: `roadmap.md`, section 5b, starting at "Where to pick up". Every change gets a plan first (superpowers
+`writing-plans`, in `docs/superpowers/plans/`), the Codex CLI reviews the plan, and only then is it built; deploy records are
+exempt. A design goes to the owner for his yes before its plan.
 
 Hard limits:
 
 - Host changes that are not in the deployment routine (new accounts or groups, sudoers, linger, unit files other than the
   boot unit the reference names, killing or pruning anything you did not create) need the owner's yes each time.
-- Do not merge, delete or resume `feat/microvm-t10-undo` (undo for microVMs): the owner has not decided whether undo is
-  worth keeping, and the changes view in item 3 is meant to inform that.
 - Never print or commit anything from `deploy/.env`, tokens, keys or passwords. Never push `dev` or `main` directly.
 - If anything looks like a security problem (a way out of a machine, a read of someone else's workspace, a secret in a log),
   stop that work and report it to the owner; do not fix it quietly.
@@ -46,5 +38,5 @@ Hard limits:
 How to report to the owner: short and plain; what is live, what is merged but not deployed, what is parked; one
 recommendation with its reason and at most one yes/no question. For each PR: what changed, the full test result (name any known
 flake you re-ran alone), the mutations you proved, what you did not verify. Merge to `dev` only through the per-PR recipe,
-after a review by an agent other than the implementer has been fixed. Keep `roadmap.md` true: update its state and "Live"
+when no review is blocking (owner, 2026-11-30); the Codex CLI is the reviewer while the reviewer agents are out of quota. Keep `roadmap.md` true: update its state and "Live"
 sections when they change.
