@@ -5,7 +5,8 @@ Written 2026-11-20. Order matters: take the first item that is not done. Sizes a
 
 ## State
 
-- Code on origin/dev: `c4c34da` (basic and private memories, PR #244; password sign-in and its follow-ups, PRs #239-#242; and everything below). All of it is live (deploy 39).
+- Code on origin/dev: `2e3c7e35`. Live is deploy 39 (`c4c34da`: basic and private memories, PR #244, and everything before it). Merged
+  but **not deployed**: provider fallback (PR #247, `46f8d28`); PR #248 is docs only.
 - Live on APPSVR2: see "Live" at the end of this page (updated at each deploy).
 - Test accounts and hosts: see `deployment-reference.md`.
 
@@ -166,7 +167,35 @@ first not done. Items 2 (S2) and 7 (S3) have a design, `2026-11-16-scheduling-de
 D4; the rest have none yet. Fallback goes before S2, which that spec had as next. "Both" means the owner's own use and any
 install; "product" means any install; "owner" means this deployment only.
 
-1. **Provider fallback chain** (core; both; small). When a provider fails, the turn moves to the next one in the agent's chain.
+**Where to pick up (end of the 2026-11-30 session).** Item 1 is merged (PR #247), not deployed. Before item 2 is built:
+
+- **A. Access follows the speaker (new, owner, 2026-11-30; design next, before item 2's build).** The owner: "we are crippling
+  this product with privacy barriers." Today what an agent can reach depends on the room: a person's skills, lists, memories and
+  workspace work only in their private chat with that agent (`Workspaces.For`, `ListStore.HomeScope`, `Skill.PrivateTo`). The
+  example: an invoice-hours skill keeping a SQLite file in the owner's workspace must answer when he asks in a group chat. Decided:
+  **your things follow you**: when you speak, the agent may use your things in any room, and the answer shows where you asked.
+  Others in the room cannot reach your things through the agent, **except people you share with**: sharing is whole-person
+  ("she can if she asks"; no areas until someone needs them). Fully open (the Hermes model) was rejected: guests, children and
+  clients join rooms. Proposed and not yet confirmed by the owner (approach 1 of 3, the others being a bridge to private things
+  and an install-wide open switch): one check, "the speaker's things plus those of anyone who shares with the speaker", replacing
+  the room test in every store; sharing is one-way and set by the sharer; sharing covers changes, and anything that needs the
+  owner's approval still asks the owner; each agent's things stay with that agent (memories stay separate per agent); what is
+  said in a room stays the room's; another person's message can never make the agent use or show your things, even in your
+  turn (the main risk to design for). Write the design (brainstorming, builder check), get the owner's yes, then plan and Codex.
+  Item 2's "who gets told" rules depend on it.
+- **B. Item 2 part 1 (web push) design is written, awaiting the owner:** `docs/superpowers/specs/2026-11-30-delivery-web-push-design.md`.
+  The owner said "the push proposal is fine"; one question is open (in its "Calls made"): is a job's Notify set on the Jobs page
+  only (proposed) or proposed on the job card with "this can wake you during quiet hours" (scheduling §3/§7A)? Re-read it after A.
+  Item 2 is split: part 1 core delivery and web push; part 1b job yolo (no yolo exists anywhere; build the yolo core from
+  `2026-11-16-approval-modes-design.md` §1-3 and §5; chat `/yolo` only if asked); part 2 the channel contract, link codes and
+  Telegram; part 3 one shadowed Hermes watcher for 3 days. Scheduling §7C (OnCard wait or skip) was never built: the owner places it.
+- **C. microVM workspace disks are not backed up.** `deploy/backup-workspaces.sh` exports Podman volumes only, the live install
+  runs `microvm`, and the sandbox account has no crontab and no backups folder (checked 2026-11-30). Everything agents keep in
+  their workspaces (the invoice-hours database, for one) is lost with the disk. Proposed: a microVM version of the script,
+  scheduled, with a restore drill. Plan and Codex first.
+- **D. The owner's:** deploy #247; the failed Hermes restore drill on the Hermes host; the old Hermes VM's cron ticker.
+
+1. **Provider fallback chain** (core; both; small; merged PR #247, not deployed). When a provider fails, the turn moves to the next one in the agent's chain.
    Hermes falls back to another model; Meshstead has nothing (parity M1d).
 2. **Delivery to a person** (core, then a plugin; both; large). Scheduling S2: delivery to a person, quiet hours, delivery classes,
    job yolo and one shadowed job. Web push notifications (the main design's "web push later" for the PWA), so delivery needs no
