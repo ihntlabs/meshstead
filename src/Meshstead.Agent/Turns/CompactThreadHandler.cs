@@ -166,7 +166,7 @@ public static class CompactThreadHandler
 
             compacted = new ThreadCompacted(summaryId, ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value, cmd.TurnId, agent.Id,
                 [.. ctx.Audience.Select(p => p.Value).Order()],
-                upTo, text, CompactionInput.Tags(woven, upTo, context.Summary?.SourceTags),
+                upTo, text,
                 new TokenUsage(summarizer.Provider, summarizer.Model, response.Usage?.InputTokenCount, response.Usage?.OutputTokenCount, response.Usage?.CachedInputTokenCount),
                 clock.GetUtcNow(),
                 ReadPrivate: CompactionInput.ReadPrivate(woven, upTo, context.Summary?.ReadPrivate == true, ctx));

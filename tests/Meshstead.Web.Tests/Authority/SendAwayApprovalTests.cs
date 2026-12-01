@@ -43,8 +43,8 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(fam.GThread,
             new AgentEngaged(agent, fam.Jeff, Guid.NewGuid(), now),
             new TurnStarted(turn, fam.Amanda, agent, trigger, mode, now, Audience: [fam.Jeff, fam.Amanda]),
-            new TurnStepDecided(turn, 1, trigger, agent, null, [new RequestedCall("c1", tool, "{}")], null, [], now),
-            new ApprovalRequested(turn, 1, "c1", agent, tool, "{}", fam.Amanda, target ?? $"person:{fam.Amanda}", [fam.Jeff, fam.Amanda], [],
+            new TurnStepDecided(turn, 1, trigger, agent, null, [new RequestedCall("c1", tool, "{}")], null, now),
+            new ApprovalRequested(turn, 1, "c1", agent, tool, "{}", fam.Amanda, target ?? $"person:{fam.Amanda}", [fam.Jeff, fam.Amanda],
                 $"{tool} can't be undone.", now.AddHours(24), now),
             new TurnParked(turn, now));
         return turn;
@@ -248,7 +248,7 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(fam.GThread,
             new AgentEngaged("jules", fam.Amanda, trigger, now),
             new TurnStarted(turn, fam.Amanda, "jules", trigger, named ? TurnMode.Required : TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
-            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
+            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, now),
             new AgentDisengaged("jules", named ? DisengageReason.Dismissed : DisengageReason.Drift, named ? fam.Jeff : null, now));
         await using (var q = f.Query())
         {
@@ -305,7 +305,7 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
             new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
             // Step 1's card was allowed for the turn: it covers step 2's call.
             new ApprovalDecided(turn, 1, "c0", true, fam.Amanda, null, "granted", now, null, ApprovalModes.Turn, null, "danger_tool", target, "danger:tidy"),
-            new TurnStepDecided(turn, 2, trigger, "jules", null, [new RequestedCall("c2", "danger_tool", "{}")], null, [], now),
+            new TurnStepDecided(turn, 2, trigger, "jules", null, [new RequestedCall("c2", "danger_tool", "{}")], null, now),
             new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Amanda, now));
         await using (var q = f.Query())
             (await q.LoadAsync<TurnRecord>(turn))!.Allowances.ShouldBe([new TurnAllowance("danger_tool", target, "danger:tidy", fam.Amanda)],
@@ -392,7 +392,7 @@ public class SendAwayApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(fam.GThread,
             new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), now),
             new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
-            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
+            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, now),
             new AgentDisengaged("jules", DisengageReason.Dismissed, fam.Amanda, now.AddSeconds(1)),
             new AgentEngaged("jules", fam.Jeff, Guid.NewGuid(), now.AddSeconds(2)));
         f.Model.Script(new FakeStep(Text: "REPLY-MARKER"));

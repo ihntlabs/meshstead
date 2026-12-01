@@ -33,9 +33,9 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         new(id, title, "text/plain", size, new string('a', 64), FileDisplay.Text, Source: true, FileProvenance.Workspace());
 
     private static TurnPartAdded Part(Guid turn, string id, string scope, string? dataJson = null, string kind = TurnPartKinds.File,
-        int kindVersion = TurnPartKinds.FileVersion, int step = 1, string? callId = "call_1", List<string>? tags = null,
+        int kindVersion = TurnPartKinds.FileVersion, int step = 1, string? callId = "call_1",
         List<Guid>? sharedWith = null, string summary = "File: notes.txt, 12 bytes, from the agent's workspace", DateTimeOffset? at = null) =>
-        new(turn, step, id, kind, kindVersion, callId, summary, dataJson ?? FileData(id).ToJson(), scope, tags ?? [], sharedWith ?? [],
+        new(turn, step, id, kind, kindVersion, callId, summary, dataJson ?? FileData(id).ToJson(), scope, sharedWith ?? [],
             at ?? DateTimeOffset.UtcNow);
 
     private async Task AppendAsync(Guid thread, params object[] events)
@@ -85,7 +85,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         var id = ArtifactIds.New();
         var data = FileData(id, "report.txt", 2_048).ToJson();
-        var part = Part(turn, id, $"person:{s.Owner}", data, step: 3, callId: "call_9", tags: ["work"], sharedWith: [s.Member],
+        var part = Part(turn, id, $"person:{s.Owner}", data, step: 3, callId: "call_9", sharedWith: [s.Member],
             summary: "File: report.txt, 2 KB, from the agent's workspace");
 
         await AppendAsync(s.Thread, part);
@@ -110,13 +110,11 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         a.Summary.ShouldBe("File: report.txt, 2 KB, from the agent's workspace");
         a.DataJson.ShouldBe(data);
         a.Scope.ShouldBe($"person:{s.Owner}");
-        a.Tags.ShouldBe(["work"]);
         a.SharedWith.ShouldBe([s.Member]);
         a.At.ShouldBe(part.At, TimeSpan.FromMilliseconds(1));
 
         var v = ChatArtifactStore.VisibilityOf(a);
         v.Scope.ShouldBe(Scope.Person(new PersonId(s.Owner)));
-        v.Tags.ShouldBe(["work"]);
         v.SharedWith.ShouldBe([new PersonId(s.Member)]);
     }
 
@@ -261,7 +259,6 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         e.Summary.ShouldBe("File: notes.txt, 12 bytes, from the agent's workspace");
         FilePartData.TryParse(e.DataJson).ShouldNotBeNull().Title.ShouldBe("notes.txt");
         e.Scope.ShouldBe("person:7a1e2c3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d");
-        e.Tags.ShouldBe(["work"]);
         e.SharedWith.ShouldBe([Guid.Parse("9f8e7d6c-5b4a-4392-8170-6f5e4d3c2b1a")]);
         e.At.ShouldBe(DateTimeOffset.Parse("2026-11-12T09:30:00+00:00", System.Globalization.CultureInfo.InvariantCulture));
 
@@ -307,8 +304,8 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var now = DateTimeOffset.UtcNow;
         await AppendAsync(s.Thread,
             new TurnStarted(turn, s.Owner, "jules", trigger, At: now, Audience: [s.Owner, s.Member]),
-            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("call_1", "share_file", "{}")], null, [], now),
-            new ToolCallCompleted(turn, 1, "call_1", ToolOutcome.Succeeded, "Shared.", $"room:{s.Room}", [], [], false, now));
+            new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("call_1", "share_file", "{}")], null, now),
+            new ToolCallCompleted(turn, 1, "call_1", ToolOutcome.Succeeded, "Shared.", $"room:{s.Room}", [], false, now));
 
         async Task<(string Turn, string Step)> RecordsAsync()
         {
@@ -557,7 +554,6 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         part.Scope.ShouldNotBe($"room:{fam.G}");
         part.Scope.ShouldBe(completed.Scope);
         part.SharedWith.ShouldBe(completed.SharedWith);
-        part.Tags.ShouldBe(completed.Tags);
 
         var artifact = (await LoadAsync(part.PartId)).ShouldNotBeNull();
         artifact.Scope.ShouldBe($"person:{fam.Jeff}");
@@ -574,7 +570,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(s.Thread,
             new TurnStarted(turn, s.Owner, "jules", trigger, At: now, Audience: [s.Owner, s.Member]),
             new TurnStepDecided(turn, 1, trigger, "jules", null,
-                [new RequestedCall("c1", "file_tool", "{}"), new RequestedCall("c2", "echo_tool", "{}")], null, [], now));
+                [new RequestedCall("c1", "file_tool", "{}"), new RequestedCall("c2", "echo_tool", "{}")], null, now));
         return (s, turn);
     }
 
@@ -590,7 +586,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var (s, turn) = await RunningTurnAsync();
         var id = ArtifactIds.New();
-        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, [Output(id)]);
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], false, [Output(id)]);
 
         await HandleAsync(reply);
         await HandleAsync(reply);
@@ -612,7 +608,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var (s, turn) = await RunningTurnAsync();
         var failed = ArtifactIds.New();
 
-        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Failed, "it broke", $"room:{s.Room}", [], [], false, [Output(failed)]));
+        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Failed, "it broke", $"room:{s.Room}", [], false, [Output(failed)]));
 
         var events = await f.ThreadEventsAsync(s.Thread);
         events.OfType<ToolCallCompleted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Failed);
@@ -621,7 +617,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Control: the turn's other call, succeeding, is written with its part.
         var shown = ArtifactIds.New();
-        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c2", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, [Output(shown)]));
+        await HandleAsync(new ToolExecuted(s.Thread, turn, 1, "c2", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], false, [Output(shown)]));
         (await f.ThreadEventsAsync(s.Thread)).OfType<TurnPartAdded>().Select(e => e.PartId).ShouldBe([shown]);
     }
 
@@ -632,7 +628,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var first = ArtifactIds.New();
         var second = ArtifactIds.New();
         var longSummary = "File: " + new string('x', 600);
-        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"person:{s.Owner}", ["work"], [s.Member], false,
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"person:{s.Owner}", [s.Member], false,
             [Output(first), Output(second, longSummary), Output(first, "File: again")]);
 
         await HandleAsync(reply);
@@ -642,7 +638,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         parts[0].Summary.ShouldBe("File: notes.txt, 12 bytes, fetched by file_tool");
         parts[1].Summary.ShouldBe(longSummary[..500]);
         parts.ShouldAllBe(e => e.TurnId == turn && e.Step == 1 && e.CallId == "c1" && e.Scope == $"person:{s.Owner}");
-        parts.ShouldAllBe(e => e.Tags.SequenceEqual(new[] { "work" }) && e.SharedWith.SequenceEqual(new[] { s.Member }));
+        parts.ShouldAllBe(e => e.SharedWith.SequenceEqual(new[] { s.Member }));
     }
 
     [Fact]
@@ -653,7 +649,7 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendAsync(s.Thread, Part(Guid.NewGuid(), earlier, $"person:{s.Owner}"));
         var fresh = ArtifactIds.New();
         // Wider than the earlier part: if appended, it would name that file for the whole room.
-        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false,
+        var reply = new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], false,
             [Output(earlier), Output(fresh)]);
 
         await HandleAsync(reply);
@@ -671,9 +667,9 @@ public class TurnPartTests(MeshsteadFixture f) : IAsyncLifetime
         var now = DateTimeOffset.UtcNow;
         var a = ArtifactIds.New();
         var b = ArtifactIds.New();
-        var completed = new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, now);
+        var completed = new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], false, now);
         var parts = Meshstead.Turns.ToolExecutedHandler.PartsOf(
-            new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], [], false, [Output(a), Output(b)]), now);
+            new ToolExecuted(s.Thread, turn, 1, "c1", ToolOutcome.Succeeded, "made it", $"room:{s.Room}", [], false, [Output(a), Output(b)]), now);
 
         var result = await Meshstead.Turns.ToolReplies.CompleteAsync(s.Thread, turn, 1, "c1", _ => completed, f.Host.DocumentStore(),
             f.Host.Services.GetRequiredService<Meshstead.Turns.TurnWriter>(), f.Host.Services.GetRequiredService<Meshstead.Turns.ITurnNotifier>(),

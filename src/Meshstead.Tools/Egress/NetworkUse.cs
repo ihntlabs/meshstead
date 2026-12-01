@@ -28,8 +28,6 @@ public sealed class NetworkUse
     public DateTimeOffset ClosedAt { get; set; }
     /// <summary>The result's scope, as text (<see cref="Scope.ToString"/>): whose workspace the command ran in.</summary>
     public string Scope { get; set; } = "";
-    /// <summary>The result's tags, in order: they narrow who may read the row, as they narrow the result.</summary>
-    public List<string> Tags { get; set; } = [];
     public int Allowed { get; set; }
     public int Refused { get; set; }
     public long Up { get; set; }

@@ -72,24 +72,16 @@ public static class RoomTestData
         await session.SaveChangesAsync();
     }
 
-    public static async Task WorkTagRuleAsync(this MeshsteadFixture f, Guid jeff) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { jeff } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     /// <summary>Test-only: appends a MessagePosted straight to the thread stream, bypassing the API.</summary>
     public static async Task<Guid> SeedMessageAsync(this MeshsteadFixture f, Guid threadId, Guid author, string text,
-        string[]? tags = null, string? scope = null, Guid[]? sharedWith = null)
+        string? scope = null, Guid[]? sharedWith = null)
     {
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
         var thread = (await session.LoadAsync<ConversationThread>(threadId))!;
         var id = Guid.NewGuid();
         session.Events.Append(threadId, new MessagePosted(
             id, threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), text,
-            scope ?? $"room:{thread.RoomId}", [.. tags ?? []], [.. sharedWith ?? []], DateTimeOffset.UtcNow, null));
+            scope ?? $"room:{thread.RoomId}", [.. sharedWith ?? []], DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
         return id;
     }

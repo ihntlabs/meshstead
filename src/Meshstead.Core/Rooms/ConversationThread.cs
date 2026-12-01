@@ -232,7 +232,6 @@ public sealed class PendingApproval
     public string Target { get; set; } = "";
     /// <summary>Who may see the approval card.</summary>
     public List<Guid> Audience { get; set; } = [];
-    public List<string> SourceTags { get; set; } = [];
     public string Reason { get; set; } = "";
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
@@ -264,7 +263,6 @@ public sealed class PendingApproval
         Owner = e.Owner,
         Target = e.Target,
         Audience = [.. e.Audience],
-        SourceTags = [.. e.SourceTags],
         Reason = e.Reason,
         RequestedAt = e.At,
         ExpiresAt = e.ExpiresAt,

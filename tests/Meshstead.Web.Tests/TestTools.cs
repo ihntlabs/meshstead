@@ -444,7 +444,7 @@ public sealed class TestTools
     public sealed class WorkTool() : TestTool("work_tool", ToolEffect.Read)
     {
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            Task.FromResult(ToolResult.Ok("bonus 9000", Room(ctx) with { Tags = new HashSet<string> { "work" } }));
+            Task.FromResult(ToolResult.Ok("bonus 9000", Room(ctx)));
     }
 
     /// <summary>Write, with a 200 ms timeout. Takes 5 s (it honours its token), so it always times out.</summary>

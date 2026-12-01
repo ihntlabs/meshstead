@@ -10,7 +10,7 @@ public class ThreadCloserTests
     private static readonly Guid Person = Guid.Parse("00000000-0000-0000-0000-00000000000a");
 
     private static ApprovalRequested Asked(Guid turn, string callId) =>
-        new(turn, 1, callId, "jules", "write_tool", "{}", Person, $"room:{Guid.Empty}", [Person], [], "needs a person", T0.AddHours(1), T0);
+        new(turn, 1, callId, "jules", "write_tool", "{}", Person, $"room:{Guid.Empty}", [Person], "needs a person", T0.AddHours(1), T0);
 
     /// <summary>A thread built the way the projection builds it: from the events a stream of it would hold.</summary>
     private static ConversationThread Thread(params object[] events)

@@ -10,7 +10,7 @@ public class TurnContextBuilderTests
     private static readonly Room G = new() { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Kind = RoomKind.Shared, People = [Jeff, Amanda], Agents = ["jules", "sage"] };
 
     private static Meshstead.Orgs.OrgSnapshot Snap() => new(new OrgId(G.OrgId),
-        new Dictionary<PersonId, Meshstead.Orgs.OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+        new Dictionary<PersonId, Meshstead.Orgs.OrgRole>(), new Dictionary<RoomId, IReadOnlySet<PersonId>>());
 
     private static readonly AgentId Jules = new("jules");
 

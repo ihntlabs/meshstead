@@ -245,8 +245,8 @@ public class ListeningTests(MeshsteadFixture f) : IAsyncLifetime
         {
             seed.Events.Append(fam.GThread,
                 new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Optional, now, Audience: [fam.Jeff, fam.Amanda]),
-                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "echo_tool", """{"text":"c1"}""")], null, [], now),
-                new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "c1", $"room:{fam.G}", [], [], false, now));
+                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "echo_tool", """{"text":"c1"}""")], null, now),
+                new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "c1", $"room:{fam.G}", [], false, now));
             await seed.SaveChangesAsync();
         }
         f.Model.Script(Echoes("c2"));

@@ -188,21 +188,6 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_steps_source_tags_include_the_summarys()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["danger_tool"]);
-        await f.AppendSummaryAsync(fam.PJThread, [fam.Jeff], "HEALTH-SUMMARY", ["health"]);
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "danger_tool", "{}")]));
-
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "do the thing");
-
-        f.Model.Calls[0].Everything().ShouldContain(t => t.Contains("HEALTH-SUMMARY"));
-        var events = await f.ThreadEventsAsync(fam.PJThread);
-        events.OfType<TurnStepDecided>().ShouldHaveSingleItem().SourceTags.ShouldContain("health");
-        events.OfType<ApprovalRequested>().ShouldHaveSingleItem().SourceTags.ShouldContain("health");
-    }
-
-    [Fact]
     public async Task tool_results_are_cleared_before_summarizing()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["work_tool"]);
@@ -220,16 +205,15 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
         summarizer.IsSummarizer().ShouldBeTrue();
         summarizer.Everything().ShouldContain(t => t.Contains("[tool output cleared]"));
         summarizer.Everything().ShouldNotContain(t => t.Contains("bonus 9000"));
-        // What the cleared result carried still marks the summary.
-        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem().SourceTags.ShouldContain("work");
+        (await f.ThreadEventsAsync(fam.PJThread)).OfType<ThreadCompacted>().ShouldHaveSingleItem();
     }
 
     [Fact]
-    public async Task a_new_summary_keeps_the_tags_of_the_one_it_folds_in()
+    public async Task a_new_summary_keeps_the_newest_version()
     {
         var fam = await f.FamilyAsync(provider: "fake");
         await f.SetContextWindowAsync(1_000);
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers", tags: ["work"]);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "the quarterly numbers");
         await f.SeedLongAsync(fam.GThread, fam.Jeff);
         f.Model.Script(new FakeStep("SUMMARY-1"), new FakeStep("answer", InputTokens: 900));
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules what now?");
@@ -240,9 +224,6 @@ public class CompactionTests(MeshsteadFixture f) : IAsyncLifetime
 
         var summaries = (await f.ThreadEventsAsync(fam.GThread)).OfType<ThreadCompacted>().ToList();
         summaries.Count.ShouldBe(2);
-        summaries[0].SourceTags.ShouldContain("work");
-        // The tagged message is not in the second summary's range; its tag comes with the summary folded in.
-        summaries[1].SourceTags.ShouldContain("work");
         summaries[1].UpToVersion.ShouldBeGreaterThan(summaries[0].UpToVersion);
         // The newest summary is the one used.
         var answer = f.Model.Calls[^1];
@@ -575,13 +556,13 @@ public static class CompactionTestData
     }
 
     /// <summary>Test-only: appends a summary covering the thread so far, for <paramref name="audience"/>.</summary>
-    public static async Task AppendSummaryAsync(this MeshsteadFixture f, Guid threadId, Guid[] audience, string text, string[] tags)
+    public static async Task AppendSummaryAsync(this MeshsteadFixture f, Guid threadId, Guid[] audience, string text)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
         var thread = (await session.LoadAsync<ConversationThread>(threadId)).ShouldNotBeNull();
         var version = (await session.Events.FetchStreamStateAsync(threadId)).ShouldNotBeNull().Version;
         session.Events.Append(threadId, new ThreadCompacted(Guid.NewGuid(), threadId, thread.RoomId, thread.OrgId, Guid.NewGuid(), "jules",
-            [.. audience.Order()], version, text, [.. tags], null, DateTimeOffset.UtcNow));
+            [.. audience.Order()], version, text, null, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }
 }

@@ -22,7 +22,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     /// <summary>A write by the agent in <paramref name="room"/>, heard by <paramref name="audience"/> (the first is the speaker).</summary>
     private static SkillWrite Write(SkillWorld w, Guid room, params Guid[] audience) =>
         new(Use(w.Org, Agent, room, audience), SkillAuthor.Agent, new PersonId(audience[0]), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", [], ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
 
     /// <summary>The host's store, or one built in the same scope with <paramref name="bundled"/> skills (the host ships none yet).</summary>
     private async Task<T> WithStoreAsync<T>(Func<SkillStore, Task<T>> act, IBundledSkills? bundled = null)
@@ -119,7 +119,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task patching_a_shared_skill_from_one_room_makes_a_variant_there_and_leaves_the_shared_one()
     {
         var w = await f.SkillWorldAsync();
-        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.\n2. Ship.", tags: ["ops"]);
+        var shared = await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.\n2. Ship.");
 
         var forked = await WithStoreAsync(s => s.PatchAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "2. Ship.", "2. Ship and tell.",
             null, null, null, CancellationToken.None));
@@ -131,7 +131,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         variant.Id.ShouldNotBe(shared.Id);
         variant.Reach.ShouldBe(ReachOf(w.PrivateA));
         variant.ForkedFrom.ShouldBe(shared.Id);
-        variant.Tags.ShouldContain("ops", "the variant holds what the shared skill was built from");
         (await VersionsAsync(variant.Id)).ShouldHaveSingleItem().Kind.ShouldBe(SkillChangeKind.Forked);
 
         // The shared skill is as it was, and is what every other room still reads.
@@ -294,7 +293,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var created = await CreateAsync(first, "deploy-checks", body: "1. Build.");
 
         var second = new SkillWrite(Use(w.Org, Agent, w.Shared, w.MemberA, w.MemberB), SkillAuthor.Reviewer, new PersonId(w.MemberB),
-            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2", [], ReadPrivate: false);
+            new ThreadId(Guid.NewGuid()), new TurnId(Guid.NewGuid()), "call_2", ReadPrivate: false);
         await PatchBodyAsync(second, "deploy-checks", "1. Build.\n2. Test.");
 
         var versions = await VersionsAsync(created.Skill!.Id);
@@ -311,22 +310,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         v1.ThreadId.ShouldBe(first.Thread!.Value.Value);
         v1.Body.ShouldBe("1. Build.");
         (await HeadAsync(created.Skill.Id)).CurrentVersion.ShouldBe(v2.Id);
-    }
-
-    [Fact]
-    public async Task a_skills_tags_only_grow()
-    {
-        var w = await f.SkillWorldAsync();
-        SkillWrite Heard(string[] tags, params Guid[] audience) =>
-            Write(w, w.Shared, audience) with { SourceTags = tags };
-
-        var created = await CreateAsync(Heard(["first"], w.MemberA, w.MemberB), "deploy-checks");
-        created.Skill!.Tags.ShouldBe(["first"]);
-
-        (await PatchBodyAsync(Heard(["second"], w.MemberA, w.MemberB), "deploy-checks", "v2")).Skill!.Tags.ShouldBe(["first", "second"]);
-
-        var alone = (await PatchBodyAsync(Heard([], w.MemberA), "deploy-checks", "v3")).Skill!;
-        alone.Tags.ShouldBe(["first", "second"]);
     }
 
     [Fact]
@@ -534,7 +517,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         "find-many", "read-private", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
         "needs-remove-file", "needs-split", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
         "no-such-file", "view-no-such-file", "view-not-found", "changed", "outside", "lone-surrogate", "view-lone-surrogate", "note",
-        "note-text", "patch-no-change", "name-unusable", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
+        "note-text", "patch-no-change", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
 
     [Theory]
     [MemberData(nameof(Refusals))]
@@ -721,14 +704,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "patch-no-change":
                 json = """{"action":"patch","name":"deploy-checks","body":"Run the step. Run the step."}""";
                 expected = "\"patch\" needs body, find and replace, description or new_name.";
-                break;
-            case "name-unusable":
-                // Tagged work, which only Member A may see: the skill is not usable while Member B listens, and holds its name all the same.
-                await f.TagRuleAsync(w.Admin, "work", w.MemberA);
-                await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-only", "b", tags: ["work"]);
-                write = Write(w, w.Shared, w.MemberA, w.MemberB);
-                json = """{"action":"create","name":"members-only","description":"d","body":"b"}""";
-                expected = "The name 'members-only' can't be used here. Send the call again with another name.";
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(row), row, null);
@@ -942,35 +917,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         (version.Body, version.Note).ShouldBe(("Copy to the backup box.", "The backup box is 10.0.0.9."));
         version.Findings.ShouldBe([new SpecificFinding(SpecificKind.InternalAddress, "note")]);
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Note.ShouldBe("The backup box is 10.0.0.9.");
-    }
-
-    [Fact]
-    public async Task a_name_held_by_a_skill_this_audience_cannot_use_is_answered_at_once()
-    {
-        var w = await f.SkillWorldAsync();
-        // Tagged work, which only Member A may see: not usable while Member B listens, and its name is taken in the room all the same.
-        await f.TagRuleAsync(w.Admin, "work", w.MemberA);
-        var hidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-only", "b", tags: ["work"]);
-        // The same name as the agent's own too, which does resolve here: a write to it would fork onto the hidden one's name.
-        var forkedHidden = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "members-forked", "b", tags: ["work"]);
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "members-forked", "the agent's own");
-        var heard = Write(w, w.Shared, w.MemberA, w.MemberB);
-        await CreateAsync(heard, "team-steps");
-        f.CommitFailure.ArmDocuments<Skill>(SkillStore.WriteAttempts);
-
-        // A create, a fork of the agent's own and a rename onto a hidden name: each refused before any commit.
-        (await CreateAsync(heard, "members-only")).Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
-        (await PatchBodyAsync(heard, "members-forked", "changed")).Message.ShouldBe(SkillCopy.NameUnusable("members-forked"));
-        (await WithStoreAsync(s => s.PatchAsync(heard, "team-steps", null, null, null, null, "members-only", CancellationToken.None)))
-            .Message.ShouldBe(SkillCopy.NameUnusable("members-only"));
-        f.CommitFailure.Fired.ShouldBe(0, "no write was tried, so none lost to the unique index");
-        (await HeadAsync(hidden.Id)).Version.ShouldBe(1);
-        (await HeadAsync(forkedHidden.Id)).Version.ShouldBe(1);
-        (await SkillsAsync()).Count.ShouldBe(4, "no variant was made");
-
-        // Control: the same create heard by Member A alone, who may use it, is the ordinary already-exists answer.
-        f.CommitFailure.Disarm();
-        (await CreateAsync(Write(w, w.Shared, w.MemberA), "members-only")).Message.ShouldBe(SkillCopy.Exists("members-only"));
     }
 
     [Fact]

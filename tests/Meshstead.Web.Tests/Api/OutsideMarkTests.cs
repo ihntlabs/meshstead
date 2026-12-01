@@ -172,7 +172,7 @@ public class OutsideMarkTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, fam.Jeff, "jules", trigger, At: now, Audience: [fam.Jeff, fam.Amanda]),
                 new TurnStepDecided(turn, 1, trigger, "jules", null,
-                    [new RequestedCall("c1", "outside_write_tool", "{}"), new RequestedCall("c2", "echo_tool", "{}")], null, [], now));
+                    [new RequestedCall("c1", "outside_write_tool", "{}"), new RequestedCall("c2", "echo_tool", "{}")], null, now));
             await session.SaveChangesAsync();
         }
         await ShouldBeCleanAsync(thread);

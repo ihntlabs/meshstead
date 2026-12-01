@@ -33,24 +33,22 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- The write through the gate
 
     /// <summary>
-    /// The Git use rides the command row's own label: A, whom the tag names, reads the block with the Git uses exactly; B, in the
-    /// room but kept out by the tag, reads nothing; and the admin, not in the room, reads nothing - no special arm for an admin.
+    /// The Git use rides the command row's own scope: A and B, in room S, read the block with the Git uses exactly;
+    /// the admin, not in the room, reads nothing - no special arm for an admin.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
         | who       | reads                                |
         | A         | the block with the Git uses exactly  |
-        | B         | nothing                              |
+        | B         | the block with the Git uses exactly  |
         | the admin | nothing                              |
         """)]
-    public async Task a_commands_git_use_is_read_by_those_the_label_names_and_no_one_else(string who, string reads)
+    public async Task a_commands_git_use_is_read_by_those_in_the_room_and_no_one_else(string who, string reads)
     {
         // Given an org with an admin and members A and B
         await AnOrgWithAnAdminAndMembersAAndB();
         // And a shared room S of A and B, with a chat
         await ASharedRoomSOfAAndBWithAChat();
-        // And only A may read tag T
-        await OnlyAMayReadTagT();
         // And a command in S's workspace brokered a push and a fetch for octocat/hello, heard by A and B
         await ACommandInSWorkspaceBrokeredAPushAndAFetch();
 
@@ -193,16 +191,6 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         _chat = await F.StartThreadAsync(_a, _room);
     }
 
-    [Given("only A may read tag T")]
-    public Task OnlyAMayReadTagT() =>
-        F.Host.Scenario(s =>
-        {
-            s.AsPerson(_admin);
-            // The rule store keeps a tag in lower case, so rows are tagged "t".
-            s.Put.Json(new[] { new { tag = "T", visibleOnlyTo = new[] { _a } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     // ---------------------------------------------------------------- Steps: the write
 
     private IGitConnectionKind _kind = null!;
@@ -220,9 +208,8 @@ public class GitNetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Brokered(key, GitOperation.Fetch);
         var ctx = new TurnContext(new OrgId(_org), new RoomId(_room), new ThreadId(_chat), new PersonId(_a),
             new HashSet<PersonId> { new(_a), new(_b) }, new AgentId("jules"), null, [], new TurnId(Guid.NewGuid()));
-        // The row is labelled exactly as the command's result is: the room's scope, tagged t as the room's workspace was.
         await Store.AddAsync(ctx, window.Record,
-            new Visibility(Scope.Room(new RoomId(_room)), new HashSet<string> { "t" }, new HashSet<PersonId>()), CancellationToken.None);
+            Visibility.Of(Scope.Room(new RoomId(_room))), CancellationToken.None);
     }
 
     private Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> ResolvedGit() =>

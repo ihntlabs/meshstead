@@ -576,7 +576,7 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
             await using (var s = f.Host.DocumentStore().LightweightSession())
             {
                 s.Events.Append(fam.GThread, new ToolCallCompleted(turnId, 1, "ext", Meshstead.Tools.ToolOutcome.Succeeded,
-                    "outside", $"room:{fam.G}", [], [], false, postedAt.AddSeconds(-1), Outside: true));
+                    "outside", $"room:{fam.G}", [], false, postedAt.AddSeconds(-1), Outside: true));
                 await s.SaveChangesAsync();
             }
 

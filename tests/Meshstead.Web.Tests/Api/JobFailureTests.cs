@@ -403,11 +403,11 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         {
             session.Events.Append(briefs,
                 new MessagePosted(trigger, briefs, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
-                    [], [], claimed, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
+                    [], claimed, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
                 new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
                 new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: startedAt, Audience: [w.MemberA],
                     InitiatedBy: [new Initiator(InitiatorKind.Job, job.Id.ToString())]),
-                new TurnStepDecided(turn, 1, trigger, SkillWorld.Agent, "Here is your week.", [], new TokenUsage("fake", "m", 100, 20, null), [], startedAt),
+                new TurnStepDecided(turn, 1, trigger, SkillWorld.Agent, "Here is your week.", [], new TokenUsage("fake", "m", 100, 20, null), startedAt),
                 new TurnCompleted(turn));
             await session.SaveChangesAsync();
         }
@@ -685,7 +685,7 @@ public class JobFailureTests(MeshsteadFixture f) : IAsyncLifetime
         {
             session.Events.Append(briefs,
                 new MessagePosted(trigger, briefs, w.PrivateA, w.Org, AuthorKind.Job, interrupted.Id.ToString(), "Summarise the week.",
-                    $"room:{w.PrivateA}", [], [], T0, null, Job: new JobPost(JobPart.Trigger, w.MemberA, interrupted.Name)),
+                    $"room:{w.PrivateA}", [], T0, null, Job: new JobPost(JobPart.Trigger, w.MemberA, interrupted.Name)),
                 new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
                 new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: T0, Audience: [w.MemberA],
                     InitiatedBy: [new Initiator(InitiatorKind.Job, interrupted.Id.ToString())]));

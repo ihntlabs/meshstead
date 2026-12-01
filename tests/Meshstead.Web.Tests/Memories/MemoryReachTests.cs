@@ -28,8 +28,6 @@ public class MemoryReachTests(MeshsteadFixture f) : IAsyncLifetime
         var amandaRoom = await f.PrivateRoomAsync(fam.Amanda);
         var amandaThread = await f.StartThreadAsync(fam.Amanda, amandaRoom);
         var amandaMsg = await f.SeedMessageAsync(amandaThread, fam.Amanda, "Our anniversary is in June.");
-        await f.WorkTagRuleAsync(fam.Jeff);
-        var taggedMsg = await f.SeedMessageAsync(amandaThread, fam.Amanda, "Work: the anniversary plan.", tags: ["work"]);
         var now = f.Clock.GetUtcNow();
         await using (var s = f.Host.DocumentStore().LightweightSession())
         {
@@ -39,8 +37,6 @@ public class MemoryReachTests(MeshsteadFixture f) : IAsyncLifetime
                 Text = "Scout: the anniversary QZX.", Sources = [amandaMsg], At = now.AddMinutes(-2) });
             s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = Guid.NewGuid(),
                 Text = "The anniversary is gone WXY.", Sources = [Guid.NewGuid()], At = now.AddMinutes(-2) });
-            s.Insert(new LearnedMemory { Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Amanda}", ThreadId = amandaThread,
-                Text = "The anniversary is tagged TGX.", Sources = [taggedMsg], At = now.AddMinutes(-2) });
             s.Insert(new Memory { Id = Guid.NewGuid(), OrgId = orgId, Scope = $"person:{fam.Amanda}", Agent = "jules", SavedBy = fam.Amanda,
                 Text = "Amanda's note: dinner at Luigi's.", At = now.AddMinutes(-1) });
             await s.SaveChangesAsync();

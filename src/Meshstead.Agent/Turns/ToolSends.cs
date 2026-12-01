@@ -26,13 +26,6 @@ public static class ToolSends
         else await w.Outbox.PublishAsync(message);
     }
 
-    /// <summary>
-    /// Every tag on what the turn has read: its record's (each step decided so far) and <paramref name="step"/>'s, the
-    /// step being decided now. A call carries them (<see cref="ExecuteTool.SourceTags"/>) to the workspace it may change.
-    /// </summary>
-    public static List<string> SourceTags(TurnRecord record, IEnumerable<string>? step = null) =>
-        [.. record.SourceTags.Concat(step ?? []).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
-
     /// <summary>Whether the turn has read something narrower than its room: its record's steps, or the step being decided.</summary>
     public static bool ReadPrivate(TurnRecord record, bool step = false) => record.ReadPrivate || step;
 

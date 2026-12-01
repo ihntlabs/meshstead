@@ -26,8 +26,6 @@ public sealed class ToolCallScope
     public string? ApprovedKey;
     /// <summary>The addresses the turn has seen (Task 17).</summary>
     public IReadOnlyList<string>? SeenUrls;
-    /// <summary>Every tag on what the turn had read (Task 12).</summary>
-    public IReadOnlyList<string> SourceTags = [];
     /// <summary>Whether the turn has read something narrower than its room (<c>ExecuteTool.ReadPrivate</c>).</summary>
     public bool ReadPrivate;
     /// <summary>

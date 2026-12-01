@@ -11,20 +11,14 @@ namespace Meshstead.Rooms;
 /// </summary>
 public static class ApprovalAuthority
 {
-    private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
-
     /// <summary>
-    /// Whether <paramref name="viewer"/> may see the card. All of: they are in the thread's room now; they were in the
-    /// audience the card was made for; and they may see what the turn had read (a room-scoped record carrying the card's
-    /// source tags, so a tag rule added after the card was made hides it, and someone the org does not know sees nothing).
+    /// Whether <paramref name="viewer"/> may see the card: they are in the thread's room now, and they were in the
+    /// audience the card was made for.
     /// </summary>
     public static bool CanSeeCard(PersonId viewer, PendingApproval approval, RoomId threadRoom, OrgSnapshot org)
     {
         if (!org.RoomMembers.TryGetValue(threadRoom, out var members) || !members.Contains(viewer)) return false;
-        if (!approval.Audience.Contains(viewer.Value)) return false;
-
-        var quoted = new Visibility(Scope.Room(threadRoom), approval.SourceTags.ToHashSet(StringComparer.Ordinal), NoShares);
-        return VisibilityPolicy.CanSee(viewer, quoted, org);
+        return approval.Audience.Contains(viewer.Value);
     }
 
     /// <summary>

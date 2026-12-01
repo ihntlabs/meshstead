@@ -13,18 +13,7 @@ public static class VisibilityPolicy
         // 1. A viewer not in the org sees nothing.
         if (!c.People.ContainsKey(viewer)) return false;
 
-        // 2. Every tag with a matching rule requires the viewer to be on that rule's list.
-        foreach (var tag in v.Tags)
-        {
-            foreach (var rule in c.TagRules)
-            {
-                if (string.Equals(rule.Tag, tag, StringComparison.OrdinalIgnoreCase)
-                    && !rule.VisibleOnlyTo.Contains(viewer))
-                    return false;
-            }
-        }
-
-        // 3. By scope.
+        // 2. By scope.
         var shared = v.SharedWith.Contains(viewer);
         switch (v.Scope.Kind)
         {

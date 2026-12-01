@@ -27,16 +27,15 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     // ---------------------------------------------------------------- F1: the read floor
 
     /// <summary>
-    /// Floor (F1): each person reads exactly the rows of their own workspaces and of the rooms they are in now, narrowed by the tags the
-    /// rows were written with; someone not in the room, an admin who is not in it, someone who left it, and someone in another org read
-    /// nothing, and the answer is the same as for an empty page. Four commands, each to a host of its own: R1 in A's private chat; R2 in
-    /// the shared room S heard by A and D (a room-scoped row); R3 in S heard by A alone (A's own workspace, with S's id); R4 in S after the
-    /// room's workspace took tag T, which only A may read. B joined S after R3, and D left it.
+    /// Floor (F1): each person reads exactly the rows of their own workspaces and of the rooms they are in now;
+    /// someone not in the room, an admin who is not in it, someone who left it, and someone in another org read
+    /// nothing, and the answer is the same as for an empty page. Three commands, each to a host of its own: R1 in A's private chat; R2 in
+    /// the shared room S heard by A and D (a room-scoped row); R3 in S heard by A alone (A's own workspace, with S's id). B joined S after R3, and D left it.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
         | who                          | reads                                    |
-        | A, who made all four         | r4.test, r3.test private, r2.test, r1.test private |
+        | A, who made all three        | r3.test private, r2.test, r1.test private |
         | B, who joined S afterwards   | r2.test                                  |
         | C, in the org and not in S   | nothing                                  |
         | the admin, who is not in S   | nothing                                  |
@@ -49,8 +48,8 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await AnOrgWithPeople();
         // And a shared room S of A and D, and A's private chat
         await ASharedRoomOfAAndD();
-        // And four commands each connected to a host of its own, R3 heard by A alone and R4 after S's workspace took a tag only A may read, and a stray row of another org with A's scope
-        await FourCommandsEachConnectedToAHostOfTheirOwn();
+        // And three commands each connected to a host of its own, R3 heard by A alone, and a stray row of another org with A's scope
+        await ThreeCommandsEachConnectedToAHostOfTheirOwn();
         // And B joined S afterwards and D left it
         await BJoinedAndDLeft();
 
@@ -67,24 +66,22 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     /// <summary>
     /// Floor (F1b): rows a person may not read neither shorten their page nor bring on the cap line. In room S, 200 rows newer than one older
-    /// row carry tag T, which only A may read; B reads exactly the one row and no cap line. A reads the newest 200 and the cap line when 201
+    /// row belong to A alone; B reads exactly the one row and no cap line. A reads the newest 200 and the cap line when 201
     /// can be read, and no cap line when exactly 200 can.
     /// </summary>
     [BobcatTheory]
     [BobcatExamples("""
-        | tagged | who | reads                                        | capLine |
+        | hidden | who | reads                                        | capLine |
         | 200    | B   | 1 rows, newest older, oldest older           | none    |
-        | 200    | A   | 200 rows, newest tagged-1, oldest tagged-200 | shown   |
-        | 199    | A   | 200 rows, newest tagged-1, oldest older      | none    |
+        | 200    | A   | 200 rows, newest hidden-1, oldest hidden-200 | shown   |
+        | 199    | A   | 200 rows, newest hidden-1, oldest older      | none    |
         """)]
-    public async Task rows_a_person_may_not_read_never_shorten_their_page_or_bring_on_the_cap_line(int tagged, string who, string reads, string capLine)
+    public async Task rows_a_person_may_not_read_never_shorten_their_page_or_bring_on_the_cap_line(int hidden, string who, string reads, string capLine)
     {
         // Given an org with A and B, and a shared room S of both
         await AnOrgWithAAndBInASharedRoom();
-        // And only A may read tag T
-        await OnlyAMayReadTagT();
-        // And {tagged} rows of S tagged T, each newer than one older row of S with no tag
-        await RowsOfSTaggedTNewerThanOneOlderRow(tagged);
+        // And {hidden} private rows of A, each newer than one older room row of S
+        await HiddenRowsOfANewerThanOneOlderRoomRow(hidden);
 
         // When {who} reads their network activity
         await ThePersonReads(who);
@@ -93,34 +90,6 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         TheyReadSummary(reads);
         // And the cap line is {capLine}
         TheCapLineIs(capLine == "shown");
-    }
-
-    // ---------------------------------------------------------------- F1c: hidden rows are not walked
-
-    /// <summary>
-    /// Floor (F1c): a viewer whose room holds many rows tagged against them is not walked through those rows 100 at a time. 250 rows of room S
-    /// newer than one older row carry tag T, which only A may read: B reads the one row, no cap line, and the read is ONE query of the
-    /// rows (without the tag condition in the query it is three, since two full batches of hidden rows come first). The page is the same
-    /// either way (CanSee is the floor); the round trips are what this pins.
-    /// </summary>
-    [BobcatSpec]
-    public async Task a_viewer_is_not_walked_through_the_rows_their_tag_rules_hide()
-    {
-        // Given an org with A and B, and a shared room S of both
-        await AnOrgWithAAndBInASharedRoom();
-        // And only A may read tag T
-        await OnlyAMayReadTagT();
-        // And 250 rows of S tagged T, each newer than one older row of S with no tag
-        await RowsOfSTaggedTNewerThanOneOlderRow(250);
-
-        // When B's page is read from the store, counting its round trips
-        await BsPageIsReadFromTheStoreCounting();
-
-        // Then they read the one older row and there is no cap line
-        TheyReadAgents("older");
-        TheCapLineInThePageIs(false);
-        // And the read took one query of the rows
-        TheReadTookQueries(1);
     }
 
     // ---------------------------------------------------------------- Retention on the read
@@ -246,34 +215,14 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await F.Host.Scenario(s => { s.AsPerson(_d); s.Post.Url($"/api/rooms/{_room}/leave"); s.StatusCodeShouldBe(204); });
     }
 
-    [Given("only A may read tag T")]
-    public Task OnlyAMayReadTagT() =>
-        F.Host.Scenario(s =>
-        {
-            s.AsPerson(_admin);
-            // The rule store keeps a tag in lower case, so rows are tagged "t" (a row tagged in another case is dropped by CanSee, not by the query).
-            s.Put.Json(new[] { new { tag = "T", visibleOnlyTo = new[] { _a } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     // ---------------------------------------------------------------- Steps: the commands
 
-    [Given("four commands each connected to a host of their own, R3 heard by A alone and R4 after S's workspace took a tag only A may read, and a stray row of another org with A's scope")]
-    public async Task FourCommandsEachConnectedToAHostOfTheirOwn()
+    [Given("three commands each connected to a host of their own, R3 heard by A alone, and a stray row of another org with A's scope")]
+    public async Task ThreeCommandsEachConnectedToAHostOfTheirOwn()
     {
-        await OnlyAMayReadTagT();
         await CommandAsync("r1.test", _privateRoom, _privateChat, [_a]);
         await CommandAsync("r2.test", _room, _roomChat, [_a, _d]);
         await CommandAsync("r3.test", _room, _roomChat, [_a]);
-        await using (var session = F.Host.DocumentStore().LightweightSession())
-        {
-            // R2 made the room workspace's record (a first change always leaves one): it takes the tag.
-            var taint = (await session.LoadAsync<WorkspaceTaint>(WorkspaceKey.ForRoom(_room))).ShouldNotBeNull();
-            taint.Tags = ["t"];
-            session.Update(taint);
-            await session.SaveChangesAsync();
-        }
-        await CommandAsync("r4.test", _room, _roomChat, [_a, _d]);
         // A stray row of another org that carries the scope of A (no command makes one): A never reads it
         var stray = Stored("stray.test", $"person:{_a}", F.Clock.GetUtcNow());
         stray.OrgId = _otherOrg;
@@ -306,14 +255,14 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     // ---------------------------------------------------------------- Steps: rows stored straight
 
-    [Given("{tagged} rows of S tagged T, each newer than one older row of S with no tag")]
-    public async Task RowsOfSTaggedTNewerThanOneOlderRow(int tagged)
+    [Given("{hidden} private rows of A, each newer than one older room row of S")]
+    public async Task HiddenRowsOfANewerThanOneOlderRoomRow(int hidden)
     {
         var now = F.Clock.GetUtcNow();
         await using var session = F.Host.DocumentStore().LightweightSession();
         session.Insert(Stored("older", $"room:{_room}", now.AddHours(-1), room: _room));
-        for (var i = 1; i <= tagged; i++)
-            session.Insert(Stored($"tagged-{i}", $"room:{_room}", now.AddSeconds(-i), room: _room, tags: ["t"]));
+        for (var i = 1; i <= hidden; i++)
+            session.Insert(Stored($"hidden-{i}", $"person:{_a}", now.AddSeconds(-i), room: _room));
         await session.SaveChangesAsync();
     }
 
@@ -369,7 +318,7 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await StoreAsync(row);
     }
 
-    private NetworkUse Stored(string agent, string scope, DateTimeOffset closedAt, Guid? room = null, Guid? thread = null, string[]? tags = null) => new()
+    private NetworkUse Stored(string agent, string scope, DateTimeOffset closedAt, Guid? room = null, Guid? thread = null) => new()
     {
         Id = Guid.NewGuid(),
         OrgId = _org,
@@ -378,7 +327,6 @@ public class NetworkActivitySpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         Agent = agent,
         ClosedAt = closedAt,
         Scope = scope,
-        Tags = [.. tags ?? []],
         Allowed = 1,
         Rows = [new NetworkUseRow { Host = "pypi.test", Port = 443, Count = 1, Up = 10, Down = 20 }],
     };

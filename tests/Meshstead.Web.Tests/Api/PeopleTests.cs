@@ -176,46 +176,10 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task tag_rules_admin_only()
+    public async Task snapshot_reflects_people()
     {
         var setup = await f.SetupOrgAsync();
         var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
-        var rules = new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } };
-
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(amanda.PersonId);
-            s.Put.Json(rules).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(403);
-        });
-        await using (var q = f.Query())
-            (await q.Query<Organization>().SingleAsync()).TagRules.ShouldBeEmpty();
-
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(setup.PersonId);
-            s.Put.Json(rules).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-        await using (var q = f.Query())
-        {
-            var rule = (await q.Query<Organization>().SingleAsync()).TagRules.ShouldHaveSingleItem();
-            rule.Tag.ShouldBe("work");
-            rule.VisibleOnlyTo.ShouldBe([setup.PersonId]);
-        }
-    }
-
-    [Fact]
-    public async Task snapshot_reflects_people_and_tag_rules()
-    {
-        var setup = await f.SetupOrgAsync();
-        var amanda = await f.AddPersonAsync(setup.PersonId, "Amanda");
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(setup.PersonId);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { setup.PersonId } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
 
         await using var q = f.Query();
         var orgId = (await q.Query<Organization>().SingleAsync()).Id;
@@ -227,7 +191,5 @@ public class PeopleTests(MeshsteadFixture f) : IAsyncLifetime
         snap.People[new PersonId(setup.PersonId)].ShouldBe(OrgRole.Admin);
         snap.People[new PersonId(amanda.PersonId)].ShouldBe(OrgRole.Member);
         snap.People.Count.ShouldBe(2);
-        var rule = snap.TagRules.ShouldHaveSingleItem();
-        rule.VisibleOnlyTo.ShouldBe(new HashSet<PersonId> { new(setup.PersonId) });
     }
 }

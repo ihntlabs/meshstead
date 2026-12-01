@@ -68,7 +68,7 @@ internal static class LossCounts
     private static async Task<(string State, WorkspaceUsage? Usage)> MeasureAsync(Workspace? workspace, PersonId viewer, OrgSnapshot org,
         IQuerySession query, ISandboxClient sandbox, ILogger logger, CancellationToken ct)
     {
-        if (workspace is null || !await Workspaces.ViewerMayReadAsync(workspace, viewer, org, query, ct, logger)) return (LossView.Hidden, null);
+        if (workspace is null || !Workspaces.ViewerMayRead(workspace, viewer, org)) return (LossView.Hidden, null);
         try
         {
             var usage = await sandbox.UsageAsync(workspace.Key, ct);

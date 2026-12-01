@@ -94,14 +94,6 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     private async Task SetRoomPeopleAsync(Guid admin, Guid room, params Guid[] people) =>
         await f.Host.Scenario(s => { s.AsPerson(admin); s.Put.Json(people).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
 
-    private async Task HealthWallAsync(Guid admin, Guid onlyTo) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "health", visibleOnlyTo = new[] { onlyTo } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
     [Fact]
     public async Task the_owner_approves_their_own_action_and_it_runs()
     {
@@ -201,29 +193,18 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task an_admin_who_cannot_see_the_card_cannot_deny_it()
+    public async Task an_admin_who_is_not_in_the_room_cannot_deny_the_card()
     {
         var fam = await FamilyAsync();
         var dee = (await f.AddPersonAsync(fam.Jeff, "Dee", Meshstead.Orgs.OrgRole.Admin)).PersonId;
-        // No tag rules yet: the health note is visible to both, so it is in the prompt.
-        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "my appointment is on Tuesday", tags: ["health"]);
+        await f.SeedMessageAsync(fam.GThread, fam.Amanda, "my appointment is on Tuesday");
         var asked = await AskAsync(fam.Amanda, fam.GThread, "danger_tool");
-        asked.SourceTags.ShouldContain("health");
         (await ListAsync(fam.Jeff, fam.GThread)).Cards.ShouldHaveSingleItem().GetProperty("canDeny").GetBoolean().ShouldBeTrue();
 
         // An admin who is not in the room never sees it.
         (await ListAsync(dee, fam.GThread)).Status.ShouldBe(404);
         // Refused at the gate, before the lock: the fixed RFC body.
         (await DecideWithBodyAsync(dee, fam.GThread, asked, "deny")).ShouldBe((404, ProblemBodies.NotFound));
-
-        // Then the rule: health notes are Amanda's alone. The card quotes them, so Jeff can no longer see it.
-        await HealthWallAsync(fam.Jeff, fam.Amanda);
-
-        (await ListAsync(fam.Jeff, fam.GThread)).ShouldSatisfyAllConditions(r => r.Status.ShouldBe(200), r => r.Cards.ShouldBeEmpty());
-        // Jeff is in the room, so the gate lets him in: the card he may not see is refused under the lock, with the same bytes as the
-        // gate's 404 (nothing tells a card he may not see from one that is not there).
-        (await DecideWithBodyAsync(fam.Jeff, fam.GThread, asked, "deny")).ShouldBe((404, ProblemBodies.NotFound));
-        (await DecideAsync(fam.Jeff, fam.GThread, asked, "grant")).ShouldBe(404);
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem();
         (await ListAsync(fam.Amanda, fam.GThread)).Cards.ShouldHaveSingleItem().GetProperty("canApprove").GetBoolean().ShouldBeTrue();
         (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldBeEmpty();
@@ -502,7 +483,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         {
             session.Events.Append(fam.GThread,
                 new TurnStarted(turn, fam.Amanda, "jules", trigger, TurnMode.Required, now),
-                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now));
+                new TurnStepDecided(turn, 1, trigger, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, now));
             await session.SaveChangesAsync();
         }
         var services = f.Host.Services;
@@ -571,7 +552,7 @@ public class ApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var openTurn = TurnIds.ForTrigger(open, "jules").Value;
         await AppendAsync(third,
             new TurnStarted(openTurn, fam.Jeff, "jules", open, At: now),
-            new TurnStepDecided(openTurn, 1, open, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, [], now),
+            new TurnStepDecided(openTurn, 1, open, "jules", null, [new RequestedCall("c1", "danger_tool", "{}")], null, now),
             new TurnParked(openTurn, now));
 
         foreach (var (thread, turn) in new[] { (fam.GThread, TurnIds.ForTrigger(started, "jules").Value), (fam.PJThread, TurnIds.ForTrigger(finished, "jules").Value), (third, openTurn) })

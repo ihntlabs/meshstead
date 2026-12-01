@@ -31,7 +31,6 @@ public static class ListCheckpointsEndpoint
     public static async Task<IReadOnlyList<CheckpointView>> Get(Guid threadId, [NotBody] ConversationThread thread, [NotBody] Person caller,
         IQuerySession session, CheckpointStore checkpoints, IOrgSnapshotSource snapshots, ILoggerFactory logs, CancellationToken ct, string? group = null)
     {
-        var log = logs.CreateLogger("Meshstead.Web.Chat.ListCheckpoints");
         var listed = await checkpoints.ListForThreadAsync(threadId, new PersonId(caller.Id), ct, group);
         if (listed.Count == 0) return [];
         var names = await CheckpointAnswers.NamesAsync(session, thread.OrgId, ct);
@@ -41,7 +40,7 @@ public static class ListCheckpointsEndpoint
         foreach (var info in listed)
         {
             var includeDetails = Scope.TryParse(info.Checkpoint.Scope, out var scope)
-                && await Workspaces.ViewerMayReadAsync(new Workspace(info.Checkpoint.Workspace, scope), viewer, org, session, ct, log);
+                && Workspaces.ViewerMayRead(new Workspace(info.Checkpoint.Workspace, scope), viewer, org);
             views.Add(CheckpointView.For(info, names, includeDetails));
         }
         return views;

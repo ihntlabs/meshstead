@@ -223,7 +223,7 @@ public static class CompactionInput
 
     /// <summary>
     /// Whether what the summary is built from (up to <paramref name="upTo"/>) holds a record scoped to something other
-    /// than the turn's room or org, judged as <see cref="Tags"/> collects tags; or a step whose own prompt did
+    /// than the turn's room or org; or a step whose own prompt did
     /// (<see cref="TurnStepRecord.ReadPrivate"/>: what it said may carry it); or the summary folded in did.
     /// </summary>
     public static bool ReadPrivate(IReadOnlyList<PromptEntry> woven, long upTo, bool previous, TurnContext ctx)
@@ -233,25 +233,5 @@ public static class CompactionInput
             ? TurnOutputs.IsPrivate(m.Scope, ctx)
             : e.Step!.ReadPrivate
               || e.Step.Calls.Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null }).Any(c => TurnOutputs.IsPrivate(c.Scope, ctx)));
-    }
-
-    /// <summary>
-    /// Every tag on what a summary is built from: the messages up to <paramref name="upTo"/>, the readable results of
-    /// the steps up to it (cleared from the input, but their content may still show through the conversation), and
-    /// the summary being folded in.
-    /// </summary>
-    public static List<string> Tags(IReadOnlyList<PromptEntry> woven, long upTo, IEnumerable<string>? previous)
-    {
-        var version = Versions(woven);
-        return woven.Where(e => version(e) <= upTo)
-            .SelectMany(e => e.Message?.Tags ?? e.Step!.Calls
-                .Where(c => c is { Withheld: false, State: StepCallState.Done, Content: not null })
-                .SelectMany(c => c.Tags)
-                // What a step said may carry what its own prompt held.
-                .Concat(StepWithholding.Speaks(e.Step) ? e.Step.SourceTags : []))
-            .Concat(previous ?? [])
-            .Distinct(StringComparer.Ordinal)
-            .Order(StringComparer.Ordinal)
-            .ToList();
     }
 }

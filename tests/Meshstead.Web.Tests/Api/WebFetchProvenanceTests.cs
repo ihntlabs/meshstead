@@ -240,7 +240,7 @@ public class WebFetchProvenanceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await FamilyAsync();
         TheWebAnswers();
-        await f.AppendSummaryAsync(fam.GThread, [fam.Jeff, fam.Amanda], $"Jeff wanted {More} read.", []);
+        await f.AppendSummaryAsync(fam.GThread, [fam.Jeff, fam.Amanda], $"Jeff wanted {More} read.");
 
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Go on then.", new FakeStep(Calls: [FetchCall("c1", More)]));
 

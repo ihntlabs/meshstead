@@ -54,8 +54,6 @@ public sealed class TurnRecord
     public long CachedInputTokens { get; set; }
     /// <summary>Times the turn summarised the thread's older history.</summary>
     public int Compactions { get; set; }
-    /// <summary>Every tag on what the turn has read: the union of its steps' source tags. An approval card quotes it.</summary>
-    public List<string> SourceTags { get; set; } = [];
     /// <summary>
     /// Whether any step has read a record scoped to something other than the turn's room or org
     /// (<see cref="TurnStepDecided.ReadPrivate"/>): from then on what the turn puts out is only for its audience.
@@ -155,8 +153,6 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.ProviderCalls++;
                 AddUsage(snapshot, d.Usage);
                 snapshot.LastActivityAt = d.At;
-                foreach (var tag in d.SourceTags ?? [])
-                    if (!snapshot.SourceTags.Contains(tag, StringComparer.Ordinal)) snapshot.SourceTags.Add(tag);
                 snapshot.ReadPrivate |= d.ReadPrivate;
                 break;
             case TurnStepRetried r:

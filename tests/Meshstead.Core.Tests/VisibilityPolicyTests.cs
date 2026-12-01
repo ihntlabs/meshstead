@@ -24,11 +24,10 @@ public class VisibilityPolicyTests
         {
             [G] = (roomMembers ?? [Jeff, Amanda]).ToHashSet(),
             [PJ] = new HashSet<PersonId> { Jeff },
-        },
-        [new TagRule("work", new HashSet<PersonId> { Jeff })]);
+        });
 
-    private static Visibility V(Scope s, string[]? tags = null, PersonId[]? sharedWith = null) =>
-        new(s, (tags ?? []).ToHashSet(), (sharedWith ?? []).ToHashSet());
+    private static Visibility V(Scope s, PersonId[]? sharedWith = null) =>
+        new(s, (sharedWith ?? []).ToHashSet());
 
     private static bool See(PersonId p, Visibility v, OrgSnapshot? c = null) =>
         VisibilityPolicy.CanSee(p, v, c ?? Snapshot());
@@ -87,35 +86,6 @@ public class VisibilityPolicyTests
     public void org_scope_of_other_org_is_invisible()
     {
         See(Jeff, Visibility.Of(Scope.Org(new OrgId(Guid.NewGuid())))).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void work_tag_narrows_every_scope()
-    {
-        Visibility[] tagged =
-        [
-            V(Scope.Room(G), tags: ["work"]),
-            V(Scope.Org(C), tags: ["work"]),
-            V(Scope.Person(Jeff), tags: ["work"], sharedWith: [Amanda]),
-        ];
-
-        foreach (var v in tagged)
-        {
-            See(Amanda, v).ShouldBeFalse(v.Scope.ToString());
-            See(Jeff, v).ShouldBeTrue(v.Scope.ToString());
-        }
-    }
-
-    [Fact]
-    public void tag_match_is_case_insensitive()
-    {
-        See(Amanda, V(Scope.Room(G), tags: ["Work"])).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void tag_without_rule_does_not_narrow()
-    {
-        See(Amanda, V(Scope.Room(G), tags: ["recipes"])).ShouldBeTrue();
     }
 
     [Fact]

@@ -161,7 +161,7 @@ public sealed partial class JobManageTool : ITool
 
     /// <summary>What every answer of the job tools is: for the speaker alone, since it can echo their jobs.</summary>
     internal static Visibility SpeakerOnly(TurnContext ctx) =>
-        new(Scope.Person(ctx.Speaker), new HashSet<string>(StringComparer.Ordinal), new HashSet<PersonId>());
+        Visibility.Of(Scope.Person(ctx.Speaker));
 
     /// <summary>
     /// Where the job tools may not be used at all: a job's own run (any job initiator, a malformed one included: <see cref="Initiators.ByJob"/>),

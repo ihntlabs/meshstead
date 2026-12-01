@@ -799,7 +799,7 @@ public class GateLoaderTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static SkillWrite SkillWrittenBy(SkillWorld w, Guid room, Guid person) =>
         new(SkillTestData.Use(w.Org, SkillWorld.Agent, room, person), SkillAuthor.Agent, new PersonId(person), new ThreadId(Guid.NewGuid()),
-            new TurnId(Guid.NewGuid()), "call_1", [], ReadPrivate: false);
+            new TurnId(Guid.NewGuid()), "call_1", ReadPrivate: false);
 
     private async Task<T> WithSkillStoreAsync<T>(Func<SkillStore, Task<T>> act)
     {

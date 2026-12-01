@@ -38,7 +38,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// The one rule for where a skill is used: fails closed. True only when the skill is live, of this org and agent, every
-    /// person in the (non-empty) audience is in the org and on its tag rules, and its reach holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
+    /// person in the (non-empty) audience is in the org, and its reach holds: the agent's own; or the room it was written in, which the audience is all in. Share is the only way a skill reaches
     /// other people.
     /// </summary>
     public static bool Usable(Skill skill, SkillUse use, OrgSnapshot org) => Usable(skill, use, org, evenIfRemoved: false);
@@ -74,8 +74,7 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
 
     /// <summary>
     /// <see cref="Visible"/> judged as if the skill were live: a removed skill is seen by no one, but who may still act on it (erase
-    /// it, undo its removal) is whoever would see it, so its tags keep hiding it. The same as <see cref="Visible"/> for
-    /// a live skill.
+    /// it, undo its removal) is whoever would see it. The same as <see cref="Visible"/> for a live skill.
     /// </summary>
     public static bool VisibleIfLive(Skill skill, PersonId viewer, OrgSnapshot org) => Visible(skill, viewer, org, evenIfRemoved: true);
 
@@ -108,9 +107,8 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
             || use.Audience.Count == 0)
             return false;
 
-        // Everyone is in the org and on every tag's rule.
-        var visibility = new Visibility(Scope.Org(org.Id), skill.Tags.ToHashSet(), new HashSet<PersonId>());
-        return VisibilityPolicy.UsableFor(use.Audience, visibility, org);
+        // Everyone is in the org.
+        return VisibilityPolicy.UsableFor(use.Audience, Visibility.Of(Scope.Org(org.Id)), org);
     }
 
     private static bool InItsRoom(SkillReach reach, SkillUse use, OrgSnapshot org) =>

@@ -24,12 +24,6 @@ public sealed class SharedList
 
     public List<ListItem> Items { get; set; } = [];
     public DateTimeOffset UpdatedAt { get; set; }
-
-    /// <summary>
-    /// The union of the tags of every turn that changed the list: a read of it carries them. Only ever grows. Empty on
-    /// a list from before it existed.
-    /// </summary>
-    public List<string> Tags { get; set; } = [];
 }
 
 /// <summary>One line on a list.</summary>

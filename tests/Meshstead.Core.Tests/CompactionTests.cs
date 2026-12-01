@@ -85,14 +85,14 @@ public class CompactionTests
     private static PromptEntry Said(long version, string text, string author = "jeff") =>
         new(new MessageRecord { Id = IdOf(version), Version = version, Text = text, AuthorKind = AuthorKind.Person, AuthorId = author }, null);
 
-    private static PromptEntry Looked(long version, string content, params string[] tags) => LookedFor(version, null, content, tags);
+    private static PromptEntry Looked(long version, string content) => LookedFor(version, null, content);
 
     /// <summary>A step decided at <paramref name="version"/>, answering the message at <paramref name="inReplyTo"/>.</summary>
-    private static PromptEntry LookedFor(long version, long? inReplyTo, string content, params string[] tags) =>
+    private static PromptEntry LookedFor(long version, long? inReplyTo, string content) =>
         new(null, new TurnStepRecord
         {
             Version = version, Agent = "jules", Text = "looking", InReplyTo = inReplyTo is { } q ? IdOf(q) : Guid.Empty,
-            Calls = [new StepCall { CallId = "c1", Tool = "work_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = content, Tags = [.. tags] }],
+            Calls = [new StepCall { CallId = "c1", Tool = "work_tool", ArgumentsJson = "{}", State = StepCallState.Done, Content = content }],
         });
 
     [Fact]
@@ -164,23 +164,11 @@ public class CompactionTests
     }
 
     [Fact]
-    public void a_summary_carries_every_tag_it_was_built_from()
-    {
-        List<PromptEntry> woven = [
-            new(new MessageRecord { Version = 1, Text = "x", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Tags = ["health"] }, null),
-            Looked(2, "bonus 9000", "work"),
-            new(new MessageRecord { Version = 3, Text = "y", AuthorKind = AuthorKind.Person, AuthorId = "jeff", Tags = ["later"] }, null),
-        ];
-
-        CompactionInput.Tags(woven, upTo: 2, previous: ["school"]).ShouldBe(["health", "school", "work"]);
-    }
-
-    [Fact]
     public void a_step_decided_after_a_later_message_stays_with_its_question()
     {
         // M3's turn was still working when M4 arrived, so its step was decided after M4. For compaction it belongs
         // with M3: a cut before M4 summarises it with its question, rather than leaving it out of both summary and tail.
-        List<PromptEntry> woven = [Said(1, "first"), Said(3, "the question"), LookedFor(5, inReplyTo: 3, "bonus 9000", "work"), Said(4, "a later message")];
+        List<PromptEntry> woven = [Said(1, "first"), Said(3, "the question"), LookedFor(5, inReplyTo: 3, "bonus 9000"), Said(4, "a later message")];
 
         var items = CompactionInput.Items(woven);
         items[2].Version.ShouldBe(3);
@@ -188,7 +176,6 @@ public class CompactionTests
 
         upTo.ShouldBe(3);
         CompactionInput.Lines(woven, upTo, null, _ => "Jeff", "Jules", 10_000).ShouldContain("[Jules called work_tool]");
-        CompactionInput.Tags(woven, upTo, null).ShouldContain("work");
     }
 
     [Fact]

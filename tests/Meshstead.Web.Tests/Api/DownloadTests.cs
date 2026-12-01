@@ -101,22 +101,6 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
 
     private async Task<int> StatusAsync(Guid person, string url) => (await GetAsync(person, url)).Status;
 
-    private async Task TagRuleAsync(Guid admin, params Guid[] onlyTo) =>
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(admin);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = onlyTo } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-
-    /// <summary>Marks the room's workspace as holding what a "work" turn read, as a changing call would.</summary>
-    private async Task TaintAsync(string key)
-    {
-        await using var session = f.Host.DocumentStore().LightweightSession();
-        session.Insert(new WorkspaceTaint { Id = key, Tags = ["work"] });
-        await session.SaveChangesAsync();
-    }
-
     [Fact]
     public async Task the_download_zip_follows_no_link_and_holds_the_workspace_and_shared_files()
     {
@@ -165,21 +149,11 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         var org = await OrgAsync();
         var scope = $"room:{org.Room}";
         var marker = Guid.NewGuid().ToString("N");
-        await TagRuleAsync(org.Admin, org.OnRule);
         await f.SeedFileAsync(org.First, scope, SeedFile.Text("for everybody", "everyone.txt"));
         await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text($"SHARED-ONLY-{marker}", $"shared-only-{marker}.txt"));
-        await f.SeedFileAsync(org.Second, scope, SeedFile.Text($"WORK-{marker}", $"work-{marker}.txt"), tags: ["work"]);
         await f.SeedListAsync(org.Id, scope, "Open list", org.Admin, "anyone may read this");
-        var workList = (await f.SeedListAsync(org.Id, scope, $"Work {marker}", org.Admin, $"WORK-LIST-{marker}")).Id;
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            var work = (await session.LoadAsync<SharedList>(workList))!;
-            work.Tags = ["work"];
-            session.Update(work);
-            await session.SaveChangesAsync();
-        }
 
-        // A plain member is on neither the person-scoped file nor the tag rule: nothing of any of them is anywhere in their zip.
+        // A plain member does not see the person-scoped file: nothing of it is anywhere in their zip.
         var asMember = await GetAsync(org.Member, $"/api/rooms/{org.Room}/download");
         asMember.Status.ShouldBe(200);
         var seen = Entries(asMember.Body);
@@ -187,62 +161,35 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         var everything = string.Concat(seen.Keys) + string.Concat(seen.Values.Select(Text)) + Latin1(asMember.Body);
         everything.ShouldNotContain(marker);
 
-        // Control: the member whom the file was shared with and who is on the rule, gets all of them.
-        var asOnRule = Entries((await GetAsync(org.OnRule, $"/api/rooms/{org.Room}/download")).Body);
-        asOnRule.Keys.Order(StringComparer.Ordinal).ShouldBe(
+        // Control: the member whose file it is gets it too.
+        var asOwner = Entries((await GetAsync(org.OnRule, $"/api/rooms/{org.Room}/download")).Body);
+        asOwner.Keys.Order(StringComparer.Ordinal).ShouldBe(
         [
             "chats/01 First chat/everyone.txt",
             "chats/01 First chat/shared-only-" + marker + ".txt",
-            "chats/02 Second chat/work-" + marker + ".txt",
             "lists/Open list.md",
-            "lists/Work " + marker + ".md",
             "workspace.zip",
         ]);
-        Text(asOnRule[$"lists/Work {marker}.md"]).ShouldContain($"WORK-LIST-{marker}");
-        Text(asOnRule[$"chats/01 First chat/shared-only-{marker}.txt"]).ShouldBe($"SHARED-ONLY-{marker}");
-        Text(asOnRule[$"chats/02 Second chat/work-{marker}.txt"]).ShouldBe($"WORK-{marker}");
+        Text(asOwner[$"chats/01 First chat/shared-only-{marker}.txt"]).ShouldBe($"SHARED-ONLY-{marker}");
     }
 
     private static string Latin1(byte[] bytes) => Encoding.Latin1.GetString(bytes);
-
-    [Fact]
-    public async Task a_requester_who_may_not_read_the_workspace_gets_no_workspace_zip()
-    {
-        var org = await OrgAsync();
-        await TagRuleAsync(org.Admin, org.OnRule);
-        await TaintAsync(org.Key);
-        f.Sandbox.Zips[org.Key] = WorkspaceZip;
-
-        var entries = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
-        entries.Keys.ShouldNotContain("workspace.zip");
-        entries.Keys.ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt", "a workspace the requester may not read is not mentioned at all");
-        f.Sandbox.ZipsAsked.ShouldBeEmpty("a workspace nobody asked may read is not asked for");
-
-        // Control: a member on the rule gets it.
-        var onRule = await ZipOfAsync(org.OnRule, $"/api/rooms/{org.Room}/download");
-        onRule["workspace.zip"].ShouldBe(WorkspaceZip);
-        f.Sandbox.ZipsAsked.ShouldBe([org.Key]);
-    }
 
     [Fact]
     public async Task counts_cover_only_what_the_requester_may_see()
     {
         var org = await OrgAsync();
         var scope = $"room:{org.Room}";
-        await TagRuleAsync(org.Admin, org.OnRule);
-        await TaintAsync(org.Key);
         await f.SeedFileAsync(org.First, scope, SeedFile.Text("12345", "everyone.txt"));
         await f.SeedFileAsync(org.First, $"person:{org.OnRule}", SeedFile.Text("1234567", "shared-only.txt"));
-        await f.SeedFileAsync(org.Second, scope, SeedFile.Text("123456789", "work.txt"), tags: ["work"]);
         f.Sandbox.Usage[org.Key] = new WorkspaceUsage(214, 38_000_000, false);
         await ClosedChatWithFileAsync(org);
 
-        var onRule = await LossAsync(org.OnRule, $"/api/rooms/{org.Room}/loss");
-        onRule.ShouldBe(new Loss(2, 3, 21, "known", 214, 38_000_000, 14, false));
+        var onOwner = await LossAsync(org.OnRule, $"/api/rooms/{org.Room}/loss");
+        onOwner.ShouldBe(new Loss(2, 2, 12, "known", 214, 38_000_000, 14, false));
 
         var member = await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss");
-        member.ShouldBe(new Loss(2, 1, 5, "hidden", null, null, 14, false));
-        f.Sandbox.UsageAsked.ShouldBe([org.Key], "only the on-rule member's count asked the sandbox: a workspace that is hidden is not measured");
+        member.ShouldBe(new Loss(2, 1, 5, "known", 214, 38_000_000, 14, false));
     }
 
     [Fact]
@@ -667,59 +614,5 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         await result.ExecuteAsync(http);
         f.Sandbox.ZipsAsked.ShouldBe([org.Key]);
         Entries(body.ToArray())["workspace.zip"].ShouldBe(WorkspaceZip);
-    }
-
-    /// <summary>A workspace record the store can't turn back into a <see cref="WorkspaceTaint"/>: its tag list is a string.</summary>
-    private async Task UnreadableTaintAsync(string key)
-    {
-        var schema = f.Host.DocumentStore().Options.DatabaseSchemaName;
-        await using var connection = new Npgsql.NpgsqlConnection(f.ConnectionString);
-        await connection.OpenAsync();
-        await using var command = new Npgsql.NpgsqlCommand(
-            $"insert into \"{schema}\".mt_doc_workspacetaint (id, data, mt_dotnet_type) values (@id, @data::jsonb, 'Meshstead.Tools.WorkspaceTaint, Meshstead.Tools')", connection);
-        command.Parameters.AddWithValue("id", key);
-        command.Parameters.AddWithValue("data", $"{{\"Id\":\"{key}\",\"Tags\":\"not a list\"}}");
-        await command.ExecuteNonQueryAsync();
-    }
-
-    [Fact]
-    public async Task a_workspace_whose_record_cannot_be_read_is_not_included_and_not_measured()
-    {
-        var org = await OrgAsync();
-        f.Sandbox.Zips[org.Key] = WorkspaceZip;
-        f.Sandbox.Usage[org.Key] = new WorkspaceUsage(5, 500, false);
-
-        // Control: with no record the member reads the workspace, in the zip and in the counts.
-        (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
-        (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).Workspace.ShouldBe("known");
-        f.Sandbox.ZipsAsked.Clear();
-        f.Sandbox.UsageAsked.Clear();
-        f.Logs.Clear();
-
-        await UnreadableTaintAsync(org.Key);
-
-        var entries = await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download");
-        entries.Keys.ShouldNotContain("workspace.zip");
-        entries.Keys.ShouldNotContain("WORKSPACE-NOT-INCLUDED.txt", "a workspace the requester may not read is not mentioned");
-        (await LossAsync(org.Member, $"/api/rooms/{org.Room}/loss")).ShouldBe(new Loss(2, 0, 0, "hidden", null, null, 14, false));
-        f.Sandbox.ZipsAsked.ShouldBeEmpty();
-        f.Sandbox.UsageAsked.ShouldBeEmpty();
-        // One warning for the download and one for the count, each holding only the workspace's key and the kind of failure: not the
-        // exception's message (which names the JSON path and the type it could not become) and no attached exception.
-        var warnings = f.Logs.Entries.Where(e => e.StartsWith("Warning") && e.Contains(org.Key)).ToList();
-        warnings.Count.ShouldBe(2, string.Join("\n", warnings));
-        foreach (var warning in warnings)
-            System.Text.RegularExpressions.Regex.IsMatch(warning,
-                $@"^Warning [\w.`]+: The record of workspace {org.Key} could not be read \(\w+\), so it is treated as not readable$").ShouldBeTrue(warning);
-        f.Logs.Entries.ShouldNotContain(e => e.Contains("$.Tags") || e.Contains("could not be converted") || e.Contains(" exception: "));
-
-        // Control: the record made readable again is read.
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.DeleteWhere<WorkspaceTaint>(t => t.Id == org.Key);
-            session.Insert(new WorkspaceTaint { Id = org.Key, Tags = [] });
-            await session.SaveChangesAsync();
-        }
-        (await ZipOfAsync(org.Member, $"/api/rooms/{org.Room}/download")).Keys.ShouldContain("workspace.zip");
     }
 }

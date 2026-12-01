@@ -29,10 +29,10 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
     private static RequestedCall Call(string id) => new(id, "read_file", "{\"path\":\"a\"}");
 
     private static TurnStepDecided Decide(Guid turn, int step, TokenUsage? usage = null, DateTimeOffset? at = null, params RequestedCall[] calls) =>
-        new(turn, step, Guid.NewGuid(), "jules", null, [.. calls], usage, [], at ?? T0);
+        new(turn, step, Guid.NewGuid(), "jules", null, [.. calls], usage, at ?? T0);
 
     private static ApprovalRequested Request(Guid turn, int step, string callId, Guid owner, DateTimeOffset expires) =>
-        new(turn, step, callId, "jules", "write_file", "{}", owner, "room:x", [owner], ["private"], "writes", expires, T0);
+        new(turn, step, callId, "jules", "write_file", "{}", owner, "room:x", [owner], "writes", expires, T0);
 
     private static ApprovalDecided Decided(Guid turn, int step, string callId, bool granted, Guid by) =>
         new(turn, step, callId, granted, by, null, granted ? "granted" : "denied", T0.AddMinutes(1));
@@ -85,7 +85,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         var sharedWith = Guid.NewGuid();
         await AppendAsync(fam.GThread, Start(turn, fam.Jeff), Decide(turn, 1, null, null, Call("c1"), Call("c2")),
-            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", ["private"], [sharedWith], true, T0.AddSeconds(9)));
+            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", [sharedWith], true, T0.AddSeconds(9)));
 
         await using var q = f.Query();
         var step = (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, 1))).ShouldNotBeNull();
@@ -96,7 +96,6 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         c1.Outcome.ShouldBe(ToolOutcome.Succeeded);
         c1.Content.ShouldBe("out");
         c1.Scope.ShouldBe("room:x");
-        c1.Tags.ShouldBe(["private"]);
         c1.SharedWith.ShouldBe([sharedWith]);
         c1.Truncated.ShouldBeTrue();
         var c2 = step.Calls.Single(c => c.CallId == "c2");
@@ -133,7 +132,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         await AppendAsync(fam.GThread, Start(turn, fam.Jeff),
             Decide(turn, 1, new TokenUsage("fake", "m", 120, 7, 100), null, Call("c1")),
-            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", [], [], false, T0),
+            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", [], false, T0),
             Decide(turn, 2, new TokenUsage("fake", "m", 300, 20, null)));
 
         await using var q = f.Query();
@@ -222,7 +221,6 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
             pending.Value.Owner.ShouldBe(fam.Jeff);
             pending.Value.Target.ShouldBe("room:x");
             pending.Value.Audience.ShouldBe([fam.Jeff]);
-            pending.Value.SourceTags.ShouldBe(["private"]);
             pending.Value.Reason.ShouldBe("writes");
             pending.Value.RequestedAt.ShouldBe(T0);
             pending.Value.ExpiresAt.ShouldBe(expires);
@@ -268,7 +266,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
             open.AwaitingApproval.ShouldBeTrue();
         }
 
-        await AppendAsync(fam.GThread, new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Denied, "denied", "room:x", [], [], false, T0.AddMinutes(2)));
+        await AppendAsync(fam.GThread, new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Denied, "denied", "room:x", [], false, T0.AddMinutes(2)));
 
         await using var q2 = f.Query();
         (await q2.LoadAsync<TurnRecord>(turn))!.OpenCalls.ShouldBeEmpty();
@@ -314,7 +312,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         (await LoadAsync<ConversationThread>(fam.GThread))!.LastInputTokens["jules"].ShouldBe(900);
 
         await AppendAsync(fam.GThread, new ThreadCompacted(Guid.NewGuid(), fam.GThread, fam.G, Guid.NewGuid(), turn, "jules", [fam.Jeff], 3,
-            "summary", [], new TokenUsage("fake", "m", 50, 10, 4), T0.AddMinutes(2)));
+            "summary", new TokenUsage("fake", "m", 50, 10, 4), T0.AddMinutes(2)));
 
         await using var q = f.Query();
         (await q.LoadAsync<ConversationThread>(fam.GThread))!.LastInputTokens.ShouldBeEmpty();

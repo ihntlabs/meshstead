@@ -8,7 +8,6 @@ public sealed class Organization
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
     public VisibilityPreset Preset { get; set; } = VisibilityPreset.Open;
-    public List<TagRuleDoc> TagRules { get; set; } = [];
 
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
@@ -27,12 +26,4 @@ public sealed class Organization
     /// False ("Where it was said") unless an admin sets it, so an org stored before the field keeps the walls.
     /// </summary>
     public bool MemoryReachEveryone { get; set; }
-}
-
-public sealed class TagRuleDoc
-{
-    public string Tag { get; set; } = "";
-    public List<Guid> VisibleOnlyTo { get; set; } = [];
-
-    public TagRule ToRule() => new(Tag, VisibleOnlyTo.Select(id => new PersonId(id)).ToHashSet());
 }

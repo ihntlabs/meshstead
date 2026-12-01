@@ -20,7 +20,7 @@ public class ApprovalAuthorityTests
     private static readonly RoomId H = new(Guid.NewGuid());
     private static readonly RoomId K = new(Guid.NewGuid());
 
-    private static OrgSnapshot Org(IEnumerable<PersonId>? inG = null, params TagRule[] rules) => new(
+    private static OrgSnapshot Org(IEnumerable<PersonId>? inG = null) => new(
         C,
         new Dictionary<PersonId, OrgRole>
         {
@@ -35,11 +35,10 @@ public class ApprovalAuthorityTests
             [G] = (inG ?? [Jeff, Amanda, Sam, Gus]).ToHashSet(),
             [H] = new HashSet<PersonId> { Jeff, Amanda },
             [K] = new HashSet<PersonId> { Amanda, Sam, Dee },
-        },
-        rules);
+        });
 
     /// <summary>A card asked for by <paramref name="owner"/> in a thread of G, seen by everyone in G when it was made.</summary>
-    private static PendingApproval Card(PersonId owner, string target, string[]? tags = null, PersonId[]? audience = null,
+    private static PendingApproval Card(PersonId owner, string target, PersonId[]? audience = null,
         string? turnKey = null, string? standingKey = null) => new()
     {
         TurnId = Guid.NewGuid(),
@@ -51,7 +50,6 @@ public class ApprovalAuthorityTests
         Owner = owner.Value,
         Target = target,
         Audience = [.. (audience ?? [Jeff, Amanda, Sam, Gus]).Select(p => p.Value)],
-        SourceTags = [.. tags ?? []],
         Reason = "why",
         RequestedAt = DateTimeOffset.UtcNow,
         ExpiresAt = DateTimeOffset.UtcNow.AddHours(1),
@@ -133,14 +131,6 @@ public class ApprovalAuthorityTests
         ApprovalAuthority.CanSeeCard(Jeff, notAudience, G, Org()).ShouldBeFalse();
         For(Jeff, notAudience).ShouldBe((false, false));
 
-        // Blocked by a tag rule on what the turn read, added after the card was made.
-        var tagged = Card(Amanda, RoomOf(G), tags: ["health"]);
-        var healthWall = Org(rules: new TagRule("health", new HashSet<PersonId> { Amanda }));
-        ApprovalAuthority.CanSeeCard(Jeff, tagged, G, Org()).ShouldBeTrue();
-        ApprovalAuthority.CanSeeCard(Jeff, tagged, G, healthWall).ShouldBeFalse();
-        For(Jeff, tagged, healthWall).ShouldBe((false, false));
-        For(Amanda, tagged, healthWall).ShouldBe((true, true));
-
         ApprovalAuthority.CanSeeCard(Amanda, Card(Amanda, RoomOf(G)), G, Org()).ShouldBeTrue();
 
         // Someone not in the org at all.
@@ -169,10 +159,8 @@ public class ApprovalAuthorityTests
         MayAllowForTurn(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeTrue();
         MayAllowForTurn(Amanda, Card(Amanda, OrgOf(), turnKey: "destructive:list_clear")).ShouldBeTrue();
 
-        // Only while they may approve it: not someone else's things, nor a card a tag rule now hides from them.
+        // Only while they may approve it: not someone else's things.
         MayAllowForTurn(Amanda, Card(Amanda, PersonOf(Sam), turnKey: "composed-urls")).ShouldBeFalse();
-        var hidden = Card(Amanda, RoomOf(G), tags: ["health"], turnKey: "danger:clean");
-        MayAllowForTurn(Amanda, hidden, Org(rules: new TagRule("health", new HashSet<PersonId> { Sam }))).ShouldBeFalse();
         // Nor once they have left the thread's room.
         MayAllowForTurn(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean"), Org(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
     }
@@ -236,11 +224,7 @@ public class ApprovalAuthorityTests
     [Fact]
     public void someone_who_cannot_see_the_card_may_not_always_allow()
     {
-        // A tag rule made after the card hides what it quotes from its own asker.
-        var hidden = Card(Amanda, PersonOf(Amanda), tags: ["work"], standingKey: "composed-urls:host:c.example");
-        MayAlwaysAllow(Amanda, hidden).ShouldBeTrue("the control: with no tag rule, she may");
-        MayAlwaysAllow(Amanda, hidden, Org(rules: new TagRule("work", new HashSet<PersonId> { Sam }))).ShouldBeFalse();
-        // Nor once she has left the thread's room.
+        // Once she has left the thread's room.
         MayAlwaysAllow(Amanda, Card(Amanda, PersonOf(Amanda), standingKey: "composed-urls:host:c.example"), Org(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
     }
 
@@ -251,7 +235,7 @@ public class ApprovalAuthorityTests
         PersonId admin = new(Guid.NewGuid()), otherAdmin = new(Guid.NewGuid()), member = new(Guid.NewGuid());
         var org = new OrgSnapshot(C,
             new Dictionary<PersonId, OrgRole> { [admin] = OrgRole.Admin, [otherAdmin] = OrgRole.Admin, [member] = OrgRole.Member },
-            new Dictionary<RoomId, IReadOnlySet<PersonId>>(), []);
+            new Dictionary<RoomId, IReadOnlySet<PersonId>>());
 
         // Then its admins may let Meshstead reach a new address on its network, and nobody else may.
         ApprovalAuthority.MayAllowDestination(admin, org).ShouldBeTrue();

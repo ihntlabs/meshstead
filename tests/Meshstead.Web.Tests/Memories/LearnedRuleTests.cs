@@ -236,9 +236,8 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
         });
         await AssertMatchesBaselineAsync("unsourced memory");
 
-        // Case 5: a hidden memory (tagged private for Jeff only) replacing the top visible one -> visible one MUST remain visible.
-        var taggedMsg = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "Deploy confidential update", tags: ["work"]);
-        await f.WorkTagRuleAsync(fam.Jeff);
+        // Case 5: a hidden memory (scoped private for Jeff only) replacing the top visible one -> visible one MUST remain visible.
+        var hiddenMsg = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "Deploy confidential update", scope: $"person:{fam.Jeff}");
         var hiddenReplacer = await StoreLearnedAsync(new LearnedMemory
         {
             OrgId = orgId,
@@ -246,7 +245,7 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
             Home = $"room:{fam.G}",
             ThreadId = fam.GThread,
             Text = "Deploy on Postgres 17",
-            Sources = [taggedMsg],
+            Sources = [hiddenMsg],
             About = fam.Jeff,
             At = baseTime.AddDays(14),
         });

@@ -643,7 +643,7 @@ public class WorkspaceChangeSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Another chat of the same private workspace is open; its in-flight change is the racing one.
         var second = await F.StartThreadAsync(_people.Jeff, _people.PJ, "Second");
         await AChangeCommitsInsideTheDeletionAsync(CheckpointTestData.PersonKey(_people.Jeff), second, () =>
-            F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<ThreadDeletion>().Any() && u.DeletionsFor<WorkspaceTaint>().Any()),
+            F.CommitFailure.HoldNextCommit(u => u.UpdatesFor<ThreadDeletion>().Any()),
             async () => (await F.Host.Scenario(s => { s.AsPerson(_people.Jeff); s.Delete.Url($"/api/threads/{_people.PJThread}?clearWorkspace=true"); s.IgnoreStatusCode(); }))
                 .Context.Response.StatusCode,
             audience: [_people.Jeff]);

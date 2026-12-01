@@ -5,12 +5,11 @@ namespace Meshstead.Skills;
 
 /// <summary>
 /// A skill tool's answer. <see cref="Ok"/> only when the skill was read, or changed (then <see cref="ChangeId"/> is the change);
-/// otherwise <see cref="Text"/> is the <see cref="SkillCopy"/> sentence saying why and what to do next. <see cref="Tags"/> are
-/// the tags of the skill read or written, for the result's visibility. <see cref="FromOutside"/>: a view of a skill that holds content
-/// kept after outside content with no card (<see cref="Skill.FromOutside"/>), so the result marks the chat. <see cref="Version"/>: of a
-/// view, the version read (null for a bundled skill).
+/// otherwise <see cref="Text"/> is the <see cref="SkillCopy"/> sentence saying why and what to do next. <see cref="FromOutside"/>:
+/// a view of a skill that holds content kept after outside content with no card (<see cref="Skill.FromOutside"/>), so the result
+/// marks the chat. <see cref="Version"/>: of a view, the version read (null for a bundled skill).
 /// </summary>
-public sealed record SkillAnswer(bool Ok, string Text, IReadOnlyList<string> Tags, Guid? ChangeId = null, bool FromOutside = false, Guid? Version = null);
+public sealed record SkillAnswer(bool Ok, string Text, Guid? ChangeId = null, bool FromOutside = false, Guid? Version = null);
 
 /// <summary>
 /// What <c>skill_view</c> and <c>skill_manage</c> do with their arguments, for the tools and the reviewer alike. They read only
@@ -35,7 +34,7 @@ public static class SkillCommands
             if (args?.Text("path") is { } path)
             {
                 return skill.Files.FirstOrDefault(f => string.Equals(f.Path, path, StringComparison.Ordinal)) is { } file
-                    ? new SkillAnswer(true, file.Text, skill.Tags, FromOutside: skill.FromOutside, Version: skill.Version)
+                    ? new SkillAnswer(true, file.Text, FromOutside: skill.FromOutside, Version: skill.Version)
                     : Refused(SkillCopy.NoSuchFile(skill.Name, path));
             }
 
@@ -46,7 +45,7 @@ public static class SkillCommands
                 text.Append("\n\n## Files");
                 foreach (var f in skill.Files) text.Append($"\n{f.Path} ({Encoding.UTF8.GetByteCount(f.Text)} bytes)");
             }
-            return new SkillAnswer(true, text.ToString(), skill.Tags, FromOutside: skill.FromOutside, Version: skill.Version);
+            return new SkillAnswer(true, text.ToString(), FromOutside: skill.FromOutside, Version: skill.Version);
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -79,7 +78,7 @@ public static class SkillCommands
                 _ => await store.DeleteAsync(write, name, ct),
             };
             return outcome.Result == SkillResult.Done
-                ? new SkillAnswer(true, outcome.Message, outcome.Skill!.Tags, outcome.ChangeId)
+                ? new SkillAnswer(true, outcome.Message, outcome.ChangeId)
                 : Refused(outcome.Message);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -151,7 +150,7 @@ public static class SkillCommands
         ["delete"] = ["name"],
     };
 
-    private static SkillAnswer Refused(string why) => new(false, why, []);
+    private static SkillAnswer Refused(string why) => new(false, why);
 
     // A call's arguments: a JSON object whose string properties are read by name. Anything else is no arguments.
     private sealed class Arguments(Dictionary<string, string> values)

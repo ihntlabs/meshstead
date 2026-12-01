@@ -614,31 +614,6 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task tagged_message_not_broadcast_to_amanda()
-    {
-        var fam = await f.FamilyAsync();
-        await f.WorkTagRuleAsync(fam.Jeff);
-        await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
-        await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
-        await jeff.JoinAsync(fam.GThread);
-        await amanda.JoinAsync(fam.GThread);
-
-        var secret = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "bonus is 9000", tags: ["work"]);
-        var open = await f.SeedMessageAsync(fam.GThread, fam.Jeff, "dinner at 6");
-        var notifier = f.Host.Services.GetRequiredService<ITurnNotifier>();
-        await using (var q = f.Query())
-        {
-            await notifier.MessagePosted((await q.LoadAsync<MessageRecord>(secret))!);
-            await notifier.MessagePosted((await q.LoadAsync<MessageRecord>(open))!);
-        }
-
-        await jeff.WaitForAsync((n, p) => Is(n, p, "messagePosted", "bonus is 9000"));
-        // Delivery per connection is ordered: once Amanda has the second message, the first was never sent to her.
-        await amanda.WaitForAsync((n, p) => Is(n, p, "messagePosted", "dinner at 6"));
-        amanda.Received.ShouldNotContain(e => e.Name == "messagePosted" && e.Payload.GetProperty("text").GetString() == "bonus is 9000");
-    }
-
-    [Fact]
     public async Task tool_activity_reaches_room_members_only()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["echo_tool"]);

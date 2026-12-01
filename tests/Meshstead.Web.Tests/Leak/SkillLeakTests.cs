@@ -158,7 +158,6 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         never.Outcome.ShouldBe(ToolOutcome.Failed);
         unusable.Content.Replace("other-room", "never-existed").ShouldBe(never.Content);
         (unusable.Scope, unusable.Truncated).ShouldBe((never.Scope, never.Truncated));
-        unusable.Tags.ShouldBe(never.Tags);
         // Control: where it is usable, it is read.
         var there = await f.ExecutedListAsync(w.SkillCall(SkillTools.View, new { name = "other-room" }, w.OtherShared, here, callId: "c3"));
         there.Outcome.ShouldBe(ToolOutcome.Succeeded);
@@ -172,15 +171,12 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.OtherShared), "other-room", "room body");
         await f.SeedSkillAsync(w.Org, SkillWorld.OtherAgent, ReachOf(w.Shared), "other-agent", "agent body");
         var deleted = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "removed", "removed body");
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "tagged", "tagged body", tags: ["work"]);
-        await f.TagRuleAsync(w.Admin, "work", w.MemberA);
         var here = Use(w.Org, SkillWorld.Agent, w.Shared, w.MemberA);
 
         // Controls: each is found where it is usable.
         (await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.OtherShared, w.MemberA), "other-room"))!.Body.ShouldBe("room body");
         (await f.ViewSkillAsync(Use(w.Org, SkillWorld.OtherAgent, w.Shared, w.MemberA), "other-agent"))!.Body.ShouldBe("agent body");
         (await f.ViewSkillAsync(here, "removed"))!.Body.ShouldBe("removed body");
-        (await f.ViewSkillAsync(here, "tagged"))!.Body.ShouldBe("tagged body", "the one person on the tag's rule may use it");
 
         await f.DeleteSkillAsync(deleted);
 
@@ -249,32 +245,23 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// Every route that takes a skill's, a change's, a chat's or an agent's id answers a real one the caller may not see exactly as it
-    /// answers an id of nothing: the same status, content type and bytes. Hidden two ways: another room's (the caller is not in it),
-    /// and a skill of the caller's own room behind a tag rule they are off. The chat is another room's; the agent another org's.
+    /// answers an id of nothing: the same status, content type and bytes. The room/chat is another room's; the agent another org's.
     /// </summary>
     [Theory]
-    [InlineData("page", "another room")]
-    [InlineData("page", "a tag rule")]
-    [InlineData("version", "another room")]
-    [InlineData("version", "a tag rule")]
-    [InlineData("undo", "another room")]
-    [InlineData("undo", "a tag rule")]
-    [InlineData("share", "another room")]
-    [InlineData("share", "a tag rule")]
-    [InlineData("delete", "another room")]
-    [InlineData("delete", "a tag rule")]
-    [InlineData("chat notices", "another room")]
-    [InlineData("agent's skills", "another org")]
-    [InlineData("agent's changes", "another org")]
-    public async Task no_skill_route_tells_a_hidden_skill_from_a_missing_one(string route, string hiddenBy)
+    [InlineData("page")]
+    [InlineData("version")]
+    [InlineData("undo")]
+    [InlineData("share")]
+    [InlineData("delete")]
+    [InlineData("chat notices")]
+    [InlineData("agent's skills")]
+    [InlineData("agent's changes")]
+    public async Task no_skill_route_tells_a_hidden_skill_from_a_missing_one(string route)
     {
         var w = await f.SkillWorldAsync();
         // Member B's room, which member A is not in.
         var bRoom = await f.CreateSharedRoomAsync(w.Admin, "B's room", [w.MemberB], [SkillWorld.Agent]);
-        if (hiddenBy == "a tag rule") await f.TagRuleAsync(w.Admin, "secret", w.Admin, w.MemberB);
-        var hidden = hiddenBy == "a tag rule"
-            ? await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "secret-steps", "1. Hidden.", tags: ["secret"])
-            : await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(bRoom), "secret-steps", "1. Hidden.");
+        var hidden = await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(bRoom), "secret-steps", "1. Hidden.");
         var change = (await f.AllSkillVersionsAsync(hidden.Id)).Single().Id;
         var bThread = await f.StartThreadAsync(w.MemberB, bRoom);
         // A person of another org (a second org cannot be set up through the API), for the agent's routes.
@@ -358,75 +345,6 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadAsync(w.MemberA)).ShouldBeEmpty("A has left the room: neither the message to A, nor the one shared with A, nor the room's");
         (await ReadAsync(w.MemberA, w.MemberB)).ShouldNotContain(shared, "the whole audience must be in the room: B is, A no longer is");
         (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { shared, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
-    }
-
-    /// <summary>
-    /// A one-step turn by <paramref name="person"/> in <paramref name="room"/> that replies <paramref name="reply"/>: its thread, its head,
-    /// the step's source tags and the reply as stored.
-    /// </summary>
-    private async Task<(Guid Thread, string Head, List<string> StepTags, MessageRecord Reply)> ReplyAsync(Guid person, Guid room, string reply)
-    {
-        var thread = await f.StartThreadAsync(person, room);
-        var first = f.Model.Calls.Count;
-        f.Model.Script(new FakeStep(reply));
-        await f.PostAndWaitAsync(person, thread, "@helper hello");
-        f.Model.Calls.Count.ShouldBe(first + 1, "one model call");
-        var step = (await f.ThreadEventsAsync(thread)).OfType<TurnStepDecided>().ShouldHaveSingleItem();
-        var posted = (await f.AgentMessagesAsync(thread)).ShouldHaveSingleItem();
-        posted.Text.ShouldBe(reply);
-        return (thread, f.Model.Calls[first][0].Text, step.SourceTags, posted);
-    }
-
-    /// <summary>
-    /// F8 (review 1's I2): the skills index puts a skill's name and description in the head, so what the head shows counts as read. A
-    /// room skill tagged <c>work</c> (no rule: the whole room may read it) is in the head, so the step's source tags and the reply hold it.
-    /// </summary>
-    [Fact]
-    public async Task a_reply_written_with_a_tagged_skill_in_its_head_carries_the_tag()
-    {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View]);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.Shared), "work-steps", "1. Go.", description: "The room's work steps",
-            tags: ["work"]);
-
-        var (_, head, stepTags, reply) = await ReplyAsync(w.MemberA, w.Shared, "With the skill in the head.");
-
-        head.ShouldContain("\nwork-steps — The room's work steps", Case.Sensitive, "the skill is in the head's index");
-        stepTags.ShouldBe(["work"]);
-        reply.Tags.ShouldBe(["work"]);
-    }
-
-    /// <summary>
-    /// What F8 risks: a stored rule <c>work</c> lists the room's members, so its skill is usable there and named in the head. A person
-    /// added to the room later is not on the rule, so they read the chat without the reply written from that head.
-    /// </summary>
-    [Fact]
-    public async Task a_later_member_outside_the_rule_does_not_read_that_reply()
-    {
-        var w = await f.SkillWorldAsync(provider: "fake", tools: [SkillTools.View]);
-        // A room of member A (its creator, joined to it) and member B; the rule lists exactly them.
-        var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [SkillWorld.Agent]);
-        await f.TagRuleAsync(w.Admin, "work", w.MemberA, w.MemberB);
-        // Control: a reply written before the tagged skill exists, so with no tagged skill in its head.
-        var (before, beforeHead, _, _) = await ReplyAsync(w.MemberA, room, "Before the skill.");
-        beforeHead.ShouldNotContain("work-steps");
-
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(room), "work-steps", "1. Go.", description: "The room's work steps",
-            tags: ["work"]);
-        var (after, head, _, _) = await ReplyAsync(w.MemberA, room, "With the skill in the head.");
-        head.ShouldContain("\nwork-steps — The room's work steps", Case.Sensitive, "everyone listening is on the rule, so it is in the head");
-        (await f.MessagesAsync(w.MemberB, after)).Texts().ShouldContain("With the skill in the head.", "control: B, on the rule, reads it");
-
-        // The admin joins the room later, and is not on the rule.
-        await f.Host.Scenario(s =>
-        {
-            s.AsPerson(w.Admin);
-            s.Put.Json(new[] { w.MemberA, w.MemberB, w.Admin }).ToUrl($"/api/rooms/{room}/people");
-            s.StatusCodeShouldBe(204);
-        });
-
-        (await f.MessagesAsync(w.Admin, before)).Texts().ShouldBe(["@helper hello", "Before the skill."],
-            "control: the reply written with no tagged skill in its head is readable by them");
-        (await f.MessagesAsync(w.Admin, after)).Texts().ShouldBe(["@helper hello"], "the person's message, and not the reply");
     }
 
     [Fact]

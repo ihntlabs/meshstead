@@ -497,7 +497,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         {
             session.Events.Append(thread,
                 new MessagePosted(trigger, thread, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
-                    [], [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
+                    [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
                 new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
                 new TurnWaiting(turn, trigger, SkillWorld.Agent, TurnMode.Required, false, MondayAt8NewYork));
             await session.SaveChangesAsync();
@@ -539,7 +539,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         List<object> events =
         [
             new MessagePosted(trigger, thread, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
-                [], [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
+                [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
             new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
         ];
         events.AddRange(then.Select(make => make(turn, trigger)));
@@ -896,11 +896,11 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
                 List<object> events =
                 [
                     new MessagePosted(trigger, thread, w.PrivateA, w.Org, AuthorKind.Job, job.Id.ToString(), "Summarise the week.", $"room:{w.PrivateA}",
-                        [], [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
+                        [], MondayAt8NewYork, null, Job: new JobPost(JobPart.Trigger, w.MemberA, job.Name)),
                     new TurnQueued(turn, SkillWorld.Agent, trigger, TurnMode.Required),
                     new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: startedAt, Audience: [w.MemberA],
                         InitiatedBy: [new Initiator(InitiatorKind.Job, job.Id.ToString())]),
-                    new TurnStepDecided(turn, 1, trigger, SkillWorld.Agent, "Here is your week.", [], new TokenUsage("fake", "m", 100, 20, null), [], startedAt),
+                    new TurnStepDecided(turn, 1, trigger, SkillWorld.Agent, "Here is your week.", [], new TokenUsage("fake", "m", 100, 20, null), startedAt),
                 ];
                 events.Add((string)ending switch
                 {
@@ -980,7 +980,7 @@ public class JobRunTests(MeshsteadFixture f) : IAsyncLifetime
         await using var session = Store.LightweightSession();
         session.Events.Append(thread,
             new MessagePosted(trigger, thread, w.PrivateA, w.Org, AuthorKind.Job, Guid.NewGuid().ToString(), "Summarise the week.", $"room:{w.PrivateA}",
-                [], [], now, null, Job: new JobPost(JobPart.Trigger, w.MemberA, "Weekly summary")),
+                [], now, null, Job: new JobPost(JobPart.Trigger, w.MemberA, "Weekly summary")),
             new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: now, Audience: [w.MemberA], InitiatedBy: initiatedBy));
         await session.SaveChangesAsync();
         return turn;

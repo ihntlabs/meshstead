@@ -73,7 +73,6 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
     private static bool IsEligible(MessageRecord m, DateTimeOffset? outsideFrom, Scope roomScope) =>
         m.AuthorKind == AuthorKind.Person
         && !m.OffRecord
-        && m.Tags.Count == 0
         && m.SharedWith.Count == 0
         && Scope.TryParse(m.Scope, out var scope) && scope == roomScope
         && (outsideFrom is null || m.At < outsideFrom.Value);

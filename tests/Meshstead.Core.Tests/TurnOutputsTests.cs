@@ -3,7 +3,7 @@ using Meshstead.Orgs;
 namespace Meshstead.Core.Tests;
 
 /// <summary>
-/// Who may see what a turn puts out: the tags of what it read are added, and once it has read something private, the
+/// Who may see what a turn puts out: once it has read something private, the
 /// output is for exactly those people the turn spoke to who may see it by itself, and for nobody when none may.
 /// </summary>
 public class TurnOutputsTests
@@ -19,54 +19,50 @@ public class TurnOutputsTests
     /// <summary>Jeff (an admin), Amanda, Gus and Bob (members) in the room; Other holds Amanda and Bob.</summary>
     private static readonly OrgSnapshot Org = new(OrgId,
         new Dictionary<PersonId, OrgRole> { [Jeff] = OrgRole.Admin, [Amanda] = OrgRole.Member, [Gus] = OrgRole.Member, [Bob] = OrgRole.Member },
-        new Dictionary<RoomId, IReadOnlySet<PersonId>> { [Room] = new HashSet<PersonId> { Jeff, Amanda, Gus, Bob }, [Other] = new HashSet<PersonId> { Amanda, Bob } },
-        []);
+        new Dictionary<RoomId, IReadOnlySet<PersonId>> { [Room] = new HashSet<PersonId> { Jeff, Amanda, Gus, Bob }, [Other] = new HashSet<PersonId> { Amanda, Bob } });
 
     private static TurnContext Turn(params PersonId[] audience) =>
         new(OrgId, Room, new ThreadId(Guid.NewGuid()), Jeff, audience.ToHashSet(), new AgentId("jules"), null,
             [new Initiator(InitiatorKind.Person, Jeff.ToString())], new TurnId(Guid.NewGuid()));
 
     private static Visibility Of(Scope scope, params PersonId[] shared) =>
-        new(scope, new HashSet<string> { "own" }, shared.ToHashSet());
+        new(scope, shared.ToHashSet());
 
     private static bool Sees(PersonId p, Visibility v) => VisibilityPolicy.CanSee(p, v, Org);
 
     [Fact]
-    public void the_tags_of_what_the_turn_read_are_added_and_nothing_else_changes()
+    public void before_a_private_read_nothing_changes()
     {
-        var out_ = TurnOutputs.For(Of(Scope.Room(Room)), Turn(Jeff, Amanda), ["work"], readPrivate: false, Org);
+        var out_ = TurnOutputs.For(Of(Scope.Room(Room)), Turn(Jeff, Amanda), readPrivate: false, Org);
 
         out_.Scope.ShouldBe(Scope.Room(Room));
-        out_.Tags.Order(StringComparer.Ordinal).ShouldBe(["own", "work"]);
         out_.SharedWith.ShouldBeEmpty();
     }
 
     [Fact]
     public void after_a_private_read_a_room_output_is_for_exactly_the_people_the_turn_spoke_to()
     {
-        var out_ = TurnOutputs.For(Of(Scope.Room(Room)), Turn(Jeff, Amanda), ["work"], readPrivate: true, Org);
+        var out_ = TurnOutputs.For(Of(Scope.Room(Room)), Turn(Jeff, Amanda), readPrivate: true, Org);
 
         out_.Scope.ShouldBe(Scope.Person(Jeff));
         out_.SharedWith.ShouldBe([Amanda]);
-        out_.Tags.Order(StringComparer.Ordinal).ShouldBe(["own", "work"]);
     }
 
     [Fact]
     public void a_person_scoped_output_is_only_for_those_of_the_audience_who_could_see_it()
     {
         // Amanda's, shared with Jeff and with Bob, who was not spoken to.
-        var out_ = TurnOutputs.For(Of(Scope.Person(Amanda), Jeff, Bob), Turn(Jeff, Amanda), ["work"], readPrivate: true, Org);
+        var out_ = TurnOutputs.For(Of(Scope.Person(Amanda), Jeff, Bob), Turn(Jeff, Amanda), readPrivate: true, Org);
 
         new[] { Jeff, Amanda }.ShouldAllBe(p => Sees(p, out_));
         Sees(Bob, out_).ShouldBeFalse();
-        out_.Tags.Order(StringComparer.Ordinal).ShouldBe(["own", "work"]);
     }
 
     [Fact]
     public void another_rooms_output_is_only_for_those_of_the_audience_in_that_room()
     {
         // The speaker can't see it himself: the first of the audience who can holds it.
-        var out_ = TurnOutputs.For(Of(Scope.Room(Other)), Turn(Jeff, Amanda), [], readPrivate: true, Org);
+        var out_ = TurnOutputs.For(Of(Scope.Room(Other)), Turn(Jeff, Amanda), readPrivate: true, Org);
 
         Sees(Amanda, out_).ShouldBeTrue();
         Sees(Jeff, out_).ShouldBeFalse();
@@ -77,7 +73,7 @@ public class TurnOutputsTests
     [Fact]
     public void an_output_no_one_spoken_to_may_see_is_visible_to_nobody()
     {
-        var out_ = TurnOutputs.For(Of(Scope.Person(Bob)), Turn(Jeff, Amanda), [], readPrivate: true, Org);
+        var out_ = TurnOutputs.For(Of(Scope.Person(Bob)), Turn(Jeff, Amanda), readPrivate: true, Org);
 
         new[] { Jeff, Amanda, Gus, Bob }.ShouldAllBe(p => !Sees(p, out_));
     }

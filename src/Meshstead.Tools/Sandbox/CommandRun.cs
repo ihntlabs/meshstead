@@ -196,7 +196,6 @@ internal static class CommandRun
         var sandbox = services.GetRequiredService<ISandboxClient>();
         var windows = services.GetRequiredService<EgressWindows>();
 
-        await Workspaces.TaintAsync(workspace, services, ct);
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         RunResult? answered = null;
         EgressWindow? window = null;
@@ -233,9 +232,7 @@ internal static class CommandRun
         // Read once the window is closed, when it is final.
         var network = window!.Record;
 
-        // The label the row was written under when there was a row; otherwise (no connection, or the first read failed) the result's own read,
-        // which throws for the result when the record still can't be read.
-        visibility ??= await Workspaces.VisibilityAsync(workspace, services, ct);
+        visibility ??= Visibility.Of(workspace.Scope);
         var line = NetworkLine.Of(network);
         return unavailable is null
             ? ToolResult.Ok(Describe(answered!, seconds, line,
@@ -244,32 +241,19 @@ internal static class CommandRun
     }
 
     /// <summary>
-    /// The label of the command's result (<see cref="Workspaces.VisibilityAsync"/>), with the row for <paramref name="record"/> written under
-    /// it; null, and nothing written, when the label can't be read (a default label would be a second rule). Both without the turn's token, as
-    /// <see cref="Workspaces.NoteCallEndedAsync"/> runs: a stopped turn is the one most likely to be looked up. It throws nothing, so nothing
-    /// is thrown out of the <c>finally</c> it runs in: the result path reads the label again with the turn's token and fails the result
-    /// itself (<see cref="Workspaces.ReadFailedText"/>); if that second read succeeds the result is shown with no row, as for a row that
-    /// could not be written (<see cref="NetworkUseStore.AddAsync"/> never throws either).
+    /// The label of the command's result, with the row for <paramref name="record"/> written under it.
     /// </summary>
     private static async Task<Visibility?> RecordNetworkUseAsync(TurnContext ctx, Workspace workspace, EgressRecord record,
         IServiceProvider services)
     {
-        Visibility label;
-        try
-        {
-            label = await Workspaces.VisibilityAsync(workspace, services, CancellationToken.None);
-        }
-        catch (Exception)
-        {
-            return null;
-        }
+        var label = Visibility.Of(workspace.Scope);
         await services.GetRequiredService<NetworkUseStore>().AddAsync(ctx, record, label, CancellationToken.None);
         return label;
     }
 
     /// <summary>A failed result for arguments that won't do, scoped to the workspace like every other answer of these tools.</summary>
-    public static async Task<ToolResult> FailAsync(TurnContext ctx, IServiceProvider services, string message, CancellationToken ct) =>
-        ToolResult.Fail(message, await Workspaces.VisibilityAsync(Workspaces.For(ctx), services, ct));
+    public static Task<ToolResult> FailAsync(TurnContext ctx, IServiceProvider services, string message, CancellationToken ct) =>
+        Task.FromResult(ToolResult.Fail(message, Visibility.Of(Workspaces.For(ctx).Scope)));
 
     /// <summary>
     /// The core's own lines first, then what the command printed: how the command ended (<see cref="Ending"/>), the

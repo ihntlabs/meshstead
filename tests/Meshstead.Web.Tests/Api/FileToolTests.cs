@@ -631,7 +631,6 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var reply in new[] { written, read, listed })
         {
             reply.Scope.ShouldBe($"room:{fam.G}");
-            reply.Tags.ShouldBeEmpty();
             reply.SharedWith.ShouldBeEmpty();
         }
         mine.Scope.ShouldBe($"person:{fam.Jeff}");

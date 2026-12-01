@@ -129,12 +129,12 @@ public sealed record SkillReviewCase(ConversationThread Thread, Room Room, Agent
     }
 
     /// <summary>
-    /// Whether <paramref name="later"/> is the same conversation, for the same people, who may all still see what was read (its
-    /// <paramref name="tags"/>), with the same agent, and has not read outside content or gone off the record since.
+    /// Whether <paramref name="later"/> is the same conversation, for the same people,
+    /// with the same agent, and has not read outside content or gone off the record since.
     /// </summary>
-    public bool SameAs(SkillReviewCase? later, IReadOnlySet<string> tags) =>
+    public bool SameAs(SkillReviewCase? later) =>
         later is not null && later.Room.Id == Room.Id && later.Use.Audience.SetEquals(Use.Audience)
-        && VisibilityPolicy.UsableFor(Use.Audience, new Visibility(Scope.Org(Use.Org), tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>()), later.Org)
+        && VisibilityPolicy.UsableFor(Use.Audience, Visibility.Of(Scope.Org(Use.Org)), later.Org)
         && later.Thread.ReadOutside == Thread.ReadOutside
         && later.Thread.FirstOffRecordAt == Thread.FirstOffRecordAt
         && later.Agent.Provider == Agent.Provider && later.Agent.Model == Agent.Model;

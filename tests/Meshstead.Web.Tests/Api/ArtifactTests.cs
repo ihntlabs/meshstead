@@ -251,7 +251,6 @@ public class ArtifactTests(MeshsteadFixture f) : IAsyncLifetime
         var artifact = (await f.AllArtifactsAsync()).ShouldHaveSingleItem();
         answer.Scope.ShouldBe($"person:{fam.Jeff}");
         artifact.Scope.ShouldBe(answer.Scope);
-        artifact.Tags.ShouldBe(answer.Tags);
         artifact.SharedWith.ShouldBe(answer.SharedWith);
     }
 

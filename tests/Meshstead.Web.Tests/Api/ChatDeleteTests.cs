@@ -203,14 +203,14 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, speaker, "jules", trigger, At: now, Audience: [.. audience]),
                 new TurnStepDecided(turn, 1, trigger, "jules", $"step {marker}",
-                    [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, [], now),
-                new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], [], $"why {marker}",
+                    [new RequestedCall("c1", "write_file", "{}"), new RequestedCall("c2", "terminal", "{}")], usage, now),
+                new ApprovalRequested(turn, 1, "c2", "jules", "terminal", "{}", speaker, scope, [.. audience], $"why {marker}",
                     now.AddHours(1), now),
-                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], 1, $"summary {marker}", [], usage, now));
+                new ThreadCompacted(Guid.NewGuid(), thread, room, org, turn, "jules", [.. audience], 1, $"summary {marker}", usage, now));
             session.Store(new ToolRun
             {
                 Id = ToolRun.IdFor(turn, "c1"), Tool = "write_file", StartedAt = now, FinishedAt = now,
-                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], [], false),
+                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], false),
             });
             session.Store(new HiddenThread { Id = HiddenThread.IdFor(speaker, thread), PersonId = speaker, ThreadId = thread, At = now });
             await session.SaveChangesAsync();
@@ -289,8 +289,6 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var asked = f.Sandbox.DeletedCheckpoints.Count;
 
         f.Sandbox.DeletedWorkspaces.ShouldBeEmpty();
-        await using (var q = f.Query())
-            (await q.LoadAsync<WorkspaceTaint>(key)).ShouldNotBeNull();
 
         // Control: asked to, in a private room, the person's workspace with this agent goes, and is asked to go again later.
         var second = await f.StartThreadAsync(fam.Jeff, fam.PJ, "Second");
@@ -305,7 +303,6 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         f.Sandbox.DeletedCheckpoints.Count.ShouldBe(asked);
         await using (var q = f.Query())
         {
-            (await q.LoadAsync<WorkspaceTaint>(key)).ShouldBeNull();
             // Every checkpoint record of the workspace went with it, the other chat's too: their files are gone.
             (await q.Query<WorkspaceCheckpoint>().CountAsync(c => c.Workspace == key)).ShouldBe(0);
         }
@@ -337,8 +334,6 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
         var room = CheckpointTestData.RoomKey(fam.G);
         var id = CheckpointId.ForTurn(gone.Turn);
         f.Sandbox.DeletedCheckpoints.ShouldBe([(room, id), (room, CheckpointId.BeforeUndoOf(id))], ignoreOrder: true);
-        await using (var q = f.Query())
-            (await q.LoadAsync<WorkspaceTaint>(room)).ShouldNotBeNull();
 
         // The sweep asks again, for a checkpoint a call still running at the erase made after the first ask reached the sandbox.
         await answer.Tracked.PlayScheduledMessagesAsync(Wait);
@@ -929,7 +924,7 @@ public class ChatDeleteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // A command that was running at the erase finishes: its run and reply, a spilled result, and a shared file's bytes.
         var late = ToolRun.IdFor(gone.Turn, "late");
-        var reply = new ToolExecuted(gone.Thread, gone.Turn, 1, "late", ToolOutcome.Succeeded, "late reply", $"room:{fam.G}", [], [], false);
+        var reply = new ToolExecuted(gone.Thread, gone.Turn, 1, "late", ToolOutcome.Succeeded, "late reply", $"room:{fam.G}", [], false);
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.Store(new ToolRun { Id = late, Tool = "terminal", StartedAt = DateTimeOffset.UtcNow, FinishedAt = DateTimeOffset.UtcNow, Reply = reply });

@@ -9,13 +9,8 @@ namespace Meshstead.Tools;
 /// (<see cref="VisibilityPolicy.UsableFor"/> against the org as it is now), and a list is always found by name
 /// among those. People and rooms reach it only as an <see cref="OrgSnapshot"/>: it never loads a room or a person.
 /// Registered scoped: one per tool call.
-/// <para>
-/// A list is shared storage, like a workspace (Task 12d): every change records on the list the tags of what the changing
-/// turn had read (<see cref="ToolCallScope.SourceTags"/>). They only ever grow, and are written in the same version-checked
-/// write as the change. A read carries the tags (<see cref="VisibilityOf"/>).
-/// </para>
 /// </summary>
-public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snapshots, ToolCallScope call)
+public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snapshots)
 {
     public const int MaxNameChars = 100;
     public const int MaxItemChars = 500;
@@ -79,13 +74,9 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             .OrderBy(l => l.NameKey, StringComparer.Ordinal)];
     }
 
-    /// <summary>Who may see what is read from <paramref name="list"/>: its scope, and the tags of every turn that changed it.</summary>
+    /// <summary>Who may see what is read from <paramref name="list"/>: its scope.</summary>
     public static Visibility VisibilityOf(SharedList list) =>
-        new(ScopeOf(list), list.Tags.ToHashSet(StringComparer.Ordinal), new HashSet<PersonId>());
-
-    /// <summary>Records on the list what this call's turn had read. Only adds.</summary>
-    private void Mark(SharedList list) =>
-        list.Tags = [.. list.Tags.Concat(call.SourceTags).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+        Visibility.Of(ScopeOf(list));
 
     /// <summary>Records what a call's approval check found the call would act on.</summary>
     public void RememberChecked(string callId, Scope target) => _checked[callId] = target;
@@ -132,7 +123,6 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
 
             list.Items.AddRange(items.Select(t => new ListItem { Text = t, AddedAt = now, AddedBy = ctx.Speaker.Value }));
             list.UpdatedAt = now;
-            Mark(list);
             if (created) session.Insert(list);
             else session.Update(list);
             return ListChange.Of(ListChangeKind.Done, list, created: created);
@@ -172,7 +162,6 @@ public sealed class ListStore(IDocumentSession session, IOrgSnapshotSource snaps
             if (marked.Count > 0)
             {
                 list.UpdatedAt = now;
-                Mark(list);
                 session.Update(list);
             }
             return ListChange.Of(ListChangeKind.Done, list, marked: marked, missing: missing);

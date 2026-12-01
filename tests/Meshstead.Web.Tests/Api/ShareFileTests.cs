@@ -365,7 +365,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
             FileProvenance.Workspace());
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(turn, 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "call_0", "File: old.bin",
-            data.ToJson(), $"person:{owner}", [], [], DateTimeOffset.UtcNow));
+            data.ToJson(), $"person:{owner}", [], DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }
 
@@ -529,22 +529,16 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task the_part_is_for_exactly_who_may_see_the_workspace()
+    public async Task the_part_is_for_the_workspace_scope()
     {
         var fam = await FamilyAsync();
         var key = JeffsKey(fam);
         Put(key, "outputs/a.txt", "x"u8.ToArray());
-        await using (var session = f.Host.DocumentStore().LightweightSession())
-        {
-            session.Store(new WorkspaceTaint { Id = key, Tags = ["work"] });
-            await session.SaveChangesAsync();
-        }
 
         var shared = await ExecutedAsync(await PrivateAsync(fam, Share("outputs/a.txt")));
 
         shared.Outcome.ShouldBe(ToolOutcome.Succeeded, shared.Content);
         shared.Scope.ShouldBe($"person:{fam.Jeff}");
-        shared.Tags.ShouldBe(["work"]);
     }
 
     /// <summary>A body that gives its first bytes and then does <paramref name="then"/>: fail, or stall until it is cancelled.</summary>

@@ -754,41 +754,6 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_rule_does_not_outlive_its_owners_authority()
-    {
-        var fam = await FamilyAsync();
-        var org = await f.OrgOfAsync(fam.Jeff);
-        // The family room's list, changed from Jeff's private conversation: a list tool.
-        var groceries = await f.SeedListAsync(org, $"room:{fam.G}", "Groceries", fam.Jeff, "milk");
-        var (rule, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Add eggs.", Add("c1", "Groceries", "eggs"));
-        (card.Target, card.StandingKey).ShouldBe(($"room:{fam.G}", $"list:{groceries.Id}"));
-        // No tag rules yet: the note is in the prompt, so the turns that follow have read something tagged "work".
-        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "the quarterly numbers", tags: ["work"]);
-
-        // The control: with the tag rule unchanged, the rule approves the call.
-        var control = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Add butter.", new FakeStep(Calls: [Add("c1", "Groceries", "butter")])));
-        control.OfType<ApprovalRequested>().ShouldHaveSingleItem().SourceTags.ShouldContain("work");
-        var allowed = control.OfType<ApprovalDecided>().ShouldHaveSingleItem();
-        (allowed.Mode, allowed.Rule).ShouldBe((ApprovalModes.StandingRule, (Guid?)rule));
-
-        // While the turn's first call runs, "work" becomes Amanda's alone: Jeff may no longer approve this turn's cards.
-        f.Tools.Secret.BeforeRun = async () => await f.Host.Scenario(s =>
-        {
-            s.AsPerson(fam.Jeff);
-            s.Put.Json(new[] { new { tag = "work", visibleOnlyTo = new[] { fam.Amanda } } }).ToUrl("/api/org/tag-rules");
-            s.StatusCodeShouldBe(204);
-        });
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Add bread.",
-            new FakeStep(Calls: [new FakeCall("c0", "secret_tool", "{}")]),
-            new FakeStep(Calls: [Add("c1", "Groceries", "bread")])));
-
-        turn.OfType<ApprovalDecided>().ShouldNotContain(d => d.Mode == ApprovalModes.StandingRule);
-        turn.OfType<ApprovalRequested>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
-        (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c1");
-        (await f.AllListsAsync()).Single(l => l.Id == groceries.Id).Items.Select(i => i.Text).ShouldBe(["milk", "eggs", "butter"]);
-    }
-
-    [Fact]
     public async Task always_pressed_twice_at_once_makes_one_rule()
     {
         var fam = await FamilyAsync();

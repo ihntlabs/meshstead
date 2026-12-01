@@ -781,23 +781,4 @@ public class UndoTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.CheckpointAsync(turn))!.UndoPoint.ShouldBe(UndoPoint.None);
         (await f.ListCheckpointsAsync(fam.Jeff, fam.GThread)).Checkpoints.ShouldHaveSingleItem().CanUndo.ShouldBeFalse();
     }
-
-    [Fact]
-    public async Task undoing_never_shrinks_the_workspace_taint()
-    {
-        var fam = await f.CheckpointFamilyAsync();
-        var turn = Guid.NewGuid();
-        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
-        {
-            session.Store(new WorkspaceTaint { Id = CheckpointTestData.RoomKey(fam.G), Tags = ["work"] });
-            await session.SaveChangesAsync();
-        }
-        await f.WriteAsync(fam.GThread, fam.Jeff, Both(fam), "a.txt", "w", turn);
-
-        (await f.UndoAsync(fam.Jeff, fam.GThread, turn)).Status.ShouldBe(204);
-
-        await using var q = f.Query();
-        var taint = (await q.LoadAsync<WorkspaceTaint>(CheckpointTestData.RoomKey(fam.G)))!;
-        taint.Tags.ShouldBe(["work"]);
-    }
 }

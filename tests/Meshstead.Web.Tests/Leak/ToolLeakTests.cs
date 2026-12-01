@@ -38,26 +38,6 @@ public class ToolLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_work_tagged_result_is_withheld_when_amanda_is_present()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["work_tool"]);
-        await f.WorkTagRuleAsync(fam.Jeff);
-
-        ScriptOneCall("work_tool");
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules check");
-
-        f.Model.Calls[1].Everything().ShouldNotContain(t => t.Contains("9000"));
-        (await LastDecisionAsync(fam.GThread)).SourceTags.ShouldNotContain("work");
-
-        ScriptOneCall("work_tool");
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "check");
-
-        f.Model.Calls[3].Everything().ShouldContain(t => t.Contains("9000"));
-        // What the step read is on the step: the readable result's tag included.
-        (await LastDecisionAsync(fam.PJThread)).SourceTags.ShouldContain("work");
-    }
-
-    [Fact]
     public async Task a_private_workspace_result_is_withheld_in_the_shared_room()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: ["terminal"]);
