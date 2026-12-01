@@ -2,7 +2,7 @@ using Meshstead.Sandbox.Protocol;
 
 namespace Meshstead.Sandbox.Tests;
 
-/// <summary>The machine header's text: exactly <c>n=0</c> or <c>n=1</c>, the same text the container label keeps.</summary>
+/// <summary>The machine header's text: exactly <c>n=0</c> or <c>n=1</c>.</summary>
 public class MachineHeaderTests
 {
     [Fact]
@@ -11,7 +11,6 @@ public class MachineHeaderTests
         MachineHeader.Name.ShouldBe("Meshstead-Machine");
         MachineHeader.Format(false).ShouldBe("n=0");
         MachineHeader.Format(true).ShouldBe("n=1");
-        SealFlags.MachineLabel.ShouldBe("meshstead.machine");
     }
 
     [Theory]

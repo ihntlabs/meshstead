@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Sandbox.Tests.Egress;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -479,7 +480,7 @@ public sealed class MachineDecisionTests
                 EgressToken = SandboxEgressArgs.Token,
                 EgressCore = "127.0.0.1:9",
             };
-            var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+            var egress = new EgressSockets(Options.Create(settings), new TestEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
             await egress.StartAsync(CancellationToken.None);
             return new Rig(settings, egress);
         }

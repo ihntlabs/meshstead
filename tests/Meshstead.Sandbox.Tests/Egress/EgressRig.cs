@@ -35,7 +35,7 @@ internal sealed class EgressRig : IAsyncDisposable
             EgressToken = SandboxEgressArgs.Token,
             EgressCore = coreAddress ?? core.Address,
         };
-        Sockets = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), time, Log);
+        Sockets = new EgressSockets(Options.Create(settings), new TestEgressPlacement(settings), time, Log);
     }
 
     public string Folder { get; }

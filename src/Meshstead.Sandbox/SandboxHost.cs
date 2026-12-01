@@ -1,6 +1,4 @@
-using Docker.DotNet;
 using Meshstead.Sandbox.Abstractions;
-using Meshstead.Sandbox.Containers;
 using Meshstead.Sandbox.MicroVm;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
@@ -26,14 +24,13 @@ public static class SandboxHost
             chosen = BackendSelection.ChooseAsync(settings, doctor, CancellationToken.None).GetAwaiter().GetResult());
     }
 
-    /// <summary>The backend's runner, as the choice names it: the microVM one, the container one, or none.</summary>
+    /// <summary>The backend's runner, as the choice names it: the microVM one, or none.</summary>
     private static void AddRunner(WebApplicationBuilder builder, BackendChoice choice)
     {
         builder.Services.AddSingleton(choice);
         switch (choice.Kind)
         {
             case BackendKind.MicroVm: AddMicroVmRunner(builder); break;
-            case BackendKind.Containers: AddEngineRunner(builder); break;
             // No backend: a runner whose status says why, and no engine, idle reaper or backup scheduler. The API refuses every
             // workspace route with the reason (SandboxApi), so nothing is run.
             default: builder.Services.AddSingleton<ISandboxRunner>(new NoBackendRunner(choice.Reason)); break;
@@ -50,30 +47,26 @@ public static class SandboxHost
         // The backend: the choice when there is one (the doctor's), else what the setting says (a test host with its own runner).
         var configured = new SandboxSettings();
         builder.Configuration.GetSection(SandboxSettings.Section).Bind(configured);
-        var kind = choose?.Invoke(configured).Kind ?? (configured.IsMicroVm ? BackendKind.MicroVm : BackendKind.Containers);
+        var kind = choose?.Invoke(configured).Kind ?? (configured.IsMicroVm ? BackendKind.MicroVm : BackendKind.None);
         builder.Services.AddOptions<SandboxSettings>()
             .Bind(builder.Configuration.GetSection(SandboxSettings.Section))
             .Validate(s => s.Token is { Length: >= SandboxSettings.MinTokenLength },
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.Token)} is required and must be at least {SandboxSettings.MinTokenLength} characters.")
-            .Validate(s => s.Backend is not null && (s.IsMicroVm || string.Equals(s.Backend, SandboxSettings.BackendContainers, StringComparison.OrdinalIgnoreCase)
+            .Validate(s => s.Backend is not null && (s.IsMicroVm
                     || string.Equals(s.Backend, SandboxSettings.BackendAuto, StringComparison.OrdinalIgnoreCase)),
-                $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto, containers or microvm.")
+                $"{SandboxSettings.Section}:{nameof(SandboxSettings.Backend)} must be auto or microvm.")
             .Validate(s => s.ZipBytes >= 1,
                 $"{SandboxSettings.Section}:{nameof(SandboxSettings.ZipBytes)} must be at least 1 (it defaults to {Protocol.SandboxLimits.MaxZipBytes}).")
             .ValidateOnStart();
         // The egress settings (EgressSettings) stop the start too, each with a sentence naming it; then each workspace's network socket.
         builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, EgressSettings>();
         builder.Services.TryAddSingleton(TimeProvider.System);
-        // Where the sockets are made is the backend's: in each microVM's own folder, or in a folder per key that Podman binds; with no
-        // backend, nowhere.
+        // Where the sockets are made is the backend's: in each microVM's own folder; with no backend, nowhere.
         switch (kind)
         {
             case BackendKind.MicroVm:
                 builder.Services.AddSingleton<IValidateOptions<SandboxSettings>, MicroVmSettingsCheck>();
                 builder.Services.TryAddSingleton<IEgressPlacement>(sp => new VmEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
-                break;
-            case BackendKind.Containers:
-                builder.Services.TryAddSingleton<IEgressPlacement>(sp => new ContainerEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
                 break;
             default:
                 builder.Services.TryAddSingleton<IEgressPlacement>(sp => new NoEgressPlacement(sp.GetRequiredService<IOptions<SandboxSettings>>().Value));
@@ -96,33 +89,6 @@ public static class SandboxHost
         app.UseSandboxToken();
         app.MapGet("/health", () => "ok");
         SandboxApi.Map(app);
-    }
-
-    /// <summary>
-    /// The Podman runner, its engine, its startup checks and the idle reaper. Registered only here, so a
-    /// test host with its own runner needs no engine. A test may replace <see cref="IEngineInfo"/> or
-    /// <see cref="IRunnerDelays"/> after this has run.
-    /// </summary>
-    private static void AddEngineRunner(WebApplicationBuilder builder)
-    {
-        var services = builder.Services;
-        // The engine's settings are bound and checked here and nowhere else: the endpoint, and the egress folder against the Podman folder.
-        services.AddOptions<ContainerSettings>().Bind(builder.Configuration.GetSection(SandboxSettings.Section));
-        services.AddSingleton<IValidateOptions<SandboxSettings>, ContainerSettingsCheck>();
-        services.TryAddSingleton<IEngineInfo, PodmanEngineInfo>();
-        services.TryAddSingleton<IRunnerDelays, NoRunnerDelays>();
-        services.TryAddSingleton<IDockerClient>(sp => new DockerClientBuilder()
-            .WithEndpoint(new Uri(sp.GetRequiredService<IOptions<ContainerSettings>>().Value.Endpoint))
-            // A command runs for minutes; each call is bounded by its own token, not by an HTTP timeout.
-            .WithTimeout(Timeout.InfiniteTimeSpan)
-            .Build());
-        services.AddSingleton<ContainerSandboxRunner>();
-        services.AddSingleton<SandboxRunner>(sp => sp.GetRequiredService<ContainerSandboxRunner>());
-        services.AddSingleton<ISandboxRunner>(sp => sp.GetRequiredService<ContainerSandboxRunner>());
-        // The runner's StartAsync is the engine check: the host does not start on anything but rootless Podman.
-        services.AddHostedService(sp => sp.GetRequiredService<ContainerSandboxRunner>());
-        // After the runner: hosted services start in order, so the engine has been checked when this reaps orphans.
-        services.AddHostedService<IdleReaper>();
     }
 
     /// <summary>

@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Sandbox.Tests.Egress;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
@@ -29,7 +30,7 @@ public sealed class UnreservedMachineTests
             EgressToken = SandboxEgressArgs.Token,
             EgressCore = "127.0.0.1:9",
         };
-        await using var egress = new EgressSockets(Options.Create(settings), new ContainerEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
+        await using var egress = new EgressSockets(Options.Create(settings), new TestEgressPlacement(settings), TimeProvider.System, NullLogger<EgressSockets>.Instance);
         await egress.StartAsync(CancellationToken.None);
         var backend = new RecordingBackend();
         var machines = new WorkspaceMachines(backend, settings, egress, new NoRunnerDelays(), new ManualTimeProvider(), NullLogger.Instance);

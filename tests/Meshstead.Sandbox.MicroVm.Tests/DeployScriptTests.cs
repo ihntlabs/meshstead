@@ -7,7 +7,7 @@ using Meshstead.TestSupport;
 namespace Meshstead.Sandbox.MicroVm.Tests;
 
 /// <summary>
-/// <c>deploy/setup.sh</c>, <c>deploy/vm/build-images.sh</c> and <c>deploy/containers/build-runtime.sh</c>, run in a scratch copy of
+/// <c>deploy/setup.sh</c> and <c>deploy/vm/build-images.sh</c>, run in a scratch copy of
 /// <c>deploy/</c> with a fake <c>.env</c>, a stand-in for <c>/dev/kvm</c> (the script's <c>MESHSTEAD_KVM_DEVICE</c>: <c>/dev/tty</c>, a
 /// character device of a group that is not root's) and stand-ins for <c>id</c>, <c>hostname</c>, <c>openssl</c>, <c>ss</c>,
 /// <c>setpriv</c>, <c>chown</c>, <c>podman</c>, <c>docker</c> and <c>keys.sh</c> that only write down what they were asked (the
@@ -70,7 +70,7 @@ public sealed class DeployScriptTests : IDisposable
         var s = new Scratch { Root = root };
         Directory.CreateDirectory(s.Tmp);
         // The scripts under test, as they are in the repository.
-        foreach (var script in new[] { "setup.sh", "env-file.sh", "containers/build-runtime.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
+        foreach (var script in new[] { "setup.sh", "env-file.sh", "vm/setup.sh", "vm/build-images.sh" }.Where(f => File.Exists(Path.Combine(Repo, "deploy", f))))
         {
             Put(Path.Combine(s.Deploy, script), File.ReadAllText(Path.Combine(Repo, "deploy", script)), executable: true);
         }
@@ -546,9 +546,8 @@ public sealed class DeployScriptTests : IDisposable
     }
 
     /// <summary>
-    /// <c>COMPOSE_FILE</c> is setup's to reconcile: a stale microVM file is dropped on a run without KVM, the files setup owns come first in
-    /// their order and the operator's own entries follow in theirs (one with sed's characters in its name intact), and the frozen
-    /// containers file with KVM stops setup with a sentence, changing nothing.
+    /// <c>COMPOSE_FILE</c> is setup's to reconcile: a stale microVM file stops setup without KVM, the files setup owns come first in
+    /// their order and the operator's own entries follow in theirs (one with sed's characters in its name intact).
     /// </summary>
     [Fact]
     public async Task compose_file_is_reconciled()
@@ -559,29 +558,15 @@ public sealed class DeployScriptTests : IDisposable
         var own = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=a&b|c\\d.yaml:compose.yaml\n"));
         (await SetupAsync(own, NoBuild)).ShouldSucceed("KVM");
         Value(own, "COMPOSE_FILE").ShouldBe("compose.yaml:compose.microvm.yaml:a&b|c\\d.yaml");
-
-        var containers = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:compose.containers.yaml\n"));
-        var before = Sha(containers.Env);
-        var run = await SetupAsync(containers, NoBuild);
-        run.Exit.ShouldNotBe(0);
-        run.Stderr.ShouldContain("compose.containers.yaml");
-        Sha(containers.Env).ShouldBe(before);
     }
 
     /// <summary>
-    /// A <c>./</c> before a file setup owns or refuses is the same file: a stale <c>./compose.microvm.yaml</c> is dropped without KVM, and
-    /// <c>./compose.containers.yaml</c> with KVM stops setup as the bare name does.
+    /// A <c>./</c> before a file setup owns is the same file: a stale <c>./compose.microvm.yaml</c> stops setup without KVM as the bare name does.
     /// </summary>
     [Fact]
     public async Task compose_file_entries_spelled_with_dot_slash_are_reconciled_too()
     {
         await MicroVmsWithoutKvmStop("COMPOSE_FILE=compose.yaml:./compose.microvm.yaml\n");
-
-        KvmGid();
-        var containers = NewScratch(s => OwnEnv(s, "COMPOSE_FILE=compose.yaml:./compose.containers.yaml\n"));
-        var run = await SetupAsync(containers, NoBuild);
-        run.Exit.ShouldNotBe(0);
-        run.Stderr.ShouldContain("compose.containers.yaml");
     }
 
     /// <summary>
@@ -904,23 +889,6 @@ public sealed class DeployScriptTests : IDisposable
         Directory.EnumerateDirectories(s.Tmp, "meshstead-*").ShouldBe([theirs], "this run left its own work folders");
     }
 
-    // ---- containers/build-runtime.sh ----------------------------------------------------------------------------
-
-    /// <summary>The container backend's build: the runtime image and nothing more (no fetch, no guest image, no root image).</summary>
-    [Fact]
-    public async Task build_runtime_on_a_container_only_install_builds_the_runtime_image_only()
-    {
-        var s = NewScratch(s => OwnEnv(s));
-        s.Account(Id("-u"), "tester");
-
-        (await RunAsync(s, "containers/build-runtime.sh")).ShouldSucceed("build-runtime.sh");
-
-        var builds = s.CallLines.Where(l => l.StartsWith("podman build", StringComparison.Ordinal)).ToList();
-        builds.ShouldHaveSingleItem().ShouldContain("-t meshstead-sandbox-runtime:local -f ");
-        s.CallLines.ShouldNotContain(l => l.Contains("fetch.sh", StringComparison.Ordinal) || l.Contains("build-root.sh", StringComparison.Ordinal) || l.Contains("guest-root", StringComparison.Ordinal),
-            "a container-only install fetched or built what only microVMs boot from");
-    }
-
     // ---- the scripts themselves ----------------------------------------------------------------------------------
 
     [Theory]
@@ -928,7 +896,6 @@ public sealed class DeployScriptTests : IDisposable
     [InlineData("vm/setup.sh")]
     [InlineData("vm/build-images.sh")]
     [InlineData("vm/build-root.sh")]
-    [InlineData("containers/build-runtime.sh")]
     public async Task the_scripts_parse_and_are_executable(string script)
     {
         var path = Path.Combine(Repo, "deploy", script);
@@ -951,7 +918,7 @@ public sealed class DeployScriptTests : IDisposable
         else
             Assert.SkipUnless(File.Exists(shellcheck), "shellcheck is not installed here (set MESHSTEAD_SHELLCHECK to its path; MESHSTEAD_REQUIRE_SHELLCHECK=1 makes this a failure).");
 
-        var scripts = new[] { "setup.sh", "env-file.sh", "vm/setup.sh", "vm/build-images.sh", "vm/build-root.sh", "containers/build-runtime.sh" }.Select(f => Path.Combine(Repo, "deploy", f)).ToList();
+        var scripts = new[] { "setup.sh", "env-file.sh", "vm/setup.sh", "vm/build-images.sh", "vm/build-root.sh" }.Select(f => Path.Combine(Repo, "deploy", f)).ToList();
         var run = await Run.Async(shellcheck, scripts, TimeSpan.FromSeconds(60));
 
         run.ShouldSucceed("shellcheck");

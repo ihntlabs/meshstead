@@ -4,16 +4,12 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.Sandbox.Abstractions\Meshstead.Sandbox.Abstractions.csproj" />
-    <!-- The container backend. Only the registration (SandboxHost) and the container runner (Containers/ContainerSandboxRunner.cs)
-         name it: tests/Meshstead.Sandbox.Tests/BackendLayoutTests.cs. -->
-    <ProjectReference Include="..\Meshstead.Sandbox.Containers\Meshstead.Sandbox.Containers.csproj" />
     <!-- The microVM backend. Only the registration (SandboxHost) and the microVM runner (MicroVm/MicroVmSandboxRunner.cs) name it. -->
     <ProjectReference Include="..\Meshstead.Sandbox.MicroVm\Meshstead.Sandbox.MicroVm.csproj" />
     <ProjectReference Include="..\Meshstead.SandboxProtocol\Meshstead.SandboxProtocol.csproj" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Meshstead.Sandbox.Tests" />
-    <InternalsVisibleTo Include="Meshstead.Sandbox.Containers.Tests" />
     <InternalsVisibleTo Include="Meshstead.Sandbox.MicroVm.Tests" />
   </ItemGroup>
 </Project>

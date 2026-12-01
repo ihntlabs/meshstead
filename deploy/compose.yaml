@@ -3,7 +3,6 @@
 # where compose.microvm.yaml gives it /dev/kvm, and otherwise runs no workspace backend (everything but the workspace tools works).
 # deploy/setup.sh writes .env and COMPOSE_FILE, which adds the optional files:
 #   compose.microvm.yaml     /dev/kvm for the sandbox, so workspaces run as microVMs
-#   compose.containers.yaml  the frozen, opt-in Podman backend (needs a rootless Podman socket on the host)
 #   compose.https.yaml       Caddy in front of the core, with a certificate for MESHSTEAD_DOMAIN
 #   cd /srv/meshstead && docker compose up -d --build
 # The project name decides the volume names (<name>_core-data, <name>_pg-data). An install that was
@@ -148,7 +147,7 @@ services:
       Sandbox__MemoryMb: "${MESHSTEAD_SANDBOX_MACHINE_MB:-2048}"
       Sandbox__TotalMemoryMb: "${MESHSTEAD_SANDBOX_MEMORY_MB:-0}"
       # Optional: auto (the default) runs microVMs where the service has /dev/kvm (compose.microvm.yaml) and every check passes, and
-      # runs no backend without /dev/kvm; microvm refuses to start while a check fails. compose.containers.yaml sets containers.
+      # runs no backend without /dev/kvm; microvm refuses to start while a check fails.
       Sandbox__Backend: "${MESHSTEAD_SANDBOX_BACKEND:-auto}"
       # Optional. false: agents in a shared room have no sudo in the room's microVM (README, "sudo").
       Sandbox__RoomRoot: "${MESHSTEAD_SANDBOX_ROOM_ROOT:-true}"
