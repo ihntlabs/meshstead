@@ -20,8 +20,8 @@ public sealed record AlsoUndone(Guid TurnId, string Person, string Agent, DateTi
 /// <para>
 /// <see cref="Changes"/> and <see cref="ChangeCount"/> are the measured diff's first five entries (added, then modified,
 /// then deleted, each by path) and its true count - filled only when the caller may read the workspace <em>as it is now</em>
-/// (<see cref="Workspaces.ViewerMayReadAsync"/>), never from the checkpoint's recorded scope alone: taint the caller may not
-/// read hides the names and the count, and never the undo affordance. Empty and zero for a fingerprint-era or unmeasured
+/// (<see cref="Workspaces.ViewerMayRead"/>), never from the checkpoint's recorded scope alone: records the caller may not
+/// read hide the names and the count, and never the undo affordance. Empty and zero for a fingerprint-era or unmeasured
 /// record, which says only that commands ran.
 /// </para>
 /// </summary>

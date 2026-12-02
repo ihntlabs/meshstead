@@ -63,9 +63,11 @@ public static class UpdateAgentEndpoint
     {
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null, null);
-        var people = await session.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToListAsync(ct);
-        var roomIds = await session.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).Select(r => r.Id).ToListAsync(ct);
-        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. people]), new AgentRooms([.. roomIds]));
+        var batch = session.CreateBatchQuery();
+        var peopleRead = batch.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToList();
+        var roomIdsRead = batch.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).Select(r => r.Id).ToList();
+        await batch.Execute(ct);
+        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. await peopleRead]), new AgentRooms([.. await roomIdsRead]));
     }
 
     /// <summary>

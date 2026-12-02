@@ -230,7 +230,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Connections.Connection>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
-        // Every writer of the org (the jobs switch, the room settings, the tag rules) loads it and stores the whole document. Without a
+        // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
         // switch back behind the row that says it changed. The loser of a race is a 409 (MapMartenConcurrencyFailuresToConflict).
         opts.Schema.For<Organization>().UseOptimisticConcurrency(true);

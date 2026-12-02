@@ -89,11 +89,15 @@ public static class AdminSandboxEndpoint
     /// </summary>
     private static async Task<WorkspaceNetworkView> NetworkAsync(Guid orgId, IQuerySession session, CancellationToken ct)
     {
-        var org = await session.LoadAsync<Organization>(orgId, ct) ?? throw new InvalidOperationException("The caller's org does not exist.");
-        var last = await session.Query<OrgAudit>()
+        var batch = session.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(orgId);
+        var lastRead = batch.Query<OrgAudit>()
             .Where(a => a.OrgId == orgId && (a.Kind == OrgAuditKind.WorkspaceNetworkOn || a.Kind == OrgAuditKind.WorkspaceNetworkOff))
             .OrderByDescending(a => a.At)
-            .FirstOrDefaultAsync(ct);
+            .FirstOrDefault();
+        await batch.Execute(ct);
+        var org = await orgRead ?? throw new InvalidOperationException("The caller's org does not exist.");
+        var last = await lastRead;
         if (last is null) return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, null, null);
         var names = await AuthorNames.LoadAsync(session, orgId, ct);
         return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, last.At, names.Person(last.Actor));

@@ -2,37 +2,49 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
+using Wolverine.Persistence;
 
 namespace Meshstead.Web.Chat;
 
 public static class PrivateRoomEndpoint
 {
     /// <summary>
-    /// Opens (creating on first call) the caller's one private room with this agent. The caller is the caller middleware's
-    /// (<c>[NotBody] Person caller</c>; a bodyless POST, so the attribute is what keeps it from being read as the body). Its load of
-    /// the agent and its empty 404 are plan Task 2.4's (<c>[Entity]</c>), not changed here.
+    /// Validates the agent id and loads the agent and any existing private room in one batch. Refuses with the fixed 404
+    /// (<see cref="Refusals.NotFound"/>) when the id is invalid, missing, or belongs to another org.
+    /// </summary>
+    public static async Task<(ProblemDetails, AgentDefinition?, Room?)> LoadAsync(
+        string agentId, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    {
+        if (!AgentId.TryParse(agentId, out var agent)) return (Refusals.NotFound(), null, null);
+        var roomId = Room.PrivateRoomId(new PersonId(caller.Id), agent);
+        var batch = session.CreateBatchQuery();
+        var agentRead = batch.Load<AgentDefinition>(agent.Value);
+        var roomRead = batch.Load<Room>(roomId);
+        await batch.Execute(ct);
+        var definition = await agentRead;
+        if (definition is null || definition.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        return (WolverineContinue.NoProblems, definition, await roomRead);
+    }
+
+    /// <summary>
+    /// Opens (creating on first call) the caller's one private room with this agent in the endpoint's one commit.
     /// </summary>
     [WolverinePost("/api/agents/{agentId}/private-room")]
-    public static async Task<RoomCreated?> Post(string agentId, [NotBody] Person caller, IDocumentSession session, CancellationToken ct)
+    public static (RoomCreated, IStorageAction<Room>) Post(
+        [NotBody] AgentDefinition definition, [NotBody] Room? existing, [NotBody] Person caller)
     {
-        if (!AgentId.TryParse(agentId, out var agent)) return null;
-        var definition = await session.LoadAsync<AgentDefinition>(agent.Value, ct);
-        if (definition is null || definition.OrgId != caller.OrgId) return null;
-
-        var id = Room.PrivateRoomId(new PersonId(caller.Id), agent);
-        if (await session.LoadAsync<Room>(id, ct) is null)
+        if (existing is not null) return (new RoomCreated(existing.Id), Storage.Nothing<Room>());
+        var id = Room.PrivateRoomId(new PersonId(caller.Id), new AgentId(definition.Id));
+        return (new RoomCreated(id), Storage.Store(new Room
         {
-            session.Store(new Room
-            {
-                Id = id,
-                OrgId = caller.OrgId,
-                Kind = RoomKind.Private,
-                Name = definition.DisplayName,
-                People = [caller.Id],
-                Agents = [agent.Value],
-            });
-        }
-        return new RoomCreated(id);
+            Id = id,
+            OrgId = caller.OrgId,
+            Kind = RoomKind.Private,
+            Name = definition.DisplayName,
+            People = [caller.Id],
+            Agents = [definition.Id],
+        }));
     }
 }

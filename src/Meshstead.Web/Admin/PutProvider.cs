@@ -44,9 +44,9 @@ public static class PutProviderEndpoint
     }
 
     /// <summary>
-    /// Saves a provider for the org, encrypting its key. The key is never echoed back: the answer is an
+    /// Saves a provider for the org, encrypting its key under the org lock and committing via Wolverine's transaction middleware. The key is never echoed back: the answer is an
     /// empty 204, and <c>GET /api/admin/provider-settings</c> shows only whether a key is set. The caller is the caller middleware's
-    /// (<c>[NotBody] Person caller</c>); the provider is stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>).
+    /// (<c>[NotBody] Person caller</c>).
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/providers/{name}")]
@@ -74,7 +74,6 @@ public static class PutProviderEndpoint
         provider.UpdatedAt = clock.GetUtcNow();
         provider.UpdatedBy = caller.Id;
         session.Store(provider);
-        await session.SaveChangesAsync(ct);
         return Results.NoContent();
     }
 

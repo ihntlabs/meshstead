@@ -22,7 +22,7 @@ public static class PutMyMemoryEndpoint
             : (WolverineContinue.NoProblems, memory);
     }
 
-    /// <summary>Changes the words of one of the caller's own memories, or which of their agents use it. Whose it is and its tags stay.</summary>
+    /// <summary>Changes the words of one of the caller's own memories, or which of their agents use it. Its ownership and scope stay.</summary>
     [WolverinePut("/api/me/memories/{id}")]
     public static (MemoryView, IMartenOp) Put(MemoryInput input, [NotBody] Memory memory)
     {

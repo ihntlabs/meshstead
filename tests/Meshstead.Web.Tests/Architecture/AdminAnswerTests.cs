@@ -154,12 +154,7 @@ public class AdminAnswerTests
     /// <c>Body</c> is the view the endpoint answers with when it answers one: that type is walked as if the endpoint returned it, and the
     /// pinning test asserts the real body has exactly that type's keys. Null when it answers no body.
     /// </summary>
-    private static readonly (Type Endpoint, string Method, Type? Body, Type PinnedIn, string PinnedBy, string Why)[] ResultAnswers =
-    [
-        (typeof(AgentPlatformPromptEndpoint), nameof(AgentPlatformPromptEndpoint.Get), typeof(PlatformPromptView), typeof(Api.AgentPlatformPromptTests),
-            nameof(Api.AgentPlatformPromptTests.shows_the_blocks_that_apply_to_this_agent),
-            "Answers the product's own prompt sentences with placeholders, built from the agent's definition; no chat, job or person content."),
-    ];
+    private static readonly (Type Endpoint, string Method, Type? Body, Type PinnedIn, string PinnedBy, string Why)[] ResultAnswers = [];
 
     // ---- finding the endpoints ----
 
