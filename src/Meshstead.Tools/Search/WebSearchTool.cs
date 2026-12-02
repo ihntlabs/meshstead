@@ -11,9 +11,7 @@ namespace Meshstead.Tools;
 /// <summary>
 /// <c>web_search</c>: sends the model's words to the search service an admin chose for the org (<see cref="SearchSetting"/>), and
 /// returns the hits as <c>"1. {title}\n{address}\n{extract}"</c>, a blank line between each. It only reads: no card, and a
-/// redelivered call is simply run again. Its results come from outside (<see cref="ToolDefinition.BringsOutsideContent"/>), and
-/// each hit's address line is an address the turn has seen (<see cref="ToolDefinition.ProvidesAddresses"/>): the only one in it,
-/// since <see cref="SearchHits.Shape"/> leaves the title and extract no scheme. The words searched for are never in the result.
+/// redelivered call is simply run again. <see cref="SearchHits.Shape"/> leaves the title and extract no scheme. The words searched for are never in the result.
 /// What it returns may be seen by the room, as a fetched page may.
 /// <para>
 /// The words leave the install, so a query that carries a key (<see cref="KeyShapes.Carries"/>: anything shaped like one, or
@@ -74,11 +72,7 @@ public sealed class WebSearchTool(IEnumerable<ISearchProvider> providers, ISearc
         Schema,
         ToolEffect.Read,
         TimeSpan.FromSeconds(20),
-        // A hit's address comes from the service's index: an address on a result's address line is one the turn has seen.
-        ProvidesAddresses: true,
-        // And so does every word of a result: a turn whose search succeeded has read outside content. A failure is one of the fixed
-        // sentences above, and read nothing.
-        BringsOutsideContent: true, Group: ToolGroups.Web);
+        Group: ToolGroups.Web);
 
     /// <summary>Null, or a failing need: a search asks nobody, and one that won't do is declined before anything is sent.</summary>
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>

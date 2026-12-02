@@ -251,14 +251,8 @@ public static class Approvals
         await ToolSends.SendAsync(w, new ExecuteTool(threadId, record.Id, approval.Step,
             new ToolCall(callId, approval.Tool, approval.ArgumentsJson), TurnContextWire.From(context),
             startBy, Approved: true, ApprovedTarget: approval.Target, BudgetSeconds: budget, MaxResultChars: open.MaxResultChars,
-            SeenUrls: approval.SeenUrls, ApprovedKey: approvedKey,
+            ApprovedKey: approvedKey,
             ApprovedMode: approvedKey is null ? null : mode,
-            // What the turn had read from outside when it asked, as its card carries it (the grant has no step records to read it from), so
-            // the tool finds its need again: skill_manage asks after outside content (outside the owner's own private chat, or for a delete),
-            // and job_manage after outside content (the reply's reading or the chat's mark) or for a job with a check. A card from before it
-            // was carried reads as read. Either default would be safe (review 1, M3): "read" finds the card again and the owner's yes stores
-            // what it showed; "not read" would find no need for a card that now needs none, and the grant would store nothing.
-            ReadOutside: approval.ReadOutside ?? true,
             // The standing key the card showed, on every grant whatever its mode: the call runs only while the tool still names it, so a
             // grant once or for the turn binds what the card named (the account a connection acts on) as "always" does.
             CardStandingKey: approval.StandingKey), longTool: budget is not null);
@@ -510,8 +504,7 @@ public static class ToolApprovalNeededHandler
         DateTimeOffset now) =>
         new(msg.TurnId, msg.Step, msg.CallId, record.Agent, call.Tool, call.ArgumentsJson,
             record.Speaker, msg.Target, [.. ctx.Audience.Select(p => p.Value).Order()],
-            msg.Reason, now + settings.ApprovalLifetime, now, msg.SeenUrls, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel,
-            msg.ReadOutside);
+            msg.Reason, now + settings.ApprovalLifetime, now, msg.TurnKey, msg.StandingKey, msg.StandingLabel, msg.TurnLabel);
 }
 
 /// <summary>

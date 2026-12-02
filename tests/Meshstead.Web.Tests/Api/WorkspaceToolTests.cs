@@ -671,11 +671,8 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "fetch the package");
 
         var result = (await f.ThreadEventsAsync(fam.PJThread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        (result.Outcome, result.Outside).ShouldBe((ToolOutcome.Succeeded, false));
+        result.Outcome.ShouldBe(ToolOutcome.Succeeded);
         result.Content.ShouldBe("exit 0\n" + Connected);
-        await using var q = f.Query();
-        var chat = (await q.LoadAsync<ConversationThread>(fam.PJThread)).ShouldNotBeNull();
-        (chat.OutsideTracked, chat.ReadOutsideAt).ShouldBe((true, (DateTimeOffset?)null));
     }
 
     /// <summary>The Network line of one allowed connection made by <see cref="Connect"/>.</summary>

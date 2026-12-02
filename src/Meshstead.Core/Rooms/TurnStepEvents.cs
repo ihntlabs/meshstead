@@ -66,11 +66,7 @@ public sealed record TurnStepRetried(Guid TurnId, int Step, int Attempt, string 
 public sealed record TurnProviderSwitched(Guid TurnId, int Step, int Entry, string FromProvider, string FromModel, FallbackReason Reason,
     DateTimeOffset At) : ITurnEvent;
 
-/// <summary>
-/// A tool call finished, however it ended: its content, and the visibility that content carries. <see cref="Outside"/>: the result came
-/// from outside the org (<c>ToolExecuted.Outside</c>), so the chat is marked (<see cref="ConversationThread.ReadOutsideAt"/>); false for a
-/// call that never ran (a decline), and on every event written before it existed.
-/// </summary>
+/// <summary>A tool call finished, however it ended: its content, and the visibility that content carries.</summary>
 public sealed record ToolCallCompleted(
     Guid TurnId,
     int Step,
@@ -80,22 +76,16 @@ public sealed record ToolCallCompleted(
     string Scope,
     List<Guid> SharedWith,
     bool Truncated,
-    DateTimeOffset At,
-    bool Outside = false) : ITurnStepEvent;
+    DateTimeOffset At) : ITurnStepEvent;
 
 /// <summary>
 /// A tool call needs a person's approval before it runs. <see cref="Owner"/> is the person who asked;
 /// <see cref="Target"/> is the scope, as text, of what the call acts on, found by the tool from its own data.
 /// <see cref="Audience"/> (who the turn spoke to when it asked) decides who may see the approval card.
-/// <see cref="SeenUrls"/> is the call's list of addresses the turn had seen (Task 17), kept so that the approved call is sent
-/// with it; an event written before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are what "allow for this turn" and "always
 /// allow" would cover (Task 18); null where the card does not offer them, and on every event written before they existed.
 /// <see cref="TurnLabel"/> is the words for what "allow for this turn" covers; null on an event written before it existed,
 /// whose card then does not offer the turn.
-/// <see cref="ReadOutside"/> is whether the call's turn had read content from outside when it asked (<c>ExecuteTool.ReadOutside</c>,
-/// echoed by the tools): the card's grant is sent with it, so a tool finds the same need again. Null on an event written before it
-/// existed, which the grant reads as read (the reading that fails closed).
 /// </summary>
 public sealed record ApprovalRequested(
     Guid TurnId,
@@ -110,12 +100,10 @@ public sealed record ApprovalRequested(
     string Reason,
     DateTimeOffset ExpiresAt,
     DateTimeOffset At,
-    List<string>? SeenUrls = null,
     string? TurnKey = null,
     string? StandingKey = null,
     string? StandingLabel = null,
-    string? TurnLabel = null,
-    bool? ReadOutside = null) : ITurnStepEvent;
+    string? TurnLabel = null) : ITurnStepEvent;
 
 /// <summary>
 /// An approval was answered, by a person or by time. <see cref="OnBehalfOf"/> is the owner when someone

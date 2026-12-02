@@ -24,13 +24,6 @@ public sealed class ToolCallScope
     public bool Approved;
     /// <summary>The key the call was approved under (Task 18).</summary>
     public string? ApprovedKey;
-    /// <summary>The addresses the turn has seen (Task 17).</summary>
-    public IReadOnlyList<string>? SeenUrls;
-    /// <summary>
-    /// Whether the turn has read a result of a tool that brings in content from outside (<c>ExecuteTool.ReadOutside</c>): a skill
-    /// write then asks its speaker first (skills plan, Ruling 32).
-    /// </summary>
-    public bool ReadOutside;
     /// <summary>
     /// The most characters this call's result may have before it is cut (the handler's answer to <c>ToolSettings.MaxResultChars</c> and
     /// <c>ExecuteTool.MaxResultChars</c>); 0 until the handler sets it. A tool that pages (<c>artifact_read</c>) keeps a page inside it.

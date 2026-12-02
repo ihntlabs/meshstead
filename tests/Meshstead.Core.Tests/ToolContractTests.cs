@@ -235,36 +235,6 @@ public class ToolContractTests
         (read.MaxResultChars, read.BudgetSeconds, read.Approved).ShouldBe((null, 210, true));
     }
 
-    [Fact]
-    public void an_execute_tool_written_before_seen_urls_reads_as_null()
-    {
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var wolverine = new WolverineOptions().DefaultSerializer;
-        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "web_fetch", """{"url":"https://a.example/"}"""),
-            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
-            now, SeenUrls: ["https://a.example/"]);
-        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
-        json.ShouldContain("\"SeenUrls\"", Case.Insensitive);
-
-        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "SeenUrls")) })
-            .ShouldBeOfType<ExecuteTool>();
-        old.SeenUrls.ShouldBeNull();
-        old.Call.ShouldBe(message.Call);
-
-        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
-        current.SeenUrls.ShouldBe(["https://a.example/"]);
-
-        // The reply that echoes it, too.
-        var asked = new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x", ["https://a.example/"]);
-        var askedJson = Encoding.UTF8.GetString(wolverine.Write(new Envelope(asked)));
-        askedJson.ShouldContain("\"SeenUrls\"", Case.Insensitive);
-        var oldAsked = wolverine.ReadFromData(typeof(ToolApprovalNeeded), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(askedJson, "SeenUrls")) })
-            .ShouldBeOfType<ToolApprovalNeeded>();
-        oldAsked.SeenUrls.ShouldBeNull();
-        oldAsked.Reason.ShouldBe("why");
-        oldAsked.Target.ShouldBe("person:x");
-    }
-
     /// <summary>
     /// An approved call stored in the outbox by a build from before an approval carried its card's standing key (release-1 Ruling 12),
     /// as that build wrote it: every field it had, and no <c>CardStandingKey</c>. It reads with none, and everything else as written.
@@ -292,14 +262,14 @@ public class ToolContractTests
         old.CardStandingKey.ShouldBeNull();
         (old.Approved, old.ApprovedTarget, old.ApprovedKey, old.ApprovedMode).ShouldBe((true, "person:a1b2c3d4-0000-4000-8000-000000000003", null, null));
         old.Call.ShouldBe(new ToolCall("c1", "account_tool", "{}"));
-        (old.Step, old.ReadOutside).ShouldBe((2, true));
+        old.Step.ShouldBe(2);
         old.Context.Speaker.ShouldBe(Guid.Parse("a1b2c3d4-0000-4000-8000-000000000003"));
 
         // The payload is the whole shape that build wrote: what this build writes, less the fields it added or removed
-        // (audienceHasGuest, sourceTags, readPrivate).
+        // (audienceHasGuest, sourceTags, readPrivate, seenUrls, readOutside).
         var current = JsonNode.Parse(Encoding.UTF8.GetString(wolverine.Write(new Envelope(old with { CardStandingKey = "test-account:account-a" }))))!;
         current["cardStandingKey"]!.GetValue<string>().ShouldBe("test-account:account-a");
-        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).Where(m => m is not ("audienceHasGuest" or "sourceTags" or "readPrivate"))
+        Members(JsonNode.Parse(ApprovedCallFromBeforeTheCardKey)!).Where(m => m is not ("audienceHasGuest" or "sourceTags" or "readPrivate" or "seenUrls" or "readOutside"))
             .ShouldBe(Members(current).Where(m => m != "cardStandingKey"));
     }
 
@@ -307,56 +277,6 @@ public class ToolContractTests
     private static IEnumerable<string> Members(JsonNode node, string at = "") => node is JsonObject o
         ? o.SelectMany(p => new[] { at + p.Key }.Concat(p.Value is null ? [] : Members(p.Value, at + p.Key + ".")))
         : [];
-
-    [Fact]
-    public void an_execute_tool_written_before_read_outside_reads_as_not_read()
-    {
-        var now = new DateTimeOffset(2026, 11, 16, 12, 0, 0, TimeSpan.Zero);
-        var wolverine = new WolverineOptions().DefaultSerializer;
-        var message = new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "skill_manage", """{"action":"create"}"""),
-            new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "helper", Guid.NewGuid()),
-            now, ReadOutside: true);
-        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
-        json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
-
-        var old = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside")) })
-            .ShouldBeOfType<ExecuteTool>();
-        old.ReadOutside.ShouldBeFalse();
-        old.Call.ShouldBe(message.Call);
-
-        // Control: the current shape keeps it.
-        var current = wolverine.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
-        current.ReadOutside.ShouldBeTrue();
-    }
-
-    [Fact]
-    public void an_approval_requested_before_seen_urls_reads_as_null()
-    {
-        var now = new DateTimeOffset(2026, 11, 12, 12, 0, 0, TimeSpan.Zero);
-        var marten = new Marten.StoreOptions().Serializer();
-        var json = marten.ToJson(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "web_fetch", "{}", Guid.NewGuid(), "person:x", [],
-            "why", now.AddHours(1), now, ["https://a.example/"]));
-        json.ShouldContain("\"SeenUrls\"", Case.Insensitive);
-
-        var old = marten.FromJson<ApprovalRequested>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "SeenUrls"))));
-        old.SeenUrls.ShouldBeNull();
-        old.Reason.ShouldBe("why");
-        PendingApproval.From(old).SeenUrls.ShouldBeNull();
-
-        // The thread keeps it on its pending approval, and reads an older one without it.
-        var current = marten.FromJson<ApprovalRequested>(new MemoryStream(Encoding.UTF8.GetBytes(json)));
-        PendingApproval.From(current).SeenUrls.ShouldBe(["https://a.example/"]);
-        var pending = marten.ToJson(PendingApproval.From(current));
-        marten.FromJson<PendingApproval>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(pending, "SeenUrls")))).SeenUrls.ShouldBeNull();
-    }
-
-    [Fact]
-    public void a_tool_definition_does_not_provide_addresses_unless_it_says_so()
-    {
-        new ToolDefinition("t", "d", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1)).ProvidesAddresses.ShouldBeFalse();
-        new ToolDefinition("t", "d", "{}", ToolEffect.Read, TimeSpan.FromSeconds(1), ProvidesAddresses: true).ProvidesAddresses.ShouldBeTrue();
-        new WebFetchTool(null!, []).Definition.ProvidesAddresses.ShouldBeTrue("web_fetch brings pages in from outside");
-    }
 
     [Fact]
     public void a_turn_started_before_audiences_were_pinned_reads_as_unpinned()
@@ -420,10 +340,9 @@ public class ToolContractTests
 
         // The card's event, and the thread's pending approval made from it: no widening offered.
         var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "terminal", "{}", Guid.NewGuid(), "person:x", [],
-            "why", now.AddHours(1), now, ["https://a.example/"], "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
+            "why", now.AddHours(1), now, "danger:clean", "danger:clean", "Clean (in your own workspaces, with any agent)",
             "Clean, for any command in the rest of this reply"), keys);
         (asked.TurnKey, asked.StandingKey, asked.StandingLabel, asked.TurnLabel).ShouldBe((null, null, null, null));
-        asked.SeenUrls.ShouldBe(["https://a.example/"]);
         asked.Reason.ShouldBe("why");
         var pending = PendingApproval.From(asked);
         (pending.TurnKey, pending.StandingKey, pending.StandingLabel, pending.TurnLabel).ShouldBe((null, null, null, null));
@@ -463,12 +382,11 @@ public class ToolContractTests
             foreach (var name in added) json.ShouldContain($"\"{name}\"", Case.Insensitive);
             return wolverine.ReadFromData(typeof(T), new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, added)) }).ShouldBeOfType<T>();
         }
-        var needed = ReadSent(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x", ["https://a.example/"],
-            "composed-urls", "composed-urls:host:a.example", "Fetch addresses the agent writes itself on a.example",
-            "Fetch any address the agent writes itself, for the rest of this reply"), keys);
+        var needed = ReadSent(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why", "person:x",
+            "test:account", "test-account:account-a", "Run account tool for account-a",
+            "Run account tool, for the rest of this reply"), keys);
         (needed.TurnKey, needed.StandingKey, needed.StandingLabel, needed.TurnLabel).ShouldBe((null, null, null, null));
         (needed.Reason, needed.Target).ShouldBe(("why", "person:x"));
-        needed.SeenUrls.ShouldBe(["https://a.example/"]);
 
         var execute = ReadSent(new ExecuteTool(Guid.NewGuid(), Guid.NewGuid(), 1, new ToolCall("c1", "terminal", "{}"),
             new TurnContextWire(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), [], "jules", Guid.NewGuid()),
@@ -477,42 +395,6 @@ public class ToolContractTests
         execute.ApprovedKey.ShouldBeNull();
         execute.ApprovedMode.ShouldBeNull();
         (execute.Approved, execute.ApprovedTarget, execute.BudgetSeconds).ShouldBe((true, "person:x", 210));
-    }
-
-    /// <summary>
-    /// A card stored, or a need sent, before it carried whether its turn had read content from outside (scheduling S1, Task 5) reads that
-    /// as unknown (null), which its grant takes as read: the reading that fails closed.
-    /// </summary>
-    [Fact]
-    public void a_card_from_before_it_carried_the_outside_read_reads_as_unknown()
-    {
-        var now = new DateTimeOffset(2026, 11, 17, 12, 0, 0, TimeSpan.Zero);
-        var marten = new Marten.StoreOptions().Serializer();
-        T ReadStored<T>(T value)
-        {
-            var json = marten.ToJson(value!);
-            json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
-            return marten.FromJson<T>(new MemoryStream(Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside"))));
-        }
-
-        var asked = ReadStored(new ApprovalRequested(Guid.NewGuid(), 1, "c1", "jules", "job_manage", "{}", Guid.NewGuid(), "person:x", [],
-            "why", now.AddHours(1), now, ReadOutside: false));
-        asked.ReadOutside.ShouldBeNull();
-        asked.Reason.ShouldBe("why");
-        PendingApproval.From(asked).ReadOutside.ShouldBeNull();
-        ReadStored(new PendingApproval { CallId = "c1", ReadOutside = false }).ReadOutside.ShouldBeNull();
-        // And as it is now: the fact is kept, either way, and the thread's pending approval copies it.
-        PendingApproval.From(asked with { ReadOutside = false }).ReadOutside.ShouldBe(false);
-        PendingApproval.From(asked with { ReadOutside = true }).ReadOutside.ShouldBe(true);
-
-        var wolverine = new WolverineOptions().DefaultSerializer;
-        var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(new ToolApprovalNeeded(Guid.NewGuid(), Guid.NewGuid(), 1, "c1", "why",
-            "person:x", ReadOutside: false))));
-        json.ShouldContain("\"ReadOutside\"", Case.Insensitive);
-        var needed = wolverine.ReadFromData(typeof(ToolApprovalNeeded),
-            new Envelope { Data = Encoding.UTF8.GetBytes(WrittenBefore(json, "ReadOutside")) }).ShouldBeOfType<ToolApprovalNeeded>();
-        needed.ReadOutside.ShouldBeNull();
-        (needed.Reason, needed.Target).ShouldBe(("why", "person:x"));
     }
 
     [Fact]
@@ -577,7 +459,7 @@ public class ToolContractTests
         read.Call.ShouldBe(new ToolCall("call_1", "echo_tool", "{}"));
         read.Context.Speaker.ShouldBe(Guid.Parse("0a000000-0000-4000-8000-000000000004"));
         read.Context.Audience.ShouldBe([Guid.Parse("0a000000-0000-4000-8000-000000000004"), Guid.Parse("0a000000-0000-4000-8000-000000000005")]);
-        (read.Approved, read.ReadOutside).ShouldBe((false, false));
+        read.Approved.ShouldBeFalse();
         read.StartBy.ShouldBe(new DateTimeOffset(2026, 11, 17, 9, 31, 0, TimeSpan.Zero));
         NoLongerHas(typeof(ExecuteTool), "AudienceHasGuest");
         NoLongerHas(typeof(ExecuteTool), "SourceTags");
@@ -596,7 +478,7 @@ public class ToolContractTests
         (read.CallId, read.Outcome, read.Content).ShouldBe(("call_1", ToolOutcome.Succeeded, "A result from before the guest flags went."));
         read.Scope.ShouldBe("room:0a000000-0000-4000-8000-000000000002");
         read.SharedWith.ShouldBeEmpty();
-        (read.Truncated, read.Outside).ShouldBe((false, false));
+        read.Truncated.ShouldBeFalse();
         var part = read.Parts.ShouldNotBeNull().ShouldHaveSingleItem();
         (part.PartId, part.Kind, part.KindVersion).ShouldBe(("0a0000000000400080000000000000a9", "file", 1));
         Meshstead.Artifacts.FilePartData.TryParse(part.DataJson).ShouldNotBeNull().Title.ShouldBe("old.txt");

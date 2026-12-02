@@ -41,19 +41,6 @@ public static class ExecuteToolHandler
         return await AnswerAsync(cmd, registry, settings, store, scopes, clock, logger, ct);
     }
 
-    /// <summary>
-    /// <paramref name="reply"/> marked as from outside (<see cref="ToolExecuted.Outside"/>) when <paramref name="result"/> holds what
-    /// the tool read: it succeeded and its tool declares outside content (<see cref="ToolDefinition.BringsOutsideContent"/>), or it says
-    /// it came from outside (<see cref="ToolResult.FromOutside"/>, a failure carrying a site's own words included). The one definition of
-    /// a result from outside. Every other answer is a sentence of this server's own (a refusal, a failure the tool wrote, a timeout) and
-    /// read nothing, so it is never marked: a search that was never sent, or that no service answered, leaves the chat as it was. A
-    /// tool's exception text is not the server's own sentence, so it keeps its tool's mark (the throw in <see cref="InvokeAsync"/>). Stamped
-    /// only inside <see cref="InvokeAsync"/>, on its two returns that have a result, before a write's run stores the answer, so a
-    /// redelivery answered from that run carries the mark too.
-    /// </summary>
-    private static ToolExecuted Stamped(ToolExecuted reply, ToolDefinition def, ToolResult result) =>
-        reply with { Outside = reply.Outside || (def.BringsOutsideContent && result.Outcome == ToolOutcome.Succeeded) || result.FromOutside };
-
     private static async Task<object?> AnswerAsync(ExecuteTool cmd, ToolRegistry registry, ToolSettings settings, IDocumentStore store,
         IServiceScopeFactory scopes, TimeProvider clock, ILogger<ExecuteTool> logger, CancellationToken ct)
     {
@@ -83,11 +70,7 @@ public static class ExecuteToolHandler
             call.Context = ctx;
             call.Step = cmd.Step;
             call.CallId = cmd.Call.CallId;
-            // Whether the turn had read a result from outside (a skill write then asks first).
-            call.ReadOutside = cmd.ReadOutside;
             call.MaxResultChars = ResultCap(settings, cmd);
-            // The addresses the turn had seen, as the agent module listed them: null (an older message) holds none.
-            call.SeenUrls = cmd.SeenUrls;
             // The key an approved call was widened under (Task 18): null for one approved once.
             call.ApprovedKey = cmd.ApprovedKey;
 
@@ -117,9 +100,8 @@ public static class ExecuteToolHandler
             if (!cmd.Approved)
             {
                 if (need is not null)
-                    // What the turn had read from outside goes on the card, so its grant asks the tool the same question.
                     return new ToolApprovalNeeded(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, need.Reason, need.Target.ToString(),
-                        cmd.SeenUrls, need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel, cmd.ReadOutside);
+                        need.TurnKey, need.StandingKey, need.StandingLabel, need.TurnLabel);
             }
             else if (need is null || !Scope.TryParse(cmd.ApprovedTarget, out var approved) || approved != need.Target
                      || (cmd.ApprovedKey is { } key && key != KeyOf(need, cmd.ApprovedMode))
@@ -247,13 +229,13 @@ public static class ExecuteToolHandler
         }
         catch (Exception e)
         {
-            // Not a sentence of this server's own: it keeps its tool's mark (Stamped), and is cleaned as a result is, before it is logged
+            // Not a sentence of this server's own: it is cleaned as a result is, before it is logged
             // too: the log has the exception's type and the clean message, never the exception (its text or an inner one may quote a key).
             var (clean, _) = await CleanAsync(e.Message, cmd, services, settings, logger);
             var message = Cut(clean, MaxErrorChars);
             logger.LogWarning("Tool {Tool} failed on call {CallId} for turn {TurnId}: {Error}: {Message}", def.Name, cmd.Call.CallId, cmd.TurnId,
                 e.GetType().Name, message);
-            return (Reply(cmd, ToolOutcome.Failed, message, room) with { Outside = def.BringsOutsideContent }, running);
+            return (Reply(cmd, ToolOutcome.Failed, message, room), running);
         }
 
         if (result is null)
@@ -292,14 +274,13 @@ public static class ExecuteToolHandler
             raw = raw + "\n" + notes;
         // Cleaned before anything is cut, kept or sent: no cut can leave half a key, and no copy of it holds one.
         var (text, windowCut) = await CleanAsync(raw, cmd, services, settings, logger);
-        // The two returns with a result are the only answers stamped: nothing else the model is shown was read.
         var cap = ResultCap(settings, cmd);
         if (text.Length <= cap && !windowCut)
-            return (Stamped(Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, def, result), running);
+            return (Reply(cmd, result.Outcome, text, result.Visibility) with { Parts = shown }, running);
 
         // Too long for the prompt: cut, and kept whole as an artifact.
-        var cut = Stamped(Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
-            with { Parts = shown }, def, result);
+        var cut = Reply(cmd, result.Outcome, Cut(text, cap) + "\n" + CutNotice(cap, null), result.Visibility, truncated: true)
+            with { Parts = shown };
         return (await SpillAsync(cut, text, windowCut ? raw.Length : text.Length, cmd, ctx, services, settings, cap, clock, logger, ct), running);
     }
 

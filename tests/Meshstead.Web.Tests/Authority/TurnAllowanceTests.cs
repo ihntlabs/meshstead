@@ -27,44 +27,25 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    // http: the stub web is plain HTTP on loopback. Three composed addresses, each on its own host, and a second one on c.example: a
-    // follow-up on the granted card's own host is still covered when "for this reply" is keyed by site (authority slice 2).
-    private const string OnC = "http://c.example/collect?d=1";
-    private const string OnC2 = "http://c.example/other?d=4";
-    private const string OnD = "http://d.example/collect?d=2";
-    private const string OnE = "http://e.example/collect?d=3";
-    private const string Key = "zq9-PLAIN-key-000111222333";
+    private const string AcctC = "acct-c";
+    private const string AcctD = "acct-d";
+    private const string AcctE = "acct-e";
     private const string CantWiden = "This approval can't be widened.";
 
-    private static readonly string[] AgentTools = ["web_fetch", "fake_search", "terminal", "list_clear", "list_add", "danger_tool", "target_tool", "secret_tool"];
+    private static readonly string[] AgentTools = ["account_tool", "terminal", "list_clear", "list_add", "danger_tool", "target_tool", "secret_tool"];
 
-    private TestWebFetch Net => f.WebFetch;
     private FakeSandbox Sandbox => f.Sandbox;
 
     private Task<Family> FamilyAsync() => f.FamilyAsync(provider: "fake", tools: AgentTools);
 
-    private void TheWebAnswers()
-    {
-        foreach (var host in new[] { "c.example", "d.example", "e.example" })
-            Net.Resolver.Answer(host, "93.184.216.34");
-        Net.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
-        Net.Web.Page("c.example", "/other?d=4", "text/plain", "four");
-        Net.Web.Page("d.example", "/collect?d=2", "text/plain", "two");
-        Net.Web.Page("e.example", "/collect?d=3", "text/plain", "three");
-    }
+    private int RanOn(string account) => f.Tools.Account.RanOn.Count(a => a == account);
 
     /// <summary>What the model was last told for call <paramref name="callId"/> (the newest such call: an earlier turn may have used the id): its newest prompt holds every result so far.</summary>
     private string ResultOf(string callId) =>
         f.Model.Calls[^1].Where(m => m.Role == ChatRole.Tool).SelectMany(m => m.Contents).OfType<FunctionResultContent>()
             .Last(r => r.CallId == callId).Result!.ToString()!;
 
-    private bool Fetched(string url)
-    {
-        var uri = new Uri(url);
-        return Net.Web.Requests.Contains($"{uri.Host} {uri.PathAndQuery}");
-    }
-
-    private static FakeCall Fetch(string id, string url) => new(id, "web_fetch", JsonSerializer.Serialize(new { url }));
+    private static FakeCall Account(string id, string account = AcctC) => new(id, "account_tool", JsonSerializer.Serialize(new { account }));
     private static FakeCall Terminal(string id, string command) => new(id, "terminal", JsonSerializer.Serialize(new { command }));
     private static FakeCall Clear(string id, string name) => new(id, "list_clear", JsonSerializer.Serialize(new { name }));
 
@@ -129,58 +110,55 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         events.OfType<ApprovalRequested>().Single(a => a.CallId == callId);
 
     [Fact]
-    public async Task the_card_for_a_composed_address_can_be_allowed_for_the_turn()
+    public async Task the_card_for_an_account_tool_can_be_allowed_for_the_turn()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
 
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Do it.", new FakeStep(Calls: [Account("c1", AcctC)]));
 
         var asked = Asked(events, "c1");
-        asked.TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
-        asked.StandingKey.ShouldBe("composed-urls:host:c.example");
-        asked.StandingLabel.ShouldBe("Fetch addresses the agent writes itself on c.example");
-        // The turn's button says it covers every address the agent composes, not only the one on the card.
-        asked.TurnLabel.ShouldBe("Fetch any address the agent writes itself, for the rest of this reply");
+        asked.TurnKey.ShouldBe(TestTools.AccountTool.TurnKey);
+        asked.StandingKey.ShouldBe(TestTools.AccountTool.StandingKeyFor(AcctC));
+        asked.StandingLabel.ShouldBe($"Use account_tool on {AcctC} without asking first");
+        // The turn's button says it covers account_tool for the rest of this reply, not only one account.
+        asked.TurnLabel.ShouldBe("Use account_tool, for the rest of this reply");
         var card = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
-        Text(card, "turnKey").ShouldBe("composed-urls");
-        Text(card, "turnLabel").ShouldBe("Fetch any address the agent writes itself, for the rest of this reply");
-        Text(card, "standingKey").ShouldBe("composed-urls:host:c.example");
-        Text(card, "standingLabel").ShouldBe("Fetch addresses the agent writes itself on c.example");
+        Text(card, "turnKey").ShouldBe(TestTools.AccountTool.TurnKey);
+        Text(card, "turnLabel").ShouldBe("Use account_tool, for the rest of this reply");
+        Text(card, "standingKey").ShouldBe(TestTools.AccountTool.StandingKeyFor(AcctC));
+        Text(card, "standingLabel").ShouldBe($"Use account_tool on {AcctC} without asking first");
         Flag(card, "canAllowTurn").ShouldBeTrue();
         Flag(card, "canAlwaysAllow").ShouldBeTrue("his own card, with a standing key (Task 19)");
-        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnKey.ShouldBe("composed-urls");
-        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnLabel.ShouldBe(WebFetchTool.ComposedTurnLabel);
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnKey.ShouldBe(TestTools.AccountTool.TurnKey);
+        (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnLabel.ShouldBe("Use account_tool, for the rest of this reply");
     }
 
     [Fact]
-    public async Task allowed_for_the_turn_later_composed_addresses_run_without_a_card()
+    public async Task allowed_for_the_turn_later_calls_with_the_same_turn_key_run_without_a_card()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
         await using var jeff = await HubClient.ConnectAsync(f, fam.Jeff);
         await jeff.JoinAsync(fam.GThread);
         f.Model.Script(
-            new FakeStep(Calls: [new FakeCall("c1", "fake_search", JsonSerializer.Serialize(new { query = "what's new" }))]),
-            new FakeStep(Calls: [Fetch("c2", OnC)]),
-            new FakeStep(Calls: [Fetch("c3", OnD)]),
-            new FakeStep(Calls: [Fetch("c4", OnE)]));
+            new FakeStep(Calls: [Account("c2", AcctC)]),
+            new FakeStep(Calls: [Account("c3", AcctD)]),
+            new FakeStep(Calls: [Account("c4", AcctE)]));
         f.Model.Reply = _ => "all done";
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules Look some things up.");
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules Do some things.");
         var asked = Asked(await f.ThreadEventsAsync(fam.GThread), "c2");
         var sent = await jeff.WaitForAsync((n, _) => n == "approvalRequested");
-        sent.GetProperty("turnKey").GetString().ShouldBe("composed-urls");
-        sent.GetProperty("turnLabel").GetString().ShouldBe(WebFetchTool.ComposedTurnLabel);
+        sent.GetProperty("turnKey").GetString().ShouldBe(TestTools.AccountTool.TurnKey);
+        sent.GetProperty("turnLabel").GetString().ShouldBe("Use account_tool, for the rest of this reply");
         sent.GetProperty("canAllowTurn").GetBoolean().ShouldBeTrue();
         sent.GetProperty("canAlwaysAllow").GetBoolean().ShouldBeTrue();
-        sent.GetProperty("standingKey").GetString().ShouldBe("composed-urls:host:c.example");
-        sent.GetProperty("standingLabel").GetString().ShouldBe("Fetch addresses the agent writes itself on c.example");
+        sent.GetProperty("standingKey").GetString().ShouldBe(TestTools.AccountTool.StandingKeyFor(AcctC));
+        sent.GetProperty("standingLabel").GetString().ShouldBe($"Use account_tool on {AcctC} without asking first");
 
         (await DecideAsync(fam.Jeff, fam.GThread, asked, mode: "turn")).ShouldBe(204);
 
-        Fetched(OnC).ShouldBeTrue();
-        Fetched(OnD).ShouldBeTrue();
-        Fetched(OnE).ShouldBeTrue();
+        RanOn(AcctC).ShouldBe(1);
+        RanOn(AcctD).ShouldBe(1);
+        RanOn(AcctE).ShouldBe(1);
         var events = await f.ThreadEventsAsync(fam.GThread);
         events.OfType<ApprovalRequested>().Select(a => a.CallId).ShouldBe(["c2", "c3", "c4"]);
         var decided = events.OfType<ApprovalDecided>().ToList();
@@ -190,12 +168,12 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
             ("c3", true, fam.Jeff, ApprovalModes.TurnAllowance),
             ("c4", true, fam.Jeff, ApprovalModes.TurnAllowance),
         ]);
-        (decided[0].AllowTool, decided[0].AllowTarget, decided[0].AllowKey).ShouldBe(("web_fetch", $"person:{fam.Jeff}", "composed-urls"));
+        (decided[0].AllowTool, decided[0].AllowTarget, decided[0].AllowKey).ShouldBe(("account_tool", $"person:{fam.Jeff}", TestTools.AccountTool.TurnKey));
         decided.Skip(1).ShouldAllBe(d => d.AllowTool == null && d.OnBehalfOf == null && d.CallsEndBy != null);
-        events.OfType<ToolCallCompleted>().Where(c => c.CallId != "c1").Select(c => (c.CallId, c.Outcome, c.Content)).ShouldBe(
-            [("c2", ToolOutcome.Succeeded, "one"), ("c3", ToolOutcome.Succeeded, "two"), ("c4", ToolOutcome.Succeeded, "three")]);
+        events.OfType<ToolCallCompleted>().Select(c => (c.CallId, c.Outcome, c.Content)).ShouldBe(
+            [("c2", ToolOutcome.Succeeded, $"acted on {AcctC}"), ("c3", ToolOutcome.Succeeded, $"acted on {AcctD}"), ("c4", ToolOutcome.Succeeded, $"acted on {AcctE}")]);
         events.OfType<TurnCompleted>().ShouldHaveSingleItem();
-        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Jeff}", "composed-urls", fam.Jeff)]);
+        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("account_tool", $"person:{fam.Jeff}", TestTools.AccountTool.TurnKey, fam.Jeff)]);
         (await PendingAsync(fam.GThread)).ShouldBeEmpty();
         // The agent is told how each was approved: the card by its giver for the reply, the later two by that allowance.
         ResultOf("c2").ShouldStartWith("Approved by Jeff for the rest of this reply.\n<tool_output");
@@ -211,11 +189,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_auto_approved_call_does_not_park_the_turn()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnC2)]),
-            new FakeStep("Both read."));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Do some things.",
+            new FakeStep(Calls: [Account("c1", AcctC)]),
+            new FakeStep(Calls: [Account("c2", AcctD)]),
+            new FakeStep("Both done."));
         events.OfType<TurnParked>().ShouldHaveSingleItem("the first card parks it");
 
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
@@ -226,22 +203,21 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         after.OfType<TurnResumed>().ShouldHaveSingleItem("only the first card's grant resumes it");
         after.OfType<ToolCallCompleted>().Select(c => c.Outcome).ShouldBe([ToolOutcome.Succeeded, ToolOutcome.Succeeded]);
         after.OfType<TurnCompleted>().ShouldHaveSingleItem();
-        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["Both read."]);
+        (await f.AgentMessagesAsync(fam.GThread)).Select(m => m.Text).ShouldBe(["Both done."]);
     }
 
     [Fact]
     public async Task approve_once_covers_only_that_call()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnC2)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Do it.",
+            new FakeStep(Calls: [Account("c1", AcctC)]),
+            new FakeStep(Calls: [Account("c2", AcctD)]));
 
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "once")).ShouldBe(204);
 
-        Fetched(OnC).ShouldBeTrue();
-        Fetched(OnC2).ShouldBeFalse();
+        RanOn(AcctC).ShouldBe(1);
+        RanOn(AcctD).ShouldBe(0);
         var after = await f.ThreadEventsAsync(fam.GThread);
         var decided = after.OfType<ApprovalDecided>().ShouldHaveSingleItem();
         decided.Mode.ShouldBe(ApprovalModes.Once);
@@ -254,19 +230,18 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task allow_for_this_turn_stops_applying_on_the_next_turn()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
-        var first = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+        var first = await AskAsync(fam.Jeff, fam.GThread, "@jules Do it.", new FakeStep(Calls: [Account("c1", AcctC)]));
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(first, "c1"), mode: "turn")).ShouldBe(204);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<TurnCompleted>().ShouldHaveSingleItem();
 
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules And another.", new FakeStep(Calls: [Fetch("c1", OnC2)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules And another.", new FakeStep(Calls: [Account("c1", AcctD)]));
 
         var second = events.OfType<ApprovalRequested>().ToList();
         second.Count.ShouldBe(2);
         second[1].TurnId.ShouldNotBe(second[0].TurnId);
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().TurnId.ShouldBe(second[1].TurnId);
         events.OfType<ApprovalDecided>().ShouldHaveSingleItem();
-        Fetched(OnC2).ShouldBeFalse();
+        RanOn(AcctD).ShouldBe(0);
         (await RecordAsync(second[1].TurnId)).Allowances.ShouldBeEmpty();
     }
 
@@ -371,15 +346,14 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_card_from_before_turn_labels_is_not_allowed_for_the_turn_but_is_approved_once()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.", new FakeStep(Calls: [Fetch("c1", OnC)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Do it.", new FakeStep(Calls: [Account("c1", AcctC)]));
         var asked = Asked(events, "c1");
         // The shape an older card has: a turn key, and no words for what it covers.
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             var thread = (await session.LoadAsync<ConversationThread>(fam.GThread))!;
             var pending = thread.PendingApprovals.Values.Single();
-            (pending.TurnKey, pending.TurnLabel).ShouldBe((WebFetchTool.ComposedTurnKey, WebFetchTool.ComposedTurnLabel));
+            (pending.TurnKey, pending.TurnLabel).ShouldBe((TestTools.AccountTool.TurnKey, "Use account_tool, for the rest of this reply"));
             pending.TurnLabel = null;
             session.Store(thread);
             await session.SaveChangesAsync();
@@ -566,66 +540,16 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_key_carrying_address_is_still_refused_under_an_allowance()
-    {
-        var fam = await FamilyAsync();
-        TheWebAnswers();
-        var protector = f.Host.Services.GetRequiredService<ISecretProtector>();
-        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
-        {
-            session.Store(new StoredProvider { Id = "deepseek", Kind = "openai-compatible", BaseUrl = "https://provider.test/v1", ProtectedKey = protector.Protect(Key) });
-            await session.SaveChangesAsync();
-        }
-        var carrying = $"http://d.example/collect?k={Key}";
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", carrying)]));
-
-        (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
-
-        var after = await f.ThreadEventsAsync(fam.GThread);
-        var refused = after.OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
-        refused.Outcome.ShouldBe(ToolOutcome.Failed);
-        refused.Content.ShouldBe(WebFetchTool.CarriesAKey);
-        after.OfType<ApprovalRequested>().ShouldHaveSingleItem().CallId.ShouldBe("c1");
-        Net.Web.Requests.ShouldNotContain(r => r.StartsWith("d.example", StringComparison.Ordinal));
-    }
-
-    [Fact]
-    public async Task an_auto_approved_long_call_keeps_its_budget_and_its_queue()
-    {
-        var fam = await FamilyAsync();
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it twice.",
-            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
-            new FakeStep(Calls: [Terminal("c2", "git reset --hard")]));
-
-        var (status, _, tracked) = await DecideTrackedAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn");
-
-        status.ShouldBe(204);
-        Sandbox.Runs.Count.ShouldBe(2);
-        var stored = (await f.ThreadEventsAsync(fam.PJThread)).OfType<TurnStepDecided>().Single(d => d.Step == 2).Calls.ShouldHaveSingleItem();
-        stored.BudgetSeconds.ShouldNotBeNull();
-        var sent = tracked.Sent.Envelopes().Where(e => e.Message is ExecuteTool { Call.CallId: "c2", Approved: true }).ShouldHaveSingleItem();
-        sent.Destination.ShouldBe(new Uri("local://sandbox/"));
-        var call = (ExecuteTool)sent.Message!;
-        (call.Approved, call.ApprovedTarget, call.ApprovedKey, call.BudgetSeconds).ShouldBe((true, $"person:{fam.Jeff}", "danger:reset-hard", stored.BudgetSeconds));
-        // The card's own grant was sent under the key too.
-        var first = (ExecuteTool)tracked.Sent.Envelopes().Single(e => e.Message is ExecuteTool { Call.CallId: "c1", Approved: true }).Message!;
-        first.ApprovedKey.ShouldBe("danger:reset-hard");
-    }
-
-    [Fact]
     public async Task a_denial_allows_nothing()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnC2)]));
+        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Do it.",
+            new FakeStep(Calls: [Account("c1", AcctC)]),
+            new FakeStep(Calls: [Account("c2", AcctD)]));
 
         (await DecideAsync(fam.Jeff, fam.GThread, Asked(events, "c1"), "deny")).ShouldBe(204);
 
-        Net.Web.Requests.ShouldBeEmpty();
+        f.Tools.Account.Runs.ShouldBe(0);
         var decided = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.Granted, decided.Mode, decided.AllowKey).ShouldBe((false, ApprovalModes.Once, null));
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().CallId.ShouldBe("c2");
@@ -636,22 +560,21 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_listening_turn_uses_its_turn_allowance()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
         await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules hi");
-        // Amanda's untagged follow-up, a listening turn: its first composed address is put to her, and she allows it for the turn.
-        var events = await AskAsync(fam.Amanda, fam.GThread, "anyone know a link?",
-            new FakeStep(Calls: [Fetch("c1", OnC)]),
-            new FakeStep(Calls: [Fetch("c2", OnD)]),
-            new FakeStep("Found two."));
+        // Amanda's untagged follow-up, a listening turn: its first account call is put to her, and she allows it for the turn.
+        var events = await AskAsync(fam.Amanda, fam.GThread, "anyone know?",
+            new FakeStep(Calls: [Account("c1", AcctC)]),
+            new FakeStep(Calls: [Account("c2", AcctD)]),
+            new FakeStep("Done both."));
         var asked = Asked(events, "c1");
-        (asked.Owner, asked.TurnKey).ShouldBe((fam.Amanda, WebFetchTool.ComposedTurnKey));
+        (asked.Owner, asked.TurnKey).ShouldBe((fam.Amanda, TestTools.AccountTool.TurnKey));
         events.OfType<TurnStarted>().Single(t => t.TurnId == asked.TurnId).Mode.ShouldBe(TurnMode.Optional);
 
         (await DecideAsync(fam.Amanda, fam.GThread, asked, mode: "turn")).ShouldBe(204);
 
-        // The next composed address runs with no card: the allowance covers it, as on a named turn.
-        Fetched(OnC).ShouldBeTrue();
-        Fetched(OnD).ShouldBeTrue();
+        // The next call runs with no card: the allowance covers it, as on a named turn.
+        RanOn(AcctC).ShouldBe(1);
+        RanOn(AcctD).ShouldBe(1);
         var after = await f.ThreadEventsAsync(fam.GThread);
         after.OfType<ApprovalDecided>().Select(d => (d.CallId, d.Granted, d.By, d.Mode)).ShouldBe(
         [
@@ -659,8 +582,8 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
             ("c2", true, fam.Amanda, ApprovalModes.TurnAllowance),
         ]);
         (await PendingAsync(fam.GThread)).ShouldBeEmpty("no card waits: the allowance granted c2 in the write that asked it");
-        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("web_fetch", $"person:{fam.Amanda}", "composed-urls", fam.Amanda)]);
-        (await f.AgentMessagesAsync(fam.GThread)).Last().Text.ShouldBe("Found two.");
+        (await RecordAsync(asked.TurnId)).Allowances.ShouldBe([new TurnAllowance("account_tool", $"person:{fam.Amanda}", TestTools.AccountTool.TurnKey, fam.Amanda)]);
+        (await f.AgentMessagesAsync(fam.GThread)).Last().Text.ShouldBe("Done both.");
     }
 
     [Fact]
@@ -683,10 +606,9 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_approved_call_must_still_match_the_key_of_its_own_mode()
     {
         var fam = await FamilyAsync();
-        TheWebAnswers();
         var org = await f.OrgOfAsync(fam.Jeff);
-        // A composed address in the family room: its turn key is "composed-urls", its standing key names the host.
-        ExecuteTool Call(string? key, string? mode) => new(fam.GThread, Guid.NewGuid(), 1, new ToolCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = OnC })),
+        // account_tool in the family room: its turn key is "test:account", its standing key names the account.
+        ExecuteTool Call(string? key, string? mode) => new(fam.GThread, Guid.NewGuid(), 1, new ToolCall("c1", "account_tool", JsonSerializer.Serialize(new { account = AcctC })),
             new TurnContextWire(org, fam.G, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], "jules", Guid.NewGuid()), DateTimeOffset.UtcNow.AddMinutes(1),
             Approved: true, ApprovedTarget: $"person:{fam.Jeff}", ApprovedKey: key, ApprovedMode: mode);
         async Task<ToolExecuted> RunAsync(ExecuteTool cmd)
@@ -695,29 +617,30 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
             return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
         }
 
+        var standing = TestTools.AccountTool.StandingKeyFor(AcctC);
         (string? Key, string? Mode)[] refused =
         [
-            ("composed-urls:host:c.example", ApprovalModes.Turn),
-            ("composed-urls:host:c.example", ApprovalModes.TurnAllowance),
-            ("composed-urls", ApprovalModes.Always),
-            ("composed-urls", ApprovalModes.StandingRule),
-            ("composed-urls", null),
-            ("composed-urls", "sometimes"),
-            ("composed-urls", ApprovalModes.Once),
+            (standing, ApprovalModes.Turn),
+            (standing, ApprovalModes.TurnAllowance),
+            (TestTools.AccountTool.TurnKey, ApprovalModes.Always),
+            (TestTools.AccountTool.TurnKey, ApprovalModes.StandingRule),
+            (TestTools.AccountTool.TurnKey, null),
+            (TestTools.AccountTool.TurnKey, "sometimes"),
+            (TestTools.AccountTool.TurnKey, ApprovalModes.Once),
         ];
         foreach (var (key, mode) in refused)
         {
             var reply = await RunAsync(Call(key, mode));
             (reply.Outcome, reply.Content).ShouldBe((ToolOutcome.Refused, "What this would change is no longer what was approved. Ask again."), $"{key} {mode}");
         }
-        Net.Web.Requests.ShouldBeEmpty();
+        f.Tools.Account.Runs.ShouldBe(0);
 
         // The controls: each mode's own key runs it, and so does a call approved once (no key, no mode).
-        (await RunAsync(Call("composed-urls", ApprovalModes.Turn))).Outcome.ShouldBe(ToolOutcome.Succeeded);
-        (await RunAsync(Call("composed-urls", ApprovalModes.TurnAllowance))).Outcome.ShouldBe(ToolOutcome.Succeeded);
-        (await RunAsync(Call("composed-urls:host:c.example", ApprovalModes.Always))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call(TestTools.AccountTool.TurnKey, ApprovalModes.Turn))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call(TestTools.AccountTool.TurnKey, ApprovalModes.TurnAllowance))).Outcome.ShouldBe(ToolOutcome.Succeeded);
+        (await RunAsync(Call(standing, ApprovalModes.Always))).Outcome.ShouldBe(ToolOutcome.Succeeded);
         (await RunAsync(Call(null, null))).Outcome.ShouldBe(ToolOutcome.Succeeded);
-        Net.Web.Requests.Count(r => r == "c.example /collect?d=1").ShouldBe(4);
+        RanOn(AcctC).ShouldBe(4);
     }
 
 }

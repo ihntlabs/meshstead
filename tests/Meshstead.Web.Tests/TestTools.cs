@@ -41,14 +41,12 @@ public sealed class TestTools
     public ContextProbeTool ContextProbe { get; } = new("context_probe_tool", ToolEffect.Read);
     /// <summary>As <see cref="ContextProbe"/>, but destructive: it runs only once its card is granted, with the grant's context.</summary>
     public ContextProbeTool ContextProbeAsk { get; } = new("context_probe_ask_tool", ToolEffect.Destructive);
-    public OutsideResultTool OutsideResult { get; } = new();
-    public OutsideWriteTool OutsideWrite { get; } = new();
     public AccountTool Account { get; } = new();
     public ConnectionTool Connection { get; } = new();
 
     public IEnumerable<ITool> All =>
         [Echo, Boom, Slow, Danger, RoomDanger, Target, Write, Secret, Work, SlowWrite, HangWrite, Stubborn, LongBoom, Null, NoVisibility, ApprovalBoom, Decline,
-            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, OutsideResult, OutsideWrite, Account, Connection];
+            Long, LongAsk, Held, EchoWrite, AskEcho, FakeSearch, Files, SkillChange, ContextProbe, ContextProbeAsk, Account, Connection];
 
     /// <summary>Every gate a test can hold a tool at, with the tool's name.</summary>
     public IEnumerable<(string Name, Hold Gate)> Gates => [("long_tool", Long.Gate), ("long_ask_tool", LongAsk.Gate), ("held_tool", Held.Gate)];
@@ -90,19 +88,15 @@ public sealed class TestTools
         SkillChange.ChangeId = Guid.Empty;
         ContextProbe.Seen.Clear();
         ContextProbeAsk.Seen.Clear();
-        OutsideResult.FromOutside = true;
-        OutsideWrite.Runs = 0;
         Account.Reset();
         Connection.LeftOnRequest.Clear();
     }
 
     private static Visibility Room(TurnContext ctx) => Visibility.Of(Scope.Room(ctx.Room));
 
-    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null, bool providesAddresses = false,
-        bool bringsOutsideContent = false) : ITool
+    public abstract class TestTool(string name, ToolEffect effect, string schema = NoArgs, TimeSpan? timeout = null) : ITool
     {
-        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10), providesAddresses,
-            bringsOutsideContent);
+        public ToolDefinition Definition { get; } = new(name, $"{name}, for tests.", schema, effect, timeout ?? TimeSpan.FromSeconds(10));
 
         public virtual Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
             Task.FromResult<ApprovalNeed?>(null);
@@ -291,13 +285,10 @@ public sealed class TestTools
     }
 
     /// <summary>
-    /// Read, and a source of addresses (<see cref="ToolDefinition.ProvidesAddresses"/>) and of outside content
-    /// (<see cref="ToolDefinition.BringsOutsideContent"/>), as a search would be. Takes
-    /// <c>{ "query": string }</c> and returns <see cref="Results"/> whatever its arguments: it never repeats what it was
-    /// given, so an address in its result is one the model could not have put there. Counts its runs.
+    /// Read, returning <see cref="Results"/> whatever its arguments. Counts its runs.
     /// </summary>
     public sealed class FakeSearchTool() : TestTool("fake_search", ToolEffect.Read,
-        """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""", providesAddresses: true, bringsOutsideContent: true)
+        """{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}""")
     {
         // http, not the brief's https: the test host's web (TestWebFetch) is plain HTTP, and could not serve the page.
         public const string Results = "Results: http://a.example/post";
@@ -326,34 +317,6 @@ public sealed class TestTools
     }
 
     /// <summary>
-    /// Read, declaring no outside content (<see cref="ToolDefinition.BringsOutsideContent"/> false). Answers "from outside", scoped to
-    /// the room, with <see cref="ToolResult.FromOutside"/> set to <see cref="FromOutside"/> (true unless a test turns it off): a result
-    /// that says it came from outside whatever its tool declares, as a marked store's would.
-    /// </summary>
-    public sealed class OutsideResultTool() : TestTool("outside_result_tool", ToolEffect.Read)
-    {
-        public bool FromOutside = true;
-
-        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-            Task.FromResult(ToolResult.Ok("from outside", Room(ctx)) with { FromOutside = FromOutside });
-    }
-
-    /// <summary>
-    /// Write, needing no approval, so its call is claimed and its answer stored (<see cref="ToolRun"/>). Declares no outside content and
-    /// answers "written from outside", scoped to the room, with <see cref="ToolResult.FromOutside"/> set. Counts its runs.
-    /// </summary>
-    public sealed class OutsideWriteTool() : TestTool("outside_write_tool", ToolEffect.Write)
-    {
-        public int Runs;
-
-        public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
-        {
-            Interlocked.Increment(ref Runs);
-            return Task.FromResult(ToolResult.Ok("written from outside", Room(ctx)) with { FromOutside = true });
-        }
-    }
-
-    /// <summary>
     /// Write, and always asks first, for the speaker's own things (or, with <see cref="RoomTarget"/>, the room's): its standing key names
     /// the account it would act on (<see cref="Using"/>, which a test changes, as reconnecting another account would; an empty account
     /// names no standing key at all). Its turn key does not name the account, so between a card and that card's own grant only the
@@ -374,6 +337,17 @@ public sealed class TestTools
 
         public static string StandingKeyFor(string account) => $"test-account:{account}";
 
+        private string AccountFor(ToolCall call)
+        {
+            if (string.IsNullOrWhiteSpace(call.ArgumentsJson)) return Using;
+            using var doc = JsonDocument.Parse(call.ArgumentsJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("account", out var prop)
+                && prop.ValueKind == JsonValueKind.String
+                ? prop.GetString() ?? Using
+                : Using;
+        }
+
         public void Reset()
         {
             Using = "account-a";
@@ -384,7 +358,7 @@ public sealed class TestTools
 
         public override Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
-            var account = Using;
+            var account = AccountFor(call);
             var need = new ApprovalNeed($"account_tool acts on {account}.", RoomTarget ? Scope.Room(ctx.Room) : Scope.Person(ctx.Speaker))
             {
                 TurnKey = TurnKey,
@@ -398,8 +372,9 @@ public sealed class TestTools
 
         public override Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
         {
-            RanOn.Enqueue(Using);
-            return Task.FromResult(ToolResult.Ok($"acted on {Using}", Room(ctx)));
+            var account = AccountFor(call);
+            RanOn.Enqueue(account);
+            return Task.FromResult(ToolResult.Ok($"acted on {account}", Room(ctx)));
         }
     }
 

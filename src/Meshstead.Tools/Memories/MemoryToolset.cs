@@ -49,10 +49,6 @@ internal static class MemoryToolset
         }
     }
 
-    /// <summary>A change to memory after the turn read something from outside is the speaker's to allow: a page must not write it.</summary>
-    public static ApprovalNeed? AfterOutside(TurnContext ctx, IServiceProvider services, string reason) =>
-        services.GetRequiredService<ToolCallScope>().ReadOutside ? new ApprovalNeed(reason, Scope.Person(ctx.Speaker)) : null;
-
     /// <summary>A scheduled job reads memory and never changes it.</summary>
     public static bool ByJob(TurnContext ctx) => Initiators.ByJob(ctx.InitiatedBy);
 
@@ -70,8 +66,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        Task.FromResult(Refusal(call, ctx) is { } refusal ? ApprovalNeed.Fails(refusal)
-            : MemoryToolset.AfterOutside(ctx, services, $"Remember this? “{MemoryStore.Line(MemoryToolset.Text(call, "text")!)}”"));
+        Task.FromResult(Refusal(call, ctx) is { } refusal ? ApprovalNeed.Fails(refusal) : null);
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -155,7 +150,7 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
         Task.FromResult(MemoryToolset.ByJob(ctx) ? ApprovalNeed.Fails(MemoryToolset.NotInAJob)
             : !Guid.TryParse(MemoryToolset.Text(call, "id"), out _) ? ApprovalNeed.Fails("Give the memory's id in \"id\".")
-            : MemoryToolset.AfterOutside(ctx, services, "Forget one thing that was remembered?"));
+            : null);
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {

@@ -41,26 +41,12 @@ public sealed class ConversationThread
     public List<QueuedTurn> Waiting { get; set; } = [];
     /// <summary>The input size of each agent's latest model call, by agent id; compaction forgets them.</summary>
     public Dictionary<string, long> LastInputTokens { get; set; } = [];
-    /// <summary>
-    /// When the chat first recorded outside content: a result from outside (<see cref="ToolCallCompleted.Outside"/>), or a job's post
-    /// that is not a trigger. Set once and never cleared, not by compaction nor by anything else; a new chat starts clean. Null on a
-    /// snapshot stored before it was kept (which <see cref="OutsideTracked"/> then reads as marked).
-    /// </summary>
-    public DateTimeOffset? ReadOutsideAt { get; set; }
-    /// <summary>The chat was started keeping its mark (<see cref="ThreadStarted.OutsideTracked"/>); false on a chat, or a snapshot, from before.</summary>
-    public bool OutsideTracked { get; set; }
 
     /// <summary>Whether messages posted in this chat are currently off the record (<see cref="RecordingChanged"/>).</summary>
     public bool OffRecord { get; set; }
 
     /// <summary>When the first off-record message was posted in this chat; null when none has been.</summary>
     public DateTimeOffset? FirstOffRecordAt { get; set; }
-
-    /// <summary>
-    /// The chat has read outside content: a result from outside, or a job's post that is not a trigger, recorded in it; or it was
-    /// started before this was kept. Never cleared; a new chat starts clean. The one definition of the chat's mark.
-    /// </summary>
-    public bool ReadOutside => ReadOutsideAt is not null || !OutsideTracked;
 
     /// <summary>
     /// The one stop rule: <paramref name="turn"/> is a listening (Optional) turn whose agent a person sent away: the agent is in
@@ -90,7 +76,6 @@ public sealed class ConversationThread
         Title = e.Data.Title,
         StartedAt = e.Timestamp,
         StartedBy = e.Data.StartedBy,
-        OutsideTracked = e.Data.OutsideTracked,
     };
 
     public void Apply(ThreadClosed e)
@@ -140,12 +125,6 @@ public sealed class ConversationThread
 
     public void Apply(ThreadCompacted e) => LastInputTokens.Clear();
 
-    /// <summary>A result from outside marks the chat, the first time only (<see cref="ReadOutsideAt"/>).</summary>
-    public void Apply(ToolCallCompleted e)
-    {
-        if (e.Outside) ReadOutsideAt ??= e.At;
-    }
-
     public void Apply(ApprovalRequested e) =>
         PendingApprovals[TurnStepRecord.CallKey(e.TurnId, e.CallId)] = PendingApproval.From(e);
 
@@ -183,14 +162,11 @@ public sealed class ConversationThread
 
     /// <summary>
     /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person
-    /// spoke, and no listening agent did. A job's post that is not its trigger (an output post, a notice, or one whose part is missing:
-    /// when in doubt it is outside) marks the chat (<see cref="ReadOutsideAt"/>); a trigger is its owner's own instruction (confirmed on
-    /// the card, or written from their own words in a clean private chat).
+    /// spoke, and no listening agent did.
     /// </summary>
     public void Apply(MessagePosted e)
     {
         if (e.OffRecord) FirstOffRecordAt ??= e.At;
-        if (e.AuthorKind == AuthorKind.Job && e.Job?.Part != JobPart.Trigger) ReadOutsideAt ??= e.At;
         if (e.AuthorKind == AuthorKind.Job) return;
         if (e.AuthorKind == AuthorKind.Person)
         {
@@ -235,8 +211,6 @@ public sealed class PendingApproval
     public string Reason { get; set; } = "";
     public DateTimeOffset RequestedAt { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }
-    /// <summary>The call's addresses the turn had seen (<see cref="ApprovalRequested.SeenUrls"/>); null before Task 17.</summary>
-    public List<string>? SeenUrls { get; set; }
     /// <summary>What "allow for this turn" would cover (<see cref="ApprovalRequested.TurnKey"/>); null: the card does not offer it.</summary>
     public string? TurnKey { get; set; }
     /// <summary>What "always allow" would cover (<see cref="ApprovalRequested.StandingKey"/>); null: the card does not offer it.</summary>
@@ -245,11 +219,6 @@ public sealed class PendingApproval
     public string? StandingLabel { get; set; }
     /// <summary>What "allow for this turn" covers, in words (<see cref="ApprovalRequested.TurnLabel"/>); null: the card does not offer it.</summary>
     public string? TurnLabel { get; set; }
-    /// <summary>
-    /// Whether the call's turn had read content from outside when it asked (<see cref="ApprovalRequested.ReadOutside"/>); its grant is sent
-    /// with it. Null before it was kept, which the grant reads as read.
-    /// </summary>
-    public bool? ReadOutside { get; set; }
 
     /// <summary>The pending approval an <see cref="ApprovalRequested"/> describes.</summary>
     public static PendingApproval From(ApprovalRequested e) => new()
@@ -266,12 +235,10 @@ public sealed class PendingApproval
         Reason = e.Reason,
         RequestedAt = e.At,
         ExpiresAt = e.ExpiresAt,
-        SeenUrls = e.SeenUrls is null ? null : [.. e.SeenUrls],
         TurnKey = e.TurnKey,
         StandingKey = e.StandingKey,
         StandingLabel = e.StandingLabel,
         TurnLabel = e.TurnLabel,
-        ReadOutside = e.ReadOutside,
     };
 }
 

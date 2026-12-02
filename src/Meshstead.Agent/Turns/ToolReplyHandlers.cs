@@ -26,7 +26,7 @@ public static class ToolExecutedHandler
     {
         var now = clock.GetUtcNow();
         var completed = new ToolCallCompleted(msg.TurnId, msg.Step, msg.CallId, msg.Outcome, msg.Content, msg.Scope,
-            [.. msg.SharedWith], msg.Truncated, now, msg.Outside);
+            [.. msg.SharedWith], msg.Truncated, now);
         await ToolReplies.CompleteAsync(msg.ThreadId, msg.TurnId, msg.Step, msg.CallId, _ => completed, store, writer, notifier, clock, logger, ct,
             PartsOf(msg, now));
     }

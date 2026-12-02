@@ -57,12 +57,11 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
     private async Task<string> LoopAsync(Run run, CancellationToken ct)
     {
         var (found, context) = (run.Found, run.Context);
-        var (thread, use) = (found.Thread, found.Use);
+        var use = found.Use;
         // The first entry of the agent's chain not being passed over runs the whole review. Neither a failed call nor a provider that can't
         // be used moves it inside its run (several calls, low stakes): it is passed over for a while, and the next review picks the backup.
         var agent = found.Agent.On(ProviderChain.Pick(found.Agent, 0, skips).Entry);
         run.Entry = agent;
-        var shared = use.PrivatePerson is null;
 
         var held = await HeldAsync(ct);
 
@@ -71,19 +70,16 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         Dictionary<string, string> agents;
         await using (var q = store.QuerySession())
         {
-            index = await SkillStore.ReviewIndexAsync(q, use, found.Org, withoutOutside: shared, ct);
+            index = await SkillStore.ReviewIndexAsync(q, use, found.Org, ct);
             people = (await q.Query<Person>().Where(p => p.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(p => p.Id, p => p.DisplayName);
             agents = (await q.Query<AgentDefinition>().Where(a => a.OrgId == use.Org.Value).ToListAsync(ct)).ToDictionary(a => a.Id, a => a.DisplayName);
         }
-        // A description kept from outside is read with the list, so it marks what is written as the conversation's own mark does.
-        run.FromOutside = !shared && (thread.ReadOutside || index.FromOutside);
-
         // What the fixed text and the list of skills take: the conversation has what is left of half the prompt, and the rest is for the calls.
         var empty = SkillReviewPrompt.Build(agent.DisplayName, index.Lines, "").Sum(m => m.Text.Length);
         // Four characters to a token, as CompactionInput counts.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         var transcript = SkillReviewTranscript.Build(context.Messages, context.Steps, agent.Id, found.Room.People.ToHashSet(), Author,
-            catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, found.OutsideFrom, run.Claim.UpToVersion,
+            catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal), held, run.Claim.UpToVersion,
             (int)Math.Min(Math.Min(MaxTranscriptChars, window / 2L * 4), Math.Max(MinTranscriptChars, MaxPromptChars / 2 - empty)),
             found.OffRecordFrom);
         run.Citable = transcript.Citable;
@@ -140,7 +136,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
             size += asked.Sum(c => DecideNextHandler.ArgumentsJson(c).Length) + response.Text.Length;
             foreach (var c in asked)
             {
-                if (await AnswerAsync(run, c, held, shared, ct) is not { } answer) return SkillReview.Stopped;
+                if (await AnswerAsync(run, c, held, ct) is not { } answer) return SkillReview.Stopped;
                 prompt.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(c.CallId, answer)]));
                 size += answer.Length;
             }
@@ -156,7 +152,7 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
     }
 
     /// <summary>One call's answer, or null when the conversation is no longer the one being reviewed.</summary>
-    private async Task<string?> AnswerAsync(Run run, FunctionCallContent call, IReadOnlyList<string> held, bool shared, CancellationToken ct)
+    private async Task<string?> AnswerAsync(Run run, FunctionCallContent call, IReadOnlyList<string> held, CancellationToken ct)
     {
         if (call.Name is not (SkillTools.View or SkillTools.Manage)) return SkillCopy.NoSuchTool(PromptBuilder.OneLine(call.Name));
         var arguments = DecideNextHandler.ArgumentsJson(call);
@@ -168,17 +164,12 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         var skills = scope.ServiceProvider.GetRequiredService<SkillStore>();
         if (call.Name == SkillTools.View)
         {
-            var read = await SkillCommands.ViewAsync(skills, run.Found.Use, arguments, ct, withoutOutside: shared);
-            if (read.Ok)
-            {
-                run.Viewed[name] = read.Version;
-                run.FromOutside |= read.FromOutside;
-            }
+            var read = await SkillCommands.ViewAsync(skills, run.Found.Use, arguments, ct);
+            if (read.Ok) run.Viewed[name] = read.Version;
             return read.Text;
         }
 
         if (run.Changes >= SkillLimits.ReviewWrites) return SkillCopy.EnoughChanges;
-        if (run.FromOutside && SkillCommands.IsDelete(arguments)) return SkillCopy.NoDeleteAfterOutside;
         Guid? expected = null;
         if (!SkillCommands.IsCreate(arguments))
         {
@@ -187,9 +178,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         }
         var cited = evidence.Where(run.Citable.ContainsKey).Distinct().ToList();
         var write = new SkillWrite(run.Found.Use, SkillAuthor.Reviewer, Person: null, new ThreadId(run.Found.Thread.Id), Turn: null, SecretForms.ScrubText(call.CallId, held),
-            ReadOutside: false,
             cited.Count > 0 ? SkillEvidence.PersonCorrection : SkillEvidence.AgentConclusion, [.. cited.Select(n => run.Citable[n].Id)],
-            run.FromOutside, expected);
+            expected);
         var answer = await SkillCommands.ManageAsync(skills, write, arguments, ct);
         if (!answer.Ok) return answer.Text;
         run.Changes++;
@@ -294,7 +284,6 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         public long UpToVersion { get; set; } = claim.UpToVersion;
         /// <summary>The version of each skill as this review last read or wrote it, by name.</summary>
         public Dictionary<string, Guid?> Viewed { get; } = new(StringComparer.Ordinal);
-        public bool FromOutside { get; set; }
         /// <summary>The agent as its chain's entry this review runs on: the provider and model its calls are recorded with.</summary>
         public AgentDefinition? Entry { get; set; }
         public int Changes { get; set; }

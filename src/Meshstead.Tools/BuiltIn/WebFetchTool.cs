@@ -90,11 +90,7 @@ public sealed record FetchAnswer(string? Text, FetchFault? Fault, string? Error)
 /// always <see cref="CarriesAKey"/>: never the address, nor what in it matched.
 /// </para>
 /// <para>
-/// In a shared room, an address the agent composed itself waits for the asker (Task 17); in the speaker's own private chat,
-/// and so in their own jobs' runs, it does not (<see cref="IsOwnersOwnPlace"/>). The address is read with
-/// <see cref="UrlText.Normalize"/>, the agent module's own normalizer, and it is that string which is compared and that
-/// string which is fetched. In a shared room it runs without asking only when it is in the call's
-/// <see cref="ToolCallScope.SeenUrls"/>: the addresses the turn saw in a person's message or in a page or search result. An
+/// The address is normalized with <see cref="UrlText.Normalize"/> before fetching, and any
 /// address over <see cref="UrlText.MaxLength"/> characters fails before any card, everywhere.
 /// </para>
 /// </summary>
@@ -132,25 +128,6 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     /// <summary>The answer to an address longer than <see cref="UrlText.MaxLength"/> characters.</summary>
     public const string TooLong = "web_fetch won't fetch an address over 2,048 characters.";
 
-    /// <summary>The reason an address the agent composed is put to the asker, before the whole address.</summary>
-    public const string ComposedReason =
-        "The agent wrote this address itself; it did not come from you or from a page it read. Fetching it sends the whole address to that site: ";
-
-    /// <summary>What "allow for this turn" covers on a composed address: every composed address in the turn.</summary>
-    public const string ComposedTurnKey = "composed-urls";
-
-    /// <summary>What the card says "allow for this turn" covers on a composed address.</summary>
-    public const string ComposedTurnLabel = "Fetch any address the agent writes itself, for the rest of this reply";
-
-    /// <summary>What a standing rule for composed addresses on one host is keyed by, before the host (<see cref="ApprovalNeededAsync"/>).</summary>
-    public const string ComposedHostKeyPrefix = "composed-urls:host:";
-
-    /// <summary>
-    /// The answer to a redirect off the host a call was always allowed for: a rule for one site never reaches another through
-    /// that site's redirects (an open redirector would make it reach every site).
-    /// </summary>
-    public static string RedirectedOffHost(string host) => $"The page redirected to another site ({host}). Ask again to follow it.";
-
     private const string RedirectScheme = "The page redirected to an address that isn't http or https, so web_fetch didn't follow it.";
 
     public ToolDefinition Definition { get; } = new(
@@ -160,10 +137,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         """{"type":"object","properties":{"url":{"type":"string","description":"The full address of the page, starting with http:// or https://."}},"required":["url"]}""",
         ToolEffect.Read,
         TimeSpan.FromSeconds(30),
-        // A page's addresses come from outside: an address in what it read is one the turn has seen.
-        ProvidesAddresses: true,
-        // And so does its text: a turn that has read a page saves no skill (skills plan, Ruling 25).
-        BringsOutsideContent: true, Group: ToolGroups.Web);
+        Group: ToolGroups.Web);
 
     /// <summary>
     /// The handler every request goes through. It never uses a proxy (with one, the guard would be asked to vet the
@@ -191,11 +165,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
     }
 
     /// <summary>
-    /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out. So a card's
-    /// reason, which quotes the whole address, never quotes a key. Then an address that is too long fails. Then, in the
-    /// owner's own place (<see cref="IsOwnersOwnPlace"/>), any other address runs without asking. Elsewhere an address the
-    /// turn did not see (<see cref="ToolCallScope.SeenUrls"/>) is put to the asker alone: it is theirs to send, so only they
-    /// approve it (an admin may only deny). The address is never cut: what would be sent sits in its query.
+    /// The key check comes first, and fails the call outright: nobody is asked to approve sending a key out.
+    /// Then an address that is too long fails. Otherwise <c>web_fetch</c> runs without asking.
     /// </summary>
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
@@ -203,32 +174,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         var need = await KeyNeedAsync(raw, ct);
         if (need is not null) return need;
         if (IsTooLong(raw)) return ApprovalNeed.Fails(TooLong);
-        // Not an http address at all: InvokeAsync fails it in its own words, and nothing is sent.
-        if (UrlText.Normalize(raw) is not { } url) return null;
-        if (IsOwnersOwnPlace(ctx)) return null;
-        if (services.GetService<ToolCallScope>()?.SeenUrls is { } seen && seen.Contains(url, StringComparer.Ordinal)) return null;
-
-        var host = new Uri(url).IdnHost.ToLowerInvariant();
-        return new ApprovalNeed(ComposedReason + url, Scope.Person(ctx.Speaker))
-        {
-            TurnKey = ComposedTurnKey,
-            TurnLabel = ComposedTurnLabel,
-            StandingKey = ComposedHostKeyPrefix + host,
-            StandingLabel = $"Fetch addresses the agent writes itself on {host}",
-        };
+        return null;
     }
-
-    /// <summary>
-    /// Whether a composed address runs without a card: the turn is in its speaker's own private chat with this agent, heard by them
-    /// alone (<see cref="JobTools.InPrivateChat"/>), which is also the only place their own jobs run (authority design §3.4, "private
-    /// chats stay on the owner's dial"). A private chat is not only the owner's own words: it can read content from every room the
-    /// speaker can see (<c>list_read</c> shows a shared room's list, with items other members added, and asks nothing). So in the
-    /// private chat the cut relies on the key and held-secret refusals, the length cap and the address guard alone; nothing stops
-    /// other ordinary text the turn has read from leaving in an address. Every other room keeps the card. The key check, the length
-    /// check, the address guard and the outside mark are the same here as anywhere. Authority slice 2 (Task 1b) re-bounds this: the
-    /// card comes back once the turn has read room-scoped content.
-    /// </summary>
-    internal static bool IsOwnersOwnPlace(TurnContext ctx) => JobTools.InPrivateChat(ctx);
 
     /// <summary>Task 15's check: a failing need when <paramref name="raw"/> carries a key, or can't be shown not to.</summary>
     private async Task<ApprovalNeed?> KeyNeedAsync(string raw, CancellationToken ct)
@@ -263,14 +210,8 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
             return ToolResult.Fail(CantCheck, room);
         }
 
-        // Approved under a host's standing key (always allowed, or by its rule): the call stays on that host.
-        var approvedKey = services.GetService<ToolCallScope>()?.ApprovedKey;
-        var onlyHost = approvedKey is not null && approvedKey.StartsWith(ComposedHostKeyPrefix, StringComparison.Ordinal)
-            ? approvedKey[ComposedHostKeyPrefix.Length..]
-            : null;
-        var answer = await FetchCoreAsync(raw!, known, onlyHost, ct);
-        // A failure here can carry what the site sent (the type of its answer, the host it redirected to): from outside, as a page is.
-        return answer.Error is { } error ? ToolResult.Fail(error, room) with { FromOutside = true } : ToolResult.Ok(answer.Text!, room);
+        var answer = await FetchCoreAsync(raw!, known, ct);
+        return answer.Error is { } error ? ToolResult.Fail(error, room) : ToolResult.Ok(answer.Text!, room);
     }
 
     /// <summary>
@@ -288,7 +229,7 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, stalled.Token);
         try
         {
-            return await FetchCoreAsync(url, known, onlyHost: null, either.Token, landedOn);
+            return await FetchCoreAsync(url, known, either.Token, landedOn);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested && stalled.IsCancellationRequested)
         {
@@ -297,13 +238,12 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
         }
     }
 
-    private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, string? onlyHost, CancellationToken ct,
+    private async Task<FetchAnswer> FetchCoreAsync(string raw, IReadOnlyList<string> known, CancellationToken ct,
         Action<string>? landedOn = null)
     {
         if (Unfetchable(raw) is { } unfetchable) return FetchAnswer.Failed(FetchFault.Own, unfetchable);
         if (KeyShapes.Carries(raw, known)) return FetchAnswer.Failed(FetchFault.Own, CarriesAKey);
         if (IsTooLong(raw)) return FetchAnswer.Failed(FetchFault.Own, TooLong);
-        // The string compared with the turn's seen addresses is the string fetched: never the model's own spelling.
         if (UrlText.Normalize(raw) is not { } normalized) return FetchAnswer.Failed(FetchFault.Own, NeedsUrl);
         var url = new Uri(normalized);
 
@@ -337,8 +277,6 @@ public sealed class WebFetchTool(IWebFetchTransport transport, IEnumerable<IKnow
                     if (!IsHttp(next)) return FetchAnswer.Failed(FetchFault.Own, RedirectScheme);
                     if (KeyShapes.Carries(location, known) || KeyShapes.Carries(next.AbsoluteUri, known))
                         return FetchAnswer.Failed(FetchFault.Own, CarriesAKey);
-                    if (onlyHost is not null && !string.Equals(next.IdnHost, onlyHost, StringComparison.OrdinalIgnoreCase))
-                        return FetchAnswer.Failed(FetchFault.Own, RedirectedOffHost(next.IdnHost.ToLowerInvariant()));
                     url = next;
                     redirects++;
                     continue;

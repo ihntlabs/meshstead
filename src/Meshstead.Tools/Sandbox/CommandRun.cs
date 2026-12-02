@@ -184,9 +184,6 @@ internal static class CommandRun
     /// resolver: the speaker's own authority, never a model argument), and the run request carries their non-secret descriptors
     /// (<see cref="EgressWindow.GitTransports"/>): the sandbox turns them into the command's fixed Git environment, and the
     /// credential itself stays in core memory, attached to allowlisted requests by the broker alone.
-    /// A command does not set <see cref="ToolResult.FromOutside"/> for the connections it made (one-workspace plan, Cut 4), in a private
-    /// chat or a shared room: the org's one switch is the owner's dial for both (owner ruling, 2026-11-18). The store mark (a workspace
-    /// a marked chat wrote, authority slice 2 Task 1b) still applies to commands.
     /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,

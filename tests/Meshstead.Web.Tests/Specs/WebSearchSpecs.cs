@@ -69,8 +69,8 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // When a search call for the org's private chat arrives
         await WhenReceived(SearchCallInThePrivateChat(Query));
 
-        // Then the search says it is not set up, and has read nothing from outside
-        TheCallAnswers($"Failed: {NotSetUp} (outside: False)");
+        // Then the search says it is not set up
+        TheCallAnswers($"Failed: {NotSetUp}");
         // And nothing was sent anywhere
         NoRequestReachedASearchService();
     }
@@ -141,48 +141,6 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         // Then the first step was not offered web_search, and the next one was
         await TheSettingWasSavedDuringTheFirstStep();
         TheModelWasOffered(["call 1: web_fetch, no web_search", "call 2: web_fetch, web_search"]);
-    }
-
-    // ---------------------------------------------------------------- What a search means for the rest of the turn
-
-    /// <summary>
-    /// Only a search that succeeded has read outside content: its answer is marked, the chat is marked at it (and never cleared), and a
-    /// job set up later in the same reply waits on its card ("look it up, then do that every morning": one card). A search that read
-    /// nothing marks nothing, so the same job is set up at once, as in any chat that read nothing: one tried while search was not set up (the tool is not offered, and a call of it is refused before anything runs),
-    /// a query refused for carrying a key, and one whose service did not answer. Each row says what it arranges and what it expects,
-    /// down to how many requests reached the service.
-    /// </summary>
-    [BobcatTheory]
-    [BobcatExamples("""
-        | setUp | serviceDown | queryCarriesAKey | outcome   | requests | marked |
-        | true  | false       | false            | Succeeded | 1        | true   |
-        | false | false       | false            | Refused   | 0        | false  |
-        | true  | false       | true             | Failed    | 0        | false  |
-        | true  | true        | false            | Failed    | 1        | false  |
-        """)]
-    public async Task only_a_search_that_succeeded_marks_the_chat_and_the_reply_as_having_read_outside_content(
-        bool setUp, bool serviceDown, bool queryCarriesAKey, ToolOutcome outcome, int requests, bool marked)
-    {
-        // Given an org whose agent may search, with the search set up or not, and its service up or down
-        await AnOrgWhoseAgentMaySearch();
-        if (setUp) await TheOrgSearchesWithBrave();
-        if (serviceDown) TheSearchServiceIsDown();
-        // And the agent will search, then set up a job in the same reply
-        TheAgentWillSearchFor(queryCarriesAKey ? KeyShapedQuery : Query);
-        TheAgentWillThenSetUpAJob();
-        // And a private chat that has read nothing from outside
-        await TheChatHasReadNothingFromOutside();
-
-        // When the admin asks the agent in their private chat
-        await TheAdminAsksInTheirPrivateChat("Look it up and set up a daily search.");
-
-        // Then the search's answer is marked as from outside only when it succeeded, and so is the chat, at that answer
-        await TheSearchAnswersMarked(outcome, marked);
-        await TheChatIsMarkedAtTheSearchsAnswerOnlyWhen(marked);
-        // And the job in the same reply is asked on its card after a search that succeeded, and set up at once otherwise
-        await TheJobIsAskedOnItsCardOrSetUpAtOnce(carded: marked);
-        // And as many requests reached the search service as the answer needed
-        TheSearchServiceWasAsked(requests);
     }
 
     // ---------------------------------------------------------------- Jobs
@@ -264,13 +222,6 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         F.Model.Reply = _ => "all done";
     }
 
-    [Given("the agent will then set up a daily job")]
-    public void TheAgentWillThenSetUpAJob() =>
-        F.Model.Script(new FakeStep(Calls: [new FakeCall("c2", JobTools.Manage, JsonSerializer.Serialize(new
-        {
-            action = "create", name = "Deals", cron = "0 8 * * *", once = (string?)null, instruction = "Search for graphics card deals.",
-        }))]));
-
     [Given("the agent will answer with no tool")]
     public void TheAgentWillAnswerPlainly() => F.Model.Reply = _ => "all done";
 
@@ -279,14 +230,6 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         F.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "write_tool", "{}")]));
         F.Model.Reply = _ => "all done";
-    }
-
-    [Given("the private chat has read nothing from outside")]
-    public async Task TheChatHasReadNothingFromOutside()
-    {
-        var chat = await ChatAsync(_people.PJThread);
-        ClaimEqual("outside tracked", chat.OutsideTracked, true);
-        ClaimEqual<DateTimeOffset?>("read outside at", chat.ReadOutsideAt, null);
     }
 
     [Given("a daily job of the admin's, with the agent, due now")]
@@ -324,52 +267,11 @@ public class WebSearchSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         ThenExactly("tool answers", answers.Select(a => $"{a.CallId} {a.Outcome}: {a.Content}"), answer);
     }
 
-    /// <summary>The answer the last message act cascaded, as "outcome: content (outside: true or false)".</summary>
+    /// <summary>The answer the last message act cascaded, as "outcome: content".</summary>
     [Then("the call answers {answer}")]
     public void TheCallAnswers(string answer) =>
         ThenExactly("tool answers", LastAct.Session!.Sent.AllMessages().Concat(LastAct.Session.NoRoutes.AllMessages())
-            .OfType<ToolExecuted>().Distinct().Select(a => $"{a.Outcome}: {a.Content} (outside: {a.Outside})"), answer);
-
-    [Then("the search answers {outcome}, marked as from outside: {marked}")]
-    public async Task TheSearchAnswersMarked(ToolOutcome outcome, bool marked)
-    {
-        var answers = await AnswersAsync();
-        ThenExactly("search answers", answers.Where(a => a.CallId == "c1").Select(a => $"{a.Outcome} outside: {a.Outside}"),
-            $"{outcome} outside: {marked}");
-    }
-
-    [Then("the private chat is marked at the search's answer only when {marked}")]
-    public async Task TheChatIsMarkedAtTheSearchsAnswerOnlyWhen(bool marked)
-    {
-        var search = (await AnswersAsync()).Where(a => a.CallId == "c1").ToList();
-        Claim(search.Count == 1, $"the chat holds one search answer; it holds {search.Count}");
-        if (search.Count == 1)
-            ClaimEqual("read outside at", (await ChatAsync(_people.PJThread)).ReadOutsideAt, marked ? search[0].At : (DateTimeOffset?)null);
-    }
-
-    /// <summary>Carded: the create waits on its owner's card, and nothing is stored. Otherwise: it is stored at once, with its notice.</summary>
-    [Then("the job in the same reply is asked on its card: {carded}, else set up at once")]
-    public async Task TheJobIsAskedOnItsCardOrSetUpAtOnce(bool carded)
-    {
-        var events = await F.ThreadEventsAsync(_people.PJThread);
-        var cards = events.OfType<ApprovalRequested>().Select(a => $"{a.Tool} {a.CallId} for {(a.Owner == _people.Jeff ? "the admin" : a.Owner)}");
-        var job = events.OfType<ToolCallCompleted>().Where(c => c.CallId == "c2")
-            .Select(c => $"{c.Outcome}, with the notice: {c.Content.EndsWith(SetUpNotice, StringComparison.Ordinal)}");
-        await using var q = F.Query();
-        var jobs = (await q.Query<Job>().ToListAsync()).Select(j => j.Name);
-        if (carded)
-        {
-            ThenExactly("cards", cards, $"{JobTools.Manage} c2 for the admin");
-            ThenNone("job answers", job);
-            ThenNone("jobs", jobs);
-        }
-        else
-        {
-            ThenExactly("job answers", job, "Succeeded, with the notice: True");
-            ThenNone("cards", cards);
-            ThenExactly("jobs", jobs, "Deals");
-        }
-    }
+            .OfType<ToolExecuted>().Distinct().Select(a => $"{a.Outcome}: {a.Content}"), answer);
 
     /// <summary>Each model call, in order, as whether it was offered web_fetch (the control) and web_search.</summary>
     [Then("the model was offered {offers}")]

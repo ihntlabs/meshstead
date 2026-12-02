@@ -153,14 +153,11 @@ public static class DecideNextHandler
         if (gated && cmd.Step == 1)
         {
             // A gated job's first step is decided here, with no model call (scheduling design §4 step 2): one call of job_check, which
-            // returns what the check found as a tool's result, from outside. The prompt is not read, so the step read nothing and costs
-            // nothing (no usage, so no provider call is recorded). The call is sent and answered as any read call is, but no model made
-            // it, so later prompts show this step as context, not as a call (JobTools.IsCheckStep, PromptBuilder). Its read-outside
-            // and seen addresses are empty because this step's prompt is never built: they matter only to a call that
-            // asks first or writes, and job_check (Read, no approval) does neither; step 2 works them out from everything, this result included.
+            // returns what the check found as a tool's result. The prompt is not read, so the step read nothing and costs
+            // nothing (no usage, so no provider call is recorded).
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text: null, unposted: null, reasoning: null, encrypted: null,
                 [new FunctionCallContent(JobTools.CheckCallId, JobTools.Check, new Dictionary<string, object?>())], cutOff: false, offered, agent,
-                usage: null, readOutside: false, chatReadOutside: false, seenUrls: new HashSet<string>(), secrets,
+                usage: null, secrets,
                 clock.GetUtcNow(), Live, writer, notifier, settings, logger, ct, FailAsync, optional, resultCap: null);
             return;
         }
@@ -210,11 +207,6 @@ public static class DecideNextHandler
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
         TokenUsage? usage = null;
-        // Whether this turn's own steps hold a result that came from outside, or its history holds a job's message
-        // that is not the speaker's own instruction (ToolSends.ReadOutside): its skill saves then wait for the speaker's card.
-        var readOutside = false;
-        // Every address the prompt shows as coming from a person or from outside: a call's own are checked against it.
-        IReadOnlySet<string> seenUrls = new HashSet<string>();
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) is passed over for a while, and the step moves to the next entry; with none, it fails the turn with the
         // factory's own sentence. Any other failure here propagates, as a failed load does.
@@ -243,15 +235,11 @@ public static class DecideNextHandler
         // say is the assumed window, never an error.
         var window = await windows.WindowAsync(agent, providers, compaction.AssumedWindow, ct);
         long? lastInput;
-        // Whether the chat has ever read outside content (ConversationThread.ReadOutside, the chat's one mark), as a job_manage call is sent
-        // (ToolSends.ReadOutsideFor). A chat that can't be read here reads as marked: the failure is closed.
-        bool chatReadOutside;
         bool chatOffRecord;
         await using (var q = store.QuerySession())
         {
             var chat = await q.LoadAsync<ConversationThread>(cmd.ThreadId, ct);
             lastInput = chat?.LastInputTokens.TryGetValue(agent.Id, out var counted) == true ? counted : null;
-            chatReadOutside = chat?.ReadOutside != false;
             chatOffRecord = chat?.OffRecord == true;
         }
 
@@ -301,9 +289,6 @@ public static class DecideNextHandler
                 (cardEntries, _) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
             }
-            readOutside = ToolSends.ReadOutside(context.Steps, ctx.Turn, history, ctx.Speaker);
-            // From exactly what the prompt holds, this turn's earlier steps included; never the summary.
-            seenUrls = UrlProvenance.Sources(history, steps, catalog, ctx.Speaker);
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked
             // tools that calls the always-offered artifact_read gets the tool blocks from its next step on (one cache miss),
@@ -494,7 +479,7 @@ public static class DecideNextHandler
         if (calls.Count > 0)
         {
             await DecideWithCallsAsync(cmd, ctx, record.TriggerMessageId, text, unposted, reasoningSource is null ? reasoning : null, encrypted, calls, cutOff, offered, agent, usage,
-                readOutside, chatReadOutside, seenUrls, secrets, now, Live, writer, notifier, settings, logger, ct,
+                secrets, now, Live, writer, notifier, settings, logger, ct,
                 FailAsync, optional, ResultCap.For(window));
             return;
         }
@@ -693,14 +678,13 @@ public static class DecideNextHandler
     /// or sent: the step, its open call, any approval card and every send of it hold the same scrubbed text, so what a
     /// person approves is what runs and no key reaches an envelope. A tool sees the marker where a key was (<c>web_fetch</c>
     /// refuses an address holding one as carrying a key). When the held secrets can't be listed, every call of the step is
-    /// refused with <see cref="SecretForms.NotChecked"/>: no tool runs on placeholders. Each call is sent with the addresses
-    /// in its (scrubbed) arguments that the turn had seen (<see cref="UrlProvenance"/>).
+    /// refused with <see cref="SecretForms.NotChecked"/>: no tool runs on placeholders.
     /// </para>
     /// </summary>
     private static async Task DecideWithCallsAsync(DecideNext cmd, TurnContext ctx, Guid inReplyTo, string? text, string? unposted, string? reasoning,
         (List<ReasoningItem> Items, string Source)? encrypted,
         List<FunctionCallContent> calls, bool cutOff, IReadOnlyList<ToolDefinition> offered, Meshstead.Agents.AgentDefinition agent, TokenUsage? usage,
-        bool readOutside, bool chatReadOutside, IReadOnlySet<string> seenUrls, IEnumerable<IKnownSecrets> secrets,
+        IEnumerable<IKnownSecrets> secrets,
         DateTimeOffset now, Func<TurnRecord?, bool> live, TurnWriter writer, ITurnNotifier notifier, TurnSettings settings,
         ILogger logger, CancellationToken ct, Func<string, TurnStepDecided?, Task> fail, bool optional, int? resultCap)
     {
@@ -772,8 +756,7 @@ public static class DecideNextHandler
                     // Sent scrubbed, as stored: what a person approves is what runs, and no envelope holds a key.
                     var args = stored[i].ArgumentsJson;
                     await ToolSends.SendAsync(w, new ExecuteTool(cmd.ThreadId, cmd.TurnId, cmd.Step,
-                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars,
-                        SeenUrls: UrlProvenance.Seen(args, seenUrls), ReadOutside: ToolSends.ReadOutsideFor(call.Tool, readOutside, chatReadOutside)),
+                        new ToolCall(call.CallId, call.Tool, args), wire, startBy, BudgetSeconds: call.BudgetSeconds, MaxResultChars: call.MaxResultChars),
                         ToolLimits.IsLong(tools[call.Tool]));
                     open.Add(new OpenCall { Step = cmd.Step, CallId = call.CallId, Tool = call.Tool, ArgumentsJson = stored[i].ArgumentsJson,
                         BudgetSeconds = call.BudgetSeconds });

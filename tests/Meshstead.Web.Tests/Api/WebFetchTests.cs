@@ -26,30 +26,10 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
 
     private TestWebFetch Net => f.WebFetch;
 
-    /// <summary>
-    /// A call, sent as the agent module would send one whose address the turn had seen (Task 17): every address in its
-    /// arguments is listed in <see cref="ExecuteTool.SeenUrls"/>, so these tests are about fetching, not about asking.
-    /// </summary>
     private ExecuteTool Call(string tool, string args) =>
         new(_thread, _turn, 1, new ToolCall("call_1", tool, args),
             new TurnContextWire(Guid.NewGuid(), _room, _thread, _jeff, [_jeff], "jules", _turn),
-            DateTimeOffset.UtcNow.AddMinutes(1), false, null, SeenUrls: Seen(args));
-
-    /// <summary>Every string in <paramref name="args"/> that normalizes as an address.</summary>
-    private static List<string> Seen(string args)
-    {
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(args);
-            return doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object ? []
-                : [.. doc.RootElement.EnumerateObject().Select(p => p.Value.ValueKind == System.Text.Json.JsonValueKind.String
-                    ? UrlText.Normalize(p.Value.GetString()) : null).OfType<string>()];
-        }
-        catch (System.Text.Json.JsonException)
-        {
-            return [];
-        }
-    }
+            DateTimeOffset.UtcNow.AddMinutes(1), false, null);
 
     private async Task<ToolExecuted> ExecutedAsync(ExecuteTool cmd)
     {
@@ -338,8 +318,6 @@ public class WebFetchTests(MeshsteadFixture f) : IAsyncLifetime
 
         reply.Outcome.ShouldBe(ToolOutcome.Failed);
         reply.Content.ShouldBe($"ok.example sent {contentType}, which isn't text, so web_fetch can't read it.");
-        // The type is the site's own word: a failure after the site answered is from outside.
-        reply.Outside.ShouldBeTrue();
     }
 
     [Fact]

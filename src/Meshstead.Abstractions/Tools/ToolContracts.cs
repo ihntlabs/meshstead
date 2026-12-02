@@ -7,19 +7,10 @@ public enum ToolOutcome { Succeeded, Failed, Refused, Denied }
 
 /// <summary>
 /// A tool as the model sees it. <see cref="ParametersSchema"/> is a JSON Schema object, as text.
-/// <see cref="ProvidesAddresses"/>: the tool brings addresses in from outside (a page it read, a search), so an address in
-/// what it returned counts as one the turn has seen (<c>UrlProvenance</c>). It is the only thing that makes a tool's results
-/// a source: a tool that only repeats what the model gave it never sets it.
-/// <see cref="BringsOutsideContent"/>: what the tool returns comes from outside the org (a web page, a search; later mail, a
-/// calendar, a plugin), so in a turn that has read one of its results, every later skill save of that turn asks its speaker first, on
-/// a card (skills plan, Rulings 25 and 32). A result of it that succeeded is from outside; a failure is the tool's own sentence, and
-/// read nothing, unless the tool says it carries outside words (<see cref="ToolResult.FromOutside"/>). An exception the tool throws is
-/// not the server's own sentence, so its answer is from outside too. A tool that sets <see cref="ProvidesAddresses"/> sets this too. A tool whose results come from the agent's own workspace or
-/// commands does not.
 /// <see cref="Group"/>: where it stands in an admin's list, and nothing else.
 /// </summary>
 public sealed record ToolDefinition(string Name, string Description, string ParametersSchema, ToolEffect Effect, TimeSpan Timeout,
-    bool ProvidesAddresses = false, bool BringsOutsideContent = false, string Group = ToolGroups.Other);
+    string Group = ToolGroups.Other);
 
 /// <summary>Where a tool stands in an admin's list (<see cref="ToolDefinition.Group"/>). A plugin may name one of its own.</summary>
 public static class ToolGroups
@@ -68,15 +59,6 @@ public sealed record ToolResult(ToolOutcome Outcome, string Content, Visibility 
     /// shows any: a failed one's files are deleted. Each one shown is for exactly who may see the result.
     /// </summary>
     public IReadOnlyList<ToolOutput> Outputs { get; init; } = [];
-
-    /// <summary>
-    /// This result came from outside the org although the tool does not always bring outside content
-    /// (<see cref="ToolDefinition.BringsOutsideContent"/>): a store a marked chat wrote; or it is a failure that carries a site's own words
-    /// (<c>web_fetch</c>: a type or a host the site sent). A tool sets it; it never unsets what the definition says. The chat that records
-    /// the result is marked as having read outside content. In milestone 1 a command (<c>terminal</c>, <c>execute_code</c>) does not set it
-    /// for the connections it made (one-workspace plan, Cut 4); the store mark still applies to commands (a workspace a marked chat wrote).
-    /// </summary>
-    public bool FromOutside { get; init; }
 
     public static ToolResult Ok(string content, Visibility visibility) => new(ToolOutcome.Succeeded, content, visibility);
     public static ToolResult Fail(string message, Visibility visibility) => new(ToolOutcome.Failed, message, visibility);

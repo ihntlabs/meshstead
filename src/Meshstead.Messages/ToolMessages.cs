@@ -25,22 +25,12 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 /// <see cref="BudgetSeconds"/> is the call's stored budget, copied from its open call by every send: the tool runs for at
 /// most that or its own timeout, whichever is shorter. A long tool's message from before budgets existed has none, and
 /// gets the default long budget, never the tool's full timeout.
-/// <see cref="SeenUrls"/> is the normalized addresses (<see cref="UrlText.Normalize"/>) in this call's arguments that the turn
-/// had seen: in a person's message, or in a result of a tool that <see cref="ToolDefinition.ProvidesAddresses"/> (Task 17).
-/// It fails closed: <c>web_fetch</c> runs without asking only for an address in it, and null (a message from before it
-/// existed) holds none.
 /// <see cref="ApprovedKey"/> is the key an approved call was widened under (Task 18): null for a call approved once, the need's
 /// <c>TurnKey</c> for "for this turn", and its <c>StandingKey</c> for "always". When set, the call is refused unless the need
 /// the tool finds again names that key. A message from before it existed reads it as null: approved once.
 /// <see cref="ApprovedMode"/> is the grant's mode (<c>ApprovalModes</c>) whenever <see cref="ApprovedKey"/> is set: it says which
 /// of the need's keys the call must still match (the turn key for "turn" and "turn-allowance", the standing key for "always"
 /// and "standing-rule"). A key with no mode, or a mode it doesn't know, is refused.
-/// <see cref="ReadOutside"/>: the turn's own steps hold a result marked from outside (<see cref="ToolExecuted.Outside"/>), or
-/// the prompt's history holds a job's message that is not the speaker's own instruction (an output post, a notice, or another
-/// person's trigger), so a skill write asks its speaker first outside their own private chat (skills plan, Rulings 25, 32 and 34) and a
-/// job waits on its card (scheduling §3). For <c>job_manage</c> it is also true when the chat has ever read outside content (the chat's mark,
-/// <c>ToolSends.ReadOutsideFor</c>). An approved call's send has no step records: it says what the card carries (<see cref="ToolApprovalNeeded.ReadOutside"/>), and true
-/// for a card from before that, the reading that fails closed. A message from before it existed reads it as false: not read.
 /// <see cref="MaxResultChars"/>: the most characters of this call's result the prompt may take, a share of the model's window
 /// (<c>ResultCap</c>); the tools module takes the smaller of it and its own cap, never the larger. Null (a message from before it
 /// existed, or a call stored before the cap was) is the tools module's own cap alone. The cap is stored with the call
@@ -53,7 +43,7 @@ public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Spea
 [MessageIdentity("meshstead.tool.execute.v1")]
 public sealed record ExecuteTool(Guid ThreadId, Guid TurnId, int Step, ToolCall Call, TurnContextWire Context, DateTimeOffset StartBy,
     bool Approved = false, string? ApprovedTarget = null, int? BudgetSeconds = null,
-    List<string>? SeenUrls = null, string? ApprovedKey = null, string? ApprovedMode = null, bool ReadOutside = false,
+    string? ApprovedKey = null, string? ApprovedMode = null,
     int? MaxResultChars = null, string? CardStandingKey = null);
 
 /// <summary>
@@ -66,35 +56,24 @@ public sealed record PartOutput(string PartId, string Kind, int KindVersion, str
 
 /// <summary>
 /// Tools → Agent: the call finished (or was refused). <see cref="Parts"/> is what the result shows in the chat besides its
-/// text, each for exactly this result's final visibility (its <see cref="Scope"/>, <see cref="Tags"/> and
+/// text, each for exactly this result's final visibility (its <see cref="Scope"/> and
 /// <see cref="SharedWith"/>). A message from before it existed reads it as null: no parts.
-/// <see cref="Outside"/>: the result came from outside the org, because it succeeded and its tool declares outside content
-/// (<c>ToolDefinition.BringsOutsideContent</c>) or the result says so (<c>ToolResult.FromOutside</c>); the chat that records it is
-/// marked (<c>ConversationThread.ReadOutsideAt</c>). False for an answer given before the tool ran, and for a failure that does not
-/// say it came from outside: those read nothing. A tool's thrown exception keeps its tool's mark. Stamped before a write's run stores
-/// its answer, so a redelivery answered from that run carries it too. A message, or a stored run, from before it existed reads it
-/// as false.
 /// </summary>
 [MessageIdentity("meshstead.tool.executed.v1")]
 public sealed record ToolExecuted(Guid ThreadId, Guid TurnId, int Step, string CallId, ToolOutcome Outcome, string Content,
-    string Scope, List<Guid> SharedWith, bool Truncated, List<PartOutput>? Parts = null,
-    bool Outside = false) : IThreadMessage;
+    string Scope, List<Guid> SharedWith, bool Truncated, List<PartOutput>? Parts = null) : IThreadMessage;
 
 /// <summary>
 /// Tools → Agent: the call did not run; it must be approved first. <see cref="Target"/> is a scope, as text.
-/// <see cref="SeenUrls"/> echoes the call's (<see cref="ExecuteTool.SeenUrls"/>), so that the approved call is sent with the
-/// same list and asks the same question; a message from before it existed reads it as null.
 /// <see cref="TurnKey"/>, <see cref="StandingKey"/> and <see cref="StandingLabel"/> are the need's (<c>ApprovalNeed</c>): what
 /// "allow for this turn" and "always allow" would cover. A message from before they existed reads them as null, so its card
 /// offers only "approve once" and "don't allow". <see cref="TurnLabel"/> is the need's words for what the turn would cover;
 /// null on a message from before it existed.
-/// <see cref="ReadOutside"/> echoes the call's (<see cref="ExecuteTool.ReadOutside"/>), so the card keeps it and its grant is sent with it;
-/// null on a message from before it existed, which the grant reads as read.
 /// </summary>
 [MessageIdentity("meshstead.tool.approval-needed.v1")]
 public sealed record ToolApprovalNeeded(Guid ThreadId, Guid TurnId, int Step, string CallId, string Reason, string Target,
-    List<string>? SeenUrls = null, string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null,
-    string? TurnLabel = null, bool? ReadOutside = null) : IThreadMessage;
+    string? TurnKey = null, string? StandingKey = null, string? StandingLabel = null,
+    string? TurnLabel = null) : IThreadMessage;
 
 /// <summary>
 /// Agent → Tools: the turn has ended (completed, failed or passed), so whatever it did to its workspace is done; measure whether
