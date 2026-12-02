@@ -2,7 +2,7 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 42 (`c191ce4c`, Channel contract + link codes + Telegram adapter, PR #260; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-c191ce4c.dump`). Test data on APPSVR2 is disposable.
+- **Live on APPSVR2:** Deploy 43 (`9644fc5d`, Channel contract + link codes + Telegram adapter fix, PR #260; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-9644fc5d.dump`). Test data on APPSVR2 is disposable.
 - **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), and Channel contract + link codes + Telegram adapter (PR #260).
 
 ## Cleanup Phases (Completed)
