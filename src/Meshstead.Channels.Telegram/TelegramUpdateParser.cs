@@ -19,11 +19,14 @@ public static class TelegramUpdateParser
         if (string.IsNullOrWhiteSpace(text)) return false;
 
         var receivedAt = msg.Date > 0 ? DateTimeOffset.FromUnixTimeSeconds(msg.Date) : now;
-        var replyTo = msg.ReplyToMessage is { MessageId: > 0 } reply
-            ? reply.MessageId.ToString(CultureInfo.InvariantCulture)
-            : null;
         var threadId = msg.MessageThreadId is { } tid and > 0
             ? tid.ToString(CultureInfo.InvariantCulture)
+            : null;
+        // Telegram attaches an implicit reply_to_message pointing to the topic's root message id
+        // on every ordinary post inside a topic; ignore that implicit pointer so it doesn't masquerade as a swipe-reply.
+        var replyTo = msg.ReplyToMessage is { MessageId: > 0 } reply
+            && (msg.MessageThreadId is not { } topicId || reply.MessageId != topicId)
+            ? reply.MessageId.ToString(CultureInfo.InvariantCulture)
             : null;
 
         message = new ChannelInboundMessage(

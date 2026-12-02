@@ -993,47 +993,43 @@ public sealed class ChannelInboundProcessor(
         await using var session = store.LightweightSession();
         var isDedicatedBot = !string.IsNullOrEmpty(msg.TargetAgentId);
 
-        // 1. Swipe-to-reply always wins and routes straight into that exact linked room/thread.
+        // 1. Swipe-to-reply routes straight into that exact linked room/thread when a turn message link exists;
+        // if the user replied to an unlinked bot confirmation/command message (e.g. room switcher), fall through to active context.
         if (!string.IsNullOrEmpty(msg.ReplyToExternalMessageId))
         {
             var spaceKey = isDedicatedBot ? $"{cfg.BotKey}:{msg.ExternalSpaceId}" : msg.ExternalSpaceId;
             var replyLinkId = ChannelIds.MessageLinkId(msg.ChannelId, spaceKey, msg.ReplyToExternalMessageId);
             var replyLink = await session.LoadAsync<ChannelMessageLink>(replyLinkId, ct);
-            if (replyLink is null || replyLink.OrgId != account.OrgId || replyLink.PersonId != person.Id)
+            if (replyLink is not null && replyLink.OrgId == account.OrgId && replyLink.PersonId == person.Id)
             {
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                    "That conversation is no longer linked here. Send a new message (without replying) to continue.",
-                    msg.ExternalMessageId, ct);
-                return null;
+                var batch = session.CreateBatchQuery();
+                var roomTask = batch.Load<Room>(replyLink.RoomId);
+                var threadTask = batch.Load<ConversationThread>(replyLink.ThreadId);
+                await batch.Execute(ct);
+
+                var replyRoom = await roomTask;
+                var replyThread = await threadTask;
+                if (replyRoom is null || replyRoom.OrgId != account.OrgId || replyRoom.Gone || replyRoom.Archived || !replyRoom.People.Contains(person.Id)
+                    || replyThread is null || replyThread.Closed || replyThread.RoomId != replyRoom.Id)
+                {
+                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                        "That conversation is closed or no longer accessible.",
+                        msg.ExternalMessageId, ct);
+                    return null;
+                }
+
+                if (isDedicatedBot && (replyRoom.Kind != RoomKind.Private || !replyRoom.Agents.Contains(msg.TargetAgentId!)))
+                {
+                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                        "This bot handles only that agent's private chats.",
+                        msg.ExternalMessageId, ct);
+                    return null;
+                }
+
+                var replyAgent = replyLink.AgentId
+                    ?? (replyRoom.Agents.Count == 1 ? replyRoom.Agents[0] : account.ActiveAgentId);
+                return (replyRoom, replyThread.Id, replyAgent, null, null);
             }
-
-            var batch = session.CreateBatchQuery();
-            var roomTask = batch.Load<Room>(replyLink.RoomId);
-            var threadTask = batch.Load<ConversationThread>(replyLink.ThreadId);
-            await batch.Execute(ct);
-
-            var replyRoom = await roomTask;
-            var replyThread = await threadTask;
-            if (replyRoom is null || replyRoom.OrgId != account.OrgId || replyRoom.Gone || replyRoom.Archived || !replyRoom.People.Contains(person.Id)
-                || replyThread is null || replyThread.Closed || replyThread.RoomId != replyRoom.Id)
-            {
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                    "That conversation is closed or no longer accessible.",
-                    msg.ExternalMessageId, ct);
-                return null;
-            }
-
-            if (isDedicatedBot && (replyRoom.Kind != RoomKind.Private || !replyRoom.Agents.Contains(msg.TargetAgentId!)))
-            {
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                    "This bot handles only that agent's private chats.",
-                    msg.ExternalMessageId, ct);
-                return null;
-            }
-
-            var replyAgent = replyLink.AgentId
-                ?? (replyRoom.Agents.Count == 1 ? replyRoom.Agents[0] : account.ActiveAgentId);
-            return (replyRoom, replyThread.Id, replyAgent, null, null);
         }
 
         // 2. Dedicated per-agent bot routes strictly to that agent's private room.

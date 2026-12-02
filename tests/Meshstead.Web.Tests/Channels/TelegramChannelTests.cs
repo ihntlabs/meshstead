@@ -595,6 +595,13 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             CancellationToken.None);
         f.Telegram.Callbacks.Last().Text!.ShouldContain("Switched to Family");
 
+        // Replying directly to that unlinked bot confirmation message still routes cleanly into the Family shared room!
+        f.Telegram.Reset();
+        await ReceiveDmAsync("7001", "dm-after-rm", "@jules hello shared", replyToMsgId: roomsPicker.MessageId);
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Jules in Family");
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("hello shared");
+        f.Telegram.Sent.Last().HtmlText.ShouldNotContain("no longer linked");
+
         // --- Phase 2: Dedicated per-agent Telegram bot for Ada ---
         // Duplicate BotId collision is rejected with 409 Conflict
         f.Telegram.ScriptGetMe(SecondBotToken, ok: true, new TelegramBotInfo("999000111", "dup_bot", "Dup"));
