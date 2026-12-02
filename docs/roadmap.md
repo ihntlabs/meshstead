@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 41 (`c91e8c3c`, Core Delivery + Web Push, PR #259; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-c91e8c3c.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), and Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP).
+- **Live on APPSVR2:** Deploy 42 (`c191ce4c`, Channel contract + link codes + Telegram adapter, PR #260; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-c191ce4c.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), and Channel contract + link codes + Telegram adapter (PR #260).
 
 ## Cleanup Phases (Completed)
 
@@ -19,7 +19,8 @@
 1. **Provider fallback chain:** Completed (PR #247, live on APPSVR2).
 2. **Delivery to a person:**
    - Core delivery + Web Push (`Job.Notify`, PWA manifest/worker, VAPID + RFC 8291, SignalR visibility presence): Completed (PR #259, live on APPSVR2). Quiet hours deferred out of MVP.
-   - Next: channel contract + link codes + Telegram adapter (`Meshstead.Channels.Telegram`); job `yolo` mode kept separate.
+   - Channel contract + link codes + Telegram adapter (`Meshstead.Channels.Telegram`, link codes, multi-channel fan-out, inbound DMs/commands/swipe-reply/approvals): Completed (PR #260, live on APPSVR2).
+   - Next: Job `yolo` mode (kept separate from delivery), then live workspace web preview.
 3. **Live workspace web preview:** Preview apps running inside microVMs over a separate preview host/origin without leaking Meshstead cookies.
 4. **Outside services allow-list + credential-injecting egress guard:** Let small services run as workspace skills/scripts without exposing tokens to the guest.
 5. **Mail and calendar:** Standards first (JMAP, IMAP, CalDAV), then Google; general arrival trigger for jobs (morning brief, mail triage/sweep).
