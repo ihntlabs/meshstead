@@ -1,0 +1,73 @@
+using System.Globalization;
+
+namespace Meshstead.Channels.Telegram;
+
+/// <summary>Converts raw Telegram updates into channel-agnostic inbound messages or actions.</summary>
+public static class TelegramUpdateParser
+{
+    public static bool TryParseMessage(TelegramUpdate update, DateTimeOffset now, out ChannelInboundMessage? message)
+    {
+        message = null;
+        var msg = update.Message;
+        if (msg?.From is null || msg.From.IsBot) return false;
+
+        var text = msg.Text ?? msg.Caption;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        var receivedAt = msg.Date > 0 ? DateTimeOffset.FromUnixTimeSeconds(msg.Date) : now;
+        var replyTo = msg.ReplyToMessage is { MessageId: > 0 } reply
+            ? reply.MessageId.ToString(CultureInfo.InvariantCulture)
+            : null;
+
+        message = new ChannelInboundMessage(
+            TelegramChannel.Id,
+            msg.From.Id.ToString(CultureInfo.InvariantCulture),
+            FormatUserDisplay(msg.From),
+            msg.Chat.Id.ToString(CultureInfo.InvariantCulture),
+            string.Equals(msg.Chat.Type, "private", StringComparison.OrdinalIgnoreCase),
+            msg.MessageId.ToString(CultureInfo.InvariantCulture),
+            replyTo,
+            text.Trim(),
+            receivedAt);
+        return true;
+    }
+
+    public static bool TryParseAction(TelegramUpdate update, DateTimeOffset now, out ChannelInboundAction? action)
+    {
+        action = null;
+        var cb = update.CallbackQuery;
+        if (cb is null || string.IsNullOrEmpty(cb.Id) || string.IsNullOrEmpty(cb.Data)) return false;
+        if (cb.From.IsBot) return false;
+
+        var spaceId = cb.Message is not null
+            ? cb.Message.Chat.Id.ToString(CultureInfo.InvariantCulture)
+            : cb.From.Id.ToString(CultureInfo.InvariantCulture);
+        var messageId = cb.Message is { MessageId: > 0 } m
+            ? m.MessageId.ToString(CultureInfo.InvariantCulture)
+            : null;
+        var receivedAt = cb.Message is { Date: > 0 } dated
+            ? DateTimeOffset.FromUnixTimeSeconds(dated.Date)
+            : now;
+
+        action = new ChannelInboundAction(
+            TelegramChannel.Id,
+            cb.Id,
+            cb.From.Id.ToString(CultureInfo.InvariantCulture),
+            spaceId,
+            messageId,
+            cb.Data,
+            receivedAt);
+        return true;
+    }
+
+    internal static string? FormatUserDisplay(TelegramUser user)
+    {
+        if (!string.IsNullOrWhiteSpace(user.Username))
+            return $"@{user.Username.Trim()}";
+
+        var parts = new[] { user.FirstName?.Trim(), user.LastName?.Trim() }
+            .Where(s => !string.IsNullOrEmpty(s))
+            .ToArray();
+        return parts.Length > 0 ? string.Join(' ', parts) : null;
+    }
+}

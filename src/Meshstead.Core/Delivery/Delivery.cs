@@ -19,6 +19,9 @@ public sealed class Delivery
     public string Title { get; set; } = "";
     public string Body { get; set; } = "";
     public string Url { get; set; } = "";
+    public Guid? MessageId { get; set; }
+    public Guid? TurnId { get; set; }
+    public string? CallId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
 
     /// <summary>Status per outbound channel (<c>"web-push"</c>, future <c>"telegram"</c>, etc.).</summary>

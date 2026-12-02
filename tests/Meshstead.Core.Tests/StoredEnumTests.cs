@@ -1,4 +1,6 @@
 using Meshstead.Agents;
+using Meshstead.Channels;
+using Meshstead.Delivery;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -137,4 +139,30 @@ public class StoredEnumTests
         Enum.IsDefined(typeof(OrgAuditKind), 5).ShouldBeFalse();
         Enum.IsDefined(typeof(OrgAuditKind), 6).ShouldBeFalse();
     }
+
+    [Theory]
+    [InlineData(DeliveryKind.AgentReply, 0)]
+    [InlineData(DeliveryKind.JobPost, 1)]
+    [InlineData(DeliveryKind.ApprovalRequested, 2)]
+    [InlineData(DeliveryKind.JobNotice, 3)]
+    public void delivery_kind_numbers_never_change(DeliveryKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(ChannelDeliveryState.Pending, 0)]
+    [InlineData(ChannelDeliveryState.Sent, 1)]
+    [InlineData(ChannelDeliveryState.Failed, 2)]
+    [InlineData(ChannelDeliveryState.Skipped, 3)]
+    public void channel_delivery_state_numbers_never_change(ChannelDeliveryState value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(ChannelSendOutcome.Sent, 0)]
+    [InlineData(ChannelSendOutcome.Unreachable, 1)]
+    [InlineData(ChannelSendOutcome.TransientFailure, 2)]
+    [InlineData(ChannelSendOutcome.PermanentFailure, 3)]
+    public void channel_send_outcome_numbers_never_change(ChannelSendOutcome value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(ChannelMessageDirection.Inbound, 0)]
+    [InlineData(ChannelMessageDirection.Outbound, 1)]
+    public void channel_message_direction_numbers_never_change(ChannelMessageDirection value, int stored) => ((int)value).ShouldBe(stored);
 }

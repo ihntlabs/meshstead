@@ -1,0 +1,74 @@
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ChannelsAdminPage from '@/features/admin/pages/ChannelsAdminPage.vue'
+import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+
+const mounted: VueWrapper[] = []
+
+async function mountAdminChannels(extra: Record<string, Route> = {}) {
+  const stub = stubApi({
+    'GET /api/admin/channels/telegram': {
+      status: 200,
+      body: { enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, running: false, linkedCount: 0 },
+    },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+    ...extra,
+  })
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/admin/channels')
+  const wrapper = mount(ChannelsAdminPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  mounted.push(wrapper)
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, ...stub }
+}
+
+describe('ChannelsAdminPage', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('saves_telegram_bot_token_and_shows_connected_status', async () => {
+    const { wrapper, calls, fetchMock } = await mountAdminChannels({
+      'PUT /api/admin/channels/telegram': { status: 204 },
+    })
+
+    expect(wrapper.get('[data-telegram-status]').text()).toBe('Not set up')
+    await wrapper.get('#telegram-bot-token').setValue('123456789:SECRET_TOKEN_XYZ_999')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(calls).toContain('PUT /api/admin/channels/telegram')
+    const putCall = fetchMock.mock.calls.find((c) => String(c[0]).includes('/api/admin/channels/telegram') && c[1]?.method === 'PUT')
+    expect(putCall?.[1]?.body).toContain('123456789:SECRET_TOKEN_XYZ_999')
+  })
+
+  it('pauses_and_removes_configured_telegram_bot', async () => {
+    const { wrapper, calls } = await mountAdminChannels({
+      'GET /api/admin/channels/telegram': {
+        status: 200,
+        body: { enabled: true, tokenSet: true, tokenLast4: '_999', botHandle: 'meshstead_bot', running: true, linkedCount: 2 },
+      },
+      'PUT /api/admin/channels/telegram': { status: 204 },
+      'DELETE /api/admin/channels/telegram': { status: 204 },
+    })
+
+    expect(wrapper.get('[data-telegram-status]').text()).toContain('@meshstead_bot')
+    expect(wrapper.get('[data-linked-count]').text()).toContain('2')
+
+    await wrapper.get('[data-telegram-pause]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/telegram')
+
+    await wrapper.get('[data-telegram-remove]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('DELETE /api/admin/channels/telegram')
+  })
+})

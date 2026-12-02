@@ -26,6 +26,14 @@ export const keys = {
     /** VAPID public key and the signed-in person's registered push devices. */
     status: () => ['notifications', 'status'] as const,
   },
+  channels: {
+    /** Every messaging-channel query (personal links and admin setup). */
+    root: () => ['channels'] as const,
+    /** The signed-in person's linked messaging channels. */
+    mine: () => ['channels', 'mine'] as const,
+    /** The org's Telegram bot status, for Admin → Channels. */
+    adminTelegram: () => ['channels', 'admin', 'telegram'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

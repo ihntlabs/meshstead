@@ -22,6 +22,7 @@ internal static class ArchitectureModel
         typeof(Meshstead.Turns.RunTurnHandler).Assembly,
         typeof(Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin).Assembly,
         typeof(Meshstead.Plugins.GitHub.GitHubPlugin).Assembly,
+        typeof(Meshstead.Channels.Telegram.TelegramChannel).Assembly,
         typeof(Program).Assembly,
     ];
 

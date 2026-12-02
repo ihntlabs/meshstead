@@ -1,4 +1,4 @@
-import { Activity, Bell, BookOpen, Box, Brain, Cable, CalendarClock, Globe, KeyRound, LogIn, Network, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
+import { Activity, Bell, BookOpen, Box, Brain, Cable, CalendarClock, Globe, KeyRound, LogIn, Network, Send, Settings2, ShieldCheck, Sparkles, Users } from '@lucide/vue'
 import type { Component } from 'vue'
 import { nouns, sentenceCase } from '@/shared/nouns'
 
@@ -20,6 +20,7 @@ export const personalLinks: SettingsLink[] = [
 export const orgLinks: SettingsLink[] = [
   { to: '/admin/people', label: 'People', icon: Users },
   { to: '/admin/agents', label: 'Agents', icon: Sparkles },
+  { to: '/admin/channels', label: 'Channels', icon: Send },
   { to: '/admin/providers', label: 'Model keys', icon: KeyRound },
   { to: '/admin/rooms', label: sentenceCase(nouns.sharedRooms), icon: Settings2 },
   { to: '/admin/usage', label: 'Usage', icon: Activity },

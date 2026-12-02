@@ -32,3 +32,9 @@ public sealed record RequestDelivery(
 /// </summary>
 [MessageIdentity("meshstead.delivery.web-push.v1")]
 public sealed record SendWebPush(Guid DeliveryId, Guid DeviceId);
+
+/// <summary>
+/// Dispatches an already-authorized <see cref="DeliveryId"/> over one linked <see cref="AccountId"/> messaging channel.
+/// </summary>
+[MessageIdentity("meshstead.delivery.channel.v1")]
+public sealed record SendChannelDelivery(Guid DeliveryId, Guid AccountId);

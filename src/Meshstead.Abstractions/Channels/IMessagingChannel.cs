@@ -1,0 +1,17 @@
+using Meshstead.Delivery;
+
+namespace Meshstead.Channels;
+
+/// <summary>
+/// Two-way messaging channel contract implemented by in-process adapters (such as Telegram)
+/// and shared with future out-of-process HTTP/WebSocket channel bridges.
+/// </summary>
+public interface IMessagingChannel : IDeliveryChannel
+{
+    string DisplayName { get; }
+
+    Task<ChannelOutboundResult> SendAsync(string secret, ChannelOutboundMessage message, CancellationToken ct);
+    Task UpdateAsync(string secret, ChannelMessageUpdate update, CancellationToken ct);
+    Task AnswerInteractionAsync(string secret, string interactionId, string? text, CancellationToken ct);
+    Task SendTypingAsync(string secret, string externalSpaceId, CancellationToken ct);
+}

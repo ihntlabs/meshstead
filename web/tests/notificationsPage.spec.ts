@@ -79,6 +79,7 @@ async function mountPage(
 ) {
   const stub = stubApi({
     'GET /api/me/push': { status: 200, body: { vapidPublicKey: VAPID, devices } },
+    'GET /api/me/channels': { status: 200, body: [] },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [] },
@@ -156,5 +157,66 @@ describe('NotificationsPage', () => {
     await wrapper.get('[data-device="d2"] button').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/me/push/devices/d2')
+  })
+
+  it('shows_telegram_unconfigured_note_then_linking_toggle_test_and_unlink', async () => {
+    stubBrowserPush({ permission: 'granted' })
+    const unconfigured = await mountPage()
+    expect(unconfigured.wrapper.get('[data-telegram-unconfigured]').text()).toContain('Admin → Channels')
+
+    const configuredChannel = {
+      channelId: 'telegram',
+      displayName: 'Telegram',
+      configured: true,
+      botHandle: 'meshstead_bot',
+      linked: false,
+      deliveryEnabled: false,
+      externalDisplay: null,
+      linkedAt: null,
+      lastDeliveredAt: null,
+      activeAgentId: null,
+    }
+    const { wrapper, calls } = await mountPage([], {
+      'GET /api/me/channels': { status: 200, body: [configuredChannel] },
+      'POST /api/me/channels/telegram/link-code': {
+        status: 200,
+        body: { code: 'ABCD-EFGH-2345', deepLinkUrl: 'https://t.me/meshstead_bot?start=ABCDEFGH2345', expiresAt: '2030-11-27T12:10:00Z' },
+      },
+    })
+
+    await wrapper.get('[data-telegram-link-button]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/me/channels/telegram/link-code')
+    expect(wrapper.get('[data-telegram-link-code]').text()).toContain('ABCD-EFGH-2345')
+    expect(wrapper.get('[data-telegram-deep-link]').attributes('href')).toBe('https://t.me/meshstead_bot?start=ABCDEFGH2345')
+
+    const linkedPage = await mountPage([], {
+      'GET /api/me/channels': {
+        status: 200,
+        body: [{
+          ...configuredChannel,
+          linked: true,
+          deliveryEnabled: true,
+          externalDisplay: '@jeffcj',
+          linkedAt: '2030-11-27T12:00:00Z',
+        }],
+      },
+      'PUT /api/me/channels/telegram/delivery': { status: 204 },
+      'POST /api/me/channels/telegram/test': { status: 200, body: { sent: true, error: null } },
+      'DELETE /api/me/channels/telegram': { status: 204 },
+    })
+
+    expect(linkedPage.wrapper.get('[data-telegram-linked-info]').text()).toContain('@jeffcj')
+    await linkedPage.wrapper.get('[data-telegram-delivery-toggle]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/delivery')
+
+    await linkedPage.wrapper.get('[data-telegram-test]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('POST /api/me/channels/telegram/test')
+
+    await linkedPage.wrapper.get('[data-telegram-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('DELETE /api/me/channels/telegram')
   })
 })
