@@ -128,4 +128,19 @@ public class StoredEnumTests
     [InlineData(FallbackReason.ModelMissing, 3)]
     [InlineData(FallbackReason.Unusable, 4)]
     public void fallback_reason_numbers_never_change(FallbackReason value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(OrgAuditKind.JobsPaused, 0)] // OrgAudit
+    [InlineData(OrgAuditKind.JobsResumed, 1)]
+    [InlineData(OrgAuditKind.JobPaused, 2)]
+    [InlineData(OrgAuditKind.WorkspaceNetworkOn, 3)]
+    [InlineData(OrgAuditKind.WorkspaceNetworkOff, 4)]
+    public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Fact]
+    public void org_audit_kind_5_and_6_are_never_reused()
+    {
+        Enum.IsDefined(typeof(OrgAuditKind), 5).ShouldBeFalse();
+        Enum.IsDefined(typeof(OrgAuditKind), 6).ShouldBeFalse();
+    }
 }

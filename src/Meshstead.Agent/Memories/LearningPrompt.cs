@@ -10,7 +10,7 @@ public static class LearningPrompt
     public const string ToolDescription = "Record lasting facts learned from the conversation.";
 
     public const string ToolSchema = """
-        {"type":"object","properties":{"facts":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cites":{"type":"array","items":{"type":"integer"}},"about_speaker":{"type":"boolean"},"basic":{"type":"boolean"},"replaces":{"type":["string","null"]}},"required":["text","cites","about_speaker","basic","replaces"],"additionalProperties":false}}},"required":["facts"],"additionalProperties":false}
+        {"type":"object","properties":{"facts":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"cites":{"type":"array","items":{"type":"integer"}},"about_speaker":{"type":"boolean"},"replaces":{"type":["string","null"]}},"required":["text","cites","about_speaker","replaces"],"additionalProperties":false}}},"required":["facts"],"additionalProperties":false}
         """;
 
     public const string System =
@@ -19,7 +19,6 @@ public static class LearningPrompt
         "Write each fact as one short sentence (at most 300 characters) naming who it is about.\n" +
         "Only keep facts stated in the numbered messages, and cite the message number(s) in \"cites\".\n" +
         "Set \"about_speaker\" to true only when the fact is specifically about the person who spoke in the cited message(s).\n" +
-        MemoryStore.BasicRule + "\n" +
         "When a fact updates or contradicts an existing memory listed under this chat's memories, put that memory's id in \"replaces\"; otherwise set \"replaces\" to null.\n" +
         "Never store passwords, API keys, tokens, secrets, or transient chatter. Always call memory_learned, returning an empty \"facts\" list if nothing lasting was shared.";
 

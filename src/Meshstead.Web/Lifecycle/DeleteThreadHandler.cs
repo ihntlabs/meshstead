@@ -66,7 +66,7 @@ public static class DeleteThreadHandler
         if (deletion is null or { CompletedAt: not null }) return messages;
 
         await files.DeleteThreadAsync(threadId);
-        var erased = await eraser.EraseAsync(session, threadId, ct, deletion.ForgetLearned ? null : deletion.KnownTo);
+        var erased = await eraser.EraseAsync(session, threadId, ct);
         var room = await session.LoadAsync<Room>(deletion.RoomId, ct);
 
         // The whole record, in the session that loaded it above: a re-send (DeleteThreadEndpoint) writes only ResentAt.

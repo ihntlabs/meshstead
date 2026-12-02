@@ -86,8 +86,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/admin/search"] = Audience.AdminPolicy,
         ["PUT /api/admin/jobs-paused"] = Audience.AdminPolicy,
         ["PUT /api/admin/workspace-network"] = Audience.AdminPolicy,
-        ["PUT /api/admin/memory-reach"] = Audience.AdminPolicy,
-        ["GET /api/admin/memory-reach"] = Audience.AdminPolicy,
         ["POST /api/admin/jobs/{jobId}/pause"] = Audience.AdminPolicy,
         ["GET /api/agents/{id}/platform-prompt"] = Audience.AdminPolicy,
         ["POST /api/agents"] = Audience.AdminPolicy,
@@ -130,8 +128,6 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/me/learned/{id}"] = Audience.InlineGate,
         ["GET /api/me/memories"] = Audience.Member,
         ["PUT /api/me/memories/{id}"] = Audience.InlineGate,
-        // Only the memory's own person (an admin is refused like anyone else), under "Where it was said".
-        ["PUT /api/me/known/{id}/basic"] = Audience.InlineGate,
         ["DELETE /api/me/memories/{id}"] = Audience.InlineGate,
         ["PUT /api/me/git/connections/{kind}"] = Audience.Member,
 

@@ -24,7 +24,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
     /// Stages the erase in <paramref name="session"/> (the caller commits it) and returns what the caller still has to tell
     /// the sandbox about. The checkpoints are read first, while their records are still there.
     /// </summary>
-    public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct, IReadOnlyList<Guid>? keepLearnedFor = null)
+    public async Task<ErasedThread> EraseAsync(IDocumentSession session, Guid threadId, CancellationToken ct)
     {
         var files = await checkpoints.FilesOfThreadAsync(threadId, ct);
         var turns = (await session.Query<TurnRecord>().Where(t => t.ThreadId == threadId).Select(t => t.Id).ToListAsync(ct)).ToList();
@@ -40,7 +40,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         checkpoints.DeleteCheckpointsOfThread(session, threadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
         SkillStore.ForgetThread(session, threadId);
-        LearnedStore.EraseThread(session, threadId, keepLearnedFor);
+        LearnedStore.EraseThread(session, threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);

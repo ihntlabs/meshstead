@@ -34,7 +34,6 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
             roomMembers,
             people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone),
-            rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet(),
-            org.MemoryReachEveryone);
+            rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet());
     }
 }

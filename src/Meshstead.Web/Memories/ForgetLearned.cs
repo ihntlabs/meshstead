@@ -23,12 +23,8 @@ public static class ForgetLearnedEndpoint
     public static async Task<IResult> Delete([NotBody] LearnedMemory memory, [NotBody] Person caller, IDocumentSession session,
         LearnedStore learned, TimeProvider clock, CancellationToken ct)
     {
-        // A deleted chat's memory has no chat to lock: who knew it is fixed, so the check below is all there is.
-        if (memory.KnownTo is null)
-        {
-            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(memory.ThreadId, ct);
-            if (stream.Aggregate is not { Closed: false }) return TypedResults.Problem(Refusals.NotFound());
-        }
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(memory.ThreadId, ct);
+        if (stream.Aggregate is not { Closed: false }) return TypedResults.Problem(Refusals.NotFound());
 
         if (await learned.FindUsableForPersonAsync(session, new OrgId(caller.OrgId), new PersonId(caller.Id), memory.Id, ct) is not { } current)
             return TypedResults.Problem(Refusals.NotFound());

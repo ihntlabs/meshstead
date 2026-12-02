@@ -26,12 +26,6 @@ public interface IConversationReader
         TurnId? liveTurn = null);
 
     /// <summary>
-    /// Memory reach "Everyone here": the messages with these ids that still exist in an open chat of this org and are plain (a
-    /// person's, untagged, shared with no one in particular, not off the record), whoever is listening.
-    /// </summary>
-    Task<IReadOnlyList<MessageRecord>> ReadPlainByIdsAsync(IReadOnlyCollection<Guid> messageIds, OrgSnapshot org, CancellationToken ct);
-
-    /// <summary>
     /// The messages with these ids that the whole <paramref name="audience"/> may read in their chat now: of this org, of a chat that is
     /// not deleted (a closed chat is gone to everyone, its messages with it), of a room the whole audience is in now (the gate every
     /// history read sits behind), and usable by them as <see cref="ReadAsync"/> decides each one (<see cref="VisibilityPolicy.UsableFor"/>).

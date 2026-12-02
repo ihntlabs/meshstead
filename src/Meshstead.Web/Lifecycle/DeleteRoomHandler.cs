@@ -1,5 +1,4 @@
 using Marten;
-using Marten.Patching;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
@@ -69,9 +68,9 @@ public static class DeleteRoomHandler
 
         if (await NextChatAsync(session, roomId, ct) is { } late) return await RetireAsync(late, deletion, session, clock, ct);
 
-        // On the sweep too: a skill saved as the room went (a turn's, or a review's) is found by its reach.
+        // On the sweep too: a skill or learned memory saved as the room went is found by its reach/home.
         Meshstead.Skills.SkillStore.EraseRoom(session, roomId);
-        Meshstead.Memories.LearnedStore.EraseHome(session, deletion.OrgId, scope, deletion.ForgetLearned ? null : deletion.KnownTo);
+        Meshstead.Memories.LearnedStore.EraseHome(session, deletion.OrgId, scope);
         // A sweep that finds the room, its record and its chats all gone has nothing left to do.
         var firstTime = deletion.CompletedAt is null;
         if (!firstTime && room is null) return [];
@@ -125,11 +124,7 @@ public static class DeleteRoomHandler
         var closedNow = ThreadCloser.Close(stream, deletion.RequestedBy, now);
         var own = closedNow ? null : await session.LoadAsync<ThreadDeletion>(chat.Id, ct);
         if (closedNow || own is null)
-            session.Store(ThreadDeletions.New(chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now, clearWorkspace: false,
-                deletion.ForgetLearned, deletion.KnownTo));
-        // A chat deleted on its own as the room went keeps its record, but a room deleted to forget forgets its chats too.
-        else if (deletion.ForgetLearned && !own.ForgetLearned && own.CompletedAt is null)
-            session.Patch<ThreadDeletion>(chat.Id).Set(d => d.ForgetLearned, true);
+            session.Store(ThreadDeletions.New(chat.Id, deletion.OrgId, deletion.Id, deletion.RequestedBy, now, clearWorkspace: false));
         var messages = new OutgoingMessages { new DeleteThread(chat.Id) };
         // After the room's own erase is done, a chat found here is a late one, and its erase will not come back to the room: look again.
         if (!closedNow || deletion.CompletedAt is not null) messages.Add(new DeleteRoom(deletion.Id).DelayedFor(DeleteThreadHandler.SweepDelay));

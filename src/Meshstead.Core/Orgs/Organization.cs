@@ -20,10 +20,4 @@ public sealed class Organization
     /// admin turns network off, so an org stored before the field has network.
     /// </summary>
     public bool WorkspaceNetworkOff { get; set; }
-
-    /// <summary>
-    /// Memory reach "Everyone here": an agent may use what anyone told it in any chat with anyone in the org, while its source exists.
-    /// False ("Where it was said") unless an admin sets it, so an org stored before the field keeps the walls.
-    /// </summary>
-    public bool MemoryReachEveryone { get; set; }
 }

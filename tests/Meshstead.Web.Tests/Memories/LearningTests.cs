@@ -125,33 +125,6 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task basic_is_kept_only_in_a_private_chat_for_the_speaker()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "My daughter Ella starts college in August, and I play bass.");
-        f.Clock.Advance(Past);
-        await RunLearnerAsync(fam.PJThread, null,
-            Learned(
-                new { text = "Jeff plays bass.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null, basic = true },
-                new { text = "Ella starts college in August.", cites = new[] { 1 }, about_speaker = false, replaces = (string?)null, basic = true }));
-
-        f.Model.Script(new FakeStep("Noted."));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules I play drums too.");
-        f.Clock.Advance(Past);
-        await RunLearnerAsync(fam.GThread, null,
-            Learned(new { text = "Jeff plays drums.", cites = new[] { 1 }, about_speaker = true, replaces = (string?)null, basic = true }));
-
-        await using var q = f.Query();
-        var rows = await q.Query<LearnedMemory>().ToListAsync();
-        rows.Single(m => m.Text == "Jeff plays bass.").Basic.ShouldBeTrue();
-        rows.Single(m => m.Text == "Ella starts college in August.").Basic.ShouldBeFalse();
-        // Said in a room: about Jeff, from his own words, and still not basic.
-        var drums = rows.Single(m => m.Text == "Jeff plays drums.");
-        drums.About.ShouldBe(fam.Jeff);
-        drums.Basic.ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task facts_that_cite_nothing_shown_or_repeat_one_already_learned_are_dropped()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);

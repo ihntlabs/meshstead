@@ -28,7 +28,7 @@ const props = defineProps<{
   countsWithheld?: boolean
 }>()
 const emit = defineEmits<{
-  confirm: [clearWorkspace: boolean, forgetLearned: boolean]
+  confirm: [clearWorkspace: boolean]
   archive: []
   cancel: []
   'update:clearWorkspace': [value: boolean]
@@ -84,16 +84,13 @@ const backup = computed(() => {
   return isRoom.value || props.countsWithheld ? 'It is gone now, and out of backups after the retention period.' : ''
 })
 
-/** Unticked: agents keep what they learned, for the people who could read it. */
-const forget = ref(false)
-
 function setClear(value: boolean) {
   clear.value = value
   emit('update:clearWorkspace', value)
 }
 
 function submit() {
-  if (canDelete.value) emit('confirm', props.canClearWorkspace === true && clear.value, forget.value)
+  if (canDelete.value) emit('confirm', props.canClearWorkspace === true && clear.value)
 }
 </script>
 
@@ -120,17 +117,12 @@ function submit() {
           <p v-if="loss && tooLarge" data-too-large>The workspace is too large to download here. You can download the shared files alone.</p>
           <p v-if="loss?.workspace === 'unknown'" data-unknown>The workspace's size couldn't be read.</p>
           <p data-fixed class="text-muted-foreground">Files shared only with other people aren't counted or included.</p>
-          <p data-memory class="text-muted-foreground">{{ isRoom ? "Notes agents pinned for this room are deleted with it, and aren't in the download. " : '' }}Agents keep what they learned from it, for the people who could read it.</p>
+          <p data-memory class="text-muted-foreground">{{ isRoom ? "Notes agents pinned for this room and what agents learned from it are deleted with it, and aren't in the download." : 'What agents learned from this chat is deleted with it.' }}</p>
         </div>
 
         <label v-if="canClearWorkspace" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">
           <Checkbox :model-value="clear" @update:model-value="(v) => setClear(v === true)" />
           Also clear the workspace
-        </label>
-
-        <label data-forget-learned class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">
-          <Checkbox :model-value="forget" @update:model-value="(v) => (forget = v === true)" />
-          Also forget what agents learned here
         </label>
 
         <Button v-if="loss" as-child variant="outline" class="justify-self-start">
