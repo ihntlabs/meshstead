@@ -135,7 +135,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["DELETE /api/me/push/devices/{deviceId}"] = Audience.InlineGate,
         ["POST /api/me/push/devices/unsubscribe"] = Audience.Member,
         ["POST /api/me/push/test"] = Audience.Member,
-        // Settings → Notifications (Messaging channels, caller-owned).
+        // Settings → Channels (Messaging channels, caller-owned).
         ["GET /api/me/channels"] = Audience.Member,
         ["POST /api/me/channels/{channelId}/link-code"] = Audience.Member,
         ["PUT /api/me/channels/{channelId}/default-agent"] = Audience.Member,
