@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ExternalLink, Send } from '@lucide/vue'
+import { ExternalLink, MessageSquare, Send } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { listAgents } from '@/features/admin/api'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
+import ChannelRailLayout, { type ChannelRailItem } from '../components/ChannelRailLayout.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -13,6 +15,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/sha
 import { Skeleton } from '@/shared/ui/skeleton'
 import { createChannelLinkCode, listMyChannels, sendChannelTest, setChannelDefaultAgent, setChannelDelivery, unlinkChannel, type LinkCodeView } from '../channelsApi'
 
+const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const agents = computed(() => agentsQuery.data.value ?? [])
@@ -31,6 +35,36 @@ const channelsQuery = useQuery({
 })
 
 const telegram = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'telegram') ?? null)
+
+const railItems = computed<ChannelRailItem[]>(() => {
+  const list = channelsQuery.data.value ?? []
+  if (list.length === 0) {
+    return [{ id: 'telegram', label: 'Telegram', statusLabel: 'Not set up', tone: 'muted', priority: 0 }]
+  }
+  return list
+    .map((c) => ({
+      id: c.channelId,
+      label: c.displayName,
+      statusLabel: c.linked ? 'Linked' : c.configured ? 'Available' : 'Not set up',
+      tone: (c.linked ? 'active' : c.configured ? 'paused' : 'muted') as ChannelRailItem['tone'],
+      priority: c.linked ? 2 : c.configured ? 1 : 0,
+    }))
+    .sort((a, b) => (b.priority - a.priority) || a.label.localeCompare(b.label))
+})
+
+const selectedChannelId = computed({
+  get() {
+    const q = typeof route.query.channel === 'string' ? route.query.channel : ''
+    if (q && railItems.value.some((i) => i.id === q)) return q
+    return railItems.value[0]?.id ?? 'telegram'
+  },
+  set(id: string) {
+    void router.replace({ query: { ...route.query, channel: id } })
+  },
+})
+
+const selectedChannel = computed(() => channelsQuery.data.value?.find((c) => c.channelId === selectedChannelId.value) ?? null)
+
 const activeAgentDisplay = computed(() => {
   const id = telegram.value?.activeAgentId
   if (!id) return null
@@ -139,6 +173,7 @@ function onDefaultAgentChange(event: Event) {
 
 <template>
   <AdminPage
+    wide
     title="Channels"
     description="Connect messaging apps to chat with agents, approve tool actions, and receive updates."
   >
@@ -150,7 +185,8 @@ function onDefaultAgentChange(event: Event) {
       <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${100 - n * 18}%` }" />
     </div>
 
-    <section v-else class="flex flex-col gap-3" aria-label="Messaging channels" data-telegram-section>
+    <ChannelRailLayout v-else v-model="selectedChannelId" :items="railItems">
+      <section v-if="selectedChannelId === 'telegram'" class="flex flex-col gap-3" aria-label="Telegram channel" data-telegram-section>
       <Card>
         <CardHeader>
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -298,6 +334,35 @@ function onDefaultAgentChange(event: Event) {
           </template>
         </CardContent>
       </Card>
-    </section>
+      </section>
+
+      <section v-else-if="selectedChannel" class="flex flex-col gap-3" :data-channel-panel="selectedChannel.channelId">
+        <Card>
+          <CardHeader>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle class="flex items-center gap-2">
+                <MessageSquare class="size-4" />
+                <span>{{ selectedChannel.displayName }}</span>
+              </CardTitle>
+              <Badge v-if="selectedChannel.linked" variant="secondary">Linked</Badge>
+            </div>
+            <CardDescription>
+              Connect {{ selectedChannel.displayName }} to chat with agents and receive updates.
+            </CardDescription>
+          </CardHeader>
+          <CardContent class="text-sm text-muted-foreground">
+            <p v-if="!selectedChannel.configured">
+              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Admin → Channels.
+            </p>
+            <p v-else-if="selectedChannel.linked">
+              Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}.
+            </p>
+            <p v-else>
+              Ready to link with {{ selectedChannel.displayName }}.
+            </p>
+          </CardContent>
+        </Card>
+      </section>
+    </ChannelRailLayout>
   </AdminPage>
 </template>

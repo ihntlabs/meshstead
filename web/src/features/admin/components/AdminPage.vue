@@ -5,7 +5,7 @@ import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
 import { Button } from '@/shared/ui/button'
 
-const props = withDefaults(defineProps<{ title: string; description: string; back?: 'settings' | 'chats' }>(), { back: 'settings' })
+const props = withDefaults(defineProps<{ title: string; description: string; back?: 'settings' | 'chats'; wide?: boolean }>(), { back: 'settings', wide: false })
 const router = useRouter()
 
 // On a settings or admin page the sidebar already shows the settings menu, so the phone's back
@@ -16,7 +16,10 @@ const backTo = props.back === 'chats' ? '/' : '/settings'
 <template>
   <AppShell>
     <div class="min-h-0 flex-1 scroll-pb-24 overflow-y-auto">
-      <div class="page-in mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10">
+      <div
+        class="page-in mx-auto flex w-full flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10"
+        :class="wide ? 'max-w-5xl' : 'max-w-3xl'"
+      >
         <header class="flex flex-col gap-3">
           <div class="-mx-2 flex items-center justify-between lg:hidden">
             <Button variant="ghost" size="icon" class="rounded-pill" :aria-label="back === 'chats' ? 'Back to rooms' : 'Back to settings'" @click="router.push(backTo)"><ArrowLeft /></Button>

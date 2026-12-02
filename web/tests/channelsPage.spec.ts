@@ -34,6 +34,7 @@ describe('ChannelsPage', () => {
 
   it('shows_telegram_unconfigured_note_then_linking_default_agent_bots_toggle_test_and_unlink', async () => {
     const unconfigured = await mountPage()
+    expect(unconfigured.wrapper.get('[data-channel-tab="telegram"]').attributes('aria-selected')).toBe('true')
     expect(unconfigured.wrapper.get('[data-telegram-unconfigured]').text()).toContain('Admin → Channels')
 
     const configuredChannel = {
@@ -117,5 +118,59 @@ describe('ChannelsPage', () => {
     await linkedPage.wrapper.get('[data-telegram-unlink]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/telegram')
+  })
+
+  it('lists_multiple_channels_in_the_left_rail_and_switches_panels', async () => {
+    const { wrapper } = await mountPage({
+      'GET /api/me/channels': {
+        status: 200,
+        body: [
+          {
+            channelId: 'telegram',
+            displayName: 'Telegram',
+            configured: true,
+            botHandle: 'meshstead_bot',
+            threadedMode: false,
+            linked: true,
+            deliveryEnabled: true,
+            externalDisplay: '@jeffcj',
+            linkedAt: '2030-11-27T12:00:00Z',
+            lastDeliveredAt: null,
+            activeAgentId: 'bill',
+            activeRoomName: 'Bill',
+            activeThreadTitle: null,
+            agentBots: [],
+          },
+          {
+            channelId: 'discord',
+            displayName: 'Discord',
+            configured: false,
+            botHandle: null,
+            threadedMode: false,
+            linked: false,
+            deliveryEnabled: false,
+            externalDisplay: null,
+            linkedAt: null,
+            lastDeliveredAt: null,
+            activeAgentId: null,
+            activeRoomName: null,
+            activeThreadTitle: null,
+            agentBots: [],
+          },
+        ],
+      },
+    })
+
+    const tabs = wrapper.findAll('[role="tab"]').map((el) => el.attributes('data-channel-tab'))
+    expect(tabs).toEqual(['telegram', 'discord'])
+    expect(wrapper.get('[data-channel-tab="telegram"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-telegram-section]').exists()).toBe(true)
+
+    await wrapper.get('[data-channel-tab="discord"]').trigger('click')
+    for (let i = 0; i < 2; i++) await flush()
+
+    expect(wrapper.get('[data-channel-tab="discord"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-telegram-section]').exists()).toBe(false)
+    expect(wrapper.get('[data-channel-panel="discord"]').text()).toContain('Discord is not configured for this organization yet.')
   })
 })
