@@ -17,12 +17,12 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
 
     /// <summary>
     /// Builds a transcript from <paramref name="messages"/> (oldest first). Only plain room-scoped person messages
-    /// that are not off the record, carry no tags, have no targeted shares, precede <paramref name="outsideFrom"/>,
+    /// that are not off the record, have no targeted shares,
     /// and pass held-secret and key-shape scrubbing are shown. <see cref="UpToVersion"/> advances past every message
     /// examined before hitting <see cref="MaxChars"/> (including dropped ones) so skipped batches still move forward.
     /// </summary>
     public static LearningTranscript Build(IReadOnlyList<MessageRecord> messages, Func<MessageRecord, string> author,
-        IReadOnlyList<string> held, DateTimeOffset? outsideFrom, Guid roomId, int maxChars = MaxChars)
+        IReadOnlyList<string> held, Guid roomId, int maxChars = MaxChars)
     {
         var limit = Math.Max(1, maxChars);
         var prepared = HeldSecrets.Of(held);
@@ -34,7 +34,7 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
 
         foreach (var m in messages)
         {
-            if (IsEligible(m, outsideFrom, roomScope))
+            if (IsEligible(m, roomScope))
             {
                 var cleaned = AnswerText.Clean(m.Text, prepared, out var removed, out var masked);
                 if (removed == 0 && masked == 0
@@ -70,10 +70,9 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
         return new LearningTranscript(sb.ToString(), numbered, upTo);
     }
 
-    private static bool IsEligible(MessageRecord m, DateTimeOffset? outsideFrom, Scope roomScope) =>
+    private static bool IsEligible(MessageRecord m, Scope roomScope) =>
         m.AuthorKind == AuthorKind.Person
         && !m.OffRecord
         && m.SharedWith.Count == 0
-        && Scope.TryParse(m.Scope, out var scope) && scope == roomScope
-        && (outsideFrom is null || m.At < outsideFrom.Value);
+        && Scope.TryParse(m.Scope, out var scope) && scope == roomScope;
 }

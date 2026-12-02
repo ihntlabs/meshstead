@@ -25,27 +25,4 @@ public static class ToolSends
         if (longTool) await w.Outbox.EndpointFor(LongQueue).SendAsync(message);
         else await w.Outbox.PublishAsync(message);
     }
-
-    /// <summary>
-    /// Whether the turn has read content from outside (<see cref="ExecuteTool.ReadOutside"/>, skills plan Ruling 25): a
-    /// step of this turn (<paramref name="turn"/>; an earlier turn's never counts) holds a result that came from outside
-    /// (<see cref="StepCall.Outside"/>, stamped once by the tools module: a result of a tool that brings outside content that succeeded,
-    /// or one its tool says came from outside); or the prompt's <paramref name="history"/> holds a job's message that is not
-    /// <paramref name="speaker"/>'s own instruction (<see cref="JobPosts.IsOutsideFor"/>: an output post, a notice, a part-less message or
-    /// another person's trigger, which the prompt shows as a tool's result is shown). A call that never ran (refused here, or answered
-    /// before its tool ran) read nothing; a call still running has no result yet.
-    /// </summary>
-    public static bool ReadOutside(IEnumerable<TurnStepRecord> steps, TurnId turn, IEnumerable<MessageRecord> history, PersonId speaker) =>
-        steps.Where(s => s.TurnId == turn.Value).SelectMany(s => s.Calls).Any(c => c.State == StepCallState.Done && c.Outside)
-        || history.Any(m => JobPosts.IsOutsideFor(m, speaker));
-
-    /// <summary>
-    /// What a call of <paramref name="tool"/> is sent as having read from outside (<see cref="ExecuteTool.ReadOutside"/>): the turn's own
-    /// reading (<paramref name="turn"/>, <see cref="ReadOutside"/>), and for <c>job_manage</c> the chat's mark too (<paramref name="chat"/>,
-    /// <see cref="ConversationThread.ReadOutside"/>), since a page an earlier reply read is still in the prompt. A plain job changed with
-    /// no card is stored unattended, so only a chat that has never read outside content may do it (friction slice 2). A skill save keeps
-    /// Ruling 25's per-reply reading, so a shared room asks for its skill card exactly as before.
-    /// </summary>
-    public static bool ReadOutsideFor(string tool, bool turn, bool chat) =>
-        turn || (chat && string.Equals(tool, Meshstead.Jobs.JobTools.Manage, StringComparison.Ordinal));
 }

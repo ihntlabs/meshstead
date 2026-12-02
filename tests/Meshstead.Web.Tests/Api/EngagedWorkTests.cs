@@ -22,12 +22,9 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
-    private static readonly string[] AgentTools = ["write_tool", "danger_tool", "echo_tool", "web_fetch", "target_tool", "write_file"];
+    private static readonly string[] AgentTools = ["write_tool", "danger_tool", "echo_tool", "account_tool", "target_tool", "write_file"];
 
-    // http: the stub web is plain HTTP on loopback. Addresses the agent writes itself, all on one host.
-    private const string OnC = "http://c.example/collect?d=1";
-    private const string OnC2 = "http://c.example/other?d=2";
-    private const string OnC3 = "http://c.example/third?d=3";
+    private const string AcctC = "acct-c";
 
     private TurnSettings Settings => f.Host.Services.GetRequiredService<TurnSettings>();
 
@@ -84,21 +81,9 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
 
     private static TurnStarted Latest(IReadOnlyList<object> events) => events.OfType<TurnStarted>().Last();
 
-    private void TheWebAnswers()
-    {
-        f.WebFetch.Resolver.Answer("c.example", "93.184.216.34");
-        f.WebFetch.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
-        f.WebFetch.Web.Page("c.example", "/other?d=2", "text/plain", "two");
-        f.WebFetch.Web.Page("c.example", "/third?d=3", "text/plain", "three");
-    }
+    private int RanOn(string account) => f.Tools.Account.RanOn.Count(a => a == account);
 
-    private bool Fetched(string url)
-    {
-        var uri = new Uri(url);
-        return f.WebFetch.Web.Requests.Contains($"{uri.Host} {uri.PathAndQuery}");
-    }
-
-    private static FakeCall Fetch(string id, string url) => new(id, "web_fetch", JsonSerializer.Serialize(new { url }));
+    private static FakeCall Account(string id, string account = AcctC) => new(id, "account_tool", JsonSerializer.Serialize(new { account }));
 
     [Fact]
     public async Task an_engaged_listener_does_the_work_an_untagged_follow_up_asks_for()
@@ -333,32 +318,32 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_standing_rule_does_not_cover_a_listening_turn_and_does_cover_the_named_one()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: AgentTools);
-        TheWebAnswers();
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC)]));
-        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules look it up");
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules do it");
         var first = (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
-        first.StandingKey.ShouldBe("composed-urls:host:c.example");
+        first.StandingKey.ShouldBe(TestTools.AccountTool.StandingKeyFor(AcctC));
         (await DecideAsync(fam.Amanda, fam.GThread, first, mode: "always")).ShouldBe(204);
+        RanOn(AcctC).ShouldBe(1);
 
         // Untagged: a card, the rule unused.
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC2)]));
-        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know another link?");
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know?");
         var events = await f.ThreadEventsAsync(fam.GThread);
         var listening = Latest(events);
         listening.Mode.ShouldBe(TurnMode.Optional);
         var asked = events.OfType<ApprovalRequested>().Where(a => a.TurnId == listening.TurnId).ShouldHaveSingleItem();
         (asked.Owner, asked.StandingKey).ShouldBe((fam.Amanda, first.StandingKey));
         events.OfType<ApprovalDecided>().ShouldNotContain(d => d.TurnId == listening.TurnId);
-        Fetched(OnC2).ShouldBeFalse();
+        RanOn(AcctC).ShouldBe(1);
 
         // Named with @, in another thread: the rule grants it, with no card.
         var other = await f.StartThreadAsync(fam.Jeff, fam.G);
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC3)]));
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
         await f.PostAndWaitAsync(fam.Amanda, other, "@jules and one more");
         var named = await f.ThreadEventsAsync(other);
         Latest(named).Mode.ShouldBe(TurnMode.Required);
         named.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
-        Fetched(OnC3).ShouldBeTrue();
+        RanOn(AcctC).ShouldBe(2);
     }
 
     /// <summary>
@@ -369,37 +354,36 @@ public class EngagedWorkTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task always_allow_on_a_listening_card_makes_a_rule_only_named_turns_use()
     {
         var fam = await EngagedAsync();
-        TheWebAnswers();
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC)]));
-        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know a link?");
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know?");
         var events = await f.ThreadEventsAsync(fam.GThread);
         Latest(events).Mode.ShouldBe(TurnMode.Optional);
         var card = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
-        (card.Owner, card.StandingKey).ShouldBe((fam.Amanda, "composed-urls:host:c.example"));
+        (card.Owner, card.StandingKey).ShouldBe((fam.Amanda, TestTools.AccountTool.StandingKeyFor(AcctC)));
 
         (await DecideAsync(fam.Amanda, fam.GThread, card, mode: "always")).ShouldBe(204);
-        Fetched(OnC).ShouldBeTrue();
+        RanOn(AcctC).ShouldBe(1);
         (await f.ThreadEventsAsync(fam.GThread)).OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.Always);
 
         // Untagged again, the same tool, target and key: a card, the rule unused.
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC2)]));
-        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know another link?");
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "anyone know another?");
         events = await f.ThreadEventsAsync(fam.GThread);
         var listening = Latest(events);
         listening.Mode.ShouldBe(TurnMode.Optional);
         var again = events.OfType<ApprovalRequested>().Where(a => a.TurnId == listening.TurnId).ShouldHaveSingleItem();
         (again.Owner, again.Tool, again.Target, again.StandingKey).ShouldBe((card.Owner, card.Tool, card.Target, card.StandingKey));
         events.OfType<ApprovalDecided>().ShouldNotContain(d => d.TurnId == listening.TurnId);
-        Fetched(OnC2).ShouldBeFalse();
+        RanOn(AcctC).ShouldBe(1);
 
         // Named with @, in another thread: the rule grants it, with no card waiting.
         var other = await f.StartThreadAsync(fam.Jeff, fam.G);
-        f.Model.Script(new FakeStep(Calls: [Fetch("c1", OnC3)]));
+        f.Model.Script(new FakeStep(Calls: [Account("c1", AcctC)]));
         await f.PostAndWaitAsync(fam.Amanda, other, "@jules and one more");
         var named = await f.ThreadEventsAsync(other);
         Latest(named).Mode.ShouldBe(TurnMode.Required);
         named.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
-        Fetched(OnC3).ShouldBeTrue();
+        RanOn(AcctC).ShouldBe(2);
     }
 
     /// <summary>G7: "On it" beside a call is not the reply. The call runs; the words are kept on the step, never posted.</summary>

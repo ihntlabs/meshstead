@@ -79,7 +79,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         await AppendFrozenAsync(w, "tool_call_completed_guest_visible.json", "tool_call_completed", typeof(ToolCallCompleted), withTheGuestKey, "GuestVisible");
 
         var e = (await f.ThreadEventsAsync(w.Thread)).OfType<ToolCallCompleted>().ShouldHaveSingleItem();
-        (e.TurnId, e.Step, e.CallId, e.Outcome, e.Scope, e.Truncated, e.Outside).ShouldBe((w.Turn, 1, "call_1", ToolOutcome.Succeeded, $"room:{w.Room}", false, false));
+        (e.TurnId, e.Step, e.CallId, e.Outcome, e.Scope, e.Truncated).ShouldBe((w.Turn, 1, "call_1", ToolOutcome.Succeeded, $"room:{w.Room}", false));
 
         await RebuildAsync<TurnStepRecordProjection>();
         var call = (await ContextAsync(w.Thread, w.Owner, w.Other)).Steps.ShouldHaveSingleItem().Calls.ShouldHaveSingleItem();

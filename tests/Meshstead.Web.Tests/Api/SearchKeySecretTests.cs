@@ -56,7 +56,7 @@ public class SearchKeySecretTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         var call = new ExecuteTool(_thread, turn, 1, new ToolCall("call_1", "web_fetch", JsonSerializer.Serialize(new { url })),
             new TurnContextWire(Guid.NewGuid(), _room, _thread, _person, [_person], "jules", turn),
-            DateTimeOffset.UtcNow.AddMinutes(1), false, null, SeenUrls: [UrlText.Normalize(url)!]);
+            DateTimeOffset.UtcNow.AddMinutes(1), false, null);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(45)).InvokeMessageAndWaitAsync(call);
         var all = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).ToList();
         all.OfType<ToolApprovalNeeded>().ShouldBeEmpty("nobody is asked to approve this call");

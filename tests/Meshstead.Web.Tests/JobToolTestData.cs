@@ -22,13 +22,13 @@ public static class JobToolTestData
     /// <paramref name="approved"/> sends it as approved once, for the speaker.
     /// </summary>
     public static ExecuteTool JobCall(this MeshsteadFixture f, SkillWorld w, string tool, object args, Guid room, Guid speaker,
-        string callId = "c1", List<Initiator>? initiatedBy = null, bool readOutside = false, bool approved = false, Guid[]? audience = null,
+        string callId = "c1", List<Initiator>? initiatedBy = null, bool approved = false, Guid[]? audience = null,
         string agent = SkillWorld.Agent)
     {
         var turn = Guid.NewGuid();
         var wire = new TurnContextWire(w.Org, room, Guid.NewGuid(), speaker, [.. audience ?? [speaker]], agent, turn, initiatedBy);
         return new ExecuteTool(wire.Thread, turn, 1, new ToolCall(callId, tool, args as string ?? JsonSerializer.Serialize(args)), wire,
-            f.Clock.GetUtcNow().AddMinutes(1), Approved: approved, ApprovedTarget: approved ? $"person:{speaker}" : null, ReadOutside: readOutside);
+            f.Clock.GetUtcNow().AddMinutes(1), Approved: approved, ApprovedTarget: approved ? $"person:{speaker}" : null);
     }
 
     /// <summary>Every job in the store, by name.</summary>

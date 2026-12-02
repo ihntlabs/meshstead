@@ -550,45 +550,6 @@ public class LearningTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task outside_cutoff_is_rechecked_at_commit()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
-        f.Model.Script(new FakeStep("Noted."));
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules We ship on Fridays.");
-        var turnId = await LastTurnAsync(fam.GThread);
-        f.Clock.Advance(Past);
-        Mark();
-
-        DateTimeOffset postedAt;
-        await using (var q = f.Query())
-            postedAt = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.GThread && m.AuthorKind == AuthorKind.Person).SingleAsync()).At;
-
-        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        f.Model.HoldCall(f.Model.Calls.Count + 1, reached, release);
-        f.Model.Script(Learned(new { text = "Team ships on Fridays.", cites = new[] { 1 }, about_speaker = false, replaces = (string?)null }));
-
-        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async bus =>
-        {
-            var run = bus.InvokeAsync(new LearnFromChat(fam.GThread, turnId));
-            await reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
-
-            await using (var s = f.Host.DocumentStore().LightweightSession())
-            {
-                s.Events.Append(fam.GThread, new ToolCallCompleted(turnId, 1, "ext", Meshstead.Tools.ToolOutcome.Succeeded,
-                    "outside", $"room:{fam.G}", [], false, postedAt.AddSeconds(-1), Outside: true));
-                await s.SaveChangesAsync();
-            }
-
-            release.SetResult();
-            await run;
-        }));
-
-        await using var verify = f.Query();
-        (await verify.Query<LearnedMemory>().Where(m => m.ThreadId == fam.GThread).ToListAsync()).ShouldBeEmpty();
-    }
-
-    [Fact]
     public async Task a_multiline_putty_private_key_is_rejected_before_line_collapse()
     {
         var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);

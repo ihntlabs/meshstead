@@ -46,6 +46,6 @@ public static class StartThreadEndpoint
     {
         var threadId = Guid.NewGuid();
         return (new ThreadCreated(threadId),
-            MartenOps.StartStream<ConversationThread>(threadId, new ThreadStarted(threadId, room.Id, room.OrgId, TitleOf(cmd), caller.Id, OutsideTracked: true)));
+            MartenOps.StartStream<ConversationThread>(threadId, new ThreadStarted(threadId, room.Id, room.OrgId, TitleOf(cmd), caller.Id)));
     }
 }

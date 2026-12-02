@@ -54,7 +54,7 @@ public class WebFetchKeyTests(MeshsteadFixture f) : IAsyncLifetime
     private ExecuteTool Call(string url) =>
         new(_thread, _turn, 1, new ToolCall("call_1", "web_fetch", JsonSerializer.Serialize(new { url })),
             new TurnContextWire(Guid.NewGuid(), _room, _thread, _jeff, [_jeff], "jules", _turn),
-            DateTimeOffset.UtcNow.AddMinutes(1), false, null, SeenUrls: UrlText.Normalize(url) is { } seen ? [seen] : []);
+            DateTimeOffset.UtcNow.AddMinutes(1), false, null);
 
     private async Task<(ToolExecuted Reply, ITrackedSession Tracked)> FetchAsync(string url)
     {

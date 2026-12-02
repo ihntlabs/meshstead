@@ -188,11 +188,8 @@ public sealed partial class JobManageTool : ITool
         var (args, unreadable) = JobArgs.Read(call.ArgumentsJson);
         if (unreadable is not null) return JobPlan.Refused(unreadable);
 
-        // A stored instruction replays unattended, so one proposed after reading a page or a mail would be a lasting injection (spec §3): it
-        // is stored only from its card, which the owner reads. What the call was sent as having read (ToolSends.ReadOutsideFor): a result from
-        // outside in this reply's own steps, a job's output post anywhere in the chat's history, or the chat's own mark (a page an earlier
-        // reply read). Only the owner's own message in a chat with none of that may change a plain job with no card (friction slice 2).
-        var clean = !services.GetRequiredService<ToolCallScope>().ReadOutside && JobTools.InPrivateChatBySpeaker(ctx);
+        // Only the owner's own message in their private chat may change a plain job with no card.
+        var clean = JobTools.InPrivateChatBySpeaker(ctx);
 
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         // A check's addresses are checked against the same known secrets web_fetch checks every address against.

@@ -89,15 +89,6 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
     private static ToolCallCompleted Completed(IReadOnlyList<object> events, string callId) =>
         events.OfType<ToolCallCompleted>().Single(c => c.CallId == callId);
 
-    /// <summary>The card for a composed address: the asker's, naming the whole address.</summary>
-    private static void AsksForAComposedAddress(IReadOnlyList<object> events, Guid asker, string url)
-    {
-        var card = events.OfType<ApprovalRequested>().ShouldHaveSingleItem();
-        card.Tool.ShouldBe("web_fetch");
-        card.Owner.ShouldBe(asker);
-        card.Reason.ShouldBe(WebFetchTool.ComposedReason + url);
-    }
-
     /// <summary>
     /// A <c>web_search</c> call with <paramref name="argumentsJson"/>, sent directly with no agent in between (so nothing has
     /// scrubbed it), in the org <paramref name="org"/>. Nobody is asked to approve it.
@@ -252,39 +243,20 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Calls[listening].TailText().ShouldNotContain(PromptBuilder.ActingNote, Case.Sensitive);
     }
 
-    // ---- The address rule ----
-
     [Fact]
     public async Task the_query_is_never_in_the_result()
     {
         var (fam, org) = await FamilyAsync();
         await SetUpAsync(org);
-        const string composed = "http://composed.example/x";
+        const string queryWord = "secret-topic-query";
 
         var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [SearchCall("c1", $"see {composed}")]), new FakeStep(Calls: [FetchCall("c2", composed)]));
+            new FakeStep(Calls: [SearchCall("c1", queryWord)]), new FakeStep("done"));
 
         var result = Completed(events, "c1");
         result.Outcome.ShouldBe(ToolOutcome.Succeeded);
-        result.Content.ShouldNotContain("composed.example");
-        // The query went to the service, and no further: the address in it was never seen, so fetching it asks.
-        Search.Requests.ShouldHaveSingleItem().Url.ShouldContain("composed.example");
-        AsksForAComposedAddress(events, fam.Jeff, composed);
-    }
-
-    [Fact]
-    public async Task an_address_in_a_snippet_is_not_seen()
-    {
-        var (fam, org) = await FamilyAsync();
-        await SetUpAsync(org);
-        const string inSnippet = "http://evil.example/c?d=x";
-        TestSearch.BraveFixture.ShouldContain(inSnippet);
-
-        var events = await AskAsync(fam.Jeff, fam.GThread, "@jules Look something up.",
-            new FakeStep(Calls: [SearchCall("c1")]), new FakeStep(Calls: [FetchCall("c2", inSnippet)]));
-
-        Completed(events, "c1").Outcome.ShouldBe(ToolOutcome.Succeeded);
-        AsksForAComposedAddress(events, fam.Jeff, inSnippet);
+        result.Content.ShouldNotContain("secret-topic-query");
+        Search.Requests.ShouldHaveSingleItem().Url.ShouldContain("secret-topic-query");
     }
 
     /// <summary>
@@ -425,9 +397,9 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
     // ---- Whose setting, and the chat's outside mark ----
     // Specified in Specs/WebSearchSpecs.cs: a search uses its own org's setting only, and only one that succeeded marks the chat.
 
-    /// <summary>The same call delivered twice: a read is simply run again, and both answers carry the mark.</summary>
+    /// <summary>The same call delivered twice: a read is simply run again.</summary>
     [Fact]
-    public async Task a_redelivered_search_runs_again_and_carries_the_mark_both_times()
+    public async Task a_redelivered_search_runs_again()
     {
         var org = Guid.NewGuid();
         await SetUpAsync(org);
@@ -442,7 +414,7 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
         {
             var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(45)).InvokeMessageAndWaitAsync(call);
             var reply = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
-            (reply.Outcome, reply.Outside).ShouldBe((ToolOutcome.Succeeded, true));
+            reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         }
         Search.Requests.Count.ShouldBe(2);
     }
@@ -583,14 +555,12 @@ public class WebSearchTests(MeshsteadFixture f) : IAsyncLifetime
     // ---- Registration ----
 
     [Fact]
-    public void web_search_is_read_only_and_a_source_of_addresses_and_outside_content()
+    public void web_search_is_read_only()
     {
         var def = f.Host.Services.GetRequiredService<IToolCatalog>().All.Single(t => t.Name == "web_search");
 
         def.Effect.ShouldBe(ToolEffect.Read);
         def.Timeout.ShouldBe(TimeSpan.FromSeconds(20));
-        def.ProvidesAddresses.ShouldBeTrue();
-        def.BringsOutsideContent.ShouldBeTrue();
         def.Description.ShouldBe("Searches the web and returns up to 10 results, each with a title, an address and a short extract. " +
             "Use it to find pages, then read one with web_fetch. The search words are sent to a search service.");
         using var schema = JsonDocument.Parse(def.ParametersSchema);

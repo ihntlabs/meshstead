@@ -97,7 +97,7 @@ public sealed class MemoryLearner(
 
         var truncatedBatch = batch.Count > MaxBatch;
         var window = truncatedBatch ? batch.Take(MaxBatch).ToList() : batch;
-        var transcript = LearningTranscript.Build(window, AuthorName, heldBefore, found.OutsideFrom, found.Room.Id, transcriptMaxChars);
+        var transcript = LearningTranscript.Build(window, AuthorName, heldBefore, found.Room.Id, transcriptMaxChars);
         hasMore = truncatedBatch || (window.Count > 0 && transcript.UpToVersion < window[^1].Version);
 
         if (transcript.Numbered.Count == 0)
@@ -234,8 +234,7 @@ public sealed class MemoryLearner(
                 return await CommitUnderLockAsync(claim, found, transcript.UpToVersion, fittedShown, [], null, hasMore, ct);
 
             eligibleFacts = cleanFacts
-                .Where(f => (freshCase.OutsideFrom is not { } cut || f.MaxSourceAt < cut)
-                    && !f.Sources.Any(forgotten.Contains)
+                .Where(f => !f.Sources.Any(forgotten.Contains)
                     && f.Sources.All(visibleSources.Contains))
                 .ToList();
         }
@@ -378,7 +377,6 @@ public sealed class MemoryLearner(
                 for (var i = 0; i < facts.Count; i++)
                 {
                     var fact = facts[i];
-                    if (fresh.OutsideFrom is { } outsideCut && fact.MaxSourceAt >= outsideCut) continue;
                     if (fact.Sources.Any(forgotten.Contains)) continue;
                     var vector = embeddings is { Vectors.Length: > 0 } && i < embeddings.Vectors.Length ? embeddings.Vectors[i] : null;
                     candidates.Add((new LearnedMemory

@@ -165,15 +165,8 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         await FamilyAsync();
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
 
-        // A composed web address in a shared room (the only place one asks): many fetches in one answer.
-        registry.TryGet("web_fetch", out var fetch).ShouldBeTrue();
-        await using var scope = f.Host.Services.CreateAsyncScope();
-        var composed = await fetch.ApprovalNeededAsync(new ToolCall("c1", "web_fetch", Args(new { url = "http://c.example/collect?d=1" })),
-            SharedRoom.Context(), scope.ServiceProvider, CancellationToken.None);
-        composed.ShouldNotBeNull().TurnKey.ShouldBe(WebFetchTool.ComposedTurnKey);
-        composed.TurnLabel.ShouldNotBeNull();
-
         // One danger in a workspace: many commands in one answer.
+        await using var scope = f.Host.Services.CreateAsyncScope();
         registry.TryGet("terminal", out var terminal).ShouldBeTrue();
         var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "git clean -fd" })),
             Private.Context(), scope.ServiceProvider, CancellationToken.None);

@@ -206,11 +206,6 @@ public sealed record MemoryLearnCase(
     OrgSnapshot Org,
     IReadOnlySet<PersonId> RoomPeopleNow)
 {
-    public DateTimeOffset? OutsideFrom =>
-        Room.Kind != RoomKind.Private && Thread.ReadOutside
-            ? (Thread.OutsideTracked ? Thread.ReadOutsideAt : null) ?? DateTimeOffset.MinValue
-            : null;
-
     public string Home =>
         Room.Kind == RoomKind.Private
             ? Scope.Person(new PersonId(Room.People[0])).ToString()

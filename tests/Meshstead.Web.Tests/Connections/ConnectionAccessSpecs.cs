@@ -237,8 +237,8 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
         await TheSpeakersHomeAssistantIsAt(Lan);
         await TheOrgListsAt("192.168.1.40", 8123, "192.168.1.40");
 
-        // When web_fetch is asked, in the speaker's private chat, for that address, which the turn has seen
-        await TheCallIsReceived(Call("web_fetch", new { url = "http://192.168.1.40:8123/" }, seen: ["http://192.168.1.40:8123/"]));
+        // When web_fetch is asked, in the speaker's private chat, for that address
+        await TheCallIsReceived(Call("web_fetch", new { url = "http://192.168.1.40:8123/" }));
 
         // Then it is refused as an address on the local network, and nothing was dialled
         TheToolAnswers("Failed: 192.168.1.40 is on the local network or is a special address, so web_fetch won't connect to it.");
@@ -563,14 +563,13 @@ public class ConnectionAccessSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
 
     private static string Show(HomeAssistant.FakeHa.Request r) => $"{r.Method} {r.Host}{r.Path} {r.Authorization}".TrimEnd();
 
-    private ExecuteTool Call(string tool, object args, Guid? speaker = null, List<Guid>? audience = null, List<Initiator>? initiatedBy = null,
-        List<string>? seen = null)
+    private ExecuteTool Call(string tool, object args, Guid? speaker = null, List<Guid>? audience = null, List<Initiator>? initiatedBy = null)
     {
         var who = speaker ?? _speaker;
         var turn = Guid.NewGuid();
         return new ExecuteTool(_thread, turn, 1, new ToolCall("c1", tool, JsonSerializer.Serialize(args)),
             new TurnContextWire(_org, _room, _thread, who, audience ?? [who], "jules", turn, initiatedBy ?? [Initiators.Person(new PersonId(who))]),
-            F.Clock.GetUtcNow().AddMinutes(1), SeenUrls: seen);
+            F.Clock.GetUtcNow().AddMinutes(1));
     }
 
     private async Task SaveAsync(Guid member, string origin, string token)

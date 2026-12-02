@@ -525,23 +525,19 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_standing_rule_sends_no_call_in_an_archived_room()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["web_fetch"]);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["account_tool"]);
         var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.WebFetch.Resolver.Answer("c.example", "93.184.216.34");
-        f.WebFetch.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
-        f.WebFetch.Web.Page("c.example", "/other?d=2", "text/plain", "two");
-        FakeCall Fetch(string url) => new("c1", "web_fetch", JsonSerializer.Serialize(new { url }));
-        int Fetches() => f.WebFetch.Web.Requests.Count(r => r == "c.example /collect?d=1" || r == "c.example /other?d=2");
+        FakeCall UseAccount() => new("c1", "account_tool", "{}");
 
-        // Jeff always allows a fetch: a rule now covers his later calls with no card.
-        f.Model.Script(new FakeStep(Calls: [Fetch("http://c.example/collect?d=1")]));
+        // Jeff always allows account_tool: a rule now covers his later calls with no card.
+        f.Model.Script(new FakeStep(Calls: [UseAccount()]));
         f.Model.Reply = _ => "all done";
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules look it up");
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules run account tool");
         var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
         card.StandingKey.ShouldNotBeNull();
         await DecideTrackedAsync(fam.Jeff, thread, card, "grant", "always");
-        Fetches().ShouldBe(1);
+        f.Tools.Account.Runs.ShouldBe(1);
 
         // What a second turn's call sends: its own turn, its own step, the card's target and standing key.
         async Task<(Guid Turn, ToolApprovalNeeded Msg)> SeedTurnAsync()
@@ -553,9 +549,9 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
                 new TurnStepDecided(turn, 1, trigger, "jules", null,
-                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, now));
+                    [new RequestedCall("c1", "account_tool", "{}")], null, now));
             await session.SaveChangesAsync();
-            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
+            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.TurnKey,
                 card.StandingKey, card.StandingLabel, card.TurnLabel));
         }
 
@@ -563,7 +559,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var (_, open) = await SeedTurnAsync();
         var sent = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(open);
         sent.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
-        Fetches().ShouldBe(2);
+        f.Tools.Account.Runs.ShouldBe(2);
 
         // Archived before the call is looked at (and RoomArchivedHandler not run): the turn can no longer run, so the call is declined.
         await SetArchivedInStoreAsync(room, archived: true, fam.Jeff);
@@ -571,7 +567,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var refused = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(archived);
 
         refused.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
-        Fetches().ShouldBe(2);
+        f.Tools.Account.Runs.ShouldBe(2);
         var events = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == turn).ToList();
         events.OfType<ApprovalDecided>().ShouldBeEmpty();
         events.OfType<ApprovalRequested>().ShouldBeEmpty();
@@ -591,7 +587,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var late = await handling;
 
         late.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
-        Fetches().ShouldBe(2);
+        f.Tools.Account.Runs.ShouldBe(2);
         var lateEvents = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == raced).ToList();
         lateEvents.OfType<ApprovalDecided>().ShouldBeEmpty();
         var lateDenied = lateEvents.OfType<ToolCallCompleted>().ShouldHaveSingleItem();
@@ -601,23 +597,19 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public async Task a_standing_rule_sends_no_call_in_a_room_being_deleted()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["web_fetch"]);
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["account_tool"]);
         var room = await f.CreateSharedRoomAsync(fam.Jeff, "Workbench", [fam.Jeff], ["jules"]);
         var thread = await f.StartThreadAsync(fam.Jeff, room);
-        f.WebFetch.Resolver.Answer("c.example", "93.184.216.34");
-        f.WebFetch.Web.Page("c.example", "/collect?d=1", "text/plain", "one");
-        f.WebFetch.Web.Page("c.example", "/other?d=2", "text/plain", "two");
-        FakeCall Fetch(string url) => new("c1", "web_fetch", JsonSerializer.Serialize(new { url }));
-        int Fetches() => f.WebFetch.Web.Requests.Count(r => r == "c.example /collect?d=1" || r == "c.example /other?d=2");
+        FakeCall UseAccount() => new("c1", "account_tool", "{}");
 
-        // Jeff always allows a fetch: a rule now covers his later calls with no card.
-        f.Model.Script(new FakeStep(Calls: [Fetch("http://c.example/collect?d=1")]));
+        // Jeff always allows account_tool: a rule now covers his later calls with no card.
+        f.Model.Script(new FakeStep(Calls: [UseAccount()]));
         f.Model.Reply = _ => "all done";
-        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules look it up");
+        await f.PostAndWaitAsync(fam.Jeff, thread, "@jules run account tool");
         var card = (await f.ThreadEventsAsync(thread)).OfType<ApprovalRequested>().ShouldHaveSingleItem();
         card.StandingKey.ShouldNotBeNull();
         await DecideTrackedAsync(fam.Jeff, thread, card, "grant", "always");
-        Fetches().ShouldBe(1);
+        f.Tools.Account.Runs.ShouldBe(1);
 
         // What a second turn's call sends: its own turn, its own step, the card's target and standing key.
         async Task<(Guid Turn, ToolApprovalNeeded Msg)> SeedTurnAsync()
@@ -629,9 +621,9 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
             session.Events.Append(thread,
                 new TurnStarted(turn, fam.Jeff, "jules", trigger, TurnMode.Required, now, Audience: [fam.Jeff]),
                 new TurnStepDecided(turn, 1, trigger, "jules", null,
-                    [new RequestedCall("c1", "web_fetch", JsonSerializer.Serialize(new { url = "http://c.example/other?d=2" }))], null, now));
+                    [new RequestedCall("c1", "account_tool", "{}")], null, now));
             await session.SaveChangesAsync();
-            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.SeenUrls, card.TurnKey,
+            return (turn, new ToolApprovalNeeded(thread, turn, 1, "c1", card.Reason, card.Target, card.TurnKey,
                 card.StandingKey, card.StandingLabel, card.TurnLabel));
         }
 
@@ -639,7 +631,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var (_, open) = await SeedTurnAsync();
         var sent = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(open);
         sent.Sent.MessagesOf<ExecuteTool>().ShouldHaveSingleItem();
-        Fetches().ShouldBe(2);
+        f.Tools.Account.Runs.ShouldBe(2);
 
         // Marked for deletion after the call was loaded, while it waits for the thread's lock: the room is read again under the
         // lock, and the rule that would cover the call sends nothing, as in an archived room. (Marked before the load, the call
@@ -660,7 +652,7 @@ public class RoomArchiveTests(MeshsteadFixture f) : IAsyncLifetime
         var refused = await handling;
 
         refused.Sent.MessagesOf<ExecuteTool>().ShouldBeEmpty();
-        Fetches().ShouldBe(2);
+        f.Tools.Account.Runs.ShouldBe(2);
         var events = (await f.ThreadEventsAsync(thread)).OfType<ITurnEvent>().Where(e => e.TurnId == turn).ToList();
         events.OfType<ApprovalDecided>().ShouldBeEmpty();
         events.OfType<ApprovalRequested>().ShouldBeEmpty();

@@ -5,10 +5,7 @@ namespace Meshstead.Tools;
 
 /// <summary>
 /// <c>skill_view</c>: reads one of the agent's skills in full, or one of its files, for a skill usable in this conversation
-/// (<see cref="SkillCommands.ViewAsync"/>). Anything else reads as not found, in the same words. The result is the room's, with
-/// the skill's tags. It never asks for approval. A skill that holds content kept after outside content with no card
-/// (<see cref="Skill.FromOutside"/>) is answered as from outside, so the chat that reads it is marked and its words never count as the
-/// owner's own (friction slice 2, review 1 I1c).
+/// (<see cref="SkillCommands.ViewAsync"/>). Anything else reads as not found, in the same words. It never asks for approval.
 /// </summary>
 public sealed class SkillViewTool : ITool
 {

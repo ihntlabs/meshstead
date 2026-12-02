@@ -206,8 +206,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 Scope = c.Scope,
                 SharedWith = [.. c.SharedWith],
                 Truncated = c.Truncated,
-                // Whether the result came from outside is kept even when its content is withheld, as its tool's name is.
-                Outside = c.Outside,
                 Withheld = withheld,
                 ApprovedBy = c.ApprovedBy,
                 ApprovedMode = c.ApprovedMode,

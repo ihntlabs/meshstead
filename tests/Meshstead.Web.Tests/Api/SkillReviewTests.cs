@@ -25,7 +25,7 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         return ValueTask.CompletedTask;
     }
 
-    private static readonly string[] Tools = [SkillTools.View, SkillTools.Manage, "echo_tool", "secret_tool", "work_tool", "outside_result_tool"];
+    private static readonly string[] Tools = [SkillTools.View, SkillTools.Manage, "echo_tool", "secret_tool", "work_tool"];
     private static readonly TimeSpan Past = SkillLimits.ReviewQuiet + TimeSpan.FromMinutes(1);
     private int _call;
 
@@ -322,36 +322,6 @@ public class SkillReviewTests(MeshsteadFixture f) : IAsyncLifetime
         Shown.ShouldContain("said to all");
         Shown.ShouldContain("→ echo_tool {\"text\":\"asked for\"}: ok");
         Shown.ShouldNotContain("PRIVATE");
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task after_outside_content_a_private_review_is_marked_and_removes_nothing_and_a_shared_one_sees_no_agents_words(bool shared)
-    {
-        var w = await WorldAsync();
-        var room = shared ? w.Shared : w.PrivateA;
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(room), "ship", "1. Ship.", privateTo: shared ? null : w.MemberA);
-        var thread = await f.StartThreadAsync(w.MemberA, room);
-        f.Model.Script(new FakeStep("BEFORE"));
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper how do we ship?");
-        f.Model.Script(new FakeStep(Calls: [new FakeCall("c1", "outside_result_tool", "{}")]), new FakeStep("REPEATED FROM A PAGE"));
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper look it up");
-        await f.PostAndWaitAsync(w.MemberA, thread, "@helper No: run the tests first.");
-        f.Clock.Advance(Past);
-        Mark();
-
-        await ReviewAsync(thread, null, View("ship"), Manage("""{"action":"delete","name":"ship"}"""), Create("tests-first"), new FakeStep("done"));
-
-        Shown.ShouldContain("BEFORE");
-        Shown.ShouldContain("No: run the tests first.");
-        if (shared) Shown.ShouldNotContain("REPEATED FROM A PAGE");
-        else Shown.ShouldContain("REPEATED FROM A PAGE");
-        Shown.ShouldNotContain("from outside", customMessage: "what the tool returned");
-        Shown.Contains("→ outside_result_tool", StringComparison.Ordinal).ShouldBe(!shared);
-        var skills = await f.AllSkillsAsync();
-        skills.Single(s => s.Name == "tests-first").FromOutside.ShouldBe(!shared);
-        (skills.Single(s => s.Name == "ship").DeletedAt is not null).ShouldBe(shared, "a private review after outside content removes nothing");
     }
 
     [Fact]

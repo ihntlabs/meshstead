@@ -170,9 +170,8 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldContain("job_check");
 
         var fetches = tracked.Sent.MessagesOf<ExecuteTool>().Where(e => e.Call.Tool == WebFetchTool.Name).ToDictionary(e => e.Call.CallId);
-        (fetches["c1"].SeenUrls ?? []).ShouldBeEmpty("an address in the check's output is never seen");
-        fetches["c2"].SeenUrls.ShouldBe([$"http://{Shop}/news"]);
-        events.OfType<ApprovalRequested>().ShouldBeEmpty("the owner's own job run asks for no address it fetches");
+        fetches.Keys.ShouldBe(["c1", "c2"], ignoreOrder: true);
+        events.OfType<ApprovalRequested>().ShouldBeEmpty("web fetches no longer wait on provenance cards");
     }
 
     /// <summary>
@@ -404,8 +403,6 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         f.Model.Reply = _ => "noted";
 
         var woken = await TickAsync(T0.AddSeconds(5));
-        woken.Sent.MessagesOf<ExecuteTool>().Single(e => e.Call.Tool == "job_check").ReadOutside.ShouldBeFalse("the first step read nothing");
-        woken.Sent.MessagesOf<ExecuteTool>().Single(e => e.Call.Tool == "echo_tool").ReadOutside.ShouldBeTrue();
         f.Model.OfferedTools[0].Select(t => t.Name).ShouldNotContain(Meshstead.Skills.SkillTools.Manage);
 
         var plain = JobTestData.Weekly(w, "Plain job", "Echo something.");
@@ -414,7 +411,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
         await f.InsertJobsAsync(plain);
         f.Model.Script(new FakeStep(Calls: [new FakeCall("e2", "echo_tool", """{"text":"y"}""")]));
         var control = await TickAsync(T0.AddMinutes(10).AddSeconds(5));
-        control.Sent.MessagesOf<ExecuteTool>().Single(e => e.Call.CallId == "e2").ReadOutside.ShouldBeFalse();
+        control.Sent.MessagesOf<ExecuteTool>().Single(e => e.Call.CallId == "e2").Call.Tool.ShouldBe("echo_tool");
     }
 
     /// <summary>

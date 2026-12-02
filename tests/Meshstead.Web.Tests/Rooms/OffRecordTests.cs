@@ -152,11 +152,11 @@ public class OffRecordTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task memory_save_refuses_off_the_record_also_after_waiting_for_approval()
+    public async Task memory_save_refuses_off_the_record()
     {
-        var fam = await f.FamilyAsync(provider: "fake", tools: ["outside_result_tool", MemoryTools.Save, MemoryTools.Search]);
+        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Save, MemoryTools.Search]);
 
-        // 1. Direct memory_save while off the record refuses with the exact copy and stores no Memory row.
+        // Direct memory_save while off the record refuses with the exact copy and stores no Memory row.
         await RecordAsync(fam.Jeff, fam.PJThread, true);
         f.Model.Script(
             new FakeStep(Calls: [new FakeCall("c1", MemoryTools.Save, """{"text":"Jeff likes tea"}""")]),
@@ -165,41 +165,6 @@ public class OffRecordTests(MeshsteadFixture f) : IAsyncLifetime
 
         var directStep = f.Model.Calls[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single(r => r.CallId == "c1");
         directStep.Result!.ToString()!.ShouldContain(MemoryStore.OffRecordRefusal);
-
-        // 2. After a web/outside read while off the record: no approval card, fails with the refusal copy.
-        f.Model.Script(
-            new FakeStep(Calls: [new FakeCall("c2", "outside_result_tool", """{"value":"page"}""")]),
-            new FakeStep(Calls: [new FakeCall("c3", MemoryTools.Save, """{"text":"Jeff read a page"}""")]),
-            new FakeStep("Not remembered."));
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Check and remember");
-
-        var afterOutsideStep = f.Model.Calls[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single(r => r.CallId == "c3");
-        afterOutsideStep.Result!.ToString()!.ShouldContain(MemoryStore.OffRecordRefusal);
-
-        // 3. On the record: memory_save after a web read pauses on an approval card; chat goes off the record -> approved -> Failed, no row.
-        var approvalThread = await f.StartThreadAsync(fam.Jeff, fam.PJ);
-        f.Model.Script(
-            new FakeStep(Calls: [new FakeCall("c4", "outside_result_tool", """{"value":"page"}""")]),
-            new FakeStep(Calls: [new FakeCall("c5", MemoryTools.Save, """{"text":"Jeff's secret"}""")]));
-        await f.PostAndWaitAsync(fam.Jeff, approvalThread, "Remember after reading");
-
-        TurnRecord parked;
-        await using (var q = f.Query())
-            parked = (await q.Query<TurnRecord>().Where(t => t.ThreadId == approvalThread).SingleAsync());
-        parked.Status.ShouldBe(TurnStatus.AwaitingApproval);
-
-        await RecordAsync(fam.Jeff, approvalThread, true);
-        f.Model.Script(new FakeStep("Okay."));
-        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync((Func<Wolverine.IMessageContext, Task>)(_ =>
-            f.Host.Scenario(s =>
-            {
-                s.AsPerson(fam.Jeff);
-                s.Post.Url($"/api/threads/{approvalThread}/approvals/{parked.Id}/c5/grant");
-                s.StatusCodeShouldBe(204);
-            })));
-
-        var grantedStep = f.Model.Calls[^1].SelectMany(m => m.Contents).OfType<FunctionResultContent>().Single(r => r.CallId == "c5");
-        grantedStep.Result!.ToString()!.ShouldContain(MemoryStore.OffRecordRefusal);
 
         await using (var q = f.Query())
             (await q.Query<Memory>().CountAsync()).ShouldBe(0);

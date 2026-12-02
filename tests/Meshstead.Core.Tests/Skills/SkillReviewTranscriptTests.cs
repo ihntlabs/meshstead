@@ -18,7 +18,7 @@ public class SkillReviewTranscriptTests
     private static SkillReviewTranscript Build(IReadOnlyList<MessageRecord> messages, IReadOnlyList<TurnStepRecord>? steps = null, string name = "Sam",
         long reviewedTo = 0, int maxChars = 10_000) =>
         SkillReviewTranscript.Build(messages, steps ?? [], "helper", new HashSet<Guid> { Here }, _ => name, new HashSet<string> { "terminal" }, ["held-secret-value"],
-            outsideFrom: null, reviewedTo, maxChars);
+            reviewedTo, maxChars);
 
     [Fact]
     public void lines_are_numbered_and_marked_and_show_no_result()
@@ -91,7 +91,7 @@ public class SkillReviewTranscriptTests
         };
 
         var t = SkillReviewTranscript.Build(messages, steps, "helper", new HashSet<Guid> { Here }, _ => "Sam",
-            new HashSet<string> { "terminal" }, [], outsideFrom: null, reviewedTo: 0, maxChars: 10_000, offRecordFrom: At.AddSeconds(5));
+            new HashSet<string> { "terminal" }, [], reviewedTo: 0, maxChars: 10_000, offRecordFrom: At.AddSeconds(5));
 
         t.Text.ShouldContain("on record question");
         t.Text.ShouldContain("on-cmd");

@@ -21,17 +21,16 @@ public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 
 /// <summary>
 /// A skill as <c>skill_view</c> shows it. <paramref name="Note"/> (the specifics a skill was split from) is empty unless
-/// <see cref="SkillReach.NoteUsable"/>. <paramref name="FromOutside"/> is the head's <see cref="Skill.FromOutside"/>, so the read marks
-/// the chat. <paramref name="Version"/> is the stored version shown (null for a bundled skill).
+/// <see cref="SkillReach.NoteUsable"/>. <paramref name="Version"/> is the stored version shown (null for a bundled skill).
 /// </summary>
 public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files,
-    bool FromOutside = false, Guid? Version = null);
+    Guid? Version = null);
 
 /// <summary>One skill as a review is shown it: its line, and the kinds of specifics the last check found in it.</summary>
 public sealed record SkillReviewLine(string Name, string Description, IReadOnlyList<SpecificKind> Holds);
 
-/// <summary>The skills a review may use, and whether any is marked as from outside.</summary>
-public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines, bool FromOutside);
+/// <summary>The skills a review may use.</summary>
+public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines);
 
 /// <summary>
 /// The one place <see cref="Skill"/> and <see cref="SkillVersion"/> are read. A skill is found, listed or shown only when
@@ -77,16 +76,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillIndex([.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)]);
     }
 
-    /// <summary>
-    /// The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s, with what each holds); with
-    /// <paramref name="withoutOutside"/>, without those that hold what was kept after outside content.
-    /// </summary>
-    public static async Task<SkillReviewIndex> ReviewIndexAsync(IQuerySession query, SkillUse use, OrgSnapshot org, bool withoutOutside, CancellationToken ct)
+    /// <summary>The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s, with what each holds).</summary>
+    public static async Task<SkillReviewIndex> ReviewIndexAsync(IQuerySession query, SkillUse use, OrgSnapshot org, CancellationToken ct)
     {
-        var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values.Where(s => !withoutOutside || !s.FromOutside).ToList();
+        var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values;
         return new SkillReviewIndex(
-            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description, s.FindingKinds))],
-            skills.Any(s => s.FromOutside));
+            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description, s.FindingKinds))]);
     }
 
     /// <summary>
@@ -123,7 +118,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (version is null || version.SkillId != head.Id) return null;
 
         var note = SkillReach.NoteUsable(head, use, org!) ? version.Note : "";
-        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, head.FromOutside, version.Id);
+        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, version.Id);
     }
 
     /// <summary>
@@ -464,8 +459,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         {
             if (!SkillReach.Visible(held, new PersonId(by.Id), t.Org!)) return (SkillActAnswer.Conflict(SkillCopy.SharedNameHidden), null);
             // (An agent's own version never has a note: only Share writes its content, and Share never copies one.)
-            if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow)
-                && (!source.FromOutside || held.FromOutside))
+            if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow))
             {
                 // The head is stored unchanged, so its version check still runs: a change landing first makes this the loser.
                 if (source.SharedVersion == source.Version) return (SkillActAnswer.Done, new SkillChange { Head = held });
@@ -484,7 +478,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var findings = shown.Findings.Where(f => f.Place != "note").ToList();
         var version = Built(head, SkillChangeKind.Shared, shown, "", findings, by, now);
         Stamp(head, version, removed: false, now);
-        head.FromOutside |= source.FromOutside;
 
         source.SharedVersion = source.Version;
         return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = source, Version = version, PruneThrough = Oldest(version) });
@@ -669,7 +662,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             .ToList();
         var kinds = await KindsNowAsync(q, reviewed, ct);
         var stays = reviewed.Where(s => kinds[s.Id].Count > 0).Select(s => new StayingSkill(s, kinds[s.Id])).ToList();
-        var mayShare = reviewed.Where(s => kinds[s.Id].Count == 0 && !s.FromOutside && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
+        var mayShare = reviewed.Where(s => kinds[s.Id].Count == 0 && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
         return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct), stays);
     }
 
@@ -963,8 +956,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             var org = await snapshots.GetAsync(w.Use.Org, ct);
             if (Gate(w, org, name) is { } closed) return closed;
             if (invalid is not null) return Refused(invalid);
-            // Defence in depth (Ruling 32): skill_manage asks a person first, so no write of today's reaches this unapproved.
-            if (w.ReadOutside) return Refused(SkillCopy.ReadOutside);
 
             var reach = SkillReach.InRoom(w.Use.Room!.Value);
             var now = _clock.GetUtcNow();
@@ -999,7 +990,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                     // own version, with what the source was built from, and never its note.
                     head = NewHead(w, reach, now);
                     head.ForkedFrom = hit.Stored!.Id;
-                    head.FromOutside = hit.Stored.FromOutside;
                     draft = new Draft(content.Name, content.Description, content.Body, "", [.. content.Files]);
                     made = SkillChangeKind.Forked;
                 }
@@ -1083,7 +1073,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.LiveKey = head.DeletedAt is null ? $"{head.Reach}|{head.Name}" : $"{head.Reach}|{head.Name}|{head.Id:N}";
         head.BodyBytes = Encoding.UTF8.GetByteCount(d.Body);
         head.FilesBytes = FilesBytes(d.Files);
-        head.FromOutside |= w.FromOutside;
         head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
@@ -1113,7 +1102,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             Findings = [.. findings],
             Evidence = w.Evidence,
             EvidenceMessages = [.. w.EvidenceMessages ?? []],
-            FromOutside = w.FromOutside,
         };
 
         if (isNew) session.Insert(head);
