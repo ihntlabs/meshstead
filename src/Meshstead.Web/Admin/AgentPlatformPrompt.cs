@@ -20,28 +20,40 @@ public static class AgentPlatformPromptEndpoint
         "## This turn\nYou are talking with {speaker}. Also here: {others}.\nIt is {date and time} in {zone}, {speaker}'s time zone.";
 
     /// <summary>
-    /// The platform prompt for an agent of the caller's org; an empty 404 for an agent that does not exist or is another org's (not
-    /// told apart). The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// Loads the agent and the caller's org in one batch. An agent that does not exist or belongs to another org gets the fixed 404
+    /// problem (<see cref="Refusals.NotFound"/>, not told apart).
     /// </summary>
-    // Idiom deviation: the agent is still loaded by hand and refused with an empty IResult 404 (plan 2026-11-16, Task 1.3: this file
-    // gets only the caller here); Task 2.4 moves the load to [Entity] with a Validate for the other org and returns the view itself.
+    public static async Task<(ProblemDetails, AgentDefinition?, Organization?)> LoadAsync(
+        string id, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    {
+        var batch = session.CreateBatchQuery();
+        var agentRead = batch.Load<AgentDefinition>(id);
+        var orgRead = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+        var agent = await agentRead;
+        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        return (WolverineContinue.NoProblems, agent, await orgRead);
+    }
+
+    /// <summary>
+    /// The platform prompt for an agent of the caller's org; the 404 for a missing or foreign-org agent comes from
+    /// <see cref="LoadAsync"/>. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).
+    /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/agents/{id}/platform-prompt")]
-    public static async Task<IResult> Get(string id, [NotBody] Person caller, IQuerySession session, ISandboxShape shape, CancellationToken ct)
+    public static async Task<PlatformPromptView> Get(
+        [NotBody] AgentDefinition agent, [NotBody] Organization? org, ISandboxShape shape, CancellationToken ct)
     {
-        var agent = await session.LoadAsync<AgentDefinition>(id, ct);
-        if (agent is null || agent.OrgId != caller.OrgId) return Results.NotFound();
-
-        var orgName = (await session.LoadAsync<Organization>(agent.OrgId, ct))?.Name ?? "";
+        var orgName = org?.Name ?? "";
         IReadOnlyList<PromptBlock> blocks = PlatformPrompt.For(agent.Tools, toolsOffered: agent.Tools.Count > 0, machineContainers: agent.MachineContainers,
             microVmContainers: await shape.MicroVmContainersAsync(ct));
         // The skills block lists the conversation's skills, so the admin view shows its sentences with a placeholder line.
         if (agent.Tools.Contains(SkillTools.View))
             blocks = [.. blocks, new PromptBlock(PlatformPrompt.SkillsKey, "Skills", PlatformPrompt.SkillsPreview(agent.Tools))];
-        return Results.Ok(new PlatformPromptView(
+        return new PlatformPromptView(
             PromptBuilder.NameLine(agent, orgName),
             blocks,
             ThisTurnExample + "\n" + PromptBuilder.AnchorExample + "\n\n" + PromptBuilder.OthersNote("{your role}", [new RoomMate("{id}", "{name}", "{role}", ["{tool}"])]),
-            PromptBuilder.ListeningExample));
+            PromptBuilder.ListeningExample);
     }
 }

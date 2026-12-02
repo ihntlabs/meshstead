@@ -19,8 +19,13 @@ public static class MarkSkillsSeenEndpoint
     /// </summary>
     public static async Task<(ProblemDetails, AgentDefinition?, SkillDigestRead?)> LoadAsync(string agentId, [NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
-        if (await session.LoadAsync<AgentDefinition>(agentId, ct) is not { } agent || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
-        return (WolverineContinue.NoProblems, agent, await session.LoadAsync<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agent.Id), ct));
+        var batch = session.CreateBatchQuery();
+        var agentRead = batch.Load<AgentDefinition>(agentId);
+        var readRead = batch.Load<SkillDigestRead>(SkillDigestRead.IdFor(caller.Id, agentId));
+        await batch.Execute(ct);
+        var agent = await agentRead;
+        if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null);
+        return (WolverineContinue.NoProblems, agent, await readRead);
     }
 
     /// <summary>Never later than now, nor earlier than it was: what changed since the page was read stays unread. 204.</summary>

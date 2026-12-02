@@ -27,17 +27,20 @@ public static class ListThreadsEndpoint
         EngagementSettings engagement, TimeProvider clock, CancellationToken ct, bool hidden = false)
     {
         var now = clock.GetUtcNow();
+        var batch = session.CreateBatchQuery();
         // A closed chat is being deleted: it is gone to everyone.
-        var threads = await session.Query<ConversationThread>()
+        var threadsRead = batch.Query<ConversationThread>()
             .Where(t => t.RoomId == roomId && t.ClosedAt == null)
             .OrderByDescending(t => t.StartedAt)
-            .ToListAsync(ct);
+            .ToList();
         // Hiding is per person: only the caller's own preferences keep a chat out of the list.
-        var hiddenIds = await session.Query<HiddenThread>()
+        var hiddenRead = batch.Query<HiddenThread>()
             .Where(h => h.PersonId == caller.Id)
             .Select(h => h.ThreadId)
-            .ToListAsync(ct);
-        var hiddenSet = hiddenIds.ToHashSet();
+            .ToList();
+        await batch.Execute(ct);
+        var threads = await threadsRead;
+        var hiddenSet = (await hiddenRead).ToHashSet();
         var views = new List<ThreadView>(threads.Count);
         foreach (var t in threads)
         {

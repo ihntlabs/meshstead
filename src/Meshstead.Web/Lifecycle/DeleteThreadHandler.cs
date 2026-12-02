@@ -46,7 +46,7 @@ public static class DeleteThreadHandler
     /// disk, while the database still says whose they are; then, staged for the one commit Wolverine makes after this returns,
     /// the erase (<see cref="ThreadEraser"/>), the record's <see cref="ThreadDeletion.CompletedAt"/>, a
     /// <see cref="RemoveCheckpointFiles"/> per workspace for the checkpoints' files (and each one's "before undo" copy), and,
-    /// when the workspace was to go too, its taint, all its checkpoint records and <see cref="RemoveWorkspace"/> (sent again
+    /// when the workspace was to go too, all its checkpoint records and <see cref="RemoveWorkspace"/> (sent again
     /// with the sweep, for an empty workspace a racing usage call may have made). The room's people are told
     /// (<see cref="LifecycleNotice.ThreadDeleted"/>: its people only, not an owner outside them), and the sweep is scheduled.
     /// The messages are returned, so Wolverine puts them in the outbox before that commit: a commit that fails sends none of
