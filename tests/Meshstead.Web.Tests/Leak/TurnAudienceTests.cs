@@ -89,10 +89,8 @@ public class TurnAudienceTests(MeshsteadFixture f) : IAsyncLifetime
         // The reply and approved call belong to the room, while live Hub pushes only go to the turn's pinned audience.
         var granted = (await f.ThreadEventsAsync(thread)).OfType<ToolCallCompleted>().Single(c => c.CallId == "c2");
         granted.Scope.ShouldBe($"room:{room}");
-        granted.SharedWith.ShouldBeEmpty();
         var reply = (await f.AgentMessagesAsync(thread)).Single(m => m.Text == "reply-2424 there friend");
         reply.Scope.ShouldBe($"room:{room}");
-        reply.SharedWith.ShouldBeEmpty();
         // The group's sentinel: she is in the thread, and has had everything sent to her before it.
         await HubClient.SentinelAsync(f, thread, amanda);
         amanda.Received.Count(e => e.Name == "turnDelta").ShouldBe(0);

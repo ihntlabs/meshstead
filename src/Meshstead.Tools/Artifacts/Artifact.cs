@@ -3,8 +3,7 @@ namespace Meshstead.Tools;
 /// <summary>
 /// Something kept whole that is too long to put in a prompt: for now, a tool result cut at
 /// <see cref="ToolSettings.MaxResultChars"/>. The model reads it in pages with <c>artifact_read</c>. Who may read it
-/// follows from <see cref="Scope"/>, <see cref="Tags"/> and <see cref="SharedWith"/>: the
-/// visibility of the result it was cut from, as that result was finally answered. The text lives in the document, so a
+/// follows from <see cref="Scope"/>: the visibility of the result it was cut from, as that result was finally answered. The text lives in the document, so a
 /// backup (and dropping the database) covers it. Read only through <see cref="ArtifactStore"/>.
 /// </summary>
 public sealed class Artifact
@@ -25,7 +24,6 @@ public sealed class Artifact
 
     /// <summary>In the canonical text form of a <see cref="Meshstead.Scope"/>. One that can't be read is visible to nobody.</summary>
     public string Scope { get; set; } = "";
-    public List<Guid> SharedWith { get; set; } = [];
 
     /// <summary>The text kept: at most <see cref="ToolSettings.MaxArtifactChars"/> characters.</summary>
     public string Text { get; set; } = "";

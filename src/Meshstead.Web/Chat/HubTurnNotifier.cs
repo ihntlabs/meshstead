@@ -75,7 +75,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
         OrgSnapshot org;
         await using (var q = store.QuerySession())
             org = await new MartenOrgSnapshotSource(q).GetAsync(ctx.Org, CancellationToken.None);
-        var visibility = RecordVisibility.From(part.Scope, part.SharedWith);
+        var visibility = RecordVisibility.From(part.Scope);
 
         await SendAsync(ctx.Thread.Value, ctx.Room.Value, p => VisibilityPolicy.CanSee(p, visibility, org), "turnPart",
             TurnPartView.From(ctx.Thread.Value, part, seq));

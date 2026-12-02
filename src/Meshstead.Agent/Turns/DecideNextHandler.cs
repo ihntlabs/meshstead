@@ -505,7 +505,7 @@ public static class DecideNextHandler
         var posted = reply is null || silent ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
-            Scope.Room(ctx.Room).ToString(), [],
+            Scope.Room(ctx.Room).ToString(),
             now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback);
         var spoke = false;
         bool saved;
@@ -823,8 +823,7 @@ public static class DecideNextHandler
 
     /// <summary>A finished call as stored on the thread, with the visibility its content carries.</summary>
     internal static ToolCallCompleted Completed(DecideNext cmd, string callId, ToolOutcome outcome, string content, Visibility visibility, DateTimeOffset at) =>
-        new(cmd.TurnId, cmd.Step, callId, outcome, content, visibility.Scope.ToString(),
-            [.. visibility.SharedWith.Select(p => p.Value).Order()], false, at);
+        new(cmd.TurnId, cmd.Step, callId, outcome, content, visibility.Scope.ToString(), false, at);
 
     /// <summary>A tool as the model sees it: name, description and schema, and nothing that can be invoked.</summary>
     internal static AIFunctionDeclaration Declaration(ToolDefinition tool)

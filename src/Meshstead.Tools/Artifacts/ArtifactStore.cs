@@ -33,9 +33,9 @@ public sealed class ArtifactStore(IDocumentStore store, IOrgSnapshotSource snaps
         return VisibilityPolicy.UsableFor(ctx.Audience, visibility, org) ? artifact : null;
     }
 
-    /// <summary>Who may see <paramref name="artifact"/>, from its stored fields; null when its scope can't be read.</summary>
+    /// <summary>Who may see <paramref name="artifact"/>, from its stored scope; null when its scope can't be read.</summary>
     public static Visibility? VisibilityOf(Artifact artifact) =>
         Scope.TryParse(artifact.Scope, out var scope)
-            ? new Visibility(scope, artifact.SharedWith.Select(p => new PersonId(p)).ToHashSet())
+            ? Visibility.Of(scope)
             : null;
 }

@@ -496,7 +496,6 @@ public class JobToolTests(MeshsteadFixture f) : IAsyncLifetime
 
         listed.Outcome.ShouldBe(ToolOutcome.Succeeded);
         listed.Scope.ShouldBe($"person:{w.MemberA}");
-        listed.SharedWith.ShouldBeEmpty();
         using var json = JsonDocument.Parse(listed.Content);
         var rows = json.RootElement.EnumerateArray().ToList();
         rows.Select(r => r.GetProperty("name").GetString()).ShouldBe(["Defrost reminder", "Weekly summary"]);

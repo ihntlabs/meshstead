@@ -74,14 +74,14 @@ public static class RoomTestData
 
     /// <summary>Test-only: appends a MessagePosted straight to the thread stream, bypassing the API.</summary>
     public static async Task<Guid> SeedMessageAsync(this MeshsteadFixture f, Guid threadId, Guid author, string text,
-        string? scope = null, Guid[]? sharedWith = null)
+        string? scope = null)
     {
         await using var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession();
         var thread = (await session.LoadAsync<ConversationThread>(threadId))!;
         var id = Guid.NewGuid();
         session.Events.Append(threadId, new MessagePosted(
             id, threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), text,
-            scope ?? $"room:{thread.RoomId}", [.. sharedWith ?? []], DateTimeOffset.UtcNow, null));
+            scope ?? $"room:{thread.RoomId}", DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
         return id;
     }

@@ -357,7 +357,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             new TurnStarted(TurnFor(ready), fam.Jeff, "jules", ready, At: now),
             Decided(TurnFor(ready), ready, 1, now, new RequestedCall("c1", "some_tool", "{}")),
             new TurnParked(TurnFor(ready), now),
-            new ToolCallCompleted(TurnFor(ready), 1, "c1", ToolOutcome.Denied, "no", $"room:{fam.G}", [], false, now));
+            new ToolCallCompleted(TurnFor(ready), 1, "c1", ToolOutcome.Denied, "no", $"room:{fam.G}", false, now));
         (await ResumeAsync(fam.GThread, TurnFor(ready))).Outcome.ShouldBe(ClaimOutcome.Taken);
         (await RecordAsync(TurnFor(ready))).Status.ShouldBe(TurnStatus.Started);
 
@@ -636,7 +636,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
         nameof(DecideNext) => new DecideNext(thread, Guid.NewGuid(), 1),
         nameof(CompactThread) => new CompactThread(thread, Guid.NewGuid(), 1),
         nameof(CheckTurn) => new CheckTurn(thread, Guid.NewGuid()),
-        nameof(ToolExecuted) => new ToolExecuted(thread, Guid.NewGuid(), 1, "c1", ToolOutcome.Succeeded, "", "", [], false),
+        nameof(ToolExecuted) => new ToolExecuted(thread, Guid.NewGuid(), 1, "c1", ToolOutcome.Succeeded, "", "", false),
         nameof(ToolApprovalNeeded) => new ToolApprovalNeeded(thread, Guid.NewGuid(), 1, "c1", "why", ""),
         nameof(ResumeTurn) => new ResumeTurn(thread, Guid.NewGuid()),
         nameof(ExpireApproval) => new ExpireApproval(thread, Guid.NewGuid(), "c1"),
@@ -694,7 +694,7 @@ public class StepTurnTests(MeshsteadFixture f) : IAsyncLifetime
             var now = DateTimeOffset.UtcNow;
             session.Events.Append(thread,
                 new MessagePosted(trigger, thread, chat.RoomId, chat.OrgId, AuthorKind.Job, Guid.NewGuid().ToString(), "Tidy up.", $"room:{chat.RoomId}",
-                    [], now, null, Job: new JobPost(JobPart.Trigger, w.MemberA, "Weekly summary")),
+                    now, null, Job: new JobPost(JobPart.Trigger, w.MemberA, "Weekly summary")),
                 new TurnStarted(turn, w.MemberA, SkillWorld.Agent, trigger, At: now, Audience: [w.MemberA],
                     InitiatedBy: [new Initiator(InitiatorKind.Job, "not-a-job-id")]));
             await session.SaveChangesAsync();

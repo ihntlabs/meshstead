@@ -83,9 +83,8 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync(provider: "fake");
         var turn = Guid.NewGuid();
-        var sharedWith = Guid.NewGuid();
         await AppendAsync(fam.GThread, Start(turn, fam.Jeff), Decide(turn, 1, null, null, Call("c1"), Call("c2")),
-            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", [sharedWith], true, T0.AddSeconds(9)));
+            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", true, T0.AddSeconds(9)));
 
         await using var q = f.Query();
         var step = (await q.LoadAsync<TurnStepRecord>(TurnStepRecord.IdFor(turn, 1))).ShouldNotBeNull();
@@ -96,7 +95,6 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         c1.Outcome.ShouldBe(ToolOutcome.Succeeded);
         c1.Content.ShouldBe("out");
         c1.Scope.ShouldBe("room:x");
-        c1.SharedWith.ShouldBe([sharedWith]);
         c1.Truncated.ShouldBeTrue();
         var c2 = step.Calls.Single(c => c.CallId == "c2");
         c2.State.ShouldBe(StepCallState.Running);
@@ -132,7 +130,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         await AppendAsync(fam.GThread, Start(turn, fam.Jeff),
             Decide(turn, 1, new TokenUsage("fake", "m", 120, 7, 100), null, Call("c1")),
-            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", [], false, T0),
+            new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", "room:x", false, T0),
             Decide(turn, 2, new TokenUsage("fake", "m", 300, 20, null)));
 
         await using var q = f.Query();
@@ -266,7 +264,7 @@ public class TurnStateTests(MeshsteadFixture f) : IAsyncLifetime
             open.AwaitingApproval.ShouldBeTrue();
         }
 
-        await AppendAsync(fam.GThread, new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Denied, "denied", "room:x", [], false, T0.AddMinutes(2)));
+        await AppendAsync(fam.GThread, new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Denied, "denied", "room:x", false, T0.AddMinutes(2)));
 
         await using var q2 = f.Query();
         (await q2.LoadAsync<TurnRecord>(turn))!.OpenCalls.ShouldBeEmpty();

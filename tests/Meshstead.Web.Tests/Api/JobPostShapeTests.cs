@@ -36,7 +36,7 @@ public class JobPostShapeTests(MeshsteadFixture f) : IAsyncLifetime
         }
 
         var current = new MessagePosted(Guid.NewGuid(), thread, room, org, AuthorKind.Job, job.ToString(), "Check it.",
-            Scope.Room(new RoomId(room)).ToString(), [], DateTimeOffset.UtcNow, null,
+            Scope.Room(new RoomId(room)).ToString(), DateTimeOffset.UtcNow, null,
             Job: new JobPost(JobPart.Trigger, owner, "Old", Gated: true));
         var node = JsonNode.Parse(store.Options.Serializer().ToJson(current))!.AsObject();
         Drop(JobOf(node), "gated");

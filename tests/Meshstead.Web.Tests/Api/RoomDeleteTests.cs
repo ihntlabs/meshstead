@@ -264,7 +264,7 @@ public class RoomDeleteTests(MeshsteadFixture f) : IAsyncLifetime
             session.Store(new ToolRun
             {
                 Id = ToolRun.IdFor(turn, "c1"), Tool = "write_file", StartedAt = now, FinishedAt = now,
-                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, [], false),
+                Reply = new ToolExecuted(thread, turn, 1, "c1", ToolOutcome.Succeeded, $"reply {marker}", scope, false),
             });
             session.Store(new HiddenThread { Id = HiddenThread.IdFor(speaker, thread), PersonId = speaker, ThreadId = thread, At = now });
             await session.SaveChangesAsync();

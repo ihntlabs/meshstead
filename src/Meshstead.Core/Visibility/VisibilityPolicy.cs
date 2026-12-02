@@ -14,14 +14,12 @@ public static class VisibilityPolicy
         if (!c.People.ContainsKey(viewer)) return false;
 
         // 2. By scope.
-        var shared = v.SharedWith.Contains(viewer);
         switch (v.Scope.Kind)
         {
             case ScopeKind.Person:
-                return (Guid.TryParse(v.Scope.Id, out var personId) && new PersonId(personId) == viewer) || shared;
+                return Guid.TryParse(v.Scope.Id, out var personId) && new PersonId(personId) == viewer;
 
             case ScopeKind.Room:
-                if (shared) return true;
                 return Guid.TryParse(v.Scope.Id, out var roomId)
                     && c.RoomMembers.TryGetValue(new RoomId(roomId), out var members)
                     && members.Contains(viewer);
@@ -30,8 +28,6 @@ public static class VisibilityPolicy
                 return Guid.TryParse(v.Scope.Id, out var orgId) && new OrgId(orgId) == c.Id;
 
             case ScopeKind.Agent:
-                return shared;
-
             default:
                 return false;
         }

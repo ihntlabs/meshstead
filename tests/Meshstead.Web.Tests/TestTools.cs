@@ -164,7 +164,7 @@ public sealed class TestTools
             {
                 if (args.RootElement.TryGetProperty("private", out var p) && p.ValueKind == JsonValueKind.True)
                     return new ToolResult(ToolOutcome.Succeeded, "for the speaker",
-                        Visibility.Of(Scope.Person(ctx.Speaker)) with { SharedWith = ctx.Audience.Where(a => a != ctx.Speaker).ToHashSet() });
+                        Visibility.Of(Scope.Person(ctx.Speaker)));
             }
 
             var store = services.GetRequiredService<IArtifactFileStore>();

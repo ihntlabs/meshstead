@@ -297,7 +297,7 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
 
     /// <summary>
     /// The by-id message read (the cited line's) reads what the chat would show: a message of a room the whole audience is in now. One
-    /// scoped to a person, or shared with them, is not read once they have left its room, though the policy alone would allow it.
+    /// scoped to a person is not read once they have left its room, though the policy alone would allow it.
     /// </summary>
     [Fact]
     public async Task the_by_id_message_read_keeps_only_messages_of_a_room_the_whole_audience_is_in_now()
@@ -306,27 +306,27 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var room = await f.CreateSharedRoomAsync(w.Admin, "Left room", [w.MemberA, w.MemberB], [SkillWorld.Agent]);
         var thread = await f.StartThreadAsync(w.MemberA, room);
         var toA = await f.SeedMessageAsync(thread, w.MemberA, "For A alone", scope: $"person:{w.MemberA}");
-        var shared = await f.SeedMessageAsync(thread, w.MemberB, "Shared with A", scope: $"person:{w.MemberB}", sharedWith: [w.MemberA]);
+        var toB = await f.SeedMessageAsync(thread, w.MemberB, "For B alone", scope: $"person:{w.MemberB}");
         var roomWide = await f.SeedMessageAsync(thread, w.MemberB, "For the room");
         async Task<Guid[]> ReadAsync(params Guid[] audience)
         {
             await using var q = f.Query();
             var org = await new Meshstead.Orgs.MartenOrgSnapshotSource(q).GetAsync(new OrgId(w.Org), CancellationToken.None);
-            var read = await new MartenConversationReader(q).ReadByIdsAsync([toA, shared, roomWide], audience.Select(p => new PersonId(p)).ToHashSet(), org,
+            var read = await new MartenConversationReader(q).ReadByIdsAsync([toA, toB, roomWide], audience.Select(p => new PersonId(p)).ToHashSet(), org,
                 CancellationToken.None);
             return [.. read.Select(m => m.Id).Order()];
         }
 
-        (await ReadAsync(w.MemberA)).ShouldBe([.. new[] { toA, shared, roomWide }.Order()], "control: in the room, A reads all three");
+        (await ReadAsync(w.MemberA)).ShouldBe([.. new[] { toA, roomWide }.Order()], "control: in the room, A reads A's and the room's");
         var both = await ReadAsync(w.MemberA, w.MemberB);
         both.ShouldContain(roomWide);
         both.ShouldNotContain(toA, "control: an audience reads only what all of it may");
 
         await f.Host.Scenario(s => { s.AsPerson(w.Admin); s.Put.Json(new[] { w.Admin, w.MemberB }).ToUrl($"/api/rooms/{room}/people"); s.StatusCodeShouldBe(204); });
 
-        (await ReadAsync(w.MemberA)).ShouldBeEmpty("A has left the room: neither the message to A, nor the one shared with A, nor the room's");
-        (await ReadAsync(w.MemberA, w.MemberB)).ShouldNotContain(shared, "the whole audience must be in the room: B is, A no longer is");
-        (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { shared, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
+        (await ReadAsync(w.MemberA)).ShouldBeEmpty("A has left the room: neither the message to A, nor the room's");
+        (await ReadAsync(w.MemberA, w.MemberB)).ShouldBeEmpty("the whole audience must be in the room: B is, A no longer is");
+        (await ReadAsync(w.MemberB)).ShouldBe([.. new[] { toB, roomWide }.Order()], "control: B, still in it, reads B's and the room's");
     }
 
     [Fact]

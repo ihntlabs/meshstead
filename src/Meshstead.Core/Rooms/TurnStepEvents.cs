@@ -74,7 +74,6 @@ public sealed record ToolCallCompleted(
     ToolOutcome Outcome,
     string Content,
     string Scope,
-    List<Guid> SharedWith,
     bool Truncated,
     DateTimeOffset At) : ITurnStepEvent;
 
@@ -174,7 +173,7 @@ public sealed record ThreadCompacted(
 /// <summary>
 /// A part a tool result carried into the chat (a file, say), appended straight after its <see cref="ToolCallCompleted"/>.
 /// <see cref="PartId"/> names it; for a file it is the artifact id. <see cref="Summary"/> is what a reader that does not know
-/// the kind or its version draws. <see cref="Scope"/> and <see cref="SharedWith"/> are the final
+/// the kind or its version draws. <see cref="Scope"/> is the final
 /// visibility of the result that carried it: a part is never wider than its result.
 /// <para>Versioning under Marten:</para>
 /// <list type="bullet">
@@ -200,7 +199,6 @@ public sealed record TurnPartAdded(
     string Summary,
     string DataJson,
     string Scope,
-    List<Guid> SharedWith,
     DateTimeOffset At) : ITurnStepEvent;
 
 /// <summary>

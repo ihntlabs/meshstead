@@ -64,7 +64,7 @@ public static class PostMessageEndpoint
         var posted = new MessagePosted(
             Guid.NewGuid(), threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
-            Scope.Room(new RoomId(room.Id)).ToString(), [],
+            Scope.Room(new RoomId(room.Id)).ToString(),
             now, null, OffRecord: thread.OffRecord);
         stream.AppendOne(posted);
 

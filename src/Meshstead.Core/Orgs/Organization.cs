@@ -1,13 +1,10 @@
 namespace Meshstead.Orgs;
 
-public enum VisibilityPreset { Open, PrivateByDefault, Roommates }
-
 /// <summary>Everyone sharing an install: the top level (a circle, a team). v1 serves one org per install.</summary>
 public sealed class Organization
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
-    public VisibilityPreset Preset { get; set; } = VisibilityPreset.Open;
 
     /// <summary>Whether no agent reviews its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
