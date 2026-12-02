@@ -17,6 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Meshstead.Core\Meshstead.Core.csproj" />
+    <ProjectReference Include="..\..\src\Meshstead.Channels.Telegram\Meshstead.Channels.Telegram.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Agent\Meshstead.Agent.csproj" />
     <ProjectReference Include="..\..\src\Meshstead.Tools\Meshstead.Tools.csproj" />
   </ItemGroup>

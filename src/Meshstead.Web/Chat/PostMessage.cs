@@ -2,7 +2,6 @@ using Marten;
 using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
-using Meshstead.Turns;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine;
 using Wolverine.Http;
@@ -56,36 +55,8 @@ public static class PostMessageEndpoint
         // Several writers share a thread stream (people posting, the turn runner); the exclusive
         // fetch locks it, so appends serialize and the engagement read here is the current one. Locked here, after the gate, not by
         // [WriteAggregate(LoadStyle = Exclusive)]: that loads the stream before Load has decided, so a caller who may not post would take the chat's lock.
-        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
-        // The thread may have been closed (deleted) between the gate and the lock: it takes no post then.
-        if (stream.Aggregate is not { Closed: false } thread) return (TypedResults.Problem(Refusals.NotFound()), []);
-        var now = clock.GetUtcNow();
-        var text = cmd.Text!; // Validate refused a null
-        var posted = new MessagePosted(
-            Guid.NewGuid(), threadId, room.Id, room.OrgId,
-            AuthorKind.Person, caller.Id.ToString(), text,
-            Scope.Room(new RoomId(room.Id)).ToString(),
-            now, null, OffRecord: thread.OffRecord);
-        stream.AppendOne(posted);
-
-        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
-        var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
-        var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
-        var decision = Meshstead.Addressing.Addressing.Decide(text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
-
-        var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId, threadId) };
-        foreach (var ending in decision.Ended)
-            stream.AppendOne(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
-        foreach (var agent in decision.Engage)
-            stream.AppendOne(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
-        foreach (var turn in decision.Turns)
-        {
-            stream.AppendOne(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
-            var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly);
-            if (turn.Mode == TurnMode.Optional && engagement.Debounce > TimeSpan.Zero) cascade.Add(run.DelayedFor(engagement.Debounce));
-            else cascade.Add(run);
-        }
-        if (decision.Ended.Count > 0 || decision.Engage.Count > 0) cascade.Add(new EngagementChanged(threadId));
-        return (TypedResults.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(posted.MessageId)), cascade);
+        var (messageId, cascade, _) = await ThreadPosting.PostAsync(session, room, threadId, caller, cmd.Text!, clock, engagement, ct);
+        if (messageId is null) return (TypedResults.Problem(Refusals.NotFound()), []);
+        return (TypedResults.Accepted($"/api/threads/{threadId}/messages", new MessageAccepted(messageId.Value)), cascade);
     }
 }

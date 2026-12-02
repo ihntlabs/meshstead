@@ -1,11 +1,13 @@
 using JasperFx;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -16,7 +18,7 @@ namespace Meshstead.Web.Delivery;
 /// <summary>
 /// Evaluates a committed notification intent (<see cref="RequestDelivery"/>), checks live authorization, job notify state,
 /// source existence, and active thread presence, persists one deterministic <see cref="Meshstead.Delivery.Delivery"/> document,
-/// and fans out one <see cref="SendWebPush"/> per registered device.
+/// and fans out per-device Web Push and eligible messaging-channel sends.
 /// </summary>
 public static class RequestDeliveryHandler
 {
@@ -27,6 +29,7 @@ public static class RequestDeliveryHandler
         RequestDelivery cmd,
         IDocumentSession session,
         ConnectionRegistry registry,
+        ChannelDirectory channels,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -41,12 +44,36 @@ public static class RequestDeliveryHandler
         var devicesTask = batch.Query<PushDevice>()
             .Where(d => d.OrgId == cmd.OrgId && d.PersonId == cmd.PersonId)
             .ToList();
+        var accountsTask = batch.Query<ChannelAccount>()
+            .Where(a => a.OrgId == cmd.OrgId && a.PersonId == cmd.PersonId && a.DeliveryEnabled)
+            .ToList();
+        var configsTask = batch.Query<ChannelConfig>()
+            .Where(c => c.OrgId == cmd.OrgId && c.Enabled)
+            .ToList();
         await batch.Execute(ct);
 
         if (await existing is not null) return [];
 
+        var now = clock.GetUtcNow();
+        var viewingInWeb = registry.IsViewingThread(new PersonId(cmd.PersonId), cmd.ThreadId);
+
         var devices = await devicesTask;
-        if (devices.Count == 0) return [];
+        var webPushEligible = devices.Count > 0 && !viewingInWeb;
+
+        var enabledChannels = (await configsTask)
+            .Select(c => c.ChannelId)
+            .ToHashSet(StringComparer.Ordinal);
+        var eligibleAccounts = (await accountsTask)
+            .Where(a => enabledChannels.Contains(a.ChannelId)
+                && channels.Has(a.ChannelId)
+                && (!viewingInWeb
+                    || (a.LastInboundThreadId == cmd.ThreadId
+                        && a.LastInboundAt is { } lastInbound
+                        && now - lastInbound <= ChannelAccount.ActiveConversationWindow)))
+            .ToList();
+
+        if (!webPushEligible && eligibleAccounts.Count == 0)
+            return [];
 
         var person = await personTask;
         var room = await roomTask;
@@ -54,10 +81,6 @@ public static class RequestDeliveryHandler
         if (person is null || person.OrgId != cmd.OrgId) return [];
         if (room is null || room.Gone || room.OrgId != cmd.OrgId || !room.People.Contains(cmd.PersonId)) return [];
         if (thread is null || thread.Closed || thread.RoomId != room.Id) return [];
-
-        // Check active thread presence (suppressed if user currently has this exact thread open & visible).
-        if (registry.IsViewingThread(new PersonId(cmd.PersonId), cmd.ThreadId))
-            return [];
 
         // Read Job exclusively through JobStore (enforced by ReadPathTests).
         Job? job = cmd.JobId is { } jid ? await JobStore.LoadAsync(session, jid, ct) : null;
@@ -98,7 +121,6 @@ public static class RequestDeliveryHandler
         var agentName = agent?.DisplayName ?? agentId;
 
         var (title, body) = FormatContent(cmd.Kind, agentName, job?.Name, room, message, pending);
-        var now = clock.GetUtcNow();
 
         var delivery = new Meshstead.Delivery.Delivery
         {
@@ -112,18 +134,30 @@ public static class RequestDeliveryHandler
             Title = title,
             Body = body,
             Url = $"/rooms/{room.Id}/threads/{thread.Id}",
+            MessageId = cmd.MessageId,
+            TurnId = cmd.TurnId,
+            CallId = cmd.CallId,
             CreatedAt = now,
-            Channels =
-            {
-                [WebPushChannel.Id] = new ChannelDeliveryStatus(ChannelDeliveryState.Pending, now),
-            },
         };
+
+        if (webPushEligible)
+            delivery.Channels[WebPushChannel.Id] = new ChannelDeliveryStatus(ChannelDeliveryState.Pending, now);
+
+        foreach (var account in eligibleAccounts)
+            delivery.Channels[account.ChannelId] = new ChannelDeliveryStatus(ChannelDeliveryState.Pending, now);
 
         session.Insert(delivery);
 
         var outgoing = new OutgoingMessages();
-        foreach (var device in devices)
-            outgoing.Add(new SendWebPush(delivery.Id, device.Id));
+        if (webPushEligible)
+        {
+            foreach (var device in devices)
+                outgoing.Add(new SendWebPush(delivery.Id, device.Id));
+        }
+
+        foreach (var account in eligibleAccounts)
+            outgoing.Add(new SendChannelDelivery(delivery.Id, account.Id));
+
         return outgoing;
     }
 

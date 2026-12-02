@@ -38,6 +38,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public TestSecrets Secrets { get; } = new();
     public TestWebFetch WebFetch { get; } = new();
     public Delivery.TestWebPushTransport WebPush { get; } = new();
+    public Channels.TestTelegramBotApi Telegram { get; } = new();
     /// <summary>The service on the LAN a connection reaches: the production connection transport over a scripted lookup and a loopback dial.</summary>
     public HomeAssistant.FakeHa Ha { get; } = new();
     /// <summary>The GitHub API a connection's candidate check reaches in the test host: a scripted arm of the connection transport.</summary>
@@ -142,6 +143,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Sandbox:Token", "test-sandbox-token-0123456789abcdef");
             // The machine's own address, as a deployment sets it: Admin -> Sandbox warns while it is empty.
             x.UseSetting("Meshstead:Egress:HostAddresses", "192.168.1.20");
+            x.UseSetting("Meshstead:Channels:Telegram:PollingEnabled", "false");
             x.ConfigureServices(services =>
             {
                 services.DisableAllExternalWolverineTransports();
@@ -165,6 +167,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 // web_fetch's handler and guard, with a scripted lookup and a dial that lands on loopback.
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<IWebPushTransport>(WebPush);
+                services.AddSingleton<Meshstead.Channels.Telegram.ITelegramBotApi>(Telegram);
                 // A connection's transport: the production one, held to the host's floor, with a scripted lookup and a dial that lands on loopback,
                 // with the scripted GitHub API arm in front of it (the GitHub catalog kind checks over https, which the loopback server
                 // does not terminate).
@@ -259,6 +262,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Secrets.Transient = false;
         WebFetch.Reset();
         WebPush.Reset();
+        Telegram.Reset();
         Ha.Reset();
         GitHubApi.Reset();
         Search.Reset();

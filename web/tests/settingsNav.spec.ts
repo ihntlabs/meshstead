@@ -120,6 +120,7 @@ describe('the settings space', () => {
       '/settings/skills',
       '/admin/people',
       '/admin/agents',
+      '/admin/channels',
       '/admin/providers',
       '/admin/rooms',
       '/admin/usage',

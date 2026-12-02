@@ -15,6 +15,8 @@ using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Channels;
+using Meshstead.Channels.Telegram;
 using Meshstead.Delivery;
 using Meshstead.Identity;
 using Meshstead.Orgs;
@@ -33,6 +35,7 @@ using Meshstead.Turns;
 using Meshstead.Web;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Delivery;
 using Meshstead.Web.Setup;
@@ -167,6 +170,23 @@ builder.Services.AddHttpClient("web-push").ConfigurePrimaryHttpMessageHandler(()
     PooledConnectionLifetime = TimeSpan.FromMinutes(2),
 });
 builder.Services.AddSingleton<IWebPushTransport, WebPushTransport>();
+// Messaging channels: shared channel contract, Telegram Bot API adapter, secret scrubbing, inbound processor, and polling worker.
+builder.Services.AddHttpClient("telegram").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+});
+builder.Services.AddSingleton<ITelegramBotApi>(sp => new TelegramBotApiClient(
+    () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("telegram")));
+builder.Services.AddSingleton<TelegramChannel>();
+builder.Services.AddSingleton<IMessagingChannel>(sp => sp.GetRequiredService<TelegramChannel>());
+builder.Services.AddSingleton<IDeliveryChannel>(sp => sp.GetRequiredService<TelegramChannel>());
+builder.Services.AddSingleton<ChannelDirectory>();
+builder.Services.AddSingleton<ChannelSecretStore>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ChannelSecretStore>());
+builder.Services.AddSingleton<IChannelInboundSink, ChannelInboundProcessor>();
+builder.Services.AddSingleton<TelegramPollingSignal>();
+builder.Services.AddHostedService<TelegramPollingService>();
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
@@ -332,6 +352,12 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<VapidKeys>();
         opts.Schema.For<PushDevice>().Index(d => d.PersonId);
         opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt);
+        // Messaging channels: org bot configs, linked accounts, one-time link codes, message correlation, and button actions.
+        opts.Schema.For<ChannelConfig>().Index(c => c.OrgId);
+        opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
+        opts.Schema.For<ChannelLinkCode>().Index(c => c.PersonId).UseOptimisticConcurrency(true);
+        opts.Schema.For<ChannelMessageLink>().Index(l => l.ThreadId);
+        opts.Schema.For<ChannelApprovalAction>().Index(a => a.ExpiresAt);
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         // Inline, so the turn that uses a rule, and the write that revokes it, read it current.
@@ -466,9 +492,10 @@ builder.Host.UseWolverine(opts =>
     // revoked credential is cut behind no tool call. Checked on the live runtime by
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
-    // Outbound delivery decisions and per-device Web Push sends share one durable queue off the turns/broadcast lanes.
+    // Outbound delivery decisions, per-device Web Push sends, and channel sends share one durable queue off the turns/broadcast lanes.
     opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);
     opts.PublishMessage<SendWebPush>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SendChannelDelivery>().ToLocalQueue(DeliveryQueues.Queue);
     opts.LocalQueue(DeliveryQueues.Queue).UseDurableInbox().MaximumParallelMessages(4);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets

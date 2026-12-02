@@ -1,0 +1,63 @@
+using Marten;
+using Meshstead.Addressing;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Turns;
+using Wolverine;
+
+namespace Meshstead.Web.Chat;
+
+/// <summary>
+/// Authoritative shared message-posting helper used by both the Web API (<see cref="PostMessageEndpoint"/>)
+/// and inbound channel adapters (e.g. Telegram) so addressing, engagement, and outbox cascades stay identical.
+/// </summary>
+public static class ThreadPosting
+{
+    public static async Task<(Guid? MessageId, OutgoingMessages Cascade, int QueuedTurns)> PostAsync(
+        IDocumentSession session,
+        Room room,
+        Guid threadId,
+        Person caller,
+        string text,
+        TimeProvider clock,
+        EngagementSettings engagement,
+        CancellationToken ct)
+    {
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
+        if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
+            return (null, [], 0);
+
+        var now = clock.GetUtcNow();
+        var posted = new MessagePosted(
+            Guid.NewGuid(), threadId, room.Id, room.OrgId,
+            AuthorKind.Person, caller.Id.ToString(), text,
+            Scope.Room(new RoomId(room.Id)).ToString(),
+            now, null, OffRecord: thread.OffRecord);
+        stream.AppendOne(posted);
+
+        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+        var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
+        var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
+        var decision = Meshstead.Addressing.Addressing.Decide(
+            text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
+
+        var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId, threadId) };
+        foreach (var ending in decision.Ended)
+            stream.AppendOne(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
+        foreach (var agent in decision.Engage)
+            stream.AppendOne(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
+        foreach (var turn in decision.Turns)
+        {
+            stream.AppendOne(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
+            var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly);
+            if (turn.Mode == TurnMode.Optional && engagement.Debounce > TimeSpan.Zero)
+                cascade.Add(run.DelayedFor(engagement.Debounce));
+            else
+                cascade.Add(run);
+        }
+        if (decision.Ended.Count > 0 || decision.Engage.Count > 0)
+            cascade.Add(new EngagementChanged(threadId));
+
+        return (posted.MessageId, cascade, decision.Turns.Count);
+    }
+}

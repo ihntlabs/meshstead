@@ -132,3 +132,17 @@ export type AdminThreadRow = { id: string; startedAt: string }
 export const listAdminRoomThreads = (roomId: string) => api<AdminThreadRow[]>(`/api/admin/rooms/${roomId}/threads`)
 
 export const inviteLink = (code: string) => `${window.location.origin}/register?code=${encodeURIComponent(code)}`
+
+export type TelegramAdminView = {
+  enabled: boolean
+  tokenSet: boolean
+  tokenLast4: string | null
+  botHandle: string | null
+  running: boolean
+  linkedCount: number
+}
+
+export const getAdminTelegramChannel = () => api<TelegramAdminView>('/api/admin/channels/telegram')
+export const saveAdminTelegramChannel = (input: { enabled: boolean; botToken: string | null }) =>
+  api('/api/admin/channels/telegram', { method: 'PUT', body: input })
+export const deleteAdminTelegramChannel = () => api('/api/admin/channels/telegram', { method: 'DELETE' })

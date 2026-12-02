@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { Bell, BellOff, Smartphone, Trash2 } from '@lucide/vue'
+import { Bell, BellOff, ExternalLink, Send, Smartphone, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
@@ -12,6 +12,7 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { createChannelLinkCode, listMyChannels, sendChannelTest, setChannelDelivery, unlinkChannel, type LinkCodeView } from '../channelsApi'
 import { deletePushDevice, getPushStatus, sendTestPush, syncPushDevice } from '../pushApi'
 
 const queryClient = useQueryClient()
@@ -137,6 +138,90 @@ function formatDate(iso: string | null) {
   if (!iso) return 'Never'
   return new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
+
+const linkCode = ref<LinkCodeView | null>(null)
+const channelError = ref<string | null>(null)
+
+const channelsQuery = useQuery({
+  queryKey: keys.channels.mine(),
+  queryFn: listMyChannels,
+  refetchInterval: (query) => {
+    if (!linkCode.value) return false
+    const tg = query.state.data?.find((c) => c.channelId === 'telegram')
+    return tg?.linked ? false : 3000
+  },
+})
+
+const telegram = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'telegram') ?? null)
+
+watch(
+  () => telegram.value?.linked,
+  (isLinked) => {
+    if (isLinked && linkCode.value) {
+      linkCode.value = null
+      toast.success('Telegram account linked.')
+    }
+  },
+)
+
+const linkMutation = useMutation({
+  mutationFn: async () => {
+    channelError.value = null
+    linkCode.value = await createChannelLinkCode('telegram')
+  },
+  onError: (e) => {
+    channelError.value = e instanceof ApiError ? e.message : 'Could not create a Telegram link code.'
+  },
+})
+
+const deliveryToggleMutation = useMutation({
+  mutationFn: async (enabled: boolean) => {
+    channelError.value = null
+    await setChannelDelivery('telegram', enabled)
+    toast.success(enabled ? 'Telegram notifications turned on.' : 'Telegram notifications turned off.')
+  },
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
+  onError: (e) => {
+    channelError.value = e instanceof ApiError ? e.message : 'Could not update Telegram notifications.'
+  },
+})
+
+const channelTestMutation = useMutation({
+  mutationFn: async () => {
+    channelError.value = null
+    const res = await sendChannelTest('telegram')
+    if (res.sent) {
+      toast.success('Test message sent to Telegram.')
+    } else {
+      toast.error(res.error ?? 'Could not send test message to Telegram.')
+    }
+    return res
+  },
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
+  onError: (e) => {
+    channelError.value = e instanceof ApiError ? e.message : 'Could not send a Telegram test.'
+  },
+})
+
+const unlinkMutation = useMutation({
+  mutationFn: async () => {
+    channelError.value = null
+    await unlinkChannel('telegram')
+    linkCode.value = null
+    toast.success('Telegram account unlinked.')
+  },
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
+  onError: (e) => {
+    channelError.value = e instanceof ApiError ? e.message : 'Could not unlink Telegram.'
+  },
+})
+
+const channelBusy = computed(
+  () => linkMutation.isPending.value
+    || deliveryToggleMutation.isPending.value
+    || channelTestMutation.isPending.value
+    || unlinkMutation.isPending.value,
+)
 </script>
 
 <template>
@@ -244,6 +329,107 @@ function formatDate(iso: string | null) {
             </Button>
           </li>
         </ul>
+      </section>
+
+      <section class="flex flex-col gap-3" aria-label="Messaging channels" data-telegram-section>
+        <h2 class="text-sm font-semibold text-muted-foreground">Telegram</h2>
+
+        <p v-if="channelError" data-telegram-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
+          {{ channelError }}
+        </p>
+
+        <Card>
+          <CardHeader>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle class="flex items-center gap-2">
+                <Send class="size-4" />
+                <span>Telegram</span>
+              </CardTitle>
+              <Badge v-if="telegram?.linked" data-telegram-linked-badge variant="secondary">Linked</Badge>
+            </div>
+            <CardDescription>
+              Chat with Meshstead agents and approve tool actions directly from Telegram.
+            </CardDescription>
+          </CardHeader>
+          <CardContent class="flex flex-col gap-3">
+            <p v-if="!telegram || !telegram.configured" data-telegram-unconfigured class="text-sm text-muted-foreground">
+              Telegram is not configured for this organization yet. An admin can connect a bot under Admin → Channels.
+            </p>
+
+            <template v-else-if="telegram.linked">
+              <div class="text-sm" data-telegram-linked-info>
+                <p class="font-medium">
+                  {{ telegram.externalDisplay ?? 'Linked Telegram account' }}
+                  <span v-if="telegram.botHandle" class="text-muted-foreground"> · via @{{ telegram.botHandle }}</span>
+                </p>
+                <p class="mt-1 text-xs text-muted-foreground">
+                  Linked {{ formatDate(telegram.linkedAt) }} · Last notified {{ formatDate(telegram.lastDeliveredAt) }}
+                </p>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  data-telegram-delivery-toggle
+                  variant="outline"
+                  :disabled="channelBusy"
+                  @click="deliveryToggleMutation.mutate(!telegram.deliveryEnabled)"
+                >
+                  {{ telegram.deliveryEnabled ? 'Notifications in Telegram: On' : 'Notifications in Telegram: Off' }}
+                </Button>
+
+                <Button
+                  data-telegram-test
+                  variant="outline"
+                  :disabled="channelBusy"
+                  @click="channelTestMutation.mutate()"
+                >
+                  Send a test
+                </Button>
+
+                <Button
+                  data-telegram-unlink
+                  variant="outline"
+                  :disabled="channelBusy"
+                  @click="unlinkMutation.mutate()"
+                >
+                  Unlink
+                </Button>
+              </div>
+            </template>
+
+            <template v-else>
+              <p v-if="telegram.botHandle" class="text-sm text-muted-foreground">
+                Link your Telegram account to <span class="font-mono">@{{ telegram.botHandle }}</span>.
+              </p>
+
+              <div v-if="linkCode" data-telegram-link-code class="flex flex-col gap-2 rounded-xl border bg-muted/40 p-3.5 text-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-mono text-base font-semibold tracking-wider">{{ linkCode.code }}</span>
+                  <span class="text-xs text-muted-foreground">Expires {{ formatDate(linkCode.expiresAt) }}</span>
+                </div>
+                <p class="text-xs text-muted-foreground">
+                  Or send <span class="font-mono">/link {{ linkCode.code }}</span> to <span v-if="telegram.botHandle" class="font-mono">@{{ telegram.botHandle }}</span><span v-else>the bot</span> in Telegram.
+                </p>
+                <div v-if="linkCode.deepLinkUrl" class="pt-1">
+                  <Button as="a" :href="linkCode.deepLinkUrl" target="_blank" rel="noopener noreferrer" size="sm" data-telegram-deep-link>
+                    <ExternalLink class="size-3.5" />
+                    <span>Open in Telegram</span>
+                  </Button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  data-telegram-link-button
+                  :disabled="channelBusy"
+                  @click="linkMutation.mutate()"
+                >
+                  {{ linkCode ? 'Generate new code' : 'Link Telegram' }}
+                </Button>
+              </div>
+            </template>
+          </CardContent>
+        </Card>
       </section>
     </template>
   </AdminPage>
