@@ -1703,6 +1703,7 @@ public class PromptBuilderTests
         { ApprovalModes.TurnAllowance, "Allowed by Owner for this reply." },
         { ApprovalModes.Always, "Approved by Owner, who allows this from now on." },
         { ApprovalModes.StandingRule, "Allowed by Owner's standing rule." },
+        { ApprovalModes.Yolo, "Allowed by Owner's yolo." },
         { "a-mode-added-later", "Approved by Owner." },
     };
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Marten;
 using Meshstead.Addressing;
 using Meshstead.Agents;
@@ -272,6 +273,68 @@ public sealed class ChannelInboundProcessor(
         {
             await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, null, ct);
             await SendAgentPickerAsync(channel, active.Secret, action.ExternalSpaceId, action.ExternalThreadId, account, null, ct);
+            return;
+        }
+
+        if (action.ActionData == "cmd:yolo:cancel")
+        {
+            await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Cancelled", ct);
+            if (action.ExternalMessageId is not null)
+            {
+                await channel.UpdateAsync(
+                    active.Secret,
+                    new ChannelMessageUpdate(action.ExternalSpaceId, action.ExternalMessageId, "Cancelled. Yolo mode stays off.", ClearActions: true),
+                    ct);
+            }
+            return;
+        }
+
+        if (action.ActionData.StartsWith("cmd:yolo:on:", StringComparison.Ordinal))
+        {
+            var rawTid = action.ActionData["cmd:yolo:on:".Length..];
+            if (!Guid.TryParseExact(rawTid, "N", out var targetThreadId))
+            {
+                await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Invalid thread.", ct);
+                return;
+            }
+
+            ThreadYoloOutcome yoloOutcome = ThreadYoloOutcome.NotFound;
+            DateTimeOffset? until = null;
+            await CommitThreadPostAsync(async (session, outbox) =>
+            {
+                var (outcome, exp, cascade) = await ThreadYolo.SetAsync(session, targetThreadId, person, enabled: true, clock, ct);
+                yoloOutcome = outcome;
+                until = exp;
+                if (outcome != ThreadYoloOutcome.Ok)
+                    return false;
+
+                foreach (var outbound in cascade)
+                    await outbox.PublishAsync(outbound);
+                return true;
+            }, ct);
+
+            var toastText = yoloOutcome switch
+            {
+                ThreadYoloOutcome.Ok => "Yolo on",
+                ThreadYoloOutcome.Archived => "Room archived",
+                _ => "Unavailable",
+            };
+            await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, toastText, ct);
+
+            if (action.ExternalMessageId is not null)
+            {
+                var updatedText = yoloOutcome switch
+                {
+                    ThreadYoloOutcome.Ok when until is { } exp =>
+                        $"Yolo mode is on for this chat until {FormatTimeInZone(exp, person.TimeZone)}. Hardline safeguards still apply. Send /yolo off anytime.",
+                    ThreadYoloOutcome.Archived => "This room is archived.",
+                    _ => "That conversation is no longer open.",
+                };
+                await channel.UpdateAsync(
+                    active.Secret,
+                    new ChannelMessageUpdate(action.ExternalSpaceId, action.ExternalMessageId, updatedText, ClearActions: true),
+                    ct);
+            }
             return;
         }
 
@@ -594,6 +657,7 @@ public sealed class ChannelInboundProcessor(
                         "/new — start a new conversation thread\n" +
                         "/status — show current thread status\n" +
                         "/stop — stop an active turn\n" +
+                        "/yolo [off] — auto-approve your own actions in this thread for 8 hours\n" +
                         "/help — show this menu",
                         msg.ExternalMessageId, ct);
                 }
@@ -606,6 +670,7 @@ public sealed class ChannelInboundProcessor(
                         "/new — start a new conversation thread\n" +
                         "/status — show active agent, room, and thread\n" +
                         "/stop — stop the running turn\n" +
+                        "/yolo [off] — auto-approve your own actions in this thread for 8 hours\n" +
                         "/unlink — disconnect this Telegram account\n\n" +
                         "Tips: Start a DM with @agent (like @jules check status) to message them right away, or swipe/reply to any bot message to continue that exact thread.",
                         msg.ExternalMessageId, ct);
@@ -697,6 +762,10 @@ public sealed class ChannelInboundProcessor(
 
             case "/stop":
                 await HandleStopCommandAsync(msg, channel, cfg, secret, account, person, isDedicatedBot, ct);
+                break;
+
+            case "/yolo":
+                await HandleYoloCommandAsync(msg, channel, cfg, secret, account, person, isDedicatedBot, argument, ct);
                 break;
 
             case "/new":
@@ -858,6 +927,7 @@ public sealed class ChannelInboundProcessor(
         var room = roomId is { } rid ? await q.LoadAsync<Room>(rid, ct) : null;
         var thread = threadId is { } tid2 ? await q.LoadAsync<ConversationThread>(tid2, ct) : null;
         var agent = !string.IsNullOrEmpty(agentId) ? await q.LoadAsync<AgentDefinition>(agentId, ct) : null;
+        var person = await q.LoadAsync<Person>(account.PersonId, ct);
 
         var where = room is { Kind: RoomKind.Shared }
             ? $"Shared room: **{room.Name}**"
@@ -866,6 +936,11 @@ public sealed class ChannelInboundProcessor(
             ? $"Thread: {thread.Title}"
             : "Thread: next message starts a fresh thread";
         var notifyLine = $"Notifications: {(account.DeliveryEnabled ? "On" : "Off")}";
+        var yoloLine = thread is { Closed: false }
+            && thread.YoloUntil.TryGetValue(account.PersonId, out var yoloUntil)
+            && yoloUntil > clock.GetUtcNow()
+            ? $"\nYolo: On until {FormatTimeInZone(yoloUntil, person?.TimeZone)}"
+            : "";
 
         var buttons = isDedicatedBot
             ? new List<ChannelActionButton> { new("New chat", "cmd:new") }
@@ -877,7 +952,7 @@ public sealed class ChannelInboundProcessor(
                 Guid.NewGuid(),
                 msg.ExternalSpaceId,
                 "Status",
-                $"{where}\n{threadLine}\n{notifyLine}",
+                $"{where}\n{threadLine}\n{notifyLine}{yoloLine}",
                 Actions: buttons,
                 ReplyToExternalMessageId: msg.ExternalMessageId,
                 ExternalThreadId: msg.ExternalThreadId),
@@ -894,27 +969,7 @@ public sealed class ChannelInboundProcessor(
         bool isDedicatedBot,
         CancellationToken ct)
     {
-        Guid? targetThreadId = null;
-        await using (var q = store.QuerySession())
-        {
-            if (isDedicatedBot)
-            {
-                targetThreadId = account.AgentActiveThreads.TryGetValue(msg.TargetAgentId!, out var tid) ? tid : null;
-            }
-            else if (!string.IsNullOrEmpty(msg.ExternalThreadId))
-            {
-                var topic = await q.Query<ChannelTopicLink>()
-                    .FirstOrDefaultAsync(t => t.ChannelId == msg.ChannelId
-                        && t.BotKey == cfg.BotKey
-                        && t.ExternalSpaceId == msg.ExternalSpaceId
-                        && t.ExternalThreadId == msg.ExternalThreadId, ct);
-                targetThreadId = topic?.ActiveThreadId;
-            }
-            else
-            {
-                targetThreadId = account.ActiveThreadId;
-            }
-        }
+        var targetThreadId = await ResolveActiveThreadIdAsync(msg, cfg, account, isDedicatedBot, ct);
 
         if (targetThreadId is not { } threadId)
         {
@@ -940,6 +995,136 @@ public sealed class ChannelInboundProcessor(
         await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
             stoppedCount > 0 ? "Stopped the active turn." : "Nothing is running right now.",
             msg.ExternalMessageId, ct);
+    }
+
+    private async Task HandleYoloCommandAsync(
+        ChannelInboundMessage msg,
+        IMessagingChannel channel,
+        ChannelConfig cfg,
+        string secret,
+        ChannelAccount account,
+        Person person,
+        bool isDedicatedBot,
+        string argument,
+        CancellationToken ct)
+    {
+        var arg = argument.Trim().ToLowerInvariant();
+        if (arg is not ("" or "on" or "off"))
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "Use /yolo to turn on yolo mode for 8 hours, or /yolo off to turn it off.",
+                msg.ExternalMessageId, ct);
+            return;
+        }
+
+        var targetThreadId = await ResolveActiveThreadIdAsync(msg, cfg, account, isDedicatedBot, ct);
+        if (targetThreadId is not { } threadId)
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "No active conversation yet. Send a message first, then send /yolo.",
+                msg.ExternalMessageId, ct);
+            return;
+        }
+
+        if (arg == "off")
+        {
+            var outcome = ThreadYoloOutcome.NotFound;
+            await CommitThreadPostAsync(async (session, outbox) =>
+            {
+                var (result, _, cascade) = await ThreadYolo.SetAsync(session, threadId, person, enabled: false, clock, ct);
+                outcome = result;
+                if (result != ThreadYoloOutcome.Ok)
+                    return false;
+
+                foreach (var outbound in cascade)
+                    await outbox.PublishAsync(outbound);
+                return true;
+            }, ct);
+
+            var reply = outcome switch
+            {
+                ThreadYoloOutcome.Ok => "Yolo mode is off for this chat.",
+                ThreadYoloOutcome.Archived => "This room is archived.",
+                _ => "That conversation is no longer open.",
+            };
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                reply, msg.ExternalMessageId, ct);
+            return;
+        }
+
+        await using var q = store.QuerySession();
+        var thread = await q.LoadAsync<ConversationThread>(threadId, ct);
+        var room = thread is { Closed: false } ? await q.LoadAsync<Room>(thread.RoomId, ct) : null;
+        if (thread is not { Closed: false } || room is null || room.Gone || room.OrgId != person.OrgId || !room.People.Contains(person.Id))
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "That conversation is no longer open.", msg.ExternalMessageId, ct);
+            return;
+        }
+        if (room.Archived)
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "This room is archived.", msg.ExternalMessageId, ct);
+            return;
+        }
+
+        var buttons = new List<ChannelActionButton>
+        {
+            new("Enable yolo (8h)", $"cmd:yolo:on:{threadId:N}"),
+            new("Cancel", "cmd:yolo:cancel"),
+        };
+
+        await channel.SendAsync(
+            secret,
+            new ChannelOutboundMessage(
+                Guid.NewGuid(),
+                msg.ExternalSpaceId,
+                "Yolo mode",
+                "Turn on yolo mode for this chat for 8 hours?\n\nYour agent will auto-approve risky actions on your own workspace and tools in this chat. Job changes, whole-workspace deletes (`rm -rf`), fork bombs, and shared-room resources still ask.",
+                Actions: buttons,
+                ReplyToExternalMessageId: msg.ExternalMessageId,
+                ExternalThreadId: msg.ExternalThreadId),
+            ct);
+    }
+
+    private async Task<Guid?> ResolveActiveThreadIdAsync(
+        ChannelInboundMessage msg,
+        ChannelConfig cfg,
+        ChannelAccount account,
+        bool isDedicatedBot,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        if (isDedicatedBot)
+            return account.AgentActiveThreads.TryGetValue(msg.TargetAgentId!, out var tid) ? tid : null;
+
+        if (!string.IsNullOrEmpty(msg.ExternalThreadId))
+        {
+            var topic = await q.Query<ChannelTopicLink>()
+                .FirstOrDefaultAsync(t => t.ChannelId == msg.ChannelId
+                    && t.BotKey == cfg.BotKey
+                    && t.ExternalSpaceId == msg.ExternalSpaceId
+                    && t.ExternalThreadId == msg.ExternalThreadId, ct);
+            return topic?.ActiveThreadId;
+        }
+
+        return account.ActiveThreadId;
+    }
+
+    private static string FormatTimeInZone(DateTimeOffset timestamp, string? timeZoneId)
+    {
+        var zone = TimeZoneInfo.Utc;
+        if (!string.IsNullOrWhiteSpace(timeZoneId))
+        {
+            try
+            {
+                zone = TimeZoneInfo.FindSystemTimeZoneById(timeZoneId);
+            }
+            catch (TimeZoneNotFoundException) { }
+            catch (InvalidTimeZoneException) { }
+        }
+
+        return TimeZoneInfo.ConvertTime(timestamp, zone).ToString("h:mm tt", CultureInfo.InvariantCulture);
     }
 
     private async Task ResetActiveThreadForScopeAsync(

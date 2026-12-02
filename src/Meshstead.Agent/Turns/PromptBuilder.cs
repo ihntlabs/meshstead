@@ -614,6 +614,7 @@ public static partial class PromptBuilder
             ApprovalModes.TurnAllowance => $"Allowed by {who} for this reply.",
             ApprovalModes.Always => $"Approved by {who}, who allows this from now on.",
             ApprovalModes.StandingRule => $"Allowed by {who}'s standing rule.",
+            ApprovalModes.Yolo => $"Allowed by {who}'s yolo.",
             _ => $"Approved by {who}.",
         };
     }

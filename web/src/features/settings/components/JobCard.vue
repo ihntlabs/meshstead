@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff } from '@lucide/vue'
+import { Bell, BellOff, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -14,7 +14,7 @@ import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
  * be resumed is the server's own, shown as it is.
  */
 const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean }>()
-const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; edit: []; delete: [] }>()
+const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; edit: []; delete: [] }>()
 
 /** After an action the page puts focus back on the card, since the button that was pressed may be gone. */
 const card = useTemplateRef<{ $el: HTMLElement }>('card')
@@ -44,6 +44,7 @@ const next = computed(() => {
       <CardTitle class="flex flex-wrap items-center gap-2">
         <span class="min-w-0 break-words">{{ job.name }}</span>
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
+        <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Yolo</Badge>
       </CardTitle>
       <CardDescription class="break-words">{{ agentName }} · {{ job.schedule }}</CardDescription>
     </CardHeader>
@@ -89,6 +90,18 @@ const next = computed(() => {
           <Bell v-if="job.notify" class="size-3.5" />
           <BellOff v-else class="size-3.5" />
           <span>{{ job.notify ? 'Notify: On' : 'Notify: Off' }}</span>
+        </Button>
+        <Button
+          data-yolo
+          variant="outline"
+          size="sm"
+          :disabled="busy || (!job.yolo && job.state === 'done')"
+          :aria-pressed="job.yolo"
+          :aria-label="`Yolo ${job.name}`"
+          @click="emit('toggleYolo')"
+        >
+          <Zap class="size-3.5" />
+          <span>{{ job.yolo ? 'Yolo: On' : 'Yolo: Off' }}</span>
         </Button>
         <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
         <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>

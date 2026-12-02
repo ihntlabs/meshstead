@@ -10,6 +10,8 @@ export const startThread = (roomId: string, title: string) => api<{ threadId: st
 export const readMessages = (threadId: string, last = 100) => api<ChatMessage[]>(`/api/threads/${threadId}/messages?last=${last}`)
 export const setRecording = (threadId: string, offRecord: boolean) =>
   api(`/api/threads/${threadId}/record`, { method: 'POST', body: { offRecord } })
+export const setThreadYolo = (threadId: string, yolo: boolean) =>
+  api<{ active: boolean; until: string | null }>(`/api/threads/${threadId}/yolo`, { method: 'PUT', body: { yolo } })
 export const stopTurn = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/turns/${turnId}/stop`, { method: 'POST' })
 export const sendAway = (threadId: string, agentId: string) =>

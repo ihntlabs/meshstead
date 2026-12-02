@@ -2,11 +2,15 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
 import ChatMenu from '@/features/chat/components/ChatMenu.vue'
 import ThreadList from '@/features/chat/components/ThreadList.vue'
 import { useChat } from '@/features/chat/store'
 import type { Loss, Thread } from '@/features/chat/types'
 import { openedMenu, queryPlugin, testQueryClient } from './helpers'
+
+const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
 const thread = (id: string, over: Partial<Thread> = {}): Thread => ({ id, title: `Chat ${id}`, startedAt: '2026-11-11T19:47:00Z', listening: [], canDelete: false, ...over })
 const loss: Loss = { chats: 1, sharedFiles: 2, sharedBytes: 10, workspace: 'hidden', workspaceFiles: null, workspaceBytes: null, backupDays: 30, offBoxCopy: false }
@@ -88,15 +92,51 @@ describe('ChatMenu', () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    // Hide first, recording toggle, Delete after it as the destructive item.
-    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Delete this chat'])
+    // Hide first, recording toggle, yolo toggle, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode', 'Delete this chat'])
   })
 
   it('everyone_else_is_offered_only_hide', async () => {
     stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
-    expect(menuItems()).toEqual(['Hide for me', 'Go off the record'])
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode'])
+  })
+
+  it('toggles_yolo_mode_with_confirm_dialog', async () => {
+    const until = '2099-01-01T20:00:00Z'
+    const calls = stubFetch({
+      'PUT /api/threads/t1/yolo': () => ({ status: 200, body: { active: true, until } }),
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Org' }
+    const chat = useChat()
+    chat.rooms = [{ id: 'r1', kind: 'Shared', name: 'Garden', agents: [], people: [], owner: null, canManage: false, archivedAt: null, archivedBy: null }]
+    chat.currentRoomId = 'r1'
+    chat.threads = [thread('t1', { yolo: [] })]
+    const w = mount(ThreadList, { global: { plugins: [pinia, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    wrappers.push(w)
+
+    await openMenu(w, 'Chat t1')
+    expect(menuItems()).toContain('Turn on yolo mode')
+    menuItem('Turn on yolo mode').click()
+    await settle()
+    expect(dialog()!.textContent).toContain('Turn on yolo mode for 8 hours?')
+    expect(calls).toEqual([])
+
+    dialogButton('Turn on yolo').click()
+    await settle()
+    expect(calls).toEqual(['PUT /api/threads/t1/yolo'])
+    expect(chat.threads[0]!.yolo).toEqual([{ personId: 'p1', until }])
+
+    // Now the menu offers Turn off yolo mode, which disables immediately.
+    stubFetch({ 'PUT /api/threads/t1/yolo': { status: 200, body: { active: false, until: null } } })
+    await openMenu(w, 'Chat t1')
+    expect(menuItems()).toContain('Turn off yolo mode')
+    menuItem('Turn off yolo mode').click()
+    await settle()
+    expect(chat.threads[0]!.yolo).toEqual([])
   })
 
   it('toggles_off_the_record_and_hides_toggle_when_archived', async () => {

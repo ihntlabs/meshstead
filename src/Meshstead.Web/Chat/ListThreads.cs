@@ -41,12 +41,19 @@ public static class ListThreadsEndpoint
         await batch.Execute(ct);
         var threads = await threadsRead;
         var hiddenSet = (await hiddenRead).ToHashSet();
+        var roomMembers = room.People.ToHashSet();
         var views = new List<ThreadView>(threads.Count);
         foreach (var t in threads)
         {
             if (hidden != hiddenSet.Contains(t.Id)) continue;
+            var yolo = t.YoloUntil
+                .Where(kv => kv.Value > now && roomMembers.Contains(kv.Key))
+                .OrderBy(kv => kv.Value)
+                .ThenBy(kv => kv.Key)
+                .Select(kv => new ActiveYolo(kv.Key, kv.Value))
+                .ToList();
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
-                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord));
+                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord, yolo));
         }
         return views;
     }

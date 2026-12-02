@@ -419,11 +419,34 @@ public class ToolContractTests
 
         After(turnGrant).ShouldBe([new TurnAllowance("terminal", "person:x", "danger:clean", jeff)]);
         After(turnGrant with { Granted = false, Reason = "denied" }).ShouldBeEmpty();
-        foreach (var mode in new[] { ApprovalModes.Once, ApprovalModes.Always, ApprovalModes.TurnAllowance, ApprovalModes.StandingRule })
+        foreach (var mode in new[] { ApprovalModes.Once, ApprovalModes.Always, ApprovalModes.TurnAllowance, ApprovalModes.StandingRule, ApprovalModes.Yolo })
             After(turnGrant with { Mode = mode }).ShouldBeEmpty(mode);
         After(turnGrant with { AllowTool = null }).ShouldBeEmpty();
         After(turnGrant with { AllowTarget = null }).ShouldBeEmpty();
         After(turnGrant with { AllowKey = null }).ShouldBeEmpty();
         After(turnGrant with { By = null }).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void chat_yolo_ends_eight_hours_after_turn_on_and_clears_on_turn_off()
+    {
+        var now = new DateTimeOffset(2026, 12, 2, 12, 0, 0, TimeSpan.Zero);
+        var jeff = Guid.NewGuid();
+        var sam = Guid.NewGuid();
+        var thread = new ConversationThread { Id = Guid.NewGuid(), RoomId = Guid.NewGuid(), OrgId = Guid.NewGuid() };
+
+        thread.IsYoloActive(jeff, now).ShouldBeFalse();
+        var until = now + ConversationThread.YoloDuration;
+        until.ShouldBe(now.AddHours(8));
+
+        thread.Apply(new YoloTurnedOn(jeff, until, now));
+        thread.IsYoloActive(jeff, now).ShouldBeTrue();
+        thread.IsYoloActive(jeff, until.AddTicks(-1)).ShouldBeTrue();
+        thread.IsYoloActive(jeff, until).ShouldBeFalse("exact expiry instant is inactive");
+        thread.IsYoloActive(jeff, until.AddSeconds(1)).ShouldBeFalse();
+        thread.IsYoloActive(sam, now).ShouldBeFalse("yolo is per person");
+
+        thread.Apply(new YoloTurnedOff(jeff, now.AddMinutes(5)));
+        thread.IsYoloActive(jeff, now.AddMinutes(5)).ShouldBeFalse();
     }
 }

@@ -145,6 +145,8 @@ public static class ApprovalModes
     public const string TurnAllowance = "turn-allowance";
     /// <summary>Granted by nobody pressing anything: a standing rule (Task 19).</summary>
     public const string StandingRule = "standing-rule";
+    /// <summary>Granted by nobody pressing anything: the holder's active yolo mode (thread or job).</summary>
+    public const string Yolo = "yolo";
 }
 
 /// <summary>Every open call waits on a person: the turn lets go of its thread until they answer.</summary>

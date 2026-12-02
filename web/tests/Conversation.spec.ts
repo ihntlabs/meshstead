@@ -1,12 +1,15 @@
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useSession } from '@/features/auth/store'
 import Conversation from '@/features/chat/components/Conversation.vue'
 import { setPendingDraft } from '@/features/chat/lib/pendingDraft'
 import { useChat } from '@/features/chat/store'
 import { flush, stubApi, stubApiDeferred } from './helpers'
 
 vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
+const fakeHub = { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+vi.mock('@/shared/realtime/hub', () => ({ createHub: vi.fn(() => fakeHub) }))
 
 // jsdom has no layout: give the conversation's scroll-following a no-op to call.
 Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
@@ -198,5 +201,21 @@ describe('Conversation', () => {
     chat.setThreadOffRecord('t1', false)
     await flush()
     expect(wrapper.find('[data-off-record]').exists()).toBe(false)
+  })
+
+  it('shows_yolo_status_banner_and_turns_off_own_yolo', async () => {
+    const { calls } = stubApi({ 'PUT /api/threads/t1/yolo': { status: 200, body: { active: false, until: null } } })
+    const { pinia, chat } = withStore([])
+    useSession().me = { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Org' }
+    const until = new Date(Date.now() + 3600_000).toISOString()
+    chat.threads = [{ id: 't1', title: 'Chat', startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, yolo: [{ personId: 'p1', until }] }]
+
+    const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
+    expect(wrapper.get('[data-yolo-status]').text()).toContain('Yolo mode on until')
+
+    await wrapper.get('[data-yolo-off]').trigger('click')
+    await flush()
+    expect(calls).toEqual(['PUT /api/threads/t1/yolo'])
+    expect(wrapper.find('[data-yolo-status]').exists()).toBe(false)
   })
 })

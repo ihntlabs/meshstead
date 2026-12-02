@@ -1,6 +1,7 @@
 using Marten;
 using Microsoft.Extensions.Logging;
 using Meshstead.Agents;
+using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -397,6 +398,12 @@ public static class ToolApprovalNeededHandler
                   && (record.Mode ?? TurnMode.Required) == TurnMode.Required
                   && await RuleFor(session, thread.OrgId, record.Speaker, call.Tool, msg.Target, standingKey, ct) is { } rule
                     ? new Cover(record.Speaker, ApprovalModes.StandingRule, standingKey, rule.Id)
+                // Yolo mode: third cover on named (or job) turns when the card offers a turn key, the holder has yolo active on this
+                // turn's scope (job or chat), and MayYolo permits it below.
+                : msg.TurnKey is { } yoloKey
+                  && (record.Mode ?? TurnMode.Required) == TurnMode.Required
+                  && await IsYoloCoveredAsync(session, thread, record, now, ct)
+                    ? new Cover(record.Speaker, ApprovalModes.Yolo, yoloKey, null)
                 : null;
             if (cover is not null)
             {
@@ -419,9 +426,13 @@ public static class ToolApprovalNeededHandler
                 var approval = PendingApproval.From(allowed);
                 var by = new PersonId(cover.By);
                 var threadRoom = new RoomId(thread.RoomId);
-                if (cover.Mode == ApprovalModes.StandingRule
-                        ? ApprovalAuthority.MayAlwaysAllow(by, approval, threadRoom, org)
-                        : ApprovalAuthority.MayAllowForTurn(by, approval, threadRoom, org))
+                var permitted = cover.Mode switch
+                {
+                    ApprovalModes.StandingRule => ApprovalAuthority.MayAlwaysAllow(by, approval, threadRoom, org),
+                    ApprovalModes.Yolo => ApprovalAuthority.MayYolo(by, approval, threadRoom, org),
+                    _ => ApprovalAuthority.MayAllowForTurn(by, approval, threadRoom, org),
+                };
+                if (permitted)
                 {
                     // The turn's record of it: the card and its grant, in one write; the thread adds and drops the pending
                     // entry. No card is sent, no expiry scheduled, and the turn does not move: the call is running.
@@ -501,6 +512,23 @@ public static class ToolApprovalNeededHandler
             first ??= rule;
         }
         return first;
+    }
+
+    /// <summary>
+    /// Whether yolo mode is active for <paramref name="record"/> at <paramref name="now"/>: a job turn reads only its own
+    /// <see cref="Job"/> (never its thread's chat yolo), and a person turn reads only that person's chat yolo on the thread.
+    /// </summary>
+    private static async Task<bool> IsYoloCoveredAsync(IDocumentSession session, ConversationThread thread, TurnRecord record,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (Initiators.ByJob(record.InitiatedBy))
+        {
+            if (Initiators.JobOf(record.InitiatedBy) is not { } jobId) return false;
+            var job = await JobStore.OwnedAsync(session, jobId, record.Speaker, thread.OrgId, ct);
+            return job is { Yolo: true, State: JobState.On };
+        }
+
+        return thread.IsYoloActive(record.Speaker, now);
     }
 
     /// <summary>What covers a call without a card: who gave the grant, its mode, the key it was given under, and the rule, if one.</summary>

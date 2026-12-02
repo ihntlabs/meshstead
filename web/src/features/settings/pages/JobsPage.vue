@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobCard from '../components/JobCard.vue'
-import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify } from '../jobsApi'
+import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify, setJobYolo } from '../jobsApi'
 
 const queryClient = useQueryClient()
 const router = useRouter()
@@ -55,6 +55,18 @@ function confirmDelete() {
   if (!job) return
   deleting.value = null
   act.mutate({ run: () => deleteJob(job.id), focusId: null })
+}
+
+const enablingYolo = ref<Job | null>(null)
+function onToggleYolo(job: Job) {
+  if (job.yolo) doing(job.id, () => setJobYolo(job.id, false))
+  else enablingYolo.value = job
+}
+function confirmEnableYolo() {
+  const job = enablingYolo.value
+  if (!job) return
+  enablingYolo.value = null
+  doing(job.id, () => setJobYolo(job.id, true))
 }
 
 /** Opens a new chat in the person's private room with the agent, with the start of the sentence already typed. */
@@ -119,6 +131,7 @@ const error = computed(() => {
           @resume="doing(job.id, () => resumeJob(job.id))"
           @run="doing(job.id, () => runJobNow(job.id))"
           @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
+          @toggle-yolo="onToggleYolo(job)"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />
@@ -135,6 +148,22 @@ const error = computed(() => {
         <DialogFooter>
           <Button type="button" variant="outline" @click="deleting = null">Cancel</Button>
           <Button type="button" variant="destructive" @click="confirmDelete">Delete job</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="enablingYolo !== null" @update:open="(open) => { if (!open) enablingYolo = null }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle class="break-words">Turn on yolo mode for '{{ enablingYolo?.name }}'?</DialogTitle>
+          <DialogDescription>
+            Runs of this job will auto-approve eligible actions on your own workspace and tools without parking for confirmation.
+            Whole-workspace deletes, fork bombs, job changes, and shared-room resources still ask. Yolo turns off automatically if you edit the job's instruction or check.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="enablingYolo = null">Cancel</Button>
+          <Button type="button" @click="confirmEnableYolo">Turn on yolo</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

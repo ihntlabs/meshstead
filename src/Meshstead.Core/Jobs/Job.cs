@@ -73,6 +73,12 @@ public sealed class Job
     /// this field existed). Changed only by the owner on the Jobs page; never set by a tool or model-proposed card.
     /// </summary>
     public bool Notify { get; set; } = true;
+    /// <summary>
+    /// Whether this job's runs auto-approve eligible tool calls on the owner's own resources without parking on a card
+    /// (defaults to <c>false</c>). Changed only by the owner on the Jobs page; reset to <c>false</c> when the job's
+    /// instruction or check changes.
+    /// </summary>
+    public bool Yolo { get; set; }
     /// <summary>The job's own faults in a row; five pause it.</summary>
     public int FaultStreak { get; set; }
     /// <summary>The last accepted check output's hash, and when it changed.</summary>

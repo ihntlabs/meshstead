@@ -26,6 +26,7 @@ const job = (over: Partial<Job> = {}): Job => ({
   resumeRefusal: null,
   canRunNow: true,
   notify: true,
+  yolo: false,
   waitingForApprovalSince: null,
   waitingRoomId: null,
   waitingThreadId: null,
@@ -87,11 +88,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -180,6 +181,7 @@ describe('JobsPage', () => {
       'Pause Weekly summary',
       'Run now Weekly summary',
       'Notify Weekly summary',
+      'Yolo Weekly summary',
       'Edit in chat Weekly summary',
       'Delete Weekly summary',
     ])
@@ -200,7 +202,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -355,5 +357,37 @@ describe('JobsPage', () => {
     await row.get('[data-notify]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/jobs/w1/notify')
+  })
+
+  it('toggles_job_yolo_with_confirm_dialog_and_shows_yolo_pill', async () => {
+    const getJobsRoute: Route = { status: 200, body: rows([job({ id: 'y1', name: 'Nightly', yolo: false })]) }
+    const { wrapper, calls } = await mountPage(
+      rows([job({ id: 'y1', name: 'Nightly', yolo: false })]),
+      {
+        'GET /api/jobs': getJobsRoute,
+        'PUT /api/jobs/y1/yolo': { status: 204 },
+      },
+    )
+
+    expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
+    await rowOf(wrapper, 'y1').get('[data-yolo]').trigger('click')
+    await flushPromises()
+    expect(dialog()!.textContent).toContain("Turn on yolo mode for 'Nightly'?")
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+
+    getJobsRoute.body = rows([job({ id: 'y1', name: 'Nightly', yolo: true })])
+    dialogButton('Turn on yolo').click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/jobs/y1/yolo')
+    expect(rowOf(wrapper, 'y1').get('[data-yolo-pill]').text()).toBe('Yolo')
+    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Yolo: On')
+
+    // Turning off goes straight through without a dialog.
+    getJobsRoute.body = rows([job({ id: 'y1', name: 'Nightly', yolo: false })])
+    await rowOf(wrapper, 'y1').get('[data-yolo]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(dialog()).toBeNull()
+    expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
+    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Yolo: Off')
   })
 })

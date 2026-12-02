@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using Meshstead.Orgs;
 
 namespace Meshstead.Rooms;
@@ -82,4 +83,25 @@ public static class ApprovalAuthority
     /// </summary>
     public static bool MayAllowDestination(PersonId viewer, OrgSnapshot org) =>
         org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
+
+    /// <summary>Danger rules that yolo mode never auto-approves, even in the holder's own workspace.</summary>
+    public static readonly FrozenSet<string> YoloHardlineKeys =
+        new HashSet<string>(StringComparer.Ordinal)
+        {
+            "danger:delete-all",
+            "danger:fork-bomb",
+        }.ToFrozenSet(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether <paramref name="holder"/>'s active yolo mode may auto-approve <paramref name="approval"/>: the card names a turn key
+    /// that is not on <see cref="YoloHardlineKeys"/>, the holder is its asker, the target is the holder's own scope
+    /// (<see cref="Scope.Person"/>), and <see cref="For"/> says they may approve it against <paramref name="org"/> as it is now.
+    /// </summary>
+    public static bool MayYolo(PersonId holder, PendingApproval approval, RoomId threadRoom, OrgSnapshot org) =>
+        approval.TurnKey is { } key
+        && !YoloHardlineKeys.Contains(key)
+        && holder.Value == approval.Owner
+        && Scope.TryParse(approval.Target, out var target)
+        && target == Scope.Person(holder)
+        && For(holder, approval, threadRoom, org).Approve;
 }

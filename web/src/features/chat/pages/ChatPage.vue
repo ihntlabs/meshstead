@@ -6,11 +6,13 @@ import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
+import { useSession } from '@/features/auth/store'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import BrandMark from '@/shared/ui/BrandMark.vue'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
+import { setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
@@ -18,11 +20,13 @@ import RememberedLines from '../components/RememberedLines.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
 import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
+import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
 import { useChat } from '../store'
 
 const route = useRoute()
 const router = useRouter()
 const chat = useChat()
+const session = useSession()
 const wide = useMediaQuery('(min-width: 1024px)')
 
 const roomId = computed(() => (route.params.roomId as string | undefined) ?? null)
@@ -76,7 +80,74 @@ watch(
   },
 )
 
+const confirmingYolo = ref(false)
+const yoloBusy = ref(false)
+
+async function applyComposerYolo(enabled: boolean, message: string) {
+  const pid = session.me?.personId
+  if (!pid) return
+  yoloBusy.value = true
+  try {
+    let tid = threadId.value
+    if (!tid) {
+      if (!enabled || !roomId.value) return
+      tid = await chat.startThread('New conversation')
+      await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
+    }
+    const res = await setThreadYolo(tid, enabled)
+    chat.setThreadYoloState(tid, pid, res.active, res.until)
+    confirmingYolo.value = false
+    toast.success(message)
+  } catch (e) {
+    toast.error(`Yolo mode could not be changed: ${e instanceof Error ? e.message : 'unknown error'}.`)
+  } finally {
+    yoloBusy.value = false
+  }
+}
+
 async function send(text: string) {
+  const trimmed = text.trim().toLowerCase()
+  if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
+    if (chat.currentRoom?.archivedAt) {
+      toast.error('This room is archived.')
+      return
+    }
+    if (trimmed === '/yolo off') {
+      if (!threadId.value || !chat.myThreadYolo) {
+        toast.info('Yolo mode is already off.')
+        return
+      }
+      await applyComposerYolo(false, 'Yolo mode turned off.')
+      return
+    }
+    if (chat.myThreadYolo) {
+      await applyComposerYolo(true, 'Yolo mode extended for 8 hours.')
+      return
+    }
+    confirmingYolo.value = true
+    return
+  }
+
+  if (trimmed === '/new') {
+    if (roomId.value) await router.push(`/rooms/${roomId.value}/new`)
+    return
+  }
+
+  if (trimmed === '/stop') {
+    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.turnId] : []))
+    if (!running.length) {
+      toast.info('Nothing is running right now.')
+      return
+    }
+    try {
+      await Promise.all(running.map((id) => chat.stopTurn(id)))
+      toast.success('Stopped the active turn.')
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "It couldn't be stopped. Try again.")
+    }
+    return
+  }
+
   try {
     const id = await chat.send(text)
     if (id !== threadId.value) await router.replace(`/rooms/${roomId.value}/threads/${id}`)
@@ -180,5 +251,11 @@ const subtitle = computed(() => {
         :refresh-key="filesRefreshKey"
       />
     </div>
+    <YoloConfirmDialog
+      :open="confirmingYolo"
+      :busy="yoloBusy"
+      @confirm="applyComposerYolo(true, 'Yolo mode on for 8 hours.')"
+      @cancel="confirmingYolo = false"
+    />
   </AppShell>
 </template>

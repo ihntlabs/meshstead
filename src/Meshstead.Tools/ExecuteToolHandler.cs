@@ -30,7 +30,7 @@ public static class ExecuteToolHandler
     /// </summary>
     private static string? KeyOf(ApprovalNeed need, string? mode) => mode switch
     {
-        Meshstead.Rooms.ApprovalModes.Turn or Meshstead.Rooms.ApprovalModes.TurnAllowance => need.TurnKey,
+        Meshstead.Rooms.ApprovalModes.Turn or Meshstead.Rooms.ApprovalModes.TurnAllowance or Meshstead.Rooms.ApprovalModes.Yolo => need.TurnKey,
         Meshstead.Rooms.ApprovalModes.Always or Meshstead.Rooms.ApprovalModes.StandingRule => need.StandingKey,
         _ => null,
     };

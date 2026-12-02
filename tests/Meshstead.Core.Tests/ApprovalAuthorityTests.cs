@@ -248,4 +248,32 @@ public class ApprovalAuthorityTests
         ApprovalAuthority.MayAllowDestination(admin, demoted).ShouldBeFalse("demoted to member");
         ApprovalAuthority.MayAllowDestination(otherAdmin, demoted).ShouldBeTrue("the control: another admin still may");
     }
+
+    private static bool MayYolo(PersonId holder, PendingApproval card, OrgSnapshot? org = null) =>
+        ApprovalAuthority.MayYolo(holder, card, G, org ?? Org());
+
+    [Fact]
+    public void yolo_covers_the_holders_own_card_with_a_non_hardline_turn_key()
+    {
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean")).ShouldBeTrue();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "composed-urls")).ShouldBeTrue();
+
+        // Hardline danger keys are never covered by yolo.
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:delete-all")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:fork-bomb")).ShouldBeFalse();
+
+        // No turn key is never covered.
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda))).ShouldBeFalse();
+
+        // Only the holder's own scope (person:holder) and own card: never room, org, or another person.
+        MayYolo(Amanda, Card(Amanda, RoomOf(G), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, OrgOf(), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Sam), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Jeff, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean")).ShouldBeFalse();
+        MayYolo(Jeff, Card(Amanda, PersonOf(Jeff), turnKey: "danger:clean")).ShouldBeFalse();
+
+        // Fails closed once the holder is no longer in the room or not in the card's audience.
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), turnKey: "danger:clean"), Org(inG: [Jeff, Sam, Gus])).ShouldBeFalse();
+        MayYolo(Amanda, Card(Amanda, PersonOf(Amanda), audience: [Jeff], turnKey: "danger:clean")).ShouldBeFalse();
+    }
 }

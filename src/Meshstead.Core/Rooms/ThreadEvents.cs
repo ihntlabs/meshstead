@@ -40,6 +40,12 @@ public sealed record MessagePosted(
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
 
+/// <summary>A person turned yolo mode on for their own turns in this thread until <see cref="Until"/>.</summary>
+public sealed record YoloTurnedOn(Guid Person, DateTimeOffset Until, DateTimeOffset At);
+
+/// <summary>A person turned yolo mode off for their own turns in this thread.</summary>
+public sealed record YoloTurnedOff(Guid Person, DateTimeOffset At);
+
 public enum TurnMode { Required, Optional }
 
 /// <summary>Every event in a turn's life carries its turn id; <see cref="TurnRecord"/> is keyed on it.</summary>

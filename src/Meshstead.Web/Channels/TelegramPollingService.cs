@@ -100,6 +100,7 @@ public sealed class TelegramPollingService(
         new("new", "Start a new conversation thread"),
         new("status", "Show active agent, room, and thread"),
         new("stop", "Stop the currently running turn"),
+        new("yolo", "Toggle yolo mode (/yolo or /yolo off)"),
         new("help", "Show available commands"),
         new("unlink", "Disconnect this Telegram account"),
     ];
@@ -109,6 +110,7 @@ public sealed class TelegramPollingService(
         new("new", "Start a new conversation thread"),
         new("status", "Show current conversation status"),
         new("stop", "Stop the currently running turn"),
+        new("yolo", "Toggle yolo mode (/yolo or /yolo off)"),
         new("help", "Show available commands"),
     ];
 

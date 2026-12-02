@@ -5,12 +5,13 @@ import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
 import MentionMenu from './MentionMenu.vue'
+import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
 
 const MAX = 64_000
 
 type Mentionable = { id: string; displayName: string }
 
-const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string; agents?: Mentionable[] }>()
+const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string; agents?: Mentionable[]; commands?: SlashCommand[] }>()
 const emit = defineEmits<{ send: [text: string] }>()
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
@@ -29,10 +30,40 @@ const suggestions = computed(() => {
   return props.agents.filter((a) => a.id.startsWith(q) || a.displayName.toLowerCase().startsWith(q))
 })
 
+/** A leading "/command" being typed on a single line, if any. */
+const slashQuery = computed(() => /^\/([^\n]*)$/.exec(text.value.trimStart())?.[1] ?? null)
+const commandSuggestions = computed(() => {
+  const q = slashQuery.value?.toLowerCase()
+  if (q === undefined || q === null || dismissed.value || !props.commands?.length) return []
+  return props.commands.filter((c) => c.command.toLowerCase().startsWith(`/${q}`) || (q.length > 0 && c.command.slice(1).toLowerCase().includes(q)))
+})
+const activeMenu = computed<'command' | 'mention' | null>(() =>
+  commandSuggestions.value.length ? 'command' : suggestions.value.length ? 'mention' : null,
+)
+
 function track(e: Event) {
   caret.value = (e.target as HTMLTextAreaElement).selectionStart ?? text.value.length
   dismissed.value = false
-  active.value = Math.min(active.value, Math.max(0, suggestions.value.length - 1))
+  const count = activeMenu.value === 'command' ? commandSuggestions.value.length : suggestions.value.length
+  active.value = Math.min(active.value, Math.max(0, count - 1))
+}
+
+function pickCommand(index: number, runNow: boolean, box?: HTMLTextAreaElement | null) {
+  const cmd = commandSuggestions.value[index]
+  if (!cmd) return
+  active.value = 0
+  dismissed.value = false
+  if (runNow) {
+    emit('send', cmd.command)
+    text.value = ''
+    return
+  }
+  text.value = cmd.command
+  caret.value = cmd.command.length
+  if (box) {
+    box.value = cmd.command
+    box.setSelectionRange(caret.value, caret.value)
+  }
 }
 
 function pick(index: number, box?: HTMLTextAreaElement | null) {
@@ -80,16 +111,17 @@ function onFocus(e: FocusEvent) {
 /** Enter sends; Shift+Enter is a new line; never send mid-composition (IME). */
 function onKeydown(e: KeyboardEvent) {
   const box = e.target as HTMLTextAreaElement | null
-  if (suggestions.value.length && !e.isComposing) {
+  if (activeMenu.value && !e.isComposing) {
+    const count = activeMenu.value === 'command' ? commandSuggestions.value.length : suggestions.value.length
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault()
-      const n = suggestions.value.length
-      active.value = (active.value + (e.key === 'ArrowDown' ? 1 : n - 1)) % n
+      active.value = (active.value + (e.key === 'ArrowDown' ? 1 : count - 1)) % count
       return
     }
     if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault()
-      pick(active.value, box)
+      if (activeMenu.value === 'command') pickCommand(active.value, e.key === 'Enter', box)
+      else pick(active.value, box)
       return
     }
     if (e.key === 'Escape') {
@@ -108,7 +140,8 @@ function onKeydown(e: KeyboardEvent) {
 <template>
   <form ref="formEl" class="flex flex-col gap-1.5" @submit.prevent="submit">
     <div class="relative flex items-end gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60">
-      <MentionMenu v-if="suggestions.length" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
+      <SlashCommandMenu v-if="activeMenu === 'command'" :items="commandSuggestions" :active="active" @pick="(i) => pickCommand(i, true)" />
+      <MentionMenu v-else-if="activeMenu === 'mention'" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
       <label for="composer" class="sr-only">Message</label>
       <Textarea
         id="composer"
@@ -117,7 +150,7 @@ function onKeydown(e: KeyboardEvent) {
         :placeholder="placeholder ?? 'Write a message'"
         :disabled="disabled"
         rows="1"
-        :aria-expanded="suggestions.length > 0"
+        :aria-expanded="activeMenu !== null"
         @keydown="onKeydown"
         @focus="onFocus"
         @input="track"

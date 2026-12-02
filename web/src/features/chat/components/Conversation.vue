@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowDown } from '@lucide/vue'
+import { ArrowDown, Zap } from '@lucide/vue'
 import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
@@ -7,6 +7,7 @@ import { useSession } from '@/features/auth/store'
 import { groupTimeline } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
+import { setThreadYolo } from '../api'
 import { sendAwayWithNotice } from '../lib/sendAway'
 import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
@@ -17,6 +18,7 @@ import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
+import type { SlashCommand } from './SlashCommandMenu.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
@@ -32,6 +34,17 @@ const draft = ref('')
 const mentionable = computed(() => {
   const room = chat.currentRoom
   return room?.kind === 'Shared' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
+})
+
+const slashCommands = computed<SlashCommand[]>(() => {
+  if (chat.currentRoom?.archivedAt) return []
+  const cmds: SlashCommand[] = [
+    { command: '/yolo', description: chat.myThreadYolo ? 'Extend yolo mode for 8 hours' : 'Turn on yolo mode for 8 hours' },
+    { command: '/yolo off', description: 'Turn off yolo mode' },
+    { command: '/new', description: 'Start a new conversation' },
+  ]
+  if (chat.answering) cmds.push({ command: '/stop', description: 'Stop the active turn' })
+  return cmds
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
@@ -50,6 +63,32 @@ async function stop(turnId: string) {
   }
 }
 const starters = computed(() => starterPrompts(chat.currentRoom))
+
+const turningOffYolo = ref(false)
+async function turnOffYolo() {
+  const tid = chat.currentThreadId
+  const pid = session.me?.personId
+  if (!tid || !pid || turningOffYolo.value) return
+  turningOffYolo.value = true
+  try {
+    const res = await setThreadYolo(tid, false)
+    chat.setThreadYoloState(tid, pid, res.active, res.until)
+  } catch (e) {
+    toast.error(e instanceof ApiError ? e.message : 'That could not be changed.')
+  } finally {
+    turningOffYolo.value = false
+  }
+}
+const yoloTime = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const yoloSummary = computed(() =>
+  chat.activeThreadYolos
+    .map((y) =>
+      y.personId === session.me?.personId
+        ? `Yolo mode on until ${yoloTime(y.until)}`
+        : `Yolo: ${chat.personName(y.personId)} until ${yoloTime(y.until)}`,
+    )
+    .join(' · '),
+)
 
 /** A starter prompt fills the composer and hands over the caret. Sending stays the reader's call. */
 function useStarter(text: string) {
@@ -207,10 +246,34 @@ watch(
         <p v-if="chat.currentThread?.offRecord" role="status" data-off-record class="mb-2 rounded-xl border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
           Off the record: nothing said here is remembered.
         </p>
+        <div
+          v-if="chat.activeThreadYolos.length"
+          role="status"
+          data-yolo-status
+          class="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+        >
+          <span class="flex min-w-0 items-center gap-1.5">
+            <Zap class="size-3.5 shrink-0" />
+            <span class="truncate">{{ yoloSummary }}</span>
+          </span>
+          <Button
+            v-if="chat.myThreadYolo"
+            type="button"
+            variant="ghost"
+            size="sm"
+            data-yolo-off
+            class="h-6 px-2 text-xs"
+            :disabled="turningOffYolo"
+            @click="turnOffYolo"
+          >
+            Turn off
+          </Button>
+        </div>
         <Composer
           ref="composerEl"
           v-model="draft"
           :agents="mentionable"
+          :commands="slashCommands"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"

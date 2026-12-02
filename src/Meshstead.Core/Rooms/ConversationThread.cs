@@ -48,6 +48,16 @@ public sealed class ConversationThread
     /// <summary>When the first off-record message was posted in this chat; null when none has been.</summary>
     public DateTimeOffset? FirstOffRecordAt { get; set; }
 
+    /// <summary>How long chat yolo mode lasts from turn-on.</summary>
+    public static readonly TimeSpan YoloDuration = TimeSpan.FromHours(8);
+
+    /// <summary>When each person's chat yolo mode expires in this thread (<see cref="YoloTurnedOn"/> / <see cref="YoloTurnedOff"/>).</summary>
+    public Dictionary<Guid, DateTimeOffset> YoloUntil { get; set; } = [];
+
+    /// <summary>True while <paramref name="person"/> has active chat yolo in this thread at <paramref name="now"/>.</summary>
+    public bool IsYoloActive(Guid person, DateTimeOffset now) =>
+        YoloUntil.TryGetValue(person, out var until) && until > now;
+
     /// <summary>
     /// The one stop rule: <paramref name="turn"/> is a listening (Optional) turn whose agent a person sent away: the agent is in
     /// <see cref="Dismissed"/>, or the turn started at or before its agent was last sent away (<see cref="DismissedAt"/>), so naming
@@ -159,6 +169,10 @@ public sealed class ConversationThread
     public void Apply(TurnQueued e) => LastQueued[e.Agent] = e.TriggerMessageId;
 
     public void Apply(RecordingChanged e) => OffRecord = e.OffRecord;
+
+    public void Apply(YoloTurnedOn e) => YoloUntil[e.Person] = e.Until;
+
+    public void Apply(YoloTurnedOff e) => YoloUntil.Remove(e.Person);
 
     /// <summary>
     /// People's messages count towards drift; the agent's own post resets it and the idle clock. A job's post does neither: no person

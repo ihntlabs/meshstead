@@ -658,4 +658,58 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
     }
+
+    [Fact]
+    public async Task telegram_yolo_command_confirms_activates_shows_in_status_and_turns_off()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["account_tool"]);
+        await ConfigureTelegramAsync(fam.Jeff);
+        await LinkViaTelegramAsync(fam.Jeff, "8001");
+
+        // Start a conversation first so there is an active thread.
+        f.Model.Script(new FakeStep(Text: "Hello from Jules."));
+        await ReceiveDmAsync("8001", "y-1", "hi jules");
+
+        // /yolo prompts with inline confirmation buttons instead of turning on immediately.
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "8001", "@jeffcj", "8001", true, "y-cmd-on", null, "/yolo", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        var prompt = f.Telegram.Sent.Last();
+        prompt.HtmlText.ShouldContain("Turn on yolo mode");
+        var enableBtn = prompt.Buttons!.Single(b => b.Label.Contains("Enable yolo"));
+        prompt.Buttons!.ShouldContain(b => b.Label == "Cancel");
+
+        // Tapping Enable activates 8h yolo on the active thread and updates the message.
+        await Sink.HandleActionAsync(
+            new ChannelInboundAction(TelegramChannel.Id, "cb-yolo-on", "8001", "8001", prompt.MessageId, enableBtn.Data, f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Callbacks.Last().Text.ShouldBe("Yolo on");
+        f.Telegram.Edited.Last().HtmlText.ShouldContain("Yolo mode is on");
+
+        // /status reports active yolo.
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "8001", "@jeffcj", "8001", true, "y-status", null, "/status", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Yolo: On until");
+
+        // Turn-keyed tool call on the active thread now auto-approves under yolo without parking.
+        f.Telegram.Reset();
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c-y1", "account_tool", "{}")]));
+        f.Model.Reply = _ => "Ran safely under yolo.";
+        await ReceiveDmAsync("8001", "y-2", "do the thing");
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Ran safely under yolo.");
+        f.Telegram.Sent.ShouldNotContain(m => m.HtmlText.Contains("needs your OK"));
+
+        // /yolo off disables immediately without a confirm prompt.
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "8001", "@jeffcj", "8001", true, "y-cmd-off", null, "/yolo off", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Yolo mode is off");
+
+        // /status no longer reports yolo.
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "8001", "@jeffcj", "8001", true, "y-status-2", null, "/status", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Sent.Last().HtmlText.ShouldNotContain("Yolo: On");
+    }
 }

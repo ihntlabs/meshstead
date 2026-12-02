@@ -156,6 +156,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/jobs/{jobId}/resume"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/notify"] = Audience.InlineGate,
+        ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
         ["DELETE /api/jobs/{jobId}"] = Audience.InlineGate,
 
         // The skill acts: the fallback policy, and the loader's gate answers (SkillAuthority, behind SkillStore.ActTargetAsync /
@@ -212,6 +213,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/workspaces/{reference}/files"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/record"] = Audience.Member,
+        ["PUT /api/threads/{threadId}/yolo"] = Audience.Member,
         ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
         ["POST /api/threads/{threadId}/turns/{turnId}/stop"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,

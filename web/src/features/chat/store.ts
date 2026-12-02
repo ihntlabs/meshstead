@@ -425,6 +425,15 @@ export const useChat = defineStore('chat', () => {
     threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, offRecord } : t))
   }
 
+  function setThreadYoloState(threadId: string, personId: string, active: boolean, until: string | null) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => {
+      if (t.id !== threadId) return t
+      const rest = (t.yolo ?? []).filter((y) => y.personId !== personId)
+      return { ...t, yolo: active && until ? [...rest, { personId, until }] : rest }
+    })
+  }
+
   function onThreadChanged(e: ThreadChangedEvent) {
     if (e.roomId === currentRoomId.value) void refreshListening()
     // Something remembered in the chat is told as a chat change: its lines are read again.
@@ -760,6 +769,12 @@ export const useChat = defineStore('chat', () => {
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
   const session = useSession()
+  const activeThreadYolos = computed(() =>
+    (currentThread.value?.yolo ?? []).filter((y) => Date.parse(y.until) > now.value),
+  )
+  const myThreadYolo = computed(() =>
+    activeThreadYolos.value.find((y) => y.personId === session.me?.personId) ?? null,
+  )
   watch(
     () => session.me?.personId ?? null,
     (now, before) => {
@@ -784,7 +799,8 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, beginSelfDelete, endSelfDelete, refreshListening,
+    activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

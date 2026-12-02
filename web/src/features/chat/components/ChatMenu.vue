@@ -3,24 +3,28 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { Ellipsis } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { deleteThread, hideThread, setRecording, threadDownloadUrl, threadLoss } from '../api'
+import { deleteThread, hideThread, setRecording, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
 import type { Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
+import YoloConfirmDialog from './YoloConfirmDialog.vue'
 
 /** The actions on one chat in the list: anyone in the room can hide a chat from their own list; whoever may delete it deletes it for everyone. */
 const props = defineProps<{ thread: Thread }>()
 /** This chat was hidden from the person's own list. */
 const emit = defineEmits<{ hidden: [threadId: string] }>()
 const chat = useChat()
+const session = useSession()
 const queryClient = useQueryClient()
 
 const confirming = ref(false)
+const confirmingYolo = ref(false)
 const clearWorkspace = ref(false)
 /** Only a chat in a private room runs in a workspace that is the chat's own to clear. */
 const canClearWorkspace = computed(() => chat.currentRoom?.kind === 'Private')
@@ -78,6 +82,18 @@ const record = useMutation({
   onSuccess: (_, offRecord) => chat.setThreadOffRecord(props.thread.id, offRecord),
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
 })
+
+const myYolo = computed(() =>
+  (props.thread.yolo ?? []).some((y) => y.personId === session.me?.personId && Date.parse(y.until) > chat.now),
+)
+const yolo = useMutation({
+  mutationFn: (enabled: boolean) => setThreadYolo(props.thread.id, enabled),
+  onSuccess: (res) => {
+    if (session.me?.personId) chat.setThreadYoloState(props.thread.id, session.me.personId, res.active, res.until)
+    confirmingYolo.value = false
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
+})
 </script>
 
 <template>
@@ -94,6 +110,11 @@ const record = useMutation({
         :disabled="record.isPending.value"
         @select="record.mutate(!thread.offRecord)"
       >{{ thread.offRecord ? 'Back on the record' : 'Go off the record' }}</DropdownMenuItem>
+      <DropdownMenuItem
+        v-if="!chat.currentRoom?.archivedAt"
+        :disabled="yolo.isPending.value"
+        @select="myYolo ? yolo.mutate(false) : (confirmingYolo = true)"
+      >{{ myYolo ? 'Turn off yolo mode' : 'Turn on yolo mode' }}</DropdownMenuItem>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>
@@ -112,5 +133,11 @@ const record = useMutation({
     @update:clear-workspace="(v) => (clearWorkspace = v)"
     @confirm="(withWorkspace) => remove.mutate(withWorkspace)"
     @cancel="close"
+  />
+  <YoloConfirmDialog
+    :open="confirmingYolo"
+    :busy="yolo.isPending.value"
+    @confirm="yolo.mutate(true)"
+    @cancel="confirmingYolo = false"
   />
 </template>
