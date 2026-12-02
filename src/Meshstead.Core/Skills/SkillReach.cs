@@ -55,18 +55,6 @@ public readonly record struct SkillReach(SkillReachKind Kind, Guid Room)
     }
 
     /// <summary>
-    /// Whether the skill's note (the specifics it was split from) is usable: the same checks as <see cref="Usable"/> but only
-    /// in the skill's own room with everyone in it. Never the agent's own.
-    /// </summary>
-    public static bool NoteUsable(Skill skill, SkillUse use, OrgSnapshot org)
-    {
-        if (!Basics(skill, use, org, evenIfRemoved: false)) return false;
-        return TryParse(skill.Reach, out var reach)
-            && reach.Kind == SkillReachKind.Room
-            && InItsRoom(reach, use, org);
-    }
-
-    /// <summary>
     /// Whether <paramref name="viewer"/> may see the skill listed: <see cref="Usable"/> for that one person, in the skill's own
     /// room (any room, for the agent's own).
     /// </summary>

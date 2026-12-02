@@ -23,33 +23,28 @@ public sealed record SkillListing(IReadOnlyList<ListedSkill> Skills, int HiddenC
 public sealed record SeenChange(Skill Skill, SkillVersion Change, Room? Room, string? CitedLine, bool ReplacedCorrection);
 
 /// <summary>
-/// A skill as its page shows it: the skill, its current version (the note left empty unless the person is in the skill's own room),
-/// its history, newest first, with no content, and what the specifics check finds in what they are shown.
+/// A skill as its page shows it: the skill, its current version, and its history, newest first, with no content.
 /// </summary>
-public sealed record ShownSkill(ListedSkill Listed, SkillVersion Current, IReadOnlyList<SeenChange> History, IReadOnlyList<SpecificMatch> Matches);
-
-/// <summary>A reviewed skill that stays in its room, and the kinds of specifics that keep it there.</summary>
-public sealed record StayingSkill(Skill Skill, IReadOnlyList<SpecificKind> Kinds);
+public sealed record ShownSkill(ListedSkill Listed, SkillVersion Current, IReadOnlyList<SeenChange> History);
 
 /// <summary>
 /// What a person may read of one agent's recent skill changes: the changes of the last <see cref="SkillStore.DigestDays"/> days, newest
-/// first, at most <see cref="SkillStore.DigestChanges"/>; the reviewed skills they may share that would change something if shared
-/// (<see cref="Ready"/>); and the reviewed skills that stay where they are because of what they hold (<see cref="Stays"/>), by name.
+/// first, at most <see cref="SkillStore.DigestChanges"/>; and the reviewed skills they may share that would change something if shared
+/// (<see cref="Ready"/>).
 /// </summary>
-public sealed record SkillDigest(IReadOnlyList<SeenChange> Changes, IReadOnlyList<Skill> Ready, IReadOnlyList<StayingSkill> Stays)
+public sealed record SkillDigest(IReadOnlyList<SeenChange> Changes, IReadOnlyList<Skill> Ready)
 {
     /// <summary>The time of the newest thing <see cref="Unread"/> counts, or null for none: reading the digest reads that far and no further.</summary>
     public DateTimeOffset? Newest => Changes.Where(c => c.Change.By == SkillAuthor.Reviewer).Select(c => (DateTimeOffset?)c.Change.At)
-        .Concat(Ready.Concat(Stays.Select(s => s.Skill)).Select(s => s.ReviewedAt)).Max();
+        .Concat(Ready.Select(s => s.ReviewedAt)).Max();
 
     /// <summary>
-    /// How many of it the person has not read: the reviewer's changes after <paramref name="seenAt"/>, and the ready and staying skills
+    /// How many of it the person has not read: the reviewer's changes after <paramref name="seenAt"/>, and the ready skills
     /// reviewed after it (all of them, when the person has never read the agent's changes).
     /// </summary>
     public int Unread(DateTimeOffset? seenAt) =>
         Changes.Count(c => c.Change.By == SkillAuthor.Reviewer && After(c.Change.At, seenAt))
-        + Ready.Count(s => After(s.ReviewedAt, seenAt))
-        + Stays.Count(s => After(s.Skill.ReviewedAt, seenAt));
+        + Ready.Count(s => After(s.ReviewedAt, seenAt));
 
     private static bool After(DateTimeOffset? at, DateTimeOffset? seenAt) => at is { } when && (seenAt is null || when > seenAt);
 }

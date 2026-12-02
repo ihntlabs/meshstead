@@ -146,7 +146,7 @@ public class LifecycleLeakTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         var marker = "marker-" + Guid.NewGuid().ToString("N");
         var gone = SkillTestData.ReachOf(w.Shared);
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, gone, "ship", $"steps {marker}", note: $"note {marker}");
+        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, gone, "ship", $"steps {marker}");
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, SkillTestData.ReachOf(w.OtherShared), "ship", "other room");
         await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "ship-everywhere", "agent's own");
         await using (var session = f.Host.DocumentStore().LightweightSession())

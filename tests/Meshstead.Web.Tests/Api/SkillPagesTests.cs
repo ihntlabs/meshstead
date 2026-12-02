@@ -229,21 +229,20 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var skill = (await WithStoreAsync(s => s.CreateAsync(write, "vault-steps", "Vault steps", "Marker one: walnut.", CancellationToken.None))).Skill!;
         await WithStoreAsync(s => s.PatchAsync(write, "vault-steps", null, null, "Marker two: hazel.", null, null, CancellationToken.None));
         await WithStoreAsync(s => s.WriteFileAsync(write, "vault-steps", "references/map.md", "Marker file: pecan.", CancellationToken.None));
-        await WithStoreAsync(s => s.SplitAsync(write, "vault-steps", "Marker four: general.", "Marker note: attic.", CancellationToken.None));
-        string[] earlier = ["Marker one", "Marker two"];
+        string[] earlier = ["Marker one"];
 
         var page = await GetAsync(w.MemberA, $"/api/skills/{skill.Id}");
 
         page.Status.ShouldBe(200);
         var json = page.Json;
-        (json.GetProperty("body").GetString(), json.GetProperty("note").GetString()).ShouldBe(("Marker four: general.", "Marker note: attic."));
+        json.GetProperty("body").GetString().ShouldBe("Marker two: hazel.");
         json.GetProperty("files").EnumerateArray().Select(x => (x.GetProperty("path").GetString(), x.GetProperty("bytes").GetInt64()))
             .ShouldBe([("references/map.md", "Marker file: pecan.".Length)]);
         var history = json.GetProperty("history");
-        history.EnumerateArray().Select(h => h.GetProperty("number").GetInt32()).ShouldBe([4, 3, 2, 1], "newest first");
-        history.EnumerateArray().Select(h => h.GetProperty("kind").GetString()).ShouldBe(["Split", "FileWritten", "Patched", "Created"]);
+        history.EnumerateArray().Select(h => h.GetProperty("number").GetInt32()).ShouldBe([3, 2, 1], "newest first");
+        history.EnumerateArray().Select(h => h.GetProperty("kind").GetString()).ShouldBe(["FileWritten", "Patched", "Created"]);
         var historyText = history.GetRawText();
-        foreach (var marker in new[] { "Marker one", "Marker two", "Marker four", "Marker note", "Marker file" }) historyText.ShouldNotContain(marker);
+        foreach (var marker in new[] { "Marker one", "Marker two", "Marker file" }) historyText.ShouldNotContain(marker);
         foreach (var marker in earlier) page.Body.ShouldNotContain(marker, Case.Sensitive, "an earlier version's content is read only by asking for it");
         page.Body.ShouldNotContain("Marker file", Case.Sensitive, "a file is listed by path and size; its text is read with its version");
 
@@ -251,8 +250,7 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         var first = await OkAsync(w.MemberA, $"/api/skills/{skill.Id}/versions/1");
         (first.GetProperty("number").GetInt32(), first.GetProperty("name").GetString(), first.GetProperty("body").GetString())
             .ShouldBe((1, "vault-steps", "Marker one: walnut."));
-        var last = await OkAsync(w.MemberA, $"/api/skills/{skill.Id}/versions/4");
-        last.GetProperty("note").GetString().ShouldBe("Marker note: attic.");
+        var last = await OkAsync(w.MemberA, $"/api/skills/{skill.Id}/versions/3");
         last.GetProperty("files").EnumerateArray().Single().GetProperty("text").GetString().ShouldBe("Marker file: pecan.");
 
         // Nobody else: another member, an admin outside the room, a member in no room. A number the skill never had, and an id of nothing, alike.
@@ -263,67 +261,6 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
         }
         await ShouldBeNotFoundAsync(GetAsync(w.MemberA, $"/api/skills/{skill.Id}/versions/9"), "a number it never had");
         await ShouldBeNotFoundAsync(GetAsync(w.MemberA, $"/api/skills/{Guid.NewGuid()}/versions/1"), "an id of nothing");
-    }
-
-    [Fact]
-    public async Task the_page_says_what_was_found()
-    {
-        var w = await f.SkillWorldAsync();
-        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.Shared), "mail-steps", "1. Mail bob@example.com.", note: "Ask Member B.");
-
-        var found = (await OkAsync(w.MemberA, $"/api/skills/{skill.Id}")).GetProperty("found").EnumerateArray()
-            .Select(x => (x.GetProperty("kind").GetString(), x.GetProperty("place").GetString(), x.GetProperty("text").GetString()));
-
-        found.ShouldBe([("an email address", "body", "bob@example.com"), ("a person's name", "note", "Member B")]);
-    }
-
-    [Fact]
-    public async Task a_note_someone_may_not_read_gives_no_matches()
-    {
-        var w = await f.SkillWorldAsync();
-        // As another path could leave it: an agent's own skill never shows a note.
-        var skill = await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-steps", "the steps", note: "Mail marker@example.com.");
-
-        (await GetAsync(w.MemberA, $"/api/skills/{skill.Id}")).Body.ShouldNotContain("marker@example.com");
-    }
-
-    [Fact]
-    public async Task a_skill_the_name_rule_now_clears_no_longer_stays()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.AddPersonAsync(w.Admin, "Test Tester");
-        var cleared = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "backup-steps", "Then test a restore.", privateTo: w.MemberA);
-        var named = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "named-steps", "Ask Tester.", privateTo: w.MemberA);
-        foreach (var skill in new[] { cleared, named })
-            await f.UpdateSkillAsync(skill.Id, s => (s.FindingKinds, s.ReviewedAt) = ([SpecificKind.PersonName], DateTimeOffset.UtcNow));
-
-        var changes = await ChangesAsync(w.MemberA);
-
-        changes.GetProperty("ready").EnumerateArray().Select(r => r.GetProperty("name").GetString()).ShouldBe(["backup-steps"]);
-        changes.GetProperty("stays").EnumerateArray().Select(r => r.GetProperty("name").GetString()).ShouldBe(["named-steps"]);
-    }
-
-    [Fact]
-    public async Task a_note_is_shown_only_to_people_in_the_skills_own_room()
-    {
-        var w = await f.SkillWorldAsync();
-        // An agent's own skill has no room for a note to be shown in (one stored on it, as another path could leave it, is never shown).
-        var agents = await f.SeedSkillAsync(w.Org, Agent, "agent", "shared-steps", "the shared steps", note: "Note marker: the shared attic.");
-        var mine = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "own-steps", "my steps", note: "Note marker: my attic.", privateTo: w.MemberA);
-
-        foreach (var reader in new[] { w.MemberA, w.Admin })
-        {
-            var page = await GetAsync(reader, $"/api/skills/{agents.Id}");
-            page.Status.ShouldBe(200);
-            (page.Json.GetProperty("body").GetString(), page.Json.GetProperty("note").GetString()).ShouldBe(("the shared steps", ""));
-            var version = await GetAsync(reader, $"/api/skills/{agents.Id}/versions/1");
-            version.Json.GetProperty("note").GetString().ShouldBe("");
-            page.Body.ShouldNotContain("Note marker");
-            version.Body.ShouldNotContain("Note marker");
-        }
-        // Control: in its own room, the note is shown on the page and on the version.
-        (await OkAsync(w.MemberA, $"/api/skills/{mine.Id}")).GetProperty("note").GetString().ShouldBe("Note marker: my attic.");
-        (await OkAsync(w.MemberA, $"/api/skills/{mine.Id}/versions/1")).GetProperty("note").GetString().ShouldBe("Note marker: my attic.");
     }
 
     // ---- recent changes ----
@@ -390,42 +327,32 @@ public class SkillPagesTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_reviewed_clean_skill_is_offered_to_its_owner_to_share_and_a_flagged_one_says_why()
+    public async Task a_reviewed_skill_is_offered_to_its_owner_to_share()
     {
         var w = await f.SkillWorldAsync();
         // Member A's room, with member B in it: A owns it.
         var room = await f.CreateSharedRoomAsync(w.MemberA, "A's room", [w.MemberB], [Agent]);
-        var clean = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "clean-steps", "1. Build.");
-        var noted = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "noted-steps", "1. Build.", note: "The attic.");
-        var flagged = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "flagged-steps", "1. Mail it.");
-        await f.UpdateSkillAsync(flagged.Id, s => s.FindingKinds = [SpecificKind.Email]);
+        var sharedRoom = await f.SeedSkillAsync(w.Org, Agent, ReachOf(room), "clean-steps", "1. Build.");
         var own = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "own-steps", "1. Mine.", privateTo: w.MemberA);
 
-        // Before the reviewer has looked at them, nothing is offered and nothing is said.
+        // Before the reviewer has looked at them, nothing is offered.
         foreach (var person in new[] { w.MemberA, w.MemberB })
         {
             var before = await ChangesAsync(person);
             before.GetProperty("ready").GetArrayLength().ShouldBe(0, "nothing is offered before a review");
-            before.GetProperty("stays").GetArrayLength().ShouldBe(0, "nothing is said before a review");
         }
 
         var reviewedAt = DateTimeOffset.UtcNow;
-        foreach (var skill in new[] { clean, noted, flagged, own }) await f.UpdateSkillAsync(skill.Id, s => s.ReviewedAt = reviewedAt);
+        foreach (var skill in new[] { sharedRoom, own }) await f.UpdateSkillAsync(skill.Id, s => s.ReviewedAt = reviewedAt);
 
         var owner = await ChangesAsync(w.MemberA);
         owner.GetProperty("ready").EnumerateArray().Select(r => (r.GetProperty("skillId").GetGuid(), r.GetProperty("name").GetString(), r.GetProperty("version").GetInt32()))
-            .ShouldBe([(clean.Id, "clean-steps", 1), (own.Id, "own-steps", 1)], "the clean ones it may share, by name; never one with a note");
-        var stays = owner.GetProperty("stays").EnumerateArray().ShouldHaveSingleItem();
-        (stays.GetProperty("skillId").GetGuid(), stays.GetProperty("name").GetString(), stays.GetProperty("holds").GetString())
-            .ShouldBe((flagged.Id, "flagged-steps", "an email address"));
-        $"{stays.GetProperty("name").GetString()} stays in this conversation: it holds {stays.GetProperty("holds").GetString()}."
-            .ShouldEndWith("it holds an email address.");
-        Unread(owner).ShouldBe(3, "two ready and one that stays, all reviewed since the owner last looked (never)");
+            .ShouldBe([(sharedRoom.Id, "clean-steps", 1), (own.Id, "own-steps", 1)], "the reviewed ones it may share, by name");
+        Unread(owner).ShouldBe(2, "two ready, reviewed since the owner last looked (never)");
 
-        // Another member of the same room, who does not own it: nothing to share; the flagged one is said to them too.
+        // Another member of the same room, who does not own it: nothing to share.
         var member = await ChangesAsync(w.MemberB);
         member.GetProperty("ready").GetArrayLength().ShouldBe(0, "only the room's owner (or an admin in it) may share its skills");
-        member.GetProperty("stays").EnumerateArray().Select(r => r.GetProperty("skillId").GetGuid()).ShouldBe([flagged.Id]);
     }
 
     [Fact]

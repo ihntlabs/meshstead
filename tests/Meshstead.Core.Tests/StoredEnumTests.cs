@@ -100,7 +100,6 @@ public class StoredEnumTests
     [InlineData(SkillChangeKind.Patched, 1)]
     [InlineData(SkillChangeKind.FileWritten, 2)]
     [InlineData(SkillChangeKind.FileRemoved, 3)]
-    [InlineData(SkillChangeKind.Split, 4)]
     [InlineData(SkillChangeKind.Deleted, 5)]
     [InlineData(SkillChangeKind.Forked, 6)]
     [InlineData(SkillChangeKind.Imported, 7)]
@@ -108,14 +107,8 @@ public class StoredEnumTests
     [InlineData(SkillChangeKind.Restored, 9)]
     public void skill_change_kind_numbers_never_change(SkillChangeKind value, int stored) => ((int)value).ShouldBe(stored);
 
-    [Theory]
-    [InlineData(SpecificKind.HomePath, 0)] // Skill, SkillVersion
-    [InlineData(SpecificKind.PersonName, 1)]
-    [InlineData(SpecificKind.Email, 2)]
-    [InlineData(SpecificKind.InternalAddress, 3)]
-    [InlineData(SpecificKind.HostName, 4)]
-    [InlineData(SpecificKind.Id, 5)]
-    public void specific_kind_numbers_never_change(SpecificKind value, int stored) => ((int)value).ShouldBe(stored);
+    [Fact]
+    public void skill_change_kind_4_is_never_reused() => Enum.IsDefined(typeof(SkillChangeKind), 4).ShouldBeFalse();
 
     [Theory]
     [InlineData(SkillEvidence.Unstated, 0)] // SkillVersion

@@ -37,7 +37,6 @@ public static class SkillCommands
             }
 
             var text = new StringBuilder($"# {skill.Name}\n{skill.Description}\n\n{skill.Body}");
-            if (skill.Note.Length > 0) text.Append($"\n\n## Note for this conversation\n{skill.Note}");
             if (skill.Files.Count > 0)
             {
                 text.Append("\n\n## Files");
@@ -72,7 +71,6 @@ public static class SkillCommands
                     args.Text("description"), args.Text("new_name"), ct),
                 "write_file" => await store.WriteFileAsync(write, name, Given("path"), Given("content"), ct),
                 "remove_file" => await store.RemoveFileAsync(write, name, Given("path"), ct),
-                "split" => await store.SplitAsync(write, name, Given("body"), Given("note"), ct),
                 _ => await store.DeleteAsync(write, name, ct),
             };
             return outcome.Result == SkillResult.Done
@@ -99,7 +97,6 @@ public static class SkillCommands
         ["patch"] = ["name"],
         ["write_file"] = ["name", "path", "content"],
         ["remove_file"] = ["name", "path"],
-        ["split"] = ["name", "body", "note"],
         ["delete"] = ["name"],
     };
 

@@ -20,14 +20,13 @@ public sealed record SkillIndex(IReadOnlyList<SkillIndexLine> Lines);
 public sealed record ResolvedSkill(Skill? Stored, BundledSkill? Bundled);
 
 /// <summary>
-/// A skill as <c>skill_view</c> shows it. <paramref name="Note"/> (the specifics a skill was split from) is empty unless
-/// <see cref="SkillReach.NoteUsable"/>. <paramref name="Version"/> is the stored version shown (null for a bundled skill).
+/// A skill as <c>skill_view</c> shows it. <paramref name="Version"/> is the stored version shown (null for a bundled skill).
 /// </summary>
-public sealed record SkillText(string Name, string Description, string Body, string Note, IReadOnlyList<SkillFile> Files,
+public sealed record SkillText(string Name, string Description, string Body, IReadOnlyList<SkillFile> Files,
     Guid? Version = null);
 
-/// <summary>One skill as a review is shown it: its line, and the kinds of specifics the last check found in it.</summary>
-public sealed record SkillReviewLine(string Name, string Description, IReadOnlyList<SpecificKind> Holds);
+/// <summary>One skill as a review is shown it.</summary>
+public sealed record SkillReviewLine(string Name, string Description);
 
 /// <summary>The skills a review may use.</summary>
 public sealed record SkillReviewIndex(IReadOnlyList<SkillReviewLine> Lines);
@@ -76,12 +75,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillIndex([.. lines.OrderBy(l => l.Name, StringComparer.Ordinal)]);
     }
 
-    /// <summary>The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s, with what each holds).</summary>
+    /// <summary>The stored skills a review of <paramref name="use"/> may read (<see cref="IndexAsync"/>'s).</summary>
     public static async Task<SkillReviewIndex> ReviewIndexAsync(IQuerySession query, SkillUse use, OrgSnapshot org, CancellationToken ct)
     {
         var skills = Winners(await UsableAsync(query, use, org, name: null, ct), use).Values;
         return new SkillReviewIndex(
-            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description, s.FindingKinds))]);
+            [.. skills.OrderBy(s => s.Name, StringComparer.Ordinal).Select(s => new SkillReviewLine(s.Name, s.Description))]);
     }
 
     /// <summary>
@@ -106,19 +105,18 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     /// <summary>The skill <paramref name="name"/> in full (its current version), or null when it does not resolve.</summary>
     public async Task<SkillText?> ViewAsync(SkillUse use, string name, CancellationToken ct)
     {
-        var (resolved, org) = await ResolveWithOrgAsync(use, name, ct);
+        var (resolved, _) = await ResolveWithOrgAsync(use, name, ct);
         if (resolved is null) return null;
 
         if (resolved.Bundled is { } b)
-            return new SkillText(b.Name, b.Description, b.Body, "", b.Files);
+            return new SkillText(b.Name, b.Description, b.Body, b.Files);
 
         var head = resolved.Stored!;
         var version = await session.LoadAsync<SkillVersion>(head.CurrentVersion, ct);
         // A head whose current version is gone, or is another skill's, shows nothing.
         if (version is null || version.SkillId != head.Id) return null;
 
-        var note = SkillReach.NoteUsable(head, use, org!) ? version.Note : "";
-        return new SkillText(head.Name, head.Description, version.Body, note, version.Files, version.Id);
+        return new SkillText(head.Name, head.Description, version.Body, version.Files, version.Id);
     }
 
     /// <summary>
@@ -201,16 +199,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     public Task<SkillOutcome> RemoveFileAsync(SkillWrite w, string name, string path, CancellationToken ct) =>
         ChangeAsync(w, name, NameRefusal(name) ?? PathRefusal(path), SkillChangeKind.FileRemoved, d =>
             d.Files.RemoveAll(f => string.Equals(f.Path, path, StringComparison.Ordinal)) == 0 ? SkillCopy.NoSuchFile(name, path) : null, ct);
-
-    /// <summary>Replaces a skill's body with its general steps and keeps this conversation's specifics in its note.</summary>
-    public Task<SkillOutcome> SplitAsync(SkillWrite w, string name, string body, string note, CancellationToken ct) =>
-        ChangeAsync(w, name, NameRefusal(name), SkillChangeKind.Split, d =>
-        {
-            if (d.Body == body && d.Note == note) return SkillCopy.ChangesNothing;
-            d.Body = body;
-            d.Note = note;
-            return null;
-        }, ct);
 
     /// <summary>Removes this room's skill (it can be brought back for 30 days). A wider skill is refused: only a person removes it.</summary>
     public Task<SkillOutcome> DeleteAsync(SkillWrite w, string name, CancellationToken ct) =>
@@ -399,7 +387,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (change.Number == 1)
         {
             if (r.Current is not { } kept || kept.SkillId != skill.Id) return (SkillActAnswer.NotFound, null);
-            var removal = Built(skill, SkillChangeKind.Deleted, kept, kept.Note, kept.Findings, by, now);
+            var removal = Built(skill, SkillChangeKind.Deleted, kept, by, now);
             Stamp(skill, removal, removed: true, now);
             change.UndoneAt = now;
             // No pruning: a removed skill is erased after thirty days, and the change marked undone may be the oldest.
@@ -411,12 +399,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (before.Kind == SkillChangeKind.Deleted)
         {
             // Just before this change the skill was removed (this change brought it back): as it was then is removed again.
-            var again = Built(skill, SkillChangeKind.Deleted, before, before.Note, before.Findings, by, now);
+            var again = Built(skill, SkillChangeKind.Deleted, before, by, now);
             Stamp(skill, again, removed: true, now);
             change.UndoneAt = now;
             return (SkillActAnswer.Done, new SkillChange { Head = skill, Version = again, Undone = change, PruneThrough = Oldest(again) });
         }
-        if (r.Current is { } current && current.SkillId == skill.Id && SameContent(before, current) && before.Note == current.Note)
+        if (r.Current is { } current && current.SkillId == skill.Id && SameContent(before, current))
         {
             change.UndoneAt = now;
             return (SkillActAnswer.Done, new SkillChange { Head = skill, Undone = change });
@@ -428,21 +416,20 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     // two are the same version when a removal is undone).
     private static (SkillActAnswer, SkillChange?) Restored(Skill head, SkillVersion content, SkillVersion undone, Person by, DateTimeOffset now)
     {
-        var version = Built(head, SkillChangeKind.Restored, content, content.Note, content.Findings, by, now);
+        var version = Built(head, SkillChangeKind.Restored, content, by, now);
         Stamp(head, version, removed: false, now);
         undone.UndoneAt = now;
         return (SkillActAnswer.Done, new SkillChange { Head = head, Version = version, Undone = undone, PruneThrough = Oldest(version) });
     }
 
     /// <summary>
-    /// Share: writes what the person was shown (the shown name, description, body and files, never the note) as a new version of kind
+    /// Share: writes what the person was shown (the shown name, description, body and files) as a new version of kind
     /// <see cref="SkillChangeKind.Shared"/> on the agent's own skill of that name, making it when there is none (at most
-    /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. The agent's own skill adds the source's tags
-    /// to its own (tags only grow: content shared under a tag earlier is still in its history, and an Undo can bring it back), and
+    /// <see cref="SkillLimits.MaxSkills"/>), and marks the source with the version shared. It
     /// belongs to no thread or turn: the person did it. The shown version must still be the
     /// skill's, else it is a conflict and nothing is written. An agent's own skill of the name that the caller may not see is not
     /// theirs to write over: a conflict, as the tool path's own refusal of a name held by a skill its audience may not use. A share
-    /// that would change nothing (<see cref="SameContent"/>, and no tag the agent's own skill lacks: a repeat, a double click) writes no
+    /// that would change nothing (<see cref="SameContent"/>: a repeat, a double click) writes no
     /// version; it stores the agent's own skill unchanged (its version check still runs) and marks the source when its mark is not this
     /// version yet. This is the only code that makes a skill of the agent's
     /// own reach, or writes one from a room's. A refusal changes nothing; an act changes the loaded source (and the agent's own skill,
@@ -458,7 +445,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (r.Holder is { } held)
         {
             if (!SkillReach.Visible(held, new PersonId(by.Id), t.Org!)) return (SkillActAnswer.Conflict(SkillCopy.SharedNameHidden), null);
-            // (An agent's own version never has a note: only Share writes its content, and Share never copies one.)
             if (r.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id && SameContent(shown, heldNow))
             {
                 // The head is stored unchanged, so its version check still runs: a change landing first makes this the loser.
@@ -474,24 +460,22 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         // copies none of them).
         var head = r.Holder ?? new Skill { Id = Guid.NewGuid(), OrgId = source.OrgId, Agent = source.Agent, Reach = SkillReach.Agent.ToString(), CreatedAt = now };
 
-        // What was shown, minus the note: a finding in the note is a finding of the note.
-        var findings = shown.Findings.Where(f => f.Place != "note").ToList();
-        var version = Built(head, SkillChangeKind.Shared, shown, "", findings, by, now);
+        var version = Built(head, SkillChangeKind.Shared, shown, by, now);
         Stamp(head, version, removed: false, now);
 
         source.SharedVersion = source.Version;
         return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = isNew, Source = source, Version = version, PruneThrough = Oldest(version) });
     }
 
-    /// <summary>What an allowed Edit needs: the skill's current version, and the people's names for the check.</summary>
+    /// <summary>What an allowed Edit needs: the skill's current version.</summary>
     public static async Task<SkillActReads> EditReadsAsync(IQuerySession q, SkillActTarget t, CancellationToken ct) =>
-        SkillActReads.None with { Current = await CurrentOfAsync(q, t.Skill!, ct), People = await NamesAsync(q, t.Skill!.OrgId, ct) };
+        SkillActReads.None with { Current = await CurrentOfAsync(q, t.Skill!, ct) };
 
     /// <summary>
-    /// Edit: the skill with the person's words, as a new version of kind <see cref="SkillChangeKind.Patched"/> by them, checked for
-    /// specifics. The version they opened must still be the skill's. The name, the tags, the outside mark and the files' paths stay, and
+    /// Edit: the skill with the person's words, as a new version of kind <see cref="SkillChangeKind.Patched"/> by them.
+    /// The version they opened must still be the skill's. The name and the files' paths stay, and
     /// an edit that changes nothing writes no version (the head is stored unchanged, so its version check still runs). This is, with
-    /// Share and Undo, the only code that writes the agent's own skills; an agent's own never has a note.
+    /// Share and Undo, the only code that writes the agent's own skills.
     /// </summary>
     public static (SkillActAnswer Answer, SkillChange? Write) Edit(SkillActTarget t, SkillActReads r, SkillEdit edit, int shownVersion,
         Person by, DateTimeOffset now)
@@ -499,26 +483,24 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var skill = t.Skill!;
         if (shownVersion != skill.Version) return (SkillActAnswer.Conflict(SkillCopy.ChangedSinceOpened), null);
         if (r.Current is not { } current || current.SkillId != skill.Id) return (SkillActAnswer.NotFound, null);
-        if (EditRefusal(skill, current, edit) is { } why) return (SkillActAnswer.Invalid(why), null);
+        if (EditRefusal(current, edit) is { } why) return (SkillActAnswer.Invalid(why), null);
 
-        var version = Built(skill, SkillChangeKind.Patched, current, edit.Note ?? current.Note, [], by, now);
+        var version = Built(skill, SkillChangeKind.Patched, current, by, now);
         version.Description = edit.Description?.Trim() ?? current.Description;
         version.Body = edit.Body ?? current.Body;
         version.Files = [.. current.Files.Select(f => edit.Files?.FirstOrDefault(e => e.Path == f.Path) ?? f)];
-        if (SameContent(version, current) && version.Note == current.Note) return (SkillActAnswer.Done, new SkillChange { Head = skill });
+        if (SameContent(version, current)) return (SkillActAnswer.Done, new SkillChange { Head = skill });
 
-        version.Findings = [.. SkillSpecifics.Check(version.Description, version.Body, version.Note, version.Files, r.People, version.Name)];
         Stamp(skill, version, removed: false, now);
         return (SkillActAnswer.Done, new SkillChange { Head = skill, Version = version, PruneThrough = Oldest(version) });
     }
 
     // Only what the edit says is asked of: a limit lowered since does not keep the rest from being changed.
-    private static string? EditRefusal(Skill skill, SkillVersion current, SkillEdit e)
+    private static string? EditRefusal(SkillVersion current, SkillEdit e)
     {
         static bool TooLong(string text, int bytes) => text.Contains('\0') || Encoding.UTF8.GetByteCount(text) > bytes;
         if (e.Description is { } description && DescriptionRefusal(description) is not null) return SkillCopy.EditDescription;
         if (e.Body is { } body && (string.IsNullOrWhiteSpace(body) || TooLong(body, SkillLimits.MaxBodyBytes))) return SkillCopy.EditBody;
-        if (e.Note is { Length: > 0 } note && (IsAgentsOwn(skill) || TooLong(note, SkillLimits.MaxNoteBytes))) return SkillCopy.EditNote;
         if (e.Files is not { } files) return null;
         if (files.Any(f => f?.Text is null || f.Text.Contains('\0') || current.Files.All(c => c.Path != f.Path))) return SkillCopy.EditFiles;
         return FilesBytes(current.Files.Select(c => files.FirstOrDefault(f => f.Path == c.Path) ?? c)) > SkillLimits.MaxFilesBytes ? SkillCopy.EditFiles : null;
@@ -571,9 +553,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
-    /// One live skill <paramref name="viewer"/> may see, for its page: the skill, its current version (its note left empty unless the
-    /// viewer is in the skill's own room) and its history, newest first, with no content. Null for a skill they may not see, a removed
-    /// one, or none: nothing is read past the skill and the org then.
+    /// One live skill <paramref name="viewer"/> may see, for its page: the skill, its current version, and its history, newest first, with no
+    /// content. Null for a skill they may not see, a removed one, or none: nothing is read past the skill and the org then.
     /// </summary>
     public static async Task<ShownSkill?> ForViewerAsync(IQuerySession q, IConversationReader reader, Guid skillId, Person viewer, CancellationToken ct)
     {
@@ -587,21 +568,18 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var history = await q.Query<SkillVersion>().Where(v => v.SkillId == id).OrderByDescending(v => v.Number).ToListAsync(ct);
         // A head whose current version is gone shows nothing (as skill_view answers).
         if (history.FirstOrDefault(v => v.Id == skill.CurrentVersion) is not { } current) return null;
-        if (!InItsOwnRoom(skill, me, org)) current.Note = "";
 
         var room = await RoomOfAsync(q, skill, ct);
         var own = IsAgentsOwn(skill) ? null : await LiveHolderAsync(q, skill, SkillReach.Agent.ToString(), skill.Name, ct);
         var shared = own is not null && SkillReach.Visible(own, me, org) ? new HashSet<string>(StringComparer.Ordinal) { own.Name } : [];
         var rooms = room is null ? new Dictionary<Guid, Room>() : new Dictionary<Guid, Room> { [room.Id] = room };
         var changes = await SeenAsync(q, reader, history, new Dictionary<Guid, Skill> { [skill.Id] = skill }, rooms, me, org, ct);
-        // From what is shown: a note left empty above gives nothing here.
-        var matches = SkillSpecifics.Matches(current.Description, current.Body, current.Note, current.Files, await NamesAsync(q, skill.OrgId, ct), current.Name);
-        return new ShownSkill(Listed(skill, room, shared), current, changes, matches);
+        return new ShownSkill(Listed(skill, room, shared), current, changes);
     }
 
     /// <summary>
-    /// Version <paramref name="number"/> of a live skill <paramref name="viewer"/> may see, in full (its note left empty unless they are in
-    /// the skill's own room), or null: for a skill they may not see no version is read at all.
+    /// Version <paramref name="number"/> of a live skill <paramref name="viewer"/> may see, in full, or null: for a skill they may not see no
+    /// version is read at all.
     /// </summary>
     public static async Task<SkillVersion?> VersionForViewerAsync(IQuerySession q, Guid skillId, int number, Person viewer, CancellationToken ct)
     {
@@ -612,18 +590,14 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         if (!SkillReach.Visible(skill, me, org)) return null;
 
         var id = skill.Id;
-        var version = await q.Query<SkillVersion>().FirstOrDefaultAsync(v => v.SkillId == id && v.Number == number, ct);
-        if (version is null) return null;
-        if (!InItsOwnRoom(skill, me, org)) version.Note = "";
-        return version;
+        return await q.Query<SkillVersion>().FirstOrDefaultAsync(v => v.SkillId == id && v.Number == number, ct);
     }
 
     /// <summary>
     /// What <paramref name="viewer"/> may read of <paramref name="agent"/>'s recent skill changes as of <paramref name="now"/>: every change
     /// of the last <see cref="DigestDays"/> days to a skill they would see (<see cref="SkillReach.VisibleIfLive"/>, so a removal stays listed,
-    /// with its Undo, to whoever may undo it), newest first, at most <see cref="DigestChanges"/>; the reviewed, clean live skills of a room
-    /// that they may share and a Share would change (<see cref="SkillDigest.Ready"/>); and the reviewed live skills of a room they may see
-    /// that hold specifics (<see cref="SkillDigest.Stays"/>).
+    /// with its Undo, to whoever may undo it), newest first, at most <see cref="DigestChanges"/>; and the reviewed live skills of a room
+    /// that they may share and a Share would change (<see cref="SkillDigest.Ready"/>).
     /// </summary>
     public static async Task<SkillDigest> DigestForViewerAsync(IQuerySession q, IConversationReader reader, AgentId agent, Person viewer,
         DateTimeOffset now, CancellationToken ct) =>
@@ -639,7 +613,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         var me = new PersonId(viewer.Id);
         var seen = (await HeadsAsync(q, viewer.OrgId, agent, ct)).Where(s => SkillReach.VisibleIfLive(s, me, org)).ToDictionary(s => s.Id);
-        if (seen.Count == 0) return new SkillDigest([], [], []);
+        if (seen.Count == 0) return new SkillDigest([], []);
 
         var ids = seen.Keys.ToArray();
         var orgId = viewer.OrgId;
@@ -654,16 +628,14 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         var changes = await SeenAsync(q, reader, versions, seen, rooms, me, org, ct);
 
         // What the reviewer has looked at: live skills of a room the viewer may see now. (`seen` already holds only what they would see
-        // live, so Visible adds nothing today; it is kept so that Ready and Stays, which show a name to share, never rest on that filter
-        // staying as it is.)
+        // live, so Visible adds nothing today; it is kept so that Ready, which shows a name to share, never rests on that filter staying as
+        // it is.)
         var reviewed = seen.Values
             .Where(s => s.DeletedAt is null && s.ReviewedAt is not null && RoomReach(s) is not null && SkillReach.Visible(s, me, org))
             .OrderBy(s => s.Name, StringComparer.Ordinal)
             .ToList();
-        var kinds = await KindsNowAsync(q, reviewed, ct);
-        var stays = reviewed.Where(s => kinds[s.Id].Count > 0).Select(s => new StayingSkill(s, kinds[s.Id])).ToList();
-        var mayShare = reviewed.Where(s => kinds[s.Id].Count == 0 && SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
-        return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct), stays);
+        var mayShare = reviewed.Where(s => SkillAuthority.MayShare(s, RoomOf(rooms, s), viewer)).ToList();
+        return new SkillDigest(changes, await ReadyAsync(q, mayShare, me, org, ct));
     }
 
     /// <summary>
@@ -692,30 +664,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // The kinds stored on each skill, less a person's name the rule no longer finds (a flag from before it asked for a capital). A skill
-    // whose version is gone keeps what is stored.
-    private static async Task<IReadOnlyDictionary<Guid, IReadOnlyList<SpecificKind>>> KindsNowAsync(IQuerySession q, IReadOnlyList<Skill> skills,
-        CancellationToken ct)
-    {
-        var named = skills.Where(s => s.FindingKinds.Contains(SpecificKind.PersonName)).ToList();
-        var cleared = new HashSet<Guid>();
-        if (named.Count > 0)
-        {
-            var current = (await q.LoadManyAsync<SkillVersion>(ct, named.Select(s => s.CurrentVersion))).ToDictionary(v => v.Id);
-            var names = SkillSpecifics.Patterns(await NamesAsync(q, named[0].OrgId, ct)).Where(p => p.Kind == SpecificKind.PersonName).ToList();
-            foreach (var s in named)
-                if (current.TryGetValue(s.CurrentVersion, out var v) && v.SkillId == s.Id
-                    && SkillSpecifics.Check(v.Description, v.Body, v.Note, v.Files, names, v.Name).Count == 0)
-                    cleared.Add(s.Id);
-        }
-        return skills.ToDictionary(s => s.Id, IReadOnlyList<SpecificKind> (s) =>
-            cleared.Contains(s.Id) ? [.. s.FindingKinds.Where(k => k != SpecificKind.PersonName)] : s.FindingKinds);
-    }
-
-    private static async Task<IReadOnlyCollection<string>> NamesAsync(IQuerySession q, Guid orgId, CancellationToken ct) =>
-        [.. await q.Query<Person>().Where(p => p.OrgId == orgId).Select(p => p.DisplayName).ToListAsync(ct)];
-
-    // Of the reviewed, clean skills a person may share, the ones a Share would change something with: an empty note, and not shared as
-    // it is (Ruling 33: decided by the agent's own skill of the name, never by the source's SharedVersion, which an undone share leaves).
+    // Of the reviewed skills a person may share, the ones a Share would change something with: not shared as it is (Ruling 33: decided
+    // by the agent's own skill of the name, never by the source's SharedVersion, which an undone share leaves).
     private static async Task<IReadOnlyList<Skill>> ReadyAsync(IQuerySession q, IReadOnlyList<Skill> mayShare, PersonId me, OrgSnapshot org,
         CancellationToken ct)
     {
@@ -730,7 +680,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             ? new Dictionary<Guid, SkillVersion>()
             : (await q.LoadManyAsync<SkillVersion>(ct, holders.Values.Select(h => h.CurrentVersion))).ToDictionary(v => v.Id);
 
-        return [.. mayShare.Where(s => current.TryGetValue(s.CurrentVersion, out var shown) && shown.SkillId == s.Id && shown.Note.Length == 0
+        return [.. mayShare.Where(s => current.TryGetValue(s.CurrentVersion, out var shown) && shown.SkillId == s.Id
             && !SharedAsItIs(s, shown, holders.GetValueOrDefault(s.Name), held, me, org))];
     }
 
@@ -823,11 +773,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     private static ListedSkill Listed(Skill skill, Room? room, IReadOnlySet<string> sharedNames) =>
         new(skill, room, !IsAgentsOwn(skill) && sharedNames.Contains(skill.Name) ? skill.SharedVersion : null);
 
-    // Whether the person is in the skill's own room, as its note is judged (SkillReach.NoteUsable, for that one person): the one rule for
-    // a note on its page or version and for a cited message's line. Never for the agent's own.
+    // Whether the person is in the skill's own room: the one rule for a cited message's line. Never for the agent's own.
     private static bool InItsOwnRoom(Skill skill, PersonId viewer, OrgSnapshot org) =>
-        AgentId.TryParse(skill.Agent, out var agent) && RoomReach(skill) is { } room
-        && SkillReach.NoteUsable(skill, new SkillUse(org.Id, agent, new RoomId(room), new HashSet<PersonId> { viewer }), org);
+        RoomReach(skill) is { } room && org.RoomMembers.TryGetValue(new RoomId(room), out var members) && members.Contains(viewer);
 
     private static Task<OrgSnapshot> OrgOfAsync(IQuerySession q, Person viewer, CancellationToken ct) =>
         new MartenOrgSnapshotSource(q).GetAsync(new OrgId(viewer.OrgId), ct);
@@ -851,8 +799,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     private static Room? RoomOf(IReadOnlyDictionary<Guid, Room> rooms, Skill skill) =>
         RoomReach(skill) is { } id && rooms.TryGetValue(id, out var room) ? room : null;
 
-    // A version of `head`'s skill, the next number, by a person, holding `content` (with the given note and findings).
-    private static SkillVersion Built(Skill head, SkillChangeKind kind, SkillVersion content, string note, IEnumerable<SpecificFinding> findings,
+    // A version of `head`'s skill, the next number, by a person, holding `content`.
+    private static SkillVersion Built(Skill head, SkillChangeKind kind, SkillVersion content,
         Person by, DateTimeOffset now) => new()
     {
         Id = Guid.NewGuid(),
@@ -868,14 +816,12 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         Name = content.Name,
         Description = content.Description,
         Body = content.Body,
-        Note = note,
         Files = [.. content.Files],
-        Findings = [.. findings],
     };
 
     /// <summary>
     /// Whether two versions hold the same skill as a person reads it: the same name, description and body, and the same files (each
-    /// path and text, in order). The note is compared by the caller where it counts (a share never carries one).
+    /// path and text, in order).
     /// </summary>
     private static bool SameContent(SkillVersion a, SkillVersion b) =>
         a.Name == b.Name && a.Description == b.Description && a.Body == b.Body && a.Files.SequenceEqual(b.Files);
@@ -889,7 +835,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.LiveKey = removed ? $"{head.Reach}|{head.Name}|{head.Id:N}" : $"{head.Reach}|{head.Name}";
         head.BodyBytes = Encoding.UTF8.GetByteCount(v.Body);
         head.FilesBytes = FilesBytes(v.Files);
-        head.FindingKinds = [.. v.Findings.Select(f => f.Kind).Distinct().Order()];
         head.Version = v.Number;
         head.CurrentVersion = v.Id;
         head.ReviewedAt = null; // a review looked at the version before
@@ -930,15 +875,11 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     // A skill's content while a change is made to it.
-    private sealed class Draft(string name, string description, string body, string note, List<SkillFile> files,
-        List<SpecificFinding>? findings = null)
+    private sealed class Draft(string name, string description, string body, List<SkillFile> files)
     {
-        /// <summary>What the specifics check found in the version this content came from (copied onto a delete's version).</summary>
-        public List<SpecificFinding> Findings { get; } = findings ?? [];
         public string Name { get; set; } = name;
         public string Description { get; set; } = description;
         public string Body { get; set; } = body;
-        public string Note { get; set; } = note;
         public List<SkillFile> Files { get; } = files;
     }
 
@@ -968,7 +909,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             {
                 if (hit is not null) return Refused(SkillCopy.Exists(name));
                 head = NewHead(w, reach, now);
-                draft = new Draft(name, "", "", "", []);
+                draft = new Draft(name, "", "", []);
             }
             else
             {
@@ -986,11 +927,10 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
                 }
                 else
                 {
-                    // The agent's own skill is never changed from here: this room gets its
-                    // own version, with what the source was built from, and never its note.
+                    // The agent's own skill is never changed from here: this room gets its own version, with what the source was built from.
                     head = NewHead(w, reach, now);
                     head.ForkedFrom = hit.Stored!.Id;
-                    draft = new Draft(content.Name, content.Description, content.Body, "", [.. content.Files]);
+                    draft = new Draft(content.Name, content.Description, content.Body, [.. content.Files]);
                     made = SkillChangeKind.Forked;
                 }
             }
@@ -1006,11 +946,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             if (kind != SkillChangeKind.Deleted && Totals(draft) is { } over) return Refused(over);
             if (isNew && await LiveCountAsync(w.Use, reach, ct) >= SkillLimits.MaxSkills) return Refused(SkillCopy.TooManySkills);
 
-            IReadOnlyCollection<string> people = [];
-            if (kind != SkillChangeKind.Deleted)
-                people = await NamesAsync(session, w.Use.Org.Value, ct);
             await PurgeRemovedAsync(session, w.Use.Agent, reach, now, ct);
-            return Stage(w, head, isNew, made, draft, people, now);
+            return Stage(w, head, isNew, made, draft, now);
         }, ct);
 
     private static SkillOutcome? Gate(SkillWrite w, OrgSnapshot org, string name)
@@ -1038,7 +975,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     {
         var version = await session.LoadAsync<SkillVersion>(head.CurrentVersion, ct);
         if (version is null || version.SkillId != head.Id) return null;
-        return new Draft(head.Name, head.Description, version.Body, version.Note, [.. version.Files], [.. version.Findings]);
+        return new Draft(head.Name, head.Description, version.Body, [.. version.Files]);
     }
 
     // Whether any live skill of this agent holds the name in this reach, whoever may use it (the unique index's own key).
@@ -1059,12 +996,9 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return await session.Query<Skill>().CountAsync(s => s.OrgId == orgId && s.Agent == agent && s.Reach == reachText && s.DeletedAt == null, ct);
     }
 
-    // Rule 8 (and 9 for a delete): the marks, the check, the new version, and the oldest versions beyond the newest fifty.
-    private SkillOutcome Stage(SkillWrite w, Skill head, bool isNew, SkillChangeKind kind, Draft d, IReadOnlyCollection<string> people,
-        DateTimeOffset now)
+    // Rule 8 (and 9 for a delete): the marks, the new version, and the oldest versions beyond the newest fifty.
+    private SkillOutcome Stage(SkillWrite w, Skill head, bool isNew, SkillChangeKind kind, Draft d, DateTimeOffset now)
     {
-        // A delete keeps the content, so it keeps the findings of the version before it.
-        var findings = kind == SkillChangeKind.Deleted ? d.Findings : SkillSpecifics.Check(d.Description, d.Body, d.Note, d.Files, people, name: d.Name);
         var change = Guid.NewGuid();
 
         head.Name = d.Name;
@@ -1073,7 +1007,6 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         head.LiveKey = head.DeletedAt is null ? $"{head.Reach}|{head.Name}" : $"{head.Reach}|{head.Name}|{head.Id:N}";
         head.BodyBytes = Encoding.UTF8.GetByteCount(d.Body);
         head.FilesBytes = FilesBytes(d.Files);
-        head.FindingKinds = [.. findings.Select(f => f.Kind).Distinct().Order()];
         head.Version++;
         head.CurrentVersion = change;
         head.ReviewedAt = null; // a review looked at the version before; one that wrote this marks it as it ends
@@ -1097,9 +1030,7 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
             Name = d.Name,
             Description = d.Description,
             Body = d.Body,
-            Note = d.Note,
             Files = d.Files,
-            Findings = [.. findings],
             Evidence = w.Evidence,
             EvidenceMessages = [.. w.EvidenceMessages ?? []],
         };
@@ -1218,9 +1149,8 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     // The limits on what the change leaves: text only, the body's size, the files' number and size.
     private static string? Totals(Draft d)
     {
-        if (d.Body.Contains('\0') || d.Note.Contains('\0') || d.Files.Any(f => f.Text.Contains('\0'))) return SkillCopy.FileIsText;
+        if (d.Body.Contains('\0') || d.Files.Any(f => f.Text.Contains('\0'))) return SkillCopy.FileIsText;
         if (Encoding.UTF8.GetByteCount(d.Body) > SkillLimits.MaxBodyBytes) return SkillCopy.BodyTooLong;
-        if (Encoding.UTF8.GetByteCount(d.Note) > SkillLimits.MaxNoteBytes) return SkillCopy.NoteTooLong;
         if (d.Files.Count > SkillLimits.MaxFiles) return SkillCopy.TooManyFiles;
         if (FilesBytes(d.Files) > SkillLimits.MaxFilesBytes) return SkillCopy.FilesTooLarge;
         return null;

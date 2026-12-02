@@ -6,13 +6,7 @@ namespace Meshstead.Skills;
 public enum SkillAuthor { Agent, Reviewer, Person, Import }
 
 /// <summary>What a change did. Stored as a number on <see cref="SkillVersion"/>: members are only ever added at the end.</summary>
-public enum SkillChangeKind { Created, Patched, FileWritten, FileRemoved, Split, Deleted, Forked, Imported, Shared, Restored }
-
-/// <summary>
-/// The kind of specific (a home path, a person's name, ...) the specifics check found. Stored on <see cref="Skill"/> and
-/// <see cref="SpecificFinding"/>: members are only ever added at the end.
-/// </summary>
-public enum SpecificKind { HomePath, PersonName, Email, InternalAddress, HostName, Id }
+public enum SkillChangeKind { Created = 0, Patched = 1, FileWritten = 2, FileRemoved = 3, Deleted = 5, Forked = 6, Imported = 7, Shared = 8, Restored = 9 }
 
 /// <summary>
 /// How well a change is backed. <see cref="PersonCorrection"/> means the reviewer cited a message by a member or admin in
@@ -49,8 +43,6 @@ public sealed class Skill
     public bool Imported { get; set; }
     /// <summary>What an import left out, for the person to read.</summary>
     public List<string> Dropped { get; set; } = [];
-    /// <summary>The kinds of specifics the last check found (never their text).</summary>
-    public List<SpecificKind> FindingKinds { get; set; } = [];
     public Guid? ForkedFrom { get; set; }
     /// <summary>The version last shared with every conversation of the agent, or null.</summary>
     public int? SharedVersion { get; set; }
@@ -62,15 +54,6 @@ public sealed class Skill
 
 /// <summary>A file that belongs to a skill: a path under <c>references/</c>, <c>scripts/</c> or <c>templates/</c>, and its text.</summary>
 public sealed record SkillFile(string Path, string Text);
-
-/// <summary>What the specifics check found and where. Never the text found. <paramref name="Place"/> is <c>body</c>, <c>note</c>, <c>description</c> or a file path.</summary>
-public sealed record SpecificFinding(SpecificKind Kind, string Place);
-
-/// <summary>
-/// What the specifics check found, with the text: only for someone shown the content it is in, worked out as they read it and never
-/// stored. <paramref name="Text"/> is null when a pattern ran out of time.
-/// </summary>
-public sealed record SpecificMatch(SpecificKind Kind, string Place, string? Text);
 
 /// <summary>
 /// One change to a skill, with the skill as it stood after the change. <see cref="Id"/> is the change id. The history
@@ -95,9 +78,7 @@ public sealed class SkillVersion
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
     public string Body { get; set; } = "";
-    public string Note { get; set; } = "";
     public List<SkillFile> Files { get; set; } = [];
-    public List<SpecificFinding> Findings { get; set; } = [];
     public DateTimeOffset? UndoneAt { get; set; }
     public SkillEvidence Evidence { get; set; }
     /// <summary>Ids of the messages of this version's thread that the change cites; erased with the thread.</summary>

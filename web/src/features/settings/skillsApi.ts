@@ -34,7 +34,6 @@ export type RecentSkillChange = SkillChange & { skillId: string; name: string; e
 export type SkillChanges = {
   changes: RecentSkillChange[]
   ready: { skillId: string; name: string; version: number }[]
-  stays: { skillId: string; name: string; holds: string }[]
   unread: number
   newest: string | null
 }
@@ -44,17 +43,14 @@ export type SkillList = { skills: SkillRow[]; hiddenCount: number; bundled: { na
 export type SkillDetail = {
   row: SkillRow
   body: string
-  note: string
   files: { path: string; bytes: number }[]
   history: SkillChange[]
-  /** What the specifics check found in it; `text` is null when looking took too long. */
-  found: { kind: string; place: string; text: string | null }[]
 }
 
-export type SkillVersion = { number: number; name: string; description: string; body: string; note: string; files: { path: string; text: string }[] }
+export type SkillVersion = { number: number; name: string; description: string; body: string; files: { path: string; text: string }[] }
 
 /** What a person changed; what is absent stays as it is. `version` is the one they opened. */
-export type SkillEdit = { version: number; description?: string; body?: string; note?: string; files?: { path: string; text: string }[] }
+export type SkillEdit = { version: number; description?: string; body?: string; files?: { path: string; text: string }[] }
 
 const skill = (id: string) => `/api/skills/${encodeURIComponent(id)}`
 

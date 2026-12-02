@@ -147,20 +147,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_fork_never_carries_a_note()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, Agent, "agent", "deploy-checks", "1. Build.", note: "The build box is the one in the attic.");
-
-        var forked = await WithStoreAsync(s => s.WriteFileAsync(Write(w, w.PrivateA, w.MemberA), "deploy-checks", "references/more.md", "More.",
-            CancellationToken.None));
-
-        forked.Kind.ShouldBe(SkillChangeKind.Forked);
-        (await VersionsAsync(forked.Skill!.Id)).ShouldHaveSingleItem().Note.ShouldBe("");
-        (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Note.ShouldBe("");
-    }
-
-    [Fact]
     public async Task deleting_a_shared_skill_from_a_room_is_refused()
     {
         var w = await f.SkillWorldAsync();
@@ -211,7 +197,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     [InlineData("files-bytes")]
     [InlineData("files-count")]
     [InlineData("skills")]
-    [InlineData("note")]
     public async Task a_skill_over_the_limits_is_refused_with_the_reason(string limit)
     {
         var w = await f.SkillWorldAsync();
@@ -245,13 +230,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 // Only live skills count: one removed here makes room for one.
                 (await WithStoreAsync(s => s.DeleteAsync(inA, "seeded-000", CancellationToken.None))).Result.ShouldBe(SkillResult.Done);
                 (await CreateAsync(inA, "one-more")).Result.ShouldBe(SkillResult.Done);
-                break;
-            case "note":
-                await CreateAsync(inA, "noted-steps");
-                Task<SkillOutcome> Split(int bytes) =>
-                    WithStoreAsync(s => s.SplitAsync(inA, "noted-steps", "General steps.", new string('n', bytes), CancellationToken.None));
-                (await Split(SkillLimits.MaxNoteBytes + 1)).Message.ShouldBe(SkillCopy.NoteTooLong);
-                (await Split(SkillLimits.MaxNoteBytes)).Result.ShouldBe(SkillResult.Done, "control: at the limit it is kept");
                 break;
         }
     }
@@ -394,27 +372,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Body.ShouldBe($"v{SkillLimits.MaxVersions + 5}");
     }
 
-    [Fact]
-    public async Task findings_are_recorded_on_the_version_and_do_not_block_the_write()
-    {
-        var w = await f.SkillWorldAsync();
-        var write = Write(w, w.PrivateA, w.MemberA);
-
-        var email = await CreateAsync(write, "send-report", body: "Send the report to ops@example.com when it is done.");
-        email.Result.ShouldBe(SkillResult.Done, email.Message);
-        email.Skill!.FindingKinds.ShouldBe([SpecificKind.Email]);
-        (await VersionsAsync(email.Skill.Id)).Single().Findings.ShouldBe([new SpecificFinding(SpecificKind.Email, "body")]);
-
-        // The name is a checked place, and people's names are the org's.
-        var named = await CreateAsync(write, "rotate-123456789012", body: "Rotate the logs.");
-        (await VersionsAsync(named.Skill!.Id)).Single().Findings.ShouldBe([new SpecificFinding(SpecificKind.Id, "name")]);
-        var person = await CreateAsync(write, "ask-first", body: "Ask Member A before you start.");
-        person.Skill!.FindingKinds.ShouldBe([SpecificKind.PersonName]);
-
-        // Control: a clean procedure has none.
-        (await CreateAsync(write, "clean-steps", body: "1. Build.\n2. Ship.")).Skill!.FindingKinds.ShouldBeEmpty();
-    }
-
     public enum GoneRoom { NoSuchRoom, BeingDeleted, NoRoom, SomeoneNotInIt, NobodyListening }
 
     [Theory]
@@ -486,9 +443,9 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     public static TheoryData<string> Refusals() => new(
         "not-found", "exists", "name", "description", "body", "files-bytes", "files-count", "skills", "path", "text", "find-none",
         "find-many", "shared-elsewhere", "action-missing", "action-unknown", "not-json", "needs-create", "needs-write-file",
-        "needs-remove-file", "needs-split", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
-        "no-such-file", "view-no-such-file", "view-not-found", "changed", "lone-surrogate", "view-lone-surrogate", "note",
-        "note-text", "patch-no-change", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
+        "needs-remove-file", "needs-name", "patch-needs", "find-needs-replace", "not-both", "replace-needs-find",
+        "no-such-file", "view-no-such-file", "view-not-found", "changed", "lone-surrogate", "view-lone-surrogate",
+        "patch-no-change", "raw-lone-surrogate", "view-raw-lone-surrogate", "null-arguments", "view-null-arguments");
 
     [Theory]
     [MemberData(nameof(Refusals))]
@@ -565,15 +522,15 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 break;
             case "action-missing":
                 json = """{"name":"deploy-checks"}""";
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "action-unknown":
                 json = """{"action":"rename","name":"deploy-checks"}""";
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "not-json":
                 json = "create deploy-checks";
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "needs-create":
                 json = """{"action":"create","name":"new-steps","description":7}""";
@@ -586,10 +543,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "needs-remove-file":
                 json = """{"action":"remove_file","name":"deploy-checks"}""";
                 expected = "\"remove_file\" needs path.";
-                break;
-            case "needs-split":
-                json = """{"action":"split"}""";
-                expected = "\"split\" needs name, body and note.";
                 break;
             case "needs-name":
                 json = """{"action":"delete"}""";
@@ -631,12 +584,12 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "lone-surrogate":
                 // Valid JSON whose string is not text (half of a pair): the arguments can't be read.
                 json = """{"action":"create","name":"new-steps","description":"d","body":"x\ud800y"}""";
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "raw-lone-surrogate":
                 // Not the escape but the character itself: half of a pair in the .NET string, which can't be read as UTF-8.
                 json = "{\"action\":\"create\",\"name\":\"new-steps\",\"description\":\"d\",\"body\":\"x\uD800y\"}";
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "view-raw-lone-surrogate":
                 viewJson = "{\"name\":\"x\uD800\"}";
@@ -644,7 +597,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
                 break;
             case "null-arguments":
                 json = null;
-                expected = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+                expected = "\"action\" is one of create, patch, write_file, remove_file, delete.";
                 break;
             case "view-null-arguments":
                 viewNull = true;
@@ -653,14 +606,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
             case "view-lone-surrogate":
                 viewJson = """{"name":"x\ud800"}""";
                 expected = "There is no skill named '' here. The skills you can use are listed under \"Skills\"; to save a new one, call skill_manage with \"create\".";
-                break;
-            case "note":
-                json = $$"""{"action":"split","name":"deploy-checks","body":"b","note":"{{new string('n', SkillLimits.MaxNoteBytes + 1)}}"}""";
-                expected = "A note can be at most 8 KB. Keep only this conversation's specifics in it; the steps belong in \"body\".";
-                break;
-            case "note-text":
-                json = """{"action":"split","name":"deploy-checks","body":"b","note":"a\u0000b"}""";
-                expected = "A skill file is text. Send its content as text; a binary file can't be kept in a skill.";
                 break;
             case "patch-no-change":
                 json = """{"action":"patch","name":"deploy-checks","body":"Run the step. Run the step."}""";
@@ -844,25 +789,7 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task splitting_keeps_the_specifics_in_the_note()
-    {
-        var w = await f.SkillWorldAsync();
-        var write = Write(w, w.PrivateA, w.MemberA);
-        await CreateAsync(write, "deploy-checks", body: "Copy to the attic box at 10.0.0.9.");
-
-        var split = await WithStoreAsync(s => s.SplitAsync(write, "deploy-checks", "Copy to the backup box.", "The backup box is 10.0.0.9.",
-            CancellationToken.None));
-
-        split.Result.ShouldBe(SkillResult.Done, split.Message);
-        split.Kind.ShouldBe(SkillChangeKind.Split);
-        var version = (await VersionsAsync(split.Skill!.Id)).Last();
-        (version.Body, version.Note).ShouldBe(("Copy to the backup box.", "The backup box is 10.0.0.9."));
-        version.Findings.ShouldBe([new SpecificFinding(SpecificKind.InternalAddress, "note")]);
-        (await f.ViewSkillAsync(Use(w.Org, Agent, w.PrivateA, w.MemberA), "deploy-checks"))!.Note.ShouldBe("The backup box is 10.0.0.9.");
-    }
-
-    [Fact]
-    public async Task a_delete_keeps_the_content_and_its_findings_and_is_never_refused_for_a_limit()
+    public async Task a_delete_keeps_the_content_and_is_never_refused_for_a_limit()
     {
         var w = await f.SkillWorldAsync();
         var write = Write(w, w.PrivateA, w.MemberA);
@@ -871,21 +798,6 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
         var deleted = await WithStoreAsync(s => s.DeleteAsync(write, "many-files", CancellationToken.None));
         deleted.Result.ShouldBe(SkillResult.Done, deleted.Message);
         (await VersionsAsync(over.Id)).Last().Files.Count.ShouldBe(SkillLimits.MaxFiles + 1);
-
-        var emailed = (await CreateAsync(write, "send-report", body: "Send it to ops@example.com.")).Skill!;
-        await WithStoreAsync(s => s.DeleteAsync(write, "send-report", CancellationToken.None));
-        var versions = await VersionsAsync(emailed.Id);
-        versions.Last().Kind.ShouldBe(SkillChangeKind.Deleted);
-        versions.Last().Findings.ShouldBe(versions[0].Findings);
-        (await HeadAsync(emailed.Id)).FindingKinds.ShouldBe([SpecificKind.Email]);
-
-        // A person's name is found only with the org's names, which a delete does not read: so its findings must be the copy.
-        var named = (await CreateAsync(write, "ask-first", body: "Ask Member A before you start.")).Skill!;
-        named.FindingKinds.ShouldBe([SpecificKind.PersonName]);
-        await WithStoreAsync(s => s.DeleteAsync(write, "ask-first", CancellationToken.None));
-        var namedVersions = await VersionsAsync(named.Id);
-        namedVersions.Last().Findings.ShouldBe([new SpecificFinding(SpecificKind.PersonName, "body")]);
-        (await HeadAsync(named.Id)).FindingKinds.ShouldBe([SpecificKind.PersonName]);
     }
 
     [Fact]
@@ -927,16 +839,16 @@ public class SkillWriteTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task viewing_a_skill_shows_its_body_note_and_files_and_one_file_alone()
+    public async Task viewing_a_skill_shows_its_body_and_files_and_one_file_alone()
     {
         var w = await f.SkillWorldAsync();
         await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "deploy-checks", "1. Build.", description: "Steps to ship",
-            note: "The box is in the attic.", files: [new SkillFile("references/more.md", "Más.")]);
+            files: [new SkillFile("references/more.md", "Más.")]);
         var use = Use(w.Org, Agent, w.PrivateA, w.MemberA);
 
         var whole = await ViewAsync(use, """{"name":"deploy-checks"}""");
         whole.Ok.ShouldBeTrue(whole.Text);
-        whole.Text.ShouldBe("# deploy-checks\nSteps to ship\n\n1. Build.\n\n## Note for this conversation\nThe box is in the attic.\n\n## Files\nreferences/more.md (5 bytes)");
+        whole.Text.ShouldBe("# deploy-checks\nSteps to ship\n\n1. Build.\n\n## Files\nreferences/more.md (5 bytes)");
 
         var file = await ViewAsync(use, """{"name":"deploy-checks","path":"references/more.md"}""");
         file.Ok.ShouldBeTrue();

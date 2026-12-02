@@ -192,24 +192,6 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_note_is_shown_only_in_its_own_room()
-    {
-        var w = await f.SkillWorldAsync();
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, ReachOf(w.PrivateA), "deploy-checks", "the steps", note: "the specifics", privateTo: w.MemberA);
-        // An agent's own skill is usable in every room, but a note has no room to be shown in there (one stored on it, as a
-        // lowered rule or another path could leave it, is never shown).
-        await f.SeedSkillAsync(w.Org, SkillWorld.Agent, "agent", "shared-checks", "the shared steps", note: "the shared specifics");
-
-        // Control: in its own room, the note is shown.
-        var own = await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateA, w.MemberA), "deploy-checks");
-        own!.Note.ShouldBe("the specifics");
-
-        var shared = await f.ViewSkillAsync(Use(w.Org, SkillWorld.Agent, w.PrivateB, w.MemberB), "shared-checks");
-        shared!.Body.ShouldBe("the shared steps");
-        shared.Note.ShouldBeEmpty();
-    }
-
-    [Fact]
     public async Task nothing_is_used_with_nobody_listening()
     {
         var w = await f.SkillWorldAsync();
@@ -365,7 +347,6 @@ public class SkillLeakTests(MeshsteadFixture f) : IAsyncLifetime
             await CallAsync(SkillTools.Manage, new { action = "patch", name = "alpha-steps", body = "1. Alpha, twice.", reach = "agent" }),
             await CallAsync(SkillTools.Manage, new { action = "write_file", name = "alpha-steps", path = "references/a.md", content = "a", reach = "agent" }),
             await CallAsync(SkillTools.Manage, new { action = "remove_file", name = "alpha-steps", path = "references/a.md", reach = "agent" }),
-            await CallAsync(SkillTools.Manage, new { action = "split", name = "alpha-steps", body = "1. Alpha, general.", note = "The attic.", reach = "agent" }),
             await CallAsync(SkillTools.View, new { name = "alpha-steps" }),
             await CallAsync(SkillTools.Manage, new { action = "create", name = "beta-steps", description = "Beta", body = "1. Beta.", reach = "agent" }),
             await CallAsync(SkillTools.Manage, new { action = "delete", name = "beta-steps", reach = "agent" }),

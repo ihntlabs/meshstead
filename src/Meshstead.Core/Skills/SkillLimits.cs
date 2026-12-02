@@ -13,7 +13,6 @@ public static class SkillLimits
     public const int MaxNameChars = 64;
     public const int MinNameChars = 2;
     public const int MaxDescriptionChars = 200;
-    public const int MaxNoteBytes = 8_192;
     public const int MaxPathChars = 200;
     /// <summary>The newest versions of a skill that are kept.</summary>
     public const int MaxVersions = 50;

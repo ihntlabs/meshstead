@@ -70,7 +70,6 @@ public class SkillHeadTests(MeshsteadFixture f) : IAsyncLifetime
                 await StoreAsync(s => s.PatchAsync(inA, "deploy-steps", "2. Ship.", "2. Ship and tell.", null, null, null, CancellationToken.None));
                 await StoreAsync(s => s.PatchAsync(inA, "deploy-steps", null, null, "1. Build.\n2. Test.\n3. Ship.", null, null, CancellationToken.None));
                 await StoreAsync(s => s.WriteFileAsync(inA, "deploy-steps", "references/hosts.md", "The hosts.", CancellationToken.None));
-                await StoreAsync(s => s.SplitAsync(inA, "deploy-steps", "1. Build.\n2. Ship.", "This room's specifics.", CancellationToken.None));
                 break;
             case "rename":
                 await StoreAsync(s => s.PatchAsync(inA, "deploy-steps", null, null, null, null, "release-steps", CancellationToken.None));

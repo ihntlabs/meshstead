@@ -12,9 +12,8 @@ const row: SkillRow = {
   version: 3, lastChangeAt: '2026-11-25T12:00:00Z', canShare: true, canDelete: true, canEdit: true, sharedVersion: null,
 }
 const detail = (over: Partial<SkillRow> = {}) => ({
-  row: { ...row, ...over }, body: 'Use <script>alert(1)</script> never', note: '', files: [{ path: 'run.sh', bytes: 9 }],
+  row: { ...row, ...over }, body: 'Use <script>alert(1)</script> never', files: [{ path: 'run.sh', bytes: 9 }],
   history: [{ changeId: 'c3', kind: 'Patched', by: 'Agent', personName: null, at: row.lastChangeAt, number: 3, undone: false, canUndo: false }],
-  found: [{ kind: "a person's name", place: 'body', text: 'Jeff' }, { kind: 'an id', place: 'run.sh', text: null }],
 })
 
 async function mountPage(extra: Record<string, Route> = {}, deferred?: string) {
@@ -23,9 +22,9 @@ async function mountPage(extra: Record<string, Route> = {}, deferred?: string) {
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': { status: 200, body: [{ id: 'jules', displayName: 'Jules' }] },
     'GET /api/agents/jules/skills': { status: 200, body: { skills: [row], hiddenCount: 2, bundled: [] } },
-    'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], stays: [], unread: 0, newest: null } },
+    'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], unread: 0, newest: null } },
     'GET /api/skills/s1': { status: 200, body: detail() },
-    'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', note: 'n', files: [{ path: 'run.sh', text: 'echo hello' }] } },
+    'GET /api/skills/s1/versions/3': { status: 200, body: { number: 3, name: 'deploy-notes', description: 'd', body: 'b', files: [{ path: 'run.sh', text: 'echo hello' }] } },
     ...extra,
   }
   const stub = deferred ? stubApiDeferred(routes, deferred) : { ...stubApi(routes), release: (_: Route) => {} }
@@ -57,7 +56,7 @@ describe('the skills page', () => {
     const { wrapper, stub } = await mountPage({
       'GET /api/agents/jules/skills/changes': { status: 200, body: {
         changes: [{ ...change, changeId: 'c3', number: 3 }, { ...change, changeId: 'c2', number: 2 }],
-        ready: [{ skillId: 's1', name: 'deploy-notes', version: 3 }], stays: [{ skillId: 's9', name: 'home', holds: 'a home path' }], unread: 2, newest: '2026-11-25T12:00:00Z' } },
+        ready: [{ skillId: 's1', name: 'deploy-notes', version: 3 }], unread: 2, newest: '2026-11-25T12:00:00Z' } },
       'POST /api/agents/jules/skills/seen': { status: 204 },
       'GET /api/skills/unread': { status: 200, body: [] },
       'POST /api/skill-changes/c3/undo': { status: 204 },
@@ -67,7 +66,6 @@ describe('the skills page', () => {
     expect(rows[0]!.text()).toContain('“No: <b>test</b> first.”')
     expect(rows[1]!.find('[data-recent-undo]').exists()).toBe(false)
     expect(wrapper.get('[data-ready]').text()).toContain("looks safe to use in all of Jules's chats.")
-    expect(wrapper.get('[data-stays]').text()).toContain('it holds a home path.')
     expect(stub.calls).toContain('POST /api/agents/jules/skills/seen')
     await rows[0]!.get('[data-recent-undo]').trigger('click')
     await flush()
@@ -110,22 +108,6 @@ describe('the skills page', () => {
     expect(document.querySelector('[data-act-error]')!.textContent).toContain('It changed. Look again.')
   })
 
-  it('says what was found, and where', async () => {
-    await mountPage()
-    await click('[data-skill] button')
-    const found = [...document.querySelectorAll('[data-found]')].map((e) => e.textContent)
-    expect(found[0]).toContain("A person's name: “Jeff”, in the steps")
-    expect(found[1]).toContain('An id: looking took too long, in run.sh')
-  })
-
-  it('opens a skill that stays from its line', async () => {
-    const { wrapper } = await mountPage({ 'GET /api/agents/jules/skills/changes': { status: 200, body: { changes: [], ready: [], stays: [{ skillId: 's1', name: 'deploy-notes', holds: "a person's name" }], unread: 0, newest: null } } })
-    await wrapper.get('[data-stays] button').trigger('click')
-    await flush()
-    await flush()
-    expect(document.querySelector('[data-found]')!.textContent).toContain('Jeff')
-  })
-
   const type = async (selector: string, text: string) => {
     const el = document.querySelector<HTMLTextAreaElement>(selector)!
     el.value = text
@@ -137,7 +119,6 @@ describe('the skills page', () => {
     const { stub } = await mountPage({ 'PUT /api/skills/s1': { status: 204 } })
     await click('[data-skill] button')
     await click('[data-edit]')
-    expect(document.querySelector<HTMLTextAreaElement>('[data-edit-note]')!.value).toBe('n')
     await type('[data-edit-body]', 'Better steps')
     await type('[data-edit-file="run.sh"]', 'echo bye')
     await click('[data-edit-save]')
@@ -179,7 +160,7 @@ describe('the skills page', () => {
     expect(document.querySelector('[data-share]')!.textContent).toContain("Use in all of Jules's chats")
     await click('[data-share]')
     const said = document.querySelector('[role="dialog"]')!.textContent!
-    for (const words of ['Everyone who talks with Jules', 'private chats', 'Other agents never', 'note stays here']) expect(said).toContain(words)
+    for (const words of ['Everyone who talks with Jules', 'private chats', 'Other agents never']) expect(said).toContain(words)
   })
 
   it.each([

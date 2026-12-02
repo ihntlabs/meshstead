@@ -12,7 +12,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
-import { deleteSkill, editSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillDetail, type SkillRow, type SkillVersion, undoSkillChange } from '../skillsApi'
+import { deleteSkill, editSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillRow, type SkillVersion, undoSkillChange } from '../skillsApi'
 
 const queryClient = useQueryClient()
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
@@ -63,7 +63,6 @@ function edited({ was, now }: { was: SkillVersion; now: SkillVersion }) {
     version: was.number,
     ...(now.description !== was.description && { description: now.description }),
     ...(now.body !== was.body && { body: now.body }),
-    ...(now.note !== was.note && { note: now.note }),
     ...(files.length > 0 && { files }),
   }
 }
@@ -122,7 +121,7 @@ const isCopy = computed(() => shown.value?.row.reach === 'agent')
 const describes = computed(() => {
   switch (step.value) {
     case 'share':
-      return `Everyone who talks with ${agentName.value} gets it, in their private chats and in shared rooms, unless a tag rule hides it, and people in the organization can read it here. Other agents never get it. The note stays here. It replaces a copy already there, and later changes here need this again. This is all of what is copied:`
+      return `Everyone who talks with ${agentName.value} gets it, in their private chats and in shared rooms, and people in the organization can read it here. Other agents never get it. It replaces a copy already there, and later changes here need this again. This is all of what is copied:`
     case 'delete':
       return isCopy.value
         ? `It and its history are gone from ${allChats.value} for good. Chats with their own copy keep it.`
@@ -133,9 +132,6 @@ const describes = computed(() => {
       return shown.value?.row.description
   }
 })
-const places: Record<string, string> = { name: 'the name', description: 'the description', body: 'the steps', note: 'the note' }
-const found = (f: SkillDetail['found'][number]) =>
-  `${f.kind[0]!.toUpperCase()}${f.kind.slice(1)}: ${f.text === null ? 'looking took too long' : `“${f.text}”`}, in ${places[f.place] ?? f.place}`
 const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' : c.by === 'Reviewer' ? 'the reviewer' : c.by)
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
@@ -181,15 +177,11 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
       <p v-if="list.data.value.hiddenCount" data-hidden class="text-sm text-muted-foreground">{{ list.data.value.hiddenCount }} more room skills you can't see.</p>
     </template>
 
-    <section v-if="recent.data.value && (recent.data.value.changes.length || recent.data.value.ready.length || recent.data.value.stays.length)" data-recent class="flex flex-col gap-2">
+    <section v-if="recent.data.value && (recent.data.value.changes.length || recent.data.value.ready.length)" data-recent class="flex flex-col gap-2">
       <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Recent changes</h2>
       <p v-for="r in recent.data.value.ready" :key="`ready-${r.skillId}`" data-ready class="flex items-center justify-between gap-3 text-sm">
         <span class="min-w-0 break-words">{{ r.name }} looks safe to use in {{ allChats }}.</span>
         <Button variant="outline" size="sm" @click="share(r.skillId)">Use in {{ allChats }}</Button>
-      </p>
-      <p v-for="s in recent.data.value.stays" :key="`stays-${s.skillId}`" data-stays class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
-        <span class="min-w-0 break-words">{{ s.name }} stays in its conversation: it holds {{ s.holds }}.</span>
-        <Button variant="outline" size="sm" @click="show(s.skillId)">View</Button>
       </p>
       <p v-for="c in recent.data.value.changes" :key="c.changeId" data-recent-change class="flex items-center justify-between gap-3 text-sm">
         <span class="min-w-0 break-words">
@@ -213,15 +205,11 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
 
         <template v-if="shown && step === 'read'">
           <pre data-body class="rounded-xl border bg-secondary/40 p-3 text-sm break-words whitespace-pre-wrap">{{ shown.body }}</pre>
-          <ul v-if="shown.found.length" class="flex flex-col gap-1 text-sm text-muted-foreground">
-            <li v-for="(f, i) in shown.found" :key="i" data-found class="break-words">{{ found(f) }}</li>
-          </ul>
           <p v-if="copied(shown.row)" data-copied class="flex items-center justify-between gap-3 text-sm text-muted-foreground">
             <span class="min-w-0 break-words">{{ where(shown.row) }}</span>
             <Button v-if="copyOf(shown.row)" variant="outline" size="sm" data-view-copy @click="show(copyOf(shown.row)!.id)">View the shared copy</Button>
           </p>
           <p v-if="opening.error.value" role="alert" class="text-sm font-semibold text-destructive">{{ message(opening.error.value) }}</p>
-          <p v-if="shown.note" class="text-sm break-words whitespace-pre-wrap">{{ shown.note }}</p>
           <ul v-if="shown.files.length" class="text-sm text-muted-foreground">
             <li v-for="file in shown.files" :key="file.path">{{ file.path }} · {{ file.bytes }} bytes</li>
           </ul>
@@ -245,9 +233,6 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           </label>
           <label class="flex flex-col gap-1.5 text-sm font-semibold">Steps
             <Textarea v-model="draft.now.body" data-edit-body class="min-h-60 font-mono text-sm" required />
-          </label>
-          <label v-if="shown.row.reach === 'room'" class="flex flex-col gap-1.5 text-sm font-semibold">Note for this conversation
-            <Textarea v-model="draft.now.note" data-edit-note />
           </label>
           <label v-for="file in draft.now.files" :key="file.path" class="flex flex-col gap-1.5 text-sm font-semibold">{{ file.path }}
             <Textarea v-model="file.text" :data-edit-file="file.path" class="min-h-32 font-mono text-sm" />

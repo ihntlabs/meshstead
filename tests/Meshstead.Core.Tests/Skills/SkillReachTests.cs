@@ -97,22 +97,6 @@ public class SkillReachTests
 
         Usable(mendedSkill, mendedUse).ShouldBeTrue("the control: the fault mended");
         Usable(skill, use, org).ShouldBeFalse();
-        SkillReach.NoteUsable(skill, use, org).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void a_note_is_usable_only_in_its_own_room()
-    {
-        var skill = InRoom(Shared);
-
-        SkillReach.NoteUsable(skill, Use(Shared, Member, OtherMember), Snapshot()).ShouldBeTrue("the control: its room");
-        SkillReach.NoteUsable(skill, Use(OtherShared, Member, OtherMember), Snapshot()).ShouldBeFalse("another room");
-        SkillReach.NoteUsable(skill, Use(Shared, Member, Admin), Snapshot()).ShouldBeFalse("someone listens who is not in it");
-
-        // The agent's own skill has no note to show anywhere, though the skill is usable everywhere.
-        var own = Own();
-        Usable(own, Use(Shared, Member)).ShouldBeTrue();
-        SkillReach.NoteUsable(own, Use(Shared, Member), Snapshot()).ShouldBeFalse();
     }
 
     [Fact]
