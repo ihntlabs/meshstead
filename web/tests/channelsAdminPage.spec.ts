@@ -54,6 +54,8 @@ describe('ChannelsAdminPage', () => {
       'PUT /api/admin/channels/telegram': { status: 204 },
     })
 
+    expect(wrapper.get('[data-channel-tab="telegram"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-channel-tab="telegram"]').text()).toContain('Not set up')
     expect(wrapper.get('[data-telegram-status]').text()).toBe('Not set up')
     await wrapper.get('#telegram-bot-token').setValue('123456789:SECRET_TOKEN_XYZ_999')
     await wrapper.get('[data-telegram-admin] form').trigger('submit')
@@ -86,6 +88,8 @@ describe('ChannelsAdminPage', () => {
       'PUT /api/admin/channels/telegram/agents/bill': { status: 204 },
     })
 
+    expect(wrapper.get('[data-channel-tab="telegram"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-channel-tab="telegram"]').text()).toContain('Connected')
     expect(wrapper.get('[data-telegram-status]').text()).toContain('@meshstead_bot')
     expect(wrapper.get('[data-telegram-threaded]').text()).toContain('Threaded Mode')
     expect(wrapper.get('[data-linked-count]').text()).toContain('2')

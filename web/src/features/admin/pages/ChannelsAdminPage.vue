@@ -2,7 +2,9 @@
 import { Bot, Send, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
+import ChannelRailLayout, { type ChannelRailItem } from '@/features/settings/components/ChannelRailLayout.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -21,10 +23,37 @@ import {
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
+const route = useRoute()
+const router = useRouter()
 const queryClient = useQueryClient()
 const telegramQuery = useQuery({ queryKey: keys.channels.adminTelegram(), queryFn: getAdminTelegramChannel })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const status = computed(() => telegramQuery.data.value)
+
+const railItems = computed<ChannelRailItem[]>(() => {
+  const s = status.value
+  const statusLabel = s?.enabled ? 'Connected' : s?.tokenSet ? 'Paused' : 'Not set up'
+  const tone: ChannelRailItem['tone'] = s?.enabled ? 'active' : s?.tokenSet ? 'paused' : 'muted'
+  const priority = s?.enabled ? 2 : s?.tokenSet ? 1 : 0
+  return [{
+    id: 'telegram',
+    label: 'Telegram',
+    statusLabel,
+    tone,
+    priority,
+  }]
+})
+
+const selectedChannelId = computed({
+  get() {
+    const q = typeof route.query.channel === 'string' ? route.query.channel : ''
+    if (q && railItems.value.some((i) => i.id === q)) return q
+    return railItems.value[0]?.id ?? 'telegram'
+  },
+  set(id: string) {
+    void router.replace({ query: { ...route.query, channel: id } })
+  },
+})
 
 const botToken = ref('')
 const agentTokens = reactive<Record<string, string>>({})
@@ -122,6 +151,7 @@ const loadError = computed(() => {
 
 <template>
   <AdminPage
+    wide
     title="Channels"
     description="Connect messaging channels so people in your organization can chat with agents and handle notifications outside the browser."
   >
@@ -133,7 +163,8 @@ const loadError = computed(() => {
       <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${100 - n * 18}%` }" />
     </div>
 
-    <div v-else-if="status" class="flex flex-col gap-6">
+    <ChannelRailLayout v-else-if="status" v-model="selectedChannelId" :items="railItems">
+      <div v-if="selectedChannelId === 'telegram'" class="flex flex-col gap-6">
       <Card data-telegram-admin>
         <CardHeader>
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -288,6 +319,7 @@ const loadError = computed(() => {
           </div>
         </CardContent>
       </Card>
-    </div>
+      </div>
+    </ChannelRailLayout>
   </AdminPage>
 </template>
