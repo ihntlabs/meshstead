@@ -246,9 +246,9 @@ public sealed class GitEnvironmentTests
     {
         // Additive, and only ever the fixed entries: RunSpec's other callers pass nothing, so a command without descriptors
         // reaches a backend with no extra environment at all.
-        new RunSpec("r-0123456789abcdef0123456789abcdef", ["true"], null, TimeSpan.FromSeconds(10), 1000, null).ExtraEnvironment.ShouldBeNull();
+        new RunSpec("r-0123456789abcdef0123456789abcdef-jules", ["true"], null, TimeSpan.FromSeconds(10), 1000, null).ExtraEnvironment.ShouldBeNull();
         var env = GitEnvironment.For([GitHub]);
-        new RunSpec("r-0123456789abcdef0123456789abcdef", ["true"], null, TimeSpan.FromSeconds(10), 1000, null, ExtraEnvironment: env).ExtraEnvironment.ShouldBe(env);
+        new RunSpec("r-0123456789abcdef0123456789abcdef-jules", ["true"], null, TimeSpan.FromSeconds(10), 1000, null, ExtraEnvironment: env).ExtraEnvironment.ShouldBe(env);
     }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);

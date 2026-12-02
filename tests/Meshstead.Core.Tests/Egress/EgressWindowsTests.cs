@@ -158,7 +158,7 @@ public class EgressWindowsTests
         using var command = await windows.OpenAsync(EgressHarness.Room, EgressHarness.Org, EgressHarness.Shared, default);
 
         Decided(windows, EgressHarness.Room).ShouldBeNull();
-        Decided(windows, WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000009"))).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
+        Decided(windows, WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000009"), "helper")).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
         Decided(windows, EgressHarness.Person).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
         Decided(windows, WorkspaceKey.ForScratch(EgressHarness.Shared.Value)).ShouldBe(EgressAnswer.No(EgressRefusal.NoCommand));
     }

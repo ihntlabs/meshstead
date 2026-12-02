@@ -81,7 +81,7 @@ public static class DeleteThreadHandler
                 log.LogWarning("Deleted thread {ThreadId} asked for its workspace to be cleared, but room {RoomId} is gone; the workspace is left",
                     threadId, deletion.RoomId);
             else if (room.Kind != RoomKind.Private
-                     || Workspaces.TryOfRoom(room.Id, shared: false, room.People, room.Agents) is not { } workspace)
+                     || Workspaces.TryOfPrivateRoom(room.People, room.Agents) is not { } workspace)
                 log.LogWarning("Deleted thread {ThreadId} asked for its workspace to be cleared, but room {RoomId} does not name one; the workspace is left",
                     threadId, room.Id);
             else

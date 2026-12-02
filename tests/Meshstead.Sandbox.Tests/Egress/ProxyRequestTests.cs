@@ -189,7 +189,7 @@ public class ProxyRequestTests
         }
         request.ShouldNotBeNull();
         // What is read the wire frames as it is.
-        EgressWire.TryFormatPreamble(new EgressPreamble(WorkspaceKey.ForRoom(Guid.NewGuid()), request.Kind, request.Host, request.Port),
+        EgressWire.TryFormatPreamble(new EgressPreamble(WorkspaceKey.ForRoom(Guid.NewGuid(), "helper"), request.Kind, request.Host, request.Port),
             new string('t', EgressWire.MinTokenLength), out _).ShouldBeTrue();
     }
 

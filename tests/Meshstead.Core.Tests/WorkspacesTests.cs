@@ -29,15 +29,20 @@ public class WorkspacesTests
     }
 
     [Fact]
-    public void a_shared_room_gets_the_rooms_workspace()
+    public void a_shared_room_gets_a_workspace_per_agent()
     {
         var jeffs = Workspaces.For(Turn(Jeff, "jules", Jeff, Amanda));
         var amandas = Workspaces.For(Turn(Amanda, "jules", Jeff, Amanda));
+        var scout = Workspaces.For(Turn(Jeff, "scout", Jeff, Amanda));
 
-        jeffs.Key.ShouldBe(WorkspaceKey.ForRoom(Room.Value));
+        jeffs.Key.ShouldBe(WorkspaceKey.ForRoom(Room.Value, "jules"));
         jeffs.Scope.ShouldBe(Scope.Room(Room));
-        // Whoever speaks, a shared room has one workspace.
+        // Whoever speaks, the same agent in a shared room uses the same workspace.
         amandas.ShouldBe(jeffs);
+        // Different agents in the same shared room get distinct workspaces with the same room scope.
+        scout.Key.ShouldBe(WorkspaceKey.ForRoom(Room.Value, "scout"));
+        scout.Key.ShouldNotBe(jeffs.Key);
+        scout.Scope.ShouldBe(jeffs.Scope);
     }
 
     [Fact]

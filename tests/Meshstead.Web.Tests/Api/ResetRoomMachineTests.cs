@@ -23,7 +23,7 @@ public class ResetRoomMachineTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await ResetAsync(owner, room)).ShouldBe(204);
         (await ResetAsync(admin, room)).ShouldBe(204);
-        f.Sandbox.Stopped.ShouldBe([WorkspaceKey.ForRoom(room), WorkspaceKey.ForRoom(room)]);
+        f.Sandbox.Stopped.ShouldBe([WorkspaceKey.ForRoom(room, "jules"), WorkspaceKey.ForRoom(room, "jules")]);
         (await ResetsToldAsync(room)).ShouldBe([owner, admin]);
     }
 

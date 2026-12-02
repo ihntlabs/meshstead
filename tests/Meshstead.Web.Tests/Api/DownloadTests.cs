@@ -27,7 +27,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     /// </summary>
     private sealed record Org(Guid Id, Guid Admin, Guid Member, Guid OnRule, Guid Outsider, Guid Room, Guid First, Guid Second)
     {
-        public string Key => WorkspaceKey.ForRoom(Room);
+        public string Key => WorkspaceKey.ForRoom(Room, "jules");
     }
 
     private async Task<Org> OrgAsync()
@@ -271,7 +271,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync();
         var privateKey = WorkspaceKey.ForPerson(fam.Jeff, "jules");
         f.Sandbox.Zips[privateKey] = WorkspaceZip;
-        f.Sandbox.Zips[WorkspaceKey.ForRoom(fam.G)] = WorkspaceZip;
+        f.Sandbox.Zips[WorkspaceKey.ForRoom(fam.G, "jules")] = WorkspaceZip;
         await f.SeedFileAsync(fam.PJThread, $"room:{fam.PJ}", SeedFile.Text("private", "mine.txt"));
         await f.SeedFileAsync(fam.GThread, $"room:{fam.G}", SeedFile.Text("shared", "ours.txt"));
 
@@ -299,7 +299,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var fam = await f.FamilyAsync();
         f.Sandbox.Usage[WorkspaceKey.ForPerson(fam.Jeff, "jules")] = new WorkspaceUsage(3, 300, false);
-        f.Sandbox.Usage[WorkspaceKey.ForRoom(fam.G)] = new WorkspaceUsage(9, 900, false);
+        f.Sandbox.Usage[WorkspaceKey.ForRoom(fam.G, "jules")] = new WorkspaceUsage(9, 900, false);
         await f.SeedFileAsync(fam.PJThread, $"room:{fam.PJ}", SeedFile.Text("private", "mine.txt"));
 
         (await LossAsync(fam.Jeff, $"/api/threads/{fam.PJThread}/loss")).ShouldBe(new Loss(1, 1, 7, "hidden", null, null, 14, false));
@@ -478,7 +478,7 @@ public class DownloadTests(MeshsteadFixture f) : IAsyncLifetime
         public void Abort() => Aborts++;
     }
 
-    private static Workspace RoomWorkspace(Org org) => new(org.Key, Scope.Room(new RoomId(org.Room)));
+    private static IReadOnlyList<Workspace> RoomWorkspace(Org org) => [new(org.Key, Scope.Room(new RoomId(org.Room)))];
 
     [Fact]
     public async Task a_download_that_fails_after_it_began_aborts_the_response()

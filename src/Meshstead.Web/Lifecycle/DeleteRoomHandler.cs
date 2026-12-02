@@ -62,7 +62,6 @@ public static class DeleteRoomHandler
 
         var room = await session.LoadAsync<Room>(roomId, ct);
         var scope = Scope.Room(new RoomId(roomId)).ToString();
-        var workspace = WorkspaceKey.ForRoom(roomId);
         var rules = await session.Query<StandingApprovalRule>().Where(r => r.OrgId == deletion.OrgId && r.Target == scope).ToListAsync(ct);
         var lists = await ListStore.CountInScopeAsync(session, scope, ct);
 
@@ -77,8 +76,8 @@ public static class DeleteRoomHandler
 
         session.DeleteWhere<SharedList>(l => l.Scope == scope);
         session.DeleteWhere<Meshstead.Memories.Memory>(x => x.OrgId == deletion.OrgId && x.Scope == scope);
-        // The room's workspace goes whole: its checkpoints' records and their baselines, in one statement, in this unit of work.
-        checkpoints.DeleteCheckpointsOfWorkspace(session, workspace);
+        // The room's workspaces go whole: their checkpoints' records and their baselines, in one statement, in this unit of work.
+        checkpoints.DeleteCheckpointsOfRoom(session, roomId);
         session.DeleteWhere<NetworkUse>(n => n.RoomId == roomId);
         session.DeleteWhere<RoomNotice>(n => n.RoomId == roomId);
         foreach (var rule in rules)
@@ -86,7 +85,12 @@ public static class DeleteRoomHandler
             session.Events.TombstoneStream(rule.Id);
             session.Delete<StandingApprovalRule>(rule.Id);
         }
-        var messages = new OutgoingMessages { new RemoveWorkspace(workspace) };
+        var workspaces = (room is null ? [] : room.Agents.Concat(room.FormerAgents))
+            .Distinct(StringComparer.Ordinal)
+            .Select(a => WorkspaceKey.ForRoom(roomId, a))
+            .ToList();
+        var messages = new OutgoingMessages();
+        foreach (var ws in workspaces) messages.Add(new RemoveWorkspace(ws));
         if (firstTime)
         {
             deletion.Lists = lists;
@@ -95,7 +99,7 @@ public static class DeleteRoomHandler
             // In the session that loaded it above, so the store is version-checked: a step that read the record before another
             // closing step, or a re-send (DeleteRoomEndpoint, ResentAt), committed loses its whole commit and is tried again.
             session.Store(deletion);
-            messages.Add(new RemoveWorkspace(workspace).DelayedFor(DeleteThreadHandler.SweepDelay));
+            foreach (var ws in workspaces) messages.Add(new RemoveWorkspace(ws).DelayedFor(DeleteThreadHandler.SweepDelay));
             messages.Add(new DeleteRoom(roomId).DelayedFor(DeleteThreadHandler.SweepDelay));
         }
         session.Delete<Room>(roomId);

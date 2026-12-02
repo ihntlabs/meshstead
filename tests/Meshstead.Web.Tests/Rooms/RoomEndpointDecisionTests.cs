@@ -116,6 +116,7 @@ public class RoomEndpointDecisionTests
         var member = Guid.NewGuid();
         var admin = AdminOf(owner);
         var room = SharedRoom(owner, member);
+        room.Agents = ["jules"];
 
         var (change, messages) = ArchiveRoomEndpoint.Post(room, admin, new FixedClock());
 
@@ -129,11 +130,11 @@ public class RoomEndpointDecisionTests
 
         messages.Count.ShouldBe(3);
         messages[0].ShouldBe(new RoomArchived(room.Id));
-        messages[1].ShouldBe(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
-        var told = messages[2].ShouldBeOfType<LifecycleNotice>();
+        var told = messages[1].ShouldBeOfType<LifecycleNotice>();
         (told.Event, told.RoomId, told.ThreadId).ShouldBe(("roomChanged", room.Id, null));
         told.People.ShouldBe(HubRoomNotifier.Audience(room, room.People));
         told.People.ShouldBe([member, owner.Id], ignoreOrder: true);
+        messages[2].ShouldBe(new StopWorkspace(WorkspaceKey.ForRoom(room.Id, "jules")));
     }
 
     [Fact]
@@ -244,8 +245,9 @@ public class RoomEndpointDecisionTests
         var room = SharedRoom(owner, member);
         room.Agents = ["old"];
 
-        var (change, notice, stops) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, new OrgTickedAgents(new HashSet<string>()), admin, new FixedClock());
-        stops.ShouldBeEmpty();
+        var (change, notice, stops) = SetRoomAgentsEndpoint.Put(new RoomAgents { "b", "a", "b", "a" }, room, admin, new FixedClock());
+        stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(room.Id, "old")) });
+        room.FormerAgents.ShouldBe(["old"]);
 
         room.Agents.ShouldBe(["b", "a"]);
         change.Room.ShouldBeSameAs(room);
@@ -258,33 +260,41 @@ public class RoomEndpointDecisionTests
     }
 
     /// <summary>
-    /// The room's machine is stopped when a change takes out the room's last agent with containers (Task 6 review, finding 5): its flag
-    /// turns off with it, as an untick would. Taking out one of two ticked agents, adding one, or a change among unticked agents sends
-    /// nothing; the stop names this room's machine only.
+    /// Removing an agent from a shared room stops only its workspace in that room and records it in <see cref="Room.FormerAgents"/>
+    /// (re-adding it moves it back out); adding or leaving agents unchanged emits no stops.
     /// </summary>
     [Fact]
-    public void taking_out_the_rooms_last_ticked_agent_stops_its_machine()
+    public void removing_agents_stops_their_room_workspaces_and_tracks_former_agents()
     {
         var owner = Owner();
         var admin = AdminOf(owner);
-        var ticked = new OrgTickedAgents(new HashSet<string> { "boxy", "crate" });
-        (Room Room, OutgoingMessages Stops) StopsOf(string[] before, params string[] after)
+        (Room Room, OutgoingMessages Stops) Run(string[] before, string[] former, params string[] after)
         {
             var room = SharedRoom(owner);
             room.Agents = [.. before];
-            var (_, _, stops) = SetRoomAgentsEndpoint.Put([.. after], room, ticked, admin, new FixedClock());
+            room.FormerAgents = [.. former];
+            var (_, _, stops) = SetRoomAgentsEndpoint.Put([.. after], room, admin, new FixedClock());
             return (room, stops);
         }
 
-        foreach (var (before, after, why) in new (string[], string[], string)[] { (["boxy", "plain"], ["plain"], "the ticked agent taken out"), (["boxy"], [], "a room emptied") })
+        var (dropped, dropStops) = Run(["jules", "sage"], [], "sage");
+        dropStops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(dropped.Id, "jules")) });
+        dropped.FormerAgents.ShouldBe(["jules"]);
+
+        var (emptied, emptyStops) = Run(["jules", "sage"], [], []);
+        emptyStops.ShouldBe(new List<object>
         {
-            var (room, stops) = StopsOf(before, after);
-            stops.ShouldBe(new List<object> { new StopWorkspace(WorkspaceKey.ForRoom(room.Id)) }, why);
-        }
-        StopsOf(["boxy", "crate"], "crate").Stops.ShouldBeEmpty("another ticked agent is left");
-        StopsOf(["plain"], "plain", "boxy").Stops.ShouldBeEmpty("adding a ticked agent");
-        StopsOf(["plain"], "other").Stops.ShouldBeEmpty("a change among unticked agents");
-        StopsOf(["boxy"], "boxy").Stops.ShouldBeEmpty("nothing changed");
+            new StopWorkspace(WorkspaceKey.ForRoom(emptied.Id, "jules")),
+            new StopWorkspace(WorkspaceKey.ForRoom(emptied.Id, "sage")),
+        });
+        emptied.FormerAgents.ShouldBe(["jules", "sage"]);
+
+        var (readded, readdStops) = Run(["sage"], ["jules"], "sage", "jules");
+        readdStops.ShouldBeEmpty();
+        readded.FormerAgents.ShouldBeEmpty();
+
+        Run(["jules"], [], "jules", "sage").Stops.ShouldBeEmpty("adding an agent stops nothing");
+        Run(["jules"], [], "jules").Stops.ShouldBeEmpty("unchanged stops nothing");
     }
 
     // ---- SetRoomPeople, LeaveRoom, CreateSharedRoom ----

@@ -96,7 +96,7 @@ public class SharedRoomNetworkSpecs(MeshsteadFixture f) : MeshsteadSpec(f)
     {
         var runs = F.Sandbox.Runs;
         ClaimEqual("commands run", runs.Count, 1);
-        var expected = WorkspaceKey.ForRoom(_fam.G);
+        var expected = WorkspaceKey.ForRoom(_fam.G, "jules");
         ClaimEqual("the workspace the connection arrived on", _key, expected);
         if (runs.Count == 1) ClaimEqual("the workspace", runs[0].Workspace, expected);
     }

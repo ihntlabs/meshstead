@@ -6,7 +6,7 @@ namespace Meshstead.Core.Tests.Egress;
 public class EgressDecisionTests
 {
     private static readonly string Person = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "helper");
-    private static readonly string Room = WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000002"));
+    private static readonly string Room = WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000002"), "helper");
     private static readonly string Scratch = WorkspaceKey.ForScratch(Guid.Parse("05000000-0000-0000-0000-000000000003"));
 
     private const string On = "on";

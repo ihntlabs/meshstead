@@ -631,7 +631,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var reply in new[] { written, read, listed })
             reply.Scope.ShouldBe($"room:{fam.G}");
         mine.Scope.ShouldBe($"person:{fam.Jeff}");
-        Sandbox.Files.Keys.ShouldBe([WorkspaceKey.ForRoom(fam.G), JeffsKey(fam)], ignoreOrder: true);
+        Sandbox.Files.Keys.ShouldBe([WorkspaceKey.ForRoom(fam.G, "jules"), JeffsKey(fam)], ignoreOrder: true);
     }
 
     // ---- Writing a settings file waits for a person ----

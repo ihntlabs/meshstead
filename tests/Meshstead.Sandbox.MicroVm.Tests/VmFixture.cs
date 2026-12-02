@@ -232,7 +232,7 @@ internal sealed class VmRig : IAsyncDisposable
     public static string NewKey(MachineKind kind) => kind switch
     {
         MachineKind.Person => WorkspaceKey.ForPerson(Guid.NewGuid(), "agent"),
-        MachineKind.Room => WorkspaceKey.ForRoom(Guid.NewGuid()),
+        MachineKind.Room => WorkspaceKey.ForRoom(Guid.NewGuid(), "agent"),
         _ => WorkspaceKey.ForScratch(Guid.NewGuid()),
     };
 }
