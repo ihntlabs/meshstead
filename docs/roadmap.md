@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 46 (`41916715`, left-rail master-detail layout for Channels pages, PR #263; pre-deploy backup `~/rollback/meshstead-pre-41916715.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), and Channels left-rail layout (PR #263).
+- **Live on APPSVR2:** Deploy 47 (`ad58cdf4`, fix Telegram topic-root reply pointer & unlinked reply fallback, PR #264; pre-deploy backup `~/rollback/meshstead-pre-ad58cdf4.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), Channels left-rail layout (PR #263), and Telegram reply fallback fix (PR #264).
 
 ## Cleanup Phases (Completed)
 
