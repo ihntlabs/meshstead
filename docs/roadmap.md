@@ -2,19 +2,17 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 39 (`c4c34da`, basic and private memories, PR #244). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, not yet deployed:** Provider fallback chain (PR #247, `46f8d28`), Web Push design docs (`feat/delivery`, PR #249).
+- **Live on APPSVR2:** Deploy 40 (`07cf492f`, refactor Slices 1–3 + idiomatic Wolverine/Marten pass, PRs #250–#258; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-07cf492f.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, included in Deploy 40:** Provider fallback chain (PR #247), Web Push design docs (PR #249), Slices 1–3 (`Meshstead.Sandbox.Containers` removal, taint/visibility/memory/guest-field pruning, per-agent room workspaces `r-{room}-{agent}`), and the idiomatic Wolverine/Marten pass (PR #258).
 
-## Cleanup Phases (Active)
+## Cleanup Phases (Completed)
 
-1. **Phase 1 — Drop container sandbox backend & doc bloat:** Remove `Meshstead.Sandbox.Containers`, `Meshstead.Sandbox.Containers.Tests`, Podman compose/scripts, `docs/superpowers/`, `docs/handoff/`, and stale memory-debate docs. Keep `microvm` as the sole workspace backend (`auto` disables workspaces gracefully without `/dev/kvm`).
-2. **Phase 2 — Simplify access & collapse taint lattice ("Access follows the speaker"):**
-   - Replace the 7-layer taint/visibility machinery (`TagRules`, `WorkspaceTaint`, `TurnOutputs` invisible messages, `ReadOutside`/`SeenUrls` taint, `SkillSpecifics` regex splitting, `SkillReach` room locking, `MemoryReach`/`Basic`/`KnownTo`) with one plain model:
-     - **Rooms** govern who reads chat history.
-     - **Access follows the speaker:** when a user speaks, the agent can use that user's personal workspace `(speaker, agent)`, connections, personal skills, and personal memories (plus room/org-shared items), with optional one-way person sharing.
-     - **Per-room `AllowPersonalAccess` toggle** (off for guest/untrusted rooms) + speaker attribution + owner-routed approvals for external mutations.
-     - **Self-learning guardrail:** `SkillReviewer` saves auto-learned skills as **Personal** (never auto-published org-wide); `AllowPersonalAccess = false` rooms do not write to personal memory/skills.
-3. **Phase 3 — Prune brittle & redundant tests:** Trim the oversized test suite (e.g., prose-pinning `PromptBuilderTests` and redundant `Web.Tests`) to fast, high-signal coverage around auth, persistence, approvals, SSRF/egress, and core agent loops.
+1. **Phase 1 — Drop container sandbox backend & doc bloat:** Completed (PR #250). MicroVM-only sandbox backend (`auto` disables workspaces gracefully without `/dev/kvm`).
+2. **Phase 2 — Simplify visibility, memories, and per-agent room workspaces:** Completed (PRs #251–#258).
+   - Rooms govern chat history; `Scope` alone governs visibility (`StepWithholding` retained for mixed-room privacy).
+   - Removed tag rules, workspace taint, `ReadPrivate`/`TurnOutputs`, outside-content taint, `SkillSpecifics`/room notes, `MemoryReach`/`Basic`/`KnownTo`, dead `SharedWith`/`VisibilityPreset`, and redundant wire/guest-shim tests.
+   - Shared rooms now give each listed agent its own persistent workspace (`r-{room}-{agent}`).
+   - Audited and cleaned up Wolverine/Marten endpoints and handlers (A-frame/declarative persistence and batched queries).
 
 ## Hermes Parity (In Order)
 
