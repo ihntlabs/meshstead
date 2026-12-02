@@ -149,7 +149,7 @@ const loadError = computed(() => {
             </div>
           </div>
           <CardDescription>
-            Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Settings -> Notifications.
+            Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Settings → Channels.
           </CardDescription>
         </CardHeader>
         <CardContent class="flex flex-col gap-4">

@@ -7,6 +7,7 @@ export type SettingsLink = { to: string; label: string; icon: Component }
 /** Settings that belong to the signed-in person only. */
 export const personalLinks: SettingsLink[] = [
   { to: '/settings/approvals', label: 'Always allowed', icon: ShieldCheck },
+  { to: '/settings/channels', label: 'Channels', icon: Send },
   { to: '/settings/connections', label: 'Connections', icon: Cable },
   { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
   { to: '/settings/memory', label: 'Memory', icon: Brain },

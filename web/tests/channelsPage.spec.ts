@@ -1,0 +1,121 @@
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import ChannelsPage from '@/features/settings/pages/ChannelsPage.vue'
+import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+
+const mounted: VueWrapper[] = []
+
+async function mountPage(extra: Record<string, Route> = {}) {
+  const stub = stubApi({
+    'GET /api/me/channels': { status: 200, body: [] },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+    ...extra,
+  } satisfies Record<string, Route>)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/settings/channels')
+  const wrapper = mount(ChannelsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  mounted.push(wrapper)
+  for (let i = 0; i < 6; i++) await flush()
+  return { wrapper, ...stub }
+}
+
+describe('ChannelsPage', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('shows_telegram_unconfigured_note_then_linking_default_agent_bots_toggle_test_and_unlink', async () => {
+    const unconfigured = await mountPage()
+    expect(unconfigured.wrapper.get('[data-telegram-unconfigured]').text()).toContain('Admin → Channels')
+
+    const configuredChannel = {
+      channelId: 'telegram',
+      displayName: 'Telegram',
+      configured: true,
+      botHandle: 'meshstead_bot',
+      threadedMode: false,
+      linked: false,
+      deliveryEnabled: false,
+      externalDisplay: null,
+      linkedAt: null,
+      lastDeliveredAt: null,
+      activeAgentId: null,
+      activeRoomName: null,
+      activeThreadTitle: null,
+      agentBots: [],
+    }
+    const { wrapper, calls } = await mountPage({
+      'GET /api/me/channels': { status: 200, body: [configuredChannel] },
+      'POST /api/me/channels/telegram/link-code': {
+        status: 200,
+        body: { code: 'ABCD-EFGH-2345', deepLinkUrl: 'https://t.me/meshstead_bot?start=ABCDEFGH2345', expiresAt: '2030-11-27T12:10:00Z' },
+      },
+    })
+
+    await wrapper.get('[data-telegram-link-button]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/me/channels/telegram/link-code')
+    expect(wrapper.get('[data-telegram-link-code]').text()).toContain('ABCD-EFGH-2345')
+    expect(wrapper.get('[data-telegram-deep-link]').attributes('href')).toBe('https://t.me/meshstead_bot?start=ABCDEFGH2345')
+
+    const linkedPage = await mountPage({
+      'GET /api/agents': {
+        status: 200,
+        body: [
+          { id: 'bill', displayName: 'Bill', role: 'Assistant', provider: 'p', model: 'm', tools: [] },
+          { id: 'jules', displayName: 'Jules', role: 'Developer', provider: 'p', model: 'm', tools: [] },
+        ],
+      },
+      'GET /api/me/channels': {
+        status: 200,
+        body: [{
+          ...configuredChannel,
+          threadedMode: true,
+          linked: true,
+          deliveryEnabled: true,
+          externalDisplay: '@jeffcj',
+          linkedAt: '2030-11-27T12:00:00Z',
+          activeAgentId: 'bill',
+          activeRoomName: 'Bill',
+          activeThreadTitle: 'Morning chat',
+          agentBots: [
+            { agentId: 'jules', agentDisplayName: 'Jules', botHandle: 'jules_mesh_bot', activated: true, openUrl: 'https://t.me/jules_mesh_bot' },
+          ],
+        }],
+      },
+      'PUT /api/me/channels/telegram/default-agent': { status: 204 },
+      'PUT /api/me/channels/telegram/delivery': { status: 204 },
+      'POST /api/me/channels/telegram/test': { status: 200, body: { sent: true, error: null } },
+      'DELETE /api/me/channels/telegram': { status: 204 },
+    })
+
+    expect(linkedPage.wrapper.get('[data-telegram-threaded-badge]').text()).toBe('Threaded Mode')
+    expect(linkedPage.wrapper.get('[data-telegram-linked-info]').text()).toContain('@jeffcj')
+    expect(linkedPage.wrapper.get('[data-telegram-active-context]').text()).toContain('Morning chat')
+    expect(linkedPage.wrapper.get('[data-telegram-agent-bot="jules"]').text()).toContain('@jules_mesh_bot')
+
+    await linkedPage.wrapper.get('[data-telegram-default-agent]').setValue('jules')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/default-agent')
+
+    await linkedPage.wrapper.get('[data-telegram-delivery-toggle]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/delivery')
+
+    await linkedPage.wrapper.get('[data-telegram-test]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('POST /api/me/channels/telegram/test')
+
+    await linkedPage.wrapper.get('[data-telegram-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('DELETE /api/me/channels/telegram')
+  })
+})
