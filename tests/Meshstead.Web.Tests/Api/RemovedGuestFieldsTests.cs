@@ -259,7 +259,7 @@ public class RemovedGuestFieldsTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(w.Owner);
-            s.Put.Json(new { everyone = true }).ToUrl("/api/admin/memory-reach");
+            s.Put.Json(new { on = false }).ToUrl("/api/admin/workspace-network");
             s.StatusCodeShouldBe(204);
         });
         (await StoredAtAsync("mt_doc_organization", w.Org, ["GuestsSeeEarlierFiles"])).ShouldBeNull("the next save writes only what the type has");

@@ -58,24 +58,6 @@ public class MemoryTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task memory_save_marks_basic_only_in_a_private_chat()
-    {
-        await FamilyAsync();
-        var basic = JsonSerializer.Serialize(new { text = "Jeff's dog is Biscuit", basic = true });
-        var thread = Guid.NewGuid();
-        (await f.ExecutedListAsync(Jeffs.ListCall("memory_save", basic, threadId: thread))).Outcome.ShouldBe(ToolOutcome.Succeeded);
-        (await f.ExecutedListAsync(SharedRoom.ListCall("memory_save", JsonSerializer.Serialize(new { text = "Jeff's cat is Pepper", basic = true }))))
-            .Outcome.ShouldBe(ToolOutcome.Succeeded);
-
-        await using var q = f.Query();
-        var rows = await q.Query<Memory>().ToListAsync();
-        var dog = rows.Single(m => m.Text == "Jeff's dog is Biscuit");
-        dog.Basic.ShouldBeTrue();
-        dog.ThreadId.ShouldBe(thread);
-        rows.Single(m => m.Text == "Jeff's cat is Pepper").Basic.ShouldBeFalse();
-    }
-
-    [Fact]
     public async Task what_is_said_in_a_shared_room_is_the_rooms_and_goes_with_it()
     {
         await FamilyAsync();

@@ -97,7 +97,7 @@ public static class DeleteThreadEndpoint
     // RoomDeleteTests / ThreadCloseTests). The pre-write 400 moved to Validate.
     [WolverineDelete("/api/threads/{threadId}")]
     public static async Task<(IResult, OutgoingMessages, ThreadEraseResent?)> Delete(Guid threadId, [NotBody] ThreadDeleteAsk ask, [NotBody] Person caller,
-        IDocumentSession session, TimeProvider clock, CancellationToken ct, bool clearWorkspace = false, bool forgetLearned = false)
+        IDocumentSession session, TimeProvider clock, CancellationToken ct, bool clearWorkspace = false)
     {
         // Asked for again: the answer is the record as it stands. An erase that has not finished is sent again (it may have run out
         // of its retries, with no one else to start it; sending it twice is safe), but only once its retries have had their time
@@ -122,9 +122,7 @@ public static class DeleteThreadEndpoint
         var now = clock.GetUtcNow();
         if (!ThreadCloser.Close(stream, caller.Id, now)) return (TypedResults.Problem(Refusals.NotFound()), [], null);
 
-        // Who could read it as it closes, read again under the lock: what agents learned here stays theirs alone (unless forgotten).
-        var people = (await session.LoadAsync<Room>(room.Id, ct))?.People ?? room.People;
-        var deletion = ThreadDeletions.New(threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace, forgetLearned, people);
+        var deletion = ThreadDeletions.New(threadId, room.OrgId, room.Id, caller.Id, now, clearWorkspace);
         session.Insert(deletion);
         return (Accepted(deletion), [new DeleteThread(threadId)], null);
     }

@@ -62,12 +62,12 @@ watch(
 const countsWithheld = computed(() => loss.isSuccess.value && loss.data.value === null)
 
 const remove = useMutation({
-  mutationFn: ({ threadId, forgetLearned }: { threadId: string; forgetLearned: boolean }) => {
+  mutationFn: (threadId: string) => {
     // Before the request: the hub may announce the delete before the reply, and the page must know it was asked for.
     chat.beginSelfDelete('thread', threadId)
-    return deleteThread(threadId, false, forgetLearned)
+    return deleteThread(threadId, false)
   },
-  onSuccess: (_result, { threadId }) => {
+  onSuccess: (_result, threadId) => {
     // Gone to everyone at once; if this admin had it open, the store closes it as their own doing (no second toast).
     void chat.onThreadDeleted({ roomId: props.room.id, threadId })
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
@@ -75,7 +75,7 @@ const remove = useMutation({
     toast.success('Chat deleted.')
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not deleted.'),
-  onSettled: (_result, _error, { threadId }) => chat.endSelfDelete('thread', threadId),
+  onSettled: (_result, _error, threadId) => chat.endSelfDelete('thread', threadId),
 })
 </script>
 
@@ -115,7 +115,7 @@ const remove = useMutation({
       :counts-withheld="countsWithheld"
       :download-url="(workspace) => threadDownloadUrl(deleting!, workspace)"
       :busy="remove.isPending.value"
-      @confirm="(_workspace, forgetLearned) => remove.mutate({ threadId: deleting!, forgetLearned })"
+      @confirm="() => remove.mutate(deleting!)"
       @cancel="deleting = null"
     />
   </div>

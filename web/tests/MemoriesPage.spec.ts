@@ -122,14 +122,6 @@ describe('the memory page', () => {
     expect(stub.calls).toContain('DELETE /api/me/learned/l1')
   })
 
-  it('a fact kept from a deleted chat says so and has no link', async () => {
-    const kept: LearnedMemory = { ...roomLearned, id: 'l9', from: { kind: 'deleted', roomId: '', roomName: '', threadId: '' } }
-    const { wrapper } = await mountPage([], {}, [kept])
-    const row = wrapper.find('[data-learned]')
-    expect(row.text()).toContain('From a deleted chat')
-    expect(row.find('a').exists()).toBe(false)
-  })
-
   it('is one list with a badge for each kind', async () => {
     const { wrapper } = await mountPage([truck], {}, [privateLearned])
     const badges = wrapper.findAll('[data-badge]').map((b) => b.text())
@@ -155,13 +147,5 @@ describe('the memory page', () => {
     expect(urls.at(-1)).toContain('after=cursor-1')
     expect(wrapper.findAll('[data-memory]').map((r) => r.text())).toEqual([expect.stringContaining('Jeff drives a blue truck'), expect.stringContaining('An older note')])
     expect(wrapper.find('[data-more]').exists()).toBe(false)
-  })
-
-  it('a fact from a chat you are not in says so and has no link', async () => {
-    const other: LearnedMemory = { ...roomLearned, id: 'l8', from: { kind: 'elsewhere', roomId: '', roomName: '', threadId: '' } }
-    const { wrapper } = await mountPage([], {}, [other])
-    const row = wrapper.find('[data-learned]')
-    expect(row.text()).toContain("From a chat you're not in")
-    expect(row.find('a').exists()).toBe(false)
   })
 })

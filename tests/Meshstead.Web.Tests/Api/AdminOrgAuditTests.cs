@@ -207,7 +207,7 @@ public class AdminOrgAuditTests(MeshsteadFixture f) : IAsyncLifetime
 
         var pausing = PutAsync(admin, "/api/admin/jobs-paused", new { paused = true });
         await f.OrgGate.FirstHeld;
-        var settings = PutAsync(admin, "/api/admin/memory-reach", new { everyone = true });
+        var settings = PutAsync(admin, "/api/admin/workspace-network", new { on = false });
         var (p, s) = (await pausing, await settings);
 
         f.OrgGate.Held.ShouldBe(2, "both requests loaded the org and reached their save");
@@ -215,7 +215,7 @@ public class AdminOrgAuditTests(MeshsteadFixture f) : IAsyncLifetime
         var last = (await ListAsync(admin)).First().GetProperty("kind").GetString();
         (last == "JobsPaused").ShouldBe(org.JobsPaused, "the last audit row says what the switch is");
         org.JobsPaused.ShouldBeTrue();
-        org.MemoryReachEveryone.ShouldBeFalse("the stale save wrote nothing");
+        org.WorkspaceNetworkOff.ShouldBeFalse("the stale save wrote nothing");
         p.Status.ShouldBe(204, p.Body);
         s.Status.ShouldBe(409, s.Body);
     }

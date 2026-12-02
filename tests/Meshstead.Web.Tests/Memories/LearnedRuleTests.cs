@@ -257,22 +257,6 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
             await s.SaveChangesAsync();
         }
         await AssertMatchesBaselineAsync("hidden replacer on visible memory");
-
-        // Case 6: a basic fact of Jeff's kept from his deleted private chat is for him alone, never a room's, even with him listening.
-        await StoreLearnedAsync(new LearnedMemory
-        {
-            OrgId = orgId,
-            Agent = "jules",
-            Home = $"person:{fam.Jeff}",
-            ThreadId = Guid.NewGuid(),
-            Text = "Deploy deploy kept basic fact",
-            Sources = [privMsg],
-            About = fam.Jeff,
-            Basic = true,
-            KnownTo = [fam.Jeff],
-            At = baseTime.AddDays(15),
-        });
-        await AssertMatchesBaselineAsync("a kept basic fact");
     }
 
     [Fact]
@@ -331,7 +315,7 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
             f.Host.Scenario(s =>
             {
                 s.AsPerson(fam.Jeff);
-                s.Delete.Url($"/api/threads/{fam.PJThread}?forgetLearned=true");
+                s.Delete.Url($"/api/threads/{fam.PJThread}");
                 s.StatusCodeShouldBe(202);
             })));
 
@@ -348,7 +332,7 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
             f.Host.Scenario(s =>
             {
                 s.AsPerson(fam.Jeff);
-                s.Delete.Url($"/api/rooms/{fam.G}?forgetLearned=true");
+                s.Delete.Url($"/api/rooms/{fam.G}");
                 s.StatusCodeShouldBe(202);
             })));
 
@@ -356,57 +340,6 @@ public class LearnedRuleTests(MeshsteadFixture f) : IAsyncLifetime
         {
             (await q.LoadAsync<LearnedMemory>(gMem)).ShouldBeNull();
         }
-    }
-
-    [Fact]
-    public async Task a_deleted_chat_keeps_what_was_learned_for_those_who_could_read_it()
-    {
-        var fam = await f.FamilyAsync(provider: "fake", tools: [MemoryTools.Search]);
-        var orgId = await f.OrgOfAsync(fam.Jeff);
-        var bob = (await f.AddPersonAsync(fam.Jeff, "Bob")).PersonId;
-        var r = await f.CreateSharedRoomAsync(fam.Jeff, "R", [fam.Jeff, fam.Amanda], ["jules"]);
-        var c = await f.CreateSharedRoomAsync(fam.Jeff, "C", [fam.Jeff, bob], ["jules"]);
-        var r2 = await f.CreateSharedRoomAsync(fam.Jeff, "R2", [fam.Jeff, fam.Amanda], ["jules"]);
-        var rThread = await f.StartThreadAsync(fam.Jeff, r);
-        var r2Thread = await f.StartThreadAsync(fam.Jeff, r2);
-        var rMsg = await f.SeedMessageAsync(rThread, fam.Amanda, "We ship on Fridays.");
-        var r2Msg = await f.SeedMessageAsync(r2Thread, fam.Amanda, "Retros are on Mondays.");
-        var kept = await StoreLearnedAsync(new LearnedMemory { OrgId = orgId, Agent = "jules", Home = $"room:{r}", ThreadId = rThread,
-            Text = "The team ships on Fridays.", Sources = [rMsg], At = f.Clock.GetUtcNow() });
-        var keptRoom = await StoreLearnedAsync(new LearnedMemory { OrgId = orgId, Agent = "jules", Home = $"room:{r2}", ThreadId = r2Thread,
-            Text = "Retros are on Mondays.", Sources = [r2Msg], At = f.Clock.GetUtcNow() });
-
-        async Task DeleteAsync(string url) =>
-            await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(_ =>
-                f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url(url); s.StatusCodeShouldBe(202); })));
-        async Task<bool> GivenAsync(Guid person, Guid thread, string text)
-        {
-            await f.PostAndWaitAsync(person, thread, "@jules what do you know about shipping and retros?");
-            return f.Model.Calls[^1].Any(m => m.Text.Contains(text));
-        }
-
-        await DeleteAsync($"/api/threads/{rThread}");
-        await using (var q = f.Query())
-            (await q.LoadAsync<LearnedMemory>(kept)).ShouldNotBeNull().KnownTo.ShouldBe([fam.Jeff, fam.Amanda], ignoreOrder: true);
-
-        (await GivenAsync(fam.Jeff, fam.PJThread, "The team ships on Fridays.")).ShouldBeTrue("Jeff could read it");
-        (await GivenAsync(fam.Jeff, await f.StartThreadAsync(fam.Jeff, c), "The team ships on Fridays.")).ShouldBeFalse("Bob could not");
-        // Bob joins R itself: the chat it came from is gone, and he never could read it.
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, bob }).ToUrl($"/api/rooms/{r}/people"); s.StatusCodeShouldBe(204); });
-        (await GivenAsync(fam.Jeff, await f.StartThreadAsync(fam.Jeff, r), "The team ships on Fridays.")).ShouldBeFalse("a later member never gets it");
-
-        // Settings: Amanda sees it, from a deleted chat, and can forget it.
-        var list = await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Get.Url("/api/me/learned"); s.StatusCodeShouldBe(200); });
-        var row = JsonDocument.Parse(await list.ReadAsTextAsync()).RootElement.EnumerateArray().Single(e => e.GetProperty("id").GetGuid() == kept);
-        row.GetProperty("from").GetProperty("kind").GetString().ShouldBe("deleted");
-        await f.Host.Scenario(s => { s.AsPerson(fam.Amanda); s.Delete.Url($"/api/me/learned/{kept}"); s.StatusCodeShouldBe(204); });
-        await using (var q = f.Query())
-            (await q.LoadAsync<LearnedMemory>(kept)).ShouldBeNull();
-
-        // A whole room deleted with the default keeps its facts too, for its people then.
-        await DeleteAsync($"/api/rooms/{r2}");
-        await using (var q = f.Query())
-            (await q.LoadAsync<LearnedMemory>(keptRoom)).ShouldNotBeNull().KnownTo.ShouldBe([fam.Jeff, fam.Amanda], ignoreOrder: true);
     }
 
     [Fact]

@@ -39,13 +39,6 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public const string OffRecordRefusal = "This chat is off the record, so nothing is remembered.";
 
     /// <summary>
-    /// When a fact is basic: what its person would tell anyone. Worded and checked against the live model in
-    /// docs/research/2026-11-30-basic-sorting-spike.md; the learner's prompt and <c>memory_save</c>'s <c>basic</c> both say it.
-    /// </summary>
-    public const string BasicRule =
-        "Set \"basic\" to true only when the fact is about the speaker, comes only from their own words, and is the kind of thing they would happily say to anyone: their family and the people in their life, their work, where they live, likes and dislikes, hobbies, plans they have stated. Never basic: anything about someone else, opinions of others, complaints, health, money, legal or intimate matters, anything said as a secret or that they asked to keep private, or anything they might not want their family or housemates to hear. If you are unsure, set \"basic\" to false.";
-
-    /// <summary>
     /// A turn's one scope: its speaker's own in their private chat with the agent, else the room's. Never by how many people are
     /// listening: a shared room with one person in it is still a room.
     /// </summary>
@@ -58,11 +51,8 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// <summary><paramref name="text"/> as it is kept: one line, trimmed.</summary>
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
-    /// <summary>
-    /// Saves <paramref name="text"/> in the turn's scope. <paramref name="basic"/> is the model's word; it holds only for a person's
-    /// own note (their private chat), since a room's note was said in front of others.
-    /// </summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, bool basic, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Saves <paramref name="text"/> in the turn's scope.</summary>
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -83,7 +73,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         session.Insert(new Memory
         {
             Id = Guid.NewGuid(), OrgId = ctx.Org.Value, Scope = key, Text = line, SavedBy = ctx.Speaker.Value, Agent = ctx.Agent.Value, At = KnownQuery.Micro(now),
-            Basic = basic && scope.Kind == ScopeKind.Person, ThreadId = ctx.Thread.Value,
+            ThreadId = ctx.Thread.Value,
         });
         await session.SaveChangesAsync(ct);
         return MemorySave.Saved;
@@ -97,7 +87,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, OrgSnapshot org, CancellationToken ct)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var usable = await UsableAsync(session, ctx, org, ct, withBasic: true);
+        var usable = await UsableAsync(session, ctx, org, ct);
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
@@ -116,7 +106,7 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     {
         var shown = new List<Memory>();
         var chars = 0;
-        foreach (var memory in (await UsableAsync(query, ctx, org, ct, withBasic: true)).Take(MaxInPrompt))
+        foreach (var memory in (await UsableAsync(query, ctx, org, ct)).Take(MaxInPrompt))
         {
             if ((chars += memory.Text.Length) > MaxPromptChars) break;
             shown.Add(memory);
@@ -152,11 +142,6 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return [.. rows.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
     }
 
-    /// <summary>
-    /// Whether <paramref name="person"/> may mark <paramref name="note"/> basic or private: their own (<c>person:</c>) note.
-    /// </summary>
-    public static bool IsMarkableBy(Memory note, PersonId person) => note.Scope == Scope.Person(person).ToString();
-
     /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
     public async Task<IReadOnlyList<Memory>> ListForAsync(OrgId org, PersonId person, KnownQuery known, CancellationToken ct)
     {
@@ -180,35 +165,17 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         return found;
     }
 
-    /// <summary>
-    /// The turn's notes, newest first. With <paramref name="withBasic"/> (what a turn is given and finds), a shared room also has the basic
-    /// notes of the people present (<see cref="IsBasicFor"/>); without it (forgetting, and the same-words check), only what everyone it
-    /// speaks to may see, so a room turn can't forget someone's basic note.
-    /// </summary>
-    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, bool withBasic = false)
+    /// <summary>The turn's notes, newest first.</summary>
+    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
     {
         var scope = ScopeOf(ctx);
         var key = scope.ToString();
         // A shared room also reads the rooms whose people include all of its own (LearnedStore.HomesFor); a private chat, its one scope.
-        string[] homes = org.MemoryReachEveryone ? [.. LearnedStore.AllHomes(org)]
-            : JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
-        string[] basic = withBasic ? [.. LearnedStore.BasicPeople(ctx, org).Select(p => Scope.Person(p).ToString())] : [];
-        string[] keys = [.. homes, .. basic];
-        var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(keys)).OrderByDescending(m => m.At).ToListAsync(ct);
-        // Under "Everyone here" its scope no longer narrows it. A present person's home read only for their
-        // basic notes admits nothing else of theirs.
-        return [.. all.Where(m => (homes.Contains(m.Scope) && (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
-            && VisibilityPolicy.UsableFor(ctx.Audience, org.MemoryReachEveryone ? VisibilityOf(m) with { Scope = Scope.Org(ctx.Org) } : VisibilityOf(m), org))
-            || (withBasic && IsBasicFor(m, ctx, org)))];
+        string[] homes = JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
+        var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(homes)).OrderByDescending(m => m.At).ToListAsync(ct);
+        return [.. all.Where(m => (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
+            && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
     }
-
-    /// <summary>
-    /// Whether <paramref name="note"/> is the basic note of a person present that this turn's agent saved, and that person may see it:
-    /// used in a shared room without narrowing the reply (<see cref="LearnedStore.BasicPeople"/>).
-    /// </summary>
-    public static bool IsBasicFor(Memory note, TurnContext ctx, OrgSnapshot org) =>
-        note.Basic && note.Agent == ctx.Agent.Value
-        && LearnedStore.BasicPeople(ctx, org).Any(p => note.Scope == Scope.Person(p).ToString() && VisibilityPolicy.CanSee(p, VisibilityOf(note), org));
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>
         scope.Kind != ScopeKind.Person || memory.AllAgents || memory.Agent == agent.Value;

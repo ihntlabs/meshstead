@@ -9,12 +9,8 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Memories;
 
-/// <summary>
-/// One thing remembered in a chat, for its line there: a note (<c>note</c>) or a learned fact (<c>learned</c>). <see cref="CanMark"/>:
-/// the caller is its person and may flip <see cref="Basic"/> (<c>PUT /api/me/known/{id}/basic</c>). <see cref="Basic"/> is null for anything
-/// else (a room's memory, someone else's, and everything under "Everyone here"): it is neither shared in someone's rooms nor private.
-/// </summary>
-public sealed record RememberedView(string Kind, Guid Id, string Agent, string Text, bool? Basic, DateTimeOffset At, bool CanMark);
+/// <summary>One thing remembered in a chat, for its line there: a note (<c>note</c>) or a learned fact (<c>learned</c>).</summary>
+public sealed record RememberedView(string Kind, Guid Id, string Agent, string Text, DateTimeOffset At);
 
 public static class ListRememberedEndpoint
 {
@@ -31,18 +27,14 @@ public static class ListRememberedEndpoint
     [NonTransactional]
     [WolverineGet("/api/threads/{threadId}/remembered")]
     public static async Task<IReadOnlyList<RememberedView>> Get([NotBody] ConversationThread thread, [NotBody] Person caller, MemoryStore notes,
-        LearnedStore learned, IOrgSnapshotSource snapshots, CancellationToken ct)
+        LearnedStore learned, CancellationToken ct)
     {
         var org = new OrgId(caller.OrgId);
         var person = new PersonId(caller.Id);
-        // Basic memories are "Where it was said"'s alone: under "Everyone here" there is nothing to flip.
-        var marks = !(await snapshots.GetAsync(org, ct)).MemoryReachEveryone;
-        static RememberedView View(string kind, Guid id, string agent, string text, bool basic, DateTimeOffset at, bool markable) =>
-            new(kind, id, agent, text, markable ? basic : null, at, markable);
         var views = (await notes.AddedInThreadAsync(org, person, thread.Id, Max, ct))
-            .Select(m => View("note", m.Id, m.Agent, m.Text, m.Basic, m.At, marks && MemoryStore.IsMarkableBy(m, person)))
+            .Select(m => new RememberedView("note", m.Id, m.Agent, m.Text, m.At))
             .Concat((await learned.AddedInThreadAsync(org, person, thread.Id, Max, ct))
-                .Select(m => View("learned", m.Id, m.Agent, m.Text, m.Basic, m.At, marks && LearnedStore.IsMarkableBy(m, person))));
+                .Select(m => new RememberedView("learned", m.Id, m.Agent, m.Text, m.At)));
         return [.. views.OrderByDescending(v => v.At).ThenByDescending(v => v.Id.ToString(), StringComparer.Ordinal).Take(Max).Reverse()];
     }
 }

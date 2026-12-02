@@ -90,18 +90,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         return visible;
     }
 
-    public async Task<IReadOnlyList<MessageRecord>> ReadPlainByIdsAsync(IReadOnlyCollection<Guid> messageIds, OrgSnapshot org, CancellationToken ct)
-    {
-        var ids = messageIds.Distinct().ToArray();
-        if (ids.Length == 0) return [];
-        var orgId = org.Id.Value;
-        var found = await session.Query<MessageRecord>().Where(m => m.Id.IsOneOf(ids) && m.OrgId == orgId).ToListAsync(ct);
-        if (found.Count == 0) return [];
-        var open = (await session.LoadManyAsync<ConversationThread>(ct, found.Select(m => m.ThreadId).Distinct()))
-            .Where(t => !t.Closed).Select(t => t.Id).ToHashSet();
-        return [.. found.Where(m => open.Contains(m.ThreadId) && m.AuthorKind == AuthorKind.Person && m.SharedWith.Count == 0 && !m.OffRecord)];
-    }
-
     public async Task<IReadOnlyList<MessageRecord>> ReadByIdsAsync(IReadOnlyCollection<Guid> messageIds, IReadOnlySet<PersonId> audience,
         OrgSnapshot org, CancellationToken ct)
     {

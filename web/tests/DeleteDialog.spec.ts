@@ -84,7 +84,7 @@ describe('DeleteDialog', () => {
     expect(button('Delete')!.disabled).toBe(false)
     button('Delete')!.click()
     await nextTick()
-    expect(w.emitted('confirm')).toEqual([[false, false]])
+    expect(w.emitted('confirm')).toEqual([[false]])
   })
 
   it('the_room_title_names_the_room_and_the_backup_sentence_sits_beneath_it', async () => {
@@ -153,7 +153,7 @@ describe('DeleteDialog', () => {
     expect(text()).toContain('The workspace has 214 files (38.0 MB).')
     button('Delete')!.click()
     await nextTick()
-    expect(w.emitted('confirm')).toEqual([[true, false]])
+    expect(w.emitted('confirm')).toEqual([[true]])
   })
 
   it('a_chats_download_includes_the_workspace_only_when_its_box_is_ticked_and_it_fits', async () => {
@@ -303,18 +303,16 @@ describe('DeleteDialog', () => {
     expect(w.emitted('cancel')).toHaveLength(1)
   })
 
-  it('keeps_what_agents_learned_unless_also_forget_is_ticked', async () => {
+  it('says_learned_memories_go_with_the_chat_or_room', async () => {
     const w = await show({ kind: 'chat', name: 'Plans', loss: loss({ workspace: 'known', workspaceFiles: 0, workspaceBytes: 0 }) })
-    expect(text()).toContain('Agents keep what they learned from it, for the people who could read it.')
-    const forget = [...dialog().querySelectorAll('label')].find((l) => l.textContent?.includes('Also forget what agents learned here'))!
-    expect(forget).toBeTruthy()
+    expect(text()).toContain('What agents learned from this chat is deleted with it.')
+    expect(dialog().querySelector('[data-forget-learned]')).toBeNull()
     button('Delete')!.click()
     await nextTick()
-    expect(w.emitted('confirm')?.[0]).toEqual([false, false])
-    ;(forget.querySelector('button, input') as HTMLElement).click()
-    await nextTick()
-    button('Delete')!.click()
-    await nextTick()
-    expect(w.emitted('confirm')?.[1]).toEqual([false, true])
+    expect(w.emitted('confirm')?.[0]).toEqual([false])
+    mounted.pop()!.unmount()
+
+    await show({ kind: 'room', name: 'Garden' })
+    expect(text()).toContain("Notes agents pinned for this room and what agents learned from it are deleted with it, and aren't in the download.")
   })
 })

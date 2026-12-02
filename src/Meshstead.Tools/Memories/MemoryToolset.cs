@@ -34,21 +34,6 @@ internal static class MemoryToolset
         }
     }
 
-    /// <summary>The boolean argument <paramref name="name"/>; false when the arguments hold no <c>true</c>.</summary>
-    public static bool Flag(ToolCall call, string name)
-    {
-        try
-        {
-            using var args = JsonDocument.Parse(call.ArgumentsJson);
-            return args.RootElement.ValueKind == JsonValueKind.Object && args.RootElement.TryGetProperty(name, out var value)
-                && value.ValueKind == JsonValueKind.True;
-        }
-        catch (JsonException)
-        {
-            return false;
-        }
-    }
-
     /// <summary>A scheduled job reads memory and never changes it.</summary>
     public static bool ByJob(TurnContext ctx) => Initiators.ByJob(ctx.InitiatedBy);
 
@@ -61,8 +46,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public ToolDefinition Definition { get; } = new(MemoryTools.Save,
         "Remember one lasting fact or preference for later conversations, in one short sentence that names who it is about. In a private chat it is "
         + "kept for that person and this agent; in a shared room, for the room. Not for passwords or keys, and not for what only matters now.",
-        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."},"basic":{"type":"boolean","description":"""
-        + JsonSerializer.Serialize(MemoryStore.BasicRule) + """}},"required":["text"],"additionalProperties":false}""",
+        """{"type":"object","properties":{"text":{"type":"string","maxLength":500,"description":"The fact, as one sentence."}},"required":["text"],"additionalProperties":false}""",
         ToolEffect.Write, MemoryToolset.Timeout, Group: ToolGroups.Memory);
 
     public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
@@ -71,7 +55,7 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var home = MemoryToolset.Home(ctx);
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, MemoryToolset.Flag(call, "basic"), clock.GetUtcNow(), ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, clock.GetUtcNow(), ct);
         // The chat's line for it: after the save has committed, so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
             await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
@@ -170,12 +154,9 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
         if (await learned.FindUsableForTurnAsync(session, ctx, org, id, ct) is not { } found)
             return ToolResult.Fail("There is no memory with that id here.", home);
 
-        if (found.KnownTo is null)
-        {
-            var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
-            if (stream.Aggregate is not { Closed: false })
-                return ToolResult.Fail("There is no memory with that id here.", home);
-        }
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
+        if (stream.Aggregate is not { Closed: false })
+            return ToolResult.Fail("There is no memory with that id here.", home);
 
         var freshOrg = await snapshots.GetAsync(ctx.Org, ct);
         if (await learned.FindUsableForTurnAsync(session, ctx, freshOrg, id, ct) is not { } current)
