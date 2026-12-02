@@ -3,13 +3,14 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace Meshstead.Channels.Telegram;
 
 /// <summary>
 /// Calls the Telegram Bot API over <see cref="HttpClient"/>. Never includes the bot token or request URI in errors.
 /// </summary>
-public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITelegramBotApi
+public sealed partial class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITelegramBotApi
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -30,7 +31,8 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
                 var info = new TelegramBotInfo(
                     user.Id.ToString(CultureInfo.InvariantCulture),
                     user.Username?.Trim() ?? "",
-                    string.IsNullOrEmpty(display) ? (user.Username?.Trim() ?? "Telegram Bot") : display);
+                    string.IsNullOrEmpty(display) ? (user.Username?.Trim() ?? "Telegram Bot") : display,
+                    user.HasTopicsEnabled);
                 return (true, info, null);
             }
 
@@ -90,7 +92,6 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
         }
         catch (HttpRequestException ex)
         {
-            // Never propagate HttpRequestException directly since its Message/Data may contain the URI.
             throw new ChannelTransientException(TelegramChannel.Id, null, ex.GetType().Name);
         }
         catch (TaskCanceledException) when (!ct.IsCancellationRequested)
@@ -105,6 +106,7 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
         string htmlText,
         IReadOnlyList<ChannelActionButton>? buttons,
         string? replyToMessageId,
+        string? messageThreadId,
         CancellationToken ct)
     {
         try
@@ -113,18 +115,17 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
             object? replyMarkup = buttons is { Count: > 0 }
                 ? new
                 {
-                    inline_keyboard = new[]
-                    {
-                        buttons.Select(b => new { text = b.Label, callback_data = b.Data }).ToArray(),
-                    },
+                    inline_keyboard = buttons
+                        .Chunk(2)
+                        .Select(row => row.Select(b => new { text = b.Label, callback_data = b.Data }).ToArray())
+                        .ToArray(),
                 }
                 : null;
 
-            long? replyId = long.TryParse(replyToMessageId, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedReply)
-                ? parsedReply
-                : null;
+            long? replyId = TryParseLong(replyToMessageId);
+            long? threadId = TryParseLong(messageThreadId);
 
-            var body = new SendMessagePayload(chatId, htmlText, "HTML", true, replyId, replyMarkup);
+            var body = new SendMessagePayload(chatId, threadId, htmlText, "HTML", true, replyId, replyMarkup);
             using var response = await client.PostAsJsonAsync(MethodUri(token, "sendMessage"), body, JsonOptions, ct);
             var envelope = await TryReadEnvelope<TelegramSentMessage>(response, ct);
 
@@ -134,6 +135,22 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
                     ChannelSendOutcome.Sent,
                     sent.MessageId.ToString(CultureInfo.InvariantCulture),
                     (int)response.StatusCode);
+            }
+
+            if (response.StatusCode == HttpStatusCode.BadRequest
+                && envelope?.Description?.Contains("can't parse entities", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                var plainBody = new SendMessagePayload(chatId, threadId, StripTags(htmlText), null, true, replyId, replyMarkup);
+                using var retry = await client.PostAsJsonAsync(MethodUri(token, "sendMessage"), plainBody, JsonOptions, ct);
+                var retryEnv = await TryReadEnvelope<TelegramSentMessage>(retry, ct);
+                if (retry.IsSuccessStatusCode && retryEnv is { Ok: true, Result: { } retried })
+                {
+                    return new ChannelOutboundResult(
+                        ChannelSendOutcome.Sent,
+                        retried.MessageId.ToString(CultureInfo.InvariantCulture),
+                        (int)retry.StatusCode);
+                }
+                return MapFailure((int)retry.StatusCode, retryEnv?.Description);
             }
 
             return MapFailure((int)response.StatusCode, envelope?.Description);
@@ -184,17 +201,73 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
         }
     }
 
-    public async Task SendChatActionAsync(string token, string chatId, string action, CancellationToken ct)
+    public async Task SendChatActionAsync(string token, string chatId, string action, string? messageThreadId, CancellationToken ct)
     {
         try
         {
             using var client = CreateClient(TimeSpan.FromSeconds(5));
-            var body = new { chat_id = chatId, action };
+            var body = new SendChatActionPayload(chatId, TryParseLong(messageThreadId), action);
             using var response = await client.PostAsJsonAsync(MethodUri(token, "sendChatAction"), body, JsonOptions, ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             // Best-effort typing indicator.
+        }
+    }
+
+    public async Task SendMessageDraftAsync(string token, string chatId, int draftId, string text, string? messageThreadId, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(text) || draftId == 0)
+            return;
+
+        try
+        {
+            using var client = CreateClient(TimeSpan.FromSeconds(5));
+            var clipped = text.Length <= TelegramFormatter.MaxChunkChars ? text : text[..TelegramFormatter.MaxChunkChars];
+            var body = new SendMessageDraftPayload(chatId, TryParseLong(messageThreadId), draftId, clipped);
+            using var response = await client.PostAsJsonAsync(MethodUri(token, "sendMessageDraft"), body, JsonOptions, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // Best-effort live streaming draft.
+        }
+    }
+
+    public async Task<string?> CreateForumTopicAsync(string token, string chatId, string name, CancellationToken ct)
+    {
+        var trimmed = string.IsNullOrWhiteSpace(name) ? "Conversation" : name.Trim();
+        if (trimmed.Length > 128) trimmed = trimmed[..128];
+
+        try
+        {
+            using var client = CreateClient(TimeSpan.FromSeconds(15));
+            var body = new { chat_id = chatId, name = trimmed };
+            using var response = await client.PostAsJsonAsync(MethodUri(token, "createForumTopic"), body, JsonOptions, ct);
+            var envelope = await TryReadEnvelope<TelegramForumTopic>(response, ct);
+            if (response.IsSuccessStatusCode && envelope is { Ok: true, Result: { MessageThreadId: > 0 } topic })
+                return topic.MessageThreadId.ToString(CultureInfo.InvariantCulture);
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    public async Task SetMyCommandsAsync(string token, IReadOnlyList<ChannelCommand> commands, CancellationToken ct)
+    {
+        try
+        {
+            using var client = CreateClient(TimeSpan.FromSeconds(10));
+            var body = new
+            {
+                commands = commands.Select(c => new { command = c.Name, description = c.Description }).ToArray(),
+            };
+            using var response = await client.PostAsJsonAsync(MethodUri(token, "setMyCommands"), body, JsonOptions, ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            // Best-effort bot command menu registration.
         }
     }
 
@@ -207,6 +280,12 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
 
     private static Uri MethodUri(string token, string method) =>
         new($"https://api.telegram.org/bot{token}/{method}", UriKind.Absolute);
+
+    private static long? TryParseLong(string? value) =>
+        long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : null;
+
+    private static string StripTags(string html) =>
+        WebUtility.HtmlDecode(HtmlTagRegex().Replace(html, ""));
 
     private static ChannelOutboundResult MapFailure(int statusCode, string? description)
     {
@@ -234,6 +313,9 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
         }
     }
 
+    [GeneratedRegex(@"<[^>]+>", RegexOptions.CultureInvariant)]
+    private static partial Regex HtmlTagRegex();
+
     private sealed record TelegramApiResponse<T>(
         [property: JsonPropertyName("ok")] bool Ok,
         [property: JsonPropertyName("result")] T? Result,
@@ -242,10 +324,13 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
 
     private sealed record TelegramSentMessage([property: JsonPropertyName("message_id")] long MessageId);
 
+    private sealed record TelegramForumTopic([property: JsonPropertyName("message_thread_id")] long MessageThreadId);
+
     private sealed record SendMessagePayload(
         [property: JsonPropertyName("chat_id")] string ChatId,
+        [property: JsonPropertyName("message_thread_id")] long? MessageThreadId,
         [property: JsonPropertyName("text")] string Text,
-        [property: JsonPropertyName("parse_mode")] string ParseMode,
+        [property: JsonPropertyName("parse_mode")] string? ParseMode,
         [property: JsonPropertyName("disable_web_page_preview")] bool DisableWebPagePreview,
         [property: JsonPropertyName("reply_to_message_id")] long? ReplyToMessageId,
         [property: JsonPropertyName("reply_markup")] object? ReplyMarkup);
@@ -256,4 +341,15 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
         [property: JsonPropertyName("text")] string Text,
         [property: JsonPropertyName("parse_mode")] string ParseMode,
         [property: JsonPropertyName("reply_markup")] object? ReplyMarkup);
+
+    private sealed record SendChatActionPayload(
+        [property: JsonPropertyName("chat_id")] string ChatId,
+        [property: JsonPropertyName("message_thread_id")] long? MessageThreadId,
+        [property: JsonPropertyName("action")] string Action);
+
+    private sealed record SendMessageDraftPayload(
+        [property: JsonPropertyName("chat_id")] string ChatId,
+        [property: JsonPropertyName("message_thread_id")] long? MessageThreadId,
+        [property: JsonPropertyName("draft_id")] int DraftId,
+        [property: JsonPropertyName("text")] string Text);
 }

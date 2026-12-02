@@ -3,6 +3,9 @@ namespace Meshstead.Channels;
 /// <summary>Interactive button attached to an outbound channel message (e.g. approval Approve/Deny).</summary>
 public sealed record ChannelActionButton(string Label, string Data);
 
+/// <summary>Slash command definition synced to a channel's native command menu.</summary>
+public sealed record ChannelCommand(string Name, string Description);
+
 /// <summary>Channel-agnostic outbound message handed to an <see cref="IMessagingChannel"/> adapter.</summary>
 public sealed record ChannelOutboundMessage(
     Guid DeliveryId,
@@ -11,7 +14,10 @@ public sealed record ChannelOutboundMessage(
     string Body,
     string? Url = null,
     IReadOnlyList<ChannelActionButton>? Actions = null,
-    string? ReplyToExternalMessageId = null);
+    string? ReplyToExternalMessageId = null,
+    string? ExternalThreadId = null,
+    bool OmitHeader = false,
+    bool OmitUrl = false);
 
 /// <summary>Outcome returned by an <see cref="IMessagingChannel"/> after sending an outbound message.</summary>
 public sealed record ChannelOutboundResult(
@@ -37,7 +43,9 @@ public sealed record ChannelInboundMessage(
     string ExternalMessageId,
     string? ReplyToExternalMessageId,
     string Text,
-    DateTimeOffset ReceivedAt);
+    DateTimeOffset ReceivedAt,
+    string? TargetAgentId = null,
+    string? ExternalThreadId = null);
 
 /// <summary>Normalized inbound interactive action (button press) received from a channel adapter.</summary>
 public sealed record ChannelInboundAction(
@@ -47,4 +55,6 @@ public sealed record ChannelInboundAction(
     string ExternalSpaceId,
     string? ExternalMessageId,
     string ActionData,
-    DateTimeOffset ReceivedAt);
+    DateTimeOffset ReceivedAt,
+    string? TargetAgentId = null,
+    string? ExternalThreadId = null);

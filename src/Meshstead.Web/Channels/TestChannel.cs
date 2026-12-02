@@ -41,7 +41,13 @@ public static class TestChannelEndpoint
         CancellationToken ct)
     {
         var channel = channels.Find(channelId);
-        var active = await secretStore.TryGetActiveAsync(caller.OrgId, channelId, ct);
+        var active = await secretStore.TryResolveBotForDeliveryAsync(
+            caller.OrgId,
+            channelId,
+            account,
+            account.ActiveAgentId,
+            isPrivateRoom: true,
+            ct);
         if (channel is null || active is not { } cfg)
             return TypedResults.Problem(Refusals.Conflict("This channel is not enabled for your organization."));
 

@@ -25,17 +25,8 @@ public static class StopTurnEndpoint
     public static async Task<(IResult, OutgoingMessages)> Post(Guid threadId, Guid turnId, [NotBody] Room room, [NotBody] Person caller,
         IDocumentSession session, TimeProvider clock, CancellationToken ct)
     {
-        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
-        if (stream.Aggregate is not { Closed: false } thread) return (TypedResults.Problem(Refusals.NotFound()), []);
-        var turn = await session.LoadAsync<TurnRecord>(turnId, ct);
-        if (turn is not { Status: TurnStatus.Started or TurnStatus.AwaitingApproval } || turn.ThreadId != threadId || thread.StoppedTurns.Contains(turnId))
-            return (TypedResults.NoContent(), []);
-
-        stream.AppendOne(new TurnStopRequested(turnId, caller.Id, clock.GetUtcNow()));
-        // Sent only once this commits, through the outbox.
-        var cascade = new OutgoingMessages();
-        foreach (var pending in thread.PendingApprovals.Values.Where(p => p.TurnId == turnId))
-            cascade.Add(new ExpireApproval(threadId, turnId, pending.CallId, Approvals.StoppedReason));
+        var (found, _, cascade) = await ThreadStopping.StopTurnAsync(session, threadId, turnId, caller.Id, clock, ct);
+        if (!found) return (TypedResults.Problem(Refusals.NotFound()), []);
         return (TypedResults.NoContent(), cascade);
     }
 }

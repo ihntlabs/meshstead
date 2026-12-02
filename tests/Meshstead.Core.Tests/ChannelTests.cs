@@ -168,11 +168,31 @@ public class ChannelTests
 
         responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
-            Content = new StringContent("""{"ok":true,"result":{"id":123456789,"is_bot":true,"first_name":"Mesh Bot","username":"mesh_test_bot"}}""", Encoding.UTF8, "application/json"),
+            Content = new StringContent("""{"ok":true,"result":{"id":123456789,"is_bot":true,"first_name":"Mesh Bot","username":"mesh_test_bot","has_topics_enabled":true}}""", Encoding.UTF8, "application/json"),
         });
         responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
         {
             Content = new StringContent("""{"ok":true,"result":{"message_id":777}}""", Encoding.UTF8, "application/json"),
+        });
+        responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent("""{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities: Can't find end tag"}""", Encoding.UTF8, "application/json"),
+        });
+        responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true,"result":{"message_id":778}}""", Encoding.UTF8, "application/json"),
+        });
+        responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true,"result":{"message_thread_id":555,"name":"Bill"}}""", Encoding.UTF8, "application/json"),
+        });
+        responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true,"result":true}""", Encoding.UTF8, "application/json"),
+        });
+        responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"ok":true,"result":true}""", Encoding.UTF8, "application/json"),
         });
         responses.Enqueue(_ => new HttpResponseMessage(HttpStatusCode.Forbidden)
         {
@@ -202,36 +222,93 @@ public class ChannelTests
         ok.ShouldBeTrue();
         err.ShouldBeNull();
         bot!.Username.ShouldBe("mesh_test_bot");
+        bot.HasTopicsEnabled.ShouldBeTrue();
 
         var sent = await client.SendMessageAsync(
             secretToken,
             "777",
             "<b>Title</b>",
-            [new ChannelActionButton("Approve", "ap:g:abc")],
+            [new ChannelActionButton("Approve", "ap:g:abc"), new ChannelActionButton("Deny", "ap:d:abc"), new ChannelActionButton("More", "m")],
             "55",
+            "999",
             CancellationToken.None);
         sent.Outcome.ShouldBe(ChannelSendOutcome.Sent);
         sent.ExternalMessageId.ShouldBe("777");
         using (var doc = JsonDocument.Parse(capturedBodies[0]))
         {
             doc.RootElement.GetProperty("chat_id").GetString().ShouldBe("777");
+            doc.RootElement.GetProperty("message_thread_id").GetInt64().ShouldBe(999);
             doc.RootElement.GetProperty("reply_to_message_id").GetInt64().ShouldBe(55);
-            doc.RootElement.GetProperty("reply_markup").GetProperty("inline_keyboard")[0][0].GetProperty("callback_data").GetString().ShouldBe("ap:g:abc");
+            var kb = doc.RootElement.GetProperty("reply_markup").GetProperty("inline_keyboard");
+            kb.GetArrayLength().ShouldBe(2); // chunked 2 buttons per row
+            kb[0][0].GetProperty("callback_data").GetString().ShouldBe("ap:g:abc");
         }
 
-        var blocked = await client.SendMessageAsync(secretToken, "777", "hi", null, null, CancellationToken.None);
+        // Entity parse failure falls back cleanly to plain-text retry
+        var fallbackSent = await client.SendMessageAsync(secretToken, "777", "<b>broken", null, null, null, CancellationToken.None);
+        fallbackSent.Outcome.ShouldBe(ChannelSendOutcome.Sent);
+        fallbackSent.ExternalMessageId.ShouldBe("778");
+
+        var topicId = await client.CreateForumTopicAsync(secretToken, "777", "Bill", CancellationToken.None);
+        topicId.ShouldBe("555");
+
+        await client.SendMessageDraftAsync(secretToken, "777", 42, "Streaming...", "555", CancellationToken.None);
+        await client.SetMyCommandsAsync(secretToken, [new ChannelCommand("agents", "Switch agents")], CancellationToken.None);
+
+        var blocked = await client.SendMessageAsync(secretToken, "777", "hi", null, null, null, CancellationToken.None);
         blocked.Outcome.ShouldBe(ChannelSendOutcome.Unreachable);
 
-        var throttled = await client.SendMessageAsync(secretToken, "777", "hi", null, null, CancellationToken.None);
+        var throttled = await client.SendMessageAsync(secretToken, "777", "hi", null, null, null, CancellationToken.None);
         throttled.Outcome.ShouldBe(ChannelSendOutcome.TransientFailure);
 
-        var netFail = await client.SendMessageAsync(secretToken, "777", "hi", null, null, CancellationToken.None);
+        var netFail = await client.SendMessageAsync(secretToken, "777", "hi", null, null, null, CancellationToken.None);
         netFail.Outcome.ShouldBe(ChannelSendOutcome.TransientFailure);
         (netFail.Reason ?? "").ShouldNotContain(secretToken);
 
         var ex = await Should.ThrowAsync<ChannelTransientException>(
             () => client.GetUpdatesAsync(secretToken, 0, 10, CancellationToken.None));
         ex.Message.ShouldNotContain(secretToken);
+    }
+
+    [Fact]
+    public void telegram_formatter_renders_markdown_blocks_and_respects_chrome_flags()
+    {
+        var md = """
+            ### Heading
+
+            Hello **bold**, *italic*, ~~old~~, `inline <code/>`, and [Docs](https://example.com/a?x=1).
+            Bad [XSS](javascript:alert(1)) link stays plain text.
+
+            > Quoted line 1
+            > Quoted line 2
+
+            ```csharp
+            var x = "a < b & c";
+            ```
+            """;
+
+        var html = TelegramFormatter.MarkdownToHtml(md);
+        html.ShouldContain("<b>Heading</b>");
+        html.ShouldContain("<b>bold</b>");
+        html.ShouldContain("<i>italic</i>");
+        html.ShouldContain("<s>old</s>");
+        html.ShouldContain("<code>inline &lt;code/&gt;</code>");
+        html.ShouldContain("<a href=\"https://example.com/a?x=1\">Docs</a>");
+        html.ShouldNotContain("javascript:");
+        html.ShouldContain("<blockquote>Quoted line 1\nQuoted line 2</blockquote>");
+        html.ShouldContain("<pre><code class=\"language-csharp\">var x = &quot;a &lt; b &amp; c&quot;;</code></pre>");
+
+        var cleanChunks = TelegramFormatter.FormatChunks("Bill", "**Done!**", "https://meshstead.test/rooms/1", omitHeader: true, omitUrl: true);
+        cleanChunks.ShouldHaveSingleItem().ShouldBe("<b>Done!</b>");
+
+        var msgWithThread = new TelegramUpdate(
+            200,
+            Message: new TelegramMessage(
+                50, 1700000000, new TelegramChat(777, "private"), new TelegramUser(777, false, "Jeff"),
+                Text: "In topic", MessageThreadId: 888));
+        TelegramUpdateParser.TryParseMessage(msgWithThread, DateTimeOffset.UtcNow, out var parsed, targetAgentId: "bill").ShouldBeTrue();
+        parsed!.ExternalThreadId.ShouldBe("888");
+        parsed.TargetAgentId.ShouldBe("bill");
     }
 
     private sealed class ScriptedHttpHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> respond)

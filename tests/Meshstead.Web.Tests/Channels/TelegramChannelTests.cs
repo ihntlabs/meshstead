@@ -266,7 +266,8 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
         await Sink.HandleMessageAsync(
             new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "c2", null, "/agents", f.Clock.GetUtcNow()),
             CancellationToken.None);
-        f.Telegram.Sent[^1].HtmlText.ShouldContain("Ada [ada]");
+        f.Telegram.Sent[^1].Buttons.ShouldNotBeNull();
+        f.Telegram.Sent[^1].Buttons!.ShouldContain(b => b.Label == "Ada" && b.Data == "ag:ada");
 
         // Switch agent via /use ada
         await Sink.HandleMessageAsync(
@@ -487,5 +488,167 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             CancellationToken.None);
         f.Telegram.Callbacks.Last().Text.ShouldBe("Expired or unavailable");
         f.Telegram.Edited.ShouldHaveSingleItem().HtmlText.ShouldContain("Expired");
+    }
+
+    [Fact]
+    public async Task onboarding_switchers_rooms_mentions_status_stop_topics_streaming_and_agent_bots_work_end_to_end()
+    {
+        var fam = await f.FamilyAsync();
+        await f.CreateAgentAsync(fam.Jeff, id: "ada", displayName: "Ada", provider: "fake", tools: ["danger_tool"]);
+
+        // Configure org bot with Threaded Mode enabled (has_topics_enabled = true)
+        f.Telegram.ScriptGetMe(BotToken, ok: true, new TelegramBotInfo("999000111", "meshstead_test_bot", "Meshstead Bot", HasTopicsEnabled: true));
+        await ConfigureTelegramAsync(fam.Jeff, BotToken, enabled: true);
+
+        // Link Jeff -> since org has >1 agents (Jules + Ada), welcome message offers tappable inline buttons!
+        var code = await IssueCodeAsync(fam.Jeff);
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "link-1", null, $"/start {code.Code.Replace("-", "")}", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        var welcome = f.Telegram.Sent.Last();
+        welcome.Buttons.ShouldNotBeNull();
+        welcome.Buttons!.Select(b => b.Data).ShouldContain("ag:ada");
+        welcome.Buttons!.Select(b => b.Data).ShouldContain("ag:jules");
+
+        // Tapping [Ada] button switches active agent cleanly
+        await Sink.HandleActionAsync(
+            new ChannelInboundAction(TelegramChannel.Id, "cb-ag", "7001", "7001", welcome.MessageId, "ag:ada", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Callbacks.Last().Text.ShouldBe("Switched to Ada");
+        f.Telegram.Edited.Last().HtmlText.ShouldContain("Talking to Ada");
+
+        // /status shows Ada + Switch/New buttons
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "st-1", null, "/status", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        var statusMsg = f.Telegram.Sent.Last();
+        statusMsg.HtmlText.ShouldContain("Ada");
+        statusMsg.Buttons!.Select(b => b.Data).ShouldBe(["cmd:agents", "cmd:new"]);
+
+        // Test PUT /api/me/channels/telegram/default-agent -> switch to Jules, verify GET /api/me/channels reflects it
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { agentId = "jules" }).ToUrl("/api/me/channels/telegram/default-agent");
+            s.StatusCodeShouldBe(204);
+        });
+        var channelsList = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/me/channels");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<List<MyChannelView>>();
+        var tgView = channelsList!.ShouldHaveSingleItem();
+        tgView.ThreadedMode.ShouldBeTrue();
+        tgView.ActiveAgentId.ShouldBe("jules");
+
+        // Smart @ada routing in flat DM switches straight to Ada AND streams via sendMessageDraft AND auto-creates topic on outbound!
+        f.Telegram.Reset();
+        f.Model.Script(new FakeStep(Text: "**Ada report:** everything looks great."));
+        await ReceiveDmAsync("7001", "dm-mention-1", "@ada check status");
+
+        // Streaming draft sent during turn
+        f.Telegram.Drafts.ShouldContain(d => d.ChatId == "7001" && d.Text.Contains("Ada report"));
+        // Topic auto-created for Ada and outbound reply delivered cleanly into that topic (omitting redundant header/url)
+        var adaTopic = f.Telegram.CreatedTopics.ShouldHaveSingleItem();
+        adaTopic.Name.ShouldBe("Ada");
+        var adaReply = f.Telegram.Sent.ShouldHaveSingleItem();
+        adaReply.MessageThreadId.ShouldBe(adaTopic.MessageThreadId);
+        adaReply.HtmlText.ShouldBe("<b>Ada report:</b> everything looks great.");
+        adaReply.HtmlText.ShouldNotContain("Open in Meshstead");
+
+        // Inbound inside that topic routes back to Ada's topic thread even if org default switches to Jules!
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { agentId = "jules" }).ToUrl("/api/me/channels/telegram/default-agent");
+            s.StatusCodeShouldBe(204);
+        });
+        f.Model.Script(new FakeStep(Text: "Still in Ada topic."));
+        var insideTopic = new ChannelInboundMessage(
+            TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "dm-topic-1", null, "follow up inside topic", f.Clock.GetUtcNow(),
+            ExternalThreadId: adaTopic.MessageThreadId);
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ => await Sink.HandleMessageAsync(insideTopic, CancellationToken.None)));
+        f.Telegram.Sent.Last().MessageThreadId.ShouldBe(adaTopic.MessageThreadId);
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Still in Ada topic.");
+
+        // /stop cancels a parked turn awaiting approval inside Ada's topic!
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c-stop-1", "danger_tool", "{}")]));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleMessageAsync(insideTopic with { ExternalMessageId = "dm-topic-2", Text = "run danger tool" }, CancellationToken.None)));
+
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleMessageAsync(insideTopic with { ExternalMessageId = "dm-topic-stop", Text = "/stop" }, CancellationToken.None)));
+        f.Telegram.Sent.Last().HtmlText.ShouldContain("Stopped the active turn");
+
+        // /rooms + tapping [Family] switches active room to shared room!
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "rm-cmd", null, "/rooms", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        var roomsPicker = f.Telegram.Sent.Last();
+        var famBtn = roomsPicker.Buttons!.Single(b => b.Label.Contains("Family"));
+        await Sink.HandleActionAsync(
+            new ChannelInboundAction(TelegramChannel.Id, "cb-rm", "7001", "7001", roomsPicker.MessageId, famBtn.Data, f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Telegram.Callbacks.Last().Text!.ShouldContain("Switched to Family");
+
+        // --- Phase 2: Dedicated per-agent Telegram bot for Ada ---
+        // Duplicate BotId collision is rejected with 409 Conflict
+        f.Telegram.ScriptGetMe(SecondBotToken, ok: true, new TelegramBotInfo("999000111", "dup_bot", "Dup"));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = true, botToken = SecondBotToken }).ToUrl("/api/admin/channels/telegram/agents/ada");
+            s.StatusCodeShouldBe(409);
+        });
+
+        // Valid unique BotId succeeds for Ada
+        f.Telegram.ScriptGetMe(SecondBotToken, ok: true, new TelegramBotInfo("888000222", "ada_agent_bot", "Ada Bot"));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = true, botToken = SecondBotToken }).ToUrl("/api/admin/channels/telegram/agents/ada");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var adminView = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/admin/channels/telegram");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<TelegramAdminView>();
+        adminView!.AgentBots.Single(b => b.AgentId == "ada").BotHandle.ShouldBe("ada_agent_bot");
+
+        // Already-linked Jeff taps /start on @ada_agent_bot -> recognized immediately with ZERO extra link code!
+        f.Telegram.Reset();
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "ab-start", null, "/start", f.Clock.GetUtcNow(), TargetAgentId: "ada"),
+            CancellationToken.None);
+        var greet = f.Telegram.Sent.ShouldHaveSingleItem();
+        greet.Token.ShouldBe(SecondBotToken);
+        greet.HtmlText.ShouldContain("talking directly with Ada");
+
+        // Message to @ada_agent_bot runs turn in Ada's private room and replies using SecondBotToken with clean chrome!
+        f.Model.Script(new FakeStep(Text: "Reply on Ada's own bot."));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleMessageAsync(
+                    new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "ab-1", null, "hi Ada", f.Clock.GetUtcNow(), TargetAgentId: "ada"),
+                    CancellationToken.None)));
+
+        var dedicatedReply = f.Telegram.Sent.Last();
+        dedicatedReply.Token.ShouldBe(SecondBotToken);
+        dedicatedReply.HtmlText.ShouldBe("Reply on Ada&#39;s own bot.");
+
+        // DELETE agent bot removes config cleanly
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Delete.Url("/api/admin/channels/telegram/agents/ada");
+            s.StatusCodeShouldBe(204);
+        });
     }
 }

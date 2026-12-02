@@ -16,6 +16,8 @@ public sealed class ChannelAccount
     public string? ActiveAgentId { get; set; }
     public Guid? ActiveRoomId { get; set; }
     public Guid? ActiveThreadId { get; set; }
+    public List<string> ActivatedAgentBots { get; set; } = [];
+    public Dictionary<string, Guid> AgentActiveThreads { get; set; } = [];
     public Guid? LastInboundThreadId { get; set; }
     public DateTimeOffset? LastInboundAt { get; set; }
     public DateTimeOffset LinkedAt { get; set; }

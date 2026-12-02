@@ -2,14 +2,15 @@ using System.Text.Json.Serialization;
 
 namespace Meshstead.Channels.Telegram;
 
-public sealed record TelegramBotInfo(string BotId, string Username, string DisplayName);
+public sealed record TelegramBotInfo(string BotId, string Username, string DisplayName, bool HasTopicsEnabled = false);
 
 public sealed record TelegramUser(
     [property: JsonPropertyName("id")] long Id,
     [property: JsonPropertyName("is_bot")] bool IsBot = false,
     [property: JsonPropertyName("first_name")] string? FirstName = null,
     [property: JsonPropertyName("last_name")] string? LastName = null,
-    [property: JsonPropertyName("username")] string? Username = null);
+    [property: JsonPropertyName("username")] string? Username = null,
+    [property: JsonPropertyName("has_topics_enabled")] bool HasTopicsEnabled = false);
 
 public sealed record TelegramChat(
     [property: JsonPropertyName("id")] long Id,
@@ -25,7 +26,8 @@ public sealed record TelegramMessage(
     [property: JsonPropertyName("from")] TelegramUser? From = null,
     [property: JsonPropertyName("text")] string? Text = null,
     [property: JsonPropertyName("caption")] string? Caption = null,
-    [property: JsonPropertyName("reply_to_message")] TelegramReplyMessage? ReplyToMessage = null);
+    [property: JsonPropertyName("reply_to_message")] TelegramReplyMessage? ReplyToMessage = null,
+    [property: JsonPropertyName("message_thread_id")] long? MessageThreadId = null);
 
 public sealed record TelegramCallbackQuery(
     [property: JsonPropertyName("id")] string Id,

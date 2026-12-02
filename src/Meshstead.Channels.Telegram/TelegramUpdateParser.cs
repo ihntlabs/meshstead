@@ -5,7 +5,11 @@ namespace Meshstead.Channels.Telegram;
 /// <summary>Converts raw Telegram updates into channel-agnostic inbound messages or actions.</summary>
 public static class TelegramUpdateParser
 {
-    public static bool TryParseMessage(TelegramUpdate update, DateTimeOffset now, out ChannelInboundMessage? message)
+    public static bool TryParseMessage(
+        TelegramUpdate update,
+        DateTimeOffset now,
+        out ChannelInboundMessage? message,
+        string? targetAgentId = null)
     {
         message = null;
         var msg = update.Message;
@@ -18,6 +22,9 @@ public static class TelegramUpdateParser
         var replyTo = msg.ReplyToMessage is { MessageId: > 0 } reply
             ? reply.MessageId.ToString(CultureInfo.InvariantCulture)
             : null;
+        var threadId = msg.MessageThreadId is { } tid and > 0
+            ? tid.ToString(CultureInfo.InvariantCulture)
+            : null;
 
         message = new ChannelInboundMessage(
             TelegramChannel.Id,
@@ -28,11 +35,17 @@ public static class TelegramUpdateParser
             msg.MessageId.ToString(CultureInfo.InvariantCulture),
             replyTo,
             text.Trim(),
-            receivedAt);
+            receivedAt,
+            targetAgentId,
+            threadId);
         return true;
     }
 
-    public static bool TryParseAction(TelegramUpdate update, DateTimeOffset now, out ChannelInboundAction? action)
+    public static bool TryParseAction(
+        TelegramUpdate update,
+        DateTimeOffset now,
+        out ChannelInboundAction? action,
+        string? targetAgentId = null)
     {
         action = null;
         var cb = update.CallbackQuery;
@@ -45,6 +58,9 @@ public static class TelegramUpdateParser
         var messageId = cb.Message is { MessageId: > 0 } m
             ? m.MessageId.ToString(CultureInfo.InvariantCulture)
             : null;
+        var threadId = cb.Message?.MessageThreadId is { } tid and > 0
+            ? tid.ToString(CultureInfo.InvariantCulture)
+            : null;
         var receivedAt = cb.Message is { Date: > 0 } dated
             ? DateTimeOffset.FromUnixTimeSeconds(dated.Date)
             : now;
@@ -56,7 +72,9 @@ public static class TelegramUpdateParser
             spaceId,
             messageId,
             cb.Data,
-            receivedAt);
+            receivedAt,
+            targetAgentId,
+            threadId);
         return true;
     }
 

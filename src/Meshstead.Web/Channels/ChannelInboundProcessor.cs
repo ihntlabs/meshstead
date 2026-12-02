@@ -1,4 +1,3 @@
-using JasperFx;
 using Marten;
 using Meshstead.Addressing;
 using Meshstead.Agents;
@@ -13,13 +12,13 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wolverine;
 using Wolverine.Marten;
+using JasperFx;
 
 namespace Meshstead.Web.Channels;
 
 /// <summary>
-/// Core sink processing normalized inbound messages and button interactions from any messaging channel.
-/// Enforces sender identity binding (via one-time link codes), slash commands, swipe-to-reply routing,
-/// transactional thread posting, and approval button decisions.
+/// Core sink processing normalized inbound messages and interactive callbacks across both
+/// the org-wide bot and optional dedicated per-agent bots.
 /// </summary>
 public sealed class ChannelInboundProcessor(
     IDocumentStore store,
@@ -42,11 +41,16 @@ public sealed class ChannelInboundProcessor(
         if (channel is null)
             return;
 
-        var activeConfigs = await secretStore.ListActiveAsync(msg.ChannelId, ct);
+        var activeConfigs = (await secretStore.ListActiveAsync(msg.ChannelId, ct))
+            .Where(c => string.Equals(c.Config.AgentId, msg.TargetAgentId, StringComparison.Ordinal))
+            .ToList();
         if (activeConfigs.Count == 0)
             return;
 
-        var linkId = ChannelIds.MessageLinkId(msg.ChannelId, msg.ExternalSpaceId, msg.ExternalMessageId);
+        var isDedicatedBot = !string.IsNullOrEmpty(msg.TargetAgentId);
+        var defaultBot = activeConfigs[0];
+        var spaceKey = isDedicatedBot ? $"{defaultBot.Config.BotKey}:{msg.ExternalSpaceId}" : msg.ExternalSpaceId;
+        var linkId = ChannelIds.MessageLinkId(msg.ChannelId, spaceKey, msg.ExternalMessageId);
         var accountId = ChannelIds.AccountId(msg.ChannelId, msg.ExternalUserId);
 
         await using var readSession = store.QuerySession();
@@ -59,20 +63,20 @@ public sealed class ChannelInboundProcessor(
             return;
 
         var account = await existingAccountTask;
-        var defaultSecret = PickSecret(activeConfigs, account?.OrgId);
+        var fallbackBot = PickBot(activeConfigs, account?.OrgId);
 
-        // 1. Check for link code redemption (/start <code>, /link <code>, or bare code if unlinked).
+        // 1. One-time link code redemption (/start <code>, /link <code>, or bare code if unlinked).
         if (ChannelLinkCodeFormat.TryExtractCommandCode(msg.Text, out var codeToken)
             || (account is null && ChannelLinkCodeFormat.TryExtractBareCode(msg.Text, out codeToken)))
         {
-            await RedeemLinkCodeAsync(msg, channel, activeConfigs, defaultSecret, account, codeToken, ct);
+            await RedeemLinkCodeAsync(msg, channel, activeConfigs, fallbackBot.Secret, account, codeToken, ct);
             return;
         }
 
         // 2. Unlinked senders receive a polite neutral message without leaking org/agent details.
         if (account is null)
         {
-            await SendReplyTextAsync(channel, defaultSecret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, fallbackBot.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "This account is not linked to Meshstead. Open Settings -> Notifications in Meshstead to get a link code, then send /link YOUR-CODE here.",
                 msg.ExternalMessageId, ct);
             return;
@@ -86,33 +90,69 @@ public sealed class ChannelInboundProcessor(
         if (person is null || person.OrgId != account.OrgId)
             return;
 
-        // 3. Handle slash commands from linked users.
+        // Auto-activate per-agent bot access for already-linked users on first /start or message.
+        if (isDedicatedBot && !account.ActivatedAgentBots.Contains(msg.TargetAgentId!, StringComparer.Ordinal))
+        {
+            await using var activateSession = store.LightweightSession();
+            var tracked = await activateSession.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
+            if (!tracked.ActivatedAgentBots.Contains(msg.TargetAgentId!, StringComparer.Ordinal))
+                tracked.ActivatedAgentBots.Add(msg.TargetAgentId!);
+            tracked.ExternalSpaceId = msg.ExternalSpaceId;
+            if (!string.IsNullOrWhiteSpace(msg.ExternalUserDisplay))
+                tracked.ExternalDisplay = msg.ExternalUserDisplay;
+            activateSession.Store(tracked);
+            await activateSession.SaveChangesAsync(ct);
+            account = tracked;
+        }
+
+        // 3. Slash commands.
         if (msg.Text.StartsWith('/'))
         {
-            await HandleCommandAsync(msg, channel, active.Secret, account, person, ct);
+            await HandleCommandAsync(msg, channel, active.Config, active.Secret, account, person, ct);
             return;
         }
 
-        // 4. Resolve target room + thread (explicit reply target first, else active conversation/agent).
-        var target = await ResolveTargetConversationAsync(msg, channel, active.Secret, account, person, ct);
+        // 4. Resolve target room + thread (+ optional topic binding).
+        var target = await ResolveTargetConversationAsync(msg, channel, active.Config, active.Secret, account, person, ct);
         if (target is null)
             return;
 
-        var (room, threadId, agentId) = target.Value;
+        var (room, threadId, agentId, topicLink, switchedAgentId) = target.Value;
         var now = clock.GetUtcNow();
 
         // 5. Commit inbound link, account conversation window, and MessagePosted + RunTurn/BroadcastMessage atomically.
         var queuedTurns = 0;
         var committed = await CommitThreadPostAsync(async (session, outbox) =>
         {
-            // Re-load account for store update.
             var trackedAccount = await session.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
             trackedAccount.ExternalSpaceId = msg.ExternalSpaceId;
             if (!string.IsNullOrWhiteSpace(msg.ExternalUserDisplay))
                 trackedAccount.ExternalDisplay = msg.ExternalUserDisplay;
-            trackedAccount.ActiveAgentId = agentId ?? trackedAccount.ActiveAgentId;
-            trackedAccount.ActiveRoomId = room.Id;
-            trackedAccount.ActiveThreadId = threadId;
+
+            if (isDedicatedBot)
+            {
+                if (!trackedAccount.ActivatedAgentBots.Contains(msg.TargetAgentId!, StringComparer.Ordinal))
+                    trackedAccount.ActivatedAgentBots.Add(msg.TargetAgentId!);
+                trackedAccount.AgentActiveThreads[msg.TargetAgentId!] = threadId;
+            }
+            else if (topicLink is not null)
+            {
+                topicLink.ActiveThreadId = threadId;
+                session.Store(topicLink);
+            }
+            else
+            {
+                if (!string.IsNullOrEmpty(switchedAgentId))
+                    trackedAccount.ActiveAgentId = switchedAgentId;
+                else if (agentId is not null && string.IsNullOrEmpty(trackedAccount.ActiveAgentId))
+                    trackedAccount.ActiveAgentId = agentId;
+
+                trackedAccount.ActiveRoomId = room.Id;
+                trackedAccount.ActiveThreadId = threadId;
+                if (room.Kind == RoomKind.Private && !string.IsNullOrEmpty(agentId))
+                    trackedAccount.AgentActiveThreads[agentId] = threadId;
+            }
+
             trackedAccount.LastInboundThreadId = threadId;
             trackedAccount.LastInboundAt = now;
             session.Store(trackedAccount);
@@ -146,7 +186,7 @@ public sealed class ChannelInboundProcessor(
 
         if (!committed)
         {
-            await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That conversation is no longer open. Send /new to start a fresh one.",
                 msg.ExternalMessageId, ct);
             return;
@@ -156,7 +196,7 @@ public sealed class ChannelInboundProcessor(
         {
             try
             {
-                await channel.SendTypingAsync(active.Secret, msg.ExternalSpaceId, ct);
+                await channel.SendTypingAsync(active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId ?? topicLink?.ExternalThreadId, ct);
             }
             catch (Exception ex)
             {
@@ -171,18 +211,20 @@ public sealed class ChannelInboundProcessor(
         if (channel is null)
             return;
 
-        var activeConfigs = await secretStore.ListActiveAsync(action.ChannelId, ct);
+        var activeConfigs = (await secretStore.ListActiveAsync(action.ChannelId, ct))
+            .Where(c => string.Equals(c.Config.AgentId, action.TargetAgentId, StringComparison.Ordinal))
+            .ToList();
         if (activeConfigs.Count == 0)
             return;
 
         var accountId = ChannelIds.AccountId(action.ChannelId, action.ExternalUserId);
         await using var q = store.QuerySession();
         var account = await q.LoadAsync<ChannelAccount>(accountId, ct);
-        var defaultSecret = PickSecret(activeConfigs, account?.OrgId);
+        var fallbackBot = PickBot(activeConfigs, account?.OrgId);
 
         if (account is null)
         {
-            await channel.AnswerInteractionAsync(defaultSecret, action.InteractionId, "Account not linked.", ct);
+            await channel.AnswerInteractionAsync(fallbackBot.Secret, action.InteractionId, "Account not linked.", ct);
             return;
         }
 
@@ -190,6 +232,50 @@ public sealed class ChannelInboundProcessor(
         if (active == default)
             return;
 
+        var person = await q.LoadAsync<Person>(account.PersonId, ct);
+        if (person is null || person.OrgId != account.OrgId)
+        {
+            await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Account unavailable.", ct);
+            return;
+        }
+
+        // Interactive picker / command callbacks
+        if (action.ActionData.StartsWith("ag:", StringComparison.Ordinal))
+        {
+            var requestedAgentId = action.ActionData[3..];
+            await HandleAgentSwitchActionAsync(action, channel, active.Config, active.Secret, account, person, requestedAgentId, ct);
+            return;
+        }
+
+        if (action.ActionData.StartsWith("rm:", StringComparison.Ordinal))
+        {
+            var rawRoomId = action.ActionData[3..];
+            await HandleRoomSwitchActionAsync(action, channel, active.Config, active.Secret, account, person, rawRoomId, ct);
+            return;
+        }
+
+        if (action.ActionData == "cmd:new")
+        {
+            await ResetActiveThreadForScopeAsync(account, active.Config, action.TargetAgentId, action.ExternalThreadId, action.ExternalSpaceId, ct);
+            await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Started fresh", ct);
+            if (action.ExternalMessageId is not null)
+            {
+                await channel.UpdateAsync(
+                    active.Secret,
+                    new ChannelMessageUpdate(action.ExternalSpaceId, action.ExternalMessageId, "Ready for a new conversation. Send your next message to start it.", ClearActions: true),
+                    ct);
+            }
+            return;
+        }
+
+        if (action.ActionData == "cmd:agents")
+        {
+            await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, null, ct);
+            await SendAgentPickerAsync(channel, active.Secret, action.ExternalSpaceId, action.ExternalThreadId, account, null, ct);
+            return;
+        }
+
+        // Approval card callbacks (ap:g:<token> / ap:d:<token>)
         if (!ChannelApprovalAction.TryParseCallback(action.ActionData, out var grant, out var token))
         {
             await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Unknown action.", ct);
@@ -197,17 +283,12 @@ public sealed class ChannelInboundProcessor(
         }
 
         var approvalAction = await q.LoadAsync<ChannelApprovalAction>(token, ct);
-        var person = await q.LoadAsync<Person>(account.PersonId, ct);
-        if (approvalAction is null
-            || person is null
-            || approvalAction.PersonId != person.Id
-            || approvalAction.OrgId != account.OrgId)
+        if (approvalAction is null || approvalAction.PersonId != person.Id || approvalAction.OrgId != account.OrgId)
         {
             await channel.AnswerInteractionAsync(active.Secret, action.InteractionId, "Approval not found.", ct);
             return;
         }
 
-        var decisionLogger = logger;
         var result = await ApprovalDecisions.DecideAsync(
             grant,
             approvalAction.ThreadId,
@@ -219,7 +300,7 @@ public sealed class ChannelInboundProcessor(
             notifier,
             turnSettings,
             clock,
-            decisionLogger,
+            logger,
             ct,
             ApprovalMode.Once);
 
@@ -253,6 +334,99 @@ public sealed class ChannelInboundProcessor(
         }
     }
 
+    private async Task HandleAgentSwitchActionAsync(
+        ChannelInboundAction action,
+        IMessagingChannel channel,
+        ChannelConfig cfg,
+        string secret,
+        ChannelAccount account,
+        Person person,
+        string requestedAgentId,
+        CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var agent = await session.LoadAsync<AgentDefinition>(requestedAgentId, ct);
+        if (agent is null || agent.OrgId != account.OrgId)
+        {
+            await channel.AnswerInteractionAsync(secret, action.InteractionId, "Agent not found.", ct);
+            return;
+        }
+
+        var room = await EnsurePrivateRoomAsync(session, person, agent, ct);
+        var tracked = await session.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
+        tracked.ActiveAgentId = agent.Id;
+        tracked.ActiveRoomId = room.Id;
+
+        Guid? resumeThreadId = null;
+        if (tracked.AgentActiveThreads.TryGetValue(agent.Id, out var prevThreadId))
+        {
+            var prevThread = await session.LoadAsync<ConversationThread>(prevThreadId, ct);
+            if (prevThread is { Closed: false } && prevThread.RoomId == room.Id)
+                resumeThreadId = prevThread.Id;
+        }
+        tracked.ActiveThreadId = resumeThreadId;
+        session.Store(tracked);
+        await session.SaveChangesAsync(ct);
+
+        await channel.AnswerInteractionAsync(secret, action.InteractionId, $"Switched to {agent.DisplayName}", ct);
+        if (action.ExternalMessageId is not null)
+        {
+            await channel.UpdateAsync(
+                secret,
+                new ChannelMessageUpdate(action.ExternalSpaceId, action.ExternalMessageId, $"✓ Talking to {agent.DisplayName}.", ClearActions: true),
+                ct);
+        }
+    }
+
+    private async Task HandleRoomSwitchActionAsync(
+        ChannelInboundAction action,
+        IMessagingChannel channel,
+        ChannelConfig cfg,
+        string secret,
+        ChannelAccount account,
+        Person person,
+        string rawRoomId,
+        CancellationToken ct)
+    {
+        if (!Guid.TryParse(rawRoomId, out var roomId))
+        {
+            await channel.AnswerInteractionAsync(secret, action.InteractionId, "Room not found.", ct);
+            return;
+        }
+
+        await using var session = store.LightweightSession();
+        var room = await session.LoadAsync<Room>(roomId, ct);
+        if (room is null || room.OrgId != account.OrgId || room.Gone || room.Archived || !room.People.Contains(person.Id))
+        {
+            await channel.AnswerInteractionAsync(secret, action.InteractionId, "Room unavailable.", ct);
+            return;
+        }
+
+        var latestThread = await session.Query<ConversationThread>()
+            .Where(t => t.RoomId == room.Id && t.ClosedAt == null)
+            .OrderByDescending(t => t.StartedAt)
+            .FirstOrDefaultAsync(ct);
+
+        var tracked = await session.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
+        tracked.ActiveRoomId = room.Id;
+        tracked.ActiveThreadId = latestThread?.Id;
+        session.Store(tracked);
+        await session.SaveChangesAsync(ct);
+
+        await channel.AnswerInteractionAsync(secret, action.InteractionId, $"Switched to {room.Name}", ct);
+        if (action.ExternalMessageId is not null)
+        {
+            await channel.UpdateAsync(
+                secret,
+                new ChannelMessageUpdate(
+                    action.ExternalSpaceId,
+                    action.ExternalMessageId,
+                    $"✓ Now in shared room {room.Name}. Mention an agent (e.g. @jules) to ask them.",
+                    ClearActions: true),
+                ct);
+        }
+    }
+
     private async Task RedeemLinkCodeAsync(
         ChannelInboundMessage msg,
         IMessagingChannel channel,
@@ -269,7 +443,7 @@ public sealed class ChannelInboundProcessor(
 
         if (linkCode is null || linkCode.ChannelId != msg.ChannelId || !linkCode.IsUsableAt(now))
         {
-            await SendReplyTextAsync(channel, fallbackSecret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, fallbackSecret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That link code is invalid or expired. Generate a fresh code in Settings -> Notifications.",
                 msg.ExternalMessageId, ct);
             return;
@@ -281,7 +455,7 @@ public sealed class ChannelInboundProcessor(
         var person = await session.LoadAsync<Person>(linkCode.PersonId, ct);
         if (person is null || person.OrgId != linkCode.OrgId)
         {
-            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That link code is no longer valid.",
                 msg.ExternalMessageId, ct);
             return;
@@ -289,7 +463,7 @@ public sealed class ChannelInboundProcessor(
 
         if (existingAccount is not null && existingAccount.PersonId != person.Id)
         {
-            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "This external account is already linked to another person in Meshstead. Unlink it first.",
                 msg.ExternalMessageId, ct);
             return;
@@ -316,6 +490,20 @@ public sealed class ChannelInboundProcessor(
         account.ExternalSpaceId = msg.ExternalSpaceId;
         account.ExternalDisplay = msg.ExternalUserDisplay ?? account.ExternalDisplay;
         account.DeliveryEnabled = true;
+        if (!string.IsNullOrEmpty(msg.TargetAgentId) && !account.ActivatedAgentBots.Contains(msg.TargetAgentId, StringComparer.Ordinal))
+            account.ActivatedAgentBots.Add(msg.TargetAgentId);
+
+        var agents = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == linkCode.OrgId)
+            .OrderBy(a => a.DisplayName)
+            .ToListAsync(ct);
+
+        if (agents.Count == 1 && string.IsNullOrEmpty(account.ActiveAgentId))
+        {
+            var soleRoom = await EnsurePrivateRoomAsync(session, person, agents[0], ct);
+            account.ActiveAgentId = agents[0].Id;
+            account.ActiveRoomId = soleRoom.Id;
+        }
 
         linkCode.UsedAt = now;
         session.Store(linkCode);
@@ -327,20 +515,54 @@ public sealed class ChannelInboundProcessor(
         }
         catch (ConcurrencyException)
         {
-            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "That link code was already used. Generate a new code if needed.",
                 msg.ExternalMessageId, ct);
             return;
         }
 
-        await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
-            $"Linked to Meshstead as {person.DisplayName}. Messages you send here will go to your assistant. Send /help for commands.",
-            msg.ExternalMessageId, ct);
+        if (!string.IsNullOrEmpty(msg.TargetAgentId))
+        {
+            var targetAgent = agents.FirstOrDefault(a => a.Id == msg.TargetAgentId);
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                $"Linked to Meshstead as {person.DisplayName}. You're talking with {targetAgent?.DisplayName ?? msg.TargetAgentId}. Send /help for commands.",
+                msg.ExternalMessageId, ct);
+            return;
+        }
+
+        if (agents.Count > 1)
+        {
+            var buttons = agents.Select(a => new ChannelActionButton(a.DisplayName, $"ag:{a.Id}")).ToList();
+            await channel.SendAsync(
+                secret,
+                new ChannelOutboundMessage(
+                    Guid.NewGuid(),
+                    msg.ExternalSpaceId,
+                    "Meshstead",
+                    $"Linked to Meshstead as {person.DisplayName}.\n\nChoose an agent below to start chatting (you can switch anytime with /agents or @name):",
+                    Actions: buttons,
+                    ReplyToExternalMessageId: msg.ExternalMessageId,
+                    ExternalThreadId: msg.ExternalThreadId),
+                ct);
+        }
+        else if (agents.Count == 1)
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                $"Linked to Meshstead as {person.DisplayName}. Connected to {agents[0].DisplayName} — type a message or send /help for commands.",
+                msg.ExternalMessageId, ct);
+        }
+        else
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                $"Linked to Meshstead as {person.DisplayName}. Send /help for commands.",
+                msg.ExternalMessageId, ct);
+        }
     }
 
     private async Task HandleCommandAsync(
         ChannelInboundMessage msg,
         IMessagingChannel channel,
+        ChannelConfig cfg,
         string secret,
         ChannelAccount account,
         Person person,
@@ -350,52 +572,60 @@ public sealed class ChannelInboundProcessor(
         var parts = trimmed.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var command = parts[0].Split('@')[0].ToLowerInvariant();
         var argument = parts.Length > 1 ? parts[1].Trim() : "";
+        var isDedicatedBot = !string.IsNullOrEmpty(msg.TargetAgentId);
 
         switch (command)
         {
-            case "/help":
-            case "/start":
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead Commands",
-                    "/agents — list available agents\n" +
-                    "/use <agent> — switch active agent and start fresh\n" +
-                    "/new — start a new conversation thread\n" +
-                    "/unlink — disconnect this Telegram account\n\n" +
-                    "Tip: swipe/reply to any bot message to continue that exact thread.",
-                    msg.ExternalMessageId, ct);
-                break;
-
-            case "/agents":
+            case "/start" when isDedicatedBot:
             {
                 await using var q = store.QuerySession();
-                var agents = await q.Query<AgentDefinition>()
-                    .Where(a => a.OrgId == account.OrgId)
-                    .OrderBy(a => a.Id)
-                    .ToListAsync(ct);
-
-                if (agents.Count == 0)
-                {
-                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Agents",
-                        "No agents are set up in Meshstead yet.", msg.ExternalMessageId, ct);
-                    return;
-                }
-
-                var lines = agents.Select(a =>
-                {
-                    var marker = string.Equals(a.Id, account.ActiveAgentId, StringComparison.Ordinal) ? " (active)" : "";
-                    return $"- {a.DisplayName} [{a.Id}]{marker}";
-                });
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Agents",
-                    string.Join('\n', lines), msg.ExternalMessageId, ct);
+                var agent = await q.LoadAsync<AgentDefinition>(msg.TargetAgentId!, ct);
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                    $"Hi {person.DisplayName}! You're talking directly with {agent?.DisplayName ?? msg.TargetAgentId}. Send /new for a fresh conversation or /help for commands.",
+                    msg.ExternalMessageId, ct);
                 break;
             }
 
-            case "/use":
-            case "/agent":
+            case "/help":
+            case "/start":
+                if (isDedicatedBot)
+                {
+                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Commands",
+                        "/new — start a new conversation thread\n" +
+                        "/status — show current thread status\n" +
+                        "/stop — stop an active turn\n" +
+                        "/help — show this menu",
+                        msg.ExternalMessageId, ct);
+                }
+                else
+                {
+                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead Commands",
+                        "/agents — pick or view active agent\n" +
+                        "/rooms — switch to a shared room\n" +
+                        "/use <agent> — switch active agent by name\n" +
+                        "/new — start a new conversation thread\n" +
+                        "/status — show active agent, room, and thread\n" +
+                        "/stop — stop the running turn\n" +
+                        "/unlink — disconnect this Telegram account\n\n" +
+                        "Tips: Start a DM with @agent (like @jules check status) to message them right away, or swipe/reply to any bot message to continue that exact thread.",
+                        msg.ExternalMessageId, ct);
+                }
+                break;
+
+            case "/agents" when !isDedicatedBot:
+                await SendAgentPickerAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, account, msg.ExternalMessageId, ct);
+                break;
+
+            case "/rooms" when !isDedicatedBot:
+                await SendRoomPickerAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, account, msg.ExternalMessageId, ct);
+                break;
+
+            case "/use" when !isDedicatedBot:
+            case "/agent" when !isDedicatedBot:
             {
                 if (string.IsNullOrWhiteSpace(argument))
                 {
-                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
-                        "Usage: /use <agent id or name>", msg.ExternalMessageId, ct);
+                    await SendAgentPickerAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, account, msg.ExternalMessageId, ct);
                     return;
                 }
 
@@ -410,8 +640,8 @@ public sealed class ChannelInboundProcessor(
 
                 if (matched is null)
                 {
-                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
-                        $"No agent named '{argument}' was found. Send /agents to see available agents.",
+                    await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                        $"No agent named '{argument}' was found. Send /agents to pick one.",
                         msg.ExternalMessageId, ct);
                     return;
                 }
@@ -421,30 +651,62 @@ public sealed class ChannelInboundProcessor(
                 tracked.ActiveAgentId = matched.Id;
                 tracked.ActiveRoomId = room.Id;
                 tracked.ActiveThreadId = null;
+                tracked.AgentActiveThreads.Remove(matched.Id);
                 session.Store(tracked);
+
+                string? topicThreadId = msg.ExternalThreadId;
+                if (cfg.HasTopicsEnabled && string.IsNullOrEmpty(topicThreadId))
+                {
+                    var topicLinkId = ChannelIds.TopicLinkId(msg.ChannelId, cfg.BotKey, msg.ExternalSpaceId, room.Id);
+                    var topicLink = await session.LoadAsync<ChannelTopicLink>(topicLinkId, ct);
+                    if (topicLink is null)
+                    {
+                        var created = await channel.CreateTopicAsync(secret, msg.ExternalSpaceId, matched.DisplayName, ct);
+                        if (!string.IsNullOrEmpty(created))
+                        {
+                            topicLink = new ChannelTopicLink
+                            {
+                                Id = topicLinkId,
+                                OrgId = account.OrgId,
+                                PersonId = person.Id,
+                                ChannelId = msg.ChannelId,
+                                BotKey = cfg.BotKey,
+                                ExternalSpaceId = msg.ExternalSpaceId,
+                                ExternalThreadId = created,
+                                RoomId = room.Id,
+                                AgentId = matched.Id,
+                                CreatedAt = clock.GetUtcNow(),
+                            };
+                            session.Store(topicLink);
+                        }
+                    }
+                    topicThreadId = topicLink?.ExternalThreadId;
+                }
+
                 await session.SaveChangesAsync(ct);
 
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, topicThreadId, "Meshstead",
                     $"Switched to {matched.DisplayName}. Send your next message to start a fresh chat.",
                     msg.ExternalMessageId, ct);
                 break;
             }
 
-            case "/new":
-            {
-                await using var session = store.LightweightSession();
-                var tracked = await session.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
-                tracked.ActiveThreadId = null;
-                session.Store(tracked);
-                await session.SaveChangesAsync(ct);
+            case "/status":
+                await HandleStatusCommandAsync(msg, channel, cfg, secret, account, isDedicatedBot, ct);
+                break;
 
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+            case "/stop":
+                await HandleStopCommandAsync(msg, channel, cfg, secret, account, person, isDedicatedBot, ct);
+                break;
+
+            case "/new":
+                await ResetActiveThreadForScopeAsync(account, cfg, msg.TargetAgentId, msg.ExternalThreadId, msg.ExternalSpaceId, ct);
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "Ready for a new conversation. Send your next message to start it.",
                     msg.ExternalMessageId, ct);
                 break;
-            }
 
-            case "/unlink":
+            case "/unlink" when !isDedicatedBot:
             {
                 await using var session = store.LightweightSession();
                 var tracked = await session.LoadAsync<ChannelAccount>(account.Id, ct);
@@ -459,36 +721,287 @@ public sealed class ChannelInboundProcessor(
 
                 await session.SaveChangesAsync(ct);
 
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "Unlinked from Meshstead.", msg.ExternalMessageId, ct);
                 break;
             }
 
             default:
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "Unknown command. Send /help to see available commands.", msg.ExternalMessageId, ct);
                 break;
         }
     }
 
-    private async Task<(Room Room, Guid ThreadId, string? AgentId)?> ResolveTargetConversationAsync(
+    private async Task SendAgentPickerAsync(
+        IMessagingChannel channel,
+        string secret,
+        string spaceId,
+        string? externalThreadId,
+        ChannelAccount account,
+        string? replyToMsgId,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var agents = await q.Query<AgentDefinition>()
+            .Where(a => a.OrgId == account.OrgId)
+            .OrderBy(a => a.DisplayName)
+            .ToListAsync(ct);
+
+        if (agents.Count == 0)
+        {
+            await SendReplyTextAsync(channel, secret, spaceId, externalThreadId, "Agents",
+                "No agents are set up in Meshstead yet.", replyToMsgId, ct);
+            return;
+        }
+
+        var current = agents.FirstOrDefault(a => a.Id == account.ActiveAgentId);
+        var headerText = current is not null
+            ? $"Active agent: **{current.DisplayName}**\n\nTap an agent below to switch:"
+            : "Tap an agent below to chat with them:";
+
+        var buttons = agents
+            .Select(a => new ChannelActionButton(
+                string.Equals(a.Id, account.ActiveAgentId, StringComparison.Ordinal) ? $"✓ {a.DisplayName}" : a.DisplayName,
+                $"ag:{a.Id}"))
+            .ToList();
+
+        await channel.SendAsync(
+            secret,
+            new ChannelOutboundMessage(
+                Guid.NewGuid(),
+                spaceId,
+                "Agents",
+                headerText,
+                Actions: buttons,
+                ReplyToExternalMessageId: replyToMsgId,
+                ExternalThreadId: externalThreadId),
+            ct);
+    }
+
+    private async Task SendRoomPickerAsync(
+        IMessagingChannel channel,
+        string secret,
+        string spaceId,
+        string? externalThreadId,
+        ChannelAccount account,
+        string? replyToMsgId,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var rooms = await q.Query<Room>()
+            .Where(r => r.OrgId == account.OrgId && r.Kind == RoomKind.Shared && r.ArchivedAt == null && r.DeletingAt == null)
+            .OrderBy(r => r.Name)
+            .ToListAsync(ct);
+
+        var myRooms = rooms.Where(r => r.People.Contains(account.PersonId)).ToList();
+        if (myRooms.Count == 0)
+        {
+            await SendReplyTextAsync(channel, secret, spaceId, externalThreadId, "Rooms",
+                "You aren't in any open shared rooms right now.", replyToMsgId, ct);
+            return;
+        }
+
+        var buttons = myRooms
+            .Select(r => new ChannelActionButton(
+                account.ActiveRoomId == r.Id ? $"✓ {r.Name}" : r.Name,
+                $"rm:{r.Id:N}"))
+            .ToList();
+
+        await channel.SendAsync(
+            secret,
+            new ChannelOutboundMessage(
+                Guid.NewGuid(),
+                spaceId,
+                "Shared Rooms",
+                "Tap a shared room below to switch there:",
+                Actions: buttons,
+                ReplyToExternalMessageId: replyToMsgId,
+                ExternalThreadId: externalThreadId),
+            ct);
+    }
+
+    private async Task HandleStatusCommandAsync(
         ChannelInboundMessage msg,
         IMessagingChannel channel,
+        ChannelConfig cfg,
+        string secret,
+        ChannelAccount account,
+        bool isDedicatedBot,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        Guid? roomId = account.ActiveRoomId;
+        Guid? threadId = account.ActiveThreadId;
+        string? agentId = isDedicatedBot ? msg.TargetAgentId : account.ActiveAgentId;
+
+        if (isDedicatedBot)
+        {
+            roomId = Room.PrivateRoomId(new PersonId(account.PersonId), new AgentId(msg.TargetAgentId!));
+            threadId = account.AgentActiveThreads.TryGetValue(msg.TargetAgentId!, out var tid) ? tid : null;
+        }
+        else if (!string.IsNullOrEmpty(msg.ExternalThreadId))
+        {
+            var topic = await q.Query<ChannelTopicLink>()
+                .FirstOrDefaultAsync(t => t.ChannelId == msg.ChannelId
+                    && t.BotKey == cfg.BotKey
+                    && t.ExternalSpaceId == msg.ExternalSpaceId
+                    && t.ExternalThreadId == msg.ExternalThreadId, ct);
+            if (topic is not null)
+            {
+                roomId = topic.RoomId;
+                threadId = topic.ActiveThreadId;
+                agentId = topic.AgentId;
+            }
+        }
+
+        var room = roomId is { } rid ? await q.LoadAsync<Room>(rid, ct) : null;
+        var thread = threadId is { } tid2 ? await q.LoadAsync<ConversationThread>(tid2, ct) : null;
+        var agent = !string.IsNullOrEmpty(agentId) ? await q.LoadAsync<AgentDefinition>(agentId, ct) : null;
+
+        var where = room is { Kind: RoomKind.Shared }
+            ? $"Shared room: **{room.Name}**"
+            : $"Agent: **{agent?.DisplayName ?? agentId ?? "Not selected"}**";
+        var threadLine = thread is { Closed: false }
+            ? $"Thread: {thread.Title}"
+            : "Thread: next message starts a fresh thread";
+        var notifyLine = $"Notifications: {(account.DeliveryEnabled ? "On" : "Off")}";
+
+        var buttons = isDedicatedBot
+            ? new List<ChannelActionButton> { new("New chat", "cmd:new") }
+            : new List<ChannelActionButton> { new("Switch agent", "cmd:agents"), new("New chat", "cmd:new") };
+
+        await channel.SendAsync(
+            secret,
+            new ChannelOutboundMessage(
+                Guid.NewGuid(),
+                msg.ExternalSpaceId,
+                "Status",
+                $"{where}\n{threadLine}\n{notifyLine}",
+                Actions: buttons,
+                ReplyToExternalMessageId: msg.ExternalMessageId,
+                ExternalThreadId: msg.ExternalThreadId),
+            ct);
+    }
+
+    private async Task HandleStopCommandAsync(
+        ChannelInboundMessage msg,
+        IMessagingChannel channel,
+        ChannelConfig cfg,
+        string secret,
+        ChannelAccount account,
+        Person person,
+        bool isDedicatedBot,
+        CancellationToken ct)
+    {
+        Guid? targetThreadId = null;
+        await using (var q = store.QuerySession())
+        {
+            if (isDedicatedBot)
+            {
+                targetThreadId = account.AgentActiveThreads.TryGetValue(msg.TargetAgentId!, out var tid) ? tid : null;
+            }
+            else if (!string.IsNullOrEmpty(msg.ExternalThreadId))
+            {
+                var topic = await q.Query<ChannelTopicLink>()
+                    .FirstOrDefaultAsync(t => t.ChannelId == msg.ChannelId
+                        && t.BotKey == cfg.BotKey
+                        && t.ExternalSpaceId == msg.ExternalSpaceId
+                        && t.ExternalThreadId == msg.ExternalThreadId, ct);
+                targetThreadId = topic?.ActiveThreadId;
+            }
+            else
+            {
+                targetThreadId = account.ActiveThreadId;
+            }
+        }
+
+        if (targetThreadId is not { } threadId)
+        {
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                "Nothing is running right now.", msg.ExternalMessageId, ct);
+            return;
+        }
+
+        var stoppedCount = 0;
+        await CommitThreadPostAsync(async (session, outbox) =>
+        {
+            var (found, stopped, cascade) = await ThreadStopping.StopAllRunningAsync(
+                session, threadId, person.Id, clock, ct);
+            if (!found || stopped == 0)
+                return false;
+
+            stoppedCount = stopped;
+            foreach (var outbound in cascade)
+                await outbox.PublishAsync(outbound);
+            return true;
+        }, ct);
+
+        await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+            stoppedCount > 0 ? "Stopped the active turn." : "Nothing is running right now.",
+            msg.ExternalMessageId, ct);
+    }
+
+    private async Task ResetActiveThreadForScopeAsync(
+        ChannelAccount account,
+        ChannelConfig cfg,
+        string? targetAgentId,
+        string? externalThreadId,
+        string externalSpaceId,
+        CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var tracked = await session.LoadAsync<ChannelAccount>(account.Id, ct) ?? account;
+
+        if (!string.IsNullOrEmpty(targetAgentId))
+        {
+            tracked.AgentActiveThreads.Remove(targetAgentId);
+        }
+        else if (!string.IsNullOrEmpty(externalThreadId))
+        {
+            var topic = await session.Query<ChannelTopicLink>()
+                .FirstOrDefaultAsync(t => t.ChannelId == account.ChannelId
+                    && t.BotKey == cfg.BotKey
+                    && t.ExternalSpaceId == externalSpaceId
+                    && t.ExternalThreadId == externalThreadId, ct);
+            if (topic is not null)
+            {
+                topic.ActiveThreadId = null;
+                session.Store(topic);
+            }
+        }
+        else
+        {
+            tracked.ActiveThreadId = null;
+            if (!string.IsNullOrEmpty(tracked.ActiveAgentId))
+                tracked.AgentActiveThreads.Remove(tracked.ActiveAgentId);
+        }
+
+        session.Store(tracked);
+        await session.SaveChangesAsync(ct);
+    }
+
+    private async Task<(Room Room, Guid ThreadId, string? AgentId, ChannelTopicLink? TopicLink, string? SwitchedAgentId)?> ResolveTargetConversationAsync(
+        ChannelInboundMessage msg,
+        IMessagingChannel channel,
+        ChannelConfig cfg,
         string secret,
         ChannelAccount account,
         Person person,
         CancellationToken ct)
     {
         await using var session = store.LightweightSession();
+        var isDedicatedBot = !string.IsNullOrEmpty(msg.TargetAgentId);
 
-        // Swipe-to-reply routes to the linked Meshstead thread (including shared rooms and job threads).
+        // 1. Swipe-to-reply always wins and routes straight into that exact linked room/thread.
         if (!string.IsNullOrEmpty(msg.ReplyToExternalMessageId))
         {
-            var replyLinkId = ChannelIds.MessageLinkId(msg.ChannelId, msg.ExternalSpaceId, msg.ReplyToExternalMessageId);
+            var spaceKey = isDedicatedBot ? $"{cfg.BotKey}:{msg.ExternalSpaceId}" : msg.ExternalSpaceId;
+            var replyLinkId = ChannelIds.MessageLinkId(msg.ChannelId, spaceKey, msg.ReplyToExternalMessageId);
             var replyLink = await session.LoadAsync<ChannelMessageLink>(replyLinkId, ct);
             if (replyLink is null || replyLink.OrgId != account.OrgId || replyLink.PersonId != person.Id)
             {
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "That conversation is no longer linked here. Send a new message (without replying) to continue.",
                     msg.ExternalMessageId, ct);
                 return null;
@@ -504,18 +1017,130 @@ public sealed class ChannelInboundProcessor(
             if (replyRoom is null || replyRoom.OrgId != account.OrgId || replyRoom.Gone || replyRoom.Archived || !replyRoom.People.Contains(person.Id)
                 || replyThread is null || replyThread.Closed || replyThread.RoomId != replyRoom.Id)
             {
-                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                     "That conversation is closed or no longer accessible.",
+                    msg.ExternalMessageId, ct);
+                return null;
+            }
+
+            if (isDedicatedBot && (replyRoom.Kind != RoomKind.Private || !replyRoom.Agents.Contains(msg.TargetAgentId!)))
+            {
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                    "This bot handles only that agent's private chats.",
                     msg.ExternalMessageId, ct);
                 return null;
             }
 
             var replyAgent = replyLink.AgentId
                 ?? (replyRoom.Agents.Count == 1 ? replyRoom.Agents[0] : account.ActiveAgentId);
-            return (replyRoom, replyThread.Id, replyAgent);
+            return (replyRoom, replyThread.Id, replyAgent, null, null);
         }
 
-        // Otherwise reuse open active thread if still valid.
+        // 2. Dedicated per-agent bot routes strictly to that agent's private room.
+        if (isDedicatedBot)
+        {
+            var agent = await session.LoadAsync<AgentDefinition>(msg.TargetAgentId!, ct);
+            if (agent is null || agent.OrgId != account.OrgId)
+            {
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                    "This agent is no longer available.", msg.ExternalMessageId, ct);
+                return null;
+            }
+
+            var room = await EnsurePrivateRoomAsync(session, person, agent, ct);
+            if (account.AgentActiveThreads.TryGetValue(agent.Id, out var existingTid))
+            {
+                var existingThread = await session.LoadAsync<ConversationThread>(existingTid, ct);
+                if (existingThread is { Closed: false } && existingThread.RoomId == room.Id)
+                    return (room, existingThread.Id, agent.Id, null, agent.Id);
+            }
+
+            var createdTid = await StartNewThreadAsync(session, room, person, msg.Text, agent.DisplayName, ct);
+            return (room, createdTid, agent.Id, null, agent.Id);
+        }
+
+        // 3. Private-Chat Topic routing (when Telegram Threaded Mode supplies ExternalThreadId).
+        if (!string.IsNullOrEmpty(msg.ExternalThreadId))
+        {
+            var existingTopic = await session.Query<ChannelTopicLink>()
+                .FirstOrDefaultAsync(t => t.ChannelId == msg.ChannelId
+                    && t.BotKey == cfg.BotKey
+                    && t.ExternalSpaceId == msg.ExternalSpaceId
+                    && t.ExternalThreadId == msg.ExternalThreadId, ct);
+
+            if (existingTopic is not null && existingTopic.PersonId == person.Id)
+            {
+                var topicRoom = await session.LoadAsync<Room>(existingTopic.RoomId, ct);
+                if (topicRoom is not null && topicRoom.OrgId == account.OrgId && !topicRoom.Gone && !topicRoom.Archived && topicRoom.People.Contains(person.Id))
+                {
+                    if (existingTopic.ActiveThreadId is { } topicTid)
+                    {
+                        var existingThread = await session.LoadAsync<ConversationThread>(topicTid, ct);
+                        if (existingThread is { Closed: false } && existingThread.RoomId == topicRoom.Id)
+                            return (topicRoom, existingThread.Id, existingTopic.AgentId, existingTopic, null);
+                    }
+
+                    var newTopicThread = await StartNewThreadAsync(session, topicRoom, person, msg.Text, channel.DisplayName, ct);
+                    return (topicRoom, newTopicThread, existingTopic.AgentId, existingTopic, null);
+                }
+            }
+
+            var fallbackAgent = await ResolveDefaultAgentAsync(session, account.OrgId, account.ActiveAgentId, ct);
+            if (fallbackAgent is null)
+            {
+                await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
+                    "No agents are set up in Meshstead yet.", msg.ExternalMessageId, ct);
+                return null;
+            }
+
+            var newTopicRoom = await EnsurePrivateRoomAsync(session, person, fallbackAgent, ct);
+            var newTid = await StartNewThreadAsync(session, newTopicRoom, person, msg.Text, channel.DisplayName, ct);
+            var topicLink = new ChannelTopicLink
+            {
+                Id = ChannelIds.TopicLinkId(msg.ChannelId, cfg.BotKey, msg.ExternalSpaceId, newTopicRoom.Id),
+                OrgId = account.OrgId,
+                PersonId = person.Id,
+                ChannelId = msg.ChannelId,
+                BotKey = cfg.BotKey,
+                ExternalSpaceId = msg.ExternalSpaceId,
+                ExternalThreadId = msg.ExternalThreadId,
+                RoomId = newTopicRoom.Id,
+                AgentId = fallbackAgent.Id,
+                ActiveThreadId = newTid,
+                CreatedAt = clock.GetUtcNow(),
+            };
+            return (newTopicRoom, newTid, fallbackAgent.Id, topicLink, null);
+        }
+
+        // 4. Smart @agent routing in flat org-bot DM.
+        var orgAgents = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == account.OrgId)
+            .OrderBy(a => a.DisplayName)
+            .ToListAsync(ct);
+
+        if (TryMatchLeadingMention(msg.Text, orgAgents) is { } mentionedAgent)
+        {
+            var currentRoom = account.ActiveRoomId is { } crid ? await session.LoadAsync<Room>(crid, ct) : null;
+            var keepSharedRoom = currentRoom is { Kind: RoomKind.Shared, Gone: false, Archived: false }
+                && currentRoom.People.Contains(person.Id)
+                && currentRoom.Agents.Contains(mentionedAgent.Id);
+
+            if (!keepSharedRoom)
+            {
+                var targetRoom = await EnsurePrivateRoomAsync(session, person, mentionedAgent, ct);
+                if (account.AgentActiveThreads.TryGetValue(mentionedAgent.Id, out var resumeTid))
+                {
+                    var resumeThread = await session.LoadAsync<ConversationThread>(resumeTid, ct);
+                    if (resumeThread is { Closed: false } && resumeThread.RoomId == targetRoom.Id)
+                        return (targetRoom, resumeThread.Id, mentionedAgent.Id, null, mentionedAgent.Id);
+                }
+
+                var freshTid = await StartNewThreadAsync(session, targetRoom, person, msg.Text, channel.DisplayName, ct);
+                return (targetRoom, freshTid, mentionedAgent.Id, null, mentionedAgent.Id);
+            }
+        }
+
+        // 5. Reuse open active room/thread if still valid.
         if (account.ActiveRoomId is { } activeRoomId && account.ActiveThreadId is { } activeThreadId)
         {
             var batch = session.CreateBatchQuery();
@@ -529,42 +1154,97 @@ public sealed class ChannelInboundProcessor(
                 && activeRoom.People.Contains(person.Id)
                 && activeThread is not null && !activeThread.Closed && activeThread.RoomId == activeRoom.Id)
             {
-                var activeAgent = account.ActiveAgentId
-                    ?? (activeRoom.Agents.Count == 1 ? activeRoom.Agents[0] : null);
-                return (activeRoom, activeThread.Id, activeAgent);
+                var activeAgent = activeRoom.Kind == RoomKind.Private && activeRoom.Agents.Count == 1
+                    ? activeRoom.Agents[0]
+                    : account.ActiveAgentId;
+                return (activeRoom, activeThread.Id, activeAgent, null, null);
             }
         }
 
-        // Start a fresh thread in the private room for the chosen (or first) agent.
-        var orgAgents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == account.OrgId)
-            .OrderBy(a => a.Id)
-            .ToListAsync(ct);
+        // 6. Start a fresh thread in the active room (if shared & valid) or active/first agent's private room.
+        if (account.ActiveRoomId is { } savedRoomId)
+        {
+            var savedRoom = await session.LoadAsync<Room>(savedRoomId, ct);
+            if (savedRoom is not null && savedRoom.OrgId == account.OrgId && !savedRoom.Gone && !savedRoom.Archived && savedRoom.People.Contains(person.Id))
+            {
+                var tid = await StartNewThreadAsync(session, savedRoom, person, msg.Text, channel.DisplayName, ct);
+                var agentInRoom = savedRoom.Kind == RoomKind.Private && savedRoom.Agents.Count == 1
+                    ? savedRoom.Agents[0]
+                    : account.ActiveAgentId;
+                return (savedRoom, tid, agentInRoom, null, agentInRoom);
+            }
+        }
 
-        var agent = !string.IsNullOrEmpty(account.ActiveAgentId)
+        var agentToUse = !string.IsNullOrEmpty(account.ActiveAgentId)
             ? orgAgents.FirstOrDefault(a => a.Id == account.ActiveAgentId) ?? orgAgents.FirstOrDefault()
             : orgAgents.FirstOrDefault();
 
-        if (agent is null)
+        if (agentToUse is null)
         {
-            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, "Meshstead",
+            await SendReplyTextAsync(channel, secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
                 "No agents are set up in Meshstead yet.",
                 msg.ExternalMessageId, ct);
             return null;
         }
 
-        var room = await EnsurePrivateRoomAsync(session, person, agent, ct);
-        var newThreadId = Guid.NewGuid();
-        var title = DeliveryText.PlainPreview(msg.Text, 60);
+        var privateRoom = await EnsurePrivateRoomAsync(session, person, agentToUse, ct);
+        var newThreadId = await StartNewThreadAsync(session, privateRoom, person, msg.Text, channel.DisplayName, ct);
+        return (privateRoom, newThreadId, agentToUse.Id, null, agentToUse.Id);
+    }
+
+    private static AgentDefinition? TryMatchLeadingMention(string text, IReadOnlyList<AgentDefinition> agents)
+    {
+        if (string.IsNullOrWhiteSpace(text) || !text.StartsWith('@'))
+            return null;
+
+        var rest = text[1..];
+        var end = 0;
+        while (end < rest.Length && !char.IsWhiteSpace(rest[end]) && rest[end] is not (':' or ',' or ';' or '!' or '?'))
+            end++;
+
+        if (end == 0)
+            return null;
+
+        var token = rest[..end];
+        return agents.FirstOrDefault(a => string.Equals(a.Id, token, StringComparison.OrdinalIgnoreCase))
+            ?? agents.FirstOrDefault(a => string.Equals(a.DisplayName, token, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static async Task<AgentDefinition?> ResolveDefaultAgentAsync(
+        IDocumentSession session,
+        Guid orgId,
+        string? preferredAgentId,
+        CancellationToken ct)
+    {
+        var orgAgents = await session.Query<AgentDefinition>()
+            .Where(a => a.OrgId == orgId)
+            .OrderBy(a => a.DisplayName)
+            .ToListAsync(ct);
+
+        return !string.IsNullOrEmpty(preferredAgentId)
+            ? orgAgents.FirstOrDefault(a => a.Id == preferredAgentId) ?? orgAgents.FirstOrDefault()
+            : orgAgents.FirstOrDefault();
+    }
+
+    private static async Task<Guid> StartNewThreadAsync(
+        IDocumentSession session,
+        Room room,
+        Person person,
+        string messageText,
+        string fallbackTitle,
+        CancellationToken ct)
+    {
+        var threadId = Guid.NewGuid();
+        var title = DeliveryText.PlainPreview(messageText, 60);
         if (string.IsNullOrWhiteSpace(title))
-            title = channel.DisplayName;
+            title = fallbackTitle;
 
         session.Events.StartStream<ConversationThread>(
-            newThreadId,
-            new ThreadStarted(newThreadId, room.Id, room.OrgId, title, person.Id));
+            threadId,
+            new ThreadStarted(threadId, room.Id, room.OrgId, title, person.Id));
 
         await session.SaveChangesAsync(ct);
-        return (room, newThreadId, agent.Id);
+        return threadId;
     }
 
     private static async Task<Room> EnsurePrivateRoomAsync(
@@ -619,6 +1299,7 @@ public sealed class ChannelInboundProcessor(
         IMessagingChannel channel,
         string secret,
         string spaceId,
+        string? externalThreadId,
         string title,
         string body,
         string? replyToExternalMessageId,
@@ -628,7 +1309,13 @@ public sealed class ChannelInboundProcessor(
         {
             await channel.SendAsync(
                 secret,
-                new ChannelOutboundMessage(Guid.NewGuid(), spaceId, title, body, ReplyToExternalMessageId: replyToExternalMessageId),
+                new ChannelOutboundMessage(
+                    Guid.NewGuid(),
+                    spaceId,
+                    title,
+                    body,
+                    ReplyToExternalMessageId: replyToExternalMessageId,
+                    ExternalThreadId: externalThreadId),
                 ct);
         }
         catch (Exception ex)
@@ -637,13 +1324,15 @@ public sealed class ChannelInboundProcessor(
         }
     }
 
-    private static string PickSecret(IReadOnlyList<(ChannelConfig Config, string Secret)> activeConfigs, Guid? orgId)
+    private static (ChannelConfig Config, string Secret) PickBot(
+        IReadOnlyList<(ChannelConfig Config, string Secret)> activeConfigs,
+        Guid? orgId)
     {
         if (orgId is { } id)
         {
             var match = activeConfigs.FirstOrDefault(c => c.Config.OrgId == id);
-            if (match != default) return match.Secret;
+            if (match != default) return match;
         }
-        return activeConfigs[0].Secret;
+        return activeConfigs[0];
     }
 }

@@ -133,16 +133,32 @@ export const listAdminRoomThreads = (roomId: string) => api<AdminThreadRow[]>(`/
 
 export const inviteLink = (code: string) => `${window.location.origin}/register?code=${encodeURIComponent(code)}`
 
+export type TelegramBotSlotView = {
+  agentId: string
+  enabled: boolean
+  tokenSet: boolean
+  tokenLast4: string | null
+  botHandle: string | null
+  threadedMode: boolean
+  running: boolean
+}
+
 export type TelegramAdminView = {
   enabled: boolean
   tokenSet: boolean
   tokenLast4: string | null
   botHandle: string | null
+  threadedMode: boolean
   running: boolean
   linkedCount: number
+  agentBots: TelegramBotSlotView[]
 }
 
 export const getAdminTelegramChannel = () => api<TelegramAdminView>('/api/admin/channels/telegram')
 export const saveAdminTelegramChannel = (input: { enabled: boolean; botToken: string | null }) =>
   api('/api/admin/channels/telegram', { method: 'PUT', body: input })
 export const deleteAdminTelegramChannel = () => api('/api/admin/channels/telegram', { method: 'DELETE' })
+export const saveAdminAgentTelegramChannel = (agentId: string, input: { enabled: boolean; botToken: string | null }) =>
+  api(`/api/admin/channels/telegram/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
+export const deleteAdminAgentTelegramChannel = (agentId: string) =>
+  api(`/api/admin/channels/telegram/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })

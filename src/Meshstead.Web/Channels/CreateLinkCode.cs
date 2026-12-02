@@ -13,6 +13,7 @@ public static class CreateLinkCodeEndpoint
 {
     public static async Task<(ProblemDetails, ChannelConfig?)> LoadAsync(
         string channelId,
+        string? agentId,
         [NotBody] Person caller,
         IQuerySession session,
         ChannelDirectory channels,
@@ -21,7 +22,16 @@ public static class CreateLinkCodeEndpoint
         if (!channels.Has(channelId))
             return (Refusals.NotFound(), null);
 
-        var cfg = await session.LoadAsync<ChannelConfig>(ChannelIds.ConfigId(caller.OrgId, channelId), ct);
+        ChannelConfig? cfg = null;
+        if (!string.IsNullOrWhiteSpace(agentId))
+        {
+            cfg = await session.LoadAsync<ChannelConfig>(ChannelIds.AgentConfigId(caller.OrgId, channelId, agentId.Trim()), ct);
+        }
+
+        cfg ??= await session.LoadAsync<ChannelConfig>(ChannelIds.ConfigId(caller.OrgId, channelId), ct);
+        cfg ??= await session.Query<ChannelConfig>()
+            .FirstOrDefaultAsync(c => c.OrgId == caller.OrgId && c.ChannelId == channelId && c.Enabled && c.ProtectedSecret != null, ct);
+
         if (cfg is null || !cfg.Enabled || string.IsNullOrEmpty(cfg.ProtectedSecret))
             return (Refusals.Conflict("This channel is not enabled for your organization yet."), null);
 

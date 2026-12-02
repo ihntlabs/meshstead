@@ -159,8 +159,9 @@ builder.Services.AddSignalR()
 builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
+builder.Services.AddSingleton<ChannelTurnNotifier>();
 builder.Services.AddSingleton<HubRoomNotifier>();
-builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
+builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<ChannelTurnNotifier>());
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();
 builder.Services.AddSingleton<IDeliveryChannel, WebPushChannel>();
@@ -359,6 +360,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ChannelAccount>().Index(a => a.PersonId).UniqueIndex(a => a.ChannelId, a => a.ExternalUserId);
         opts.Schema.For<ChannelLinkCode>().Index(c => c.PersonId).UseOptimisticConcurrency(true);
         opts.Schema.For<ChannelMessageLink>().Index(l => l.ThreadId);
+        opts.Schema.For<ChannelTopicLink>().Index(t => new { t.ChannelId, t.BotKey, t.ExternalSpaceId, t.ExternalThreadId }, i => i.Name = "idx_channel_topic_lookup");
         opts.Schema.For<ChannelApprovalAction>().Index(a => a.ExpiresAt);
 
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);

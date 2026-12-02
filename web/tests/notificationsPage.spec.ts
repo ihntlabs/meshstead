@@ -169,12 +169,16 @@ describe('NotificationsPage', () => {
       displayName: 'Telegram',
       configured: true,
       botHandle: 'meshstead_bot',
+      threadedMode: false,
       linked: false,
       deliveryEnabled: false,
       externalDisplay: null,
       linkedAt: null,
       lastDeliveredAt: null,
       activeAgentId: null,
+      activeRoomName: null,
+      activeThreadTitle: null,
+      agentBots: [],
     }
     const { wrapper, calls } = await mountPage([], {
       'GET /api/me/channels': { status: 200, body: [configuredChannel] },
@@ -191,22 +195,44 @@ describe('NotificationsPage', () => {
     expect(wrapper.get('[data-telegram-deep-link]').attributes('href')).toBe('https://t.me/meshstead_bot?start=ABCDEFGH2345')
 
     const linkedPage = await mountPage([], {
+      'GET /api/agents': {
+        status: 200,
+        body: [
+          { id: 'bill', displayName: 'Bill', role: 'Assistant', provider: 'p', model: 'm', tools: [] },
+          { id: 'jules', displayName: 'Jules', role: 'Developer', provider: 'p', model: 'm', tools: [] },
+        ],
+      },
       'GET /api/me/channels': {
         status: 200,
         body: [{
           ...configuredChannel,
+          threadedMode: true,
           linked: true,
           deliveryEnabled: true,
           externalDisplay: '@jeffcj',
           linkedAt: '2030-11-27T12:00:00Z',
+          activeAgentId: 'bill',
+          activeRoomName: 'Bill',
+          activeThreadTitle: 'Morning chat',
+          agentBots: [
+            { agentId: 'jules', agentDisplayName: 'Jules', botHandle: 'jules_mesh_bot', activated: true, openUrl: 'https://t.me/jules_mesh_bot' },
+          ],
         }],
       },
+      'PUT /api/me/channels/telegram/default-agent': { status: 204 },
       'PUT /api/me/channels/telegram/delivery': { status: 204 },
       'POST /api/me/channels/telegram/test': { status: 200, body: { sent: true, error: null } },
       'DELETE /api/me/channels/telegram': { status: 204 },
     })
 
     expect(linkedPage.wrapper.get('[data-telegram-linked-info]').text()).toContain('@jeffcj')
+    expect(linkedPage.wrapper.get('[data-telegram-active-context]').text()).toContain('Morning chat')
+    expect(linkedPage.wrapper.get('[data-telegram-agent-bot="jules"]').text()).toContain('@jules_mesh_bot')
+
+    await linkedPage.wrapper.get('[data-telegram-default-agent]').setValue('jules')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/default-agent')
+
     await linkedPage.wrapper.get('[data-telegram-delivery-toggle]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('PUT /api/me/channels/telegram/delivery')
