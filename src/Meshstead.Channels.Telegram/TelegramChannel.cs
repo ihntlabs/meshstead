@@ -10,7 +10,12 @@ public sealed class TelegramChannel(ITelegramBotApi api) : IMessagingChannel
 
     public async Task<ChannelOutboundResult> SendAsync(string secret, ChannelOutboundMessage message, CancellationToken ct)
     {
-        var chunks = TelegramFormatter.FormatChunks(message.Title, message.Body, message.Url);
+        var chunks = TelegramFormatter.FormatChunks(
+            message.Title,
+            message.Body,
+            message.Url,
+            message.OmitHeader,
+            message.OmitUrl);
         if (chunks.Count == 0)
             return new ChannelOutboundResult(ChannelSendOutcome.PermanentFailure, null, null, "Message is empty.");
 
@@ -25,6 +30,7 @@ public sealed class TelegramChannel(ITelegramBotApi api) : IMessagingChannel
                 chunks[i],
                 isLast ? message.Actions : null,
                 isFirst ? message.ReplyToExternalMessageId : null,
+                message.ExternalThreadId,
                 ct);
 
             if (result.Outcome != ChannelSendOutcome.Sent)
@@ -48,6 +54,15 @@ public sealed class TelegramChannel(ITelegramBotApi api) : IMessagingChannel
     public Task AnswerInteractionAsync(string secret, string interactionId, string? text, CancellationToken ct) =>
         api.AnswerCallbackQueryAsync(secret, interactionId, text, ct);
 
-    public Task SendTypingAsync(string secret, string externalSpaceId, CancellationToken ct) =>
-        api.SendChatActionAsync(secret, externalSpaceId, "typing", ct);
+    public Task SendTypingAsync(string secret, string externalSpaceId, string? externalThreadId, CancellationToken ct) =>
+        api.SendChatActionAsync(secret, externalSpaceId, "typing", externalThreadId, ct);
+
+    public Task SendDraftAsync(string secret, string externalSpaceId, int draftId, string text, string? externalThreadId, CancellationToken ct) =>
+        api.SendMessageDraftAsync(secret, externalSpaceId, draftId, text, externalThreadId, ct);
+
+    public Task<string?> CreateTopicAsync(string secret, string externalSpaceId, string title, CancellationToken ct) =>
+        api.CreateForumTopicAsync(secret, externalSpaceId, title, ct);
+
+    public Task SetCommandsAsync(string secret, IReadOnlyList<ChannelCommand> commands, CancellationToken ct) =>
+        api.SetMyCommandsAsync(secret, commands, ct);
 }

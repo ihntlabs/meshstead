@@ -11,11 +11,25 @@ async function mountAdminChannels(extra: Record<string, Route> = {}) {
   const stub = stubApi({
     'GET /api/admin/channels/telegram': {
       status: 200,
-      body: { enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, running: false, linkedCount: 0 },
+      body: {
+        enabled: false,
+        tokenSet: false,
+        tokenLast4: null,
+        botHandle: null,
+        threadedMode: false,
+        running: false,
+        linkedCount: 0,
+        agentBots: [
+          { agentId: 'bill', enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, threadedMode: false, running: false },
+        ],
+      },
     },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
-    'GET /api/agents': { status: 200, body: [] },
+    'GET /api/agents': {
+      status: 200,
+      body: [{ id: 'bill', displayName: 'Bill', role: 'Assistant', provider: 'p', model: 'm', tools: [] }],
+    },
     ...extra,
   })
   const pinia = createPinia()
@@ -42,7 +56,7 @@ describe('ChannelsAdminPage', () => {
 
     expect(wrapper.get('[data-telegram-status]').text()).toBe('Not set up')
     await wrapper.get('#telegram-bot-token').setValue('123456789:SECRET_TOKEN_XYZ_999')
-    await wrapper.get('form').trigger('submit')
+    await wrapper.get('[data-telegram-admin] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
 
     expect(calls).toContain('PUT /api/admin/channels/telegram')
@@ -50,17 +64,30 @@ describe('ChannelsAdminPage', () => {
     expect(putCall?.[1]?.body).toContain('123456789:SECRET_TOKEN_XYZ_999')
   })
 
-  it('pauses_and_removes_configured_telegram_bot', async () => {
+  it('pauses_and_removes_configured_telegram_bot_and_configures_agent_bot', async () => {
     const { wrapper, calls } = await mountAdminChannels({
       'GET /api/admin/channels/telegram': {
         status: 200,
-        body: { enabled: true, tokenSet: true, tokenLast4: '_999', botHandle: 'meshstead_bot', running: true, linkedCount: 2 },
+        body: {
+          enabled: true,
+          tokenSet: true,
+          tokenLast4: '_999',
+          botHandle: 'meshstead_bot',
+          threadedMode: true,
+          running: true,
+          linkedCount: 2,
+          agentBots: [
+            { agentId: 'bill', enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, threadedMode: false, running: false },
+          ],
+        },
       },
       'PUT /api/admin/channels/telegram': { status: 204 },
       'DELETE /api/admin/channels/telegram': { status: 204 },
+      'PUT /api/admin/channels/telegram/agents/bill': { status: 204 },
     })
 
     expect(wrapper.get('[data-telegram-status]').text()).toContain('@meshstead_bot')
+    expect(wrapper.get('[data-telegram-threaded]').text()).toContain('Threaded Mode')
     expect(wrapper.get('[data-linked-count]').text()).toContain('2')
 
     await wrapper.get('[data-telegram-pause]').trigger('click')
@@ -70,5 +97,10 @@ describe('ChannelsAdminPage', () => {
     await wrapper.get('[data-telegram-remove]').trigger('click')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('DELETE /api/admin/channels/telegram')
+
+    await wrapper.get('[data-agent-token="bill"]').setValue('555444333:AGENT_TOKEN_ABC_1234')
+    await wrapper.get('[data-agent-bot="bill"] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/telegram/agents/bill')
   })
 })

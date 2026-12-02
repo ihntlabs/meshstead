@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, onMounted, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
+import { listAgents } from '@/features/admin/api'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { detectPushSupport, disableBrowserPush, enableBrowserPush, getCurrentPushSubscription, type PushSupport } from '@/shared/push/pushClient'
@@ -12,12 +13,14 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { createChannelLinkCode, listMyChannels, sendChannelTest, setChannelDelivery, unlinkChannel, type LinkCodeView } from '../channelsApi'
+import { createChannelLinkCode, listMyChannels, sendChannelTest, setChannelDefaultAgent, setChannelDelivery, unlinkChannel, type LinkCodeView } from '../channelsApi'
 import { deletePushDevice, getPushStatus, sendTestPush, syncPushDevice } from '../pushApi'
 
 const queryClient = useQueryClient()
 const statusQuery = useQuery({ queryKey: keys.notifications.status(), queryFn: getPushStatus })
 const status = computed(() => statusQuery.data.value)
+const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const agents = computed(() => agentsQuery.data.value ?? [])
 
 const support = ref<PushSupport>(detectPushSupport())
 const currentEndpoint = ref<string | null>(null)
@@ -153,6 +156,11 @@ const channelsQuery = useQuery({
 })
 
 const telegram = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'telegram') ?? null)
+const activeAgentDisplay = computed(() => {
+  const id = telegram.value?.activeAgentId
+  if (!id) return null
+  return agents.value.find((a) => a.id === id)?.displayName ?? id
+})
 
 watch(
   () => telegram.value?.linked,
@@ -183,6 +191,19 @@ const deliveryToggleMutation = useMutation({
   onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
   onError: (e) => {
     channelError.value = e instanceof ApiError ? e.message : 'Could not update Telegram notifications.'
+  },
+})
+
+const defaultAgentMutation = useMutation({
+  mutationFn: async (agentId: string) => {
+    channelError.value = null
+    await setChannelDefaultAgent('telegram', agentId)
+    const name = agents.value.find((a) => a.id === agentId)?.displayName ?? agentId
+    toast.success(`Telegram DMs now default to ${name}.`)
+  },
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.channels.root() }),
+  onError: (e) => {
+    channelError.value = e instanceof ApiError ? e.message : 'Could not switch default agent.'
   },
 })
 
@@ -219,9 +240,15 @@ const unlinkMutation = useMutation({
 const channelBusy = computed(
   () => linkMutation.isPending.value
     || deliveryToggleMutation.isPending.value
+    || defaultAgentMutation.isPending.value
     || channelTestMutation.isPending.value
     || unlinkMutation.isPending.value,
 )
+
+function onDefaultAgentChange(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (value) defaultAgentMutation.mutate(value)
+}
 </script>
 
 <template>
@@ -345,27 +372,82 @@ const channelBusy = computed(
                 <Send class="size-4" />
                 <span>Telegram</span>
               </CardTitle>
-              <Badge v-if="telegram?.linked" data-telegram-linked-badge variant="secondary">Linked</Badge>
+              <div class="flex flex-wrap items-center gap-2">
+                <Badge v-if="telegram?.threadedMode" data-telegram-threaded-badge variant="secondary">Threaded Mode</Badge>
+                <Badge v-if="telegram?.linked" data-telegram-linked-badge variant="secondary">Linked</Badge>
+              </div>
             </div>
             <CardDescription>
               Chat with Meshstead agents and approve tool actions directly from Telegram.
             </CardDescription>
           </CardHeader>
-          <CardContent class="flex flex-col gap-3">
+          <CardContent class="flex flex-col gap-4">
             <p v-if="!telegram || !telegram.configured" data-telegram-unconfigured class="text-sm text-muted-foreground">
               Telegram is not configured for this organization yet. An admin can connect a bot under Admin → Channels.
             </p>
 
             <template v-else-if="telegram.linked">
-              <div class="text-sm" data-telegram-linked-info>
+              <div class="flex flex-col gap-1 text-sm" data-telegram-linked-info>
                 <p class="font-medium">
                   {{ telegram.externalDisplay ?? 'Linked Telegram account' }}
                   <span v-if="telegram.botHandle" class="text-muted-foreground"> · via @{{ telegram.botHandle }}</span>
                 </p>
-                <p class="mt-1 text-xs text-muted-foreground">
+                <p class="text-xs text-muted-foreground" data-telegram-active-context>
+                  <template v-if="telegram.activeRoomName">
+                    Active: {{ telegram.activeRoomName }}<span v-if="telegram.activeThreadTitle"> · {{ telegram.activeThreadTitle }}</span>
+                  </template>
+                  <template v-else-if="activeAgentDisplay">
+                    Talking to: {{ activeAgentDisplay }}<span v-if="telegram.activeThreadTitle"> · {{ telegram.activeThreadTitle }}</span>
+                  </template>
+                  <template v-else>
+                    No default agent selected yet — choose one below or run /agents in Telegram.
+                  </template>
+                </p>
+                <p class="text-xs text-muted-foreground">
                   Linked {{ formatDate(telegram.linkedAt) }} · Last notified {{ formatDate(telegram.lastDeliveredAt) }}
                 </p>
               </div>
+
+              <div v-if="agents.length > 0" class="flex flex-wrap items-center gap-2">
+                <label for="telegram-default-agent" class="text-sm font-medium">Default agent</label>
+                <select
+                  id="telegram-default-agent"
+                  data-telegram-default-agent
+                  class="rounded-md border bg-background px-3 py-1.5 text-sm"
+                  :value="telegram.activeAgentId ?? ''"
+                  :disabled="channelBusy"
+                  @change="onDefaultAgentChange"
+                >
+                  <option value="" disabled>Select an agent…</option>
+                  <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }}</option>
+                </select>
+              </div>
+
+              <div v-if="telegram.agentBots?.length" data-telegram-agent-bots class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3">
+                <p class="text-xs font-semibold text-muted-foreground">Dedicated agent bots</p>
+                <ul class="flex flex-col gap-2">
+                  <li
+                    v-for="bot in telegram.agentBots"
+                    :key="bot.agentId"
+                    :data-telegram-agent-bot="bot.agentId"
+                    class="flex flex-wrap items-center justify-between gap-2 text-sm"
+                  >
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="font-medium">{{ bot.agentDisplayName }}</span>
+                      <span v-if="bot.botHandle" class="font-mono text-xs text-muted-foreground">@{{ bot.botHandle }}</span>
+                      <Badge v-if="bot.activated" variant="secondary">Active</Badge>
+                    </div>
+                    <Button v-if="bot.openUrl" as="a" :href="bot.openUrl" target="_blank" rel="noopener noreferrer" size="sm" variant="outline">
+                      <ExternalLink class="size-3.5" />
+                      <span>Open</span>
+                    </Button>
+                  </li>
+                </ul>
+              </div>
+
+              <p class="text-xs text-muted-foreground">
+                Commands in Telegram: <span class="font-mono">/agents</span>, <span class="font-mono">/rooms</span>, <span class="font-mono">/new</span>, <span class="font-mono">/status</span>, <span class="font-mono">/stop</span> — or start any DM with <span class="font-mono">@agent</span>.
+              </p>
 
               <div class="flex flex-wrap gap-2">
                 <Button

@@ -1,0 +1,83 @@
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Channels;
+using Meshstead.Channels.Telegram;
+using Meshstead.Orgs;
+using Meshstead.Secrets;
+using Meshstead.Web.Auth;
+using Meshstead.Web.Channels;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine.Http;
+
+namespace Meshstead.Web.Admin;
+
+public static class PutAgentTelegramChannelEndpoint
+{
+    public static async Task<(ProblemDetails, AgentDefinition?, ChannelConfig?)> LoadAsync(
+        string agentId,
+        [NotBody] Person caller,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        if (!AgentId.TryParse(agentId, out var parsedAgent))
+            return (Refusals.NotFound(), null, null);
+
+        var batch = session.CreateBatchQuery();
+        var agentTask = batch.Load<AgentDefinition>(parsedAgent.Value);
+        var configTask = batch.Load<ChannelConfig>(ChannelIds.AgentConfigId(caller.OrgId, TelegramChannel.Id, parsedAgent.Value));
+        await batch.Execute(ct);
+
+        var agent = await agentTask;
+        if (agent is null || agent.OrgId != caller.OrgId)
+            return (Refusals.NotFound(), null, null);
+
+        return (WolverineContinue.NoProblems, agent, await configTask);
+    }
+
+    public static Task<(ProblemDetails, TelegramBotInfo?)> ValidateAsync(
+        PutTelegramChannel cmd,
+        [NotBody] AgentDefinition agent,
+        [NotBody] ChannelConfig? existing,
+        [NotBody] Person caller,
+        IQuerySession session,
+        ITelegramBotApi api,
+        ISecretProtector protector,
+        CancellationToken ct) =>
+        TelegramBotConfigHelper.ValidateAsync(
+            cmd,
+            ChannelIds.AgentConfigId(caller.OrgId, TelegramChannel.Id, agent.Id),
+            caller.OrgId,
+            existing,
+            session,
+            api,
+            protector,
+            ct);
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePut("/api/admin/channels/telegram/agents/{agentId}"), EmptyResponse]
+    public static Task Put(
+        string agentId,
+        PutTelegramChannel cmd,
+        [NotBody] AgentDefinition agent,
+        [NotBody] ChannelConfig? existing,
+        [NotBody] TelegramBotInfo? bot,
+        [NotBody] Person caller,
+        IDocumentSession session,
+        ISecretProtector protector,
+        TelegramPollingSignal signal,
+        TimeProvider clock,
+        CancellationToken ct) =>
+        TelegramBotConfigHelper.SaveAsync(
+            cmd,
+            ChannelIds.AgentConfigId(caller.OrgId, TelegramChannel.Id, agent.Id),
+            agent.Id,
+            existing,
+            bot,
+            caller,
+            session,
+            protector,
+            signal,
+            clock,
+            ct);
+}

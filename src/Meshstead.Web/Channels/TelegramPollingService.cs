@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Meshstead.Channels;
 using Meshstead.Channels.Telegram;
 using Microsoft.Extensions.Configuration;
@@ -6,16 +7,18 @@ using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Channels;
 
-/// <summary>Signals the Telegram polling worker immediately when an admin saves, enables, or deletes Telegram config.</summary>
+/// <summary>Signals the Telegram polling worker immediately when an admin saves, enables, or deletes any Telegram bot config.</summary>
 public sealed class TelegramPollingSignal
 {
     private readonly object _gate = new();
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private CancellationTokenSource _pollCts = new();
+    private CancellationTokenSource _cycleCts = new();
     private long _generation;
-    private volatile bool _running;
+    private readonly ConcurrentDictionary<Guid, bool> _runningBots = new();
 
-    public bool IsRunning => _running;
+    public bool AnyRunning => _runningBots.Values.Any(v => v);
+
+    public bool IsRunning(Guid configId) => _runningBots.TryGetValue(configId, out var running) && running;
 
     public long Generation
     {
@@ -25,15 +28,24 @@ public sealed class TelegramPollingSignal
         }
     }
 
-    internal void SetRunning(bool running) => _running = running;
+    internal void SetRunning(Guid configId, bool running) => _runningBots[configId] = running;
 
-    public CancellationToken BeginAttempt(CancellationToken stoppingToken)
+    internal void PruneStoppedBots(IReadOnlySet<Guid> activeIds)
+    {
+        foreach (var key in _runningBots.Keys)
+        {
+            if (!activeIds.Contains(key))
+                _runningBots.TryRemove(key, out _);
+        }
+    }
+
+    public CancellationToken BeginCycle(CancellationToken stoppingToken)
     {
         lock (_gate)
         {
-            _pollCts.Dispose();
-            _pollCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
-            return _pollCts.Token;
+            _cycleCts.Dispose();
+            _cycleCts = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            return _cycleCts.Token;
         }
     }
 
@@ -58,7 +70,7 @@ public sealed class TelegramPollingSignal
             _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
             try
             {
-                _pollCts.Cancel();
+                _cycleCts.Cancel();
             }
             catch (ObjectDisposedException)
             {
@@ -69,8 +81,8 @@ public sealed class TelegramPollingSignal
 }
 
 /// <summary>
-/// Long-polling background worker pulling updates from the Telegram Bot API into <see cref="IChannelInboundSink"/>.
-/// Automatically starts when an admin saves an enabled bot token and wakes immediately on config changes.
+/// Long-polling background worker managing one concurrent poller per enabled Telegram bot
+/// (org-wide bot + optional per-agent bots), syncing native bot command menus automatically.
 /// </summary>
 public sealed class TelegramPollingService(
     ITelegramBotApi api,
@@ -81,17 +93,32 @@ public sealed class TelegramPollingService(
     IConfiguration configuration,
     ILogger<TelegramPollingService> logger) : BackgroundService
 {
+    public static readonly IReadOnlyList<ChannelCommand> OrgCommands =
+    [
+        new("agents", "Switch or view agents"),
+        new("rooms", "Jump to a shared room"),
+        new("new", "Start a new conversation thread"),
+        new("status", "Show active agent, room, and thread"),
+        new("stop", "Stop the currently running turn"),
+        new("help", "Show available commands"),
+        new("unlink", "Disconnect this Telegram account"),
+    ];
+
+    public static readonly IReadOnlyList<ChannelCommand> AgentCommands =
+    [
+        new("new", "Start a new conversation thread"),
+        new("status", "Show current conversation status"),
+        new("stop", "Stop the currently running turn"),
+        new("help", "Show available commands"),
+    ];
+
+    private readonly ConcurrentDictionary<Guid, string> _preparedTokenByConfig = new();
+    private readonly ConcurrentDictionary<Guid, long> _offsetByConfig = new();
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         if (!configuration.GetValue("Meshstead:Channels:Telegram:PollingEnabled", true))
-        {
-            signal.SetRunning(false);
             return;
-        }
-
-        string? preparedToken = null;
-        long offset = 0;
-        var backoffSeconds = 2;
 
         while (!stoppingToken.IsCancellationRequested)
         {
@@ -99,45 +126,17 @@ public sealed class TelegramPollingService(
             try
             {
                 var active = await secretStore.ListActiveAsync(TelegramChannel.Id, stoppingToken);
+                signal.PruneStoppedBots(active.Select(x => x.Config.Id).ToHashSet());
+
                 if (active.Count == 0)
                 {
-                    signal.SetRunning(false);
-                    preparedToken = null;
                     await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(30), stoppingToken);
                     continue;
                 }
 
-                var token = active[0].Secret;
-                var pollCt = signal.BeginAttempt(stoppingToken);
-
-                if (!string.Equals(preparedToken, token, StringComparison.Ordinal))
-                {
-                    await api.DeleteWebhookAsync(token, pollCt);
-                    preparedToken = token;
-                    offset = 0;
-                }
-
-                signal.SetRunning(true);
-                var updates = await api.GetUpdatesAsync(token, offset, 25, pollCt);
-                backoffSeconds = 2;
-
-                foreach (var update in updates)
-                {
-                    offset = Math.Max(offset, update.UpdateId + 1);
-                    var now = clock.GetUtcNow();
-
-                    try
-                    {
-                        if (TelegramUpdateParser.TryParseMessage(update, now, out var inboundMsg) && inboundMsg is not null)
-                            await sink.HandleMessageAsync(inboundMsg, stoppingToken);
-                        else if (TelegramUpdateParser.TryParseAction(update, now, out var inboundAction) && inboundAction is not null)
-                            await sink.HandleActionAsync(inboundAction, stoppingToken);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException || !stoppingToken.IsCancellationRequested)
-                    {
-                        logger.LogError(ex, "Error processing Telegram update {UpdateId}.", update.UpdateId);
-                    }
-                }
+                var cycleCt = signal.BeginCycle(stoppingToken);
+                var tasks = active.Select(item => PollSingleBotAsync(item.Config, item.Secret, cycleCt)).ToArray();
+                await Task.WhenAll(tasks);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -145,18 +144,73 @@ public sealed class TelegramPollingService(
             }
             catch (OperationCanceledException)
             {
-                // Config changed via TelegramPollingSignal; loop immediately.
-                backoffSeconds = 2;
+                // Config changed via TelegramPollingSignal; reload active bots immediately.
             }
             catch (Exception ex)
             {
-                signal.SetRunning(false);
-                logger.LogWarning(ex, "Telegram polling error; retrying in {DelaySeconds}s.", backoffSeconds);
-                await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(backoffSeconds), stoppingToken);
+                logger.LogWarning(ex, "Telegram polling coordinator error; waiting before restart.");
+                await signal.WaitForSignalAsync(attemptGen, TimeSpan.FromSeconds(5), stoppingToken);
+            }
+        }
+    }
+
+    private async Task PollSingleBotAsync(ChannelConfig cfg, string token, CancellationToken cycleCt)
+    {
+        var backoffSeconds = 2;
+
+        while (!cycleCt.IsCancellationRequested)
+        {
+            try
+            {
+                if (!_preparedTokenByConfig.TryGetValue(cfg.Id, out var prevToken)
+                    || !string.Equals(prevToken, token, StringComparison.Ordinal))
+                {
+                    await api.DeleteWebhookAsync(token, cycleCt);
+                    await api.SetMyCommandsAsync(
+                        token,
+                        string.IsNullOrEmpty(cfg.AgentId) ? OrgCommands : AgentCommands,
+                        cycleCt);
+                    _preparedTokenByConfig[cfg.Id] = token;
+                    _offsetByConfig[cfg.Id] = 0;
+                }
+
+                signal.SetRunning(cfg.Id, true);
+                var offset = _offsetByConfig.GetValueOrDefault(cfg.Id, 0);
+                var updates = await api.GetUpdatesAsync(token, offset, 25, cycleCt);
+                backoffSeconds = 2;
+
+                foreach (var update in updates)
+                {
+                    offset = Math.Max(offset, update.UpdateId + 1);
+                    _offsetByConfig[cfg.Id] = offset;
+                    var now = clock.GetUtcNow();
+
+                    try
+                    {
+                        if (TelegramUpdateParser.TryParseMessage(update, now, out var inboundMsg, cfg.AgentId) && inboundMsg is not null)
+                            await sink.HandleMessageAsync(inboundMsg, cycleCt);
+                        else if (TelegramUpdateParser.TryParseAction(update, now, out var inboundAction, cfg.AgentId) && inboundAction is not null)
+                            await sink.HandleActionAsync(inboundAction, cycleCt);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException || !cycleCt.IsCancellationRequested)
+                    {
+                        logger.LogError(ex, "Error processing Telegram update {UpdateId} on bot {ConfigId}.", update.UpdateId, cfg.Id);
+                    }
+                }
+            }
+            catch (OperationCanceledException) when (cycleCt.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                signal.SetRunning(cfg.Id, false);
+                logger.LogWarning(ex, "Telegram polling error for bot {ConfigId}; retrying in {DelaySeconds}s.", cfg.Id, backoffSeconds);
+                await Task.Delay(TimeSpan.FromSeconds(backoffSeconds), cycleCt);
                 backoffSeconds = Math.Min(30, backoffSeconds * 2);
             }
         }
 
-        signal.SetRunning(false);
+        signal.SetRunning(cfg.Id, false);
     }
 }

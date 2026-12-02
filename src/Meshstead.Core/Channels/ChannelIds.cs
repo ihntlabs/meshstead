@@ -11,11 +11,17 @@ public static class ChannelIds
     public static Guid ConfigId(Guid orgId, string channelId) =>
         Derive($"channel-config:{orgId:N}:{channelId}");
 
+    public static Guid AgentConfigId(Guid orgId, string channelId, string agentId) =>
+        Derive($"channel-config:{orgId:N}:{channelId}:agent:{agentId}");
+
     public static Guid AccountId(string channelId, string externalUserId) =>
         Derive($"channel-account:{channelId}:{externalUserId}");
 
     public static Guid MessageLinkId(string channelId, string externalSpaceId, string externalMessageId) =>
         Derive($"channel-msg:{channelId}:{externalSpaceId}:{externalMessageId}");
+
+    public static Guid TopicLinkId(string channelId, string botKey, string externalSpaceId, Guid roomId) =>
+        Derive($"channel-topic:{channelId}:{botKey}:{externalSpaceId}:{roomId:N}");
 
     private static Guid Derive(string name)
     {

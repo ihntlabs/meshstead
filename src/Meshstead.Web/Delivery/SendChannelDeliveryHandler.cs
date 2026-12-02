@@ -1,5 +1,6 @@
 using JasperFx.Core;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Messages;
@@ -14,7 +15,8 @@ namespace Meshstead.Web.Delivery;
 
 /// <summary>
 /// Dispatches one authorized <see cref="Delivery"/> over a linked <see cref="ChannelAccount"/>,
-/// re-verifying live room membership, visibility, approval state, and bot config immediately before sending.
+/// routing to a dedicated per-agent bot or Private-Chat Topic when configured and re-verifying
+/// live room membership, visibility, and approval state immediately before sending.
 /// </summary>
 public static class SendChannelDeliveryHandler
 {
@@ -47,8 +49,7 @@ public static class SendChannelDeliveryHandler
             return;
 
         var channel = channels.Find(account.ChannelId);
-        var active = await secretStore.TryGetActiveAsync(account.OrgId, account.ChannelId, ct);
-        if (channel is null || active is not { } cfg)
+        if (channel is null)
             return;
 
         var metaBatch = session.CreateBatchQuery();
@@ -76,21 +77,44 @@ public static class SendChannelDeliveryHandler
                 return;
         }
 
-        string body;
-        IReadOnlyList<ChannelActionButton>? buttons = null;
-
+        PendingApproval? pending = null;
         if (delivery.Kind == DeliveryKind.ApprovalRequested)
         {
             if (delivery.TurnId is not { } turnId || string.IsNullOrEmpty(delivery.CallId))
                 return;
             var key = TurnStepRecord.CallKey(turnId, delivery.CallId);
-            if (!thread.PendingApprovals.TryGetValue(key, out var pending))
+            if (!thread.PendingApprovals.TryGetValue(key, out pending))
                 return;
             if (pending.ExpiresAt <= now)
                 return;
             if (!ApprovalAuthority.CanSeeCard(new PersonId(delivery.PersonId), pending, new RoomId(room.Id), orgSnapshot))
                 return;
+        }
 
+        var agentId = delivery.Kind switch
+        {
+            DeliveryKind.ApprovalRequested => pending!.Agent,
+            _ when message?.AuthorKind == AuthorKind.Agent => message.AuthorId,
+            _ when room.Agents.Count == 1 => room.Agents[0],
+            _ => null,
+        };
+        var agent = !string.IsNullOrEmpty(agentId) ? await session.LoadAsync<AgentDefinition>(agentId, ct) : null;
+
+        var resolvedBot = await secretStore.TryResolveBotForDeliveryAsync(
+            delivery.OrgId,
+            account.ChannelId,
+            account,
+            agentId,
+            room.Kind == RoomKind.Private,
+            ct);
+        if (resolvedBot is not { } bot)
+            return;
+
+        string body;
+        IReadOnlyList<ChannelActionButton>? buttons = null;
+
+        if (delivery.Kind == DeliveryKind.ApprovalRequested)
+        {
             var token = ChannelApprovalAction.NewToken();
             var action = new ChannelApprovalAction
             {
@@ -99,9 +123,9 @@ public static class SendChannelDeliveryHandler
                 PersonId = delivery.PersonId,
                 RoomId = delivery.RoomId,
                 ThreadId = delivery.ThreadId,
-                TurnId = turnId,
-                CallId = delivery.CallId,
-                ExpiresAt = pending.ExpiresAt,
+                TurnId = delivery.TurnId!.Value,
+                CallId = delivery.CallId!,
+                ExpiresAt = pending!.ExpiresAt,
             };
             session.Insert(action);
 
@@ -118,6 +142,49 @@ public static class SendChannelDeliveryHandler
             body = !string.IsNullOrWhiteSpace(message?.Text) ? message.Text : delivery.Body;
         }
 
+        // Resolve or auto-create a Private-Chat Topic when the org bot has Threaded Mode enabled.
+        ChannelTopicLink? topicLink = null;
+        if (!bot.IsDedicatedAgentBot && bot.Config.HasTopicsEnabled)
+        {
+            var topicLinkId = ChannelIds.TopicLinkId(account.ChannelId, bot.Config.BotKey, account.ExternalSpaceId, room.Id);
+            topicLink = await session.LoadAsync<ChannelTopicLink>(topicLinkId, ct);
+            if (topicLink is null)
+            {
+                var topicTitle = room.Kind == RoomKind.Private
+                    ? (agent?.DisplayName ?? room.Name)
+                    : $"# {room.Name}";
+                var createdTopicId = await channel.CreateTopicAsync(bot.Secret, account.ExternalSpaceId, topicTitle, ct);
+                if (!string.IsNullOrEmpty(createdTopicId))
+                {
+                    topicLink = new ChannelTopicLink
+                    {
+                        Id = topicLinkId,
+                        OrgId = delivery.OrgId,
+                        PersonId = delivery.PersonId,
+                        ChannelId = account.ChannelId,
+                        BotKey = bot.Config.BotKey,
+                        ExternalSpaceId = account.ExternalSpaceId,
+                        ExternalThreadId = createdTopicId,
+                        RoomId = room.Id,
+                        AgentId = room.Kind == RoomKind.Private ? agentId : null,
+                        ActiveThreadId = delivery.ThreadId,
+                        CreatedAt = now,
+                    };
+                }
+            }
+            else
+            {
+                topicLink.ActiveThreadId = delivery.ThreadId;
+            }
+
+            if (topicLink is not null)
+                session.Store(topicLink);
+        }
+
+        var isPrivateReply = delivery.Kind == DeliveryKind.AgentReply && room.Kind == RoomKind.Private;
+        var omitHeader = isPrivateReply && (bot.IsDedicatedAgentBot || topicLink is not null);
+        var omitUrl = isPrivateReply;
+
         var fullUrl = $"{publicUrl.Value.ToString().TrimEnd('/')}{delivery.Url}";
         var outbound = new ChannelOutboundMessage(
             delivery.Id,
@@ -125,9 +192,12 @@ public static class SendChannelDeliveryHandler
             delivery.Title,
             body,
             fullUrl,
-            buttons);
+            buttons,
+            ExternalThreadId: topicLink?.ExternalThreadId,
+            OmitHeader: omitHeader,
+            OmitUrl: omitUrl);
 
-        var result = await channel.SendAsync(cfg.Secret, outbound, ct);
+        var result = await channel.SendAsync(bot.Secret, outbound, ct);
         switch (result.Outcome)
         {
             case ChannelSendOutcome.Sent:
@@ -138,9 +208,10 @@ public static class SendChannelDeliveryHandler
 
                 if (!string.IsNullOrEmpty(result.ExternalMessageId))
                 {
+                    var spaceKey = bot.IsDedicatedAgentBot ? $"{bot.Config.BotKey}:{account.ExternalSpaceId}" : account.ExternalSpaceId;
                     session.Store(new ChannelMessageLink
                     {
-                        Id = ChannelIds.MessageLinkId(account.ChannelId, account.ExternalSpaceId, result.ExternalMessageId),
+                        Id = ChannelIds.MessageLinkId(account.ChannelId, spaceKey, result.ExternalMessageId),
                         OrgId = delivery.OrgId,
                         PersonId = delivery.PersonId,
                         ChannelId = account.ChannelId,
@@ -148,7 +219,7 @@ public static class SendChannelDeliveryHandler
                         ExternalMessageId = result.ExternalMessageId,
                         RoomId = delivery.RoomId,
                         ThreadId = delivery.ThreadId,
-                        AgentId = message?.AuthorKind == AuthorKind.Agent ? message.AuthorId : null,
+                        AgentId = agentId,
                         Direction = ChannelMessageDirection.Outbound,
                         CreatedAt = now,
                     });
@@ -156,14 +227,21 @@ public static class SendChannelDeliveryHandler
                 break;
 
             case ChannelSendOutcome.Unreachable:
-                account.DeliveryEnabled = false;
+                if (bot.IsDedicatedAgentBot && !string.IsNullOrEmpty(agentId))
+                {
+                    account.ActivatedAgentBots.RemoveAll(a => string.Equals(a, agentId, StringComparison.Ordinal));
+                }
+                else
+                {
+                    account.DeliveryEnabled = false;
+                }
                 delivery.Channels[account.ChannelId] = new ChannelDeliveryStatus(
                     ChannelDeliveryState.Failed, now, result.Reason ?? "Unreachable");
                 session.Store(account);
                 session.Store(delivery);
                 logger.LogInformation(
-                    "Disabled {ChannelId} delivery for account {AccountId} after unreachable response ({StatusCode}).",
-                    account.ChannelId, account.Id, result.StatusCode);
+                    "Disabled {ChannelId} delivery ({BotKey}) for account {AccountId} after unreachable response ({StatusCode}).",
+                    account.ChannelId, bot.Config.BotKey, account.Id, result.StatusCode);
                 break;
 
             case ChannelSendOutcome.TransientFailure:

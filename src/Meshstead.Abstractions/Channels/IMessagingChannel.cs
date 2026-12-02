@@ -13,5 +13,8 @@ public interface IMessagingChannel : IDeliveryChannel
     Task<ChannelOutboundResult> SendAsync(string secret, ChannelOutboundMessage message, CancellationToken ct);
     Task UpdateAsync(string secret, ChannelMessageUpdate update, CancellationToken ct);
     Task AnswerInteractionAsync(string secret, string interactionId, string? text, CancellationToken ct);
-    Task SendTypingAsync(string secret, string externalSpaceId, CancellationToken ct);
+    Task SendTypingAsync(string secret, string externalSpaceId, string? externalThreadId, CancellationToken ct);
+    Task SendDraftAsync(string secret, string externalSpaceId, int draftId, string text, string? externalThreadId, CancellationToken ct);
+    Task<string?> CreateTopicAsync(string secret, string externalSpaceId, string title, CancellationToken ct);
+    Task SetCommandsAsync(string secret, IReadOnlyList<ChannelCommand> commands, CancellationToken ct);
 }

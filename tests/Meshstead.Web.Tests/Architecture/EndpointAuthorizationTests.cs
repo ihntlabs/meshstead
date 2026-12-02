@@ -61,8 +61,10 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
 
         ["DELETE /api/admin/network/{destinationId}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/channels/telegram"] = Audience.AdminPolicy,
+        ["DELETE /api/admin/channels/telegram/agents/{agentId}"] = Audience.AdminPolicy,
         ["GET /api/admin/channels/telegram"] = Audience.AdminPolicy,
         ["PUT /api/admin/channels/telegram"] = Audience.AdminPolicy,
+        ["PUT /api/admin/channels/telegram/agents/{agentId}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["DELETE /api/admin/providers/{name}/chatgpt-sign-in/{signInId}"] = Audience.AdminPolicy,
         ["POST /api/admin/providers/{name}/chatgpt-sign-in"] = Audience.AdminPolicy,
@@ -136,6 +138,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // Settings → Notifications (Messaging channels, caller-owned).
         ["GET /api/me/channels"] = Audience.Member,
         ["POST /api/me/channels/{channelId}/link-code"] = Audience.Member,
+        ["PUT /api/me/channels/{channelId}/default-agent"] = Audience.Member,
         ["PUT /api/me/channels/{channelId}/delivery"] = Audience.Member,
         ["POST /api/me/channels/{channelId}/test"] = Audience.Member,
         ["DELETE /api/me/channels/{channelId}"] = Audience.Member,
