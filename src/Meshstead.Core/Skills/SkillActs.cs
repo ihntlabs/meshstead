@@ -29,13 +29,10 @@ public sealed record SkillActTarget(Skill? Skill, SkillVersion? Change, Room? Ro
 public sealed record SkillActReads(SkillVersion? Current, SkillVersion? Previous, Skill? Holder, SkillVersion? HolderCurrent, int Count)
 {
     public static SkillActReads None { get; } = new(null, null, null, null, 0);
-
-    /// <summary>The display names of the org's people, for the specifics check of an Edit.</summary>
-    public IReadOnlyCollection<string> People { get; init; } = [];
 }
 
 /// <summary>What a person's Edit changes: null leaves a thing as it is. <see cref="Files"/> are the files it changes, each by a path the skill has.</summary>
-public sealed record SkillEdit(string? Description, string? Body, string? Note, IReadOnlyList<SkillFile>? Files);
+public sealed record SkillEdit(string? Description, string? Body, IReadOnlyList<SkillFile>? Files);
 
 /// <summary>How an act that was asked for ends, before anything is written: it goes on, finds nothing to act on, is a conflict, or breaks a rule.</summary>
 public enum SkillActResult { Done, NotFound, Conflict, Invalid }

@@ -55,7 +55,7 @@ public static class SkillTestData
     /// order skills.
     /// </summary>
     public static async Task<Skill> SeedSkillAsync(this MeshsteadFixture f, Guid org, string agent, string reach, string name, string body,
-        string description = "A test skill", string note = "", Guid? privateTo = null,
+        string description = "A test skill", Guid? privateTo = null,
         bool imported = false, DateTimeOffset? createdAt = null, Guid? id = null, IReadOnlyList<SkillFile>? files = null)
     {
         files ??= [];
@@ -93,7 +93,6 @@ public static class SkillTestData
             Name = name,
             Description = description,
             Body = body,
-            Note = note,
             Files = [.. files],
         };
         await using var session = f.Host.DocumentStore().LightweightSession();
@@ -145,7 +144,7 @@ public static class SkillTestData
     public static async Task<SkillVersion> SeedChangeAsync(this MeshsteadFixture f, Guid skillId, SkillAuthor by,
         SkillChangeKind kind = SkillChangeKind.Patched, string? body = null, SkillEvidence evidence = SkillEvidence.Unstated,
         Guid[]? evidenceMessages = null, Guid? thread = null, Guid? turn = null, string? callId = null, Guid? person = null,
-        DateTimeOffset? at = null, string? note = null)
+        DateTimeOffset? at = null)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();
         var head = (await session.LoadAsync<Skill>(skillId))!;
@@ -155,7 +154,7 @@ public static class SkillTestData
         {
             Id = Guid.NewGuid(), SkillId = head.Id, OrgId = head.OrgId, Agent = head.Agent, Reach = head.Reach, Number = head.Version + 1,
             Kind = kind, By = by, Person = person, ThreadId = thread, TurnId = turn, CallId = callId, At = when, Name = head.Name,
-            Description = head.Description, Body = body ?? current.Body, Note = note ?? current.Note, Files = [.. current.Files],
+            Description = head.Description, Body = body ?? current.Body, Files = [.. current.Files],
             Evidence = evidence, EvidenceMessages = [.. evidenceMessages ?? []],
         };
         head.Version = version.Number;
@@ -167,7 +166,7 @@ public static class SkillTestData
         return version;
     }
 
-    /// <summary>Test-only: changes a stored skill's head in place (its review mark, its findings), as a later write leaves it.</summary>
+    /// <summary>Test-only: changes a stored skill's head in place (its review mark), as a later write leaves it.</summary>
     public static async Task<Skill> UpdateSkillAsync(this MeshsteadFixture f, Guid skillId, Action<Skill> change)
     {
         await using var session = f.Host.DocumentStore().LightweightSession();

@@ -19,8 +19,6 @@ public static class SkillCopy
 
     public const string BodyTooLong = "SKILL.md can be at most 100 KB. Move detail into a file under references/ with \"write_file\".";
 
-    public const string NoteTooLong = "A note can be at most 8 KB. Keep only this conversation's specifics in it; the steps belong in \"body\".";
-
     public const string FilesTooLarge = "A skill's files can be at most 2 MB in all. Remove a file with \"remove_file\", or shorten one.";
 
     /// <summary>
@@ -48,7 +46,7 @@ public static class SkillCopy
     public static string SharedElsewhere(string name) =>
         $"'{name}' is shared with other conversations; only a person can remove it there. Tell the person: they can remove it on the agent's Skills page.";
 
-    public const string Action = "\"action\" is one of create, patch, write_file, remove_file, split, delete.";
+    public const string Action = "\"action\" is one of create, patch, write_file, remove_file, delete.";
 
     /// <summary><c>"{action}" needs {fields}.</c>, the missing fields joined with <c>, </c> and a final <c> and </c>.</summary>
     public static string Needs(string action, IReadOnlyList<string> fields) => $"\"{action}\" needs {Joined(fields)}.";
@@ -105,8 +103,6 @@ public static class SkillCopy
     public const string EditDescription = "A description is one line of up to 200 characters.";
 
     public const string EditBody = "The steps can't be empty, and can be at most 100 KB.";
-
-    public const string EditNote = "A note can be at most 8 KB, and only a room's skill has one.";
 
     public const string EditFiles = "A skill's files can be at most 2 MB in all, and only the files it has can be changed.";
 

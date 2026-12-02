@@ -141,36 +141,6 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
 
     // ---- Share ----
 
-    [Fact]
-    public async Task a_split_note_keeps_its_source_visibility_after_promotion()
-    {
-        var w = await f.SkillWorldAsync();
-        const string marker = "walnut-vault-marker";
-        var source = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "vault-steps", "1. Open the vault.",
-            note: $"The vault is under the {marker}.", privateTo: w.MemberA);
-        var ownChat = Use(w.Org, Agent, w.PrivateA, w.MemberA);
-        var otherChat = Use(w.Org, Agent, w.PrivateB, w.MemberB);
-
-        // Control: the owner's own chat shows the note, and the source's rows hold the marker.
-        (await f.ViewSkillAsync(ownChat, "vault-steps"))!.Note.ShouldContain(marker);
-        (await f.RowsHoldingAsync(marker, "mt_doc_skill")).ShouldBe(1);
-        (await f.ViewSkillAsync(otherChat, "vault-steps")).ShouldBeNull("before the share, another member's chat has no such skill");
-
-        (await ShareAsync(w.MemberA, source.Id, 1)).Status.ShouldBe(200);
-
-        var seen = await f.ViewSkillAsync(otherChat, "vault-steps");
-        seen!.Body.ShouldBe("1. Open the vault.");
-        seen.Note.ShouldBeEmpty();
-        // The owner's chat still shows the note.
-        (await f.ViewSkillAsync(ownChat, "vault-steps"))!.Note.ShouldContain(marker);
-        // The shared skill's rows (its head and its versions) hold no trace of it; only the source's version does.
-        var shared = (await AgentSkillsAsync()).ShouldHaveSingleItem();
-        JsonSerializer.Serialize(shared).ShouldNotContain(marker);
-        (await VersionsAsync(shared.Id)).ShouldHaveSingleItem().Note.ShouldBeEmpty();
-        JsonSerializer.Serialize(await VersionsAsync(shared.Id)).ShouldNotContain(marker);
-        (await f.RowsHoldingAsync(marker, "mt_doc_skill")).ShouldBe(1, "the marker is in the source's version and nowhere else");
-    }
-
     [Theory]
     [InlineData("private", "owner", 200)]
     [InlineData("private", "another member", 404)]
@@ -684,12 +654,11 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// An undo writes a version unless the skill would come out exactly as it is: live, with the same name, description, body, note and
+    /// An undo writes a version unless the skill would come out exactly as it is: live, with the same name, description, body and
     /// files. Each row changes one of them, or (a revert) none, because a later change already put it back.
     /// </summary>
     [Theory]
     [InlineData("only the name", true)]
-    [InlineData("only the note", true)]
     [InlineData("only a file", true)]
     [InlineData("only the description", true)]
     [InlineData("whether it is live (the restore that brought it back)", true)]
@@ -704,9 +673,6 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         {
             case "only the name":
                 change = Change(await WithStoreAsync(s => s.PatchAsync(write, "deploy-checks", null, null, null, null, "ship-checks", CancellationToken.None)));
-                break;
-            case "only the note":
-                change = Change(await WithStoreAsync(s => s.SplitAsync(write, "deploy-checks", "1. Build.", "Ship from the lab bench.", CancellationToken.None)));
                 break;
             case "only a file":
                 change = Change(await WriteFileAsync(write, "deploy-checks", "references/a.md", "a"));
@@ -735,7 +701,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
             after.Count.ShouldBe(before.Count + 1);
             var undoneTo = before.Single(v => v.Number == before.Single(x => x.Id == change).Number - 1);
             var written = after.Last();
-            (written.Name, written.Description, written.Body, written.Note).ShouldBe((undoneTo.Name, undoneTo.Description, undoneTo.Body, undoneTo.Note));
+            (written.Name, written.Description, written.Body).ShouldBe((undoneTo.Name, undoneTo.Description, undoneTo.Body));
             written.Files.ShouldBe(undoneTo.Files);
         }
         else
@@ -809,12 +775,11 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var w = await f.SkillWorldAsync();
         var write = Write(w, w.PrivateA, w.MemberA);
         var skill = (await CreateAsync(write, "mail-steps", "1. Mail bob@example.com.")).Skill!;
-        skill.FindingKinds.ShouldBe([SpecificKind.Email]);
 
         (await EditAsync(w.MemberA, skill.Id, new { version = 1, body = "1. Mail the team.", description = "How to mail" })).Status.ShouldBe(204);
 
         var head = await HeadAsync(skill.Id);
-        (head.Version, head.Description, head.FindingKinds.Count).ShouldBe((2, "How to mail", 0));
+        (head.Version, head.Description).ShouldBe((2, "How to mail"));
         var edit = (await VersionsAsync(skill.Id)).Single(v => v.Number == 2);
         (edit.Kind, edit.By, edit.Person, edit.Body).ShouldBe((SkillChangeKind.Patched, SkillAuthor.Person, w.MemberA, "1. Mail the team."));
 
@@ -855,7 +820,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_edit_leaves_what_it_does_not_say()
     {
         var w = await f.SkillWorldAsync();
-        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", note: "Mine.", privateTo: w.MemberA,
+        var skill = await f.SeedSkillAsync(w.Org, Agent, ReachOf(w.PrivateA), "a-steps", "1. A.", privateTo: w.MemberA,
             files: [new SkillFile("references/a.md", "one"), new SkillFile("references/b.md", "two")]);
 
         (await EditAsync(w.MemberA, skill.Id, new { version = 1, files = new[] { new { path = "references/b.md", text = "three" } } })).Status.ShouldBe(204);
@@ -863,7 +828,7 @@ public class SkillActsTests(MeshsteadFixture f) : IAsyncLifetime
         var head = await HeadAsync(skill.Id);
         head.Name.ShouldBe("a-steps");
         var now = (await VersionsAsync(skill.Id)).Single(v => v.Number == 2);
-        (now.Body, now.Note).ShouldBe(("1. A.", "Mine."));
+        now.Body.ShouldBe("1. A.");
         now.Files.ShouldBe([new SkillFile("references/a.md", "one"), new SkillFile("references/b.md", "three")]);
         // Saying nothing new writes nothing.
         (await EditAsync(w.MemberA, skill.Id, new { version = 2, body = "1. A." })).Status.ShouldBe(204);
