@@ -37,8 +37,16 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
   const invalidations = options.queryClient ? hubInvalidations(options.queryClient) : null
   for (const event of invalidations?.events ?? []) connection.on(event, () => invalidations!.onEvent(event))
   // Whichever way the connection came back, the caller re-joins what it had open and cached answers are refetched.
+  const syncVisibility = (onlyWhenHidden = false) => {
+    if (typeof document === 'undefined' || connection.state !== HubConnectionState.Connected) return
+    const visible = document.visibilityState === 'visible'
+    if (onlyWhenHidden && visible) return
+    void Promise.resolve(connection.invoke('SetVisibility', visible)).catch(() => {})
+  }
+
   const reconnected = () => {
     invalidations?.onReconnected()
+    syncVisibility(true)
     onReconnected()
   }
   connection.onreconnected(reconnected)
@@ -51,6 +59,7 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
     if (connection.state === HubConnectionState.Connected) return
     starting ??= connection.start().finally(() => (starting = null))
     await starting
+    syncVisibility(true)
   }
 
   function scheduleRestart(attempt = 0) {
@@ -70,14 +79,16 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
 
   connection.onclose(() => scheduleRestart())
 
-  const onVisible = () => {
-    if (document.visibilityState === 'visible' && !stopped && connection.state === HubConnectionState.Disconnected) {
+  const onVisibilityChange = () => {
+    if (stopped) return
+    if (document.visibilityState === 'visible' && connection.state === HubConnectionState.Disconnected) {
       if (restartTimer) clearTimeout(restartTimer)
       restartTimer = null
       scheduleRestart()
     }
+    syncVisibility(false)
   }
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
 
   return {
     /**
@@ -101,7 +112,7 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
     async stop() {
       stopped = true
       if (restartTimer) clearTimeout(restartTimer)
-      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
       await connection.stop()
     },
   }

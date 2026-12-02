@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { Bell, BellOff } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
+import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import type { Job } from '../jobsApi'
-import { lastRunLine, nextRunLine, statePill } from '../jobWords'
+import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
 
 /**
  * One job: what it is, when it next runs, what its last run did, and what can be done to it. The server decides what may be done
@@ -12,7 +14,7 @@ import { lastRunLine, nextRunLine, statePill } from '../jobWords'
  * be resumed is the server's own, shown as it is.
  */
 const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean }>()
-const emit = defineEmits<{ pause: []; resume: []; run: []; edit: []; delete: [] }>()
+const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; edit: []; delete: [] }>()
 
 /** After an action the page puts focus back on the card, since the button that was pressed may be gone. */
 const card = useTemplateRef<{ $el: HTMLElement }>('card')
@@ -47,6 +49,20 @@ const next = computed(() => {
     </CardHeader>
     <CardContent class="flex flex-col gap-3">
       <div class="flex flex-col gap-1 text-sm">
+        <p
+          v-if="job.waitingForApprovalSince"
+          data-waiting-approval
+          class="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-sm font-medium"
+        >
+          Waiting for you since {{ when(job.waitingForApprovalSince, job.timeZone) }}.
+          <RouterLink
+            v-if="job.waitingRoomId && job.waitingThreadId"
+            :to="`/rooms/${job.waitingRoomId}/threads/${job.waitingThreadId}`"
+            class="ml-1 underline underline-offset-2"
+          >
+            Open chat
+          </RouterLink>
+        </p>
         <p v-if="job.state === 'paused' && job.pausedWhy" data-paused-why class="break-words">{{ job.pausedWhy }}</p>
         <p v-if="next" data-next class="break-words">{{ next }}</p>
         <p data-last class="text-muted-foreground">
@@ -61,6 +77,19 @@ const next = computed(() => {
         <Button v-if="job.canPause" variant="outline" size="sm" :disabled="busy" :aria-label="`Pause ${job.name}`" @click="emit('pause')">Pause</Button>
         <Button v-if="job.canResume" variant="outline" size="sm" :disabled="busy" :aria-label="`Resume ${job.name}`" @click="emit('resume')">Resume</Button>
         <Button v-if="job.canRunNow" variant="outline" size="sm" :disabled="busy" :aria-label="`Run now ${job.name}`" @click="emit('run')">Run now</Button>
+        <Button
+          data-notify
+          variant="outline"
+          size="sm"
+          :disabled="busy"
+          :aria-pressed="job.notify"
+          :aria-label="`Notify ${job.name}`"
+          @click="emit('toggleNotify')"
+        >
+          <Bell v-if="job.notify" class="size-3.5" />
+          <BellOff v-else class="size-3.5" />
+          <span>{{ job.notify ? 'Notify: On' : 'Notify: Off' }}</span>
+        </Button>
         <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
         <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>
       </div>

@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobCard from '../components/JobCard.vue'
-import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow } from '../jobsApi'
+import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify } from '../jobsApi'
 
 const queryClient = useQueryClient()
 const router = useRouter()
@@ -118,6 +118,7 @@ const error = computed(() => {
           @pause="doing(job.id, () => pauseJob(job.id))"
           @resume="doing(job.id, () => resumeJob(job.id))"
           @run="doing(job.id, () => runJobNow(job.id))"
+          @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />

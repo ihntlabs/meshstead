@@ -25,6 +25,10 @@ const job = (over: Partial<Job> = {}): Job => ({
   canResume: false,
   resumeRefusal: null,
   canRunNow: true,
+  notify: true,
+  waitingForApprovalSince: null,
+  waitingRoomId: null,
+  waitingThreadId: null,
   ...over,
 })
 
@@ -83,11 +87,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -175,6 +179,7 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'j1').findAll('button').map((b) => b.attributes('aria-label'))).toEqual([
       'Pause Weekly summary',
       'Run now Weekly summary',
+      'Notify Weekly summary',
       'Edit in chat Weekly summary',
       'Delete Weekly summary',
     ])
@@ -195,7 +200,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -326,5 +331,29 @@ describe('JobsPage', () => {
 
     expect(wrapper.get('[data-error]').text()).toBe('Forbidden')
     expect(wrapper.find('[data-empty]').exists()).toBe(false)
+  })
+
+  it('toggles_notify_and_shows_waiting_for_approval_link', async () => {
+    const { wrapper, calls } = await mountPage(
+      rows([
+        job({
+          id: 'w1',
+          notify: true,
+          waitingForApprovalSince: '2030-11-27T11:30:00Z',
+          waitingRoomId: 'r1',
+          waitingThreadId: 't1',
+        }),
+      ]),
+      { 'PUT /api/jobs/w1/notify': { status: 204 } },
+    )
+
+    const row = rowOf(wrapper, 'w1')
+    const waiting = row.get('[data-waiting-approval]')
+    expect(waiting.text()).toContain('Waiting for you since')
+    expect(waiting.get('a').attributes('href')).toBe('/rooms/r1/threads/t1')
+
+    await row.get('[data-notify]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/jobs/w1/notify')
   })
 })

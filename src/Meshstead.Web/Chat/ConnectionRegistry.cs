@@ -2,15 +2,23 @@ using Microsoft.AspNetCore.SignalR;
 
 namespace Meshstead.Web.Chat;
 
-/// <summary>Which person owns each live hub connection, which threads it has joined, and its context (so it can be closed).</summary>
+/// <summary>Which person owns each live hub connection, which threads it has joined, whether its page is visible, and its context (so it can be closed).</summary>
 public sealed class ConnectionRegistry
 {
+    private sealed class Entry(PersonId person, HubCallerContext context)
+    {
+        public PersonId Person { get; } = person;
+        public HubCallerContext Context { get; } = context;
+        public HashSet<Guid> Threads { get; } = [];
+        public bool Visible { get; set; } = true;
+    }
+
     private readonly Lock _lock = new();
-    private readonly Dictionary<string, (PersonId Person, HashSet<Guid> Threads, HubCallerContext Context)> _connections = new();
+    private readonly Dictionary<string, Entry> _connections = new();
 
     public void Add(HubCallerContext context, PersonId person)
     {
-        lock (_lock) _connections[context.ConnectionId] = (person, [], context);
+        lock (_lock) _connections[context.ConnectionId] = new Entry(person, context);
     }
 
     public void Remove(string connectionId)
@@ -32,6 +40,19 @@ public sealed class ConnectionRegistry
     {
         lock (_lock)
             if (_connections.TryGetValue(connectionId, out var c)) c.Threads.Remove(thread);
+    }
+
+    public void SetVisibility(string connectionId, bool visible)
+    {
+        lock (_lock)
+            if (_connections.TryGetValue(connectionId, out var c)) c.Visible = visible;
+    }
+
+    /// <summary>True when any live connection owned by <paramref name="person"/> currently has <paramref name="threadId"/> open and its page visible.</summary>
+    public bool IsViewingThread(PersonId person, Guid threadId)
+    {
+        lock (_lock)
+            return _connections.Values.Any(c => c.Person == person && c.Visible && c.Threads.Contains(threadId));
     }
 
     public IReadOnlyList<(string ConnectionId, PersonId Person)> InThread(Guid thread)
