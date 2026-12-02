@@ -437,6 +437,16 @@ public static class ToolApprovalNeededHandler
             asked ??= Asked(msg, record, call, loaded!.Context, settings, now);
             w.Stream.AppendOne(asked);
             await w.Outbox.ScheduleAsync(new ExpireApproval(msg.ThreadId, msg.TurnId, msg.CallId), asked.ExpiresAt);
+            await w.Outbox.PublishAsync(new Meshstead.Messages.RequestDelivery(
+                thread.OrgId,
+                asked.Owner,
+                thread.RoomId,
+                msg.ThreadId,
+                $"approval:{asked.TurnId:N}:{asked.CallId}",
+                Meshstead.Delivery.DeliveryKind.ApprovalRequested,
+                TurnId: asked.TurnId,
+                CallId: asked.CallId,
+                JobId: Initiators.JobOf(record.InitiatedBy)));
 
             // Decided with this call now waiting: when nothing else is running, the turn parks. That is all that is
             // scheduled for a parked turn; the watchdog its claim left behind does nothing to it when it comes.

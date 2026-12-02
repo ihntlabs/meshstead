@@ -140,4 +140,26 @@ describe('hub events and cached server answers', () => {
       vi.useRealTimers()
     }
   })
+
+  it('reports_visibility_changes_over_the_hub_connection', async () => {
+    const connection = fakeHubConnection()
+    const hub = createHub({}, vi.fn(), { build: () => connection as never })
+    await hub.start()
+
+    let state: DocumentVisibilityState = 'hidden'
+    const descriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+    try {
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(connection.invoke).toHaveBeenCalledWith('SetVisibility', false)
+
+      state = 'visible'
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(connection.invoke).toHaveBeenCalledWith('SetVisibility', true)
+    } finally {
+      await hub.stop()
+      if (descriptor) Object.defineProperty(document, 'visibilityState', descriptor)
+      else Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
 })

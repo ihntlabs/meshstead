@@ -68,6 +68,11 @@ public sealed class Job
 
     public JobRun? Run { get; set; }
     public JobLast? Last { get; set; }
+    /// <summary>
+    /// Whether this job's posts and approval cards notify the owner (defaults to <c>true</c>, including for jobs stored before
+    /// this field existed). Changed only by the owner on the Jobs page; never set by a tool or model-proposed card.
+    /// </summary>
+    public bool Notify { get; set; } = true;
     /// <summary>The job's own faults in a row; five pause it.</summary>
     public int FaultStreak { get; set; }
     /// <summary>The last accepted check output's hash, and when it changed.</summary>

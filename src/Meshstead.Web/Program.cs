@@ -15,6 +15,7 @@ using Microsoft.AspNetCore.Identity;
 using Npgsql;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.Delivery;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Messages;
@@ -33,6 +34,7 @@ using Meshstead.Web;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Auth;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Delivery;
 using Meshstead.Web.Setup;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -156,6 +158,15 @@ builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredServic
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<HubTurnNotifier>());
+// Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
+builder.Services.AddSingleton<VapidKeyStore>();
+builder.Services.AddSingleton<IDeliveryChannel, WebPushChannel>();
+builder.Services.AddHttpClient("web-push").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+{
+    AllowAutoRedirect = false,
+    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+});
+builder.Services.AddSingleton<IWebPushTransport, WebPushTransport>();
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();
@@ -317,6 +328,11 @@ builder.Services.AddMarten(sp =>
             // What an admin names a rule by (never its id, which a guessed key would confirm); one rule per handle.
             .Index(r => r.Handle, i => i.IsUnique = true);
 
+        // Delivery & Web Push: install-wide VAPID keys, per-browser push devices, and channel-agnostic delivery records.
+        opts.Schema.For<VapidKeys>();
+        opts.Schema.For<PushDevice>().Index(d => d.PersonId);
+        opts.Schema.For<Meshstead.Delivery.Delivery>().Index(d => d.PersonId).Index(d => d.CreatedAt);
+
         opts.Projections.Snapshot<ConversationThread>(SnapshotLifecycle.Inline);
         // Inline, so the turn that uses a rule, and the write that revokes it, read it current.
         opts.Projections.Snapshot<StandingApprovalRule>(SnapshotLifecycle.Inline);
@@ -382,6 +398,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.ForMessagesOfType<IThreadMessage>().Audit(x => x.ThreadId);
     // Broadcasts carry their thread too (it partitions them), but are not thread messages: those would go to the turns queues.
     opts.Policies.ForMessagesOfType<BroadcastMessage>().Audit(x => x.ThreadId);
+    opts.Policies.ForMessagesOfType<RequestDelivery>().Audit(x => x.ThreadId);
     // A job's claim, run and end carry the job's id (job.id), so a run is found with the turn it started (which tags its own spans
     // with the job: JobSpans). An opaque id, as thread.id is.
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
@@ -449,6 +466,10 @@ builder.Host.UseWolverine(opts =>
     // revoked credential is cut behind no tool call. Checked on the live runtime by
     // GitConnectionRevokedRoutingTests.the_revocation_goes_to_the_egress_queue.
     opts.PublishMessage<GitConnectionRevoked>().ToLocalQueue(GitConnectionRevoked.Queue);
+    // Outbound delivery decisions and per-device Web Push sends share one durable queue off the turns/broadcast lanes.
+    opts.PublishMessage<RequestDelivery>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.PublishMessage<SendWebPush>().ToLocalQueue(DeliveryQueues.Queue);
+    opts.LocalQueue(DeliveryQueues.Queue).UseDurableInbox().MaximumParallelMessages(4);
     // A person's messages reach open pages in the order they were posted: a page appends what it is sent, and a plain local
     // queue runs its messages side by side. So broadcasts are partitioned by thread: each of the 4 queues sorts what it gets
     // into 5 lanes by thread, and a lane runs one message at a time, so one thread's broadcasts go out in the order they were
@@ -531,7 +552,21 @@ app.Use(async (context, next) =>
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.
 app.UseDefaultFiles();
-app.UseStaticFiles();
+var staticContentTypes = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+staticContentTypes.Mappings[".webmanifest"] = "application/manifest+json";
+app.UseStaticFiles(new StaticFileOptions
+{
+    ContentTypeProvider = staticContentTypes,
+    OnPrepareResponse = ctx =>
+    {
+        var path = ctx.Context.Request.Path.Value;
+        if (string.Equals(path, "/sw.js", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/manifest.webmanifest", StringComparison.OrdinalIgnoreCase))
+        {
+            ctx.Context.Response.Headers.CacheControl = "no-cache";
+        }
+    },
+});
 
 app.UseAuthentication();
 app.UseAuthorization();

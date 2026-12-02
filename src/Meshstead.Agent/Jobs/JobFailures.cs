@@ -2,6 +2,8 @@ using System.Globalization;
 using JasperFx.Events;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Delivery;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
@@ -151,6 +153,7 @@ public static class JobFailures
 
         List<(Guid Id, string Text)> notices = [];
         Guid? messageId = null;
+        Guid? asSetReminderId = null;
         string error;
         if (JobRuns.HasNoTimeLeft(job) && fault == JobFault.Switch)
         {
@@ -179,6 +182,7 @@ public static class JobFailures
             var id = JobIds.NoticeId(runId, "as-set");
             notices.Add((id, $"{job.Name} couldn't run after {tries} tries, so here it is as you set it: {job.Instruction}"));
             messageId = id;
+            asSetReminderId = id;
             error = $"It couldn't run after {tries} tries, so it was posted as it was set.";
         }
         else
@@ -205,7 +209,7 @@ public static class JobFailures
         var outage = site is null ? scene.Outage : scene.Sources?.FirstOrDefault(o => o.Cause == cause);
         if (fault == JobFault.Outage && Open(job, outage, cause, now, ops))
             notices.Insert(0, (JobIds.NoticeId(runId, "outage"), site is null ? Opened(job.Name) : SiteDown(site, job, now)));
-        return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now);
+        return Post(job, scene.Owner, scene.Agent, scene.Room, scene.Briefs, notices, ops, now, asSetReminderId: asSetReminderId);
     }
 
     /// <summary>
@@ -335,11 +339,11 @@ public static class JobFailures
     /// </summary>
     internal static (List<IMartenOp>, OutgoingMessages) Post(Job job, Person? owner, AgentDefinition? agent, Room? room,
         IEventStream<ConversationThread>? briefs, IReadOnlyList<(Guid Id, string Text)> notices, List<IMartenOp> ops, DateTimeOffset now,
-        (Guid Id, string Text)? output = null)
+        (Guid Id, string Text)? output = null, Guid? asSetReminderId = null)
     {
-        List<(Guid Id, string Text, JobPart Part)> all = [];
-        if (output is { } o) all.Add((o.Id, o.Text, JobPart.Output));
-        all.AddRange(notices.Select(n => (n.Id, n.Text, JobPart.Notice)));
+        List<(Guid Id, string Text, JobPart Part, bool IsAsSet)> all = [];
+        if (output is { } o) all.Add((o.Id, o.Text, JobPart.Output, false));
+        all.AddRange(notices.Select(n => (n.Id, n.Text, JobPart.Notice, asSetReminderId is { } r && n.Id == r)));
         if (all.Count == 0 || JobRuns.WhyPause(job, owner, agent, room) is not null) return (ops, []);
 
         var place = room!;
@@ -367,7 +371,13 @@ public static class JobFailures
         }
 
         var messages = new OutgoingMessages();
-        foreach (var (id, _, _) in all) messages.Add(new BroadcastMessage(id, threadId));
+        foreach (var (id, _, part, isAsSet) in all)
+        {
+            messages.Add(new BroadcastMessage(id, threadId));
+            var kind = part == JobPart.Output || isAsSet ? DeliveryKind.JobPost : DeliveryKind.JobNotice;
+            messages.Add(new RequestDelivery(place.OrgId, job.Owner, place.Id, threadId, $"msg:{id:N}", kind,
+                MessageId: id, JobId: job.Id, IsAsSetReminder: isAsSet));
+        }
         return (ops, messages);
     }
 }

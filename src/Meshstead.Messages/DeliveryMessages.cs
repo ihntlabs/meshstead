@@ -1,0 +1,34 @@
+using Meshstead.Delivery;
+using Wolverine.Attributes;
+
+namespace Meshstead.Messages;
+
+/// <summary>Queue names for outbound delivery orchestration and per-device dispatch.</summary>
+public static class DeliveryQueues
+{
+    public const string Queue = "delivery";
+}
+
+/// <summary>
+/// Emitted in the same commit/outbox as a message or approval card to decide whether a person should be notified.
+/// </summary>
+[MessageIdentity("meshstead.delivery.request.v1")]
+public sealed record RequestDelivery(
+    Guid OrgId,
+    Guid PersonId,
+    Guid RoomId,
+    Guid ThreadId,
+    string SourceKey,
+    DeliveryKind Kind,
+    Guid? MessageId = null,
+    Guid? TurnId = null,
+    string? CallId = null,
+    Guid? JobId = null,
+    bool IsAsSetReminder = false);
+
+/// <summary>
+/// Dispatches one encrypted Web Push notification for an already-authorized <see cref="DeliveryId"/> to one <see cref="DeviceId"/>.
+/// Separating per device guarantees transient errors retry only that device without double-ringing healthy ones.
+/// </summary>
+[MessageIdentity("meshstead.delivery.web-push.v1")]
+public sealed record SendWebPush(Guid DeliveryId, Guid DeviceId);

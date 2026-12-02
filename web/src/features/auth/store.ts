@@ -4,6 +4,7 @@ import { ApiError } from '@/shared/api/client'
 import { queryClient } from '@/shared/query/client'
 import { getSetupStatus } from '@/features/setup/api'
 import { getMe, type Me, signOut as apiSignOut } from './api'
+import { syncPushOnBoot, unsubscribePushOnSignOut } from '@/shared/push/pushClient'
 
 /** Who is signed in, and whether this install still needs its first-run setup. */
 export const useSession = defineStore('session', () => {
@@ -30,6 +31,7 @@ export const useSession = defineStore('session', () => {
   async function signOut() {
     // Before the request, so nothing cached is refetched or shown while the old session is ending.
     queryClient.clear()
+    await unsubscribePushOnSignOut()
     await apiSignOut()
     me.value = null
     meLoaded.value = true
@@ -42,6 +44,7 @@ export const useSession = defineStore('session', () => {
     () => me.value?.personId ?? null,
     (now, before) => {
       if (now !== before) queryClient.clear()
+      if (now && now !== before) void syncPushOnBoot()
     },
     { flush: 'sync' },
   )

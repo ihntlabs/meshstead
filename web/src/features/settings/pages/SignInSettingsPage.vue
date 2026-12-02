@@ -12,6 +12,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/fie
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { addPassword, changePassword, getMySignIn, renameSignIn } from '../signInApi'
+import { syncPushOnBoot } from '@/shared/push/pushClient'
 
 const queryClient = useQueryClient()
 const mine = useQuery({ queryKey: keys.signIn.mine(), queryFn: getMySignIn })
@@ -52,6 +53,7 @@ async function send(form: Form, step: () => Promise<void>, done: string, clear: 
   try {
     await step()
     toast.success(done)
+    void syncPushOnBoot()
     await queryClient.invalidateQueries({ queryKey: keys.signIn.root() })
   } catch (e) {
     errors.value = { [form]: problemMessage(e) }

@@ -20,6 +20,12 @@ export const keys = {
     /** How the signed-in person signs in, for Settings → Sign-in. */
     mine: () => ['sign-in', 'mine'] as const,
   },
+  notifications: {
+    /** Every notification/device query. Invalidate when enabling, disabling, removing, or testing a device. */
+    root: () => ['notifications'] as const,
+    /** VAPID public key and the signed-in person's registered push devices. */
+    status: () => ['notifications', 'status'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

@@ -61,6 +61,13 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, Group(threadId));
     }
 
+    /// <summary>Records whether the page owning this connection is currently visible to the user.</summary>
+    public Task SetVisibility(bool visible)
+    {
+        registry.SetVisibility(Context.ConnectionId, visible);
+        return Task.CompletedTask;
+    }
+
     private async Task<Meshstead.Orgs.Person?> TryLoadCallerAsync() =>
         Context.User!.GetPersonId() is { } id ? await session.LoadAsync<Meshstead.Orgs.Person>(id.Value, Context.ConnectionAborted) : null;
 }

@@ -123,6 +123,13 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/me/password"] = Audience.Member,
         ["POST /api/me/sign-in-name"] = Audience.Member,
         ["POST /api/me/password/new"] = Audience.Member,
+        // Settings → Notifications (Web Push devices, caller-owned).
+        ["GET /api/me/push"] = Audience.Member,
+        ["POST /api/me/push/devices"] = Audience.Member,
+        ["POST /api/me/push/devices/sync"] = Audience.Member,
+        ["DELETE /api/me/push/devices/{deviceId}"] = Audience.InlineGate,
+        ["POST /api/me/push/devices/unsubscribe"] = Audience.Member,
+        ["POST /api/me/push/test"] = Audience.Member,
         ["GET /api/me/learned"] = Audience.Member,
         ["GET /api/me/known"] = Audience.Member,
         ["DELETE /api/me/learned/{id}"] = Audience.InlineGate,
@@ -136,6 +143,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/jobs/{jobId}/pause"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/resume"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
+        ["PUT /api/jobs/{jobId}/notify"] = Audience.InlineGate,
         ["DELETE /api/jobs/{jobId}"] = Audience.InlineGate,
 
         // The skill acts: the fallback policy, and the loader's gate answers (SkillAuthority, behind SkillStore.ActTargetAsync /

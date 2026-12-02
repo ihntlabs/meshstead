@@ -18,18 +18,22 @@ public sealed record JobLastView(string Outcome, DateTimeOffset RanAt, int LateS
 /// <see cref="JobChanges.TimePassed"/> for a paused one-shot that cannot be resumed, else null. <paramref name="TimeZone"/> is the
 /// zone the job's schedule is in (and the page's times are shown in, so a time and its schedule agree).
 /// </summary>
+public sealed record WaitingJobApproval(DateTimeOffset RequestedAt, Guid RoomId, Guid ThreadId);
+
 public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string TimeZone, string State, string? PausedWhy, bool Running,
-    DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow);
+    DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow,
+    bool Notify, DateTimeOffset? WaitingForApprovalSince = null, Guid? WaitingRoomId = null, Guid? WaitingThreadId = null);
 
 /// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
 public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
 
 public static class JobRowView
 {
-    public static JobRows Of(IReadOnlyList<Job> jobs, bool jobsPaused, long dailyTokens, DateTimeOffset now) =>
-        new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(j, jobsPaused, now))]);
+    public static JobRows Of(IReadOnlyList<Job> jobs, bool jobsPaused, long dailyTokens, DateTimeOffset now,
+        IReadOnlyDictionary<Guid, WaitingJobApproval>? waiting = null) =>
+        new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(j, jobsPaused, now, waiting is not null && waiting.TryGetValue(j.Id, out var w) ? w : null))]);
 
-    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now) => new(
+    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null) => new(
         job.Id, job.Name, job.Agent, JobTimes.Describe(job.Schedule, job.TimeZone), job.TimeZone,
         job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
         Running: job.Run is not null, job.NextRunAt,
@@ -40,7 +44,11 @@ public static class JobRowView
         CanPause: job.State == JobState.On,
         CanResume: job.State == JobState.Paused && !SpentOneShot(job, now),
         ResumeRefusal: job.State == JobState.Paused && SpentOneShot(job, now) ? JobChanges.TimePassed : null,
-        CanRunNow: !jobsPaused && job.State == JobState.On && job.Run is null);
+        CanRunNow: !jobsPaused && job.State == JobState.On && job.Run is null,
+        Notify: job.Notify,
+        WaitingForApprovalSince: waiting?.RequestedAt,
+        WaitingRoomId: waiting?.RoomId,
+        WaitingThreadId: waiting?.ThreadId);
 
     private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 

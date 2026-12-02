@@ -35,6 +35,10 @@ export type Job = {
   /** Why a paused job cannot be resumed (its one-time moment has passed), in the server's own words; null when it can. */
   resumeRefusal: string | null
   canRunNow: boolean
+  notify: boolean
+  waitingForApprovalSince: string | null
+  waitingRoomId: string | null
+  waitingThreadId: string | null
 }
 
 /** The person's jobs, whether the org's admin has paused every job, and the tokens one job may use in a day. */
@@ -46,6 +50,7 @@ export const listJobs = () => api<JobRows>('/api/jobs')
 export const pauseJob = (id: string) => api(`${job(id)}/pause`, { method: 'POST' })
 export const resumeJob = (id: string) => api(`${job(id)}/resume`, { method: 'POST' })
 export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' })
+export const setJobNotify = (id: string, notify: boolean) => api(`${job(id)}/notify`, { method: 'PUT', body: { notify } })
 export const deleteJob = (id: string) => api(job(id), { method: 'DELETE' })
 
 /** An admin's switch: every job of the org is held (or let go) at once. */

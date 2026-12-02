@@ -1,5 +1,6 @@
 using Marten;
 using JasperFx.Events;
+using Meshstead.Delivery;
 using Meshstead.Jobs;
 using Meshstead.Memories;
 using Meshstead.Rooms;
@@ -95,6 +96,9 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
             foreach (var ended in JobRunsEnded(records, stream.Events.Select(e => e.Data).ToList(), settled))
                 await outbox.PublishAsync(ended);
+            // Every agent reply posted here cascades a durable delivery request in the same commit.
+            foreach (var delivery in ReplyDeliveries(records, stream.Events.Select(e => e.Data).ToList()))
+                await outbox.PublishAsync(delivery);
             // Any other's conversation is looked back over once it has been quiet; whether there is anything to do is decided then.
             foreach (var ended in Reviewed(records, settled))
             {
@@ -150,6 +154,34 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
     /// <summary>The settled turns a review follows: those with a record that no job set going (a job saves no skill, nor does a review of its turn).</summary>
     internal static IReadOnlyList<Guid> Reviewed(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<Guid> settled) =>
         [.. settled.Where(t => records.TryGetValue(t, out var r) && !Initiators.ByJob(r.InitiatedBy))];
+
+    /// <summary>
+    /// Durable delivery requests for every agent reply appended in this write: a job's turn makes a <see cref="DeliveryKind.JobPost"/>
+    /// (carrying its job id); a person's turn makes an <see cref="DeliveryKind.AgentReply"/> for that turn's speaker.
+    /// Silent/stopped/sent-away turns append <see cref="TurnPassed"/> and never post a message, so none is emitted.
+    /// </summary>
+    private static IReadOnlyList<RequestDelivery> ReplyDeliveries(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<object> appended)
+    {
+        var requests = new List<RequestDelivery>();
+        foreach (var msg in appended.OfType<MessagePosted>())
+        {
+            if (msg.AuthorKind != AuthorKind.Agent || msg.TurnId is not { } turnId) continue;
+            if (!records.TryGetValue(turnId, out var turn)) continue;
+            var jobId = Initiators.JobOf(turn.InitiatedBy);
+            var kind = jobId is not null ? DeliveryKind.JobPost : DeliveryKind.AgentReply;
+            requests.Add(new RequestDelivery(
+                msg.OrgId,
+                turn.Speaker,
+                msg.RoomId,
+                msg.ThreadId,
+                $"msg:{msg.MessageId:N}",
+                kind,
+                MessageId: msg.MessageId,
+                TurnId: turnId,
+                JobId: jobId));
+        }
+        return requests;
+    }
 
     /// <summary>
     /// The records of the turns this write ends: <paramref name="guarded"/>, the one it read under the lock, and one batched read for any
