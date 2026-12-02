@@ -32,7 +32,7 @@ public abstract class ContractFixture : IAsyncDisposable
     public static string NewKey(string kind) => kind switch
     {
         "person" => WorkspaceKey.ForPerson(Guid.NewGuid(), "agent"),
-        "room" => WorkspaceKey.ForRoom(Guid.NewGuid()),
+        "room" => WorkspaceKey.ForRoom(Guid.NewGuid(), "agent"),
         "scratch" => WorkspaceKey.ForScratch(Guid.NewGuid()),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };

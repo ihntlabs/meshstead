@@ -299,7 +299,7 @@ public class EgressSocketTests
         await AnsweredAsync(rig, EgressRig.KeyA);
 
         // A plain file left where B's socket goes, and a link where C's folder goes.
-        var keyC = WorkspaceKey.ForRoom(Guid.Parse("0c000000-0000-0000-0000-000000000003"));
+        var keyC = WorkspaceKey.ForRoom(Guid.Parse("0c000000-0000-0000-0000-000000000003"), "helper");
         Directory.CreateDirectory(Path.Join(folder, EgressRig.KeyB));
         await File.WriteAllTextAsync(Path.Join(folder, EgressRig.KeyB, "egress.sock"), "stale");
         Directory.CreateSymbolicLink(Path.Join(folder, keyC), outside);
@@ -368,7 +368,7 @@ public class EgressSocketTests
         var folder = SandboxEgressArgs.NewFolder();
         var outside = SandboxEgressArgs.NewFolder();
         await File.WriteAllTextAsync(Path.Join(outside, "kept"), "kept");
-        var keyC = WorkspaceKey.ForRoom(Guid.Parse("0c000000-0000-0000-0000-000000000003"));
+        var keyC = WorkspaceKey.ForRoom(Guid.Parse("0c000000-0000-0000-0000-000000000003"), "helper");
         Directory.CreateDirectory(Path.Join(folder, EgressRig.KeyA));
         await File.WriteAllTextAsync(Path.Join(folder, EgressRig.KeyA, "egress.sock"), "stale");
         await File.WriteAllTextAsync(Path.Join(folder, EgressRig.KeyB), "stale");

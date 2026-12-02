@@ -35,7 +35,7 @@ public static class DownloadRoomEndpoint
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var chats = await LossCounts.ChatsOfAsync(session, room.Id, ct);
-        var plan = await DownloadZip.PlanAsync(chats, new RoomId(room.Id), workspace ? LossCounts.WorkspaceOf(room) : null,
+        var plan = await DownloadZip.PlanAsync(chats, new RoomId(room.Id), workspace ? LossCounts.WorkspacesOf(room) : null,
             new PersonId(caller.Id), org, session, artifacts, logger, ct);
         return new DownloadZip.Result(plan, "room.zip", sandbox, files, clock, logger);
     }

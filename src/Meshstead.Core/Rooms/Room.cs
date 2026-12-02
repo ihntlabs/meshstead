@@ -14,6 +14,8 @@ public sealed class Room
     public string Name { get; set; } = "";
     public List<Guid> People { get; set; } = [];
     public List<string> Agents { get; set; } = [];
+    /// <summary>Agents removed from a shared room whose per-agent workspaces remain to be cleaned up when the room is deleted.</summary>
+    public List<string> FormerAgents { get; set; } = [];
 
     /// <summary>
     /// Who looks after a shared room. Always null for a private room. Null on a shared room only until the startup

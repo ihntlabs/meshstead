@@ -34,11 +34,13 @@ public static class ArchiveRoomEndpoint
         var now = clock.GetUtcNow();
         room.ArchivedAt = now;
         room.ArchivedBy = caller.Id;
-        return (RoomChange.Of(room).Noted(RoomEventKind.Archived, caller.Id, null, now),
+        OutgoingMessages messages =
         [
             new RoomArchived(room.Id),
-            new StopWorkspace(WorkspaceKey.ForRoom(room.Id)),
             LifecycleNotice.RoomChanged(room, room.People),
-        ]);
+        ];
+        foreach (var agent in room.Agents.Distinct(StringComparer.Ordinal))
+            messages.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id, agent)));
+        return (RoomChange.Of(room).Noted(RoomEventKind.Archived, caller.Id, null, now), messages);
     }
 }

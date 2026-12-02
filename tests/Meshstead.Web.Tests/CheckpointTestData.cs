@@ -28,12 +28,12 @@ public static class CheckpointTestData
 
     public static Task<Family> CheckpointFamilyAsync(this MeshsteadFixture f) => f.FamilyAsync(provider: "fake", tools: Tools);
 
-    public static string RoomKey(Guid room) => WorkspaceKey.ForRoom(room);
+    public static string RoomKey(Guid room, string agent = "jules") => WorkspaceKey.ForRoom(room, agent);
     public static string PersonKey(Guid person) => WorkspaceKey.ForPerson(person, "jules");
 
-    /// <summary>Runs <paramref name="tool"/> for <paramref name="speaker"/>'s turn in the thread, speaking to <paramref name="audience"/>.</summary>
+    /// <summary>Runs <paramref name="tool"/> for <paramref name="speaker"/>'s turn in the thread, speaking to <paramref name="audience"/> as <paramref name="agent"/>.</summary>
     public static async Task<ToolExecuted> CallAsync(this MeshsteadFixture f, Guid thread, Guid speaker, Guid[] audience, Guid turn,
-        string tool, string args, string callId = "c1")
+        string tool, string args, string callId = "c1", string agent = "jules")
     {
         Guid org, room;
         await using (var q = f.Query())
@@ -42,7 +42,7 @@ public static class CheckpointTestData
             (org, room) = (t.OrgId, t.RoomId);
         }
         var cmd = new ExecuteTool(thread, turn, 1, new ToolCall(callId, tool, args),
-            new TurnContextWire(org, room, thread, speaker, [.. audience], "jules", turn),
+            new TurnContextWire(org, room, thread, speaker, [.. audience], agent, turn),
             DateTimeOffset.UtcNow.AddMinutes(1), BudgetSeconds: 210);
         var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
         return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
@@ -51,11 +51,11 @@ public static class CheckpointTestData
 
     /// <summary><paramref name="speaker"/>'s turn writes <paramref name="path"/>; the call must succeed.</summary>
     public static async Task<Guid> WriteAsync(this MeshsteadFixture f, Guid thread, Guid speaker, Guid[] audience, string path, string text,
-        Guid? turn = null, string callId = "c1")
+        Guid? turn = null, string callId = "c1", string agent = "jules")
     {
         var id = turn ?? Guid.NewGuid();
         var reply = await f.CallAsync(thread, speaker, audience, id, "write_file",
-            JsonSerializer.Serialize(new { path, content = text }), callId);
+            JsonSerializer.Serialize(new { path, content = text }), callId, agent);
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded, reply.Content);
         return id;
     }

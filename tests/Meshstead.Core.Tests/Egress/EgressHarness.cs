@@ -41,8 +41,8 @@ internal sealed class EgressHarness : IAsyncDisposable
     public static readonly RoomId Shared = new(Guid.Parse("0e000000-0000-0000-0000-000000000002"));
     public static readonly string Person = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "helper");
     public static readonly string OtherPerson = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000002"), "helper");
-    /// <summary>The shared room's own workspace.</summary>
-    public static readonly string Room = WorkspaceKey.ForRoom(Shared.Value);
+    /// <summary>A shared room agent's workspace.</summary>
+    public static readonly string Room = WorkspaceKey.ForRoom(Shared.Value, "helper");
 
     private readonly TcpListener _server = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();

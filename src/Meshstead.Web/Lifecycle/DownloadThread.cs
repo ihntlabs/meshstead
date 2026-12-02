@@ -35,7 +35,7 @@ public static class DownloadThreadEndpoint
         CancellationToken ct, bool workspace = false)
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        var asked = LossCounts.ChatWorkspaceOf(room, workspace);
+        var asked = LossCounts.ChatWorkspacesOf(room, workspace);
         var plan = await DownloadZip.PlanAsync([thread], null, asked, new PersonId(caller.Id), org, session, artifacts, logger, ct);
         return new DownloadZip.Result(plan, "chat.zip", sandbox, files, clock, logger);
     }

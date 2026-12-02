@@ -38,17 +38,19 @@ internal static class LossCounts
             .ToListAsync(ct);
 
     /// <summary>
-    /// The workspace one chat of <paramref name="room"/> was asked about: the room's own only when it is private and the
-    /// request asked for it (<paramref name="workspace"/>), and null otherwise (a shared room's workspace goes with the room, not with one chat).
+    /// The workspaces one chat of <paramref name="room"/> was asked about: the room's own only when it is private and the
+    /// request asked for it (<paramref name="workspace"/>), and null otherwise (a shared room's workspaces go with the room, not with one chat).
     /// </summary>
-    public static Workspace? ChatWorkspaceOf(Room room, bool workspace) =>
-        workspace && room.Kind == RoomKind.Private ? WorkspaceOf(room) : null;
+    public static IReadOnlyList<Workspace>? ChatWorkspacesOf(Room room, bool workspace) =>
+        workspace && room.Kind == RoomKind.Private ? WorkspacesOf(room) : null;
 
-    /// <summary>The workspace a room's chats run in, or null when a private room names none (<see cref="Workspaces.TryOfRoom"/>).</summary>
-    public static Workspace? WorkspaceOf(Room room) =>
-        Workspaces.TryOfRoom(room.Id, room.Kind == RoomKind.Shared, room.People, room.Agents);
+    /// <summary>The workspaces a room's chats run in, or null when a private room names none.</summary>
+    public static IReadOnlyList<Workspace>? WorkspacesOf(Room room) =>
+        room.Kind == RoomKind.Shared
+            ? Workspaces.AllOfRoom(room.Id, shared: true, room.People, room.Agents)
+            : Workspaces.TryOfPrivateRoom(room.People, room.Agents) is { } w ? [w] : null;
 
-    public static async Task<LossView> ReadAsync(IReadOnlyList<ConversationThread> chats, Workspace? workspace, PersonId viewer, OrgSnapshot org,
+    public static async Task<LossView> ReadAsync(IReadOnlyList<ConversationThread> chats, IReadOnlyList<Workspace>? workspaces, PersonId viewer, OrgSnapshot org,
         IQuerySession query, ChatArtifactStore artifacts, ISandboxClient sandbox, BackupSettings backup, ILogger logger, CancellationToken ct)
     {
         var files = 0;
@@ -60,20 +62,33 @@ internal static class LossCounts
             bytes += listed.Sum(a => a.Size);
         }
 
-        var (state, usage) = await MeasureAsync(workspace, viewer, org, query, sandbox, logger, ct);
+        var (state, usage) = await MeasureAsync(workspaces, viewer, org, sandbox, ct);
         var counted = state is LossView.Known or LossView.TooLarge;
         return new LossView(chats.Count, files, bytes, state, counted ? usage!.Files : null, counted ? usage!.Bytes : null, backup.Days, backup.OffBox);
     }
 
-    private static async Task<(string State, WorkspaceUsage? Usage)> MeasureAsync(Workspace? workspace, PersonId viewer, OrgSnapshot org,
-        IQuerySession query, ISandboxClient sandbox, ILogger logger, CancellationToken ct)
+    private static async Task<(string State, WorkspaceUsage? Usage)> MeasureAsync(IReadOnlyList<Workspace>? workspaces, PersonId viewer, OrgSnapshot org,
+        ISandboxClient sandbox, CancellationToken ct)
     {
-        if (workspace is null || !Workspaces.ViewerMayRead(workspace, viewer, org)) return (LossView.Hidden, null);
+        if (workspaces is null) return (LossView.Hidden, null);
+        if (workspaces.Count == 0) return (LossView.Known, new WorkspaceUsage(0, 0, false));
+        var readable = workspaces.Where(w => Workspaces.ViewerMayRead(w, viewer, org)).ToList();
+        if (readable.Count == 0) return (LossView.Hidden, null);
+
+        long totalFiles = 0;
+        long totalBytes = 0;
+        var tooLarge = false;
         try
         {
-            var usage = await sandbox.UsageAsync(workspace.Key, ct);
-            if (usage.Cut) return (LossView.Unknown, null);
-            return (usage.Bytes > SandboxLimits.MaxZipBytes ? LossView.TooLarge : LossView.Known, usage);
+            foreach (var workspace in readable)
+            {
+                var usage = await sandbox.UsageAsync(workspace.Key, ct);
+                if (usage.Cut) return (LossView.Unknown, null);
+                totalFiles += usage.Files;
+                totalBytes += usage.Bytes;
+                tooLarge |= usage.Bytes > SandboxLimits.MaxZipBytes;
+            }
+            return (tooLarge || totalBytes > SandboxLimits.MaxZipBytes ? LossView.TooLarge : LossView.Known, new WorkspaceUsage(totalFiles, totalBytes, false));
         }
         catch (SandboxUnavailableException)
         {

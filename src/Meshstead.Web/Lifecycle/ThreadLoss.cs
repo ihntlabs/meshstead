@@ -30,7 +30,7 @@ public static class ThreadLossEndpoint
         bool workspace = false)
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
-        var asked = LossCounts.ChatWorkspaceOf(room, workspace);
+        var asked = LossCounts.ChatWorkspacesOf(room, workspace);
         return await LossCounts.ReadAsync([thread], asked, new PersonId(caller.Id), org, session, artifacts, sandbox, backup, logger, ct);
     }
 }

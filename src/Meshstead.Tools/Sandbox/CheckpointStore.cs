@@ -311,6 +311,10 @@ public sealed class CheckpointStore(IDocumentStore store, ISandboxClient sandbox
     public void DeleteCheckpointsOfWorkspace(IDocumentSession session, string workspace) =>
         DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'Workspace', data ->> 'workspace') = ?", workspace);
 
+    /// <summary>As <see cref="DeleteCheckpointsOfThread"/>, for every checkpoint of a room across all of its agents' workspaces.</summary>
+    public void DeleteCheckpointsOfRoom(IDocumentSession session, Guid roomId) =>
+        DeleteCheckpointsWithBaselines(session, $"coalesce(data ->> 'RoomId', data ->> 'roomId') = ?", roomId.ToString());
+
     /// <summary>
     /// The atomic delete. Table names are Marten's defaults for these two documents (Marten makes both tables); the JSON
     /// keys are hedged across casings as the suite's other raw-SQL rows do. The baseline's id is its turn's id.

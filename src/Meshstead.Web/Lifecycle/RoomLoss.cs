@@ -30,6 +30,6 @@ public static class RoomLossEndpoint
     {
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var chats = await LossCounts.ChatsOfAsync(session, room.Id, ct);
-        return await LossCounts.ReadAsync(chats, LossCounts.WorkspaceOf(room), new PersonId(caller.Id), org, session, artifacts, sandbox, backup, logger, ct);
+        return await LossCounts.ReadAsync(chats, LossCounts.WorkspacesOf(room), new PersonId(caller.Id), org, session, artifacts, sandbox, backup, logger, ct);
     }
 }

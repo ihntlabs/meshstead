@@ -29,13 +29,9 @@ public sealed record UpdateAgent(string DisplayName, string Soul, string Provide
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
 
 /// <summary>
-/// The shared rooms of the agent's org that list the agent (each with the agents it lists), and the org's agents that have containers now:
-/// which room machines an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).
+/// The shared rooms of the agent's org that list the agent: which per-agent room machines an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).
 /// </summary>
-public sealed record AgentRooms(IReadOnlyList<AgentRoom> Rooms, IReadOnlySet<string> Ticked);
-
-/// <summary>A shared room and the agents it lists.</summary>
-public sealed record AgentRoom(Guid Id, IReadOnlyList<string> Agents);
+public sealed record AgentRooms(IReadOnlyList<Guid> RoomIds);
 
 public static class UpdateAgentEndpoint
 {
@@ -58,8 +54,7 @@ public static class UpdateAgentEndpoint
     /// nothing and for another org's agent (not told apart; skill wolverine-http-return-types: a <c>ProblemDetails</c> first in a
     /// <c>LoadAsync</c> tuple). The caller is the caller middleware's (<c>[NotBody] Person caller</c>); the admin policy has already refused
     /// anyone else, so a member never reaches this. With it, the ids of the org's people (<see cref="AgentOrgPeople"/>), whose workspaces an
-    /// untick stops, and the org's shared rooms that list the agent with the org's agents that have containers (<see cref="AgentRooms"/>),
-    /// from which an untick tells the rooms whose machines lose them.
+    /// untick stops, and the org's shared rooms that list the agent (<see cref="AgentRooms"/>), whose machines for this agent an untick stops.
     /// </summary>
     // Idiom deviation: the agent is not loaded with [Entity] (skill wolverine-handlers-declarative-persistence): another org's agent must be
     // the same 404 as a missing one, which [Entity] alone cannot tell; this is the org check AdminPauseJobEndpoint.LoadAsync makes.
@@ -69,10 +64,8 @@ public static class UpdateAgentEndpoint
         var agent = await session.LoadAsync<AgentDefinition>(id, ct);
         if (agent is null || agent.OrgId != caller.OrgId) return (Refusals.NotFound(), null, null, null);
         var people = await session.Query<Person>().Where(p => p.OrgId == agent.OrgId).Select(p => p.Id).ToListAsync(ct);
-        var rooms = await session.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).ToListAsync(ct);
-        var ticked = await session.Query<AgentDefinition>().Where(a => a.OrgId == agent.OrgId && a.MachineContainers).Select(a => a.Id).ToListAsync(ct);
-        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. people]),
-            new AgentRooms([.. rooms.Select(r => new AgentRoom(r.Id, [.. r.Agents]))], new HashSet<string>(ticked, StringComparer.Ordinal)));
+        var roomIds = await session.Query<Room>().Where(r => r.OrgId == agent.OrgId && r.Kind == RoomKind.Shared && r.Agents.Contains(agent.Id)).Select(r => r.Id).ToListAsync(ct);
+        return (WolverineContinue.NoProblems, agent, new AgentOrgPeople([.. people]), new AgentRooms([.. roomIds]));
     }
 
     /// <summary>
@@ -108,13 +101,12 @@ public static class UpdateAgentEndpoint
     /// Saves an agent of the caller's org (the one <see cref="LoadAsync"/> found), stored in the endpoint's one commit
     /// (<see cref="Storage.Store{T}"/>). When the container flag changes it also leaves one <see cref="AgentAudit"/> row (who and when, ids
     /// only) in the same commit; a request that leaves it out or sets it to what it is leaves none. Turning containers off also sends, in
-    /// that commit (the outbox), one <see cref="StopWorkspace"/> for each person's own workspace with the agent, and one for the machine of
-    /// each shared room that lists the agent and has no other agent with containers (its flag turns off with this one): the sandbox removes each
-    /// machine, which ends what runs in it at once, as turning workspace network off cuts its connections. The stop's request already
-    /// carries the new <c>n=0</c> (the core sends the stored flag on every request, <see cref="MartenMachineFlags"/>), and the next command
-    /// makes a machine with the normal seal. A stop the sandbox does not answer is not retried (<see cref="StopWorkspaceHandler"/>): that
-    /// machine is replaced at its next command, and a restart of the sandbox stops every machine anyway. Turning them on sends nothing.
-    /// Admin only. 204.
+    /// that commit (the outbox), one <see cref="StopWorkspace"/> for each person's own workspace with the agent, and one for this
+    /// agent's workspace in each shared room that lists it: the sandbox removes each machine, which ends what runs in it at once, as
+    /// turning workspace network off cuts its connections. The stop's request already carries the new <c>n=0</c> (the core sends the
+    /// stored flag on every request, <see cref="MartenMachineFlags"/>), and the next command makes a machine with the normal seal. A stop
+    /// the sandbox does not answer is not retried (<see cref="StopWorkspaceHandler"/>): that machine is replaced at its next command, and a
+    /// restart of the sandbox stops every machine anyway. Turning them on sends nothing. Admin only. 204.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/agents/{id}"), EmptyResponse]
@@ -139,8 +131,7 @@ public static class UpdateAgentEndpoint
         if (changed && !containers)
         {
             foreach (var person in people.Ids) stops.Add(new StopWorkspace(WorkspaceKey.ForPerson(person, agent.Id)));
-            foreach (var room in rooms.Rooms.Where(r => !r.Agents.Any(a => a != agent.Id && rooms.Ticked.Contains(a))))
-                stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(room.Id)));
+            foreach (var roomId in rooms.RoomIds) stops.Add(new StopWorkspace(WorkspaceKey.ForRoom(roomId, agent.Id)));
         }
         return (Storage.Store(agent), changed
             ? Storage.Insert(AgentAudit.Of(agent.OrgId, agent.Id, containers ? AgentAuditKind.ContainersOn : AgentAuditKind.ContainersOff, caller.Id, clock.GetUtcNow()))

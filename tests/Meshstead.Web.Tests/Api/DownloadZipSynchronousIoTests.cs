@@ -112,7 +112,7 @@ public class DownloadZipSynchronousIoTests
                 ..emptyFile ? new[] { new ChatArtifact { Id = "a3", ThreadId = thread, Title = "empty.txt" } } : []]) }
             : [new DownloadZip.Chat("First", [])];
         var lists = withFiles ? new[] { new SharedList { Name = "Groceries", Items = [new ListItem { Text = "milk" }] } } : [];
-        var plan = new DownloadZip.Plan(chats, lists, withWorkspace ? new Workspace(Key, Scope.Room(new RoomId(Guid.NewGuid()))) : null);
+        var plan = new DownloadZip.Plan(chats, lists, withWorkspace ? [new Workspace(Key, Scope.Room(new RoomId(Guid.NewGuid())))] : []);
         var files = new InMemoryFiles(new() { ["a1"] = BigFile, ["a2"] = Encoding.UTF8.GetBytes("some notes"), ["a3"] = [] });
 
         var control = new BodyControl();

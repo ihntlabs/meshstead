@@ -18,7 +18,7 @@ namespace Meshstead.Sandbox.Tests.Api;
 public class SandboxApiTests
 {
     private const string Token = "test-token-0123456789abcdef0123456789abcdef";
-    private static readonly string Key = WorkspaceKey.ForRoom(Guid.Parse("0123456789abcdef0123456789abcdef"));
+    private static readonly string Key = WorkspaceKey.ForRoom(Guid.Parse("0123456789abcdef0123456789abcdef"), "jules");
     private static readonly string Ckpt = CheckpointId.ForTurn(Guid.Parse("fedcba9876543210fedcba9876543210"));
 
     // ---- the token -------------------------------------------------------------------------------------------
@@ -159,8 +159,8 @@ public class SandboxApiTests
     [Theory]
     [InlineData("x")]
     [InlineData("r-123")]
-    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef")]
-    [InlineData("r-0123456789abcdef0123456789abcdef-ckpt")]
+    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef-jules")]
+    [InlineData("r-0123456789abcdef0123456789abcdef")]
     public async Task a_bad_workspace_key_is_refused_before_anything_runs(string key)
     {
         var runner = new FakeRunner();
@@ -1425,8 +1425,8 @@ public class SandboxApiTests
     [Theory]
     [InlineData("x")]
     [InlineData("r-123")]
-    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef")]
-    [InlineData("r-0123456789abcdef0123456789abcdef-ckpt")]
+    [InlineData("..%2Fr-0123456789abcdef0123456789abcdef-jules")]
+    [InlineData("r-0123456789abcdef0123456789abcdef")]
     public async Task a_bad_key_is_refused_on_each_new_route(string key)
     {
         var runner = new FakeRunner();
@@ -1533,7 +1533,7 @@ public class SandboxApiTests
             response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized, $"with '{auth}'");
             (await response.Content.ReadAsStringAsync()).ShouldBeEmpty();
         }
-        foreach (var key in new[] { "x", "r-123", "..%2Fr-0123456789abcdef0123456789abcdef", "r-0123456789abcdef0123456789abcdef-ckpt" })
+        foreach (var key in new[] { "x", "r-123", "..%2Fr-0123456789abcdef0123456789abcdef-jules", "r-0123456789abcdef0123456789abcdef" })
             await ShouldBe400(Client(host).GetAsync($"/v1/workspaces/{key}/zip"), "That is not a workspace key.");
         runner.SawAnything.ShouldBeFalse();
 

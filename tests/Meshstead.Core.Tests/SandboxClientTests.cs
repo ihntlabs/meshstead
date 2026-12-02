@@ -13,7 +13,7 @@ namespace Meshstead.Core.Tests;
 public class SandboxClientTests
 {
     private const string Token = "sandbox-token-0123456789-abcdefghijklmnop";
-    private const string Workspace = "r-0123456789abcdef0123456789abcdef";
+    private const string Workspace = "r-0123456789abcdef0123456789abcdef-jules";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
 
     /// <summary>A handler that answers each request with a function and remembers what it was asked.</summary>
@@ -636,7 +636,7 @@ public class SandboxClientTests
     [InlineData(false, "n=0")]
     public async Task a_room_key_carries_the_flag_if_any_agent_has_it(bool flag, string header)
     {
-        const string room = "r-0123456789abcdef0123456789abcdef";
+        const string room = "r-0123456789abcdef0123456789abcdef-jules";
         foreach (var (name, call) in EveryCall())
         {
             var stub = Answering(_ => new HttpResponseMessage(HttpStatusCode.InternalServerError));

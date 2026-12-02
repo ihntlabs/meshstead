@@ -28,27 +28,27 @@ public static class Workspaces
 
     /// <summary>
     /// The speaker's own workspace for this agent when the turn's home scope is a person (<see cref="ListStore.HomeScope"/>),
-    /// otherwise the room's.
+    /// otherwise this agent's workspace in the shared room.
     /// </summary>
     public static Workspace For(TurnContext ctx) => ListStore.HomeScope(ctx).Kind == ScopeKind.Person
         ? new Workspace(WorkspaceKey.ForPerson(ctx.Speaker.Value, ctx.Agent.Value), Scope.Person(ctx.Speaker))
-        : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value), Scope.Room(ctx.Room));
+        : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value, ctx.Agent.Value), Scope.Room(ctx.Room));
 
-    /// <summary>
-    /// The workspace a room's chats run in when it is cleared with the room or a chat of it: a shared room's own; for a private
-    /// room, its one person's with its one agent. It takes the room's fields, not the room: this module never sees
-    /// <c>Meshstead.Rooms</c>. A private room without exactly one person and one agent throws (<see cref="TryOfRoom"/> does not).
-    /// </summary>
-    public static Workspace OfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>
-        TryOfRoom(roomId, shared, people, agents)
-        ?? throw new InvalidOperationException($"Private room {roomId} does not have exactly one person and one agent.");
+    /// <summary>The workspace of a private room: its one person's with its one agent, or null when the room has neither.</summary>
+    public static Workspace? TryOfPrivateRoom(IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>
+        people.Count == 1 && agents.Count == 1
+            ? new Workspace(WorkspaceKey.ForPerson(people[0], agents[0]), Scope.Person(new PersonId(people[0])))
+            : null;
 
-    /// <summary>As <see cref="OfRoom"/>, but null for a private room without exactly one person and one agent.</summary>
-    public static Workspace? TryOfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
+    /// <summary>Every workspace a room's chats run in: in a shared room, one per listed agent; in a private room, its single person-agent workspace if present.</summary>
+    public static IReadOnlyList<Workspace> AllOfRoom(Guid roomId, bool shared, IReadOnlyList<Guid> people, IReadOnlyList<string> agents)
     {
-        if (shared) return new Workspace(WorkspaceKey.ForRoom(roomId), Scope.Room(new RoomId(roomId)));
-        if (people.Count != 1 || agents.Count != 1) return null;
-        return new Workspace(WorkspaceKey.ForPerson(people[0], agents[0]), Scope.Person(new PersonId(people[0])));
+        if (shared)
+        {
+            var scope = Scope.Room(new RoomId(roomId));
+            return [.. agents.Distinct(StringComparer.Ordinal).Select(a => new Workspace(WorkspaceKey.ForRoom(roomId, a), scope))];
+        }
+        return TryOfPrivateRoom(people, agents) is { } w ? [w] : [];
     }
 
     /// <summary>

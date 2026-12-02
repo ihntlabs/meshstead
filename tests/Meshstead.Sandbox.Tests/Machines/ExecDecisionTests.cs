@@ -22,7 +22,7 @@ public sealed class ExecDecisionTests
 {
     private static readonly string Key = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-00000000e001"), "helper");
     private static readonly string ScratchKey = WorkspaceKey.ForScratch(Guid.Parse("0a000000-0000-0000-0000-00000000e002"));
-    private static readonly string RoomKey = WorkspaceKey.ForRoom(Guid.Parse("0a000000-0000-0000-0000-00000000e003"));
+    private static readonly string RoomKey = WorkspaceKey.ForRoom(Guid.Parse("0a000000-0000-0000-0000-00000000e003"), "helper");
 
     /// <summary>
     /// Who ends a command's group, by the key's kind: root only in a person's own machine (what the agent started through sudo is

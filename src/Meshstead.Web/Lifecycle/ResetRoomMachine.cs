@@ -26,7 +26,8 @@ public static class ResetRoomMachineEndpoint
     {
         try
         {
-            await sandbox.StopAsync(WorkspaceKey.ForRoom(room.Id), ct);
+            foreach (var agent in room.Agents.Distinct(StringComparer.Ordinal))
+                await sandbox.StopAsync(WorkspaceKey.ForRoom(room.Id, agent), ct);
         }
         catch (SandboxUnavailableException e)
         {
