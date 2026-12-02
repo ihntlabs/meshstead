@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 47 (`ad58cdf4`, fix Telegram topic-root reply pointer & unlinked reply fallback, PR #264; pre-deploy backup `~/rollback/meshstead-pre-ad58cdf4.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), Channels left-rail layout (PR #263), and Telegram reply fallback fix (PR #264).
+- **Live on APPSVR2:** Deploy 48 (`8d60f35f`, job & chat yolo mode, web slash command menu, and Telegram `/yolo`; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-8d60f35f.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), Channels left-rail layout (PR #263), Telegram reply fallback fix (PR #264), and job & chat yolo mode with web slash command menu and Telegram `/yolo` (`8d60f35f`).
 
 ## Cleanup Phases (Completed)
 
@@ -21,7 +21,7 @@
    - Core delivery + Web Push (`Job.Notify`, PWA manifest/worker, VAPID + RFC 8291, SignalR visibility presence): Completed (PR #259, live on APPSVR2). Quiet hours deferred out of MVP.
    - Channel contract + link codes + Telegram adapter (`Meshstead.Channels.Telegram`, link codes, multi-channel fan-out, inbound DMs/commands/swipe-reply/approvals): Completed (PR #260, live on APPSVR2).
    - Telegram UX polish, private-chat topics, `sendMessageDraft` streaming, default agent switching, and optional per-agent Telegram bots: Completed (PR #261, live on APPSVR2).
-   - Next: Job `yolo` mode (kept separate from delivery), then live workspace web preview.
+   - Job & chat `yolo` mode (web slash command menu + Telegram `/yolo`): Completed (`8d60f35f`, live on APPSVR2). Up next: live workspace web preview.
 3. **Live workspace web preview:** Preview apps running inside microVMs over a separate preview host/origin without leaking Meshstead cookies.
 4. **Outside services allow-list + credential-injecting egress guard:** Let small services run as workspace skills/scripts without exposing tokens to the guest.
 5. **Mail and calendar:** Standards first (JMAP, IMAP, CalDAV), then Google; general arrival trigger for jobs (morning brief, mail triage/sweep).
