@@ -135,6 +135,23 @@ public class ChannelTests
         parsedDm.ReplyToExternalMessageId.ShouldBe("41");
         parsedDm.Text.ShouldBe("Check logs please");
 
+        // Implicit topic-root reply (ReplyToMessage.MessageId == MessageThreadId) is ignored, while real swipe-replies inside topics are preserved.
+        var topicMsg = dm with
+        {
+            Message = dm.Message! with { MessageThreadId = 55, ReplyToMessage = new TelegramReplyMessage(55) },
+        };
+        TelegramUpdateParser.TryParseMessage(topicMsg, now, out var parsedTopicMsg).ShouldBeTrue();
+        parsedTopicMsg!.ExternalThreadId.ShouldBe("55");
+        parsedTopicMsg.ReplyToExternalMessageId.ShouldBeNull();
+
+        var topicSwipe = dm with
+        {
+            Message = dm.Message! with { MessageThreadId = 55, ReplyToMessage = new TelegramReplyMessage(99) },
+        };
+        TelegramUpdateParser.TryParseMessage(topicSwipe, now, out var parsedTopicSwipe).ShouldBeTrue();
+        parsedTopicSwipe!.ExternalThreadId.ShouldBe("55");
+        parsedTopicSwipe.ReplyToExternalMessageId.ShouldBe("99");
+
         var group = dm with
         {
             Message = dm.Message! with { Chat = new TelegramChat(-100555, "supergroup"), From = new TelegramUser(888, false, "Amanda") },
