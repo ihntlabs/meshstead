@@ -305,7 +305,6 @@ public static class ExecuteToolHandler
                 Kind = Artifact.ToolResult,
                 Name = cmd.Call.Tool,
                 Scope = cut.Scope,
-                SharedWith = [.. cut.SharedWith],
                 Text = kept,
                 Length = length,
                 Cut = kept.Length < length,
@@ -458,13 +457,12 @@ public static class ExecuteToolHandler
     /// (<see cref="NarrowedAsync"/>).
     /// </summary>
     private static ToolExecuted Reply(ExecuteTool cmd, ToolOutcome outcome, string content, Visibility own, bool truncated = false) =>
-        With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", [], truncated), own);
+        With(new(cmd.ThreadId, cmd.TurnId, cmd.Step, cmd.Call.CallId, outcome, content, "", truncated), own);
 
     /// <summary><paramref name="done"/> with <paramref name="visibility"/>. Everything else, its parts included, is kept.</summary>
     private static ToolExecuted With(ToolExecuted done, Visibility visibility) => done with
     {
         Scope = visibility.Scope.ToString(),
-        SharedWith = [.. visibility.SharedWith.Select(p => p.Value).Order()],
     };
 
     private static bool IsJsonObject(string? json)

@@ -84,7 +84,6 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Step.ShouldBe(1);
         reply.CallId.ShouldBe("call_1");
         reply.Scope.ShouldBe(RoomScope);
-        reply.SharedWith.ShouldBeEmpty();
         reply.Truncated.ShouldBeFalse();
     }
 
@@ -725,7 +724,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         var data = new FilePartData(id, "earlier.txt", "text/plain", 7, new string('a', 64), FileDisplay.Text, false, FileProvenance.FromTool("file_tool"));
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c0", data.Summary(),
-            data.ToJson(), JeffScope, [], DateTimeOffset.UtcNow));
+            data.ToJson(), JeffScope, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
         await using var q = f.Query();
         (await q.LoadAsync<ChatArtifact>(id)).ShouldNotBeNull();
@@ -811,7 +810,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
     {
         var wolverine = new WolverineOptions().DefaultSerializer;
         var part = new PartOutput(ArtifactIds.New(), TurnPartKinds.File, TurnPartKinds.FileVersion, "File: a.txt, 1 bytes, fetched by x", "{}");
-        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, [_jeff], false, [part]);
+        var message = new ToolExecuted(_thread, _turn, 2, "c1", ToolOutcome.Succeeded, "done", RoomScope, false, [part]);
         var json = Encoding.UTF8.GetString(wolverine.Write(new Envelope(message)));
         json.ShouldContain("\"Parts\"", Case.Insensitive);
 
@@ -824,7 +823,7 @@ public class ExecuteToolTests(MeshsteadFixture f) : IAsyncLifetime
         old.Parts.ShouldBeNull();
         old.Content.ShouldBe("done");
         old.Step.ShouldBe(2);
-        old.SharedWith.ShouldBe([_jeff]);
+        old.Scope.ShouldBe(RoomScope);
 
         // Control: today's message keeps them.
         var current = wolverine.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();

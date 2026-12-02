@@ -18,7 +18,6 @@ public class SetupTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         var org = (await q.Query<Organization>().ToListAsync()).ShouldHaveSingleItem();
         org.Name.ShouldBe("Johnsons");
-        org.Preset.ShouldBe(VisibilityPreset.Open);
 
         var admin = await q.LoadAsync<Person>(setup.PersonId);
         admin.ShouldNotBeNull();

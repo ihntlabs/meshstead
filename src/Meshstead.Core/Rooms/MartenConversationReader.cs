@@ -13,7 +13,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// <summary>The most messages one read returns, a turn's prompt included.</summary>
     public const int MaxLast = 500;
     private const int PageSize = 200;
-    private static readonly IReadOnlySet<PersonId> NoShares = new HashSet<PersonId>();
 
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, org, last, after: null, ct);
@@ -27,14 +26,13 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         var scopes = CandidateScopes(audience, org);
 
         // Walk back from the newest candidate, keeping only what the whole audience may see, until
-        // we have `last` of them or run out. Candidates the policy rejects (shares to someone else)
-        // are why this can still take more than one page.
+        // we have `last` of them or run out.
         var visible = new List<MessageRecord>(last);
         long? before = null;
         while (visible.Count < last)
         {
             var query = session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == thread.Value && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()));
+                .Where(m => m.ThreadId == thread.Value && m.Scope.IsOneOf(scopes));
             if (before is { } b) query = query.Where(m => m.Version < b);
             if (after is { } a) query = query.Where(m => m.Version > a);
             var page = await query.OrderByDescending(m => m.Version).Take(PageSize).ToListAsync(ct);
@@ -68,7 +66,7 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         while (visible.Count < max)
         {
             var query = session.Query<MessageRecord>()
-                .Where(m => m.ThreadId == thread.Value && m.Version > after && (m.Scope.IsOneOf(scopes) || m.SharedWith.Any()));
+                .Where(m => m.ThreadId == thread.Value && m.Version > after && m.Scope.IsOneOf(scopes));
             if (upToVersion is { } cap) query = query.Where(m => m.Version <= cap);
             var page = await query
                 .OrderBy(m => m.Version)
@@ -192,7 +190,6 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
                 Outcome = c.Outcome,
                 Content = usable ? c.Content : null,
                 Scope = c.Scope,
-                SharedWith = [.. c.SharedWith],
                 Truncated = c.Truncated,
                 Withheld = withheld,
                 ApprovedBy = c.ApprovedBy,
@@ -201,13 +198,13 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         })],
     };
 
-    /// <summary>The visibility a call's result carries. A scope that cannot be parsed is visible to nobody, shares included.</summary>
-    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope, call.SharedWith);
+    /// <summary>The visibility a call's result carries. A scope that cannot be parsed is visible to nobody.</summary>
+    private static Visibility CallVisibility(StepCall call) => RecordVisibility.From(call.Scope);
 
     /// <summary>
-    /// A superset of the unshared scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this
+    /// A superset of the scopes <see cref="VisibilityPolicy.UsableFor"/> can accept for this
     /// audience: the org, every room the whole audience is in, and the person when the audience is
-    /// one person. Any shared record is also a candidate. Matching is on the canonical spelling, which the projection stores.
+    /// one person. Matching is on the canonical spelling, which the projection stores.
     /// </summary>
     private static string[] CandidateScopes(IReadOnlySet<PersonId> audience, OrgSnapshot org)
     {

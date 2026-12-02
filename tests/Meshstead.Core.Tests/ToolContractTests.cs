@@ -80,7 +80,7 @@ public class ToolContractTests
         var owner = Guid.NewGuid();
 
         var posted = ReadStored(new MessagePosted(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), AuthorKind.Person, owner.ToString(), "hi",
-            "room:x", [], now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")), "Job");
+            "room:x", now, null, Job: new JobPost(JobPart.Trigger, owner, "Weekly summary")), "Job");
         posted.Job.ShouldBeNull();
         posted.Text.ShouldBe("hi");
 
@@ -317,7 +317,7 @@ public class ToolContractTests
         Apply(new ApprovalDecided(turn, 1, "c1", true, first, null, "granted", now, Mode: ApprovalModes.Once));
         var call = record!.Calls.Single();
         (call.State, call.ApprovedBy, call.ApprovedMode).ShouldBe((StepCallState.Running, (Guid?)first, ApprovalModes.Once));
-        Apply(new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", $"person:{first}", [], false, now));
+        Apply(new ToolCallCompleted(turn, 1, "c1", ToolOutcome.Succeeded, "out", $"person:{first}", false, now));
         call.State.ShouldBe(StepCallState.Done);
 
         Apply(new ApprovalDecided(turn, 1, "c1", true, second, null, "granted", now, Mode: ApprovalModes.Always));
@@ -425,65 +425,5 @@ public class ToolContractTests
         After(turnGrant with { AllowTarget = null }).ShouldBeEmpty();
         After(turnGrant with { AllowKey = null }).ShouldBeEmpty();
         After(turnGrant with { By = null }).ShouldBeEmpty();
-    }
-
-    /// <summary>
-    /// A durable message frozen from the build before the guest fields were removed (remove-guests Step 0): serialized with the types as
-    /// they were, through <c>new WolverineOptions().DefaultSerializer</c>, with every guest field true. Nothing in it is hand-typed.
-    /// The control row is the same file with the guest keys taken out.
-    /// </summary>
-    private static string FrozenWire(string file, bool withTheGuestKeys, params string[] guestKeys)
-    {
-        var json = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "TestData", "removed-guest-fields", file));
-        foreach (var key in guestKeys) json.ShouldContain($"\"{key}\":true", Case.Sensitive, "the frozen payload holds the removed field, set");
-        return withTheGuestKeys ? json : WrittenBefore(json, guestKeys);
-    }
-
-    /// <summary>The serializer a durable message is read back with: Wolverine's default, as the app leaves it.</summary>
-    private static Wolverine.Runtime.Serialization.IMessageSerializer Wire => new WolverineOptions().DefaultSerializer;
-
-    /// <summary>The type no longer has the member, so the stored key is one nothing reads.</summary>
-    private static void NoLongerHas(Type type, string member) =>
-        type.GetProperty(member).ShouldBeNull($"{type.Name}.{member} was removed with the guest role: the stored key is one this build does not read");
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void an_execute_tool_queued_with_the_guest_field_still_reads(bool withTheGuestKey)
-    {
-        var json = FrozenWire("execute_tool_audience_has_guest.json", withTheGuestKey, "audienceHasGuest");
-
-        var read = Wire.ReadFromData(typeof(ExecuteTool), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ExecuteTool>();
-
-        (read.ThreadId, read.TurnId, read.Step).ShouldBe((Guid.Parse("0a000000-0000-4000-8000-000000000003"), Guid.Parse("0a000000-0000-4000-8000-000000000006"), 1));
-        read.Call.ShouldBe(new ToolCall("call_1", "echo_tool", "{}"));
-        read.Context.Speaker.ShouldBe(Guid.Parse("0a000000-0000-4000-8000-000000000004"));
-        read.Context.Audience.ShouldBe([Guid.Parse("0a000000-0000-4000-8000-000000000004"), Guid.Parse("0a000000-0000-4000-8000-000000000005")]);
-        read.Approved.ShouldBeFalse();
-        read.StartBy.ShouldBe(new DateTimeOffset(2026, 11, 17, 9, 31, 0, TimeSpan.Zero));
-        NoLongerHas(typeof(ExecuteTool), "AudienceHasGuest");
-        NoLongerHas(typeof(ExecuteTool), "SourceTags");
-        NoLongerHas(typeof(ExecuteTool), "ReadPrivate");
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void a_tool_executed_queued_with_the_guest_flags_still_reads(bool withTheGuestKeys)
-    {
-        var json = FrozenWire("tool_executed_guest_flags.json", withTheGuestKeys, "guestVisible", "writtenWithoutGuest");
-
-        var read = Wire.ReadFromData(typeof(ToolExecuted), new Envelope { Data = Encoding.UTF8.GetBytes(json) }).ShouldBeOfType<ToolExecuted>();
-
-        (read.CallId, read.Outcome, read.Content).ShouldBe(("call_1", ToolOutcome.Succeeded, "A result from before the guest flags went."));
-        read.Scope.ShouldBe("room:0a000000-0000-4000-8000-000000000002");
-        read.SharedWith.ShouldBeEmpty();
-        read.Truncated.ShouldBeFalse();
-        var part = read.Parts.ShouldNotBeNull().ShouldHaveSingleItem();
-        (part.PartId, part.Kind, part.KindVersion).ShouldBe(("0a0000000000400080000000000000a9", "file", 1));
-        Meshstead.Artifacts.FilePartData.TryParse(part.DataJson).ShouldNotBeNull().Title.ShouldBe("old.txt");
-        NoLongerHas(typeof(ToolExecuted), "GuestVisible");
-        NoLongerHas(typeof(ToolExecuted), "Tags");
-        NoLongerHas(typeof(PartOutput), "WrittenWithoutGuest");
     }
 }

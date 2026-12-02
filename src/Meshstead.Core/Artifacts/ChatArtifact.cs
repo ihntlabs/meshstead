@@ -41,7 +41,6 @@ public sealed class ChatArtifact
     /// <summary>The part's data exactly as it was stored.</summary>
     public string DataJson { get; set; } = "";
     public string Scope { get; set; } = "";
-    public List<Guid> SharedWith { get; set; } = [];
     public DateTimeOffset At { get; set; }
 
     /// <summary>
@@ -93,7 +92,6 @@ public sealed partial class ChatArtifactProjection : MultiStreamProjection<ChatA
             Summary = part.Summary ?? "",
             DataJson = part.DataJson,
             Scope = part.Scope ?? "",
-            SharedWith = [.. part.SharedWith ?? []],
             At = part.At,
         };
     }

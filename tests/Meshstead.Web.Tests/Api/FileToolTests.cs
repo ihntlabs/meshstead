@@ -629,10 +629,7 @@ public class FileToolTests(MeshsteadFixture f) : IAsyncLifetime
         var mine = await ExecutedAsync(await PrivateAsync(fam, "write_file", Write("a.txt", "x")));
 
         foreach (var reply in new[] { written, read, listed })
-        {
             reply.Scope.ShouldBe($"room:{fam.G}");
-            reply.SharedWith.ShouldBeEmpty();
-        }
         mine.Scope.ShouldBe($"person:{fam.Jeff}");
         Sandbox.Files.Keys.ShouldBe([WorkspaceKey.ForRoom(fam.G), JeffsKey(fam)], ignoreOrder: true);
     }

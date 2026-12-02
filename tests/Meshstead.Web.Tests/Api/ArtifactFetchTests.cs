@@ -191,7 +191,7 @@ public class ArtifactFetchTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var session = f.Host.DocumentStore().LightweightSession())
         {
             session.Events.Append(fam.GThread, new Meshstead.Rooms.TurnPartAdded(Guid.NewGuid(), 1, id, Meshstead.Rooms.TurnPartKinds.File,
-                Meshstead.Rooms.TurnPartKinds.FileVersion, "c1", "File: Headlines", oldJson, $"room:{fam.G}", [], DateTimeOffset.UtcNow));
+                Meshstead.Rooms.TurnPartKinds.FileVersion, "c1", "File: Headlines", oldJson, $"room:{fam.G}", DateTimeOffset.UtcNow));
             await session.SaveChangesAsync();
         }
         await using (var q = f.Query())

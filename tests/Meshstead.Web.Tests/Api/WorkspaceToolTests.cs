@@ -313,10 +313,6 @@ public class WorkspaceToolTests(MeshsteadFixture f) : IAsyncLifetime
         mine.Scope.ShouldBe($"person:{fam.Jeff}");
         code.Scope.ShouldBe($"person:{fam.Jeff}");
         ours.Scope.ShouldBe($"room:{fam.G}");
-        foreach (var reply in new[] { mine, ours, code })
-        {
-            reply.SharedWith.ShouldBeEmpty();
-        }
     }
 
     [Fact]

@@ -426,7 +426,7 @@ public class ConversationThreadTests
     private static readonly DateTimeOffset T0 = new(2026, 11, 10, 18, 0, 0, TimeSpan.Zero);
 
     private static MessagePosted Post(AuthorKind kind, string author, DateTimeOffset at) =>
-        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), kind, author, "x", "room:x", [], at, null);
+        new(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), kind, author, "x", "room:x", at, null);
 
     [Fact]
     public void engagement_counts_people_and_resets_on_agent_post()

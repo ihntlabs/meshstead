@@ -30,7 +30,6 @@ public sealed record MessagePosted(
     string AuthorId,
     string Text,
     string Scope,
-    List<Guid> SharedWith,
     DateTimeOffset At,
     Guid? TurnId,
     Guid? InReplyTo = null,

@@ -83,12 +83,6 @@ public class StoredEnumTests
     public void org_role_2_is_never_reused() => Enum.IsDefined(typeof(OrgRole), 2).ShouldBeFalse();
 
     [Theory]
-    [InlineData(VisibilityPreset.Open, 0)] // Organization
-    [InlineData(VisibilityPreset.PrivateByDefault, 1)]
-    [InlineData(VisibilityPreset.Roommates, 2)]
-    public void visibility_preset_numbers_never_change(VisibilityPreset value, int stored) => ((int)value).ShouldBe(stored);
-
-    [Theory]
     [InlineData(SkillAuthor.Agent, 0)] // SkillVersion
     [InlineData(SkillAuthor.Reviewer, 1)]
     [InlineData(SkillAuthor.Person, 2)]

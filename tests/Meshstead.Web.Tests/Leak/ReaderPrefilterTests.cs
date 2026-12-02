@@ -58,11 +58,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
             $"room:{fam.G.ToString().ToUpperInvariant()}", $"person:{fam.Jeff.ToString().ToUpperInvariant()}",
             $"org:{orgId.ToString().ToUpperInvariant()}",
         ];
-        Guid[][] shares = [[], [fam.Jeff], [fam.Amanda], [fam.Gus], [fam.Jeff, fam.Amanda]];
-        var seeds = new List<Seed>();
-        foreach (var scope in scopes)
-            foreach (var shared in shares)
-                seeds.Add(new Seed($"{scope}|{string.Join(",", shared)}", scope, shared));
+        var seeds = scopes.Select(scope => new Seed(scope, scope)).ToList();
         await SeedAsync(fam.GThread, fam.Jeff, seeds);
 
         await using var q = f.Query();
@@ -119,9 +115,9 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         var question = await PostAsync(fam.GThread, fam.Jeff, "go");
         // Shared with everyone: an unreadable scope still wins.
         await StepAsync(fam.GThread, question,
-            new Result("c1", "nonsense", Content: "x1", SharedWith: [fam.Jeff, fam.Amanda]),
-            new Result("c2", "", Content: "x2", SharedWith: [fam.Jeff, fam.Amanda]),
-            new Result("c3", $"room:not-a-guid", Content: "x3", SharedWith: [fam.Jeff, fam.Amanda]));
+            new Result("c1", "nonsense", Content: "x1"),
+            new Result("c2", "", Content: "x2"),
+            new Result("c3", $"room:not-a-guid", Content: "x3"));
         var org = await SnapshotAsync(fam.GThread);
 
         foreach (var audience in new[] { new[] { fam.Jeff }, [fam.Amanda], [fam.Jeff, fam.Amanda] })
@@ -196,7 +192,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadContextAsync(fam.GThread, org, fam.Jeff)).Steps.Select(s => s.Step).ShouldBe([2, 1]);
     }
 
-    private sealed record Result(string CallId, string? Scope, string? Content = "out", Guid[]? SharedWith = null);
+    private sealed record Result(string CallId, string? Scope, string? Content = "out");
 
     private async Task<ConversationContext> ReadContextAsync(Guid threadId, OrgSnapshot org, params Guid[] audience)
     {
@@ -231,11 +227,11 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
             [.. results.Select(r => new RequestedCall(r.CallId, "echo_tool", "{}"))], null, now));
         foreach (var r in results.Where(r => r.Scope is not null))
             session.Events.Append(threadId, new ToolCallCompleted(turn, step, r.CallId, Meshstead.Tools.ToolOutcome.Succeeded, r.Content!, r.Scope!,
-                [.. r.SharedWith ?? []], false, now));
+                false, now));
         await session.SaveChangesAsync();
     }
 
-    private sealed record Seed(string Text, string? Scope = null, Guid[]? SharedWith = null);
+    private sealed record Seed(string Text, string? Scope = null);
 
     /// <summary>Test-only: appends MessagePosted events straight to the thread stream in one session.</summary>
     private async Task SeedAsync(Guid threadId, Guid author, IReadOnlyList<Seed> seeds)
@@ -245,7 +241,7 @@ public class ReaderPrefilterTests(MeshsteadFixture f) : IAsyncLifetime
         foreach (var s in seeds)
             session.Events.Append(threadId, new MessagePosted(
                 Guid.NewGuid(), threadId, thread.RoomId, thread.OrgId, AuthorKind.Person, author.ToString(), s.Text,
-                s.Scope ?? $"room:{thread.RoomId}", [.. s.SharedWith ?? []], DateTimeOffset.UtcNow, null));
+                s.Scope ?? $"room:{thread.RoomId}", DateTimeOffset.UtcNow, null));
         await session.SaveChangesAsync();
     }
 

@@ -42,7 +42,7 @@ public static class SetupEndpoint
     [WolverinePost("/api/setup")]
     public static (SetupCompleted, Insert<SetupLock>, Insert<Organization>, Insert<Person>, Insert<Invite>) Post(SetupOrg cmd, SetupToken token, TimeProvider clock)
     {
-        var org = new Organization { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim(), Preset = VisibilityPreset.Open };
+        var org = new Organization { Id = Guid.NewGuid(), Name = cmd.OrgName.Trim() };
         var admin = new Person
         {
             Id = Guid.NewGuid(),

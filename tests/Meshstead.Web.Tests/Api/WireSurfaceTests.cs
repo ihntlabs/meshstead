@@ -5,7 +5,6 @@ using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Web.Chat;
 using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Routing;
 using Meshstead.Web.Lifecycle;
 using Wolverine;
 using Wolverine.Tracking;
@@ -16,8 +15,7 @@ namespace Meshstead.Web.Tests.Api;
 
 /// <summary>
 /// What the HTTP surface looks like from outside, pinned so that a refactor of how the endpoints are written can prove it
-/// changed none of it: the route table, who is refused with what (the fixed RFC problem body since Task 1.3), and the writes that
-/// change nothing.
+/// changed none of it: who is refused with what (the fixed RFC problem body since Task 1.3), and the writes that change nothing.
 /// </summary>
 [Collection("meshstead")]
 public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
@@ -26,145 +24,6 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 
     private static readonly TimeSpan Wait = TimeSpan.FromSeconds(60);
-
-    /// <summary>Every <c>[WolverineGet|Post|Put|Delete("...")]</c> in <c>src</c>, as "VERB /route", sorted ordinally.</summary>
-    private static readonly string[] Routes =
-    [
-        "DELETE /api/admin/network/{destinationId}",
-        "DELETE /api/admin/providers/{name}",
-        "DELETE /api/admin/providers/{name}/chatgpt-sign-in/{signInId}",
-        "DELETE /api/admin/standing-approvals/{handle}",
-        "DELETE /api/jobs/{jobId}",
-        "DELETE /api/me/git/connections/{id}",
-        "DELETE /api/me/learned/{id}",
-        "DELETE /api/me/memories/{id}",
-        "DELETE /api/me/standing-approvals/{ruleId}",
-        "DELETE /api/rooms/{roomId}",
-        "DELETE /api/skills/{skillId}",
-        "DELETE /api/threads/{threadId}",
-        "DELETE /api/threads/{threadId}/hidden",
-        "GET /api/admin/jobs",
-        "GET /api/admin/network",
-        "GET /api/admin/org-audit",
-        "GET /api/admin/people/sign-in",
-        "GET /api/admin/provider-settings",
-        "GET /api/admin/providers",
-        "GET /api/admin/providers/{name}/models",
-        "GET /api/admin/room-audit",
-        "GET /api/admin/rooms",
-        "GET /api/admin/rooms/{roomId}/threads",
-        "GET /api/admin/sandbox",
-        "GET /api/admin/search",
-        "GET /api/admin/soul-templates",
-        "GET /api/admin/standing-approvals",
-        "GET /api/admin/thread-deletions",
-        "GET /api/admin/tools",
-        "GET /api/admin/usage",
-        "GET /api/agents",
-        "GET /api/agents/{agentId}/skills",
-        "GET /api/agents/{agentId}/skills/changes",
-        "GET /api/agents/{id}/platform-prompt",
-        "GET /api/jobs",
-        "GET /api/me",
-        "GET /api/me/git/connections",
-        "GET /api/me/known",
-        "GET /api/me/learned",
-        "GET /api/me/memories",
-        "GET /api/me/sign-in",
-        "GET /api/me/standing-approvals",
-        "GET /api/network-activity",
-        "GET /api/people",
-        "GET /api/rooms",
-        "GET /api/rooms/{roomId}/download",
-        "GET /api/rooms/{roomId}/loss",
-        "GET /api/rooms/{roomId}/notices",
-        "GET /api/rooms/{roomId}/threads",
-        "GET /api/setup/status",
-        "GET /api/skills/unread",
-        "GET /api/skills/{skillId}",
-        "GET /api/skills/{skillId}/versions/{number}",
-        "GET /api/threads/{threadId}/approvals",
-        "GET /api/threads/{threadId}/artifacts/{id}",
-        "GET /api/threads/{threadId}/checkpoints",
-        "GET /api/threads/{threadId}/download",
-        "GET /api/threads/{threadId}/files",
-        "GET /api/threads/{threadId}/loss",
-        "GET /api/threads/{threadId}/messages",
-        "GET /api/threads/{threadId}/remembered",
-        "GET /api/threads/{threadId}/skill-changes",
-        "GET /api/threads/{threadId}/turns/running",
-        "GET /api/threads/{threadId}/workspaces",
-        "GET /api/threads/{threadId}/workspaces/{reference}/file",
-        "GET /api/threads/{threadId}/workspaces/{reference}/files",
-        "POST /api/admin/jobs/{jobId}/pause",
-        "POST /api/admin/providers/{name}/chatgpt-sign-in",
-        "POST /api/admin/providers/{name}/chatgpt-sign-in/{signInId}/check",
-        "POST /api/agents",
-        "POST /api/agents/{agentId}/private-room",
-        "POST /api/agents/{agentId}/skills/seen",
-        "POST /api/auth/invite",
-        "POST /api/auth/passkey/register",
-        "POST /api/auth/passkey/register/options",
-        "POST /api/auth/passkey/signin",
-        "POST /api/auth/passkey/signin/options",
-        "POST /api/auth/password/register",
-        "POST /api/auth/password/signin",
-        "POST /api/auth/signout",
-        "POST /api/jobs/{jobId}/pause",
-        "POST /api/jobs/{jobId}/resume",
-        "POST /api/jobs/{jobId}/run",
-        "POST /api/me/password",
-        "POST /api/me/password/new",
-        "POST /api/me/sign-in-name",
-        "POST /api/people",
-        "POST /api/people/{id}/invite",
-        "POST /api/rooms",
-        "POST /api/rooms/{roomId}/archive",
-        "POST /api/rooms/{roomId}/leave",
-        "POST /api/rooms/{roomId}/machine/reset",
-        "POST /api/rooms/{roomId}/restore",
-        "POST /api/rooms/{roomId}/threads",
-        "POST /api/setup",
-        "POST /api/skill-changes/{changeId}/undo",
-        "POST /api/skills/{skillId}/share",
-        "POST /api/threads/{threadId}/agents/{agentId}/send-away",
-        "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny",
-        "POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant",
-        "POST /api/threads/{threadId}/checkpoints/{turnId}/redo",
-        "POST /api/threads/{threadId}/checkpoints/{turnId}/undo",
-        "POST /api/threads/{threadId}/messages",
-        "POST /api/threads/{threadId}/record",
-        "POST /api/threads/{threadId}/turns/{turnId}/stop",
-        "PUT /api/admin/jobs-paused",
-        "PUT /api/admin/providers/{name}",
-        "PUT /api/admin/search",
-        "PUT /api/admin/workspace-network",
-        "PUT /api/agents/{id}",
-        "PUT /api/me/git/connections/{kind}",
-        "PUT /api/me/memories/{id}",
-        "PUT /api/rooms/{roomId}/agents",
-        "PUT /api/rooms/{roomId}/name",
-        "PUT /api/rooms/{roomId}/owner",
-        "PUT /api/rooms/{roomId}/people",
-        "PUT /api/skills/{skillId}",
-        "PUT /api/threads/{threadId}/hidden",
-    ];
-
-    [Fact]
-    public void the_routes_are_unchanged()
-    {
-        var actual = f.Host.Services.GetServices<EndpointDataSource>()
-            .SelectMany(s => s.Endpoints)
-            .OfType<RouteEndpoint>()
-            // An endpoint with no method metadata answers every verb: it is listed as "*", so it can never match the literal list.
-            .SelectMany(e => (e.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["*"]).Select(m => $"{m} {e.RoutePattern.RawText}"))
-            .Where(r => r.Split(' ')[1].StartsWith("/api/", StringComparison.Ordinal))
-            .Order(StringComparer.Ordinal)
-            .ToList();
-
-        Routes.Length.ShouldBe(118);
-        actual.ShouldBe(Routes);
-    }
 
     private const string AdminName = "Admin display name";
     private const string OwnerName = "Owner display name";

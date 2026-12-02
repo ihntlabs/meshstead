@@ -53,7 +53,6 @@ public static class StepWithholding
             Outcome = c.Outcome,
             Content = c.Content,
             Scope = c.Scope,
-            SharedWith = [.. c.SharedWith],
             Truncated = c.Truncated,
             Withheld = c.Withheld,
             ApprovedBy = c.ApprovedBy,

@@ -73,6 +73,5 @@ public sealed record LearningTranscript(string Text, IReadOnlyDictionary<int, Me
     private static bool IsEligible(MessageRecord m, Scope roomScope) =>
         m.AuthorKind == AuthorKind.Person
         && !m.OffRecord
-        && m.SharedWith.Count == 0
         && Scope.TryParse(m.Scope, out var scope) && scope == roomScope;
 }

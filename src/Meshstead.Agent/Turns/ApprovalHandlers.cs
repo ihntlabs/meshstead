@@ -277,7 +277,7 @@ public static class Approvals
         var scope = AgentId.TryParse(record.Agent, out _)
             ? Scope.Room(new RoomId(thread.RoomId))
             : Scope.Person(new PersonId(record.Speaker));
-        return new ToolCallCompleted(record.Id, step, callId, outcome, content, scope.ToString(), [], false, now);
+        return new ToolCallCompleted(record.Id, step, callId, outcome, content, scope.ToString(), false, now);
     }
 
     /// <summary>

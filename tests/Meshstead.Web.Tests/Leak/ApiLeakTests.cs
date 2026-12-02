@@ -34,22 +34,10 @@ public class ApiLeakTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task shared_person_scoped_message_visible_to_share_target_only()
-    {
-        var fam = await f.FamilyAsync();
-        var third = (await f.AddPersonAsync(fam.Jeff, "Ruth")).PersonId;
-        await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, third }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "for amanda", scope: $"person:{fam.Jeff}", sharedWith: [fam.Amanda]);
-
-        (await f.MessagesAsync(fam.Amanda, fam.GThread)).Texts().ShouldBe(["for amanda"]);
-        (await f.MessagesAsync(third, fam.GThread)).ShouldBeEmpty();
-    }
-
-    [Fact]
     public async Task unparseable_scope_is_visible_to_nobody()
     {
         var fam = await f.FamilyAsync();
-        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "garbage scope", scope: "room:not-a-guid", sharedWith: [fam.Jeff]);
+        await f.SeedMessageAsync(fam.GThread, fam.Jeff, "garbage scope", scope: "room:not-a-guid");
 
         (await f.MessagesAsync(fam.Jeff, fam.GThread)).ShouldBeEmpty();
     }

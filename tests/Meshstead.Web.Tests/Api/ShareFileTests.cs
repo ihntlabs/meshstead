@@ -365,7 +365,7 @@ public class ShareFileTests(MeshsteadFixture f) : IAsyncLifetime
             FileProvenance.Workspace());
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(turn, 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "call_0", "File: old.bin",
-            data.ToJson(), $"person:{owner}", [], DateTimeOffset.UtcNow));
+            data.ToJson(), $"person:{owner}", DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
     }
 

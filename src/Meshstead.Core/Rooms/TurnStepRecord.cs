@@ -20,7 +20,6 @@ public sealed class StepCall
     /// <summary>What came back; null until the call is done.</summary>
     public string? Content { get; set; }
     public string Scope { get; set; } = "";
-    public List<Guid> SharedWith { get; set; } = [];
     public bool Truncated { get; set; }
     /// <summary>The result is kept from a reader who may not see it. Set by whoever withholds it, never by the projection.</summary>
     public bool Withheld { get; set; }
@@ -106,7 +105,6 @@ public sealed partial class TurnStepRecordProjection : MultiStreamProjection<Tur
                 done.Outcome = c.Outcome;
                 done.Content = c.Content;
                 done.Scope = c.Scope;
-                done.SharedWith = [.. c.SharedWith];
                 done.Truncated = c.Truncated;
                 break;
             case ApprovalRequested r when snapshot?.Calls.Find(x => x.CallId == r.CallId) is { } asked:

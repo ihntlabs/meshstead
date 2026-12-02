@@ -21,7 +21,7 @@ public static class ArtifactTestData
 
     /// <summary>Test-only: stores an artifact straight into the store, bypassing the spill.</summary>
     public static async Task<Artifact> SeedArtifactAsync(this MeshsteadFixture f, Guid org, string scope, string text,
-        string? id = null, Guid[]? sharedWith = null)
+        string? id = null)
     {
         var artifact = new Artifact
         {
@@ -30,7 +30,6 @@ public static class ArtifactTestData
             Kind = Artifact.ToolResult,
             Name = "seeded",
             Scope = scope,
-            SharedWith = [.. sharedWith ?? []],
             Text = text,
             Length = text.Length,
             CreatedInTurn = Guid.NewGuid(),
@@ -81,10 +80,10 @@ public static class ArtifactTestData
     /// <summary>Test-only: delivers a tool reply carrying exactly <paramref name="parts"/> and waits until everything it set going has finished.</summary>
     public static async Task ReplyWithPartsAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params PartOutput[] parts) =>
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
-            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], false, [.. parts]));
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, false, [.. parts]));
 
     /// <summary>Test-only: delivers a tool reply carrying <paramref name="partIds"/> and waits until everything it set going has finished.</summary>
     public static async Task ReplyWithFilesAsync(this MeshsteadFixture f, Guid thread, Guid turn, string callId, string scope, params string[] partIds) =>
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(
-            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, [], false, [.. partIds.Select(i => FilePartOutput(i))]));
+            new ToolExecuted(thread, turn, 1, callId, ToolOutcome.Succeeded, "made it", scope, false, [.. partIds.Select(i => FilePartOutput(i))]));
 }

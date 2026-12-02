@@ -26,9 +26,6 @@ public class VisibilityPolicyTests
             [PJ] = new HashSet<PersonId> { Jeff },
         });
 
-    private static Visibility V(Scope s, PersonId[]? sharedWith = null) =>
-        new(s, (sharedWith ?? []).ToHashSet());
-
     private static bool See(PersonId p, Visibility v, OrgSnapshot? c = null) =>
         VisibilityPolicy.CanSee(p, v, c ?? Snapshot());
 
@@ -41,14 +38,6 @@ public class VisibilityPolicyTests
     }
 
     [Fact]
-    public void person_scope_shared_with()
-    {
-        var v = V(Scope.Person(Jeff), sharedWith: [Amanda]);
-        See(Amanda, v).ShouldBeTrue();
-        See(Gus, v).ShouldBeFalse();
-    }
-
-    [Fact]
     public void room_scope_follows_current_members()
     {
         var v = Visibility.Of(Scope.Room(G));
@@ -58,14 +47,6 @@ public class VisibilityPolicyTests
 
         var afterRemoval = Snapshot(roomMembers: [Jeff]);
         See(Amanda, v, afterRemoval).ShouldBeFalse();
-    }
-
-    [Fact]
-    public void room_scope_shared_with_non_member()
-    {
-        var v = V(Scope.Room(PJ), sharedWith: [Amanda]);
-        See(Amanda, v).ShouldBeTrue();
-        See(Gus, v).ShouldBeFalse();
     }
 
     [Fact]
@@ -92,7 +73,6 @@ public class VisibilityPolicyTests
     public void agent_scope_invisible_to_people()
     {
         See(Jeff, Visibility.Of(Scope.Agent(new AgentId("jules")))).ShouldBeFalse();
-        See(Jeff, V(Scope.Agent(new AgentId("jules")), sharedWith: [Jeff])).ShouldBeTrue();
     }
 
     [Fact]
@@ -115,7 +95,6 @@ public class VisibilityPolicyTests
     {
         var stranger = new PersonId(Guid.NewGuid());
         See(stranger, Visibility.Of(Scope.Org(C))).ShouldBeFalse();
-        See(stranger, V(Scope.Person(Jeff), sharedWith: [stranger])).ShouldBeFalse();
         See(stranger, Visibility.Of(Scope.Person(stranger))).ShouldBeFalse();
         VisibilityPolicy.UsableFor(new HashSet<PersonId> { Jeff, stranger }, Visibility.Of(Scope.Org(C)), Snapshot()).ShouldBeFalse();
     }

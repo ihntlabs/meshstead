@@ -35,7 +35,7 @@ public static class FileFetchTestData
             Convert.ToHexStringLower(SHA256.HashData(file.Bytes)), file.Display, file.Source, FileProvenance.Workspace(), file.FileExtension);
         await using var session = f.Host.DocumentStore().LightweightSession();
         session.Events.Append(thread, new TurnPartAdded(Guid.NewGuid(), 1, id, TurnPartKinds.File, TurnPartKinds.FileVersion, "c1",
-            data.Summary(), data.ToJson(), scope, [], DateTimeOffset.UtcNow));
+            data.Summary(), data.ToJson(), scope, DateTimeOffset.UtcNow));
         await session.SaveChangesAsync();
         return id;
     }
