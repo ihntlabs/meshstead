@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 40 (`07cf492f`, refactor Slices 1–3 + idiomatic Wolverine/Marten pass, PRs #250–#258; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-07cf492f.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, included in Deploy 40:** Provider fallback chain (PR #247), Web Push design docs (PR #249), Slices 1–3 (`Meshstead.Sandbox.Containers` removal, taint/visibility/memory/guest-field pruning, per-agent room workspaces `r-{room}-{agent}`), and the idiomatic Wolverine/Marten pass (PR #258).
+- **Live on APPSVR2:** Deploy 41 (`c91e8c3c`, Core Delivery + Web Push, PR #259; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-c91e8c3c.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), and Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP).
 
 ## Cleanup Phases (Completed)
 
@@ -16,8 +16,10 @@
 
 ## Hermes Parity (In Order)
 
-1. **Provider fallback chain:** Merged (PR #247), pending deploy.
-2. **Delivery to a person:** Core delivery + Web Push, job `yolo` mode, quiet hours, channel contract + link codes, and Telegram adapter.
+1. **Provider fallback chain:** Completed (PR #247, live on APPSVR2).
+2. **Delivery to a person:**
+   - Core delivery + Web Push (`Job.Notify`, PWA manifest/worker, VAPID + RFC 8291, SignalR visibility presence): Completed (PR #259, live on APPSVR2). Quiet hours deferred out of MVP.
+   - Next: channel contract + link codes + Telegram adapter (`Meshstead.Channels.Telegram`); job `yolo` mode kept separate.
 3. **Live workspace web preview:** Preview apps running inside microVMs over a separate preview host/origin without leaking Meshstead cookies.
 4. **Outside services allow-list + credential-injecting egress guard:** Let small services run as workspace skills/scripts without exposing tokens to the guest.
 5. **Mail and calendar:** Standards first (JMAP, IMAP, CalDAV), then Google; general arrival trigger for jobs (morning brief, mail triage/sweep).
