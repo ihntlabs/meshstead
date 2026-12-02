@@ -171,11 +171,13 @@ builder.Services.AddHttpClient("web-push").ConfigurePrimaryHttpMessageHandler(()
 });
 builder.Services.AddSingleton<IWebPushTransport, WebPushTransport>();
 // Messaging channels: shared channel contract, Telegram Bot API adapter, secret scrubbing, inbound processor, and polling worker.
-builder.Services.AddHttpClient("telegram").ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
-{
-    AllowAutoRedirect = false,
-    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-});
+builder.Services.AddHttpClient("telegram")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
 builder.Services.AddSingleton<ITelegramBotApi>(sp => new TelegramBotApiClient(
     () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("telegram")));
 builder.Services.AddSingleton<TelegramChannel>();

@@ -11,8 +11,6 @@ namespace Meshstead.Channels.Telegram;
 /// </summary>
 public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITelegramBotApi
 {
-    private static readonly Uri ApiOrigin = new("https://api.telegram.org/", UriKind.Absolute);
-
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
@@ -208,7 +206,7 @@ public sealed class TelegramBotApiClient(Func<HttpClient> clientFactory) : ITele
     }
 
     private static Uri MethodUri(string token, string method) =>
-        new(ApiOrigin, $"bot{token}/{method}");
+        new($"https://api.telegram.org/bot{token}/{method}", UriKind.Absolute);
 
     private static ChannelOutboundResult MapFailure(int statusCode, string? description)
     {

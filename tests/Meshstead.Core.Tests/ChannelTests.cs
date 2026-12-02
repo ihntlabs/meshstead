@@ -187,6 +187,10 @@ public class ChannelTests
 
         var handler = new ScriptedHttpHandler(async (req, ct) =>
         {
+            req.RequestUri.ShouldNotBeNull();
+            req.RequestUri!.Scheme.ShouldBe("https");
+            req.RequestUri.Host.ShouldBe("api.telegram.org");
+            req.RequestUri.AbsolutePath.ShouldStartWith($"/bot{secretToken}/");
             if (req.Content is not null)
                 capturedBodies.Add(await req.Content.ReadAsStringAsync(ct));
             return responses.Dequeue()(req);
