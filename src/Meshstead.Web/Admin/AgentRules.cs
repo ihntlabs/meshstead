@@ -25,7 +25,8 @@ internal static partial class AgentRules
         !string.IsNullOrWhiteSpace(role) && (role.Trim().Length > AgentDefinition.MaxRoleLength || NotOneLine().IsMatch(role));
 
     public static async Task<ProblemDetails?> CheckAsync(string displayName, string? soul, string? role, string provider, string model, IAgentChatClientFactory providers,
-        IReadOnlyList<string>? tools, int? contextWindow, int? commandSeconds, IToolCatalog catalog, CancellationToken ct)
+        IReadOnlyList<string>? tools, int? contextWindow, int? commandSeconds, IToolCatalog catalog, CancellationToken ct,
+        IReadOnlySet<string>? extraTools = null)
     {
         if (Names.Invalid(displayName))
             return new ProblemDetails { Status = 400, Title = "A display name is required (up to 100 characters)." };
@@ -43,7 +44,7 @@ internal static partial class AgentRules
             return new ProblemDetails { Status = 400, Title = "A command may run for between 30 and 600 seconds." };
         var known = catalog.All.Select(t => t.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var name in tools ?? [])
-            if (name is null || !known.Contains(name))
+            if (name is null || (!known.Contains(name) && (extraTools is null || !extraTools.Contains(name))))
                 return new ProblemDetails { Status = 400, Title = $"There is no tool named '{name}'." };
         return null;
     }

@@ -174,4 +174,16 @@ export const keys = {
     /** The signed-in person's saved secrets, for Settings → Secrets and Settings → Jobs. */
     mine: () => ['secrets', 'mine'] as const,
   },
+  plugins: {
+    /** Every org-level bundled plugin query. */
+    root: () => ['admin', 'plugins'] as const,
+    /** All bundled plugins and whether each is enabled for the org. */
+    all: () => ['admin', 'plugins', 'all'] as const,
+  },
+  mcp: {
+    /** Every org-level MCP server query. */
+    root: () => ['admin', 'mcp'] as const,
+    /** Configured Streamable HTTP MCP servers and their discovered tools. */
+    all: () => ['admin', 'mcp', 'all'] as const,
+  },
 }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meshstead.Orgs;
 using Marten;
+using Meshstead.Plugins;
 using Meshstead.Search;
 using Meshstead.Tools;
 using Meshstead.Web.Admin;
@@ -24,14 +25,23 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
         public IReadOnlyList<string> AlwaysOffered => [];
     }
 
+    private sealed class EmptyPlugins : IPluginCatalog
+    {
+        public IReadOnlyList<PluginInfo> All => [];
+        public string? PluginOfTool(string toolName) => null;
+        public string? PluginOfConnectionKind(string kindId) => null;
+        public bool TryGet(string pluginId, out PluginInfo? info) { info = null; return false; }
+    }
+
     private static ToolDefinition Tool(string name) => new(name, $"{name}, for tests.", "{}", ToolEffect.Read, TimeSpan.FromSeconds(10));
 
     private static readonly Catalog Both = new(Tool("echo_tool"), Tool(SearchSetting.ToolName));
+    private static readonly EmptyPlugins NoPlugins = new();
 
     [Fact]
     public void web_search_says_how_to_turn_it_on_until_it_is_set_up()
     {
-        var rows = AdminToolsEndpoint.Get(Both, search: null);
+        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, []));
 
         rows.Single(r => r.Name == SearchSetting.ToolName).Note
             .ShouldBe("Not set up yet: an admin can choose a search service on the Providers page.");
@@ -40,7 +50,8 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void web_search_says_nothing_once_it_is_set_up()
     {
-        var rows = AdminToolsEndpoint.Get(Both, new SearchSetting { Id = Guid.NewGuid(), Kind = SearchSetting.Searxng, Url = "http://searxng:8080" });
+        var search = new SearchSetting { Id = Guid.NewGuid(), Kind = SearchSetting.Searxng, Url = "http://searxng:8080" };
+        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(search, null, []));
 
         rows.Single(r => r.Name == SearchSetting.ToolName).Note.ShouldBeNull();
     }
@@ -48,7 +59,8 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void no_other_tool_has_a_note()
     {
-        AdminToolsEndpoint.Get(Both, search: null).Single(r => r.Name == "echo_tool").Note.ShouldBeNull();
+        AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, []))
+            .Single(r => r.Name == "echo_tool").Note.ShouldBeNull();
     }
 
     [Fact]

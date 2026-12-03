@@ -76,12 +76,17 @@ public static class UpdateAgentEndpoint
     /// off, or saving an agent that has them on already, never asks the sandbox, so an admin can always untick and edit.
     /// </summary>
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, [NotBody] AgentDefinition agent, IAgentChatClientFactory providers,
-        IToolCatalog catalog, ISandboxClient sandbox, CancellationToken ct) =>
-        await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct)
-        ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
-        ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
-        ?? (cmd.Containers == true && !agent.MachineContainers ? await ContainersRefusalAsync(sandbox, ct) : null)
-        ?? WolverineContinue.NoProblems;
+        IToolCatalog catalog, Meshstead.Tools.Mcp.McpServerStore mcpServers, ISandboxClient sandbox, CancellationToken ct)
+    {
+        var extraTools = (await mcpServers.ListAsync(new OrgId(agent.OrgId), ct))
+            .SelectMany(s => s.Tools.Select(t => t.ToolName))
+            .ToHashSet(StringComparer.Ordinal);
+        return await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools)
+            ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
+            ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
+            ?? (cmd.Containers == true && !agent.MachineContainers ? await ContainersRefusalAsync(sandbox, ct) : null)
+            ?? WolverineContinue.NoProblems;
+    }
 
     /// <summary>Why the sandbox cannot take containers now, or null when it can.</summary>
     private static async Task<ProblemDetails?> ContainersRefusalAsync(ISandboxClient sandbox, CancellationToken ct)

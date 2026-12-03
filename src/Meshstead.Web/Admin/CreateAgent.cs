@@ -2,9 +2,11 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
+using Meshstead.Connections;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Tools;
+using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -18,11 +20,15 @@ public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" +
 
 public static class CreateAgentEndpoint
 {
-    public static async Task<ProblemDetails> ValidateAsync(CreateAgent cmd, IQuerySession session, IAgentChatClientFactory providers, IToolCatalog catalog, CancellationToken ct)
+    public static async Task<ProblemDetails> ValidateAsync(CreateAgent cmd, [NotBody] Person caller, IQuerySession session,
+        IAgentChatClientFactory providers, IToolCatalog catalog, McpServerStore mcpServers, CancellationToken ct)
     {
         if (!AgentId.IsValid(cmd.Id))
             return new ProblemDetails { Status = 400, Title = "An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
-        if (await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct) is { } problem)
+        var extraTools = (await mcpServers.ListAsync(new OrgId(caller.OrgId), ct))
+            .SelectMany(s => s.Tools.Select(t => t.ToolName))
+            .ToHashSet(StringComparer.Ordinal);
+        if (await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools) is { } problem)
             return problem;
         if (await session.LoadAsync<AgentDefinition>(cmd.Id, ct) is not null)
             return new ProblemDetails { Status = 409, Title = $"An agent '{cmd.Id}' already exists." };

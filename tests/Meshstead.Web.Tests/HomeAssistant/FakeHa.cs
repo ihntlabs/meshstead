@@ -30,7 +30,7 @@ public sealed class FakeHa : IAsyncDisposable
     }
 
     /// <summary>One request as it arrived: method, the <c>Host</c> header, path, the <c>Authorization</c> header (empty for none), and UTF-8 body.</summary>
-    public sealed record Request(string Method, string Host, string Path, string Authorization, string Body = "");
+    public sealed record Request(string Method, string Host, string Path, string Authorization, string Body = "", IReadOnlyDictionary<string, string>? Headers = null);
 
     public TestWebFetch.ScriptedResolver Resolver { get; } = new();
 
@@ -52,6 +52,7 @@ public sealed class FakeHa : IAsyncDisposable
         Dialled.Clear();
         Requests.Clear();
         _routes.Clear();
+        _dynamicRoutes.Clear();
         Interlocked.Exchange(ref _bytesServed, 0);
     }
 
@@ -65,6 +66,17 @@ public sealed class FakeHa : IAsyncDisposable
             await s.WriteAsync(body, ct);
             return true;
         };
+
+    public void Handle(string path, Func<Request, (int Status, string ExtraHeaders, byte[] Body)> handler) =>
+        _dynamicRoutes[path] = async (req, s, ct) =>
+        {
+            var (status, extraHeaders, body) = handler(req);
+            await WriteHeadAsync(s, status, $"{extraHeaders}Content-Length: {body.Length}\r\n", ct);
+            if (body.Length > 0) await s.WriteAsync(body, ct);
+            return true;
+        };
+
+    private readonly ConcurrentDictionary<string, Func<Request, Stream, CancellationToken, Task<bool>>> _dynamicRoutes = new(StringComparer.Ordinal);
 
     public void Redirect(string path, string location) =>
         _routes[path] = async (s, ct) =>
@@ -135,9 +147,11 @@ public sealed class FakeHa : IAsyncDisposable
             while (await ReadRequestAsync(stream, _stop.Token) is { } request)
             {
                 Requests.Enqueue(request);
-                var keepOpen = _routes.TryGetValue(request.Path, out var route)
-                    ? await route(stream, _stop.Token)
-                    : await NotFoundAsync(stream, _stop.Token);
+                var keepOpen = _dynamicRoutes.TryGetValue(request.Path, out var dyn)
+                    ? await dyn(request, stream, _stop.Token)
+                    : _routes.TryGetValue(request.Path, out var route)
+                        ? await route(stream, _stop.Token)
+                        : await NotFoundAsync(stream, _stop.Token);
                 if (!keepOpen) return;
             }
         }
@@ -176,7 +190,13 @@ public sealed class FakeHa : IAsyncDisposable
             await stream.ReadExactlyAsync(buf, ct);
             bodyText = Encoding.UTF8.GetString(buf);
         }
-        return new Request(method, Header("Host"), path, Header("Authorization"), bodyText);
+        var allHeaders = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in lines.Skip(1))
+        {
+            if (line.Split(':', 2) is [var k, var v])
+                allHeaders[k.Trim()] = v.Trim();
+        }
+        return new Request(method, Header("Host"), path, Header("Authorization"), bodyText, allHeaders);
     }
 
     public async ValueTask DisposeAsync()

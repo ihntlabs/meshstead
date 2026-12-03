@@ -38,6 +38,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/admin/rooms', name: 'admin-rooms', component: () => import('@/features/admin/pages/RoomsAdminPage.vue'), meta: { admin: true } },
       { path: '/admin/usage', name: 'admin-usage', component: () => import('@/features/admin/pages/UsagePage.vue'), meta: { admin: true } },
       { path: '/admin/sandbox', name: 'admin-sandbox', component: () => import('@/features/admin/pages/SandboxPage.vue'), meta: { admin: true } },
+      { path: '/admin/integrations', name: 'admin-integrations', component: () => import('@/features/admin/pages/IntegrationsPage.vue'), meta: { admin: true } },
       { path: '/admin/network', name: 'admin-network', component: () => import('@/features/admin/pages/NetworkPage.vue'), meta: { admin: true } },
       { path: '/admin/approvals', name: 'admin-approvals', component: () => import('@/features/admin/pages/StandingApprovalsPage.vue'), meta: { admin: true } },
       { path: '/signin', name: 'signin', component: () => import('@/features/auth/pages/SignInPage.vue'), meta: { public: true } },

@@ -3,7 +3,10 @@ using System.Text.Json;
 using Marten;
 using JasperFx;
 using Meshstead.Messages;
+using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Secrets;
+using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
@@ -74,8 +77,25 @@ public static class ExecuteToolHandler
             // The key an approved call was widened under (Task 18): null for one approved once.
             call.ApprovedKey = cmd.ApprovedKey;
 
-            if (!registry.TryGet(name, out var tool))
+            if (registry.TryGet(name, out var tool))
+            {
+                if (services.GetService<IPluginCatalog>()?.PluginOfTool(name) is { } pluginId)
+                {
+                    await using var orgQ = store.QuerySession();
+                    var org = await orgQ.LoadAsync<Organization>(ctx.Org.Value, ct);
+                    if (org is not null && !org.IsPluginEnabled(pluginId))
+                        return Reply(cmd, ToolOutcome.Refused, "This tool's plugin is disabled for your organization.", room);
+                }
+            }
+            else if (name.StartsWith("mcp_", StringComparison.Ordinal)
+                && await services.GetRequiredService<McpServerStore>().FindToolAsync(ctx.Org, name, ct) is { } foundMcp)
+            {
+                tool = new McpDynamicTool(foundMcp.Server, foundMcp.Spec);
+            }
+            else
+            {
                 return Reply(cmd, ToolOutcome.Refused, $"There is no tool named '{name}'.", room);
+            }
             call.Budget = Budget(tool.Definition, cmd);
             if (!IsJsonObject(cmd.Call.ArgumentsJson))
                 return Reply(cmd, ToolOutcome.Refused, "The arguments were not a JSON object. Send the call again with valid JSON.", room);

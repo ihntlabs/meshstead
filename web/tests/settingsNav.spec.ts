@@ -128,6 +128,7 @@ describe('the settings space', () => {
       '/admin/rooms',
       '/admin/usage',
       '/admin/sandbox',
+      '/admin/integrations',
       '/admin/network',
       '/admin/approvals',
     ])
