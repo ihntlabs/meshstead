@@ -31,6 +31,7 @@ public class ToolRegistrationTests
         types.ShouldNotContain(typeof(ShareFileTool));
         // The tools that need no sandbox are still there.
         types.ShouldContain(typeof(CurrentTimeTool));
+        types.ShouldContain(typeof(SessionSearchTool));
     }
 
     [Fact]

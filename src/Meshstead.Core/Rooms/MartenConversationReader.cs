@@ -13,6 +13,8 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
     /// <summary>The most messages one read returns, a turn's prompt included.</summary>
     public const int MaxLast = 500;
     private const int PageSize = 200;
+    private const int SearchPageSize = 50;
+    private const int MaxSearchPages = 10;
 
     public Task<IReadOnlyList<MessageRecord>> ReadAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org, int last, CancellationToken ct) =>
         ReadAfterAsync(thread, audience, org, last, after: null, ct);
@@ -215,5 +217,118 @@ public sealed class MartenConversationReader(IQuerySession session) : IConversat
         if (audience.Count == 1)
             scopes.Add(Scope.Person(audience.First()).ToString());
         return [.. scopes];
+    }
+
+    public async Task<IReadOnlyList<ConversationSearchHit>> SearchAsync(ConversationSearchOptions options, IReadOnlySet<PersonId> audience,
+        OrgSnapshot org, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (audience.Count == 0 || options.Terms.Count == 0 || options.Limit <= 0) return [];
+
+        var limit = Math.Clamp(options.Limit, 1, 20);
+        var contextCount = Math.Clamp(options.ContextMessages, 0, 2);
+
+        var allowedRoomIds = org.RoomMembers
+            .Where(kv => audience.All(kv.Value.Contains))
+            .Select(kv => kv.Key.Value)
+            .Where(id => options.OnlyRoomId is not { } only || id == only)
+            .ToArray();
+        if (allowedRoomIds.Length == 0) return [];
+
+        var liveRooms = (await session.LoadManyAsync<Room>(ct, allowedRoomIds))
+            .Where(r => !r.Gone)
+            .ToDictionary(r => r.Id);
+        if (liveRooms.Count == 0) return [];
+
+        var liveRoomIds = liveRooms.Keys.ToArray();
+        var scopes = CandidateScopes(audience, org);
+        var orgId = org.Id.Value;
+
+        IQueryable<MessageRecord> BuildBaseQuery()
+        {
+            var q = session.Query<MessageRecord>()
+                .Where(m => m.OrgId == orgId && m.RoomId.IsOneOf(liveRoomIds) && m.Scope.IsOneOf(scopes) && !m.OffRecord);
+            if (options.OnlyThreadId is { } onlyThread) q = q.Where(m => m.ThreadId == onlyThread);
+            if (options.ExcludeThreadId is { } exclThread) q = q.Where(m => m.ThreadId != exclThread);
+            if (options.AuthorKind is { } authorKind) q = q.Where(m => m.AuthorKind == authorKind);
+            if (options.After is { } after) q = q.Where(m => m.At >= after);
+            if (options.Before is { } before) q = q.Where(m => m.At <= before);
+            foreach (var rawTerm in options.Terms)
+            {
+                var term = rawTerm;
+                q = q.Where(m => m.Text.Contains(term, StringComparison.OrdinalIgnoreCase));
+            }
+            return q;
+        }
+
+        var threads = new Dictionary<Guid, ConversationThread>();
+        var matched = new List<MessageRecord>(limit);
+        for (var pageIndex = 0; pageIndex < MaxSearchPages && matched.Count < limit; pageIndex++)
+        {
+            var page = await BuildBaseQuery()
+                .OrderByDescending(m => m.At)
+                .ThenByDescending(m => m.Version)
+                .Skip(pageIndex * SearchPageSize)
+                .Take(SearchPageSize)
+                .ToListAsync(ct);
+            if (page.Count == 0) break;
+
+            var missingThreads = page.Select(m => m.ThreadId).Distinct().Where(id => !threads.ContainsKey(id)).ToArray();
+            if (missingThreads.Length > 0)
+            {
+                foreach (var thread in await session.LoadManyAsync<ConversationThread>(ct, missingThreads))
+                    threads[thread.Id] = thread;
+            }
+
+            foreach (var msg in page)
+            {
+                if (!liveRooms.ContainsKey(msg.RoomId)) continue;
+                if (!threads.TryGetValue(msg.ThreadId, out var thread) || thread.Closed) continue;
+                if (!VisibilityPolicy.UsableFor(audience, msg.ToVisibility(), org)) continue;
+                matched.Add(msg);
+                if (matched.Count == limit) break;
+            }
+
+            if (page.Count < SearchPageSize) break;
+        }
+
+        if (matched.Count == 0) return [];
+
+        var hits = new List<ConversationSearchHit>(matched.Count);
+        foreach (var msg in matched)
+        {
+            var room = liveRooms[msg.RoomId];
+            var thread = threads[msg.ThreadId];
+            IReadOnlyList<MessageRecord> beforeCtx = [];
+            IReadOnlyList<MessageRecord> afterCtx = [];
+            if (contextCount > 0)
+            {
+                var fetchCount = contextCount * 3;
+                var prevCandidates = await session.Query<MessageRecord>()
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version < msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .OrderByDescending(m => m.Version)
+                    .Take(fetchCount)
+                    .ToListAsync(ct);
+                var prev = prevCandidates
+                    .Where(m => VisibilityPolicy.UsableFor(audience, m.ToVisibility(), org))
+                    .Take(contextCount)
+                    .ToList();
+                prev.Reverse();
+                beforeCtx = prev;
+
+                var nextCandidates = await session.Query<MessageRecord>()
+                    .Where(m => m.ThreadId == msg.ThreadId && m.Version > msg.Version && !m.OffRecord && m.Scope.IsOneOf(scopes))
+                    .OrderBy(m => m.Version)
+                    .Take(fetchCount)
+                    .ToListAsync(ct);
+                afterCtx = nextCandidates
+                    .Where(m => VisibilityPolicy.UsableFor(audience, m.ToVisibility(), org))
+                    .Take(contextCount)
+                    .ToList();
+            }
+            hits.Add(new ConversationSearchHit(msg, room.Name, room.Kind, thread.Title, beforeCtx, afterCtx));
+        }
+
+        return hits;
     }
 }

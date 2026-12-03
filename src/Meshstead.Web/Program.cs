@@ -270,6 +270,7 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Organization>().UseOptimisticConcurrency(true);
         opts.Schema.For<ConversationThread>().Index(t => t.RoomId);
         opts.Schema.For<MessageRecord>().Index(m => new { m.ThreadId, m.Version });
+        opts.Schema.For<MessageRecord>().Index(m => new { m.OrgId, m.RoomId, m.At });
         opts.Schema.For<TurnStepRecord>().Index(s => s.ThreadId);
         // Erased by thread when a chat is deleted.
         opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
