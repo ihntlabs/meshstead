@@ -33,6 +33,10 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public const int GitTransportProtocol = 7;
     /// <summary>A run carrying Git transport descriptors against a sandbox below <see cref="GitTransportProtocol"/>: both move together.</summary>
     public const string GitUnsupported = "The sandbox is older than the core: update both to protocol 7 to use a connected Git provider.";
+    /// <summary>The protocol whose sandbox injects <see cref="RunRequest.SecretEnvironment"/> per command.</summary>
+    public const int SecretEnvironmentProtocol = 9;
+    /// <summary>A run carrying secret environment variables against a sandbox below <see cref="SecretEnvironmentProtocol"/>.</summary>
+    public const string SecretEnvironmentUnsupported = "The sandbox needs an update before saved secrets can be injected into commands.";
     /// <summary>The protocol that added the lifecycle routes (usage, stop, delete workspace, delete checkpoints): a sandbox below it has none.</summary>
     public const int LifecycleProtocol = 2;
     /// <summary>A 404 from a lifecycle route: the sandbox has none of the routes added in protocol 2.</summary>
@@ -97,10 +101,13 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
         // environment - a private clone silently downgraded to anonymous Git - so the protocol is asked first, once per
         // descriptor-bearing run, with no cache: a sandbox below 7 is the fixed sentence, and a status that cannot be read
         // is the ordinary unavailable error. No descriptors: the request path is exactly what it always was.
-        if (request.GitTransports is { Count: > 0 })
+        if (request.GitTransports is { Count: > 0 } || request.SecretEnvironment is { Count: > 0 })
         {
             var status = await StatusAsync(ct);
-            if (status.Protocol < GitTransportProtocol) throw new SandboxUnavailableException(GitUnsupported);
+            if (request.GitTransports is { Count: > 0 } && status.Protocol < GitTransportProtocol)
+                throw new SandboxUnavailableException(GitUnsupported);
+            if (request.SecretEnvironment is { Count: > 0 } && status.Protocol < SecretEnvironmentProtocol)
+                throw new SandboxUnavailableException(SecretEnvironmentUnsupported);
         }
         return await Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/runs", request, command + RunMargin, ReadBody<RunResult>, ct);
     }

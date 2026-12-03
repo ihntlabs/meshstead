@@ -37,6 +37,7 @@ export type Job = {
   canRunNow: boolean
   notify: boolean
   yolo: boolean
+  secrets?: string[]
   waitingForApprovalSince: string | null
   waitingRoomId: string | null
   waitingThreadId: string | null
@@ -53,6 +54,7 @@ export const resumeJob = (id: string) => api(`${job(id)}/resume`, { method: 'POS
 export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' })
 export const setJobNotify = (id: string, notify: boolean) => api(`${job(id)}/notify`, { method: 'PUT', body: { notify } })
 export const setJobYolo = (id: string, yolo: boolean) => api(`${job(id)}/yolo`, { method: 'PUT', body: { yolo } })
+export const setJobSecrets = (id: string, secrets: string[]) => api(`${job(id)}/secrets`, { method: 'PUT', body: { secrets } })
 export const deleteJob = (id: string) => api(job(id), { method: 'DELETE' })
 
 /** An admin's switch: every job of the org is held (or let go) at once. */

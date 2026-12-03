@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Product;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
 using Meshstead.Skills;
 using Meshstead.Tools;
 
@@ -159,7 +160,8 @@ public static partial class PromptBuilder
         IReadOnlyList<string>? learned = null,
         bool microVmContainers = false,
         IReadOnlyList<(string Name, IReadOnlyList<string> Lines)>? cards = null,
-        string? reasoningSource = null)
+        string? reasoningSource = null,
+        IReadOnlyList<UserSecretIndexLine>? secrets = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -205,6 +207,7 @@ public static partial class PromptBuilder
         if (others is { Mates.Count: > 0 }) tail += "\n\n" + OthersNote(others.SelfRole, others.Mates);
         // A job's turn, however its initiator's id reads: never in the head, so the head is the same for every turn of this agent.
         if (Initiators.ByJob(ctx.InitiatedBy)) tail += "\n\n" + ScheduledNote(PersonName(names, ctx.Speaker));
+        if (toolsOffered && secrets is { Count: > 0 }) tail += "\n\n" + SavedSecretsNote(secrets);
         if (mode == TurnMode.Optional)
         {
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
@@ -239,6 +242,27 @@ public static partial class PromptBuilder
         "<tool_output untrusted=\"true\">\n" +
         Neutralised(string.Join("\n", cards.Select(c => $"{OneLine(c.Name)}: {string.Join("; ", c.Lines.Select(OneLine))}"))) +
         "\n</tool_output>";
+
+    internal static string SavedSecretsNote(IReadOnlyList<UserSecretIndexLine> secrets)
+    {
+        var sb = new StringBuilder();
+        sb.Append("## Saved secrets\n");
+        sb.Append("The person you're acting for saved these credentials in Settings → Secrets. You never see their values. ");
+        sb.Append("To use them in a command, pass the secret name(s) in the \"secrets\" argument of `terminal` or `execute_code` ");
+        sb.Append("(each listed env var is injected for that single command only; never ask the user to paste secret values here):\n");
+        foreach (var s in secrets)
+        {
+            sb.Append("- ").Append(s.Name);
+            if (s.EnvVars.Count > 1 || (s.EnvVars.Count == 1 && !string.Equals(s.EnvVars[0], s.Name, StringComparison.Ordinal)))
+                sb.Append(" (env: ").Append(string.Join(", ", s.EnvVars)).Append(')');
+            if (!string.IsNullOrWhiteSpace(s.Description))
+                sb.Append(" — ").Append(OneLine(s.Description));
+            if (s.PreAuthorized)
+                sb.Append(" [pre-authorized for this job]");
+            sb.Append('\n');
+        }
+        return sb.ToString().TrimEnd();
+    }
 
     /// <summary>
     /// The "This turn" note: who is speaking (from sign-in), who else is here, and the date and time in the speaker's zone.

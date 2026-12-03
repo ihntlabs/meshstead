@@ -63,10 +63,24 @@ public sealed record GitTransport(string Kind, string Host,
 /// <c>CommandSeconds</c>, when given (1 to <c>TimeoutSeconds</c>), is the longest the command itself may run; without it
 /// the command may use whatever is left of the budget. <see cref="GitTransports"/>, protocol 6, names the run's non-secret Git
 /// transport descriptors; absent (a core from before it, or a run with no Git connection) there are none and the command's
-/// environment is unchanged.
+/// environment is unchanged. <see cref="SecretEnvironment"/>, protocol 9, carries ephemeral secret environment variables for
+/// this single command only and is omitted from serialization when null and excluded from <see cref="ToString"/>.
 /// </summary>
 public sealed record RunRequest(string Command, string? Stdin, int TimeoutSeconds, string? Checkpoint = null, int? CommandSeconds = null,
-    IReadOnlyList<GitTransport>? GitTransports = null);
+    IReadOnlyList<GitTransport>? GitTransports = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? SecretEnvironment = null)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Command = ").Append(Command)
+            .Append(", TimeoutSeconds = ").Append(TimeoutSeconds);
+        if (Checkpoint is not null) builder.Append(", Checkpoint = ").Append(Checkpoint);
+        if (CommandSeconds is not null) builder.Append(", CommandSeconds = ").Append(CommandSeconds);
+        if (GitTransports is not null) builder.Append(", GitTransportsCount = ").Append(GitTransports.Count);
+        if (SecretEnvironment is not null) builder.Append(", SecretCount = ").Append(SecretEnvironment.Count);
+        return true;
+    }
+}
 /// <summary>
 /// Why a command ended. Exited: it ended by itself, and <see cref="RunResult.ExitCode"/> is its code. TimedOut: it was
 /// stopped at its time limit (124 when TERM ended it, 137 when KILL was needed). OutOfMemory: it ended 137 while the
@@ -143,10 +157,11 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// anonymous Git; an older sandbox reads the added JSON field as absent, so the core and sandbox deploy together here too. 7 added a descriptor's
 /// signed hosts and commit identity (<see cref="GitTransport.SignedHosts"/>), and the framing of a path with its one Host on the egress
 /// socket: a core of 7 refuses a sandbox below 7 a run carrying descriptors, as above, so they deploy together again.
+/// 9 added <see cref="RunRequest.SecretEnvironment"/> for per-command ephemeral secret injection.
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 8;
+    public const int Current = 9;
 }
 
 /// <summary>The listening loopback TCP ports in a running workspace machine (excluding the egress forwarder on 3128).</summary>
@@ -225,6 +240,10 @@ public static class SandboxLimits
     public const int MaxCheckpointIds = 500;
     /// <summary>The most non-secret Git transport descriptors one run names (<see cref="RunRequest.GitTransports"/>).</summary>
     public const int MaxGitTransports = 8;
+    /// <summary>The most ephemeral secret environment variables one run may inject (<see cref="RunRequest.SecretEnvironment"/>).</summary>
+    public const int MaxSecretEnvVars = 32;
+    /// <summary>The maximum UTF-8 byte length of a single injected secret value.</summary>
+    public const int MaxSecretValueBytes = 8_192;
 }
 
 /// <summary>The titles of the lifecycle routes' refusals, as the sandbox's problems carry them.</summary>

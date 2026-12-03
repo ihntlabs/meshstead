@@ -79,6 +79,12 @@ public sealed class Job
     /// instruction or check changes.
     /// </summary>
     public bool Yolo { get; set; }
+
+    /// <summary>
+    /// Names of the owner's saved <see cref="Meshstead.Secrets.UserSecret"/> entries pre-authorized for this job's unattended runs.
+    /// Changed only by the owner on the Jobs page; cleared whenever the job's instruction or check changes.
+    /// </summary>
+    public List<string> Secrets { get; set; } = [];
     /// <summary>The job's own faults in a row; five pause it.</summary>
     public int FaultStreak { get; set; }
     /// <summary>The last accepted check output's hash, and when it changed.</summary>

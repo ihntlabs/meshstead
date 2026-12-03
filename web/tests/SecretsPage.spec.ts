@@ -1,0 +1,145 @@
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
+import SecretsPage from '@/features/settings/pages/SecretsPage.vue'
+import type { SecretsListView } from '@/features/settings/secretsApi'
+import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+
+const mounted: VueWrapper[] = []
+
+async function mountSecrets(listBody: SecretsListView, extra: Record<string, Route> = {}) {
+  const stub = stubApi({
+    'GET /api/me/secrets': { status: 200, body: listBody },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+    ...extra,
+  } satisfies Record<string, Route>)
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+  await router.push('/settings/secrets')
+  const wrapper = mount(SecretsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+  mounted.push(wrapper)
+  for (let i = 0; i < 4; i++) await flush()
+  return { wrapper, ...stub }
+}
+
+describe('SecretsPage', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('shows_empty_state_when_no_secrets_are_saved', async () => {
+    const { wrapper } = await mountSecrets({ keyConfigured: true, secrets: [] })
+    expect(wrapper.get('[data-empty]').text()).toContain('No saved secrets yet.')
+  })
+
+  it('creates_a_token_secret_and_never_displays_the_value', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const listRoute: Route = { status: 200, body: { keyConfigured: true, secrets: [] } }
+    const { wrapper, fetchMock } = await mountSecrets(listRoute.body as SecretsListView, {
+      'GET /api/me/secrets': listRoute,
+      'PUT /api/me/secrets/PAPERLESS_TOKEN': {
+        status: 200,
+        body: {
+          name: 'PAPERLESS_TOKEN',
+          kind: 'token',
+          description: 'Receipt sweep',
+          username: null,
+          envVars: ['PAPERLESS_TOKEN'],
+          updatedAt: '2026-12-03T12:00:00Z',
+        },
+      },
+    })
+
+    listRoute.body = {
+      keyConfigured: true,
+      secrets: [
+        {
+          name: 'PAPERLESS_TOKEN',
+          kind: 'token',
+          description: 'Receipt sweep',
+          username: null,
+          envVars: ['PAPERLESS_TOKEN'],
+          updatedAt: '2026-12-03T12:00:00Z',
+        },
+      ],
+    }
+
+    await wrapper.get('[data-secret-name]').setValue('paperless_token')
+    await wrapper.get('[data-secret-value]').setValue('tok-super-secret-999')
+    await wrapper.get('[data-secret-description]').setValue('Receipt sweep')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/secrets/PAPERLESS_TOKEN'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'token',
+      description: 'Receipt sweep',
+      username: null,
+      value: 'tok-super-secret-999',
+    })
+    expect(wrapper.get('[data-secret-row="PAPERLESS_TOKEN"]').text()).toContain('PAPERLESS_TOKEN')
+    expect(wrapper.text()).not.toContain('tok-super-secret-999')
+  })
+
+  it('creates_a_username_and_password_login_secret', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const { wrapper, fetchMock } = await mountSecrets(
+      { keyConfigured: true, secrets: [] },
+      {
+        'PUT /api/me/secrets/NAS_LOGIN': {
+          status: 200,
+          body: {
+            name: 'NAS_LOGIN',
+            kind: 'login',
+            description: 'Local NAS',
+            username: 'jeff',
+            envVars: ['NAS_LOGIN_USERNAME', 'NAS_LOGIN_PASSWORD'],
+            updatedAt: '2026-12-03T12:00:00Z',
+          },
+        },
+      },
+    )
+
+    await wrapper.get('[data-secret-kind-login]').trigger('click')
+    await wrapper.get('[data-secret-name]').setValue('nas_login')
+    await wrapper.get('[data-secret-username]').setValue('jeff')
+    await wrapper.get('[data-secret-value]').setValue('pw-999')
+    await wrapper.get('[data-secret-description]').setValue('Local NAS')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/secrets/NAS_LOGIN'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'login',
+      description: 'Local NAS',
+      username: 'jeff',
+      value: 'pw-999',
+    })
+  })
+
+  it('shows_server_validation_error_when_save_fails', async () => {
+    const { wrapper } = await mountSecrets(
+      { keyConfigured: true, secrets: [] },
+      {
+        'PUT /api/me/secrets/PATH': { status: 400, body: { title: 'Secret name "PATH" conflicts with a reserved system or proxy variable.' } },
+      },
+    )
+
+    await wrapper.get('[data-secret-name]').setValue('PATH')
+    await wrapper.get('[data-secret-value]').setValue('abc')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-secret-error]').text()).toContain('reserved system or proxy variable')
+  })
+})

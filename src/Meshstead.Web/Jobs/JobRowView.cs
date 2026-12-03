@@ -23,7 +23,7 @@ public sealed record WaitingJobApproval(DateTimeOffset RequestedAt, Guid RoomId,
 public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string TimeZone, string State, string? PausedWhy, bool Running,
     DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow,
     bool Notify, DateTimeOffset? WaitingForApprovalSince = null, Guid? WaitingRoomId = null, Guid? WaitingThreadId = null,
-    bool Yolo = false);
+    bool Yolo = false, IReadOnlyList<string>? Secrets = null);
 
 /// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
 public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
@@ -50,7 +50,8 @@ public static class JobRowView
         WaitingForApprovalSince: waiting?.RequestedAt,
         WaitingRoomId: waiting?.RoomId,
         WaitingThreadId: waiting?.ThreadId,
-        Yolo: job.Yolo);
+        Yolo: job.Yolo,
+        Secrets: job.Secrets is { Count: > 0 } ? [.. job.Secrets] : []);
 
     private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 

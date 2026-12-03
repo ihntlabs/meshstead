@@ -268,6 +268,8 @@ builder.Services.AddMarten(sp =>
         // index: it is loaded by the id its connection holds. Both are read and written only by ConnectionStore.
         opts.Schema.For<Meshstead.Connections.Connection>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
+        opts.Schema.For<Meshstead.Secrets.UserSecret>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
@@ -595,6 +597,14 @@ app.Use(async (context, next) =>
             context.Request.Method, context.Request.Path);
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: Meshstead.Web.Connections.PutServiceConnectionEndpoint.DestinationRace)
+            .ExecuteAsync(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Secrets.UserSecretStore.UniqueIndex))
+    {
+        app.Logger.LogInformation("Two writes raced for one person's saved secret; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A secret with this name was saved at the same moment.")
             .ExecuteAsync(context);
     }
 });

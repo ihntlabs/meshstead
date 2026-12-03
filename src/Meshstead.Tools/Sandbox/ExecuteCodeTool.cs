@@ -33,7 +33,7 @@ public sealed class ExecuteCodeTool : ITool
         + "its next line is the server's Network line (what the command connected to, and what was refused), "
         + "written before anything the command printed, so a Network line further down is the command's own output; "
         + "then its output, then anything it wrote to stderr.",
-        """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["language","code"]}""",
+        """{"type":"object","properties":{"language":{"type":"string","enum":["python","node","bash"]},"code":{"type":"string","description":"The whole program."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this program only."}},"required":["language","code"]}""",
         ToolEffect.Write,
         CommandRun.Timeout, Group: ToolGroups.Workspace);
 
@@ -41,10 +41,10 @@ public sealed class ExecuteCodeTool : ITool
     {
         if (await Workspaces.GuardAsync(ctx, services, ct) is { } refused) return refused;
         if (!TryRead(call, services, out var program, out var error)) return ApprovalNeed.Fails(error);
-        if (program.Language != "bash") return null;
-        var need = CommandRun.Danger(ctx, program.Code);
+        IReadOnlyList<DangerFinding> dangers = program.Language == "bash" ? DangerousCommands.Check(program.Code) : [];
+        var need = await CommandRun.ApproveWithSecretsAsync(ctx, services, program.Code, dangers, program.Secrets, "any program", ct);
         // Code is stdin and may be far longer than a command; a card must still show all of it.
-        if (need is not null && CommandRun.OverBytes(program.Code, SandboxLimits.MaxCommandBytes))
+        if (need is not null && need.Failure is null && CommandRun.OverBytes(program.Code, SandboxLimits.MaxCommandBytes))
             return ApprovalNeed.Fails(
                 $"This code needs approval and is too long to be shown in full: keep it under {CommandRun.Bytes(SandboxLimits.MaxCommandBytes)} bytes.");
         return need;
@@ -54,12 +54,12 @@ public sealed class ExecuteCodeTool : ITool
     {
         if (!TryRead(call, services, out var program, out var error))
             return await CommandRun.FailAsync(ctx, services, error, ct);
-        return await CommandRun.RunAsync(ctx, services, Interpreters[program.Language], program.Code, program.Seconds, ct);
+        return await CommandRun.RunAsync(ctx, services, Interpreters[program.Language], program.Code, program.Seconds, ct, program.Secrets);
     }
 
-    private sealed record Asked(string Language, string Code, int Seconds);
+    private sealed record Asked(string Language, string Code, int Seconds, IReadOnlyList<string> Secrets);
 
-    /// <summary><c>language</c>, <c>code</c> and <c>timeout_seconds</c>. Every other property is ignored.</summary>
+    /// <summary><c>language</c>, <c>code</c>, <c>timeout_seconds</c>, and optional <c>secrets</c>. Every other property is ignored.</summary>
     private static bool TryRead(ToolCall call, IServiceProvider services, out Asked program, out string error)
     {
         program = null!;
@@ -91,7 +91,8 @@ public sealed class ExecuteCodeTool : ITool
             return false;
         }
         if (!CommandRun.TryReadSeconds(root, CommandRun.MaxSeconds(services), out var seconds, out error)) return false;
-        program = new Asked(language, code, seconds);
+        if (!CommandRun.TryReadSecrets(root, out var secrets, out error)) return false;
+        program = new Asked(language, code, seconds, secrets);
         return true;
     }
 }

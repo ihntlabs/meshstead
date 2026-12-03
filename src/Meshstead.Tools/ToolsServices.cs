@@ -100,6 +100,8 @@ public static class ToolsServices
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
+        services.AddScoped<Meshstead.Secrets.UserSecretStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();
         // A tool reaches its speaker's connection through ConnectionAccess, and each use's requests go out through a guarded handler of
         // their own: web_fetch's connector, with the floor, and no allowed host but the use's own internal destinations.
         services.TryAddSingleton<IConnectionTransport>(sp => new GuardedConnectionTransport(new GuardedConnector(

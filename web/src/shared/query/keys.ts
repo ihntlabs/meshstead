@@ -168,4 +168,10 @@ export const keys = {
     /** A room's notices, newest first. */
     notices: (roomId: string) => ['lifecycle', 'notices', roomId] as const,
   },
+  secrets: {
+    /** Every saved-secret query. */
+    root: () => ['secrets'] as const,
+    /** The signed-in person's saved secrets, for Settings → Secrets and Settings → Jobs. */
+    mine: () => ['secrets', 'mine'] as const,
+  },
 }

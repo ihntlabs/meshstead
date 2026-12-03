@@ -390,4 +390,38 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
     expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Yolo: Off')
   })
+
+  it('configures_job_secrets_and_shows_bound_secret_badges', async () => {
+    const savedSecrets = {
+      keyConfigured: true,
+      secrets: [
+        { name: 'PAPERLESS_TOKEN', kind: 'token', description: 'Paperless API', username: null, envVars: ['PAPERLESS_TOKEN'], updatedAt: '2026-12-03T12:00:00Z' },
+        { name: 'NAS_LOGIN', kind: 'login', description: 'NAS account', username: 'jeff', envVars: ['NAS_LOGIN_USERNAME', 'NAS_LOGIN_PASSWORD'], updatedAt: '2026-12-03T12:00:00Z' },
+      ],
+    }
+    const getJobsRoute: Route = { status: 200, body: rows([job({ id: 's1', name: 'Sweep receipts', secrets: [] })]) }
+    const { wrapper, fetchMock } = await mountPage(rows([job({ id: 's1', name: 'Sweep receipts', secrets: [] })]), {
+      'GET /api/jobs': getJobsRoute,
+      'GET /api/me/secrets': { status: 200, body: savedSecrets },
+      'PUT /api/jobs/s1/secrets': { status: 204 },
+    })
+
+    expect(rowOf(wrapper, 's1').findAll('[data-job-secret-pill]')).toHaveLength(0)
+    await rowOf(wrapper, 's1').get('[data-job-secrets]').trigger('click')
+    await flushPromises()
+
+    const checkbox = dialog()!.querySelector<HTMLInputElement>('[data-job-secret-option="PAPERLESS_TOKEN"]')!
+    checkbox.checked = true
+    checkbox.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    getJobsRoute.body = rows([job({ id: 's1', name: 'Sweep receipts', secrets: ['PAPERLESS_TOKEN'] })])
+    dialogButton('Save secrets').click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/s1/secrets'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ secrets: ['PAPERLESS_TOKEN'] })
+    expect(rowOf(wrapper, 's1').findAll('[data-job-secret-pill]').map((b) => b.text())).toEqual(['PAPERLESS_TOKEN'])
+  })
 })

@@ -299,6 +299,30 @@ public static class DecideNextHandler
             // Under microVMs every workspace with sudo runs containers, and the workspace block says so (T12); the answer changes only
             // with the sandbox, so the head stays the same from step to step.
             var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
+            IReadOnlyList<Meshstead.Secrets.UserSecretIndexLine> secretLines = [];
+            if (offered.Any(t => t.Name is "terminal" or "execute_code") && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker))
+            {
+                await using var sq = store.QuerySession();
+                var savedSecrets = await sq.Query<Meshstead.Secrets.UserSecret>()
+                    .Where(s => s.OrgId == ctx.Org.Value && s.Owner == ctx.Speaker.Value)
+                    .ToListAsync(timeout.Token);
+                if (savedSecrets.Count > 0)
+                {
+                    HashSet<string> jobGranted = [];
+                    if (Initiators.ByJob(ctx.InitiatedBy) && Initiators.JobOf(ctx.InitiatedBy) is { } jobId)
+                    {
+                        var job = await JobStore.OwnedAsync(sq, jobId, ctx.Speaker.Value, ctx.Org.Value, timeout.Token);
+                        if (job is not null) jobGranted = new HashSet<string>(job.Secrets, StringComparer.OrdinalIgnoreCase);
+                    }
+                    secretLines = savedSecrets
+                        .OrderBy(s => s.Name, StringComparer.Ordinal)
+                        .Select(s => new Meshstead.Secrets.UserSecretIndexLine(
+                            s.Name, s.Kind, s.Description, s.Username,
+                            Meshstead.Secrets.UserSecretRules.EnvVarsFor(s.Name, s.Kind),
+                            jobGranted.Contains(s.Name)))
+                        .ToArray();
+                }
+            }
             var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
                 steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                 ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
@@ -309,7 +333,7 @@ public static class DecideNextHandler
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
                 skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
-                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource);
+                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 
