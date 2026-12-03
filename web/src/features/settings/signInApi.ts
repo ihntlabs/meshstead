@@ -1,7 +1,7 @@
 import { api } from '@/shared/api/client'
 
-/** How the signed-in person signs in: their chosen name (null while they have none), which ways, and a name to offer when they have none. */
-export type MySignIn = { name: string | null; passkey: boolean; password: boolean; suggested: string }
+/** How the signed-in person signs in: their chosen name (null while they have none), which ways, a name to offer, and whether their sign-in is within the recent window. */
+export type MySignIn = { name: string | null; passkey: boolean; password: boolean; suggested: string; recentSignIn?: boolean }
 
 export const getMySignIn = () => api<MySignIn>('/api/me/sign-in')
 
