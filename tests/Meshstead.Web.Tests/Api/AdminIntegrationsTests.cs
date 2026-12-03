@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Messages;
 using Meshstead.Rooms;
@@ -401,5 +402,205 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
         f.Sandbox.DeletedWorkspaces.Any(Meshstead.Sandbox.Protocol.WorkspaceKey.IsMcp).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task mcp_registry_endpoint_and_agent_search_tool_return_curated_entries_and_require_admin()
+    {
+        var fam = await f.FamilyAsync();
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Get.Url("/api/admin/mcp/registry?q=microsoft");
+            s.StatusCodeShouldBe(403);
+        });
+
+        var res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/admin/mcp/registry?q=microsoft");
+            s.StatusCodeShouldBe(200);
+        });
+        var body = res.ReadAsText();
+        body.ShouldContain("mslearn");
+        body.ShouldContain("https://learn.microsoft.com/api/mcp");
+
+        await using var q = f.Query();
+        var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
+        var turn = Guid.NewGuid();
+        var searchCmd = new ExecuteTool(
+            fam.PJThread,
+            turn,
+            1,
+            new ToolCall("c_search", "mcp_search_registry", """{"query":"playwright"}"""),
+            new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
+            DateTimeOffset.UtcNow.AddMinutes(1));
+        var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(searchCmd);
+        var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+        executed.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        executed.Content.ShouldContain("@playwright/mcp@latest");
+    }
+
+    [Fact]
+    public async Task agent_mcp_management_tools_enforce_admin_single_approval_saved_secrets_and_enable_tools()
+    {
+        const string savedSecret = "saved-mcp-tok-42";
+        var fam = await f.FamilyAsync();
+
+        await using var q = f.Query();
+        var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
+
+        // 1. Non-admin speaker is refused on both register and enable.
+        {
+            var turn = Guid.NewGuid();
+            var cmd = new ExecuteTool(
+                fam.PJThread,
+                turn,
+                1,
+                new ToolCall("c_nonadmin", "mcp_register_server", """{"name":"Test","url":"http://192.168.1.50:8931/mcp"}"""),
+                new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Amanda, [fam.Amanda], "jules", turn, [Initiators.Person(new PersonId(fam.Amanda))]),
+                DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            executed.Outcome.ShouldBe(ToolOutcome.Failed);
+            executed.Content.ShouldContain("admin");
+        }
+
+        // 2. Scheduled job initiator is refused even with an admin speaker.
+        {
+            var turn = Guid.NewGuid();
+            var cmd = new ExecuteTool(
+                fam.PJThread,
+                turn,
+                1,
+                new ToolCall("c_job", "mcp_register_server", """{"name":"Test","url":"http://192.168.1.50:8931/mcp"}"""),
+                new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Job(Guid.NewGuid())]),
+                DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            executed.Outcome.ShouldBe(ToolOutcome.Failed);
+            executed.Content.ShouldContain("Scheduled jobs");
+        }
+
+        // 3. Raw secret fields in tool arguments are refused immediately.
+        {
+            var turn = Guid.NewGuid();
+            var cmd = new ExecuteTool(
+                fam.PJThread,
+                turn,
+                1,
+                new ToolCall("c_raw", "mcp_register_server", """{"name":"Test","url":"http://192.168.1.50:8931/mcp","auth_kind":"bearer","secret":"oops"}"""),
+                new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
+                DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            executed.Outcome.ShouldBe(ToolOutcome.Failed);
+            executed.Content.ShouldContain("Settings → Secrets");
+        }
+
+        // 4. Save credential in Settings -> Secrets first (never in tool args).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", description = "Demo MCP", value = savedSecret })
+                .ToUrl("/api/me/secrets/mcp_demo_token");
+            s.StatusCodeShouldBe(200);
+        });
+
+        f.Ha.Handle("/mcp", req =>
+        {
+            using var doc = JsonDocument.Parse(req.Body);
+            var method = doc.RootElement.GetProperty("method").GetString();
+            if (method == "initialize")
+            {
+                var id = doc.RootElement.GetProperty("id").GetInt32();
+                return (200, "Content-Type: application/json\r\nMCP-Session-Id: reg-1\r\n",
+                    Encoding.UTF8.GetBytes($$"""{"jsonrpc":"2.0","id":{{id}},"result":{"protocolVersion":"2025-03-26","capabilities":{} } }"""));
+            }
+            if (method == "notifications/initialized")
+                return (202, "", []);
+            if (method == "tools/list")
+            {
+                var id = doc.RootElement.GetProperty("id").GetInt32();
+                return (200, "Content-Type: application/json\r\n",
+                    Encoding.UTF8.GetBytes($$"""{"jsonrpc":"2.0","id":{{id}},"result":{"tools":[{"name":"read_docs","description":"Reads docs","inputSchema":{"type":"object","properties":{ } },"annotations":{"readOnlyHint":true} }] } }"""));
+            }
+            if (method == "tools/call")
+            {
+                var id = doc.RootElement.GetProperty("id").GetInt32();
+                return (200, "Content-Type: application/json\r\n",
+                    Encoding.UTF8.GetBytes($$"""{"jsonrpc":"2.0","id":{{id}},"result":{"isError":false,"content":[{"type":"text","text":"docs ok"}] } }"""));
+            }
+            return (400, "", []);
+        });
+
+        // 5. Register demands single-call Scope.Org approval (no TurnKey / StandingKey / raw secret leak).
+        var registerArgs = """{"name":"Demo Registry Server","url":"http://192.168.1.50:8931/mcp","auth_kind":"bearer","secret_name":"MCP_DEMO_TOKEN"}""";
+        var wire = (Guid turnId) => new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turnId, [Initiators.Person(new PersonId(fam.Jeff))]);
+
+        var turnReg = Guid.NewGuid();
+        var regUnapproved = new ExecuteTool(
+            fam.PJThread, turnReg, 1,
+            new ToolCall("c_reg_1", "mcp_register_server", registerArgs),
+            wire(turnReg),
+            DateTimeOffset.UtcNow.AddMinutes(1));
+        var trackedRegPrompt = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(regUnapproved);
+        var regApproval = trackedRegPrompt.Sent.AllMessages().Concat(trackedRegPrompt.NoRoutes.AllMessages()).OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
+        regApproval.TurnKey.ShouldBeNull();
+        regApproval.StandingKey.ShouldBeNull();
+        regApproval.Target.ShouldBe(Scope.Org(new OrgId(thread.OrgId)).ToString());
+        regApproval.Reason.ShouldContain("MCP_DEMO_TOKEN");
+        regApproval.Reason.ShouldNotContain(savedSecret);
+
+        var regApproved = regUnapproved with { Approved = true, ApprovedTarget = regApproval.Target };
+        var trackedRegRun = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(regApproved);
+        var regExecuted = trackedRegRun.Sent.AllMessages().Concat(trackedRegRun.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+        regExecuted.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        regExecuted.Content.ShouldContain("mcp_demo_registry_server_read_docs");
+        f.Ha.Requests.Any(r => r.Authorization == $"Bearer {savedSecret}").ShouldBeTrue();
+
+        // Extract canonical server slug + tool name returned by register.
+        using var regSummary = JsonDocument.Parse(regExecuted.Content);
+        var registeredSlug = regSummary.RootElement.GetProperty("slug").GetString()!;
+        var discoveredToolName = regSummary.RootElement.GetProperty("tools")[0].GetProperty("toolName").GetString()!;
+
+        // 6. Enable the discovered tool on agent "jules" via single-call approval.
+        var enableArgs = JsonSerializer.Serialize(new { server_slug = registeredSlug });
+        var turnEn = Guid.NewGuid();
+        var enUnapproved = new ExecuteTool(
+            fam.PJThread, turnEn, 1,
+            new ToolCall("c_en_1", "mcp_enable_tools", enableArgs),
+            wire(turnEn),
+            DateTimeOffset.UtcNow.AddMinutes(1));
+        var trackedEnPrompt = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(enUnapproved);
+        var enApproval = trackedEnPrompt.Sent.AllMessages().Concat(trackedEnPrompt.NoRoutes.AllMessages()).OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
+        enApproval.TurnKey.ShouldBeNull();
+        enApproval.StandingKey.ShouldBeNull();
+        enApproval.Target.ShouldBe(Scope.Org(new OrgId(thread.OrgId)).ToString());
+
+        var enApproved = enUnapproved with { Approved = true, ApprovedTarget = enApproval.Target };
+        var trackedEnRun = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(enApproved);
+        var enExecuted = trackedEnRun.Sent.AllMessages().Concat(trackedEnRun.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+        enExecuted.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        enExecuted.Content.ShouldContain(discoveredToolName);
+
+        await using (var q2 = f.Query())
+        {
+            var jules = (await q2.LoadAsync<AgentDefinition>("jules"))!;
+            jules.Tools.ShouldContain(discoveredToolName);
+        }
+
+        // 7. Newly unlocked Read MCP tool executes cleanly!
+        var turnCall = Guid.NewGuid();
+        var callCmd = new ExecuteTool(
+            fam.PJThread, turnCall, 1,
+            new ToolCall("c_call_1", discoveredToolName, "{}"),
+            wire(turnCall),
+            DateTimeOffset.UtcNow.AddMinutes(1));
+        var trackedCall = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(callCmd);
+        var callExecuted = trackedCall.Sent.AllMessages().Concat(trackedCall.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+        callExecuted.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        callExecuted.Content.ShouldContain("docs ok");
     }
 }

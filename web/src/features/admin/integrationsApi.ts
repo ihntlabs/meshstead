@@ -46,6 +46,27 @@ export type McpServerInput = {
   enabled?: boolean
 }
 
+export type McpRegistryEntry = {
+  id: string
+  name: string
+  slug: string
+  description: string
+  transport: 'http' | 'stdio'
+  url: string | null
+  command: string | null
+  args: string[]
+  authKind: 'none' | 'bearer' | 'header'
+  authHeaderName: string | null
+  envKeys: string[]
+  repositoryUrl: string | null
+  source: string
+}
+
+export type McpRegistrySearchResult = {
+  items: McpRegistryEntry[]
+  warning: string | null
+}
+
 export const listPlugins = () => api<PluginListing[]>('/api/admin/plugins')
 
 export const setPluginEnabled = (id: string, enabled: boolean) =>
@@ -77,3 +98,11 @@ export const deleteMcpServer = (slug: string) =>
   api<void>(`/api/admin/mcp/${encodeURIComponent(slug)}`, {
     method: 'DELETE',
   })
+
+export const searchMcpRegistry = (q?: string, limit = 12) => {
+  const params = new URLSearchParams()
+  if (q && q.trim() !== '') params.set('q', q.trim())
+  if (limit !== 12) params.set('limit', String(limit))
+  const qs = params.toString()
+  return api<McpRegistrySearchResult>(`/api/admin/mcp/registry${qs ? `?${qs}` : ''}`)
+}

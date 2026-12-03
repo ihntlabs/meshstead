@@ -323,4 +323,85 @@ describe('IntegrationsPage', () => {
       env: { PROXMOX_TOKEN: 'secret-999' },
     })
   })
+
+  it('browses_mcp_catalog_searches_and_prefills_install_form', async () => {
+    const { wrapper, fetchMock } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'GET /api/admin/mcp/registry': { status: 200, body: { warning: null, items: [] } },
+    })
+
+    const requestedUrls: string[] = []
+    const origImpl = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString()
+      requestedUrls.push(rawUrl)
+      if (rawUrl.startsWith('/api/admin/mcp/registry')) {
+        const isGithub = rawUrl.includes('q=github')
+        const body = isGithub
+          ? {
+              warning: 'Showing offline fallback',
+              items: [
+                {
+                  id: 'io.github/github-mcp',
+                  name: 'GitHub Stdio',
+                  slug: 'github_stdio',
+                  description: 'GitHub MCP server via npx.',
+                  transport: 'stdio',
+                  url: null,
+                  command: 'npx',
+                  args: ['-y', '@modelcontextprotocol/server-github'],
+                  authKind: 'none',
+                  authHeaderName: null,
+                  envKeys: ['GITHUB_PERSONAL_ACCESS_TOKEN'],
+                  repositoryUrl: 'https://github.com/modelcontextprotocol/servers',
+                  source: 'registry',
+                },
+              ],
+            }
+          : {
+              warning: null,
+              items: [
+                {
+                  id: 'curated:mslearn',
+                  name: 'Microsoft Learn',
+                  slug: 'mslearn',
+                  description: 'Official Microsoft & .NET docs.',
+                  transport: 'http',
+                  url: 'https://learn.microsoft.com/api/mcp',
+                  command: null,
+                  args: [],
+                  authKind: 'none',
+                  authHeaderName: null,
+                  envKeys: [],
+                  repositoryUrl: 'https://github.com/MicrosoftDocs/mcp',
+                  source: 'curated',
+                },
+              ],
+            }
+        return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      return origImpl(input, init)
+    })
+
+    await wrapper.get('[data-mcp-catalog-toggle]').trigger('click')
+    await flush()
+    expect(requestedUrls.some((u) => u === '/api/admin/mcp/registry')).toBe(true)
+    expect(wrapper.find('[data-mcp-catalog-item="mslearn"]').exists()).toBe(true)
+
+    await wrapper.get('[data-mcp-catalog-search]').setValue('github')
+    await wrapper.get('[data-mcp-catalog] form').trigger('submit.prevent')
+    await flush()
+    expect(requestedUrls.some((u) => u === '/api/admin/mcp/registry?q=github')).toBe(true)
+    expect(wrapper.get('[data-mcp-catalog-warning]').text()).toContain('offline fallback')
+
+    await wrapper.get('[data-mcp-catalog-item="github_stdio"] [data-mcp-catalog-install]').trigger('click')
+    expect(wrapper.find('[data-mcp-catalog]').exists()).toBe(false)
+    expect(wrapper.find('[data-mcp-form]').exists()).toBe(true)
+    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('GitHub Stdio')
+    expect((wrapper.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('npx')
+    expect((wrapper.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toContain('@modelcontextprotocol/server-github')
+    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_github_stdio_*')
+    expect(wrapper.find('[data-mcp-env-key]').exists()).toBe(true)
+    expect((wrapper.get('[data-mcp-env-key]').element as HTMLInputElement).value).toBe('GITHUB_PERSONAL_ACCESS_TOKEN')
+  })
 })
