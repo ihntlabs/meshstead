@@ -1,8 +1,11 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Meshstead.Mcp;
 using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Search;
 using Meshstead.Tools;
+using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
 using Wolverine.Http;
 
@@ -14,24 +17,45 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record ToolListing(string Name, string Description, ToolEffect Effect, string? Note, string Group, bool Automatic);
 
+public sealed record AdminToolsData(SearchSetting? Search, Organization? Org, IReadOnlyList<McpServer> McpServers);
+
 public static class AdminToolsEndpoint
 {
     /// <summary>The note under <c>web_search</c> while the org has chosen no search service.</summary>
     public const string SearchNotSetUp = "Not set up yet: an admin can choose a search service on the Providers page.";
 
-    /// <summary>The caller's org's search setting, or null when search is off (the caller is the caller middleware's, <c>[NotBody] Person caller</c>).</summary>
-    public static Task<SearchSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.LoadAsync<SearchSetting>(caller.OrgId, ct);
+    /// <summary>Loads the org's search setting, disabled plugins, and discovered MCP tools.</summary>
+    public static async Task<AdminToolsData> LoadAsync([NotBody] Person caller, IQuerySession session, McpServerStore mcpServers, CancellationToken ct)
+    {
+        var search = await session.LoadAsync<SearchSetting>(caller.OrgId, ct);
+        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        var servers = await mcpServers.ListAsync(new OrgId(caller.OrgId), ct);
+        return new AdminToolsData(search, org, servers);
+    }
 
     /// <summary>
-    /// Every tool the app has registered, by name, so an admin can tick which ones an agent may call. The tool stays tickable while search
-    /// is off; its note says how to turn search on.
+    /// Every enabled built-in and MCP tool in the org, so an admin can tick which ones an agent may call.
+    /// Tools belonging to a disabled bundled plugin or a paused MCP server are omitted.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/tools")]
-    public static IReadOnlyList<ToolListing> Get(IToolCatalog catalog, [NotBody] SearchSetting? search) =>
-        catalog.All
-            .Select(t => new ToolListing(t.Name, t.Description, t.Effect, t.Name == SearchSetting.ToolName && search is null ? SearchNotSetUp : null,
+    public static IReadOnlyList<ToolListing> Get(IToolCatalog catalog, IPluginCatalog plugins, [NotBody] AdminToolsData data)
+    {
+        var list = catalog.All
+            .Where(t => data.Org is null || data.Org.IsPluginEnabled(plugins.PluginOfTool(t.Name)))
+            .Select(t => new ToolListing(t.Name, t.Description, t.Effect, t.Name == SearchSetting.ToolName && data.Search is null ? SearchNotSetUp : null,
                 t.Group, catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))
             .ToList();
+
+        foreach (var server in data.McpServers.Where(s => s.Enabled))
+        {
+            foreach (var spec in server.Tools)
+            {
+                var def = McpRules.ToToolDefinition(server, spec);
+                list.Add(new ToolListing(def.Name, def.Description, def.Effect, null, def.Group, false));
+            }
+        }
+
+        return list;
+    }
 }

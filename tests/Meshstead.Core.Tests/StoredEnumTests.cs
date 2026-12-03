@@ -171,4 +171,10 @@ public class StoredEnumTests
     [InlineData(Meshstead.Secrets.UserSecretKind.Token, 0)] // UserSecret
     [InlineData(Meshstead.Secrets.UserSecretKind.Login, 1)]
     public void user_secret_kind_numbers_never_change(Meshstead.Secrets.UserSecretKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Mcp.McpAuthKind.None, 0)] // McpServer
+    [InlineData(Meshstead.Mcp.McpAuthKind.Bearer, 1)]
+    [InlineData(Meshstead.Mcp.McpAuthKind.Header, 2)]
+    public void mcp_auth_kind_numbers_never_change(Meshstead.Mcp.McpAuthKind value, int stored) => ((int)value).ShouldBe(stored);
 }

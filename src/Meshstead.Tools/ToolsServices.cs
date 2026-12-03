@@ -1,6 +1,7 @@
 using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Plugins;
+using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -45,6 +46,13 @@ public static class ToolsServices
         services.AddSingleton<ToolSettings>();
         services.AddSingleton(sp => new ToolRegistry(sp.GetServices<ITool>()));
         services.AddSingleton<IToolCatalog>(sp => sp.GetRequiredService<ToolRegistry>());
+        services.AddSingleton<IPluginCatalog>(sp => new PluginCatalog(
+            sp.GetServices<RegisteredPlugin>(),
+            sp.GetServices<ITool>(),
+            sp.GetServices<IConnectionKind>()));
+        services.TryAddSingleton<IMcpClient, McpHttpClient>();
+        services.AddScoped<McpServerStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpServerKnownSecrets>();
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 
@@ -197,6 +205,7 @@ public static class ToolsServices
         foreach (var tool in plugin.Tools)
             services.AddSingleton(typeof(ITool), tool);
 
+        var kindIds = new List<string>();
         foreach (var type in plugin.ConnectionKinds)
         {
             // A kind is a description: made here, once, with the constructor that takes nothing.
@@ -216,8 +225,10 @@ public static class ToolsServices
                 throw new InvalidOperationException(
                     $"The connection kind id {kind.Id} is registered twice: by {taken.GetType().FullName} and by {type.FullName}.");
 
+            kindIds.Add(kind.Id);
             services.AddSingleton<IConnectionKind>(kind);
         }
+        services.AddSingleton(new RegisteredPlugin(plugin.Id, plugin.Tools, kindIds));
         return services;
     }
 

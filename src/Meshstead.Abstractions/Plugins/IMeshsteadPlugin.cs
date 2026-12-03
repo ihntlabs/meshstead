@@ -21,3 +21,20 @@ public interface IMeshsteadPlugin
     /// <summary>The services the plugin can connect.</summary>
     IReadOnlyList<Type> ConnectionKinds { get; }
 }
+
+/// <summary>Metadata and registered tools/connection kinds of one bundled <see cref="IMeshsteadPlugin"/>.</summary>
+public sealed record PluginInfo(
+    string Id,
+    string Name,
+    string Description,
+    IReadOnlyList<string> ToolNames,
+    IReadOnlyList<string> ConnectionKindIds);
+
+/// <summary>Catalog of bundled plugins and reverse lookups from tool/connection kind ids to their owning plugin id.</summary>
+public interface IPluginCatalog
+{
+    IReadOnlyList<PluginInfo> All { get; }
+    string? PluginOfTool(string toolName);
+    string? PluginOfConnectionKind(string kindId);
+    bool TryGet(string pluginId, out PluginInfo? info);
+}

@@ -4,10 +4,12 @@ using System.Text.Json;
 using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Jobs;
 using Meshstead.Messages;
+using Meshstead.Plugins;
 using Meshstead.Providers;
 using Meshstead.Providers.ChatGpt;
 using Meshstead.Rooms;
@@ -91,7 +93,8 @@ public static class DecideNextHandler
         CancellationToken ct,
         ChatGptAccounts? accounts = null,
         ISandboxShape? shape = null,
-        ProviderSkips? skips = null)
+        ProviderSkips? skips = null,
+        IPluginCatalog? plugins = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -137,16 +140,44 @@ public static class DecideNextHandler
         var atLimit = cmd.Step > settings.MaxSteps;
         // What people are told when this step fails the turn, when it is not the plain "couldn't answer" (the step limit says so).
         string? failureMessage = null;
-        var ticked = catalog.For(agent.Tools);
+        Organization? orgDoc;
+        IReadOnlyList<McpServer> mcpServers;
+        await using (var toolQ = store.QuerySession())
+        {
+            var toolBatch = toolQ.CreateBatchQuery();
+            var orgRead = toolBatch.Load<Organization>(ctx.Org.Value);
+            var mcpRead = toolBatch.Query<McpServer>().Where(m => m.OrgId == ctx.Org.Value && m.Enabled).ToList();
+            await toolBatch.Execute(ct);
+            orgDoc = await orgRead;
+            mcpServers = await mcpRead;
+        }
+
+        bool ToolAllowed(string toolName) =>
+            plugins is null || orgDoc is null || orgDoc.IsPluginEnabled(plugins.PluginOfTool(toolName));
+
+        var wantedTools = agent.Tools.ToHashSet(StringComparer.Ordinal);
+        var mcpTicked = new List<ToolDefinition>();
+        foreach (var server in mcpServers)
+        {
+            foreach (var spec in server.Tools ?? [])
+            {
+                if (wantedTools.Contains(spec.ToolName))
+                    mcpTicked.Add(McpRules.ToToolDefinition(server, spec));
+            }
+        }
+
+        var ticked = catalog.For(agent.Tools).Where(t => ToolAllowed(t.Name)).Concat(mcpTicked).ToList();
         // Offered to every agent, ticked or not: they only read, and only what the turn's audience may see. A job's turn is never
         // offered job or skill management (JobTools.OfferedTo); a call to a tool not offered is refused below. A turn a job's check woke
         // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is. web_search is offered only once the org has set
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
         var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
-            ctx.InitiatedBy, gated).Where(t => loaded.SearchReady || t.Name != SearchSetting.ToolName)
+            ctx.InitiatedBy, gated)
+            .Where(t => ToolAllowed(t.Name) && (loaded.SearchReady || t.Name != SearchSetting.ToolName))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
             .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
+            .Concat(mcpTicked)
             .ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 

@@ -1,6 +1,8 @@
+using Marten;
 using Meshstead.Connections;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Tools;
 using Meshstead.Tools.Git;
 using Microsoft.AspNetCore.Http;
@@ -28,10 +30,14 @@ public static class PutGitConnectionEndpoint
     /// replaces it in one commit.
     /// </summary>
     public static async Task<(ProblemDetails, GitConnectionPlan?)> LoadAsync(string kind, GitConnectionInput input, [NotBody] Person caller,
-        GitProviderCatalog git, ConnectionStore connections, SecretKey key, InternalDestinations destinations, IConnectionTransport transport, CancellationToken ct)
+        GitProviderCatalog git, IPluginCatalog plugins, IQuerySession session, ConnectionStore connections, SecretKey key,
+        InternalDestinations destinations, IConnectionTransport transport, CancellationToken ct)
     {
         if (!key.Present) return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
         if (git.ForKind(kind) is not { } provider) return (Refusals.NotFound(), null);
+        var orgDoc = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (orgDoc is not null && !orgDoc.IsPluginEnabled(plugins.PluginOfConnectionKind(provider.Id)))
+            return (Refusals.NotFound(), null);
         if (input is null || string.IsNullOrWhiteSpace(input.Secret)) return (Refusals.BadRequest(SecretRequired), null);
 
         var org = new OrgId(caller.OrgId);

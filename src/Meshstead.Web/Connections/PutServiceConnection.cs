@@ -1,7 +1,9 @@
 using System.Net;
 using System.Net.Sockets;
+using Marten;
 using Meshstead.Connections;
 using Meshstead.Orgs;
+using Meshstead.Plugins;
 using Meshstead.Tools;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
@@ -39,6 +41,8 @@ public static class PutServiceConnectionEndpoint
         ServiceConnectionInput input,
         [NotBody] Person caller,
         IEnumerable<IConnectionKind> kinds,
+        IPluginCatalog plugins,
+        IQuerySession session,
         ConnectionStore connections,
         SecretKey key,
         InternalDestinations destinations,
@@ -53,6 +57,9 @@ public static class PutServiceConnectionEndpoint
 
         var serviceKind = kinds.FirstOrDefault(k => k is not IGitConnectionKind && string.Equals(k.Id, kind, StringComparison.Ordinal));
         if (serviceKind is null) return (Refusals.NotFound(), null);
+        var orgDoc = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        if (orgDoc is not null && !orgDoc.IsPluginEnabled(plugins.PluginOfConnectionKind(serviceKind.Id)))
+            return (Refusals.NotFound(), null);
         if (input is null || string.IsNullOrWhiteSpace(input.Secret)) return (Refusals.BadRequest(SecretRequired), null);
 
         var org = new OrgId(caller.OrgId);

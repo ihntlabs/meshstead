@@ -1,0 +1,219 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Text;
+using System.Text.RegularExpressions;
+using Meshstead.Tools;
+
+namespace Meshstead.Mcp;
+
+/// <summary>Authentication header mode for an MCP Streamable HTTP server (numbers stored in Marten).</summary>
+public enum McpAuthKind
+{
+    None = 0,
+    Bearer = 1,
+    Header = 2,
+}
+
+/// <summary>A discovered remote MCP tool normalized to Meshstead's tool contract.</summary>
+public sealed record McpToolSpec(
+    string RemoteName,
+    string ToolName,
+    string Description,
+    string ParametersSchema,
+    ToolEffect Effect,
+    bool ReadOnlyHint,
+    bool DestructiveHint);
+
+/// <summary>
+/// An org-level remote Streamable HTTP MCP server and its cached discovered tools. Auth secrets live in a separate
+/// <c>SecretBlob</c> referenced by <see cref="SecretBlobId"/>.
+/// </summary>
+public sealed class McpServer
+{
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+    public string Slug { get; set; } = "";
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+    public McpAuthKind AuthKind { get; set; } = McpAuthKind.None;
+    public string? AuthHeaderName { get; set; }
+    public Guid? SecretBlobId { get; set; }
+    public List<McpToolSpec> Tools { get; set; } = [];
+    public DateTimeOffset? LastSyncedAt { get; set; }
+    public string? LastSyncError { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
+}
+
+/// <summary>Validation and tool-name normalization helpers for MCP servers.</summary>
+public static partial class McpRules
+{
+    public const int MaxSlugLength = 20;
+    public const int MaxNameLength = 100;
+    public const int MaxUrlLength = 2_048;
+    public const int MaxServersPerOrg = 25;
+    public const int MaxToolsPerServer = 100;
+    public const int MaxToolNameLength = 64;
+    public const int MaxToolDescriptionLength = 1_024;
+    public const int MaxSecretBytes = 8_192;
+    public const int MaxResponseBytes = 1_048_576;
+
+    [GeneratedRegex(@"^[a-z][a-z0-9_]{1,19}\z")]
+    private static partial Regex ValidSlugRegex();
+
+    [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
+    private static partial Regex ValidHeaderNameRegex();
+
+    private static readonly HashSet<string> ForbiddenHeaderNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Host", "Content-Length", "Content-Type", "Transfer-Encoding", "Connection",
+        "Cookie", "Accept", "Origin", "MCP-Session-Id", "MCP-Protocol-Version",
+    };
+
+    public static bool TryNormalizeSlug(string? raw, [NotNullWhen(true)] out string? slug, out string? error)
+    {
+        slug = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Enter a short slug (for example, linear or playwright).";
+            return false;
+        }
+        var candidate = raw.Trim().ToLowerInvariant();
+        if (!ValidSlugRegex().IsMatch(candidate))
+        {
+            error = $"Slug \"{candidate}\" must be 2–{MaxSlugLength} lowercase characters (letters, digits, underscores), starting with a letter.";
+            return false;
+        }
+        slug = candidate;
+        return true;
+    }
+
+    public static bool TryParseAuthKind(string? raw, out McpAuthKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "none", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpAuthKind.None;
+            return true;
+        }
+        if (string.Equals(raw.Trim(), "bearer", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpAuthKind.Bearer;
+            return true;
+        }
+        if (string.Equals(raw.Trim(), "header", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpAuthKind.Header;
+            return true;
+        }
+        kind = default;
+        return false;
+    }
+
+    public static string ToWireAuthKind(McpAuthKind kind) => kind switch
+    {
+        McpAuthKind.None => "none",
+        McpAuthKind.Bearer => "bearer",
+        McpAuthKind.Header => "header",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
+    public static bool TryValidateHeaderName(string? raw, [NotNullWhen(true)] out string? normalized, out string? error)
+    {
+        normalized = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Enter a header name (for example, X-API-Key).";
+            return false;
+        }
+        var trimmed = raw.Trim();
+        if (!ValidHeaderNameRegex().IsMatch(trimmed))
+        {
+            error = "Header name must be 1–64 ASCII letters, digits, or hyphens.";
+            return false;
+        }
+        if (ForbiddenHeaderNames.Contains(trimmed))
+        {
+            error = $"Header name \"{trimmed}\" is reserved and cannot be overridden.";
+            return false;
+        }
+        normalized = trimmed;
+        return true;
+    }
+
+    public static bool TryNormalizeUrl(string? raw, [NotNullWhen(true)] out Uri? uri, out string? error)
+    {
+        uri = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Enter an http or https endpoint URL.";
+            return false;
+        }
+        var trimmed = raw.Trim();
+        if (trimmed.Length > MaxUrlLength)
+        {
+            error = $"URL must be at most {MaxUrlLength} characters.";
+            return false;
+        }
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var parsed)
+            || (parsed.Scheme != Uri.UriSchemeHttp && parsed.Scheme != Uri.UriSchemeHttps)
+            || string.IsNullOrWhiteSpace(parsed.Host)
+            || !string.IsNullOrEmpty(parsed.UserInfo)
+            || !string.IsNullOrEmpty(parsed.Fragment))
+        {
+            error = "Enter a valid http or https URL without embedded credentials or fragments.";
+            return false;
+        }
+        uri = parsed;
+        return true;
+    }
+
+    /// <summary>
+    /// Formats a deterministic Meshstead tool name (<c>mcp_{slug}_{sanitized}</c>, matching <c>^[a-z][a-z0-9_]{1,63}\z</c>)
+    /// while resolving collisions in <paramref name="used"/>.
+    /// </summary>
+    public static string BuildToolName(string slug, string remoteName, ISet<string> used)
+    {
+        var prefix = $"mcp_{slug}_";
+        var sb = new StringBuilder(remoteName.Length);
+        var lastUnderscore = false;
+        foreach (var ch in remoteName.Trim())
+        {
+            var lower = char.IsAsciiLetter(ch) ? char.ToLowerInvariant(ch)
+                : char.IsAsciiDigit(ch) ? ch
+                : '_';
+            if (lower == '_')
+            {
+                if (sb.Length == 0 || lastUnderscore) continue;
+                lastUnderscore = true;
+                sb.Append('_');
+            }
+            else
+            {
+                lastUnderscore = false;
+                sb.Append(lower);
+            }
+        }
+        var clean = sb.ToString().TrimEnd('_');
+        if (clean.Length == 0) clean = "tool";
+
+        var maxBase = MaxToolNameLength - prefix.Length;
+        var baseName = clean.Length <= maxBase ? prefix + clean : prefix + clean[..maxBase].TrimEnd('_');
+        if (used.Add(baseName)) return baseName;
+
+        for (var i = 2; ; i++)
+        {
+            var suffix = "_" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var maxWithSuffix = MaxToolNameLength - suffix.Length;
+            var stem = baseName.Length <= maxWithSuffix ? baseName : baseName[..maxWithSuffix].TrimEnd('_');
+            var candidate = stem + suffix;
+            if (used.Add(candidate)) return candidate;
+        }
+    }
+
+    public static string GroupName(string serverName) => $"MCP: {serverName}";
+
+    public static ToolDefinition ToToolDefinition(McpServer server, McpToolSpec spec) =>
+        new(spec.ToolName, spec.Description, spec.ParametersSchema, spec.Effect, TimeSpan.FromSeconds(60), GroupName(server.Name));
+}

@@ -35,4 +35,13 @@ public sealed class Organization
         WorkspaceNetworkOff ? WorkspaceNetworkMode.Off
         : WorkspaceNetworkRestricted ? WorkspaceNetworkMode.Allowlist
         : WorkspaceNetworkMode.Full;
+
+    /// <summary>Bundled plugin IDs disabled by an admin for this org (empty means all bundled plugins are active).</summary>
+    public List<string> DisabledPlugins { get; set; } = [];
+
+    /// <summary>True when <paramref name="pluginId"/> is null/empty or not present in <see cref="DisabledPlugins"/>.</summary>
+    public bool IsPluginEnabled(string? pluginId) =>
+        string.IsNullOrEmpty(pluginId)
+        || DisabledPlugins is null
+        || !DisabledPlugins.Contains(pluginId, StringComparer.OrdinalIgnoreCase);
 }
