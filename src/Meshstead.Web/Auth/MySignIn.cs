@@ -14,9 +14,10 @@ namespace Meshstead.Web.Auth;
 
 /// <summary>
 /// How the caller signs in, for Settings → Sign-in: their chosen sign-in name (null while they have none), whether their login has a
-/// passkey and a password, and, while they have no chosen name, one to offer from their display name ("" when nothing valid is left).
+/// passkey and a password, a name to offer from their display name ("" when nothing valid is left), and whether the current sign-in
+/// is within <see cref="SignIns.RecentWindow"/> (so adding a password can happen without re-verifying).
 /// </summary>
-public sealed record MySignInInfo(string? Name, bool Passkey, bool Password, string Suggested);
+public sealed record MySignInInfo(string? Name, bool Passkey, bool Password, string Suggested, bool RecentSignIn = false);
 
 public sealed record ChangePassword(string CurrentPassword, string NewPassword);
 
@@ -207,16 +208,17 @@ public static class MySignInEndpoint
 {
     /// <summary>How the caller signs in (<see cref="MySignInInfo"/>). Only the caller's own login, from the principal.</summary>
     [WolverineGet("/api/me/sign-in")]
-    public static async Task<MySignInInfo> Get([NotBody] Person caller, UserManager<MeshsteadUser> users)
+    public static async Task<MySignInInfo> Get([NotBody] Person caller, UserManager<MeshsteadUser> users, HttpContext context, TimeProvider clock)
     {
         var login = await users.FindByIdAsync(caller.Id.ToString());
         var passkey = login is not null && (await users.GetPasskeysAsync(login)).Count > 0;
         var password = login?.PasswordHash is not null;
+        var recent = SignIns.SignedInRecently(context, clock);
         if (login is not null && SignInRules.HasChosenName(login))
-            return new MySignInInfo(login.UserName, passkey, password, "");
+            return new MySignInInfo(login.UserName, passkey, password, "", recent);
 
         var suggested = SignInRules.Suggest(caller.DisplayName);
-        return new MySignInInfo(null, passkey, password, SignInRules.NameProblem(suggested) is null ? suggested : "");
+        return new MySignInInfo(null, passkey, password, SignInRules.NameProblem(suggested) is null ? suggested : "", recent);
     }
 }
 

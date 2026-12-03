@@ -35,6 +35,7 @@ const workspaces = [{ ref: 'u1', label: 'Jeff', agent: 'jules', lastUsedAt: '202
 const root = { entries: [{ name: 'index.html', kind: 'file', size: 12, changed: false }], cut: false, changesTruncated: false }
 
 afterEach(() => {
+  window.localStorage.removeItem('meshstead.previewPanelWidth')
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -138,6 +139,66 @@ describe('Workspace live preview UI', () => {
     await wrapper.get('[data-preview-refresh]').trigger('click')
     await flushPromises()
     expect(wrapper.find('[data-preview-error]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('WorkspacePreviewPanel resizes via drag and keyboard, clamps, persists to localStorage, and resets on dblclick', async () => {
+    stubApi({
+      'POST /api/threads/t1/preview': {
+        status: 200,
+        body: { url: 'https://abc123.preview.meshstead.test/_meshstead/enter?ticket=t1&next=%2F', port: 5173, path: '/' },
+      },
+    })
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1200 })
+
+    const target: PreviewTarget = { agent: 'jules', port: 5173, path: '/', title: 'Vite App' }
+    const wrapper = mount(WorkspacePreviewPanel, {
+      props: { threadId: 't1', wide: true, open: true, target },
+      attachTo: document.body,
+    })
+    await flushPromises()
+
+    const panel = wrapper.get('[data-preview-panel]')
+    const handle = wrapper.get('[data-preview-resize-handle]')
+    const pointer = (type: string, init: MouseEventInit = {}) => new MouseEvent(type, { bubbles: true, cancelable: true, ...init })
+
+    // Drag left by 100px (default fallback width 544 -> 644px); iframe disables pointer events while dragging.
+    handle.element.dispatchEvent(pointer('pointerdown', { clientX: 800, button: 0 }))
+    await flushPromises()
+    expect(wrapper.get('[data-preview-iframe]').classes()).toContain('pointer-events-none')
+
+    window.dispatchEvent(pointer('pointermove', { clientX: 700 }))
+    await flushPromises()
+    expect((panel.element as HTMLElement).style.width).toBe('644px')
+
+    // Clamp to max width (75% of 1200 = 900px) and min width (320px).
+    window.dispatchEvent(pointer('pointermove', { clientX: 100 }))
+    await flushPromises()
+    expect((panel.element as HTMLElement).style.width).toBe('900px')
+
+    window.dispatchEvent(pointer('pointermove', { clientX: 1200 }))
+    await flushPromises()
+    expect((panel.element as HTMLElement).style.width).toBe('320px')
+
+    // End drag -> restores pointer events and persists width.
+    window.dispatchEvent(pointer('pointerup'))
+    await flushPromises()
+    expect(wrapper.get('[data-preview-iframe]').classes()).not.toContain('pointer-events-none')
+    expect(window.localStorage.getItem('meshstead.previewPanelWidth')).toBe('320')
+
+    // Keyboard ArrowLeft grows by 32px, ArrowRight shrinks back.
+    await handle.trigger('keydown', { key: 'ArrowLeft' })
+    expect((panel.element as HTMLElement).style.width).toBe('352px')
+    expect(window.localStorage.getItem('meshstead.previewPanelWidth')).toBe('352')
+
+    await handle.trigger('keydown', { key: 'ArrowRight' })
+    expect((panel.element as HTMLElement).style.width).toBe('320px')
+
+    // Double-click resets custom width and clears persistence.
+    await handle.trigger('dblclick')
+    expect((panel.element as HTMLElement).style.width).toBe('')
+    expect(window.localStorage.getItem('meshstead.previewPanelWidth')).toBeNull()
+
     wrapper.unmount()
   })
 })

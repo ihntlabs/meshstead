@@ -1,9 +1,11 @@
 <script setup lang="ts">
+import { KeyRound } from '@lucide/vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
-import { problemMessage, signInWays } from '@/features/auth/messages'
+import { signInWithPasskey } from '@/features/auth/api'
+import { passkeyErrorMessage, problemMessage, signInWays } from '@/features/auth/messages'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -11,6 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Spinner } from '@/shared/ui/spinner'
 import { addPassword, changePassword, getMySignIn, renameSignIn } from '../signInApi'
 import { syncPushOnBoot } from '@/shared/push/pushClient'
 
@@ -44,10 +47,16 @@ watch(
 
 type Form = 'change' | 'rename' | 'add'
 const busy = ref<Form | null>(null)
+const verifying = ref(false)
+const needsPasskeyVerify = ref(false)
 const errors = ref<Partial<Record<Form, string>>>({})
 
+const showPasskeyVerify = computed(() =>
+  Boolean(info.value?.passkey && !info.value?.password && (info.value?.recentSignIn === false || needsPasskeyVerify.value)),
+)
+
 async function send(form: Form, step: () => Promise<void>, done: string, clear: () => void) {
-  if (busy.value) return
+  if (busy.value || verifying.value) return
   busy.value = form
   errors.value = {}
   try {
@@ -56,10 +65,30 @@ async function send(form: Form, step: () => Promise<void>, done: string, clear: 
     void syncPushOnBoot()
     await queryClient.invalidateQueries({ queryKey: keys.signIn.root() })
   } catch (e) {
+    if (e instanceof ApiError && e.status === 403 && form === 'add' && info.value?.passkey) {
+      needsPasskeyVerify.value = true
+    }
     errors.value = { [form]: problemMessage(e) }
   } finally {
     clear()
     busy.value = null
+  }
+}
+
+async function verifyPasskey() {
+  if (busy.value || verifying.value) return
+  verifying.value = true
+  errors.value = {}
+  try {
+    await signInWithPasskey()
+    void syncPushOnBoot()
+    await queryClient.invalidateQueries({ queryKey: keys.signIn.root() })
+    needsPasskeyVerify.value = false
+    toast.success('Passkey verified. You can now add a password.')
+  } catch (e) {
+    errors.value = { add: passkeyErrorMessage(e, 'use') }
+  } finally {
+    verifying.value = false
   }
 }
 
@@ -154,8 +183,27 @@ const add = () =>
                 <FieldDescription>At least 10 characters. A few words together works well.</FieldDescription>
               </Field>
             </FieldGroup>
+            <div
+              v-if="showPasskeyVerify"
+              data-passkey-verify
+              class="flex flex-col gap-3 rounded-xl border border-border bg-secondary/40 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <p class="text-sm leading-relaxed text-muted-foreground">Confirm your passkey before adding a password.</p>
+              <Button
+                type="button"
+                variant="outline"
+                data-verify-passkey
+                class="shrink-0"
+                :disabled="busy !== null || verifying"
+                @click="verifyPasskey"
+              >
+                <Spinner v-if="verifying" data-icon="inline-start" />
+                <KeyRound v-else data-icon="inline-start" />
+                Verify with passkey
+              </Button>
+            </div>
             <p v-if="errors.add" data-error role="alert" class="text-sm font-semibold text-destructive">{{ errors.add }}</p>
-            <Button type="submit" class="self-start" :disabled="busy !== null">Add a password</Button>
+            <Button type="submit" class="self-start" :disabled="busy !== null || verifying">Add a password</Button>
           </form>
         </CardContent>
       </Card>

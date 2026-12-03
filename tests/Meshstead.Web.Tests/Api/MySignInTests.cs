@@ -46,11 +46,13 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
             s.IgnoreStatusCode();
         });
 
-    private async Task<MySignInInfo> InfoAsync(Guid person)
+    private async Task<MySignInInfo> InfoAsync(Guid person, DateTimeOffset? signedInAt = null)
     {
         var r = await f.Host.Scenario(s =>
         {
             s.AsPerson(person);
+            if (signedInAt is { } at)
+                s.WithRequestHeader(TestAuthHandler.SignedInAtHeader, at.ToString("O", CultureInfo.InvariantCulture));
             s.Get.Url("/api/me/sign-in");
             s.StatusCodeShouldBe(200);
         });
@@ -104,6 +106,10 @@ public class MySignInTests(MeshsteadFixture f) : IAsyncLifetime
 
         (await InfoAsync(amanda.PersonId)).ShouldBe(new MySignInInfo(null, true, false, "amanda.jones"));
         (await InfoAsync(jeff.PersonId)).ShouldBe(new MySignInInfo("jeff.j", false, true, ""));
+
+        var now = f.Clock.GetUtcNow();
+        (await InfoAsync(amanda.PersonId, now.AddMinutes(-2))).RecentSignIn.ShouldBeTrue();
+        (await InfoAsync(amanda.PersonId, now.AddMinutes(-11))).RecentSignIn.ShouldBeFalse();
     }
 
     /// <summary>A wrong current password is refused and counted toward the lockout; a login with no password has nothing to match.</summary>
