@@ -156,6 +156,8 @@ public class AdminAnswerTests
             "Tool identifiers registered in the build by a bundled plugin, so an admin knows which agent tools the toggle hides or restores."),
         new("McpServerView", "Name", ["GET /api/admin/mcp", "PUT /api/admin/mcp/{slug}", "POST /api/admin/mcp/{slug}/sync", "PUT /api/admin/mcp/{slug}/enabled"],
             "The display name an admin configured for an org-level MCP server connection, not a person's chat or job content."),
+        new("McpServerView", "Command", ["GET /api/admin/mcp", "PUT /api/admin/mcp/{slug}", "POST /api/admin/mcp/{slug}/sync", "PUT /api/admin/mcp/{slug}/enabled"],
+            "The executable configured by an admin for a sandboxed stdio MCP server (for example npx or uvx), configuration metadata only."),
         new("McpServerView", "AuthHeaderName", ["GET /api/admin/mcp", "PUT /api/admin/mcp/{slug}", "POST /api/admin/mcp/{slug}/sync", "PUT /api/admin/mcp/{slug}/enabled"],
             "The HTTP header name (for example X-API-Key) configured for an org-level MCP server connection; never carries the secret value."),
         new("McpServerView", "LastSyncError", ["GET /api/admin/mcp", "PUT /api/admin/mcp/{slug}", "POST /api/admin/mcp/{slug}/sync", "PUT /api/admin/mcp/{slug}/enabled"],

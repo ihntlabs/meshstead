@@ -1,16 +1,21 @@
+using System.Text.Json;
 using Marten;
 using Meshstead.Connections;
 using Meshstead.Mcp;
 
 namespace Meshstead.Tools.Mcp;
 
-/// <summary>Persists org-scoped <see cref="McpServer"/> configs and sealed auth secrets via <see cref="SecretBox"/>.</summary>
+/// <summary>Persists org-scoped <see cref="McpServer"/> configs and sealed auth/env secrets via <see cref="SecretBox"/>.</summary>
 public sealed class McpServerStore(IDocumentStore store, SecretKey key)
 {
     public const string UniqueIndex = "mcp_server_org_slug";
 
-    public static SecretBinding BindOf(McpServer s) =>
-        new(s.OrgId, Guid.Empty, s.Id, "mcp-server", s.Slug, [s.Url, s.AuthHeaderName ?? ""]);
+    public static SecretBinding BindOf(McpServer s) => s.Transport switch
+    {
+        McpTransportKind.Stdio => new(s.OrgId, Guid.Empty, s.Id, "mcp-server", s.Slug,
+            ["stdio", s.Command ?? "", string.Join('\0', s.Args ?? [])]),
+        _ => new(s.OrgId, Guid.Empty, s.Id, "mcp-server", s.Slug, [s.Url, s.AuthHeaderName ?? ""]),
+    };
 
     public async Task<IReadOnlyList<McpServer>> ListAsync(OrgId org, CancellationToken ct)
     {
@@ -46,13 +51,41 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
 
     public async Task<string?> OpenSecretAsync(McpServer server, CancellationToken ct)
     {
-        if (server.AuthKind == McpAuthKind.None || server.SecretBlobId is not { } blobId || !key.Present)
+        if (server.Transport != McpTransportKind.Http || server.AuthKind == McpAuthKind.None || server.SecretBlobId is not { } blobId || !key.Present)
             return null;
         await using var q = store.QuerySession();
         var blob = await q.LoadAsync<SecretBlob>(blobId, ct);
         return blob is not null && SecretBox.TryOpen(blob.ToSealed(), BindOf(server), key, out var secret)
             ? secret
             : null;
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> OpenEnvAsync(McpServer server, CancellationToken ct)
+    {
+        if (server.Transport != McpTransportKind.Stdio || server.SecretBlobId is not { } blobId)
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!key.Present)
+            throw new InvalidOperationException("There is no secrets key, so sealed MCP environment variables cannot be opened.");
+        await using var q = store.QuerySession();
+        var blob = await q.LoadAsync<SecretBlob>(blobId, ct);
+        if (blob is null || !SecretBox.TryOpen(blob.ToSealed(), BindOf(server), key, out var json))
+            throw new InvalidOperationException($"The saved environment secrets for MCP server \"{server.Name}\" could not be read.");
+        return DeserializeEnv(json);
+    }
+
+    private static IReadOnlyDictionary<string, string> DeserializeEnv(string json)
+    {
+        try
+        {
+            var dict = JsonSerializer.Deserialize<Dictionary<string, string>>(json);
+            return dict is not null
+                ? new Dictionary<string, string>(dict, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+        }
+        catch (JsonException)
+        {
+            return new Dictionary<string, string>(StringComparer.Ordinal);
+        }
     }
 
     public sealed record PreparedUpsert(McpServer Server, SecretBlob? NewBlob, Guid? DeleteOldBlobId, McpServer? Existing)
@@ -83,16 +116,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         CancellationToken ct)
     {
         await using var q = store.QuerySession();
-        var existing = await q.Query<McpServer>()
-            .Where(m => m.OrgId == org.Value && m.Slug == slug)
-            .SingleOrDefaultAsync(ct);
-
-        if (existing is null)
-        {
-            var count = await q.Query<McpServer>().CountAsync(m => m.OrgId == org.Value, ct);
-            if (count >= McpRules.MaxServersPerOrg)
-                throw new InvalidOperationException($"At most {McpRules.MaxServersPerOrg} MCP servers are allowed per org.");
-        }
+        var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
 
         string? plainSecret = null;
         if (authKind != McpAuthKind.None)
@@ -103,7 +127,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             {
                 plainSecret = newSecret;
             }
-            else if (existing?.SecretBlobId is { } prevBlobId)
+            else if (existing is { Transport: McpTransportKind.Http, SecretBlobId: { } prevBlobId })
             {
                 var oldBlob = await q.LoadAsync<SecretBlob>(prevBlobId, ct);
                 if (oldBlob is null || !SecretBox.TryOpen(oldBlob.ToSealed(), BindOf(existing), key, out var kept))
@@ -122,6 +146,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             OrgId = org.Value,
             Slug = slug,
             Name = name,
+            Transport = McpTransportKind.Http,
             Url = url,
             Enabled = enabled,
             AuthKind = authKind,
@@ -133,24 +158,130 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             UpdatedAt = now,
         };
 
-        SecretBlob? newBlob = null;
-        if (plainSecret is not null)
+        var newBlob = SealIfNeeded(next, plainSecret, now);
+        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing);
+    }
+
+    public async Task<PreparedUpsert> PrepareStdioUpsertAsync(
+        OrgId org,
+        string slug,
+        string name,
+        string command,
+        IReadOnlyList<string> args,
+        IReadOnlyDictionary<string, string?>? envUpdates,
+        bool enabled,
+        IReadOnlyList<McpToolSpec> tools,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
+        var resolvedEnv = await ResolveStdioEnvAsync(q, existing, envUpdates, ct);
+
+        var envJson = resolvedEnv.Count > 0 ? JsonSerializer.Serialize(resolvedEnv) : null;
+        if (envJson is not null && !key.Present)
+            throw new InvalidOperationException("There is no secrets key, so MCP environment variables cannot be sealed.");
+
+        var next = new McpServer
         {
-            var sealedSecret = SecretBox.Seal(plainSecret, BindOf(next), key);
-            newBlob = new SecretBlob
-            {
-                Id = next.SecretBlobId!.Value,
-                OrgId = next.OrgId,
-                Owner = Guid.Empty,
-                CreatedAt = now,
-                WrapNonce = sealedSecret.WrapNonce,
-                WrappedDek = sealedSecret.WrappedDek,
-                PayloadNonce = sealedSecret.PayloadNonce,
-                Payload = sealedSecret.Payload,
-            };
+            Id = existing?.Id ?? Guid.NewGuid(),
+            OrgId = org.Value,
+            Slug = slug,
+            Name = name,
+            Transport = McpTransportKind.Stdio,
+            Url = "",
+            Enabled = enabled,
+            AuthKind = McpAuthKind.None,
+            Command = command,
+            Args = [.. args],
+            EnvKeys = [.. resolvedEnv.Keys.OrderBy(k => k, StringComparer.Ordinal)],
+            SecretBlobId = envJson is not null ? Guid.NewGuid() : null,
+            Tools = [.. tools],
+            LastSyncedAt = now,
+            LastSyncError = null,
+            UpdatedAt = now,
+        };
+
+        var newBlob = SealIfNeeded(next, envJson, now);
+        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing);
+    }
+
+    public async Task<IReadOnlyDictionary<string, string>> ResolveStdioEnvForCheckAsync(
+        McpServer? existing,
+        IReadOnlyDictionary<string, string?>? envUpdates,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        return await ResolveStdioEnvAsync(q, existing, envUpdates, ct);
+    }
+
+    private async Task<McpServer?> LoadExistingForUpsertAsync(IQuerySession q, OrgId org, string slug, CancellationToken ct)
+    {
+        var existing = await q.Query<McpServer>()
+            .Where(m => m.OrgId == org.Value && m.Slug == slug)
+            .SingleOrDefaultAsync(ct);
+
+        if (existing is null)
+        {
+            var count = await q.Query<McpServer>().CountAsync(m => m.OrgId == org.Value, ct);
+            if (count >= McpRules.MaxServersPerOrg)
+                throw new InvalidOperationException($"At most {McpRules.MaxServersPerOrg} MCP servers are allowed per org.");
         }
 
-        return new PreparedUpsert(next, newBlob, existing?.SecretBlobId, existing);
+        return existing;
+    }
+
+    private async Task<Dictionary<string, string>> ResolveStdioEnvAsync(
+        IQuerySession q,
+        McpServer? existing,
+        IReadOnlyDictionary<string, string?>? envUpdates,
+        CancellationToken ct)
+    {
+        var result = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (envUpdates is null || envUpdates.Count == 0)
+            return result;
+
+        IReadOnlyDictionary<string, string>? prior = null;
+        if (existing is { Transport: McpTransportKind.Stdio, SecretBlobId: { } prevBlobId } && key.Present)
+        {
+            var oldBlob = await q.LoadAsync<SecretBlob>(prevBlobId, ct);
+            if (oldBlob is not null && SecretBox.TryOpen(oldBlob.ToSealed(), BindOf(existing), key, out var keptJson))
+                prior = DeserializeEnv(keptJson);
+        }
+
+        foreach (var (envKey, envVal) in envUpdates)
+        {
+            if (!string.IsNullOrEmpty(envVal))
+            {
+                result[envKey] = envVal;
+            }
+            else if (prior is not null && prior.TryGetValue(envKey, out var kept) && !string.IsNullOrEmpty(kept))
+            {
+                result[envKey] = kept;
+            }
+            else
+            {
+                throw new ArgumentException($"Enter a value for environment variable \"{envKey}\".");
+            }
+        }
+        return result;
+    }
+
+    private SecretBlob? SealIfNeeded(McpServer next, string? plainText, DateTimeOffset now)
+    {
+        if (plainText is null) return null;
+        var sealedSecret = SecretBox.Seal(plainText, BindOf(next), key);
+        return new SecretBlob
+        {
+            Id = next.SecretBlobId!.Value,
+            OrgId = next.OrgId,
+            Owner = Guid.Empty,
+            CreatedAt = now,
+            WrapNonce = sealedSecret.WrapNonce,
+            WrappedDek = sealedSecret.WrappedDek,
+            PayloadNonce = sealedSecret.PayloadNonce,
+            Payload = sealedSecret.Payload,
+        };
     }
 
     public async Task<bool> DeleteAsync(OrgId org, string slug, CancellationToken ct)
@@ -183,7 +314,20 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         {
             if (s.SecretBlobId is { } blobId && blobs.TryGetValue(blobId, out var blob)
                 && SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
-                secrets.Add(plain);
+            {
+                if (s.Transport == McpTransportKind.Stdio)
+                {
+                    foreach (var value in DeserializeEnv(plain).Values)
+                    {
+                        if (!string.IsNullOrEmpty(value))
+                            secrets.Add(value);
+                    }
+                }
+                else
+                {
+                    secrets.Add(plain);
+                }
+            }
         }
         return secrets;
     }

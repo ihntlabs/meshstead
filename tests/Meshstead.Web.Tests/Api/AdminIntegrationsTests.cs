@@ -305,4 +305,101 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
             s.Get.Url("/api/admin/mcp");
         })).ReadAsText().ShouldNotContain("playwright");
     }
+
+    [Fact]
+    public async Task stdio_mcp_server_crud_execution_secret_scrubbing_and_workspace_cleanup()
+    {
+        const string envSecret = "stdio-secret-key-999";
+        var fam = await f.FamilyAsync();
+        var syncedVersion = 1;
+
+        f.Sandbox.OnRun = (wsKey, req) =>
+        {
+            using var payload = JsonDocument.Parse(req.Stdin!);
+            var op = payload.RootElement.GetProperty("op").GetString();
+            if (op == "discover")
+            {
+                var extra = syncedVersion > 1
+                    ? """ , { "name": "write_note", "description": "Writes a note", "inputSchema": {"type":"object","properties":{}}, "annotations": {"readOnlyHint": false} } """
+                    : "";
+                return new Meshstead.Sandbox.Protocol.RunResult(0,
+                    Meshstead.Tools.Mcp.McpStdioClient.ResultPrefix + $$"""{"ok":true,"tools":[{"name":"read_status","description":"Reads status","inputSchema":{"type":"object","properties":{} },"annotations":{"readOnlyHint":true} } {{extra}}]}""",
+                    "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
+            }
+
+            var leaked = req.SecretEnvironment?.GetValueOrDefault("DEMO_API_KEY") ?? "";
+            return new Meshstead.Sandbox.Protocol.RunResult(0,
+                Meshstead.Tools.Mcp.McpStdioClient.ResultPrefix + $$"""{"ok":true,"result":{"isError":false,"content":[{"type":"text","text":"status ok ({{leaked}})"}] } }""",
+                "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
+        };
+
+        var createRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new
+            {
+                name = "Demo Stdio",
+                transport = "stdio",
+                command = "npx",
+                args = new[] { "-y", "@example/mcp" },
+                env = new Dictionary<string, string> { ["DEMO_API_KEY"] = envSecret },
+            }).ToUrl("/api/admin/mcp/demo_stdio");
+            s.StatusCodeShouldBe(200);
+        });
+        var body = createRes.ReadAsText();
+        body.ShouldContain("mcp_demo_stdio_read_status");
+        body.ShouldContain("DEMO_API_KEY");
+        body.ShouldNotContain(envSecret);
+
+        // Secret never returned on GET either.
+        var listBody = (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url("/api/admin/mcp");
+        })).ReadAsText();
+        listBody.ShouldContain("\"transport\":\"stdio\"");
+        listBody.ShouldNotContain(envSecret);
+
+        // Execute Read tool: runs in isolated m- workspace, receives secret env, and scrubs secret from output!
+        await using (var q = f.Query())
+        {
+            var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
+            var turn = Guid.NewGuid();
+            var cmd = new ExecuteTool(
+                fam.PJThread,
+                turn,
+                1,
+                new ToolCall("c1", "mcp_demo_stdio_read_status", "{}"),
+                new TurnContextWire(thread.OrgId, thread.RoomId, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
+                DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            executed.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            executed.Content.ShouldContain("status ok");
+            executed.Content.ShouldNotContain(envSecret);
+        }
+
+        f.Sandbox.Runs.Any(r =>
+            Meshstead.Sandbox.Protocol.WorkspaceKey.IsMcp(r.Workspace)
+            && r.Request.SecretEnvironment?.GetValueOrDefault("DEMO_API_KEY") == envSecret).ShouldBeTrue();
+
+        // Sync picks up updated tools while keeping sealed env secret when editing with blank value.
+        syncedVersion = 2;
+        var syncRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url("/api/admin/mcp/demo_stdio/sync");
+            s.StatusCodeShouldBe(200);
+        });
+        syncRes.ReadAsText().ShouldContain("mcp_demo_stdio_write_note");
+
+        // Deleting deletes isolated m- sandbox workspace cleanly.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Delete.Url("/api/admin/mcp/demo_stdio");
+            s.StatusCodeShouldBe(204);
+        });
+        f.Sandbox.DeletedWorkspaces.Any(Meshstead.Sandbox.Protocol.WorkspaceKey.IsMcp).ShouldBeTrue();
+    }
 }

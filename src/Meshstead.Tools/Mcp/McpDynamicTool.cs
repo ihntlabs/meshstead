@@ -44,10 +44,36 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
         if (!server.Enabled)
             return ToolResult.Fail($"MCP server \"{server.Name}\" is currently disabled.", visibility);
 
+        var store = services.GetRequiredService<McpServerStore>();
+        if (server.Transport == McpTransportKind.Stdio)
+        {
+            IReadOnlyDictionary<string, string> env;
+            try
+            {
+                env = await store.OpenEnvAsync(server, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return ToolResult.Fail(ex.Message, visibility);
+            }
+
+            var stdioClient = services.GetRequiredService<IMcpStdioClient>();
+            try
+            {
+                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct);
+                return result.IsError
+                    ? ToolResult.Fail(result.Content, visibility)
+                    : ToolResult.Ok(result.Content, visibility);
+            }
+            catch (McpClientException ex)
+            {
+                return ToolResult.Fail(ex.Message, visibility);
+            }
+        }
+
         if (!McpRules.TryNormalizeUrl(server.Url, out var endpoint, out var urlError))
             return ToolResult.Fail(urlError!, visibility);
 
-        var store = services.GetRequiredService<McpServerStore>();
         var secret = await store.OpenSecretAsync(server, ct);
         if (server.AuthKind != McpAuthKind.None && secret is null)
             return ToolResult.Fail($"The auth secret for MCP server \"{server.Name}\" could not be read.", visibility);

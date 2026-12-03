@@ -2,7 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { slugifyMcpName } from '@/features/admin/mcpPresets'
+import { parseMcpJsonSnippet, slugifyMcpName } from '@/features/admin/mcpPresets'
 import IntegrationsPage from '@/features/admin/pages/IntegrationsPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
@@ -76,6 +76,42 @@ describe('slugifyMcpName', () => {
     expect(slugifyMcpName('Linear')).toBe('linear')
     expect(slugifyMcpName('99 Bottles')).toBe('s_99_bottles')
     expect(slugifyMcpName('Linear', ['linear'])).toBe('linear_2')
+  })
+})
+
+describe('parseMcpJsonSnippet', () => {
+  it('parses_claude_desktop_stdio_and_remote_http_snippets', () => {
+    const stdio = parseMcpJsonSnippet(JSON.stringify({
+      mcpServers: {
+        'github-local': {
+          command: 'npx',
+          args: ['-y', '@modelcontextprotocol/server-github'],
+          env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'ghp_xxx' },
+        },
+      },
+    }))
+    expect(stdio).toEqual({
+      ok: true,
+      transport: 'stdio',
+      name: 'Github Local',
+      command: 'npx',
+      args: ['-y', '@modelcontextprotocol/server-github'],
+      env: [{ key: 'GITHUB_PERSONAL_ACCESS_TOKEN', value: 'ghp_xxx' }],
+    })
+
+    const http = parseMcpJsonSnippet(JSON.stringify({
+      url: 'https://mcp.example.com/mcp',
+      headers: { Authorization: 'Bearer tok-123' },
+    }))
+    expect(http).toEqual({
+      ok: true,
+      transport: 'http',
+      name: '',
+      url: 'https://mcp.example.com/mcp',
+      authKind: 'bearer',
+      authHeaderName: undefined,
+      secret: 'tok-123',
+    })
   })
 })
 
@@ -231,5 +267,60 @@ describe('IntegrationsPage', () => {
     await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
     expect(calls).toContain('PUT /api/admin/mcp/docs')
+  })
+
+  it('imports_claude_desktop_json_and_saves_sandboxed_stdio_server', async () => {
+    const { wrapper, calls, fetchMock } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'PUT /api/admin/mcp/proxmox_mcp': {
+        status: 200,
+        body: {
+          slug: 'proxmox_mcp',
+          name: 'Proxmox Mcp',
+          transport: 'stdio',
+          url: '',
+          enabled: true,
+          authKind: 'none',
+          authHeaderName: null,
+          hasSecret: true,
+          command: 'uvx',
+          args: ['proxmox-mcp'],
+          envKeys: ['PROXMOX_TOKEN'],
+          lastSyncedAt: '2026-12-03T12:08:00Z',
+          lastSyncError: null,
+          tools: [],
+        },
+      },
+    })
+
+    await wrapper.get('[data-try-json]').trigger('click')
+    await wrapper.get('[data-mcp-json-input]').setValue(JSON.stringify({
+      mcpServers: {
+        proxmox_mcp: {
+          command: 'uvx',
+          args: ['proxmox-mcp'],
+          env: { PROXMOX_TOKEN: 'secret-999' },
+        },
+      },
+    }))
+    await wrapper.get('[data-mcp-json-apply]').trigger('click')
+
+    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Proxmox Mcp')
+    expect((wrapper.get('[data-mcp-command]').element as HTMLInputElement).value).toBe('uvx')
+    expect((wrapper.get('[data-mcp-args]').element as HTMLTextAreaElement).value).toBe('proxmox-mcp')
+
+    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+
+    const saveIdx = calls.indexOf('PUT /api/admin/mcp/proxmox_mcp')
+    expect(saveIdx).toBeGreaterThanOrEqual(0)
+    const sent = JSON.parse(String((fetchMock.mock.calls[saveIdx]?.[1] as RequestInit).body))
+    expect(sent).toMatchObject({
+      name: 'Proxmox Mcp',
+      transport: 'stdio',
+      command: 'uvx',
+      args: ['proxmox-mcp'],
+      env: { PROXMOX_TOKEN: 'secret-999' },
+    })
   })
 })

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, ChevronRight, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Sparkles, Trash2 } from '@lucide/vue'
+import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -15,6 +15,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/shared/ui/fie
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
+import { Textarea } from '@/shared/ui/textarea'
 import {
   deleteMcpServer,
   listMcpServers,
@@ -23,12 +24,15 @@ import {
   setMcpServerEnabled,
   setPluginEnabled,
   syncMcpServer,
+  type McpServerInput,
   type McpServerView,
   type McpToolView,
   type PluginListing,
 } from '../integrationsApi'
-import { mcpPresets, slugifyMcpName, type McpPreset } from '../mcpPresets'
+import { mcpPresets, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
 import AdminPage from '../components/AdminPage.vue'
+
+type EnvRow = { key: string; value: string; saved?: boolean }
 
 const queryClient = useQueryClient()
 
@@ -47,13 +51,21 @@ const formOpen = ref(false)
 const editingSlug = ref<string | null>(null)
 const selectedPresetId = ref<string | null>(null)
 const customSlugOpen = ref(false)
+const jsonImporterOpen = ref(false)
+const jsonSnippet = ref('')
+const jsonError = ref<string | null>(null)
+
 const form = reactive({
+  transport: 'http' as 'http' | 'stdio',
   slug: '',
   name: '',
   url: '',
   authKind: 'none' as 'none' | 'bearer' | 'header',
   authHeaderName: 'X-API-Key',
   secret: '',
+  command: 'npx',
+  argsText: '',
+  envRows: [] as EnvRow[],
   enabled: true,
 })
 
@@ -65,8 +77,8 @@ function messageOf(err: unknown, fallback: string) {
 }
 
 const existingSlugs = computed(() => mcpServers.value.map((s) => s.slug))
-
 const selectedPreset = computed(() => mcpPresets.find((p) => p.id === selectedPresetId.value) ?? null)
+const visiblePresets = computed(() => mcpPresets.filter((p) => p.transport === form.transport))
 
 const effectiveSlug = computed(() => {
   if (editingSlug.value !== null) return editingSlug.value
@@ -75,53 +87,80 @@ const effectiveSlug = computed(() => {
   return slugifyMcpName(form.name, existingSlugs.value)
 })
 
-function resetForm() {
+function resetForm(transport: 'http' | 'stdio' = 'http') {
   editingSlug.value = null
   selectedPresetId.value = null
   customSlugOpen.value = false
+  jsonImporterOpen.value = false
+  jsonSnippet.value = ''
+  jsonError.value = null
+  form.transport = transport
   form.slug = ''
   form.name = ''
   form.url = ''
   form.authKind = 'none'
   form.authHeaderName = 'X-API-Key'
   form.secret = ''
+  form.command = 'npx'
+  form.argsText = ''
+  form.envRows = []
   form.enabled = true
+  mcpError.value = null
+}
+
+function setTransport(next: 'http' | 'stdio') {
+  if (editingSlug.value !== null || form.transport === next) return
+  selectedPresetId.value = null
+  form.transport = next
   mcpError.value = null
 }
 
 function applyPreset(preset: McpPreset) {
   selectedPresetId.value = preset.id
   customSlugOpen.value = false
+  form.transport = preset.transport
   form.name = preset.name
   form.slug = preset.slug
   form.url = preset.url
   form.authKind = preset.authKind
   form.authHeaderName = preset.authHeaderName ?? 'X-API-Key'
   form.secret = ''
+  form.command = preset.command ?? 'npx'
+  form.argsText = (preset.args ?? []).join('\n')
+  form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '' }))
   mcpError.value = null
 }
 
-function openCreate(preset?: McpPreset) {
-  resetForm()
+function openCreate(preset?: McpPreset, withJsonImporter = false) {
+  resetForm(preset?.transport ?? 'http')
   if (preset) applyPreset(preset)
+  jsonImporterOpen.value = withJsonImporter
   formOpen.value = true
 }
 
 function openWithMsLearn() {
-  const mslearn = mcpPresets.find((p) => p.id === 'mslearn')
-  openCreate(mslearn)
+  openCreate(mcpPresets.find((p) => p.id === 'mslearn'))
+}
+
+function openWithPlaywright() {
+  openCreate(mcpPresets.find((p) => p.id === 'playwright'))
 }
 
 function openEdit(server: McpServerView) {
   editingSlug.value = server.slug
   selectedPresetId.value = null
   customSlugOpen.value = false
+  jsonImporterOpen.value = false
+  form.transport = server.transport
   form.slug = server.slug
   form.name = server.name
   form.url = server.url
   form.authKind = server.authKind
   form.authHeaderName = server.authHeaderName ?? 'X-API-Key'
   form.secret = ''
+  form.command = server.command ?? 'npx'
+  form.argsText = (server.args ?? []).join('\n')
+  form.envRows = (server.envKeys ?? []).map((key) => ({ key, value: '', saved: true }))
   form.enabled = server.enabled
   mcpError.value = null
   formOpen.value = true
@@ -137,6 +176,38 @@ function toggleCustomizeSlug() {
   }
 }
 
+function addEnvRow() {
+  form.envRows.push({ key: '', value: '' })
+}
+
+function removeEnvRow(idx: number) {
+  form.envRows.splice(idx, 1)
+}
+
+function applyJsonSnippet() {
+  const parsed = parseMcpJsonSnippet(jsonSnippet.value)
+  if (!parsed.ok) {
+    jsonError.value = parsed.error
+    return
+  }
+  jsonError.value = null
+  selectedPresetId.value = null
+  form.transport = parsed.transport
+  if (parsed.name && editingSlug.value === null) form.name = parsed.name
+  if (parsed.transport === 'stdio') {
+    form.command = parsed.command
+    form.argsText = parsed.args.join('\n')
+    form.envRows = parsed.env.map((e) => ({ key: e.key, value: e.value }))
+  } else {
+    form.url = parsed.url
+    form.authKind = parsed.authKind
+    form.authHeaderName = parsed.authHeaderName ?? 'X-API-Key'
+    form.secret = parsed.secret ?? ''
+  }
+  jsonImporterOpen.value = false
+  mcpError.value = null
+}
+
 function cancelForm() {
   formOpen.value = false
   resetForm()
@@ -145,6 +216,13 @@ function cancelForm() {
 function toggleToolsExpanded(slug: string) {
   if (expandedTools.has(slug)) expandedTools.delete(slug)
   else expandedTools.add(slug)
+}
+
+function parseArgs(raw: string): string[] {
+  return raw
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
 }
 
 async function invalidateIntegrationDependents() {
@@ -174,14 +252,30 @@ const togglePlugin = useMutation({
 const saveMcp = useMutation({
   mutationFn: () => {
     const slug = effectiveSlug.value
-    return saveMcpServer(slug, {
-      name: form.name.trim(),
-      url: form.url.trim(),
-      authKind: form.authKind,
-      authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
-      secret: form.authKind !== 'none' && form.secret !== '' ? form.secret : null,
-      enabled: form.enabled,
-    })
+    const payload: McpServerInput =
+      form.transport === 'stdio'
+        ? {
+            name: form.name.trim(),
+            transport: 'stdio',
+            command: form.command.trim(),
+            args: parseArgs(form.argsText),
+            env: Object.fromEntries(
+              form.envRows
+                .filter((r) => r.key.trim().length > 0)
+                .map((r) => [r.key.trim(), r.value !== '' ? r.value : null]),
+            ),
+            enabled: form.enabled,
+          }
+        : {
+            name: form.name.trim(),
+            transport: 'http',
+            url: form.url.trim(),
+            authKind: form.authKind,
+            authHeaderName: form.authKind === 'header' ? form.authHeaderName.trim() : null,
+            secret: form.authKind !== 'none' && form.secret !== '' ? form.secret : null,
+            enabled: form.enabled,
+          }
+    return saveMcpServer(slug, payload)
   },
   onMutate: () => {
     mcpError.value = null
@@ -271,11 +365,13 @@ function runRemoveMcp(slug: string) {
 }
 
 const canSubmitMcp = computed(() => {
-  const slugOk = effectiveSlug.value.length >= 2
-  const nameOk = form.name.trim().length > 0
-  const urlOk = form.url.trim().length > 0
-  const headerOk = form.authKind !== 'header' || form.authHeaderName.trim().length > 0
-  return slugOk && nameOk && urlOk && headerOk && !saveMcp.isPending.value
+  if (saveMcp.isPending.value) return false
+  if (effectiveSlug.value.length < 2) return false
+  if (form.name.trim().length === 0) return false
+  if (form.transport === 'stdio') return form.command.trim().length > 0
+  if (form.url.trim().length === 0) return false
+  if (form.authKind === 'header' && form.authHeaderName.trim().length === 0) return false
+  return true
 })
 
 function formatSyncTime(iso: string | null) {
@@ -283,7 +379,19 @@ function formatSyncTime(iso: string | null) {
   return new Date(iso).toLocaleString()
 }
 
+function serverSubtitle(server: McpServerView) {
+  if (server.transport === 'stdio') {
+    const cmd = [server.command, ...(server.args ?? [])].filter(Boolean).join(' ')
+    return cmd || '(sandboxed command)'
+  }
+  return server.url
+}
+
 function authSummary(server: McpServerView) {
+  if (server.transport === 'stdio') {
+    const n = server.envKeys?.length ?? 0
+    return n > 0 ? `${n} sealed env var${n === 1 ? '' : 's'}` : 'Sandboxed microVM'
+  }
   if (server.authKind === 'bearer') return 'Bearer auth'
   if (server.authKind === 'header') return `Header (${server.authHeaderName || 'custom'})`
   return 'No auth'
@@ -299,7 +407,7 @@ function effectLabel(effect: McpToolView['effect']) {
 <template>
   <AdminPage
     title="Integrations"
-    description="Manage built-in plugins and remote Streamable HTTP MCP tool servers across your organization."
+    description="Manage built-in plugins and MCP tool servers (remote HTTP or sandboxed commands) across your organization."
   >
     <!-- Built-in plugins -->
     <section aria-labelledby="bundled-plugins-heading" class="flex flex-col gap-3">
@@ -356,13 +464,13 @@ function effectLabel(effect: McpToolView['effect']) {
       </div>
     </section>
 
-    <!-- Streamable HTTP MCP servers -->
+    <!-- MCP servers -->
     <section aria-labelledby="mcp-servers-heading" class="flex flex-col gap-3">
       <div class="flex flex-wrap items-start justify-between gap-3">
         <div class="max-w-2xl">
-          <h2 id="mcp-servers-heading" class="text-base font-semibold">MCP servers (Streamable HTTP)</h2>
+          <h2 id="mcp-servers-heading" class="text-base font-semibold">MCP servers</h2>
           <p class="text-sm text-muted-foreground">
-            Connect remote HTTPS or local container HTTP MCP endpoints to give agents external tools without bundling plugins.
+            Connect remote Streamable HTTP MCP endpoints or run <code class="font-mono text-foreground">npx</code> / <code class="font-mono text-foreground">uvx</code> <code class="font-mono text-foreground">stdio</code> MCP packages inside an isolated microVM sandbox.
           </p>
           <button
             type="button"
@@ -385,16 +493,16 @@ function effectLabel(effect: McpToolView['effect']) {
       <div v-if="guideOpen" data-mcp-guide class="rounded-2xl border bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
         <ol class="flex list-decimal flex-col gap-1.5 pl-4">
           <li>
-            <span class="font-medium text-foreground">Use a Streamable HTTP URL:</span>
-            Paste a hosted HTTPS URL (for example <code class="font-mono text-foreground">https://learn.microsoft.com/api/mcp</code> or <code class="font-mono text-foreground">https://mcp.context7.com/mcp</code>) or an internal container/LAN URL (<code class="font-mono text-foreground">http://host:port/mcp</code> — auto-approved on your org network when saved).
+            <span class="font-medium text-foreground">Remote HTTP or Sandboxed <code class="font-mono">stdio</code>:</span>
+            Choose <span class="font-medium text-foreground">Remote HTTP</span> for hosted <code class="font-mono">https://</code> or LAN <code class="font-mono">http://</code> MCP servers, or <span class="font-medium text-foreground">Sandboxed command (stdio)</span> to run <code class="font-mono">npx</code>/<code class="font-mono">uvx</code> packages inside an isolated Firecracker microVM (or paste a standard <code class="font-mono">mcpServers</code> JSON block directly).
           </li>
           <li>
-            <span class="font-medium text-foreground">Bridging local <code class="font-mono">stdio</code> / <code class="font-mono">npx</code> servers:</span>
-            Meshstead does not execute local <code class="font-mono">npx</code>/<code class="font-mono">uvx</code> MCP binaries directly inside core. Wrap stdio servers in a sidecar container using <code class="font-mono">mcp-proxy</code> or <code class="font-mono">supergateway</code> and connect its HTTP endpoint here.
+            <span class="font-medium text-foreground">Sealed credentials:</span>
+            API tokens and environment variables are encrypted at rest and scrubbed automatically from agent output and logs.
           </li>
           <li>
             <span class="font-medium text-foreground">Enable on an agent:</span>
-            Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Admin → Agents</RouterLink> and turn on tools in the <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span> group. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
+            Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Admin → Agents</RouterLink> and turn on tools under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
           </li>
         </ol>
       </div>
@@ -432,19 +540,81 @@ function effectLabel(effect: McpToolView['effect']) {
       <!-- Add / Edit form card -->
       <Card v-if="formOpen" data-mcp-form class="border-primary/40 shadow-soft">
         <CardHeader>
-          <CardTitle class="text-base">{{ editingSlug ? `Edit MCP server "${form.name || editingSlug}"` : 'Connect Streamable HTTP MCP server' }}</CardTitle>
-          <CardDescription>
-            Meshstead tests the endpoint and discovers its tools before saving.
-          </CardDescription>
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle class="text-base">
+                {{ editingSlug ? `Edit MCP server "${form.name || editingSlug}"` : 'Connect MCP server' }}
+              </CardTitle>
+              <CardDescription>
+                Meshstead launches or tests the server and discovers its tools before saving.
+              </CardDescription>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-mcp-json-toggle
+              @click="jsonImporterOpen = !jsonImporterOpen"
+            >
+              <Code2 class="size-3.5" />
+              {{ jsonImporterOpen ? 'Hide JSON import' : 'Paste JSON config' }}
+            </Button>
+          </div>
         </CardHeader>
         <CardContent>
           <form class="flex flex-col gap-4" @submit.prevent="saveMcp.mutate()">
-            <!-- Quick-start presets (Add only) -->
+            <!-- Collapsible JSON snippet importer -->
+            <div v-if="jsonImporterOpen" class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3.5">
+              <FieldLabel for="mcp-json-input">Paste <code class="font-mono">mcpServers</code> JSON (from Claude Desktop or README)</FieldLabel>
+              <Textarea
+                id="mcp-json-input"
+                v-model="jsonSnippet"
+                rows="4"
+                class="font-mono text-xs"
+                placeholder='{"mcpServers":{"playwright":{"command":"npx","args":["-y","@playwright/mcp@latest"]}}}'
+                data-mcp-json-input
+              />
+              <p v-if="jsonError" role="alert" class="text-xs font-medium text-destructive" data-mcp-json-error>
+                {{ jsonError }}
+              </p>
+              <div class="flex justify-end gap-2">
+                <Button type="button" size="sm" variant="outline" @click="jsonImporterOpen = false">Cancel</Button>
+                <Button type="button" size="sm" data-mcp-json-apply @click="applyJsonSnippet">Import fields</Button>
+              </div>
+            </div>
+
+            <!-- Transport mode switcher -->
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                :variant="form.transport === 'http' ? 'default' : 'outline'"
+                :disabled="editingSlug !== null"
+                data-mcp-transport-http
+                @click="setTransport('http')"
+              >
+                <Plug class="size-3.5" />
+                Remote HTTP
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                :variant="form.transport === 'stdio' ? 'default' : 'outline'"
+                :disabled="editingSlug !== null"
+                data-mcp-transport-stdio
+                @click="setTransport('stdio')"
+              >
+                <Terminal class="size-3.5" />
+                Sandboxed command (stdio)
+              </Button>
+            </div>
+
+            <!-- Quick-start presets for selected transport (Add only) -->
             <div v-if="editingSlug === null" class="flex flex-col gap-2">
               <span class="text-xs font-medium text-muted-foreground">Start from a preset or example</span>
               <div class="flex flex-wrap gap-2">
                 <Button
-                  v-for="preset in mcpPresets"
+                  v-for="preset in visiblePresets"
                   :key="preset.id"
                   type="button"
                   size="sm"
@@ -461,18 +631,19 @@ function effectLabel(effect: McpToolView['effect']) {
               </p>
             </div>
 
-            <FieldGroup class="grid gap-4 md:grid-cols-2">
-              <Field>
-                <FieldLabel for="mcp-name">Display name</FieldLabel>
-                <Input
-                  id="mcp-name"
-                  v-model="form.name"
-                  placeholder="e.g. Microsoft Learn, Linear, Playwright"
-                  data-mcp-name
-                />
-                <FieldDescription>Shown in Agents tool groups (`MCP: &lt;Display name&gt;`).</FieldDescription>
-              </Field>
+            <!-- Common display name + HTTP vs Stdio fields -->
+            <Field>
+              <FieldLabel for="mcp-name">Display name</FieldLabel>
+              <Input
+                id="mcp-name"
+                v-model="form.name"
+                :placeholder="form.transport === 'stdio' ? 'e.g. Playwright Browser, Obsidian, Postgres' : 'e.g. Microsoft Learn, Linear'"
+                data-mcp-name
+              />
+              <FieldDescription>Shown in Agents tool groups (`MCP: &lt;Display name&gt;`).</FieldDescription>
+            </Field>
 
+            <template v-if="form.transport === 'http'">
               <Field>
                 <FieldLabel for="mcp-url">Endpoint URL</FieldLabel>
                 <Input
@@ -484,43 +655,105 @@ function effectLabel(effect: McpToolView['effect']) {
                 />
                 <FieldDescription>Streamable HTTP endpoint (`https://` or local LAN `http://`).</FieldDescription>
               </Field>
-            </FieldGroup>
 
-            <FieldGroup class="grid gap-4 md:grid-cols-2">
-              <Field>
-                <FieldLabel for="mcp-auth-kind">Authentication</FieldLabel>
-                <Select v-model="form.authKind">
-                  <SelectTrigger id="mcp-auth-kind" data-mcp-auth-kind>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">None (public or internal trust)</SelectItem>
-                    <SelectItem value="bearer">Bearer token (`Authorization: Bearer …`)</SelectItem>
-                    <SelectItem value="header">Custom header (e.g. `X-API-Key`)</SelectItem>
-                  </SelectContent>
-                </Select>
+              <FieldGroup class="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel for="mcp-auth-kind">Authentication</FieldLabel>
+                  <Select v-model="form.authKind">
+                    <SelectTrigger id="mcp-auth-kind" data-mcp-auth-kind>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None (public or internal trust)</SelectItem>
+                      <SelectItem value="bearer">Bearer token (`Authorization: Bearer …`)</SelectItem>
+                      <SelectItem value="header">Custom header (e.g. `X-API-Key`)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field v-if="form.authKind === 'header'">
+                  <FieldLabel for="mcp-auth-header">Header name</FieldLabel>
+                  <Input id="mcp-auth-header" v-model="form.authHeaderName" placeholder="X-API-Key" data-mcp-header />
+                </Field>
+              </FieldGroup>
+
+              <Field v-if="form.authKind !== 'none'">
+                <FieldLabel for="mcp-secret">Token / secret</FieldLabel>
+                <Input
+                  id="mcp-secret"
+                  v-model="form.secret"
+                  type="password"
+                  autocomplete="new-password"
+                  :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Paste API token or header secret'"
+                  data-mcp-secret
+                />
+                <FieldDescription>Sealed at rest and automatically scrubbed from tool output and logs.</FieldDescription>
               </Field>
+            </template>
 
-              <Field v-if="form.authKind === 'header'">
-                <FieldLabel for="mcp-auth-header">Header name</FieldLabel>
-                <Input id="mcp-auth-header" v-model="form.authHeaderName" placeholder="X-API-Key" data-mcp-header />
-              </Field>
-            </FieldGroup>
+            <template v-else>
+              <FieldGroup class="grid gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel for="mcp-command">Command</FieldLabel>
+                  <Input
+                    id="mcp-command"
+                    v-model="form.command"
+                    placeholder="npx or uvx"
+                    class="font-mono"
+                    data-mcp-command
+                  />
+                  <FieldDescription>Executable installed inside the sandbox image (`npx`, `uvx`, `node`, `python3`, etc.).</FieldDescription>
+                </Field>
 
-            <Field v-if="form.authKind !== 'none'">
-              <FieldLabel for="mcp-secret">Token / secret</FieldLabel>
-              <Input
-                id="mcp-secret"
-                v-model="form.secret"
-                type="password"
-                autocomplete="new-password"
-                :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Paste API token or header secret'"
-                data-mcp-secret
-              />
-              <FieldDescription>Sealed at rest and automatically scrubbed from tool output and logs.</FieldDescription>
-            </Field>
+                <Field>
+                  <FieldLabel for="mcp-args">Arguments (one per line)</FieldLabel>
+                  <Textarea
+                    id="mcp-args"
+                    v-model="form.argsText"
+                    rows="3"
+                    class="font-mono text-xs"
+                    placeholder="-y&#10;@playwright/mcp@latest"
+                    data-mcp-args
+                  />
+                </Field>
+              </FieldGroup>
 
-            <!-- Auto-derived tool prefix (secondary / optional override) -->
+              <!-- Sealed environment variables -->
+              <div class="flex flex-col gap-2">
+                <div class="flex items-center justify-between gap-2">
+                  <div>
+                    <span class="text-sm font-medium">Environment variables (sealed secrets)</span>
+                    <p class="text-xs text-muted-foreground">Passed ephemerally to the sandboxed MCP process and scrubbed from outputs.</p>
+                  </div>
+                  <Button type="button" size="sm" variant="outline" data-mcp-env-add @click="addEnvRow">
+                    <Plus class="size-3.5" />
+                    Add variable
+                  </Button>
+                </div>
+
+                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                  <Input
+                    v-model="row.key"
+                    placeholder="API_TOKEN"
+                    class="font-mono text-xs"
+                    data-mcp-env-key
+                  />
+                  <Input
+                    v-model="row.value"
+                    type="password"
+                    autocomplete="new-password"
+                    :placeholder="row.saved ? 'Saved — leave blank to keep' : 'Secret value'"
+                    class="font-mono text-xs"
+                    data-mcp-env-val
+                  />
+                  <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove variable" data-mcp-env-remove @click="removeEnvRow(idx)">
+                    <X class="size-4" />
+                  </Button>
+                </div>
+              </div>
+            </template>
+
+            <!-- Auto-derived tool prefix -->
             <div class="flex flex-col gap-2 rounded-xl border bg-muted/20 px-3.5 py-2.5 text-xs">
               <div class="flex flex-wrap items-center justify-between gap-2">
                 <div class="text-muted-foreground">
@@ -572,7 +805,7 @@ function effectLabel(effect: McpToolView['effect']) {
           <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Plug class="size-5" /></EmptyMedia>
           <EmptyTitle data-mcp-empty class="font-serif text-lg font-semibold text-foreground">No MCP servers connected yet</EmptyTitle>
           <EmptyDescription class="text-muted-foreground">
-            Connect any Streamable HTTP endpoint (hosted HTTPS or a local container/LAN URL). Meshstead discovers its tools automatically, then you enable them per agent in <span class="font-medium text-foreground">Admin → Agents</span>.
+            Connect any remote HTTP MCP server or run community <code class="font-mono text-foreground">npx</code>/<code class="font-mono text-foreground">uvx</code> packages inside an isolated microVM sandbox.
           </EmptyDescription>
         </EmptyHeader>
         <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
@@ -584,6 +817,14 @@ function effectLabel(effect: McpToolView['effect']) {
             <Sparkles class="size-4" />
             Try Microsoft Learn (no key)
           </Button>
+          <Button type="button" variant="outline" data-try-playwright @click="openWithPlaywright">
+            <Terminal class="size-4" />
+            Try Playwright (sandboxed)
+          </Button>
+          <Button type="button" variant="outline" data-try-json @click="openCreate(undefined, true)">
+            <Code2 class="size-4" />
+            Paste JSON config
+          </Button>
         </div>
       </Empty>
 
@@ -594,12 +835,15 @@ function effectLabel(effect: McpToolView['effect']) {
               <div class="flex flex-wrap items-center gap-2">
                 <CardTitle class="text-base">{{ server.name }}</CardTitle>
                 <Badge variant="outline" class="font-mono text-xs">{{ server.slug }}</Badge>
+                <Badge variant="outline" :data-mcp-transport-badge="server.slug">
+                  {{ server.transport === 'stdio' ? 'Sandboxed stdio' : 'HTTP' }}
+                </Badge>
                 <Badge :variant="server.enabled ? 'secondary' : 'outline'" :data-mcp-status="server.slug">
                   {{ server.enabled ? 'Active' : 'Paused' }}
                 </Badge>
                 <Badge variant="outline">{{ authSummary(server) }}</Badge>
               </div>
-              <p class="mt-1 truncate font-mono text-xs text-muted-foreground">{{ server.url }}</p>
+              <p class="mt-1 truncate font-mono text-xs text-muted-foreground">{{ serverSubtitle(server) }}</p>
               <p class="mt-1 text-xs text-muted-foreground">
                 Last synced: {{ formatSyncTime(server.lastSyncedAt) }} · {{ server.tools.length }} tool{{ server.tools.length === 1 ? '' : 's' }}
               </p>

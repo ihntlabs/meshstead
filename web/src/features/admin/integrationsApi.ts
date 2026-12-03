@@ -19,11 +19,15 @@ export type McpToolView = {
 export type McpServerView = {
   slug: string
   name: string
+  transport: 'http' | 'stdio'
   url: string
   enabled: boolean
   authKind: 'none' | 'bearer' | 'header'
   authHeaderName: string | null
   hasSecret: boolean
+  command: string | null
+  args: string[]
+  envKeys: string[]
   lastSyncedAt: string | null
   lastSyncError: string | null
   tools: McpToolView[]
@@ -31,10 +35,14 @@ export type McpServerView = {
 
 export type McpServerInput = {
   name: string
-  url: string
-  authKind: 'none' | 'bearer' | 'header'
+  transport?: 'http' | 'stdio'
+  url?: string | null
+  authKind?: 'none' | 'bearer' | 'header'
   authHeaderName?: string | null
   secret?: string | null
+  command?: string | null
+  args?: string[]
+  env?: Record<string, string | null>
   enabled?: boolean
 }
 

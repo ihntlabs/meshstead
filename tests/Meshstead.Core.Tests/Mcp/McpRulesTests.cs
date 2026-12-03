@@ -70,4 +70,28 @@ public class McpRulesTests
         longName.Length.ShouldBeLessThanOrEqualTo(McpRules.MaxToolNameLength);
         longName.ShouldStartWith("mcp_myserver_");
     }
+
+    [Theory]
+    [InlineData("npx", true)]
+    [InlineData("uvx", true)]
+    [InlineData("/usr/local/bin/mcp-server", true)]
+    [InlineData("", false)]
+    [InlineData("npx -y foo", false)]
+    public void try_validate_command_rejects_blank_or_whitespace(string raw, bool valid)
+    {
+        McpRules.TryValidateCommand(raw, out _, out _).ShouldBe(valid);
+    }
+
+    [Theory]
+    [InlineData("LINEAR_API_KEY", true)]
+    [InlineData("A_1", true)]
+    [InlineData("lowercase", false)]
+    [InlineData("PATH", false)]
+    [InlineData("HTTP_PROXY", false)]
+    [InlineData("LD_PRELOAD", false)]
+    [InlineData("MESHSTEAD_SECRET", false)]
+    public void try_validate_env_key_blocks_lowercase_and_reserved_names(string raw, bool valid)
+    {
+        McpRules.TryValidateEnvKey(raw, out _, out _).ShouldBe(valid);
+    }
 }

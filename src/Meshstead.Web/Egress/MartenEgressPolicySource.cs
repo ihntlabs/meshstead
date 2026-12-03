@@ -27,4 +27,14 @@ public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPoli
             return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts));
         return new EgressPolicy(OrgOn: true);
     }
+
+    public async Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct)
+    {
+        await using var session = store.QuerySession();
+        var o = await session.LoadAsync<Organization>(org.Value, ct);
+        if (o is null || o.WorkspaceNetworkOff) return EgressPolicy.Off;
+        if (o.WorkspaceNetworkRestricted)
+            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts));
+        return new EgressPolicy(OrgOn: true);
+    }
 }
