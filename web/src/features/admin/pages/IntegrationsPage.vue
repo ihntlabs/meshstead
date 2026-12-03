@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ChevronDown, ChevronRight, Pause, Play, Plug, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import { ArrowRight, ChevronDown, ChevronRight, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
+import { RouterLink } from 'vue-router'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -23,8 +24,10 @@ import {
   setPluginEnabled,
   syncMcpServer,
   type McpServerView,
+  type McpToolView,
   type PluginListing,
 } from '../integrationsApi'
+import { mcpPresets, slugifyMcpName, type McpPreset } from '../mcpPresets'
 import AdminPage from '../components/AdminPage.vue'
 
 const queryClient = useQueryClient()
@@ -37,9 +40,13 @@ const mcpServers = computed(() => mcpQuery.data.value ?? [])
 
 const pluginError = ref<string | null>(null)
 const mcpError = ref<string | null>(null)
+const guideOpen = ref(false)
+const lastSavedBanner = ref<{ name: string; count: number } | null>(null)
 
 const formOpen = ref(false)
 const editingSlug = ref<string | null>(null)
+const selectedPresetId = ref<string | null>(null)
+const customSlugOpen = ref(false)
 const form = reactive({
   slug: '',
   name: '',
@@ -57,8 +64,21 @@ function messageOf(err: unknown, fallback: string) {
   return err instanceof ApiError ? err.message : fallback
 }
 
+const existingSlugs = computed(() => mcpServers.value.map((s) => s.slug))
+
+const selectedPreset = computed(() => mcpPresets.find((p) => p.id === selectedPresetId.value) ?? null)
+
+const effectiveSlug = computed(() => {
+  if (editingSlug.value !== null) return editingSlug.value
+  if (customSlugOpen.value && form.slug.trim() !== '') return slugifyMcpName(form.slug)
+  if (selectedPreset.value?.slug && form.name.trim() === selectedPreset.value.name) return selectedPreset.value.slug
+  return slugifyMcpName(form.name, existingSlugs.value)
+})
+
 function resetForm() {
   editingSlug.value = null
+  selectedPresetId.value = null
+  customSlugOpen.value = false
   form.slug = ''
   form.name = ''
   form.url = ''
@@ -69,13 +89,33 @@ function resetForm() {
   mcpError.value = null
 }
 
-function openCreate() {
+function applyPreset(preset: McpPreset) {
+  selectedPresetId.value = preset.id
+  customSlugOpen.value = false
+  form.name = preset.name
+  form.slug = preset.slug
+  form.url = preset.url
+  form.authKind = preset.authKind
+  form.authHeaderName = preset.authHeaderName ?? 'X-API-Key'
+  form.secret = ''
+  mcpError.value = null
+}
+
+function openCreate(preset?: McpPreset) {
   resetForm()
+  if (preset) applyPreset(preset)
   formOpen.value = true
+}
+
+function openWithMsLearn() {
+  const mslearn = mcpPresets.find((p) => p.id === 'mslearn')
+  openCreate(mslearn)
 }
 
 function openEdit(server: McpServerView) {
   editingSlug.value = server.slug
+  selectedPresetId.value = null
+  customSlugOpen.value = false
   form.slug = server.slug
   form.name = server.name
   form.url = server.url
@@ -85,6 +125,16 @@ function openEdit(server: McpServerView) {
   form.enabled = server.enabled
   mcpError.value = null
   formOpen.value = true
+}
+
+function toggleCustomizeSlug() {
+  if (!customSlugOpen.value) {
+    form.slug = effectiveSlug.value
+    customSlugOpen.value = true
+  } else {
+    customSlugOpen.value = false
+    form.slug = ''
+  }
 }
 
 function cancelForm() {
@@ -123,7 +173,7 @@ const togglePlugin = useMutation({
 
 const saveMcp = useMutation({
   mutationFn: () => {
-    const slug = (editingSlug.value ?? form.slug).trim().toLowerCase()
+    const slug = effectiveSlug.value
     return saveMcpServer(slug, {
       name: form.name.trim(),
       url: form.url.trim(),
@@ -139,6 +189,7 @@ const saveMcp = useMutation({
   onSuccess: async (saved) => {
     await invalidateIntegrationDependents()
     expandedTools.add(saved.slug)
+    lastSavedBanner.value = { name: saved.name, count: saved.tools.length }
     toast.success(`Saved "${saved.name}" (${saved.tools.length} tool${saved.tools.length === 1 ? '' : 's'} discovered).`)
     formOpen.value = false
     resetForm()
@@ -201,6 +252,7 @@ const mcpLoadError = computed(() => (mcpQuery.error.value ? messageOf(mcpQuery.e
 const isTogglingPlugin = computed(() => togglePlugin.isPending.value)
 const isSavingMcp = computed(() => saveMcp.isPending.value)
 const isMcpBusy = computed(() => syncMcp.isPending.value || toggleMcp.isPending.value || removeMcp.isPending.value)
+const selectedPresetDescription = computed(() => selectedPreset.value?.description ?? null)
 
 function isToolsExpanded(slug: string) {
   return expandedTools.has(slug)
@@ -219,7 +271,7 @@ function runRemoveMcp(slug: string) {
 }
 
 const canSubmitMcp = computed(() => {
-  const slugOk = editingSlug.value !== null || form.slug.trim().length >= 2
+  const slugOk = effectiveSlug.value.length >= 2
   const nameOk = form.name.trim().length > 0
   const urlOk = form.url.trim().length > 0
   const headerOk = form.authKind !== 'header' || form.authHeaderName.trim().length > 0
@@ -236,19 +288,25 @@ function authSummary(server: McpServerView) {
   if (server.authKind === 'header') return `Header (${server.authHeaderName || 'custom'})`
   return 'No auth'
 }
+
+function effectLabel(effect: McpToolView['effect']) {
+  if (effect === 'Read') return 'Read · auto'
+  if (effect === 'Write') return 'Write · asks approval'
+  return 'Destructive · asks every time'
+}
 </script>
 
 <template>
   <AdminPage
     title="Integrations"
-    description="Manage built-in plugins and Streamable HTTP MCP tool servers across your organization."
+    description="Manage built-in plugins and remote Streamable HTTP MCP tool servers across your organization."
   >
     <!-- Built-in plugins -->
     <section aria-labelledby="bundled-plugins-heading" class="flex flex-col gap-3">
       <div>
         <h2 id="bundled-plugins-heading" class="text-base font-semibold">Built-in plugins</h2>
         <p class="text-sm text-muted-foreground">
-          Disable a bundled plugin if your org prefers MCP servers or saved secrets instead. Turning a plugin off hides its tools and personal connections page cards and blocks tool calls immediately.
+          Disable a bundled plugin if your org prefers MCP servers or saved secrets instead. Turning a plugin off hides its tools and personal connections cards and blocks tool calls immediately.
         </p>
       </div>
 
@@ -300,17 +358,68 @@ function authSummary(server: McpServerView) {
 
     <!-- Streamable HTTP MCP servers -->
     <section aria-labelledby="mcp-servers-heading" class="flex flex-col gap-3">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div class="max-w-2xl">
           <h2 id="mcp-servers-heading" class="text-base font-semibold">MCP servers (Streamable HTTP)</h2>
           <p class="text-sm text-muted-foreground">
-            Connect remote or sidecar HTTP MCP endpoints (HTTPS or admin-approved LAN hosts). Discovered tools become selectable per agent under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>.
+            Connect remote HTTPS or local container HTTP MCP endpoints to give agents external tools without bundling plugins.
           </p>
+          <button
+            type="button"
+            class="mt-1.5 inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            :aria-expanded="guideOpen"
+            data-mcp-guide-toggle
+            @click="guideOpen = !guideOpen"
+          >
+            <HelpCircle class="size-3.5" />
+            {{ guideOpen ? 'Hide setup guide' : 'How to connect an MCP server' }}
+          </button>
         </div>
-        <Button type="button" data-add-mcp :disabled="formOpen && editingSlug === null" @click="openCreate">
+        <Button type="button" data-add-mcp :disabled="formOpen && editingSlug === null" @click="openCreate()">
           <Plus class="size-4" />
           Add MCP server
         </Button>
+      </div>
+
+      <!-- Collapsible setup guide -->
+      <div v-if="guideOpen" data-mcp-guide class="rounded-2xl border bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+        <ol class="flex list-decimal flex-col gap-1.5 pl-4">
+          <li>
+            <span class="font-medium text-foreground">Use a Streamable HTTP URL:</span>
+            Paste a hosted HTTPS URL (for example <code class="font-mono text-foreground">https://learn.microsoft.com/api/mcp</code> or <code class="font-mono text-foreground">https://mcp.context7.com/mcp</code>) or an internal container/LAN URL (<code class="font-mono text-foreground">http://host:port/mcp</code> — auto-approved on your org network when saved).
+          </li>
+          <li>
+            <span class="font-medium text-foreground">Bridging local <code class="font-mono">stdio</code> / <code class="font-mono">npx</code> servers:</span>
+            Meshstead does not execute local <code class="font-mono">npx</code>/<code class="font-mono">uvx</code> MCP binaries directly inside core. Wrap stdio servers in a sidecar container using <code class="font-mono">mcp-proxy</code> or <code class="font-mono">supergateway</code> and connect its HTTP endpoint here.
+          </li>
+          <li>
+            <span class="font-medium text-foreground">Enable on an agent:</span>
+            Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Admin → Agents</RouterLink> and turn on tools in the <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span> group. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
+          </li>
+        </ol>
+      </div>
+
+      <!-- Post-save next step callout -->
+      <div
+        v-if="lastSavedBanner"
+        data-mcp-next-step
+        class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/30 bg-primary/5 px-4 py-3 text-sm"
+      >
+        <div>
+          <span class="font-semibold">Connected {{ lastSavedBanner.name }}</span>
+          <span class="text-muted-foreground">
+            ({{ lastSavedBanner.count }} tool{{ lastSavedBanner.count === 1 ? '' : 's' }} discovered). Next: choose which agents can use them.
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <Button as-child size="sm" variant="default">
+            <RouterLink to="/admin/agents" data-mcp-go-agents>
+              Go to Agents
+              <ArrowRight class="size-3.5" />
+            </RouterLink>
+          </Button>
+          <Button type="button" size="sm" variant="ghost" @click="lastSavedBanner = null">Dismiss</Button>
+        </div>
       </div>
 
       <p v-if="mcpError" data-mcp-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
@@ -325,40 +434,57 @@ function authSummary(server: McpServerView) {
         <CardHeader>
           <CardTitle class="text-base">{{ editingSlug ? `Edit MCP server "${form.name || editingSlug}"` : 'Connect Streamable HTTP MCP server' }}</CardTitle>
           <CardDescription>
-            Meshstead tests the connection and discovers tools immediately before saving.
+            Meshstead tests the endpoint and discovers its tools before saving.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <form class="flex flex-col gap-4" @submit.prevent="saveMcp.mutate()">
+            <!-- Quick-start presets (Add only) -->
+            <div v-if="editingSlug === null" class="flex flex-col gap-2">
+              <span class="text-xs font-medium text-muted-foreground">Start from a preset or example</span>
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  v-for="preset in mcpPresets"
+                  :key="preset.id"
+                  type="button"
+                  size="sm"
+                  :variant="selectedPresetId === preset.id ? 'secondary' : 'outline'"
+                  :data-mcp-preset="preset.id"
+                  @click="applyPreset(preset)"
+                >
+                  <span>{{ preset.label }}</span>
+                  <Badge variant="outline" class="ml-1 text-[10px]">{{ preset.badge }}</Badge>
+                </Button>
+              </div>
+              <p v-if="selectedPresetDescription" class="text-xs text-muted-foreground">
+                {{ selectedPresetDescription }}
+              </p>
+            </div>
+
             <FieldGroup class="grid gap-4 md:grid-cols-2">
               <Field>
-                <FieldLabel for="mcp-slug">Slug</FieldLabel>
-                <Input
-                  id="mcp-slug"
-                  v-model="form.slug"
-                  :disabled="editingSlug !== null"
-                  placeholder="playwright"
-                  data-mcp-slug
-                />
-                <FieldDescription>Short lowercase identifier used in tool names (`mcp_&lt;slug&gt;_...`).</FieldDescription>
-              </Field>
-              <Field>
                 <FieldLabel for="mcp-name">Display name</FieldLabel>
-                <Input id="mcp-name" v-model="form.name" placeholder="Playwright Browser" data-mcp-name />
+                <Input
+                  id="mcp-name"
+                  v-model="form.name"
+                  placeholder="e.g. Microsoft Learn, Linear, Playwright"
+                  data-mcp-name
+                />
+                <FieldDescription>Shown in Agents tool groups (`MCP: &lt;Display name&gt;`).</FieldDescription>
+              </Field>
+
+              <Field>
+                <FieldLabel for="mcp-url">Endpoint URL</FieldLabel>
+                <Input
+                  id="mcp-url"
+                  v-model="form.url"
+                  type="url"
+                  placeholder="https://mcp.example.com/mcp"
+                  data-mcp-url
+                />
+                <FieldDescription>Streamable HTTP endpoint (`https://` or local LAN `http://`).</FieldDescription>
               </Field>
             </FieldGroup>
-
-            <Field>
-              <FieldLabel for="mcp-url">Endpoint URL</FieldLabel>
-              <Input
-                id="mcp-url"
-                v-model="form.url"
-                type="url"
-                placeholder="https://mcp.example.com/mcp"
-                data-mcp-url
-              />
-              <FieldDescription>Public HTTPS URL, or a local container/LAN HTTP endpoint (automatically added to approved destinations on save).</FieldDescription>
-            </Field>
 
             <FieldGroup class="grid gap-4 md:grid-cols-2">
               <Field>
@@ -368,9 +494,9 @@ function authSummary(server: McpServerView) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="none">None</SelectItem>
-                    <SelectItem value="bearer">Bearer token (Authorization header)</SelectItem>
-                    <SelectItem value="header">Custom header</SelectItem>
+                    <SelectItem value="none">None (public or internal trust)</SelectItem>
+                    <SelectItem value="bearer">Bearer token (`Authorization: Bearer …`)</SelectItem>
+                    <SelectItem value="header">Custom header (e.g. `X-API-Key`)</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -388,18 +514,49 @@ function authSummary(server: McpServerView) {
                 v-model="form.secret"
                 type="password"
                 autocomplete="new-password"
-                :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Enter token or secret'"
+                :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Paste API token or header secret'"
                 data-mcp-secret
               />
-              <FieldDescription>Stored sealed inside Meshstead’s secret store and never returned in API responses or logs.</FieldDescription>
+              <FieldDescription>Sealed at rest and automatically scrubbed from tool output and logs.</FieldDescription>
             </Field>
+
+            <!-- Auto-derived tool prefix (secondary / optional override) -->
+            <div class="flex flex-col gap-2 rounded-xl border bg-muted/20 px-3.5 py-2.5 text-xs">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="text-muted-foreground">
+                  Tool prefix:
+                  <code class="font-mono font-semibold text-foreground" data-mcp-effective-prefix>
+                    mcp_{{ effectiveSlug || 'server' }}_*
+                  </code>
+                </div>
+                <button
+                  v-if="editingSlug === null"
+                  type="button"
+                  class="font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  data-mcp-customize-slug
+                  @click="toggleCustomizeSlug"
+                >
+                  {{ customSlugOpen ? 'Use auto prefix' : 'Customize prefix' }}
+                </button>
+              </div>
+              <Field v-if="editingSlug === null && customSlugOpen" class="pt-1">
+                <FieldLabel for="mcp-slug">Custom slug</FieldLabel>
+                <Input
+                  id="mcp-slug"
+                  v-model="form.slug"
+                  placeholder="lowercase_slug"
+                  data-mcp-slug
+                />
+                <FieldDescription>2–20 lowercase letters, digits, or underscores starting with a letter.</FieldDescription>
+              </Field>
+            </div>
 
             <div class="flex flex-wrap items-center justify-end gap-2">
               <Button type="button" variant="outline" :disabled="isSavingMcp" data-mcp-cancel @click="cancelForm">
                 Cancel
               </Button>
               <Button type="submit" :disabled="!canSubmitMcp" data-mcp-save>
-                {{ isSavingMcp ? 'Connecting & syncing…' : 'Save & sync tools' }}
+                {{ isSavingMcp ? 'Connecting & syncing…' : editingSlug ? 'Save & sync tools' : 'Connect & discover tools' }}
               </Button>
             </div>
           </form>
@@ -410,14 +567,24 @@ function authSummary(server: McpServerView) {
         <Skeleton v-for="n in 2" :key="n" class="h-16 w-full" />
       </div>
 
-      <Empty v-else-if="!mcpServers.length && !formOpen" class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
-        <EmptyHeader>
+      <Empty v-else-if="!mcpServers.length && !formOpen" class="rounded-2xl border border-solid bg-card px-6 py-10 shadow-soft">
+        <EmptyHeader class="max-w-lg">
           <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Plug class="size-5" /></EmptyMedia>
-          <EmptyTitle data-mcp-empty class="font-serif text-lg font-semibold text-foreground">No MCP servers yet.</EmptyTitle>
+          <EmptyTitle data-mcp-empty class="font-serif text-lg font-semibold text-foreground">No MCP servers connected yet</EmptyTitle>
           <EmptyDescription class="text-muted-foreground">
-            Add a Streamable HTTP MCP endpoint to discover remote tools for your agents.
+            Connect any Streamable HTTP endpoint (hosted HTTPS or a local container/LAN URL). Meshstead discovers its tools automatically, then you enable them per agent in <span class="font-medium text-foreground">Admin → Agents</span>.
           </EmptyDescription>
         </EmptyHeader>
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <Button type="button" data-add-mcp-empty @click="openCreate()">
+            <Plus class="size-4" />
+            Add MCP server
+          </Button>
+          <Button type="button" variant="outline" data-try-mslearn @click="openWithMsLearn">
+            <Sparkles class="size-4" />
+            Try Microsoft Learn (no key)
+          </Button>
+        </div>
       </Empty>
 
       <div v-else class="flex flex-col gap-3">
@@ -489,22 +656,31 @@ function authSummary(server: McpServerView) {
           </CardHeader>
 
           <CardContent v-if="server.tools.length" class="border-t pt-3">
-            <button
-              type="button"
-              class="flex w-full items-center gap-1.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
-              :data-mcp-tools-toggle="server.slug"
-              @click="toggleToolsExpanded(server.slug)"
-            >
-              <ChevronDown v-if="isToolsExpanded(server.slug)" class="size-3.5" />
-              <ChevronRight v-else class="size-3.5" />
-              {{ isToolsExpanded(server.slug) ? 'Hide discovered tools' : `Show ${server.tools.length} discovered tool${server.tools.length === 1 ? '' : 's'}` }}
-            </button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                class="flex items-center gap-1.5 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
+                :data-mcp-tools-toggle="server.slug"
+                @click="toggleToolsExpanded(server.slug)"
+              >
+                <ChevronDown v-if="isToolsExpanded(server.slug)" class="size-3.5" />
+                <ChevronRight v-else class="size-3.5" />
+                {{ isToolsExpanded(server.slug) ? 'Hide discovered tools' : `Show ${server.tools.length} discovered tool${server.tools.length === 1 ? '' : 's'}` }}
+              </button>
+              <RouterLink
+                to="/admin/agents"
+                class="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Assign in Agents
+                <ArrowRight class="size-3" />
+              </RouterLink>
+            </div>
 
             <div v-if="isToolsExpanded(server.slug)" class="mt-3 flex flex-col divide-y rounded-xl border bg-muted/20">
               <div v-for="tool in server.tools" :key="tool.toolName" class="flex flex-col gap-1 px-3 py-2 text-xs">
                 <div class="flex flex-wrap items-center gap-2">
                   <span class="font-mono font-semibold text-foreground">{{ tool.toolName }}</span>
-                  <Badge variant="outline" class="text-[11px]">{{ tool.effect }}</Badge>
+                  <Badge variant="outline" class="text-[11px]">{{ effectLabel(tool.effect) }}</Badge>
                   <span v-if="tool.remoteName !== tool.toolName" class="text-muted-foreground">({{ tool.remoteName }})</span>
                 </div>
                 <p v-if="tool.description" class="text-muted-foreground">{{ tool.description }}</p>

@@ -2,6 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
+import { slugifyMcpName } from '@/features/admin/mcpPresets'
 import IntegrationsPage from '@/features/admin/pages/IntegrationsPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
@@ -69,6 +70,15 @@ async function mountPage(extra: Record<string, Route> = {}) {
 const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement | null
 const dialogButton = (label: string) => [...dialog()!.querySelectorAll('button')].find((b) => b.textContent?.trim() === label) as HTMLButtonElement
 
+describe('slugifyMcpName', () => {
+  it('derives_clean_unique_lowercase_slugs', () => {
+    expect(slugifyMcpName('Microsoft Learn')).toBe('microsoft_learn')
+    expect(slugifyMcpName('Linear')).toBe('linear')
+    expect(slugifyMcpName('99 Bottles')).toBe('s_99_bottles')
+    expect(slugifyMcpName('Linear', ['linear'])).toBe('linear_2')
+  })
+})
+
 describe('IntegrationsPage', () => {
   afterEach(() => {
     while (mounted.length) mounted.pop()!.unmount()
@@ -103,7 +113,7 @@ describe('IntegrationsPage', () => {
     expect(JSON.parse(String(init.body))).toEqual({ enabled: false })
   })
 
-  it('adds_an_mcp_server_and_syncs_pauses_and_removes', async () => {
+  it('auto_derives_slug_from_name_shows_next_step_banner_and_manages_servers', async () => {
     const { wrapper, calls, fetchMock } = await mountPage({
       'PUT /api/admin/mcp/linear': {
         status: 200,
@@ -165,10 +175,11 @@ describe('IntegrationsPage', () => {
     expect(pauseIdx).toBeGreaterThanOrEqual(0)
     expect(JSON.parse(String((fetchMock.mock.calls[pauseIdx]?.[1] as RequestInit).body))).toEqual({ enabled: false })
 
-    // Add server form
+    // Add server using only name + URL (slug is auto-derived without opening Customize)
     await wrapper.get('[data-add-mcp]').trigger('click')
-    await wrapper.get('[data-mcp-slug]').setValue('linear')
+    expect(wrapper.find('[data-mcp-slug]').exists()).toBe(false)
     await wrapper.get('[data-mcp-name]').setValue('Linear')
+    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_linear_*')
     await wrapper.get('[data-mcp-url]').setValue('https://mcp.linear.app/mcp')
     await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
     await flush()
@@ -176,6 +187,8 @@ describe('IntegrationsPage', () => {
     const saveIdx = calls.indexOf('PUT /api/admin/mcp/linear')
     expect(saveIdx).toBeGreaterThanOrEqual(0)
     expect(JSON.parse(String((fetchMock.mock.calls[saveIdx]?.[1] as RequestInit).body)).name).toBe('Linear')
+    expect(wrapper.find('[data-mcp-next-step]').exists()).toBe(true)
+    expect(wrapper.get('[data-mcp-go-agents]').attributes('href')).toBe('/admin/agents')
 
     // Delete confirmation dialog
     await wrapper.get('[data-mcp-delete="playwright"]').trigger('click')
@@ -184,5 +197,39 @@ describe('IntegrationsPage', () => {
     dialogButton('Remove').click()
     await flush()
     expect(calls).toContain('DELETE /api/admin/mcp/playwright')
+  })
+
+  it('fills_mslearn_from_empty_state_button_and_allows_custom_slug_override', async () => {
+    const { wrapper, calls } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'PUT /api/admin/mcp/docs': {
+        status: 200,
+        body: {
+          slug: 'docs',
+          name: 'Microsoft Learn',
+          url: 'https://learn.microsoft.com/api/mcp',
+          enabled: true,
+          authKind: 'none',
+          authHeaderName: null,
+          hasSecret: false,
+          lastSyncedAt: '2026-12-03T12:07:00Z',
+          lastSyncError: null,
+          tools: [],
+        },
+      },
+    })
+
+    await wrapper.get('[data-try-mslearn]').trigger('click')
+    expect((wrapper.get('[data-mcp-name]').element as HTMLInputElement).value).toBe('Microsoft Learn')
+    expect((wrapper.get('[data-mcp-url]').element as HTMLInputElement).value).toBe('https://learn.microsoft.com/api/mcp')
+    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_mslearn_*')
+
+    await wrapper.get('[data-mcp-customize-slug]').trigger('click')
+    await wrapper.get('[data-mcp-slug]').setValue('docs')
+    expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_docs_*')
+
+    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+    expect(calls).toContain('PUT /api/admin/mcp/docs')
   })
 })
