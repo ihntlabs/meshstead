@@ -1,0 +1,106 @@
+<script setup lang="ts">
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, reactive, watch } from 'vue'
+import { ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import { connectService, listServiceConnections, removeServiceConnection, type ServiceConnectionView } from '../connectionsApi'
+import ServiceConnectionCard from './ServiceConnectionCard.vue'
+
+const queryClient = useQueryClient()
+
+const connections = useQuery({ queryKey: keys.connections.services(), queryFn: listServiceConnections })
+const cards = computed(() => connections.data.value)
+
+// Page-local form state: tokens never enter query keys, mutation variables, or query caches.
+const secrets = reactive<Record<string, string>>({})
+const addresses = reactive<Record<string, string>>({})
+const validationErrors = reactive<Record<string, string | null>>({})
+
+watch(
+  cards,
+  (list) => {
+    if (!list) return
+    for (const card of list) {
+      if (addresses[card.kind] === undefined && card.address) {
+        addresses[card.kind] = card.address
+      }
+    }
+  },
+  { immediate: true },
+)
+
+const loadError = computed(() => {
+  const e = connections.error.value
+  if (!e) return null
+  return e instanceof ApiError ? e.message : 'The service connections could not be loaded.'
+})
+
+const connect = useMutation({
+  mutationFn: ({ kind, expectsAddress }: { kind: string; expectsAddress: boolean }) =>
+    connectService(kind, (secrets[kind] ?? '').trim(), expectsAddress ? (addresses[kind] ?? '').trim() : null),
+  onSuccess: async (saved, { kind }) => {
+    secrets[kind] = ''
+    if (saved.address) addresses[kind] = saved.address
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
+      queryClient.invalidateQueries({ queryKey: keys.network.root() }),
+    ])
+  },
+})
+
+const remove = useMutation({
+  mutationFn: (id: string) => removeServiceConnection(id),
+  onSuccess: () => queryClient.invalidateQueries({ queryKey: keys.connections.root() }),
+})
+
+const busy = computed(() => connect.isPending.value || remove.isPending.value)
+
+function save(card: ServiceConnectionView) {
+  if (busy.value) return
+  const expectsAddress = card.addressLabel !== null
+  if (expectsAddress && !(addresses[card.kind] ?? '').trim()) {
+    validationErrors[card.kind] = 'Enter an address first.'
+    return
+  }
+  if (!(secrets[card.kind] ?? '').trim()) {
+    validationErrors[card.kind] = 'Enter a token first.'
+    return
+  }
+  validationErrors[card.kind] = null
+  connect.mutate({ kind: card.kind, expectsAddress })
+}
+
+function cardError(card: ServiceConnectionView): string | null {
+  if (validationErrors[card.kind]) return validationErrors[card.kind]
+  const tried = connect.variables.value
+  if (connect.error.value && tried?.kind === card.kind)
+    return connect.error.value instanceof ApiError ? connect.error.value.message : 'It could not be saved.'
+  if (remove.error.value && remove.variables.value === card.id)
+    return remove.error.value instanceof ApiError ? remove.error.value.message : 'It could not be removed.'
+  return null
+}
+</script>
+
+<template>
+  <section v-if="loadError || (cards && cards.length)" class="flex flex-col gap-3">
+    <h2 class="font-serif text-base font-semibold tracking-[-0.01em] text-muted-foreground">Services</h2>
+
+    <p v-if="loadError" data-service-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
+
+    <ul v-else-if="cards && cards.length" class="flex flex-col gap-4">
+      <ServiceConnectionCard
+        v-for="card in cards"
+        :key="card.kind"
+        :card="card"
+        :busy="busy"
+        :error="cardError(card)"
+        :address="addresses[card.kind] ?? ''"
+        :secret="secrets[card.kind] ?? ''"
+        @update:address="addresses[card.kind] = $event"
+        @update:secret="secrets[card.kind] = $event"
+        @save="save(card)"
+        @remove="card.id && remove.mutate(card.id)"
+      />
+    </ul>
+  </section>
+</template>

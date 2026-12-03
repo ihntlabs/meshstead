@@ -169,6 +169,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                 services.AddSingleton<IWebFetchTransport>(WebFetch);
                 services.AddSingleton<IWebPushTransport>(WebPush);
                 services.AddSingleton<Meshstead.Channels.Telegram.ITelegramBotApi>(Telegram);
+                services.AddSingleton<IHostResolver>(Ha.Resolver);
                 // A connection's transport: the production one, held to the host's floor, with a scripted lookup and a dial that lands on loopback,
                 // with the scripted GitHub API arm in front of it (the GitHub catalog kind checks over https, which the loopback server
                 // does not terminate).

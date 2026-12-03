@@ -2,7 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import type { GitConnectionView } from '@/features/settings/connectionsApi'
+import type { GitConnectionView, ServiceConnectionView } from '@/features/settings/connectionsApi'
 import ConnectionsPage from '@/features/settings/pages/ConnectionsPage.vue'
 import { keys } from '@/shared/query/keys'
 import { flush, queryPlugin, stubApiDeferred, type Route, stubApi, testQueryClient } from './helpers'
@@ -45,11 +45,31 @@ const gitlabCard = (over: Partial<GitConnectionView> = {}): GitConnectionView =>
 })
 
 const shell: Record<string, Route> = {
-  // The page sits inside the app shell, which loads the room directory.
+  // The page sits inside the app shell, which loads the room directory and non-Git services list.
+  'GET /api/me/connections': { status: 200, body: [] },
   'GET /api/rooms': { status: 200, body: [] },
   'GET /api/people': { status: 200, body: [] },
   'GET /api/agents': { status: 200, body: [] },
 }
+
+const haHelp =
+  'In Home Assistant, open your profile (bottom left), choose the Security tab, and under Long-lived access tokens choose Create token. Copy it straight away: Home Assistant shows it once.'
+const haAddressHelp =
+  'The address you open Home Assistant at, such as http://192.168.1.20:8123. Use its IP address: names ending in .local may not work here.'
+const haCard = (over: Partial<ServiceConnectionView> = {}): ServiceConnectionView => ({
+  id: null,
+  kind: 'home_assistant',
+  displayName: 'Home Assistant',
+  secretLabel: 'Long-lived access token',
+  secretHelp: haHelp,
+  helpUrl: 'https://www.home-assistant.io/docs/authentication/',
+  addressLabel: 'Address',
+  addressHelp: haAddressHelp,
+  address: null,
+  account: null,
+  connectedAt: null,
+  ...over,
+})
 
 async function mountPage(cards: GitConnectionView[], extra: Record<string, Route> = {}) {
   const routes: Record<string, Route> = {
@@ -145,8 +165,8 @@ describe('ConnectionsPage', () => {
     const { wrapper } = await mountPage([githubCard()])
 
     expect(wrapper.text().replace(/\s+/g, ' ')).toContain(
-      'Connect a Git provider so your agents can use its private repositories and, for GitHub, the gh command. ' +
-        'The token is stored sealed on this server and never shown again.',
+      'Connect services and Git providers so your agents can use them on your behalf. ' +
+        'Tokens are stored sealed on this server and never shown again.',
     )
   })
 
@@ -429,5 +449,205 @@ describe('ConnectionsPage', () => {
     // The declined sentence sits on the declined provider's card only.
     expect(github.get('[data-error]').text()).toBe(refused)
     expect(cardOf(wrapper, 'gitlab').find('[data-error]').exists()).toBe(false)
+  })
+})
+
+describe('Service connections', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  async function mountWithServices(services: ServiceConnectionView[], extra: Record<string, Route> = {}) {
+    return mountPage([githubCard()], {
+      'GET /api/me/connections': { status: 200, body: services },
+      ...extra,
+    })
+  }
+
+  it('renders_address_token_help_and_scope_note_without_git_warnings', async () => {
+    const { wrapper } = await mountWithServices([haCard()])
+
+    const card = cardOf(wrapper, 'home_assistant')
+    expect(card.text()).toContain('Home Assistant')
+    expect(card.text()).toContain(haHelp)
+    expect(card.text()).toContain(haAddressHelp)
+    expect(card.get('label[for="address-home_assistant"]').text()).toBe('Address')
+    expect(card.get('label[for="token-home_assistant"]').text()).toBe('Long-lived access token')
+
+    const tokenInput = card.get('#token-home_assistant')
+    expect(tokenInput.attributes('type')).toBe('password')
+    expect(tokenInput.attributes('autocomplete')).toBe('off')
+
+    expect(card.get('[data-scope-note]').text()).toContain('Agents can only use this connection in your private chat')
+    expect(card.find('[data-warning]').exists()).toBe(false)
+    expect(card.find('[data-lfs]').exists()).toBe(false)
+    expect(card.get('a[data-help]').attributes('href')).toBe('https://www.home-assistant.io/docs/authentication/')
+  })
+
+  it('refuses_blank_address_or_token_without_calling_server', async () => {
+    const { wrapper, calls } = await mountWithServices([haCard()])
+
+    const card = cardOf(wrapper, 'home_assistant')
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(card.get('[data-error]').text()).toBe('Enter an address first.')
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+
+    await card.get('#address-home_assistant').setValue('http://10.0.0.20:8123')
+    await card.get('#token-home_assistant').setValue('   ')
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+    expect(card.get('[data-error]').text()).toBe('Enter a token first.')
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+  })
+
+  it('connects_service_clears_token_keeps_token_out_of_caches_and_refetches', async () => {
+    const connected = haCard({
+      id: 'ha-1',
+      address: 'http://10.0.0.20:8123',
+      account: 'Homelab',
+      connectedAt: '2030-11-20T08:00:00Z',
+    })
+    const { wrapper, calls, fetchMock, client } = await mountWithServices([haCard()], {
+      'PUT /api/me/connections/home_assistant': { status: 200, body: connected },
+    })
+
+    const card = cardOf(wrapper, 'home_assistant')
+    await card.get('#address-home_assistant').setValue('http://10.0.0.20:8123')
+    await card.get('#token-home_assistant').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(callsTo(calls, 'PUT', '/api/me/connections/home_assistant')).toHaveLength(1)
+    const put = fetchMock.mock.calls.find((c) => String(c[1]?.method) === 'PUT')!
+    expect(JSON.parse(String(put[1]?.body))).toEqual({ secret: TOKEN, address: 'http://10.0.0.20:8123' })
+    expect(callsTo(calls, 'GET', '/api/me/connections')).toHaveLength(2)
+
+    const tokenEl = cardOf(wrapper, 'home_assistant').get('#token-home_assistant').element as HTMLInputElement
+    expect(tokenEl.value).toBe('')
+    expect(wrapper.html()).not.toContain(TOKEN)
+
+    const cached = [
+      ...client.getQueryCache().getAll().map((q) => JSON.stringify(q.state.data)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.variables)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.data)),
+    ].join('\n')
+    expect(cached).not.toContain(TOKEN)
+  })
+
+  it('connected_card_displays_account_address_update_and_remove_controls', async () => {
+    const { wrapper } = await mountWithServices([
+      haCard({
+        id: 'ha-1',
+        address: 'http://10.0.0.20:8123',
+        account: 'Homelab',
+        connectedAt: '2030-11-20T08:00:00Z',
+      }),
+    ])
+
+    const card = cardOf(wrapper, 'home_assistant')
+    expect(card.get('[data-connected]').text()).toContain('Homelab')
+    expect(card.get('[data-connected]').text()).toContain('Nov 20, 2030')
+    expect(card.get('[data-address]').text()).toBe('http://10.0.0.20:8123')
+    expect((card.get('#address-home_assistant').element as HTMLInputElement).value).toBe('http://10.0.0.20:8123')
+    expect(card.get('button[type="submit"]').text()).toBe('Update')
+    expect(card.find('button[data-remove]').exists()).toBe(true)
+  })
+
+  it('declined_save_shows_server_message_and_keeps_inputs_for_retry', async () => {
+    const refused = 'Only an admin can allow a new address on the local network. Ask an admin to connect it first, then try again.'
+    const { wrapper } = await mountWithServices([haCard()], {
+      'PUT /api/me/connections/home_assistant': { status: 403, body: { title: refused } },
+    })
+
+    const card = cardOf(wrapper, 'home_assistant')
+    await card.get('#address-home_assistant').setValue('http://10.0.0.25:8123')
+    await card.get('#token-home_assistant').setValue(TOKEN)
+    await submit(card)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(card.get('[data-error]').text()).toBe(refused)
+    expect((card.get('#address-home_assistant').element as HTMLInputElement).value).toBe('http://10.0.0.25:8123')
+    expect((card.get('#token-home_assistant').element as HTMLInputElement).value).toBe(TOKEN)
+  })
+
+  it('remove_deletes_service_connection_and_blocks_concurrent_update', async () => {
+    const connected = haCard({
+      id: 'ha-1',
+      address: 'http://10.0.0.20:8123',
+      account: 'Homelab',
+      connectedAt: '2030-11-20T08:00:00Z',
+    })
+    const stub = stubApiDeferred(
+      {
+        ...shell,
+        'GET /api/me/git/connections': { status: 200, body: [githubCard()] },
+        'GET /api/me/connections': { status: 200, body: [connected] },
+        'PUT /api/me/connections/home_assistant': { status: 200, body: connected },
+      },
+      'DELETE /api/me/connections/ha-1',
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/connections')
+    const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    const card = cardOf(wrapper, 'home_assistant')
+    await card.get('#token-home_assistant').setValue(NEW_TOKEN)
+    await card.get('button[data-remove]').trigger('click')
+    await flush()
+
+    expect(card.get('button[type="submit"]').attributes('disabled')).toBeDefined()
+    await submit(card)
+    expect(callsTo(stub.calls, 'PUT', '/api/me/connections/home_assistant')).toHaveLength(0)
+
+    stub.release({ status: 204 })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(callsTo(stub.calls, 'DELETE', '/api/me/connections/ha-1')).toHaveLength(1)
+    expect(callsTo(stub.calls, 'GET', '/api/me/connections')).toHaveLength(2)
+    expect(cardOf(wrapper, 'home_assistant').get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+  })
+
+  it('cannot_remove_service_connection_while_update_is_pending', async () => {
+    const connected = haCard({
+      id: 'ha-1',
+      address: 'http://10.0.0.20:8123',
+      account: 'Homelab',
+      connectedAt: '2030-11-20T08:00:00Z',
+    })
+    const stub = stubApiDeferred(
+      {
+        ...shell,
+        'GET /api/me/git/connections': { status: 200, body: [githubCard()] },
+        'GET /api/me/connections': { status: 200, body: [connected] },
+        'DELETE /api/me/connections/ha-1': { status: 204 },
+      },
+      'PUT /api/me/connections/home_assistant',
+    )
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/connections')
+    const wrapper = mount(ConnectionsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    const card = cardOf(wrapper, 'home_assistant')
+    await card.get('#token-home_assistant').setValue(NEW_TOKEN)
+    await submit(card)
+    await flush()
+
+    expect(card.get('button[data-remove]').attributes('disabled')).toBeDefined()
+    await card.get('button[data-remove]').trigger('click')
+    expect(callsTo(stub.calls, 'DELETE', '/api/me/connections/ha-1')).toHaveLength(0)
+
+    stub.release({ status: 200, body: connected })
+    for (let i = 0; i < 6; i++) await flush()
+    expect(cardOf(wrapper, 'home_assistant').get('button[data-remove]').attributes('disabled')).toBeUndefined()
   })
 })
