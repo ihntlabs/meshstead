@@ -17,4 +17,22 @@ public sealed class Organization
     /// admin turns network off, so an org stored before the field has network.
     /// </summary>
     public bool WorkspaceNetworkOff { get; set; }
+
+    /// <summary>
+    /// When true (and <see cref="WorkspaceNetworkOff"/> is false), outbound workspace connections are restricted to the hosts matched by
+    /// <see cref="WorkspaceNetworkPresets"/> and <see cref="WorkspaceNetworkAllowedHosts"/>.
+    /// </summary>
+    public bool WorkspaceNetworkRestricted { get; set; }
+
+    /// <summary>Curated preset IDs enabled when <see cref="WorkspaceNetworkRestricted"/> is true.</summary>
+    public List<string> WorkspaceNetworkPresets { get; set; } = [];
+
+    /// <summary>Custom domain or <c>*.domain</c> patterns allowed when <see cref="WorkspaceNetworkRestricted"/> is true.</summary>
+    public List<string> WorkspaceNetworkAllowedHosts { get; set; } = [];
+
+    /// <summary>Derives the effective three-tier egress mode, treating <see cref="WorkspaceNetworkOff"/> as taking precedence.</summary>
+    public WorkspaceNetworkMode GetWorkspaceNetworkMode() =>
+        WorkspaceNetworkOff ? WorkspaceNetworkMode.Off
+        : WorkspaceNetworkRestricted ? WorkspaceNetworkMode.Allowlist
+        : WorkspaceNetworkMode.Full;
 }

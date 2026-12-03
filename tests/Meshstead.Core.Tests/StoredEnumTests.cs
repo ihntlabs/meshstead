@@ -131,6 +131,7 @@ public class StoredEnumTests
     [InlineData(OrgAuditKind.JobPaused, 2)]
     [InlineData(OrgAuditKind.WorkspaceNetworkOn, 3)]
     [InlineData(OrgAuditKind.WorkspaceNetworkOff, 4)]
+    [InlineData(OrgAuditKind.WorkspaceNetworkAllowlist, 7)]
     public void org_audit_kind_numbers_never_change(OrgAuditKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Fact]

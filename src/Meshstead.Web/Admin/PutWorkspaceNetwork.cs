@@ -11,11 +11,15 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 /// <summary>
-/// The org's switch for workspace network: <paramref name="On"/> lets commands an agent runs in a private chat or a shared room reach
-/// the internet (and turns it back on), false closes it. Nullable so that a body that does not say is told apart from "off"
-/// (<see cref="PutWorkspaceNetworkEndpoint.Validate"/>).
+/// The org's switch for workspace network: supports either legacy <paramref name="On"/> (true -> <c>full</c>, false -> <c>off</c>)
+/// or explicit <paramref name="Mode"/> (<c>full</c>, <c>allowlist</c>, <c>off</c>) with optional <paramref name="Presets"/> and
+/// <paramref name="AllowedHosts"/> patterns.
 /// </summary>
-public sealed record NetworkSwitch(bool? On);
+public sealed record NetworkSwitch(
+    bool? On = null,
+    string? Mode = null,
+    IReadOnlyList<string>? Presets = null,
+    IReadOnlyList<string>? AllowedHosts = null);
 
 public static class PutWorkspaceNetworkEndpoint
 {
@@ -29,29 +33,71 @@ public static class PutWorkspaceNetworkEndpoint
 
     /// <summary>
     /// A body that does not say which way is a 400 problem with a plain sentence: a missing value must never read as "off", which would
-    /// cut every open connection (skill wolverine-http-fundamentals, "ProblemDetails as validation guards").
+    /// cut every open connection. Also validates <paramref name="setting"/> mode, preset IDs, and custom host patterns.
     /// </summary>
-    public static ProblemDetails Validate(NetworkSwitch? setting) =>
-        setting?.On is null ? Refusals.BadRequest("Say whether workspace network is on.") : WolverineContinue.NoProblems;
+    public static ProblemDetails Validate(NetworkSwitch? setting)
+    {
+        if (setting is null || (setting.On is null && setting.Mode is null))
+            return Refusals.BadRequest("Say whether workspace network is on.");
+
+        if (setting.Mode is not null && !WorkspaceNetworkAllowlist.TryParseMode(setting.Mode, out _))
+            return Refusals.BadRequest("Workspace network mode must be full, allowlist, or off.");
+
+        if (setting.Presets is not null && !WorkspaceNetworkAllowlist.TryNormalizePresets(setting.Presets, out _, out var presetError))
+            return Refusals.BadRequest(presetError!);
+
+        if (setting.AllowedHosts is not null && !WorkspaceNetworkAllowlist.TryNormalizeHosts(setting.AllowedHosts, out _, out var hostError))
+            return Refusals.BadRequest(hostError!);
+
+        return WolverineContinue.NoProblems;
+    }
 
     /// <summary>
-    /// Turns the org's workspace network on or off, stored in the endpoint's one commit (<see cref="Storage.Store{T}"/>). The stored
-    /// field is the inverse, <see cref="Organization.WorkspaceNetworkOff"/>, so an org stored before it existed has network on. When the
-    /// value changes it also leaves one <see cref="OrgAudit"/> row (who and when, ids only), and turning it off sends
-    /// <see cref="WorkspaceNetworkTurnedOff"/> in the same commit, which cuts every open relay of the org. A request that sets it to what
-    /// it already is changes nothing: no row, no cut. Admin only. 204.
+    /// Updates the org's workspace network mode (and optional allow-list presets/custom hosts), stored in one commit
+    /// (<see cref="Storage.Store{T}"/>). When mode or allow-list changes it leaves one <see cref="OrgAudit"/> row, and moving into
+    /// <c>off</c> or modifying/enabling <c>allowlist</c> sends <see cref="WorkspaceNetworkTurnedOff"/> in the same commit to cut open
+    /// relays so existing commands pick up the stricter policy. Admin only. 204.
     /// </summary>
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/workspace-network"), EmptyResponse]
     public static (Store<Organization>, IStorageAction<OrgAudit>, OutgoingMessages) Put(
         NetworkSwitch setting, [NotBody] Organization org, [NotBody] Person caller, TimeProvider clock)
     {
-        var off = !setting.On!.Value;
-        var changed = org.WorkspaceNetworkOff != off;
-        org.WorkspaceNetworkOff = off;
-        OutgoingMessages cut = changed && off ? [new WorkspaceNetworkTurnedOff(org.Id)] : [];
+        var prevMode = org.GetWorkspaceNetworkMode();
+        var prevPresets = org.WorkspaceNetworkPresets ?? [];
+        var prevHosts = org.WorkspaceNetworkAllowedHosts ?? [];
+
+        var targetMode = setting.Mode is not null
+            ? (WorkspaceNetworkAllowlist.TryParseMode(setting.Mode, out var parsed) ? parsed : WorkspaceNetworkMode.Full)
+            : (setting.On!.Value ? WorkspaceNetworkMode.Full : WorkspaceNetworkMode.Off);
+
+        var nextPresets = setting.Presets is not null && WorkspaceNetworkAllowlist.TryNormalizePresets(setting.Presets, out var np, out _)
+            ? np.ToList()
+            : prevPresets;
+
+        var nextHosts = setting.AllowedHosts is not null && WorkspaceNetworkAllowlist.TryNormalizeHosts(setting.AllowedHosts, out var nh, out _)
+            ? nh.ToList()
+            : prevHosts;
+
+        var presetsChanged = setting.Presets is not null && !prevPresets.SequenceEqual(nextPresets, StringComparer.OrdinalIgnoreCase);
+        var hostsChanged = setting.AllowedHosts is not null && !prevHosts.SequenceEqual(nextHosts, StringComparer.OrdinalIgnoreCase);
+        var changed = prevMode != targetMode || presetsChanged || hostsChanged;
+
+        org.WorkspaceNetworkOff = targetMode == WorkspaceNetworkMode.Off;
+        org.WorkspaceNetworkRestricted = targetMode == WorkspaceNetworkMode.Allowlist;
+        org.WorkspaceNetworkPresets = nextPresets;
+        org.WorkspaceNetworkAllowedHosts = nextHosts;
+
+        var auditKind = targetMode switch
+        {
+            WorkspaceNetworkMode.Off => OrgAuditKind.WorkspaceNetworkOff,
+            WorkspaceNetworkMode.Allowlist => OrgAuditKind.WorkspaceNetworkAllowlist,
+            _ => OrgAuditKind.WorkspaceNetworkOn,
+        };
+
+        OutgoingMessages cut = changed && targetMode != WorkspaceNetworkMode.Full ? [new WorkspaceNetworkTurnedOff(org.Id)] : [];
         return (Storage.Store(org), changed
-            ? Storage.Insert(OrgAudit.Of(org.Id, off ? OrgAuditKind.WorkspaceNetworkOff : OrgAuditKind.WorkspaceNetworkOn, caller.Id, clock.GetUtcNow()))
+            ? Storage.Insert(OrgAudit.Of(org.Id, auditKind, caller.Id, clock.GetUtcNow()))
             : Storage.Nothing<OrgAudit>(), cut);
     }
 }

@@ -150,6 +150,7 @@ public class EgressWireTests
             (EgressAnswer.No(EgressRefusal.GitAmbiguous), "NO GitAmbiguous\n", "another command makes the git credential ambiguous; try again when it ends"),
             (EgressAnswer.No(EgressRefusal.GitRefused), "NO GitRefused\n", "the request is not an allowlisted Git smart-HTTP operation"),
             (EgressAnswer.No(EgressRefusal.ApiRefused), "NO ApiRefused\n", "the request is not one the signed route takes"),
+            (EgressAnswer.No(EgressRefusal.NotAllowed), "NO NotAllowed\n", "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox"),
         ];
 
         // One row for OK and one for every code.

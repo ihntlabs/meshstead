@@ -115,7 +115,7 @@ public class EgressGateWiringTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var s = store.LightweightSession())
         {
             if (row.StartsWith("an org stored before", StringComparison.Ordinal))
-                s.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_organization set data = data - 'WorkspaceNetworkOff' - 'workspaceNetworkOff' where id = ?", org.Value);
+                s.QueueSqlCommand($"update {store.Options.DatabaseSchemaName}.mt_doc_organization set data = data - 'WorkspaceNetworkOff' - 'workspaceNetworkOff' - 'WorkspaceNetworkRestricted' - 'workspaceNetworkRestricted' - 'WorkspaceNetworkPresets' - 'workspaceNetworkPresets' - 'WorkspaceNetworkAllowedHosts' - 'workspaceNetworkAllowedHosts' where id = ?", org.Value);
             if (turnedOff && await s.LoadAsync<Organization>(org.Value) is { } off)
             {
                 off.WorkspaceNetworkOff = true;

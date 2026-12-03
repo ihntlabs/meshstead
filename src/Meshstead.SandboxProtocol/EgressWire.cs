@@ -79,6 +79,11 @@ public enum EgressRefusal
     /// makes this refusal.
     /// </summary>
     ApiRefused,
+
+    /// <summary>
+    /// The org's workspace network is in allow-list mode and this host is not matched by an enabled preset or custom allow-list entry.
+    /// </summary>
+    NotAllowed,
 }
 
 /// <summary>
@@ -231,6 +236,7 @@ public static class EgressWire
             EgressRefusal.GitAmbiguous => "another command makes the git credential ambiguous; try again when it ends",
             EgressRefusal.GitRefused => "the request is not an allowlisted Git smart-HTTP operation",
             EgressRefusal.ApiRefused => "the request is not one the signed route takes",
+            EgressRefusal.NotAllowed => "host is not on the org's workspace network allow-list; an admin can allow it in Admin → Sandbox",
             _ => throw new ArgumentOutOfRangeException(nameof(why), why, null),
         };
     }

@@ -5,7 +5,15 @@ import { toast } from 'vue-sonner'
 import SandboxPage from '@/features/admin/pages/SandboxPage.vue'
 import { flush, queryPlugin, type Route, stubApi, stubApiDeferred, testQueryClient } from './helpers'
 
-type Network = { on: boolean; since: string | null; byName: string | null }
+type Network = {
+  on: boolean
+  since: string | null
+  byName: string | null
+  mode?: 'full' | 'allowlist' | 'off'
+  presets?: string[]
+  allowedHosts?: string[]
+  availablePresets?: { id: string; name: string; description: string; patterns: string[] }[]
+}
 type Machine = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean }
 type Isolation = { isolation: 'containers' | 'microvm' | null; isolationReason: string | null; machines: { count: number; reservedMemoryMb: number } | null }
 type View = { configured: boolean; reachable: boolean; imagePresent: boolean; warnings: string[]; problem: string | null; network?: Network; machine?: Machine | null; backups?: unknown } & Partial<Isolation>
@@ -305,5 +313,75 @@ describe('SandboxPage', () => {
       expect(wrapper.find('[data-machines-running]').exists()).toBe(false)
       wrapper.unmount()
     }
+  })
+
+  it('can_configure_and_save_an_allowlist_with_presets_and_custom_hosts', async () => {
+    const availablePresets = [
+      { id: 'packages', name: 'Package registries', description: 'npm, PyPI, NuGet', patterns: ['pypi.org'] },
+      { id: 'github', name: 'GitHub', description: 'GitHub repositories and API', patterns: ['github.com'] },
+    ]
+    const initial: Network = { on: true, since: null, byName: null, mode: 'full', presets: [], allowedHosts: [], availablePresets }
+    const after: Network = {
+      on: true,
+      since: '2026-12-03T15:00:00Z',
+      byName: 'Ada',
+      mode: 'allowlist',
+      presets: ['packages'],
+      allowedHosts: ['api.openai.com', '*.example.internal'],
+      availablePresets,
+    }
+    const { wrapper, fetchMock } = await mountSwitch(initial, { status: 204 }, after)
+
+    await wrapper.get('[data-network-restrict]').trigger('click')
+    await wrapper.get('[data-network-preset="packages"]').setValue(true)
+    await wrapper.get('[data-network-hosts]').setValue('api.openai.com\n*.example.internal')
+    await wrapper.get('[data-network-save-allowlist]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(puts(fetchMock).map(([, init]) => JSON.parse(init!.body as string))).toEqual([
+      { mode: 'allowlist', presets: ['packages'], allowedHosts: ['api.openai.com', '*.example.internal'] },
+    ])
+    expect(wrapper.get('[data-network-state]').text()).toBe('Allow-list since 12/3/2026, by Ada')
+    expect(wrapper.get('[data-network-about]').text()).toContain('enabled presets and custom domain entries')
+  })
+
+  it('can_switch_from_allowlist_back_to_full_internet', async () => {
+    const initial: Network = {
+      on: true,
+      since: '2026-12-03T15:00:00Z',
+      byName: 'Ada',
+      mode: 'allowlist',
+      presets: ['github'],
+      allowedHosts: ['api.openai.com'],
+      availablePresets: [{ id: 'github', name: 'GitHub', description: 'GitHub', patterns: ['github.com'] }],
+    }
+    const after: Network = { on: true, since: '2026-12-03T16:00:00Z', byName: 'Ada', mode: 'full', presets: ['github'], allowedHosts: ['api.openai.com'] }
+    const { wrapper, fetchMock } = await mountSwitch(initial, { status: 204 }, after)
+
+    expect(wrapper.get('[data-network-state]').text()).toBe('Allow-list since 12/3/2026, by Ada')
+    await wrapper.get('[data-network-full]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(puts(fetchMock).map(([, init]) => JSON.parse(init!.body as string))).toEqual([{ mode: 'full' }])
+    expect(wrapper.get('[data-network-state]').text()).toBe('On since 12/3/2026, by Ada')
+  })
+
+  it('shows_validation_error_when_saving_invalid_allowlist_hosts', async () => {
+    const initial: Network = {
+      on: true,
+      since: null,
+      byName: null,
+      mode: 'allowlist',
+      presets: [],
+      allowedHosts: [],
+      availablePresets: [{ id: 'packages', name: 'Package registries', description: 'npm', patterns: ['pypi.org'] }],
+    }
+    const { wrapper } = await mountSwitch(initial, { status: 400, body: { title: '"*.com" is too broad; include at least two domain labels after *.' } }, initial)
+
+    await wrapper.get('[data-network-hosts]').setValue('*.com')
+    await wrapper.get('[data-network-save-allowlist]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-network-error]').text()).toBe('"*.com" is too broad; include at least two domain labels after *.')
   })
 })

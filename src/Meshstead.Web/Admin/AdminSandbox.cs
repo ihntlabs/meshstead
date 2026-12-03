@@ -15,7 +15,20 @@ namespace Meshstead.Web.Admin;
 /// <paramref name="ByName"/> (a display name, "Someone" for a person who has since gone) say when and by whom it was last turned on or
 /// off, and are null for an org whose switch was never touched (the default, which leaves no audit row).
 /// </summary>
-public sealed record WorkspaceNetworkView(bool On, DateTimeOffset? Since, string? ByName);
+public sealed record NetworkPresetView(
+    string Id,
+    string Name,
+    string Description,
+    IReadOnlyList<string> Patterns);
+
+public sealed record WorkspaceNetworkView(
+    bool On,
+    DateTimeOffset? Since,
+    string? ByName,
+    string Mode = "full",
+    IReadOnlyList<string>? Presets = null,
+    IReadOnlyList<string>? AllowedHosts = null,
+    IReadOnlyList<NetworkPresetView>? AvailablePresets = null);
 
 /// <summary>
 /// What the sandbox says about its machines: <paramref name="MemoryMb"/> each machine's memory, <paramref name="TotalMemoryMb"/> the most all
@@ -92,14 +105,24 @@ public static class AdminSandboxEndpoint
         var batch = session.CreateBatchQuery();
         var orgRead = batch.Load<Organization>(orgId);
         var lastRead = batch.Query<OrgAudit>()
-            .Where(a => a.OrgId == orgId && (a.Kind == OrgAuditKind.WorkspaceNetworkOn || a.Kind == OrgAuditKind.WorkspaceNetworkOff))
+            .Where(a => a.OrgId == orgId && (
+                a.Kind == OrgAuditKind.WorkspaceNetworkOn
+                || a.Kind == OrgAuditKind.WorkspaceNetworkOff
+                || a.Kind == OrgAuditKind.WorkspaceNetworkAllowlist))
             .OrderByDescending(a => a.At)
             .FirstOrDefault();
         await batch.Execute(ct);
         var org = await orgRead ?? throw new InvalidOperationException("The caller's org does not exist.");
         var last = await lastRead;
-        if (last is null) return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, null, null);
+        var mode = WorkspaceNetworkAllowlist.ToWireMode(org.GetWorkspaceNetworkMode());
+        var presets = (org.WorkspaceNetworkPresets ?? []).ToArray();
+        var allowedHosts = (org.WorkspaceNetworkAllowedHosts ?? []).ToArray();
+        var availablePresets = WorkspaceNetworkAllowlist.CuratedPresets
+            .Select(p => new NetworkPresetView(p.Id, p.Name, p.Description, p.Patterns))
+            .ToArray();
+        if (last is null)
+            return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, null, null, mode, presets, allowedHosts, availablePresets);
         var names = await AuthorNames.LoadAsync(session, orgId, ct);
-        return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, last.At, names.Person(last.Actor));
+        return new WorkspaceNetworkView(!org.WorkspaceNetworkOff, last.At, names.Person(last.Actor), mode, presets, allowedHosts, availablePresets);
     }
 }

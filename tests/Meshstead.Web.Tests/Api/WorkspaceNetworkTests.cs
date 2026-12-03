@@ -52,4 +52,84 @@ public class WorkspaceNetworkTests(MeshsteadFixture f) : IAsyncLifetime
         await using var q = f.Query();
         (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull().WorkspaceNetworkOff.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task allowlist_mode_saves_normalized_presets_and_hosts_and_enforces_policy()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var orgId = await f.OrgOfAsync(admin);
+        await f.CreateAgentAsync(admin);
+        var roomId = await f.PrivateRoomAsync(admin);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                mode = "allowlist",
+                presets = new[] { "packages", "github" },
+                allowedHosts = new[] { "API.OpenAI.com", "*.custom-tool.example" },
+            }).ToUrl("/api/admin/workspace-network");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var getRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/sandbox");
+            s.StatusCodeShouldBe(200);
+        });
+
+        var network = JsonDocument.Parse(await getRes.ReadAsTextAsync()).RootElement.GetProperty("network");
+        network.GetProperty("on").GetBoolean().ShouldBeTrue();
+        network.GetProperty("mode").GetString().ShouldBe("allowlist");
+        network.GetProperty("presets").EnumerateArray().Select(x => x.GetString()).ShouldBe(["packages", "github"]);
+        network.GetProperty("allowedHosts").EnumerateArray().Select(x => x.GetString()).ShouldBe(["api.openai.com", "*.custom-tool.example"]);
+        network.GetProperty("availablePresets").GetArrayLength().ShouldBe(3);
+
+        var source = f.Host.Services.GetRequiredService<Meshstead.Tools.IEgressPolicySource>();
+        var policy = await source.ReadAsync(new OrgId(orgId), new RoomId(roomId), CancellationToken.None);
+        policy.OrgOn.ShouldBeTrue();
+        policy.IsRestricted.ShouldBeTrue();
+        policy.AllowsHost("pypi.org").ShouldBeTrue();
+        policy.AllowsHost("api.github.com").ShouldBeTrue();
+        policy.AllowsHost("api.openai.com").ShouldBeTrue();
+        policy.AllowsHost("sub.custom-tool.example").ShouldBeTrue();
+        policy.AllowsHost("evil.example.org").ShouldBeFalse();
+
+        // Switch back to full mode
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new { mode = "full" }).ToUrl("/api/admin/workspace-network");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var fullPolicy = await source.ReadAsync(new OrgId(orgId), new RoomId(roomId), CancellationToken.None);
+        fullPolicy.ShouldBe(new Meshstead.Tools.EgressPolicy(true));
+    }
+
+    [Theory]
+    [InlineData("""{"mode": "invalid"}""")]
+    [InlineData("""{"mode": "allowlist", "presets": ["no-such-preset"]}""")]
+    [InlineData("""{"mode": "allowlist", "allowedHosts": ["*.com"]}""")]
+    [InlineData("""{"mode": "allowlist", "allowedHosts": ["https://github.com"]}""")]
+    [InlineData("""{"mode": "allowlist", "allowedHosts": ["1.2.3.4"]}""")]
+    public async Task invalid_allowlist_settings_return_400_and_leave_org_unchanged(string body)
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var orgId = await f.OrgOfAsync(admin);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(JsonDocument.Parse(body).RootElement).ToUrl("/api/admin/workspace-network");
+            s.StatusCodeShouldBe(400);
+        });
+
+        await using var q = f.Query();
+        var org = (await q.LoadAsync<Organization>(orgId)).ShouldNotBeNull();
+        org.WorkspaceNetworkOff.ShouldBeFalse();
+        org.WorkspaceNetworkRestricted.ShouldBeFalse();
+    }
 }

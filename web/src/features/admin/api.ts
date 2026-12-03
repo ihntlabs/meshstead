@@ -74,8 +74,18 @@ export type PromptBlock = { key: string; title: string; text: string }
 export type PlatformPromptView = { nameLine: string; blocks: PromptBlock[]; tailExample: string; listeningExample: string }
 export const getPlatformPrompt = (id: string) => api<PlatformPromptView>(`/api/agents/${encodeURIComponent(id)}/platform-prompt`)
 
+export type WorkspaceNetworkMode = 'full' | 'allowlist' | 'off'
+export type NetworkPresetView = { id: string; name: string; description: string; patterns: string[] }
 /** `since` and `byName` come from the latest change, and are null while the switch has never been touched. `byName` is a display name. */
-export type WorkspaceNetworkView = { on: boolean; since: string | null; byName: string | null }
+export type WorkspaceNetworkView = {
+  on: boolean
+  since: string | null
+  byName: string | null
+  mode?: WorkspaceNetworkMode
+  presets?: string[]
+  allowedHosts?: string[]
+  availablePresets?: NetworkPresetView[]
+}
 /** What the sandbox says about its machines; null when it isn't set up, can't be reached, or is from before it sent them. `totalMemoryMb` 0 means no sum check. */
 /** `guestCompose`: a microVM guest that runs compose stacks on its own network (every workspace with sudo then runs containers). */
 export type MachineView = { memoryMb: number; totalMemoryMb: number; imageHasContainers: boolean; containersSupported: boolean; guestCompose: boolean }
@@ -102,8 +112,11 @@ export type SandboxView = {
 /** `finishedAt` carries the sandbox's own offset: the page shows that wall time, not the browser's. `night` is null before any. */
 export type BackupSummaryView = { night: string | null; finishedAt: string | null; copied: number; unchanged: number; skipped: number; failed: number; hour: number }
 export const getSandbox = () => api<SandboxView>('/api/admin/sandbox')
-/** Turns workspace network on or off for the org (204). A body without `on` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
+/** Turns workspace network on or off for the org (204). A body without `on` or `mode` is a 400 with one plain sentence; 409 when the org was saved by something else at the same moment. */
 export const setWorkspaceNetwork = (on: boolean) => api('/api/admin/workspace-network', { method: 'PUT', body: { on } })
+export type WorkspaceNetworkPolicyUpdate = { mode: WorkspaceNetworkMode; presets?: string[]; allowedHosts?: string[] }
+export const setWorkspaceNetworkPolicy = (policy: WorkspaceNetworkPolicyUpdate) =>
+  api('/api/admin/workspace-network', { method: 'PUT', body: policy })
 
 /** `label` is null for a rule on something the admin can't see; `where` then says so in words. */
 export type AdminStandingApproval = { id: string; ownerName: string; tool: string; label: string | null; where: string; createdAt: string }
