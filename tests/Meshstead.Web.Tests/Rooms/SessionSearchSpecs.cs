@@ -127,6 +127,15 @@ public class SessionSearchSpecs(MeshsteadFixture f) : IAsyncLifetime
         res.Content.ShouldNotContain("amanda-private");
         res.Content.ShouldNotContain("jeff-gus-only");
         res.Content.ShouldNotContain("private-to-jeff-in-room");
+
+        // Shared-room empty search clarifies that private/narrower chats were not searched; DM empty search stays direct.
+        var roomMiss = await SearchAsync(fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], new { query = "jeff-private" });
+        roomMiss.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        roomMiss.Content.ShouldContain("visible to everyone in this room");
+
+        var dmMiss = await SearchAsync(fam.PJThread, fam.Jeff, [fam.Jeff], new { query = "nonexistent-needle-xyz" });
+        dmMiss.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        dmMiss.Content.ShouldBe("No matching past messages found.");
     }
 
     [Fact]

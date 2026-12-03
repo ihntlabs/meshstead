@@ -47,19 +47,19 @@ public sealed partial class SessionSearchTool : ITool
             return ToolResult.Fail(error!, visibility);
 
         if (!org.RoomMembers.TryGetValue(ctx.Room, out var currentRoomMembers))
-            return ToolResult.Ok("No matching past messages found.", visibility);
+            return ToolResult.Ok(NoMatchesMessage(homeScope), visibility);
 
         HashSet<PersonId> effectiveAudience;
         if (homeScope.Kind == ScopeKind.Person)
         {
             if (!currentRoomMembers.Contains(ctx.Speaker))
-                return ToolResult.Ok("No matching past messages found.", visibility);
+                return ToolResult.Ok(NoMatchesMessage(homeScope), visibility);
             effectiveAudience = [ctx.Speaker];
         }
         else
         {
             if (!ctx.Audience.All(currentRoomMembers.Contains))
-                return ToolResult.Ok("No matching past messages found.", visibility);
+                return ToolResult.Ok(NoMatchesMessage(homeScope), visibility);
             effectiveAudience = [.. currentRoomMembers];
             effectiveAudience.UnionWith(ctx.Audience);
         }
@@ -67,12 +67,16 @@ public sealed partial class SessionSearchTool : ITool
         var reader = services.GetRequiredService<IConversationReader>();
         var hits = await reader.SearchAsync(parsed.SearchOptions, effectiveAudience, org, ct);
         if (hits.Count == 0)
-            return ToolResult.Ok("No matching past messages found.", visibility);
+            return ToolResult.Ok(NoMatchesMessage(homeScope), visibility);
 
         await using var querySession = services.GetRequiredService<IDocumentStore>().QuerySession();
         var formatAuthor = await LoadAuthorFormatterAsync(querySession, ctx.Org.Value, hits, ct);
         return ToolResult.Ok(FormatResults(hits, parsed.SearchOptions.Terms, formatAuthor), visibility);
     }
+
+    private static string NoMatchesMessage(Scope homeScope) => homeScope.Kind == ScopeKind.Room
+        ? "No matching past messages found in chats visible to everyone in this room (private chats and narrower rooms are not searched here)."
+        : "No matching past messages found.";
 
     private sealed record ParsedArgs(ConversationSearchOptions SearchOptions);
 
