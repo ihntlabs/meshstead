@@ -588,6 +588,15 @@ app.Use(async (context, next) =>
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: ConnectionRaceException.Race).ExecuteAsync(context);
     }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, InternalDestinations.UniqueIndex))
+    {
+        // One line, no stack trace, and never the person, address, kind, or token: two admins allowed the same LAN destination concurrently.
+        app.Logger.LogInformation("Two writes raced for one org's internal destination; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: Meshstead.Web.Connections.PutServiceConnectionEndpoint.DestinationRace)
+            .ExecuteAsync(context);
+    }
 });
 
 // The built web app (wwwroot) is public; it holds no data. Served before authentication.

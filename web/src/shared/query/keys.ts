@@ -109,10 +109,12 @@ export const keys = {
     admin: () => ['jobs', 'admin'] as const,
   },
   connections: {
-    /** Every Git-connection query. Invalidate this when a connection is connected, replaced or removed. */
+    /** Every connection query. Invalidate this when a connection is connected, replaced or removed. */
     root: () => ['connections'] as const,
     /** The signed-in person's own Git provider cards, for the Settings - Connections page. */
     mine: () => ['connections', 'mine'] as const,
+    /** The signed-in person's own non-Git service connection cards (e.g. Home Assistant). */
+    services: () => ['connections', 'services'] as const,
   },
   memories: {
     /** Every memory query. Invalidate this when one is edited or forgotten. */

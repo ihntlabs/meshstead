@@ -123,6 +123,11 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // Git provider are the same 404); the list and the connect act only on the caller's own records.
         ["DELETE /api/me/git/connections/{id}"] = Audience.InlineGate,
         ["GET /api/me/git/connections"] = Audience.Member,
+        // The caller's non-Git service connections: GET is member-scoped; PUT has an inline admin gate for unapproved local-network
+        // addresses; DELETE owns only the caller's own non-Git record.
+        ["DELETE /api/me/connections/{id}"] = Audience.InlineGate,
+        ["GET /api/me/connections"] = Audience.Member,
+        ["PUT /api/me/connections/{kind}"] = Audience.InlineGate,
         // Settings → Sign-in (MySignIn): the caller's own login only, from the principal.
         ["GET /api/me/sign-in"] = Audience.Member,
         ["POST /api/me/password"] = Audience.Member,
