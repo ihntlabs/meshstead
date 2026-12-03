@@ -29,7 +29,7 @@ namespace Meshstead.Sandbox.MicroVm;
 /// and the stop or removal that asked says it could not confirm it.
 /// </para>
 /// </summary>
-internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisposable
+internal sealed class MicroVmBackend : IMachineBackend, ITcpTunnelBackend, IMachineHold, IAsyncDisposable
 {
     /// <summary>
     /// How long a stop or a removal waits for the machine's gate (a boot or another stop that holds it), as the container backend's
@@ -597,6 +597,38 @@ internal sealed class MicroVmBackend : IMachineBackend, IMachineHold, IAsyncDisp
     }
 
     public ExecUser KillerOf(string key) => HasRoot(MachineProfile.KindOf(key)) ? ExecUser.Root : ExecUser.Agent;
+
+    public bool TryGetRunningId(string key, out string id)
+    {
+        var folders = For(key);
+        if (_machines.TryGetValue(folders.Id16, out var vm)
+            && vm.Vmm is { Exited.IsCompleted: false }
+            && !IsQuarantined(vm.Folders))
+        {
+            id = folders.Id16;
+            return true;
+        }
+        id = "";
+        return false;
+    }
+
+    public async Task<Stream> ConnectTcpAsync(string id, int port, CancellationToken ct)
+    {
+        if (!_machines.TryGetValue(id, out var vm) || vm.Vmm is not { Exited.IsCompleted: false } vmm)
+            throw new SandboxTcpConnectException("The workspace machine is not running.");
+        if (IsQuarantined(vm.Folders))
+            throw new SandboxTcpConnectException(TakenOver);
+        try
+        {
+            return await GuestClient.ConnectTcpAsync(t => ConnectAgentAsync(vm.Folders, t), vmm.Secret, port, ct);
+        }
+        catch (SockTamperedException e)
+        {
+            var failure = Quarantine(vm, e.Message, e);
+            if (vm.Current is { } boot && ReferenceEquals(boot.Vmm, vmm)) await EndAsync(vm, boot);
+            throw new SandboxTcpConnectException(TakenOver, failure);
+        }
+    }
 
     public Task<bool> IsGoneAsync(string id, CancellationToken ct) => Task.FromResult(!IsRunning(id));
 

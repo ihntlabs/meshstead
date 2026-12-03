@@ -38,6 +38,7 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Delivery;
+using Meshstead.Web.Preview;
 using Meshstead.Web.Setup;
 using Wolverine;
 using Wolverine.ErrorHandling;
@@ -54,6 +55,10 @@ builder.Services.AddMeshsteadTelemetry(builder.Configuration);
 // Required; the singleton is built when the host starts, so a missing value stops startup with its message.
 builder.Services.AddSingleton(sp => PublicUrl.Read(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddHostedService<PublicUrlCheck>();
+// Isolated live-preview origin (optional); must never match or encompass PublicUrl so auth cookies stay isolated.
+builder.Services.AddSingleton(sp => PreviewUrl.Read(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<PublicUrl>()));
+builder.Services.AddHostedService<PreviewUrlCheck>();
+builder.Services.AddSingleton<PreviewSessionStore>();
 // Likewise the turn limits: a timeout too short for a tool call to end inside its turn's lease stops startup.
 builder.Services.AddHostedService<TurnSettingsCheck>();
 // And the sandbox: a URL with a token too short to be a token stops startup.
@@ -545,6 +550,9 @@ builder.Services.AddHostedService<RoomUpgradeStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseWebSockets();
+// Intercept requests to the isolated preview host before static files, auth, API routes, SignalR, or SPA fallback.
+app.UseMiddleware<PreviewProxyMiddleware>();
 // After the forwarded headers, so the password routes' limit counts the client's address, not the proxy's; before authentication,
 // so a guesser over the limit costs no cookie work.
 app.UseRateLimiter();

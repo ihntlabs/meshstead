@@ -22,12 +22,16 @@ public static class ResetRoomMachineEndpoint
     /// </summary>
     [WolverinePost("/api/rooms/{roomId}/machine/reset")]
     public static async Task<(IResult, RoomChange?, LifecycleNotice?)> Post([NotBody] Room room, [NotBody] Person caller, ISandboxClient sandbox,
-        TimeProvider clock, CancellationToken ct)
+        Preview.PreviewSessionStore previews, TimeProvider clock, CancellationToken ct)
     {
         try
         {
             foreach (var agent in room.Agents.Distinct(StringComparer.Ordinal))
-                await sandbox.StopAsync(WorkspaceKey.ForRoom(room.Id, agent), ct);
+            {
+                var ws = WorkspaceKey.ForRoom(room.Id, agent);
+                previews.RevokeForWorkspace(ws);
+                await sandbox.StopAsync(ws, ct);
+            }
         }
         catch (SandboxUnavailableException e)
         {

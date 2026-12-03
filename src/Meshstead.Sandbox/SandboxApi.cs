@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Text;
 using Meshstead.Sandbox.Abstractions;
 using Meshstead.Sandbox.Protocol;
@@ -77,6 +79,10 @@ static class SandboxApi
             DeleteCheckpoints(key, request, runner, log, aborted));
         v1.MapGet("/workspaces/{key}/zip", (string key, HttpContext http, ISandboxRunner runner, IOptions<SandboxSettings> settings) =>
             Zip(key, http, runner, settings.Value, log, time));
+        v1.MapGet("/workspaces/{key}/ports", (string key, ISandboxRunner runner, CancellationToken aborted) =>
+            ListPorts(key, runner, log, aborted));
+        v1.MapGet("/workspaces/{key}/tcp/{port:int}", (string key, int port, HttpContext http, ISandboxRunner runner, CancellationToken aborted) =>
+            OpenTcp(key, port, http, runner, log, aborted));
     }
 
     /// <summary>
@@ -656,6 +662,105 @@ static class SandboxApi
     {
         log.LogWarning("{Operation} in {Workspace} refused: the machines' memory is used up", operation, key);
         return Problem(StatusCodes.Status409Conflict, ex.Message);
+    }
+
+    private static async Task<IResult> ListPorts(string key, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest("A scratch workspace cannot be previewed.");
+        try
+        {
+            return TypedResults.Ok(await runner.ListPortsAsync(key, aborted));
+        }
+        catch (Exception ex)
+        {
+            return Failed("List ports", key, ex, log, aborted);
+        }
+    }
+
+    private static async Task<IResult> OpenTcp(string key, int port, HttpContext http, ISandboxRunner runner, ILogger log, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest("A scratch workspace cannot be previewed.");
+        if (!PreviewPort.IsAllowed(port)) return BadRequest("That port cannot be previewed.");
+        if (!http.WebSockets.IsWebSocketRequest) return BadRequest("A WebSocket request is required.");
+
+        Stream upstream;
+        try
+        {
+            upstream = await runner.OpenTcpAsync(key, port, aborted);
+        }
+        catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+        {
+            return Results.Empty;
+        }
+        catch (SandboxTcpConnectException ex)
+        {
+            return Problem(StatusCodes.Status502BadGateway, ex.Message);
+        }
+        catch (Exception ex)
+        {
+            log.LogError("Tcp tunnel in {Workspace}:{Port} failed: {ExceptionType}", key, port, ex.GetType().Name);
+            return Problem(StatusCodes.Status500InternalServerError, CouldNotRun);
+        }
+
+        await using (upstream)
+        using (var ws = await http.WebSockets.AcceptWebSocketAsync())
+        {
+            await BridgeWebSocketAsync(ws, upstream, aborted);
+        }
+        return Results.Empty;
+    }
+
+    private static async Task BridgeWebSocketAsync(WebSocket ws, Stream upstream, CancellationToken aborted)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(aborted);
+
+        async Task FromWebSocket()
+        {
+            var buf = new byte[16 * 1024];
+            try
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var res = await ws.ReceiveAsync(buf, cts.Token);
+                    if (res.MessageType == WebSocketMessageType.Close)
+                    {
+                        if (upstream is NetworkStream ns)
+                        {
+                            try { ns.Socket.Shutdown(SocketShutdown.Send); }
+                            catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+                        }
+                        break;
+                    }
+                    if (res.Count > 0)
+                        await upstream.WriteAsync(buf.AsMemory(0, res.Count), cts.Token);
+                }
+            }
+            catch (Exception e) when (e is WebSocketException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+            {
+                await cts.CancelAsync();
+            }
+        }
+
+        async Task FromUpstream()
+        {
+            var buf = new byte[16 * 1024];
+            try
+            {
+                int n;
+                while ((n = await upstream.ReadAsync(buf, cts.Token)) > 0)
+                    await ws.SendAsync(buf.AsMemory(0, n), WebSocketMessageType.Binary, endOfMessage: true, cts.Token);
+                if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                    await ws.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", cts.Token);
+            }
+            catch (Exception e) when (e is WebSocketException or IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+            {
+                await cts.CancelAsync();
+            }
+        }
+
+        await Task.WhenAll(FromWebSocket(), FromUpstream());
     }
 
     private static IResult BadKey() => BadRequest("That is not a workspace key.");

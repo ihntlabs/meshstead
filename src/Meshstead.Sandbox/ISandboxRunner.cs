@@ -48,6 +48,10 @@ public interface ISandboxRunner
     Task DeleteWorkspaceAsync(string workspace, CancellationToken ct);
     /// <summary>Removes the named checkpoints from the workspace's checkpoint volume. A checkpoint or volume that is not there is not an error.</summary>
     Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct);
+    /// <summary>Lists TCP ports listening inside an already-running workspace machine; returns empty with <c>Running: false</c> without waking stopped machines.</summary>
+    Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct);
+    /// <summary>Opens a raw bidirectional TCP stream into an already-running workspace machine's loopback port.</summary>
+    Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct);
 }
 
 /// <summary>

@@ -12,3 +12,8 @@
 {$MESHSTEAD_DOMAIN} {
 	reverse_proxy core:8080
 }
+
+# Optional single-host live workspace preview (set MESHSTEAD_PREVIEW_URL=https://preview.example.org in deploy/.env):
+# preview.example.org {
+# 	reverse_proxy core:8080
+# }

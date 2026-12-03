@@ -201,6 +201,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/checkpoints"] = Audience.Member,
         ["GET /api/threads/{threadId}/download"] = Audience.Member,
         ["GET /api/threads/{threadId}/files"] = Audience.Member,
+        ["GET /api/threads/{threadId}/previews"] = Audience.Member,
         ["GET /api/threads/{threadId}/loss"] = Audience.Member,
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
         ["GET /api/threads/{threadId}/turns/running"] = Audience.Member,
@@ -208,9 +209,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/remembered"] = Audience.Member,
         // The workspace panel (Meshstead.Web/Chat): the fallback policy, and each loader's member gate answers only for a
         // caller in the thread's room; the reference and the taint re-checks refuse as 404 inside the loader.
+        ["GET /api/preview/config"] = Audience.Member,
         ["GET /api/threads/{threadId}/workspaces"] = Audience.Member,
         ["GET /api/threads/{threadId}/workspaces/{reference}/file"] = Audience.Member,
         ["GET /api/threads/{threadId}/workspaces/{reference}/files"] = Audience.Member,
+        ["GET /api/threads/{threadId}/workspaces/{reference}/ports"] = Audience.Member,
+        ["POST /api/threads/{threadId}/preview"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/record"] = Audience.Member,
         ["PUT /api/threads/{threadId}/yolo"] = Audience.Member,

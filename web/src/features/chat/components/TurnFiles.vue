@@ -1,16 +1,21 @@
 <script setup lang="ts">
+import { ExternalLink, Globe } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { artifactUrl } from '../api'
-import type { FilePartData, TurnPart } from '../types'
+import type { FilePartData, PreviewPartData, PreviewTarget, TurnPart } from '../types'
 import { Button } from '@/shared/ui/button'
 import FileTextPreview from './FileTextPreview.vue'
 import ImageViewer from './ImageViewer.vue'
 
 /**
- * The files a turn shared, drawn under its answer. A well-formed version 1 file part draws by its
+ * The files a turn shared, drawn under its answer. A well-formed version 1 file or preview part draws by its
  * display kind; anything else is the part's own summary (the versioning fallback).
  */
-const props = defineProps<{ threadId: string; parts: TurnPart[] }>()
+const props = withDefaults(defineProps<{ threadId: string; parts: TurnPart[]; previewEnabled?: boolean }>(), {
+  previewEnabled: false,
+})
+
+const emit = defineEmits<{ openPreview: [target: PreviewTarget, newTab: boolean] }>()
 
 /** The file part's data: kind `file`, version 1, every field present. Null for anything else. */
 function fileData(part: TurnPart): FilePartData | null {
@@ -38,6 +43,26 @@ function fileData(part: TurnPart): FilePartData | null {
   return d as unknown as FilePartData
 }
 
+/** The preview part's data: kind `preview`, version 1. Null for anything else. */
+function previewData(part: TurnPart): PreviewPartData | null {
+  const inner = part.part
+  if (inner.kind !== 'preview' || inner.kindVersion !== 1 || typeof inner.data !== 'object' || inner.data === null) return null
+  const d = inner.data as Record<string, unknown>
+  if (
+    typeof d.agent !== 'string' || !d.agent ||
+    typeof d.port !== 'number' || !Number.isInteger(d.port) || d.port < 1 || d.port > 65535 || d.port === 3128 ||
+    typeof d.path !== 'string' || !d.path.startsWith('/') ||
+    typeof d.title !== 'string' || !d.title
+  ) {
+    return null
+  }
+  return d as unknown as PreviewPartData
+}
+
+function openPreviewCard(data: PreviewPartData, newTab: boolean) {
+  emit('openPreview', { agent: data.agent, port: data.port, path: data.path, title: data.title }, newTab)
+}
+
 /** A file's size in the words a person uses (the C# FileSizes.Text): bytes, whole KB, or MB with one decimal. */
 function fileSize(bytes: number): string {
   if (bytes < 1_024) return `${bytes} bytes`
@@ -47,10 +72,13 @@ function fileSize(bytes: number): string {
 
 type Item =
   | { key: string; view: 'summary'; summary: string }
+  | { key: string; view: 'preview'; data: PreviewPartData }
   | { key: string; view: FilePartData['display']; data: FilePartData }
 
 const items = computed<Item[]>(() =>
   props.parts.map((p) => {
+    const pv = previewData(p)
+    if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
     const data = fileData(p)
     return data ? { key: p.part.partId, view: data.display, data } : { key: p.part.partId, view: 'summary' as const, summary: p.part.summary }
   }),
@@ -100,6 +128,34 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
         <span class="text-xs text-muted-foreground tabular-nums">{{ fileSize(item.data.size) }}</span>
         <span class="text-xs text-muted-foreground">{{ item.data.provenance.label }}</span>
         <a :href="artifactUrl(threadId, item.data.artifactId)" :download="item.data.title" class="text-sm font-medium underline underline-offset-2">Download</a>
+      </div>
+      <div
+        v-else-if="item.view === 'preview'"
+        data-preview-card
+        class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2.5 text-card-foreground"
+      >
+        <div class="flex min-w-0 items-center gap-2">
+          <Globe class="size-4 shrink-0 text-primary" />
+          <div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+            <span class="truncate text-sm font-medium">{{ item.data.title }}</span>
+            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">:{{ item.data.port }}{{ item.data.path !== '/' ? item.data.path : '' }}</span>
+          </div>
+        </div>
+        <div class="flex shrink-0 items-center gap-1">
+          <Button v-if="previewEnabled" variant="outline" size="sm" data-open-preview @click="openPreviewCard(item.data, false)">Preview</Button>
+          <Button
+            v-if="previewEnabled"
+            variant="ghost"
+            size="icon"
+            class="size-8"
+            aria-label="Open preview in new tab"
+            data-open-preview-tab
+            @click="openPreviewCard(item.data, true)"
+          >
+            <ExternalLink class="size-3.5" />
+          </Button>
+          <span v-else class="text-xs text-muted-foreground">Preview off</span>
+        </div>
       </div>
       <p v-else-if="item.view === 'summary'" class="text-sm text-muted-foreground break-words">{{ item.summary }}</p>
     </template>

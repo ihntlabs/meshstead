@@ -41,6 +41,16 @@ public sealed class MachineCannotStartException(string message, Exception? inner
 /// </summary>
 public sealed class MachineExecRefusedException(string message, Exception? inner = null) : Exception(message, inner);
 
+/// <summary>The guest agent could not connect to the requested loopback TCP port (or the machine is not running).</summary>
+public sealed class SandboxTcpConnectException(string message, Exception? inner = null) : IOException(message, inner);
+
+/// <summary>Optional capability for machine backends that can open a direct TCP tunnel into a running workspace machine.</summary>
+public interface ITcpTunnelBackend
+{
+    bool TryGetRunningId(string key, out string id);
+    Task<Stream> ConnectTcpAsync(string id, int port, CancellationToken ct);
+}
+
 /// <summary>What an exec is for, which decides what it is given besides its user and its argv.</summary>
 public enum ExecKind
 {

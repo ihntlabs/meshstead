@@ -9,9 +9,9 @@ namespace Meshstead.GuestProtocol;
 /// <list type="bullet">
 /// <item>Host to guest: <see cref="Hello"/> (the boot's secret; the first of a boot binds the agent), <see cref="Auth"/> (the
 /// secret: the first frame of every later connection), <see cref="Exec"/> (JSON, <see cref="ExecRequest"/>), <see cref="Stdin"/>,
-/// <see cref="StdinEnd"/>.</item>
+/// <see cref="StdinEnd"/>, <see cref="TcpConnect"/> (2-byte big-endian port).</item>
 /// <item>Guest to host: <see cref="Hello"/> (the reply: <see cref="GuestHello"/>), <see cref="Stdout"/>, <see cref="Stderr"/>,
-/// <see cref="Exit"/> (an int), <see cref="Error"/> (an int, <see cref="GuestError"/>).</item>
+/// <see cref="Exit"/> (an int), <see cref="Error"/> (an int, <see cref="GuestError"/>), <see cref="TcpConnected"/>.</item>
 /// </list>
 /// </summary>
 public enum FrameType : byte
@@ -25,6 +25,8 @@ public enum FrameType : byte
     Stderr = 7,
     Exit = 8,
     Error = 9,
+    TcpConnect = 10,
+    TcpConnected = 11,
 }
 
 /// <summary>Who sent a frame: each side accepts only the other side's frames, each within its limit.</summary>
@@ -39,6 +41,10 @@ public enum GuestError
     BadRequest = 2,
     /// <summary>The command could not be started.</summary>
     StartFailed = 3,
+    /// <summary>The guest could not connect to the requested loopback TCP port.</summary>
+    ConnectFailed = 4,
+    /// <summary>The requested TCP port is reserved and cannot be tunnelled.</summary>
+    PortRefused = 5,
 }
 
 /// <summary>Whether the guest could mount its workspace disk (<c>/dev/vdb</c>). An unmountable one is reported, never repaired.</summary>
@@ -89,11 +95,13 @@ public static class FrameCodec
         (Sender.Host, FrameType.Exec) => (2, GuestLimits.ExecBytes),
         (Sender.Host, FrameType.Stdin) => (1, GuestLimits.StdinBytes),
         (Sender.Host, FrameType.StdinEnd) => (0, 0),
+        (Sender.Host, FrameType.TcpConnect) => (2, 2),
         (Sender.Guest, FrameType.Hello) => (GuestHello.Bytes, GuestHello.Bytes),
         (Sender.Guest, FrameType.Stdout) => (1, GuestLimits.OutputBytes),
         (Sender.Guest, FrameType.Stderr) => (1, GuestLimits.OutputBytes),
         (Sender.Guest, FrameType.Exit) => (4, 4),
         (Sender.Guest, FrameType.Error) => (4, 4),
+        (Sender.Guest, FrameType.TcpConnected) => (0, 0),
         _ => null,
     };
 
@@ -139,6 +147,17 @@ public static class FrameCodec
         BinaryPrimitives.WriteInt32BigEndian(bytes, value);
         return bytes;
     }
+
+    /// <summary>The payload of a <see cref="FrameType.TcpConnect"/> frame.</summary>
+    public static byte[] Port(ushort port)
+    {
+        var bytes = new byte[2];
+        BinaryPrimitives.WriteUInt16BigEndian(bytes, port);
+        return bytes;
+    }
+
+    /// <summary>Reads the TCP port from a <see cref="FrameType.TcpConnect"/> payload.</summary>
+    public static ushort ReadPort(ReadOnlySpan<byte> payload) => BinaryPrimitives.ReadUInt16BigEndian(payload);
 
     private static string Name(Sender s) => s == Sender.Host ? "host" : "guest";
 }

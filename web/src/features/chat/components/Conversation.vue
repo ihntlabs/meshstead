@@ -23,7 +23,9 @@ import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-const emit = defineEmits<{ send: [text: string]; checkpointsChanged: [] }>()
+import type { PreviewTarget } from '../types'
+
+const emit = defineEmits<{ send: [text: string]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
 const scroller = ref<HTMLElement | null>(null)
@@ -220,7 +222,13 @@ watch(
               />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
-              <TurnFiles v-else-if="row.item.kind === 'files'" :thread-id="chat.currentThreadId ?? ''" :parts="row.item.parts" />
+              <TurnFiles
+                v-else-if="row.item.kind === 'files'"
+                :thread-id="chat.currentThreadId ?? ''"
+                :parts="row.item.parts"
+                :preview-enabled="chat.previewConfig.enabled"
+                @open-preview="(target, newTab) => emit('openPreview', target, newTab)"
+              />
             </div>
           </template>
         </template>

@@ -138,6 +138,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
             x.UseSetting("Meshstead:Secrets:KeyDir", KeyDir);
             x.UseSetting("Meshstead:Artifacts:Root", ArtifactsRoot);
             x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
+            x.UseSetting("Meshstead:Preview:PublicUrl", "https://*.preview.meshstead.test");
             x.UseSetting("Meshstead:Tools:WebFetch:AllowHosts:0", AllowedLanHost);
             x.UseSetting("Meshstead:Sandbox:Url", "http://sandbox.test");
             x.UseSetting("Meshstead:Sandbox:Token", "test-sandbox-token-0123456789abcdef");
@@ -267,6 +268,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         GitHubApi.Reset();
         Search.Reset();
         Sandbox.Reset();
+        Host.Services.GetRequiredService<Meshstead.Web.Preview.PreviewSessionStore>().Clear();
         ListGate.Disarm();
         RoomGate.Disarm();
         SkillGate.Disarm();

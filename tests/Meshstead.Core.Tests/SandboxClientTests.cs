@@ -523,6 +523,8 @@ public class SandboxClientTests
         [nameof(ISandboxClient.StopAsync)] = (c, w) => c.StopAsync(w, default),
         [nameof(ISandboxClient.DeleteWorkspaceAsync)] = (c, w) => c.DeleteWorkspaceAsync(w, default),
         [nameof(ISandboxClient.DeleteCheckpointsAsync)] = (c, w) => c.DeleteCheckpointsAsync(w, [CheckpointId.ForTurn(Guid.NewGuid())], default),
+        [nameof(ISandboxClient.ListPortsAsync)] = (c, w) => c.ListPortsAsync(w, default),
+        [nameof(ISandboxClient.OpenTcpAsync)] = (c, w) => c.OpenTcpAsync(w, 5173, default),
     };
 
     /// <summary>Row 4: a lookup that throws sends nothing: no request reaches the stub, and the error is the table's sentence, not the store's.</summary>

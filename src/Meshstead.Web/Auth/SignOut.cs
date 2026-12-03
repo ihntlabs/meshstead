@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Meshstead.Identity;
+using Meshstead.Web.Preview;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Auth;
@@ -13,5 +14,10 @@ public static class SignOutEndpoint
     /// </summary>
     [AllowAnonymous]
     [WolverinePost("/api/auth/signout")]
-    public static Task Post(SignInManager<MeshsteadUser> signIn) => signIn.SignOutAsync();
+    public static async Task Post(SignInManager<MeshsteadUser> signIn, PreviewSessionStore previews)
+    {
+        if (signIn.Context.User.GetPersonId() is { } person)
+            previews.RevokeForPerson(person.Value);
+        await signIn.SignOutAsync();
+    }
 }

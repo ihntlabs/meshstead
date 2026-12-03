@@ -68,6 +68,11 @@ public static class ToolOutputChecks
                 if (await SkillChangePartAsync(change, services, ct) is { } notice) parts.Add(notice);
                 continue;
             }
+            if (output is PreviewOutput preview && tool.Name == WorkspacePreviewTool.Name)
+            {
+                if (PreviewPart(preview) is { } pv) parts.Add(pv);
+                continue;
+            }
             if (output is not FileOutput file)
             {
                 notes.Add(UnknownKind);
@@ -134,6 +139,18 @@ public static class ToolOutputChecks
         if (await services.GetRequiredService<SkillStore>().ChangeAsync(change.ChangeId, ct) is not { } version) return null;
         return new PartOutput("sc-" + version.Id.ToString("N"), TurnPartKinds.SkillChange, TurnPartKinds.SkillChangeVersion,
             SkillChangePartData.Summary(version.Kind, version.Name), SkillChangePartData.Of(version).ToJson());
+    }
+
+    private static PartOutput? PreviewPart(PreviewOutput preview)
+    {
+        if (string.IsNullOrWhiteSpace(preview.Agent)
+            || !PreviewPartData.IsAllowedPort(preview.Port)
+            || !PreviewPartData.TryNormalizePath(preview.Path, out var path))
+            return null;
+        var title = PreviewPartData.CleanTitle(preview.Title, preview.Port);
+        var data = new PreviewPartData(preview.Agent.Trim(), preview.Port, path, title);
+        return new PartOutput("pv-" + Guid.NewGuid().ToString("N")[..12], TurnPartKinds.Preview, TurnPartKinds.PreviewVersion,
+            data.Summary(), data.ToJson());
     }
 
     /// <summary>

@@ -111,6 +111,23 @@ sealed class WorkspaceMachines(IMachineBackend backend, SandboxSettings settings
     public Task<string> EnsureAsync(string workspace, CancellationToken ct) => UseAsync(workspace, id => Task.FromResult(id), ct);
 
     /// <summary>
+    /// Checks whether <paramref name="workspace"/> currently has a running machine capable of TCP tunnelling, without booting a
+    /// stopped machine. When running, updates its last-use timestamp so <see cref="IdleReaper"/> keeps it warm while active preview
+    /// traffic flows without holding <c>InFlight</c> across long-lived tunnels.
+    /// </summary>
+    public bool TryTouchRunning(string workspace, out string id)
+    {
+        if (backend is ITcpTunnelBackend tcp && tcp.TryGetRunningId(workspace, out id))
+        {
+            var w = For(workspace);
+            lock (w) w.LastUse = time.GetUtcNow();
+            return true;
+        }
+        id = "";
+        return false;
+    }
+
+    /// <summary>
     /// For a checkpoint. From the moment it is called it holds new commands out (so a stream of new commands cannot
     /// starve it), waits at most <paramref name="wait"/> for the commands already in flight, then runs
     /// <paramref name="work"/> with whether they had all ended. Commands held out start when it returns. Exclusives and

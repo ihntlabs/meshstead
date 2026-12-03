@@ -1327,13 +1327,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_7()
+    public async Task status_reports_protocol_8()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(7);
+        status!.Protocol.ShouldBe(8);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -1960,6 +1960,80 @@ public class SandboxApiTests
                 logs._entries.Enqueue($"{logLevel} {category}: {formatter(state, exception)}");
                 if (exception is not null) logs._entries.Enqueue($"{logLevel} {category} exception: {exception}");
             }
+        }
+    }
+
+    // ---- live preview ports & tcp tunnel ---------------------------------------------------------------------
+
+    [Fact]
+    public async Task preview_ports_and_tcp_tunnel_require_auth_and_validate_inputs()
+    {
+        var runner = new FakeRunner { Ports = new ListeningPorts([5173], true) };
+        await using var host = await Start(runner);
+        var scratch = WorkspaceKey.ForScratch(Guid.NewGuid());
+
+        (await Client(host, null).GetAsync($"/v1/workspaces/{Key}/ports")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        (await Client(host, null).GetAsync($"/v1/workspaces/{Key}/tcp/5173")).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        (await Client(host).GetAsync($"/v1/workspaces/{scratch}/ports")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/tcp/3128")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/tcp/0")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        // Non-WebSocket GET to /tcp/{port} is rejected cleanly.
+        (await Client(host).GetAsync($"/v1/workspaces/{Key}/tcp/5173")).StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var ok = await Client(host).GetFromJsonAsync<ListeningPorts>($"/v1/workspaces/{Key}/ports");
+        ok.ShouldNotBeNull();
+        ok.Running.ShouldBeTrue();
+        ok.Ports.ShouldBe([5173]);
+    }
+
+    [Fact]
+    public async Task tcp_tunnel_bridges_websocket_to_upstream_stream_and_maps_closed_port_to_502()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var wsClient = host.Server.CreateWebSocketClient();
+        wsClient.ConfigureRequest = r => r.Headers.Authorization = $"Bearer {Token}";
+
+        // Closed port -> 502 before accepting WebSocket.
+        var closedEx = await Should.ThrowAsync<InvalidOperationException>(
+            () => wsClient.ConnectAsync(new Uri(host.Server.BaseAddress, $"v1/workspaces/{Key}/tcp/5173"), default));
+        closedEx.Message.ShouldContain("502");
+
+        // Open upstream stream pair: echo server on other end of OS socket pair.
+        var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var upstreamPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var serverTask = Task.Run(async () =>
+        {
+            using var accepted = await listener.AcceptTcpClientAsync();
+            await using var ns = accepted.GetStream();
+            var buf = new byte[64];
+            var n = await ns.ReadAsync(buf);
+            await ns.WriteAsync(buf.AsMemory(0, n));
+        });
+
+        runner.OnOpenTcp = async (_, port, ct) =>
+        {
+            port.ShouldBe(5173);
+            var client = new System.Net.Sockets.TcpClient();
+            await client.ConnectAsync(IPAddress.Loopback, upstreamPort, ct);
+            return client.GetStream();
+        };
+
+        try
+        {
+            using var ws = await wsClient.ConnectAsync(new Uri(host.Server.BaseAddress, $"v1/workspaces/{Key}/tcp/5173"), default);
+            var payload = "hello-tunnel"u8.ToArray();
+            await ws.SendAsync(payload, System.Net.WebSockets.WebSocketMessageType.Binary, true, default);
+            var recv = new byte[64];
+            var res = await ws.ReceiveAsync(recv, default);
+            Encoding.UTF8.GetString(recv, 0, res.Count).ShouldBe("hello-tunnel");
+            await serverTask;
+        }
+        finally
+        {
+            listener.Stop();
         }
     }
 }

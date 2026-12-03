@@ -57,6 +57,13 @@ export type TurnFailedEvent = { turnId: string; message: string; detail?: string
 export type FileProvenance = { class: string; by: string; tool: string | null; label: string }
 /** A file part's data: the file itself and how it is drawn, versioned by kind 1. */
 export type FilePartData = { artifactId: string; title: string; mediaType: string; size: number; sha256: string; display: 'image' | 'text' | 'download'; source: boolean; provenance: FileProvenance }
+/** A live workspace web preview part's data (`kind: 'preview'`, `kindVersion: 1`). */
+export type PreviewPartData = { agent: string; port: number; path: string; title: string }
+export type PreviewConfig = { enabled: boolean; wildcard: boolean }
+export type WorkspacePorts = { ports: number[]; running: boolean }
+export type OpenPreviewRequest = { reference?: string; agent?: string; port: number; path?: string }
+export type OpenPreviewResponse = { url: string; port: number; path: string }
+export type PreviewTarget = { reference?: string; agent?: string; port: number; path: string; title: string }
 /** A part of a turn as the chat draws it: its place in the thread and its content (see `FilePartData` for kind `file`). */
 export type TurnPart = { threadId: string; turnId: string; seq: number; at: string; part: { partId: string; kind: string; kindVersion: number; callId: string | null; summary: string; data: unknown } }
 

@@ -83,4 +83,4 @@ LABEL meshstead.guest-root="1"
 LABEL meshstead.guest-compose="1"
 # The guest protocol this image's agent speaks (GuestWire.Version in src/Meshstead.GuestProtocol): build-images.sh copies the labels into
 # root.json, where the doctor reads it (check 5) and compares it with the probe boot's Hello (check 7). A test pins it to GuestWire.Version.
-LABEL meshstead.guest-protocol="1"
+LABEL meshstead.guest-protocol="2"
