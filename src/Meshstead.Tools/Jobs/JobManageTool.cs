@@ -274,6 +274,7 @@ public sealed partial class JobManageTool : ITool
                 // Plain before and after: adding a check is the one way an update widens what a job can do, and it is carded.
                 var behaviorChanged = d.Instruction != job.Instruction || !JobCard.SameCheck(d.Check, job.Check);
                 var yoloReset = behaviorChanged && job.Yolo;
+                var secretsReset = behaviorChanged && job.Secrets.Count > 0;
                 var plain = facts.Clean && job.Check is null && d.Check is null;
                 var card = plain ? null : JobCard.Update(job, d.Name, d.Schedule, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check);
                 var next = JobTimes.Next(d.Schedule, zone, now);
@@ -285,10 +286,12 @@ public sealed partial class JobManageTool : ITool
                 job.Check = d.Check;
                 job.NextRunAt = next;
                 if (yoloReset) job.Yolo = false;
+                if (secretsReset) job.Secrets.Clear();
                 var done = job.State == JobState.Paused
                     ? $"The job {d.Name} is changed. It stays paused until it's resumed."
                     : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
                 if (yoloReset) done += " Yolo mode was turned off because the job's instruction or check changed.";
+                if (secretsReset) done += " Granted secrets were cleared because the job's instruction or check changed.";
                 return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone, d.Instruction) : done);
             }
             case "pause":

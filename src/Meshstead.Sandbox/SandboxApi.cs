@@ -34,6 +34,8 @@ static class SandboxApi
     public const string ScratchTakesNoMachineHeader = "A scratch workspace takes no " + MachineHeader.Name + " header.";
     /// <summary>The answer to Git transport descriptors on a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>): no descriptor, no broker.</summary>
     public const string ScratchTakesNoGitTransports = "A scratch workspace takes no Git transports.";
+    /// <summary>The answer to secret environment variables on a scratch workspace (<see cref="WorkspaceKey.ForScratch"/>).</summary>
+    public const string ScratchTakesNoSecrets = "A scratch workspace takes no secrets.";
 
     /// <summary>A write's stdout and stderr are only mkdir's and cat's complaints.</summary>
     private const int WriteOutputBytes = 64 * 1024;
@@ -171,13 +173,14 @@ static class SandboxApi
         // The run's Git transports are non-secret descriptors, validated before the runner: the command's environment is the
         // fixed text their canonical kind/host pairs make (<see cref="Git.GitEnvironment"/>), never anything the request shaped.
         // A scratch run names no machine and has no network socket: a descriptor has nothing to attach to there.
-        IReadOnlyList<string>? gitEnvironment = null;
+        List<string>? extraEnvironment = null;
         if (request.GitTransports is { Count: > 0 })
         {
             if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoGitTransports);
             try
             {
-                gitEnvironment = Git.GitEnvironment.For(request.GitTransports);
+                if (Git.GitEnvironment.For(request.GitTransports) is { } gitEnv)
+                    (extraEnvironment ??= []).AddRange(gitEnv);
             }
             catch (ArgumentException ex)
             {
@@ -185,12 +188,20 @@ static class SandboxApi
             }
         }
 
+        if (request.SecretEnvironment is { Count: > 0 } secretEnv)
+        {
+            if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoSecrets);
+            if (!TryFormatSecretEnvironment(secretEnv, out var formattedSecrets, out var secretError))
+                return BadRequest(secretError!);
+            (extraEnvironment ??= []).AddRange(formattedSecrets);
+        }
+
         // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
         // core gives up on stops its command. No startup files: Debian's /etc/profile resets PATH for every user but root,
         // which drops the image's /workspace tool folders, and a profile in /workspace would be the agent's own code.
         var spec = new RunSpec(key, ["bash", "--noprofile", "--norc", "-c", request.Command], request.Stdin,
             TimeSpan.FromSeconds(request.TimeoutSeconds), SandboxLimits.MaxOutputBytes, request.Checkpoint,
-            request.CommandSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null, gitEnvironment);
+            request.CommandSeconds is { } limit ? TimeSpan.FromSeconds(limit) : null, extraEnvironment);
         RunResult result;
         try
         {
@@ -762,6 +773,53 @@ static class SandboxApi
 
         await Task.WhenAll(FromWebSocket(), FromUpstream());
     }
+
+    private static bool TryFormatSecretEnvironment(IReadOnlyDictionary<string, string> env, out List<string> formatted, out string? error)
+    {
+        formatted = [];
+        error = null;
+        if (env.Count > SandboxLimits.MaxSecretEnvVars)
+        {
+            error = $"At most {SandboxLimits.MaxSecretEnvVars} secret environment variables can be injected per run.";
+            return false;
+        }
+        foreach (var (key, value) in env)
+        {
+            if (string.IsNullOrEmpty(key) || key.Length is < 2 or > 64 || !char.IsAsciiLetterUpper(key[0])
+                || !key.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c) || c == '_')
+                || IsReservedSecretEnvVar(key))
+            {
+                error = $"Secret environment variable \"{key}\" is not allowed.";
+                return false;
+            }
+            if (value is null || value.Contains('\0', StringComparison.Ordinal))
+            {
+                error = $"Secret environment variable \"{key}\" has an invalid value.";
+                return false;
+            }
+            if (Bytes(value) > SandboxLimits.MaxSecretValueBytes)
+            {
+                error = $"Secret environment variable \"{key}\" exceeds {SandboxLimits.MaxSecretValueBytes} bytes.";
+                return false;
+            }
+            formatted.Add($"{key}={value}");
+        }
+        return true;
+    }
+
+    private static bool IsReservedSecretEnvVar(string key) =>
+        key is "PATH" or "HOME" or "USER" or "LOGNAME" or "SHELL" or "PWD" or "OLDPWD"
+            or "TMPDIR" or "TERM" or "LANG" or "NODE_OPTIONS" or "NODE_PATH"
+            or "BASH_ENV" or "ENV" or "IFS" or "CDPATH"
+            or "HTTP_PROXY" or "HTTPS_PROXY" or "ALL_PROXY" or "NO_PROXY"
+        || key.StartsWith("LC_", StringComparison.Ordinal)
+        || key.StartsWith("LD_", StringComparison.Ordinal)
+        || key.StartsWith("GIT_", StringComparison.Ordinal)
+        || key.StartsWith("MESHSTEAD_", StringComparison.Ordinal)
+        || key.StartsWith("PYTHON", StringComparison.Ordinal)
+        || key.StartsWith("SSH_", StringComparison.Ordinal)
+        || key.StartsWith("SSL_", StringComparison.Ordinal)
+        || key.StartsWith("CURL_", StringComparison.Ordinal);
 
     private static IResult BadKey() => BadRequest("That is not a workspace key.");
     private static IResult BadCheckpoint() => BadRequest("That is not a checkpoint id.");

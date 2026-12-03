@@ -1,0 +1,201 @@
+using Marten;
+using Meshstead.Connections;
+using Wolverine.Marten;
+
+namespace Meshstead.Secrets;
+
+/// <summary>
+/// Persists and unseals a person's saved <see cref="UserSecret"/> entries in Marten using <see cref="SecretBox"/> and
+/// <see cref="SecretBlob"/>. Values are bound to the secret's org, owner, id, kind, normalized name, and optional username so a blob
+/// cannot be swapped across records or people.
+/// </summary>
+public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
+{
+    public const string UniqueIndex = "user_secret_org_owner_name";
+
+    public static SecretBinding BindOf(UserSecret s) =>
+        new(s.OrgId, s.Owner, s.Id, $"user-secret:{UserSecretRules.ToWireKind(s.Kind)}", s.Name,
+            string.IsNullOrEmpty(s.Username) ? [] : [s.Username]);
+
+    public async Task<IReadOnlyList<UserSecret>> ListAsync(OrgId org, PersonId owner, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var all = await q.Query<UserSecret>()
+            .Where(s => s.OrgId == org.Value && s.Owner == owner.Value)
+            .ToListAsync(ct);
+        return [.. all.OrderBy(s => s.Name, StringComparer.Ordinal)];
+    }
+
+    public async Task<UserSecret?> FindAsync(OrgId org, PersonId owner, string name, CancellationToken ct)
+    {
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out _)) return null;
+        await using var q = store.QuerySession();
+        return await q.Query<UserSecret>()
+            .Where(s => s.OrgId == org.Value && s.Owner == owner.Value && s.Name == normalized)
+            .SingleOrDefaultAsync(ct);
+    }
+
+    public async Task<UserSecret> SaveAsync(
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
+            throw new ArgumentException(nameError, nameof(name));
+        var desc = (description ?? "").Trim();
+        var user = kind == UserSecretKind.Login ? (username ?? "").Trim() : null;
+        if (kind == UserSecretKind.Login && string.IsNullOrEmpty(user))
+            throw new ArgumentException("A username is required for login credentials.", nameof(username));
+
+        await using var session = store.LightweightSession();
+        var existing = await session.Query<UserSecret>()
+            .Where(s => s.OrgId == org.Value && s.Owner == owner.Value && s.Name == normalized)
+            .SingleOrDefaultAsync(ct);
+
+        if (existing is null)
+        {
+            var count = await session.Query<UserSecret>()
+                .CountAsync(s => s.OrgId == org.Value && s.Owner == owner.Value, ct);
+            if (count >= UserSecretRules.MaxPerPerson)
+                throw new InvalidOperationException($"At most {UserSecretRules.MaxPerPerson} saved secrets are allowed per person.");
+        }
+
+        string plainValue;
+        if (!string.IsNullOrEmpty(value))
+        {
+            plainValue = value;
+        }
+        else if (existing is not null)
+        {
+            var oldBlob = await session.LoadAsync<SecretBlob>(existing.SecretBlobId, ct);
+            if (oldBlob is null || !SecretBox.TryOpen(oldBlob.ToSealed(), BindOf(existing), key, out var kept))
+                throw new InvalidOperationException("The existing secret value could not be read; enter a new value to overwrite it.");
+            plainValue = kept;
+        }
+        else
+        {
+            throw new ArgumentException("A secret value is required.", nameof(value));
+        }
+
+        var next = new UserSecret
+        {
+            Id = existing?.Id ?? Guid.NewGuid(),
+            OrgId = org.Value,
+            Owner = owner.Value,
+            Name = normalized,
+            Kind = kind,
+            Description = desc,
+            Username = user,
+            SecretBlobId = Guid.NewGuid(),
+            UpdatedAt = now,
+        };
+        var sealedSecret = SecretBox.Seal(plainValue, BindOf(next), key);
+        var blob = new SecretBlob
+        {
+            Id = next.SecretBlobId,
+            OrgId = next.OrgId,
+            Owner = next.Owner,
+            CreatedAt = now,
+            WrapNonce = sealedSecret.WrapNonce,
+            WrappedDek = sealedSecret.WrappedDek,
+            PayloadNonce = sealedSecret.PayloadNonce,
+            Payload = sealedSecret.Payload,
+        };
+
+        if (existing is not null)
+        {
+            session.Delete(existing);
+            session.Delete<SecretBlob>(existing.SecretBlobId);
+        }
+        session.Insert(blob);
+        session.Insert(next);
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception e) when (StoreRaces.IsUniqueViolationOn(e, UniqueIndex))
+        {
+            throw new UserSecretRaceException(e);
+        }
+        return next;
+    }
+
+    public async Task<bool> DeleteAsync(OrgId org, PersonId owner, string name, CancellationToken ct)
+    {
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out _)) return false;
+        await using var session = store.LightweightSession();
+        var existing = await session.Query<UserSecret>()
+            .Where(s => s.OrgId == org.Value && s.Owner == owner.Value && s.Name == normalized)
+            .SingleOrDefaultAsync(ct);
+        if (existing is null) return false;
+        session.Delete(existing);
+        session.Delete<SecretBlob>(existing.SecretBlobId);
+        await session.SaveChangesAsync(ct);
+        return true;
+    }
+
+    /// <summary>Resolves and unseals the requested secret names for a single private command execution.</summary>
+    public async Task<(IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> RawSecrets, string? MissingName)>
+        ResolveEnvironmentAsync(OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)
+    {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal);
+        var raw = new List<string>();
+        if (names.Count == 0) return (env, raw, null);
+        if (!key.Present) return (env, raw, names[0]);
+
+        await using var q = store.QuerySession();
+        var docs = await q.Query<UserSecret>()
+            .Where(s => s.OrgId == org.Value && s.Owner == owner.Value)
+            .ToListAsync(ct);
+        var byName = docs.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
+
+        var selected = new List<UserSecret>(names.Count);
+        foreach (var requested in names)
+        {
+            if (!byName.TryGetValue(requested, out var doc))
+                return (new Dictionary<string, string>(StringComparer.Ordinal), [], requested);
+            selected.Add(doc);
+        }
+
+        var blobIds = selected.Select(s => s.SecretBlobId).Distinct().ToList();
+        var blobs = (await q.LoadManyAsync<SecretBlob>(ct, blobIds)).ToDictionary(b => b.Id);
+
+        foreach (var s in selected)
+        {
+            if (!blobs.TryGetValue(s.SecretBlobId, out var blob) || !SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
+                return (new Dictionary<string, string>(StringComparer.Ordinal), [], s.Name);
+            raw.Add(plain);
+            foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
+                env[envKey] = envValue;
+        }
+        return (env, raw, null);
+    }
+
+    /// <summary>Returns every readable saved secret value install-wide for scrubbing and host-leak checks.</summary>
+    public async Task<IReadOnlyList<string>> AllSecretsAsync(CancellationToken ct)
+    {
+        if (!key.Present) return [];
+        await using var q = store.QuerySession();
+        var secrets = await q.Query<UserSecret>().ToListAsync(ct);
+        if (secrets.Count == 0) return [];
+        var blobs = (await q.LoadManyAsync<SecretBlob>(ct, secrets.Select(s => s.SecretBlobId).Distinct().ToList()))
+            .ToDictionary(b => b.Id);
+        var result = new List<string>();
+        foreach (var s in secrets)
+        {
+            if (blobs.TryGetValue(s.SecretBlobId, out var blob) && SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
+                result.Add(plain);
+        }
+        return result;
+    }
+}
+
+public sealed class UserSecretRaceException(Exception inner)
+    : Exception("A secret with this name was saved at the same moment.", inner);

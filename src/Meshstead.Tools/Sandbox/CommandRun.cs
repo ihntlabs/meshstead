@@ -1,7 +1,11 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Marten;
+using Meshstead.Connections;
+using Meshstead.Jobs;
 using Meshstead.Sandbox.Protocol;
+using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools;
@@ -26,6 +30,41 @@ internal static class CommandRun
     public const int RequestMarginSeconds = 20;
 
     public const string TimeoutProperty = "timeout_seconds";
+    public const string SecretsProperty = "secrets";
+    public const string SharedRoomSecretsRefusal = "Saved secrets can only be used in a private chat or scheduled job, never in a shared room.";
+
+    /// <summary>Reads optional <c>secrets</c> array of secret names, normalized and deduplicated.</summary>
+    public static bool TryReadSecrets(JsonElement root, out IReadOnlyList<string> secrets, out string error)
+    {
+        secrets = [];
+        error = "";
+        if (!root.TryGetProperty(SecretsProperty, out var value) || value.ValueKind == JsonValueKind.Null) return true;
+        if (value.ValueKind != JsonValueKind.Array)
+        {
+            error = $"\"{SecretsProperty}\" must be a list of saved secret names.";
+            return false;
+        }
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>();
+        foreach (var item in value.EnumerateArray())
+        {
+            string? nameError = null;
+            if (item.ValueKind != JsonValueKind.String || !UserSecretRules.TryNormalizeName(item.GetString(), out var name, out nameError))
+            {
+                error = nameError ?? $"Every entry in \"{SecretsProperty}\" must be a secret name string.";
+                return false;
+            }
+            if (!seen.Add(name)) continue;
+            if (list.Count >= UserSecretRules.MaxPerCommand)
+            {
+                error = $"At most {UserSecretRules.MaxPerCommand.ToString(CultureInfo.InvariantCulture)} secrets can be requested in one command.";
+                return false;
+            }
+            list.Add(name);
+        }
+        secrets = list;
+        return true;
+    }
 
     /// <summary>The longest a command of this call may run: its budget less the call's overhead (180 s for an agent that sets none).</summary>
     public static int MaxSeconds(IServiceProvider services)
@@ -166,6 +205,81 @@ internal static class CommandRun
             && $"could not read Username for 'https://{p.GitHost}'" is var words
             && (result.Stdout.Contains(words, StringComparison.Ordinal) || result.Stderr.Contains(words, StringComparison.Ordinal)));
 
+    public static async Task<ApprovalNeed?> ApproveWithSecretsAsync(
+        TurnContext ctx,
+        IServiceProvider services,
+        string shown,
+        IReadOnlyList<DangerFinding> findings,
+        IReadOnlyList<string> secrets,
+        string what,
+        CancellationToken ct)
+    {
+        if (secrets.Count == 0) return Need(ctx, findings, shown, what);
+
+        var workspace = Workspaces.For(ctx);
+        var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
+        if (!own) return ApprovalNeed.Fails(SharedRoomSecretsRefusal);
+
+        var keyPresent = services.GetRequiredService<SecretKey>().Present;
+        if (!keyPresent) return ApprovalNeed.Fails("Secrets are not configured on this server.");
+
+        var store = services.GetRequiredService<UserSecretStore>();
+        var saved = await store.ListAsync(ctx.Org, ctx.Speaker, ct);
+        var known = saved.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in secrets)
+        {
+            if (!known.Contains(s))
+                return ApprovalNeed.Fails($"No saved secret named \"{s}\". Add it in Settings → Secrets.");
+        }
+
+        var preAuthorized = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Initiators.ByJob(ctx.InitiatedBy) && Initiators.JobOf(ctx.InitiatedBy) is { } jobId)
+        {
+            var db = services.GetRequiredService<IDocumentStore>();
+            await using var session = db.QuerySession();
+            var job = await JobStore.OwnedAsync(session, jobId, ctx.Speaker.Value, ctx.Org.Value, ct);
+            if (job is not null)
+            {
+                foreach (var granted in job.Secrets) preAuthorized.Add(granted);
+            }
+        }
+
+        var ungranted = secrets.Where(s => !preAuthorized.Contains(s)).Order(StringComparer.Ordinal).ToArray();
+        if (ungranted.Length == 0) return Need(ctx, findings, shown, what);
+
+        var lines = findings.Select(f => f.Reason).Append($"Uses saved secret(s): {string.Join(", ", ungranted)}");
+        var reason = string.Join("\n", lines) + "\n\n" + shown;
+        if (findings.Any(f => NeverTogether.Contains(f.Id)))
+            return new ApprovalNeed(reason, workspace.Scope);
+
+        if (findings.Count == 0 && ungranted.Length == 1)
+        {
+            var only = ungranted[0];
+            var key = "secret:" + only;
+            return new ApprovalNeed(reason, workspace.Scope)
+            {
+                TurnKey = key,
+                TurnLabel = $"Use saved secret {only}, for {what} in the rest of this reply",
+                StandingKey = key,
+                StandingLabel = $"Use saved secret {only} (in your own workspaces, with any agent)",
+            };
+        }
+
+        var combinedKeys = findings.Select(f => "danger:" + f.Id).Concat(ungranted.Select(s => "secret:" + s));
+        var combinedKey = ApprovalKeys.Join(combinedKeys);
+        var actionParts = findings.Select((f, i) => i == 0 ? DangerousCommands.ActionOf(f.Id) : Lower(DangerousCommands.ActionOf(f.Id))).ToList();
+        actionParts.Add($"use saved secret(s) {string.Join(", ", ungranted)}");
+        var actions = string.Join(", ", actionParts);
+        actions = char.ToUpperInvariant(actions[0]) + actions[1..];
+        return new ApprovalNeed(reason, workspace.Scope)
+        {
+            TurnKey = combinedKey,
+            TurnLabel = $"{actions}, for {what} in the rest of this reply",
+            StandingKey = combinedKey,
+            StandingLabel = actions + " (in your own workspaces, with any agent)",
+        };
+    }
+
     /// <summary>
     /// Runs <paramref name="command"/> in the turn's workspace with the turn's undo point, for at most
     /// <paramref name="seconds"/>. A command that ran is a result whatever its exit code: the model needs its output.
@@ -187,9 +301,23 @@ internal static class CommandRun
     /// </para>
     /// </summary>
     public static async Task<ToolResult> RunAsync(TurnContext ctx, IServiceProvider services, string command, string? stdin, int seconds,
-        CancellationToken ct)
+        CancellationToken ct, IReadOnlyList<string>? secrets = null)
     {
         var workspace = Workspaces.For(ctx);
+        IReadOnlyDictionary<string, string>? secretEnv = null;
+        IReadOnlyList<string> rawSecrets = [];
+        if (secrets is { Count: > 0 })
+        {
+            var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
+            if (!own) return await FailAsync(ctx, services, SharedRoomSecretsRefusal, ct);
+            var (resolvedEnv, resolvedRaw, missing) = await services.GetRequiredService<UserSecretStore>()
+                .ResolveEnvironmentAsync(ctx.Org, ctx.Speaker, secrets, ct);
+            if (missing is not null)
+                return await FailAsync(ctx, services, $"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", ct);
+            secretEnv = resolvedEnv;
+            rawSecrets = resolvedRaw;
+        }
+
         var sandbox = services.GetRequiredService<ISandboxClient>();
         var windows = services.GetRequiredService<EgressWindows>();
 
@@ -211,7 +339,8 @@ internal static class CommandRun
             transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,
                 new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
-                    GitTransports: transports.Count > 0 ? transports : null), ct);
+                    GitTransports: transports.Count > 0 ? transports : null,
+                    SecretEnvironment: secretEnv is { Count: > 0 } ? secretEnv : null), ct);
         }
         catch (SandboxUnavailableException e)
         {
@@ -231,10 +360,24 @@ internal static class CommandRun
 
         visibility ??= Visibility.Of(workspace.Scope);
         var line = NetworkLine.Of(network);
+        if (answered is not null && rawSecrets.Count > 0)
+            answered = answered with { Stdout = ScrubRaw(answered.Stdout, rawSecrets), Stderr = ScrubRaw(answered.Stderr, rawSecrets) };
         return unavailable is null
             ? ToolResult.Ok(Describe(answered!, seconds, line,
                 AskedForAnAccount(answered!, transports, services.GetRequiredService<Git.GitProviderCatalog>())), visibility)
             : ToolResult.Fail(unavailable + "\n" + line, visibility);
+    }
+
+    private static string ScrubRaw(string text, IReadOnlyList<string> rawSecrets)
+    {
+        if (string.IsNullOrEmpty(text) || rawSecrets.Count == 0) return text;
+        var scrubbed = text;
+        foreach (var raw in rawSecrets)
+        {
+            if (raw.Length >= 4)
+                scrubbed = scrubbed.Replace(raw, "[redacted]", StringComparison.Ordinal);
+        }
+        return scrubbed;
     }
 
     /// <summary>

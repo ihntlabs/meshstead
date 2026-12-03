@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, Zap } from '@lucide/vue'
+import { Bell, BellOff, KeyRound, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -13,8 +13,8 @@ import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
  * (`canPause`, `canResume`, `canRunNow`), so an action shows only when it would work; the sentence for a paused one-shot that cannot
  * be resumed is the server's own, shown as it is.
  */
-const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean }>()
-const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; edit: []; delete: [] }>()
+const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean; hasSavedSecrets?: boolean }>()
+const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; configureSecrets: []; edit: []; delete: [] }>()
 
 /** After an action the page puts focus back on the card, since the button that was pressed may be gone. */
 const card = useTemplateRef<{ $el: HTMLElement }>('card')
@@ -45,6 +45,7 @@ const next = computed(() => {
         <span class="min-w-0 break-words">{{ job.name }}</span>
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
         <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Yolo</Badge>
+        <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
       </CardTitle>
       <CardDescription class="break-words">{{ agentName }} · {{ job.schedule }}</CardDescription>
     </CardHeader>
@@ -102,6 +103,18 @@ const next = computed(() => {
         >
           <Zap class="size-3.5" />
           <span>{{ job.yolo ? 'Yolo: On' : 'Yolo: Off' }}</span>
+        </Button>
+        <Button
+          v-if="hasSavedSecrets || (job.secrets?.length ?? 0) > 0"
+          data-job-secrets
+          variant="outline"
+          size="sm"
+          :disabled="busy || ((job.secrets?.length ?? 0) === 0 && job.state === 'done')"
+          :aria-label="`Secrets ${job.name}`"
+          @click="emit('configureSecrets')"
+        >
+          <KeyRound class="size-3.5" />
+          <span>{{ (job.secrets?.length ?? 0) > 0 ? `Secrets (${job.secrets!.length})` : 'Secrets' }}</span>
         </Button>
         <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
         <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>

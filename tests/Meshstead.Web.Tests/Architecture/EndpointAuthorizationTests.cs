@@ -162,6 +162,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/notify"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
+        ["PUT /api/jobs/{jobId}/secrets"] = Audience.InlineGate,
         ["DELETE /api/jobs/{jobId}"] = Audience.InlineGate,
 
         // The skill acts: the fallback policy, and the loader's gate answers (SkillAuthority, behind SkillStore.ActTargetAsync /
@@ -187,6 +188,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/jobs"] = Audience.Member,
 
         ["GET /api/me"] = Audience.Member,
+        ["GET /api/me/secrets"] = Audience.Member,
+        ["PUT /api/me/secrets/{name}"] = Audience.Member,
+        ["DELETE /api/me/secrets/{name}"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
         // ListNetworkActivityEndpoint: the fallback policy, and NetworkUseStore.ListAsync answers only the caller's own workspaces and the rooms the
         // caller is in; there is no admin arm, so an admin reads what a member would.

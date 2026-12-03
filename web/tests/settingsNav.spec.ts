@@ -118,6 +118,7 @@ describe('the settings space', () => {
       '/settings/memory',
       '/settings/network',
       '/settings/notifications',
+      '/settings/secrets',
       '/settings/sign-in',
       '/settings/skills',
       '/admin/people',

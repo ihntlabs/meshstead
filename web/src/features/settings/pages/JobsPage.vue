@@ -14,7 +14,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobCard from '../components/JobCard.vue'
-import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify, setJobYolo } from '../jobsApi'
+import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify, setJobSecrets, setJobYolo } from '../jobsApi'
+import { listSecrets } from '../secretsApi'
 
 const queryClient = useQueryClient()
 const router = useRouter()
@@ -24,7 +25,9 @@ const chat = useChat()
 // minute or so after it is asked for, so the list reads itself again now and then.
 const jobsQuery = useQuery({ queryKey: keys.jobs.mine(), queryFn: listJobs, refetchInterval: 30_000 })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
 const data = computed(() => jobsQuery.data.value)
+const savedSecrets = computed(() => secretsQuery.data.value?.secrets ?? [])
 
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 
@@ -67,6 +70,19 @@ function confirmEnableYolo() {
   if (!job) return
   enablingYolo.value = null
   doing(job.id, () => setJobYolo(job.id, true))
+}
+
+const configuringSecrets = ref<Job | null>(null)
+const selectedSecrets = ref<string[]>([])
+function openSecretsDialog(job: Job) {
+  selectedSecrets.value = [...(job.secrets ?? [])]
+  configuringSecrets.value = job
+}
+function confirmJobSecrets() {
+  const job = configuringSecrets.value
+  if (!job) return
+  configuringSecrets.value = null
+  doing(job.id, () => setJobSecrets(job.id, [...selectedSecrets.value]))
 }
 
 /** Opens a new chat in the person's private room with the agent, with the start of the sentence already typed. */
@@ -127,11 +143,13 @@ const error = computed(() => {
           :jobs-paused="data.jobsPaused"
           :daily-tokens="data.dailyTokens"
           :busy="busy"
+          :has-saved-secrets="savedSecrets.length > 0"
           @pause="doing(job.id, () => pauseJob(job.id))"
           @resume="doing(job.id, () => resumeJob(job.id))"
           @run="doing(job.id, () => runJobNow(job.id))"
           @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
           @toggle-yolo="onToggleYolo(job)"
+          @configure-secrets="openSecretsDialog(job)"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />
@@ -164,6 +182,41 @@ const error = computed(() => {
         <DialogFooter>
           <Button type="button" variant="outline" @click="enablingYolo = null">Cancel</Button>
           <Button type="button" @click="confirmEnableYolo">Turn on yolo</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="configuringSecrets !== null" @update:open="(open) => { if (!open) configuringSecrets = null }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle class="break-words">Secrets for '{{ configuringSecrets?.name }}'</DialogTitle>
+          <DialogDescription>
+            Selected saved secrets are injected cleanly during scheduled runs of this job without asking for approval. Granted secrets clear automatically if you edit the job's instruction or check.
+          </DialogDescription>
+        </DialogHeader>
+        <div class="flex flex-col gap-2 py-2">
+          <label
+            v-for="s in savedSecrets"
+            :key="s.name"
+            class="flex cursor-pointer items-start gap-2.5 text-sm"
+          >
+            <input
+              v-model="selectedSecrets"
+              type="checkbox"
+              :value="s.name"
+              :data-job-secret-option="s.name"
+              class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
+            />
+            <span class="flex flex-col">
+              <span class="font-mono font-semibold">{{ s.name }}</span>
+              <span v-if="s.description" class="text-xs text-muted-foreground">{{ s.description }}</span>
+            </span>
+          </label>
+          <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Settings → Secrets.</p>
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="configuringSecrets = null">Cancel</Button>
+          <Button type="button" data-job-secrets-save @click="confirmJobSecrets">Save secrets</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

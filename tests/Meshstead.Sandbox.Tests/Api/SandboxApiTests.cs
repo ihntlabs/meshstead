@@ -1327,13 +1327,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_8()
+    public async Task status_reports_protocol_9()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(8);
+        status!.Protocol.ShouldBe(9);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
@@ -2035,6 +2035,70 @@ public class SandboxApiTests
         {
             listener.Stop();
         }
+    }
+
+    [Fact]
+    public async Task run_injects_validated_secret_environment_into_run_spec()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var res = await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(
+            "env",
+            null,
+            30,
+            SecretEnvironment: new Dictionary<string, string>
+            {
+                ["PAPERLESS_TOKEN"] = "secret-abc",
+                ["NAS_USERNAME"] = "jeff",
+                ["NAS_PASSWORD"] = "secret-pw",
+            }));
+        res.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var spec = runner.OnlyRun;
+        spec.ExtraEnvironment.ShouldNotBeNull();
+        spec.ExtraEnvironment.ShouldContain("PAPERLESS_TOKEN=secret-abc");
+        spec.ExtraEnvironment.ShouldContain("NAS_USERNAME=jeff");
+        spec.ExtraEnvironment.ShouldContain("NAS_PASSWORD=secret-pw");
+    }
+
+    [Theory]
+    [InlineData("PATH", "evil")]
+    [InlineData("GIT_ASKPASS", "evil")]
+    [InlineData("LD_PRELOAD", "/tmp/bad.so")]
+    [InlineData("bad-name", "val")]
+    [InlineData("MY_VAR", "has\0null")]
+    public async Task run_rejects_reserved_or_invalid_secret_environment(string key, string value)
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var res = await client.PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest(
+            "env",
+            null,
+            30,
+            SecretEnvironment: new Dictionary<string, string> { [key] = value }));
+        res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        runner.Runs.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task run_rejects_secret_environment_on_scratch_workspace()
+    {
+        var runner = new FakeRunner();
+        await using var host = await Start(runner);
+        var client = Client(host);
+
+        var scratchKey = WorkspaceKey.ForScratch(Guid.NewGuid());
+        var res = await client.PostAsJsonAsync($"/v1/workspaces/{scratchKey}/runs", new RunRequest(
+            "env",
+            null,
+            30,
+            SecretEnvironment: new Dictionary<string, string> { ["API_TOKEN"] = "secret-abc" }));
+        res.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await res.Content.ReadAsStringAsync()).ShouldContain(SandboxApi.ScratchTakesNoSecrets);
+        runner.Runs.ShouldBeEmpty();
     }
 }
 

@@ -13,6 +13,7 @@ export const personalLinks: SettingsLink[] = [
   { to: '/settings/memory', label: 'Memory', icon: Brain },
   { to: '/settings/network', label: 'Network activity', icon: Globe },
   { to: '/settings/notifications', label: 'Notifications', icon: Bell },
+  { to: '/settings/secrets', label: 'Secrets', icon: KeyRound },
   { to: '/settings/sign-in', label: 'Sign-in', icon: LogIn },
   { to: '/settings/skills', label: 'Skills', icon: BookOpen },
 ]

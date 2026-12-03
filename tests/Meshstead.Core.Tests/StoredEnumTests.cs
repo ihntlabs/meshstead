@@ -166,4 +166,9 @@ public class StoredEnumTests
     [InlineData(ChannelMessageDirection.Inbound, 0)]
     [InlineData(ChannelMessageDirection.Outbound, 1)]
     public void channel_message_direction_numbers_never_change(ChannelMessageDirection value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Secrets.UserSecretKind.Token, 0)] // UserSecret
+    [InlineData(Meshstead.Secrets.UserSecretKind.Login, 1)]
+    public void user_secret_kind_numbers_never_change(Meshstead.Secrets.UserSecretKind value, int stored) => ((int)value).ShouldBe(stored);
 }

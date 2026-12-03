@@ -22,29 +22,30 @@ public sealed class TerminalTool : ITool
         + "written before anything the command printed, so a Network line further down is the command's own output; "
         + "then its output, then anything it wrote to stderr. "
         + "Commands that could destroy work are put to a person first.",
-        """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."}},"required":["command"]}""",
+        """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this command only."}},"required":["command"]}""",
         ToolEffect.Write,
         CommandRun.Timeout, Group: ToolGroups.Workspace);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         if (await Workspaces.GuardAsync(ctx, services, ct) is { } refused) return refused;
-        if (!TryRead(call, services, out var command, out _, out var error)) return ApprovalNeed.Fails(error);
-        return CommandRun.Danger(ctx, command);
+        if (!TryRead(call, services, out var command, out _, out var secrets, out var error)) return ApprovalNeed.Fails(error);
+        return await CommandRun.ApproveWithSecretsAsync(ctx, services, command, DangerousCommands.Check(command), secrets, "any command", ct);
     }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        if (!TryRead(call, services, out var command, out var seconds, out var error))
+        if (!TryRead(call, services, out var command, out var seconds, out var secrets, out var error))
             return await CommandRun.FailAsync(ctx, services, error, ct);
-        return await CommandRun.RunAsync(ctx, services, command, null, seconds, ct);
+        return await CommandRun.RunAsync(ctx, services, command, null, seconds, ct, secrets);
     }
 
-    /// <summary><c>command</c> and <c>timeout_seconds</c>. Every other property is ignored: none can name a workspace.</summary>
-    private static bool TryRead(ToolCall call, IServiceProvider services, out string command, out int seconds, out string error)
+    /// <summary><c>command</c>, <c>timeout_seconds</c>, and optional <c>secrets</c>. Every other property is ignored: none can name a workspace.</summary>
+    private static bool TryRead(ToolCall call, IServiceProvider services, out string command, out int seconds, out IReadOnlyList<string> secrets, out string error)
     {
         command = "";
         seconds = 0;
+        secrets = [];
         error = "";
         if (!CommandRun.TryParse(call.ArgumentsJson, out var root))
         {
@@ -68,6 +69,7 @@ public sealed class TerminalTool : ITool
             return false;
         }
         if (!CommandRun.TryReadSeconds(root, CommandRun.MaxSeconds(services), out seconds, out error)) return false;
+        if (!CommandRun.TryReadSecrets(root, out secrets, out error)) return false;
         command = text;
         return true;
     }
