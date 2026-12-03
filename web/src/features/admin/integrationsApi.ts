@@ -16,6 +16,12 @@ export type McpToolView = {
   effect: 'Read' | 'Write' | 'Destructive'
 }
 
+export type McpEnvEntryView = {
+  key: string
+  value: string | null
+  isSecret: boolean
+}
+
 export type McpServerView = {
   slug: string
   name: string
@@ -28,6 +34,7 @@ export type McpServerView = {
   command: string | null
   args: string[]
   envKeys: string[]
+  envEntries?: McpEnvEntryView[]
   lastSyncedAt: string | null
   lastSyncError: string | null
   tools: McpToolView[]
@@ -43,7 +50,13 @@ export type McpServerInput = {
   command?: string | null
   args?: string[]
   env?: Record<string, string | null>
+  plainEnv?: Record<string, string>
   enabled?: boolean
+}
+
+export type McpRegistryEnvVar = {
+  key: string
+  isSecret: boolean
 }
 
 export type McpRegistryEntry = {
@@ -58,6 +71,7 @@ export type McpRegistryEntry = {
   authKind: 'none' | 'bearer' | 'header'
   authHeaderName: string | null
   envKeys: string[]
+  envVars?: McpRegistryEnvVar[]
   repositoryUrl: string | null
   source: string
 }

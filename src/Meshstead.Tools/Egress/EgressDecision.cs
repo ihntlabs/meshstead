@@ -35,9 +35,9 @@ public static class EgressDecision
     /// <item>a name carrying a key: <see cref="EgressRefusal.CarriesKey"/>, before every rule that would keep the host on a record, so a
     /// name carrying a key is never written down under any other verdict;</item>
     /// <item>over the attempt rate: <see cref="EgressRefusal.TooFast"/>;</item>
-    /// <item>the org's switch off, or a key that is not a person's or a room's (a scratch run's): <see cref="EgressRefusal.Off"/>. The
-    /// switch governs a private chat's commands and a shared room's alike: a room's workspace (<c>r-</c>), and a person's workspace serving a
-    /// shared room, pass this rule exactly as a private chat's command does;</item>
+    /// <item>the org's switch off, or a key that is not a person's, a room's, or an MCP sandbox's (a scratch run's): <see cref="EgressRefusal.Off"/>. The
+    /// switch governs a private chat's commands, a shared room's, and org MCP sandboxes (<c>m-</c>) alike: a room's workspace (<c>r-</c>), a person's workspace serving a
+    /// shared room, and an MCP sandbox workspace (<c>m-</c>) pass this rule when the org network is on;</item>
     /// <item>plain http: <see cref="EgressRefusal.HttpNotOpen"/>;</item>
     /// <item>a port other than 443: <see cref="EgressRefusal.Port"/>;</item>
     /// <item><paramref name="maxOpen"/> already dialling or open: <see cref="EgressRefusal.TooMany"/>.</item>
@@ -52,10 +52,11 @@ public static class EgressDecision
         if (window is null) return EgressAnswer.No(EgressRefusal.NoCommand);
         if (ask.CarriesKey) return EgressAnswer.No(EgressRefusal.CarriesKey);
         if (ask.OverRate) return EgressAnswer.No(EgressRefusal.TooFast);
-        // Allow-listed by prefix: a person's workspace and a room's; a scratch run's never has network.
+        // Allow-listed by prefix: a person's workspace, a room's, or an org MCP sandbox; a scratch run's never has network.
         var person = ask.Key.StartsWith("p-", StringComparison.Ordinal);
         var room = ask.Key.StartsWith("r-", StringComparison.Ordinal);
-        if (!window.OrgOn || !(person || room)) return EgressAnswer.No(EgressRefusal.Off);
+        var mcp = ask.Key.StartsWith("m-", StringComparison.Ordinal);
+        if (!window.OrgOn || !(person || room || mcp)) return EgressAnswer.No(EgressRefusal.Off);
         var listed = internalDestinations.Contains((ask.Host, ask.Port));
         if (window.IsRestricted && !listed && !window.AllowsHost(ask.Host)) return EgressAnswer.No(EgressRefusal.NotAllowed);
         if (ask.Kind != EgressKind.Connect && !listed) return EgressAnswer.No(EgressRefusal.HttpNotOpen);

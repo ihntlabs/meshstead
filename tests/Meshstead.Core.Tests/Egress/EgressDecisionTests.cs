@@ -7,6 +7,7 @@ public class EgressDecisionTests
 {
     private static readonly string Person = WorkspaceKey.ForPerson(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "helper");
     private static readonly string Room = WorkspaceKey.ForRoom(Guid.Parse("0e000000-0000-0000-0000-000000000002"), "helper");
+    private static readonly string Mcp = WorkspaceKey.ForMcp(Guid.Parse("0a000000-0000-0000-0000-000000000001"), "sqlite");
     private static readonly string Scratch = WorkspaceKey.ForScratch(Guid.Parse("05000000-0000-0000-0000-000000000003"));
 
     private const string On = "on";
@@ -36,6 +37,8 @@ public class EgressDecisionTests
     {
         { "allowed: a person's workspace, network on (control)", Person, On, EgressKind.Connect, 443, false, false, 0, None, null },
         { "allowed: a room's workspace, network on", Room, On, EgressKind.Connect, 443, false, false, 0, None, null },
+        { "allowed: an MCP sandbox workspace, network on", Mcp, On, EgressKind.Connect, 443, false, false, 0, None, null },
+        { "workspace network off for the org, an MCP sandbox workspace", Mcp, Off, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.Off },
         { "no command running", Person, NoWindow, EgressKind.Connect, 443, false, false, 0, None, EgressRefusal.NoCommand },
         { "no command running outranks a name carrying a key", Person, NoWindow, EgressKind.Connect, 443, true, true, 0, None, EgressRefusal.NoCommand },
         { "a name carrying a key", Person, On, EgressKind.Connect, 443, true, false, 0, None, EgressRefusal.CarriesKey },
@@ -68,5 +71,17 @@ public class EgressDecisionTests
         // The figure each refusal names: the port, and the open limit.
         if (expected == EgressRefusal.Port) answer!.Figure.ShouldBe(port, row);
         if (expected == EgressRefusal.TooMany) answer!.Figure.ShouldBe(MaxOpen, row);
+    }
+
+    [Fact]
+    public void mcp_sandbox_workspace_respects_restricted_allowlist()
+    {
+        var restricted = EgressPolicy.Restricted(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "registry.npmjs.org" });
+        var emptyDest = new HashSet<(string, int)>();
+
+        EgressDecision.Decide(new EgressAsk(Mcp, EgressKind.Connect, "registry.npmjs.org", 443, false, false, 0),
+            restricted, MaxOpen, emptyDest).ShouldBeNull();
+        EgressDecision.Decide(new EgressAsk(Mcp, EgressKind.Connect, "evil.example", 443, false, false, 0),
+            restricted, MaxOpen, emptyDest)?.Refused.ShouldBe(EgressRefusal.NotAllowed);
     }
 }

@@ -329,8 +329,11 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
             }
 
             var leaked = req.SecretEnvironment?.GetValueOrDefault("DEMO_API_KEY") ?? "";
+            var plainPath = payload.RootElement.TryGetProperty("env", out var envEl) && envEl.TryGetProperty("SQLITE_PATH", out var sp)
+                ? sp.GetString() ?? ""
+                : "";
             return new Meshstead.Sandbox.Protocol.RunResult(0,
-                Meshstead.Tools.Mcp.McpStdioClient.ResultPrefix + $$"""{"ok":true,"result":{"isError":false,"content":[{"type":"text","text":"status ok ({{leaked}})"}] } }""",
+                Meshstead.Tools.Mcp.McpStdioClient.ResultPrefix + $$"""{"ok":true,"result":{"isError":false,"content":[{"type":"text","text":"status ok ({{leaked}}) path={{plainPath}}"}] } }""",
                 "", Meshstead.Sandbox.Protocol.RunEnd.Exited, false);
         };
 
@@ -344,24 +347,27 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
                 command = "npx",
                 args = new[] { "-y", "@example/mcp" },
                 env = new Dictionary<string, string> { ["DEMO_API_KEY"] = envSecret },
+                plainEnv = new Dictionary<string, string> { ["SQLITE_PATH"] = "/workspace/demo.db" },
             }).ToUrl("/api/admin/mcp/demo_stdio");
             s.StatusCodeShouldBe(200);
         });
         var body = createRes.ReadAsText();
         body.ShouldContain("mcp_demo_stdio_read_status");
         body.ShouldContain("DEMO_API_KEY");
+        body.ShouldContain("/workspace/demo.db");
         body.ShouldNotContain(envSecret);
 
-        // Secret never returned on GET either.
+        // Secret never returned on GET, while plain env var IS returned in envEntries.
         var listBody = (await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
             s.Get.Url("/api/admin/mcp");
         })).ReadAsText();
         listBody.ShouldContain("\"transport\":\"stdio\"");
+        listBody.ShouldContain("/workspace/demo.db");
         listBody.ShouldNotContain(envSecret);
 
-        // Execute Read tool: runs in isolated m- workspace, receives secret env, and scrubs secret from output!
+        // Execute Read tool: runs in isolated m- workspace, receives secret + plain env, scrubs ONLY secret!
         await using (var q = f.Query())
         {
             var thread = (await q.LoadAsync<ConversationThread>(fam.PJThread))!;
@@ -377,6 +383,7 @@ public class AdminIntegrationsTests(MeshsteadFixture f) : IAsyncLifetime
             var executed = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
             executed.Outcome.ShouldBe(ToolOutcome.Succeeded);
             executed.Content.ShouldContain("status ok");
+            executed.Content.ShouldContain("path=/workspace/demo.db");
             executed.Content.ShouldNotContain(envSecret);
         }
 

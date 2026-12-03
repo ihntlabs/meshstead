@@ -21,6 +21,8 @@ namespace Meshstead.Web.Admin;
 
 public sealed record McpToolView(string RemoteName, string ToolName, string Description, ToolEffect Effect);
 
+public sealed record McpEnvEntryView(string Key, string? Value, bool IsSecret);
+
 public sealed record McpServerView(
     string Slug,
     string Name,
@@ -35,23 +37,34 @@ public sealed record McpServerView(
     IReadOnlyList<string> EnvKeys,
     DateTimeOffset? LastSyncedAt,
     string? LastSyncError,
-    IReadOnlyList<McpToolView> Tools)
+    IReadOnlyList<McpToolView> Tools,
+    IReadOnlyList<McpEnvEntryView> EnvEntries)
 {
-    public static McpServerView Of(McpServer s) => new(
-        s.Slug,
-        s.Name,
-        McpRules.ToWireTransportKind(s.Transport),
-        s.Url,
-        s.Enabled,
-        McpRules.ToWireAuthKind(s.AuthKind),
-        s.AuthHeaderName,
-        s.SecretBlobId is not null,
-        s.Command,
-        s.Args ?? [],
-        s.EnvKeys ?? [],
-        s.LastSyncedAt,
-        s.LastSyncError,
-        [.. s.Tools.Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect))]);
+    public static McpServerView Of(McpServer s)
+    {
+        var entries = (s.PlainEnv ?? [])
+            .Select(kv => new McpEnvEntryView(kv.Key, kv.Value, IsSecret: false))
+            .Concat((s.EnvKeys ?? []).Select(k => new McpEnvEntryView(k, null, IsSecret: true)))
+            .OrderBy(e => e.Key, StringComparer.Ordinal)
+            .ToList();
+
+        return new(
+            s.Slug,
+            s.Name,
+            McpRules.ToWireTransportKind(s.Transport),
+            s.Url,
+            s.Enabled,
+            McpRules.ToWireAuthKind(s.AuthKind),
+            s.AuthHeaderName,
+            s.SecretBlobId is not null,
+            s.Command,
+            s.Args ?? [],
+            s.EnvKeys ?? [],
+            s.LastSyncedAt,
+            s.LastSyncError,
+            [.. s.Tools.Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect))],
+            entries);
+    }
 }
 
 public sealed record McpServerInput(
@@ -64,7 +77,8 @@ public sealed record McpServerInput(
     string? Transport = null,
     string? Command = null,
     List<string>? Args = null,
-    Dictionary<string, string?>? Env = null);
+    Dictionary<string, string?>? Env = null,
+    Dictionary<string, string>? PlainEnv = null);
 
 public sealed record McpEnabledInput(bool? Enabled);
 
@@ -240,21 +254,12 @@ public static class AdminPutMcpEndpoint
         if (!McpRules.TryValidateArgs(input.Args, out var args, out var argsErr))
             return (Refusals.BadRequest(argsErr!), null);
 
-        var envUpdates = new Dictionary<string, string?>(StringComparer.Ordinal);
-        if (input.Env is not null)
-        {
-            if (input.Env.Count > McpRules.MaxEnvVars)
-                return (Refusals.BadRequest($"At most {McpRules.MaxEnvVars} environment variables are allowed."), null);
-            foreach (var (rawKey, rawVal) in input.Env)
-            {
-                if (!McpRules.TryValidateEnvKey(rawKey, out var cleanKey, out var keyErr))
-                    return (Refusals.BadRequest(keyErr!), null);
-                if (rawVal is not null && (rawVal.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(rawVal) > McpRules.MaxEnvValueBytes))
-                    return (Refusals.BadRequest($"Environment variable \"{cleanKey}\" is invalid or exceeds {McpRules.MaxEnvValueBytes} bytes."), null);
-                if (!envUpdates.TryAdd(cleanKey, rawVal))
-                    return (Refusals.BadRequest($"Duplicate environment variable \"{cleanKey}\"."), null);
-            }
-        }
+        if (!TryValidateEnvUpdates(input.Env, out var envUpdates, out var envErr))
+            return (Refusals.BadRequest(envErr!), null);
+        if (!TryValidatePlainEnv(input.PlainEnv, envUpdates, out var plainEnv, out var plainErr))
+            return (Refusals.BadRequest(plainErr!), null);
+        if (envUpdates.Count + plainEnv.Count > McpRules.MaxEnvVars)
+            return (Refusals.BadRequest($"At most {McpRules.MaxEnvVars} environment variables are allowed."), null);
 
         if (envUpdates.Count > 0 && !key.Present)
             return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
@@ -272,7 +277,7 @@ public static class AdminPutMcpEndpoint
         McpSyncResult syncResult;
         try
         {
-            syncResult = await stdioClient.DiscoverToolsAsync(org, slug, command, args, resolvedEnv, ct);
+            syncResult = await stdioClient.DiscoverToolsAsync(org, slug, command, args, resolvedEnv, ct, plainEnv);
         }
         catch (McpClientException ex)
         {
@@ -282,7 +287,7 @@ public static class AdminPutMcpEndpoint
         try
         {
             var prepared = await store.PrepareStdioUpsertAsync(
-                org, slug, name, command, args, envUpdates, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct);
+                org, slug, name, command, args, envUpdates, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct, plainEnv);
             return (WolverineContinue.NoProblems, new Plan(prepared, null, null));
         }
         catch (ArgumentException ex)
@@ -293,6 +298,75 @@ public static class AdminPutMcpEndpoint
         {
             return (Refusals.BadRequest(ex.Message), null);
         }
+    }
+
+    private static bool TryValidateEnvUpdates(
+        IReadOnlyDictionary<string, string?>? raw,
+        out Dictionary<string, string?> updates,
+        out string? error)
+    {
+        updates = new Dictionary<string, string?>(StringComparer.Ordinal);
+        error = null;
+        if (raw is null) return true;
+        if (raw.Count > McpRules.MaxEnvVars)
+        {
+            error = $"At most {McpRules.MaxEnvVars} environment variables are allowed.";
+            return false;
+        }
+        foreach (var (rawKey, rawVal) in raw)
+        {
+            if (!McpRules.TryValidateEnvKey(rawKey, out var cleanKey, out var keyErr))
+            {
+                error = keyErr;
+                return false;
+            }
+            if (rawVal is not null && (rawVal.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(rawVal) > McpRules.MaxEnvValueBytes))
+            {
+                error = $"Environment variable \"{cleanKey}\" is invalid or exceeds {McpRules.MaxEnvValueBytes} bytes.";
+                return false;
+            }
+            if (!updates.TryAdd(cleanKey, rawVal))
+            {
+                error = $"Duplicate environment variable \"{cleanKey}\".";
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static bool TryValidatePlainEnv(
+        IReadOnlyDictionary<string, string>? raw,
+        IReadOnlyDictionary<string, string?> secretUpdates,
+        out Dictionary<string, string> plain,
+        out string? error)
+    {
+        plain = new Dictionary<string, string>(StringComparer.Ordinal);
+        error = null;
+        if (raw is null) return true;
+        if (raw.Count > McpRules.MaxEnvVars)
+        {
+            error = $"At most {McpRules.MaxEnvVars} environment variables are allowed.";
+            return false;
+        }
+        foreach (var (rawKey, rawVal) in raw)
+        {
+            if (!McpRules.TryValidateEnvKey(rawKey, out var cleanKey, out var keyErr))
+            {
+                error = keyErr;
+                return false;
+            }
+            if (rawVal is null || rawVal.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(rawVal) > McpRules.MaxEnvValueBytes)
+            {
+                error = $"Environment variable \"{cleanKey}\" is invalid or exceeds {McpRules.MaxEnvValueBytes} bytes.";
+                return false;
+            }
+            if (secretUpdates.ContainsKey(cleanKey) || !plain.TryAdd(cleanKey, rawVal))
+            {
+                error = $"Duplicate environment variable \"{cleanKey}\".";
+                return false;
+            }
+        }
+        return true;
     }
 
     private static async Task<IPAddress[]> ResolveAddressesAsync(IHostResolver resolver, string host, CancellationToken ct)
@@ -336,7 +410,7 @@ public static class AdminSyncMcpEndpoint
 
             try
             {
-                var result = await stdioClient.DiscoverToolsAsync(org, server.Slug, server.Command, server.Args ?? [], env, ct);
+                var result = await stdioClient.DiscoverToolsAsync(org, server.Slug, server.Command, server.Args ?? [], env, ct, server.PlainEnv);
                 var now = clock.GetUtcNow();
                 server.Tools = [.. result.Tools];
                 server.LastSyncedAt = now;

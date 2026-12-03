@@ -60,7 +60,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
             var stdioClient = services.GetRequiredService<IMcpStdioClient>();
             try
             {
-                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct);
+                var result = await stdioClient.CallToolAsync(ctx.Org, ctx.Room, server, env, spec.RemoteName, call.ArgumentsJson, ct, server.PlainEnv);
                 return result.IsError
                     ? ToolResult.Fail(result.Content, visibility)
                     : ToolResult.Ok(result.Content, visibility);
