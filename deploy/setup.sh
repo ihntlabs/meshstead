@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Installs Meshstead on this computer. Run it with sudo, from the repository; it is safe to run again (and again after every
 # upgrade, which rebuilds the images):
-#   sudo deploy/setup.sh [--url https://<address>] [--domain <name>] [--engine docker|podman] [--from <dir>] [--no-build]
+#   sudo deploy/setup.sh [--url https://<address>] [--domain <name>] [--preview-domain <name>] [--engine docker|podman] [--from <dir>] [--no-build]
 #   cd deploy && docker compose up -d
-#   --url      the address people open Meshstead at (Meshstead__PublicUrl); asked once on a terminal when neither it nor --domain is given
-#   --domain   adds compose.https.yaml: Caddy in front of the core, with a certificate for <name>, on ports 80 and 443 (which must be free)
-#   --engine   Docker or rootful Podman, instead of the one found (Docker when `docker info` answers, else rootful Podman's socket)
-#   --from     a folder holding cloud-hypervisor and the kernel (deploy/vm/fetch.sh's --from), instead of downloading them
-#   --no-build writes and makes everything but the images
+#   --url            the address people open Meshstead at (Meshstead__PublicUrl); asked once on a terminal when neither it nor --domain is given
+#   --domain         adds compose.https.yaml: Caddy in front of the core, with a certificate for <name>, on ports 80 and 443 (which must be free)
+#   --preview-domain dedicated single-host domain for live workspace previews through Caddy (requires --domain; uses Caddyfile.preview)
+#   --engine         Docker or rootful Podman, instead of the one found (Docker when `docker info` answers, else rootful Podman's socket)
+#   --from           a folder holding cloud-hypervisor and the kernel (deploy/vm/fetch.sh's --from), instead of downloading them
+#   --no-build       writes and makes everything but the images
 # In order, each step changing only what is not yet as it should be:
 #   1. checks: root through sudo, x86_64, the engine and Compose v2, and whether KVM is usable (/dev/kvm a device whose group is not
 #      root's). No KVM is not an error on an install without microVMs: workspace tools are then off, and the end says why. One whose
@@ -32,11 +33,12 @@ die() { echo "setup.sh: $*" >&2; exit 1; }
 # Nothing is read or written by a run that cannot finish.
 [ "$(id -u)" = 0 ] || die "run this with sudo (sudo deploy/setup.sh): it makes the sandbox's folder for a number no account has, which only root can do; nothing was changed."
 
-url='' domain='' engine_flag='' from='' build=1
+url='' domain='' preview_domain='' engine_flag='' from='' build=1
 while [ $# -gt 0 ]; do
   case $1 in
     --url) [ $# -ge 2 ] || die "--url needs the address people open Meshstead at"; url=$2; shift 2 ;;
     --domain) [ $# -ge 2 ] || die "--domain needs a name"; domain=$2; shift 2 ;;
+    --preview-domain) [ $# -ge 2 ] || die "--preview-domain needs a name"; preview_domain=$2; shift 2 ;;
     --engine) [ $# -ge 2 ] || die "--engine needs docker or podman"; engine_flag=$2; shift 2 ;;
     --from) [ $# -ge 2 ] || die "--from needs a folder"; from=$2; shift 2 ;;
     --no-build) build=0; shift ;;
@@ -50,6 +52,7 @@ url_rule='https://<address>, without a $ (only http://localhost may be plain htt
 if [ -n "$url" ] && ! valid_url "$url"; then die "--url must be $url_rule; nothing was changed."; fi
 label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?'
 if [ -n "$domain" ] && ! [[ $domain =~ ^$label(\.$label)+$ ]]; then die "--domain must be a host name, like meshstead.example.org: $domain"; fi
+if [ -n "$preview_domain" ] && ! [[ $preview_domain =~ ^$label(\.$label)+$ ]]; then die "--preview-domain must be a host name, like preview.example.org: $preview_domain"; fi
 case $engine_flag in '' | docker | podman) ;; *) die "--engine must be docker or podman, not $engine_flag" ;; esac
 case $from in '' | /*) ;; *) from=$PWD/$from ;; esac
 if [ -n "$from" ] && [ ! -d "$from" ]; then die "--from $from is not a folder"; fi
@@ -226,6 +229,22 @@ if [ -n "$domain" ] && [ -z "$domain_set" ]; then set_var MESHSTEAD_DOMAIN "$dom
 elif [ -n "$domain" ] && [ "$domain" != "$domain_set" ]; then kept+=("MESHSTEAD_DOMAIN stays $domain_set (not --domain's $domain)")
 fi
 domain=$domain_set
+
+preview_domain_flag=$preview_domain
+preview_domain_set=$(get MESHSTEAD_PREVIEW_DOMAIN)
+if [ -n "$preview_domain_flag" ] && [ -z "$domain" ]; then
+  die "--preview-domain needs --domain (or MESHSTEAD_DOMAIN in $env_file) because it adds the preview site to Caddy; with your own proxy, set MESHSTEAD_PREVIEW_URL in $env_file; nothing was changed."
+fi
+if [ -n "$preview_domain_set" ]; then
+  preview_domain=$preview_domain_set
+  if [ -n "$preview_domain_flag" ] && [ "$preview_domain_flag" != "$preview_domain_set" ]; then
+    kept+=("MESHSTEAD_PREVIEW_DOMAIN stays $preview_domain_set (not --preview-domain's $preview_domain_flag)")
+  fi
+fi
+if [ -n "$preview_domain" ] && [ -n "$domain" ] && [ "${preview_domain,,}" = "${domain,,}" ]; then
+  die "--preview-domain ($preview_domain) must be a different host name than --domain ($domain) so auth cookies stay isolated; nothing was changed."
+fi
+
 if [ -n "$domain" ]; then
   project=$(get COMPOSE_PROJECT_NAME); project=${project:-meshstead}
   # Read whole, then matched: a grep -q that stops reading early would fail its pipeline under pipefail.
@@ -241,6 +260,21 @@ if [ -n "$domain" ]; then
   known=$(get Meshstead__Proxy__KnownProxies__0)
   if [ -z "$known" ]; then set_var Meshstead__Proxy__KnownProxies__0 "$proxy_ip"
   elif [ "$known" != "$proxy_ip" ]; then kept+=("Meshstead__Proxy__KnownProxies__0 stays $known (Caddy is $proxy_ip: set it there, or add it as the next KnownProxies entry)")
+  fi
+  if [ -n "$preview_domain" ]; then
+    [ -n "$preview_domain_set" ] || set_var MESHSTEAD_PREVIEW_DOMAIN "$preview_domain"
+    preview_url_set=$(get MESHSTEAD_PREVIEW_URL)
+    if [ -z "$preview_url_set" ]; then
+      set_var MESHSTEAD_PREVIEW_URL "https://$preview_domain"
+    elif [ -n "$preview_domain_flag" ] && [ "$preview_url_set" != "https://$preview_domain_flag" ]; then
+      kept+=("MESHSTEAD_PREVIEW_URL stays $preview_url_set (not https://$preview_domain_flag from --preview-domain)")
+    fi
+    caddyfile_set=$(get MESHSTEAD_CADDYFILE)
+    if [ -z "$caddyfile_set" ]; then
+      set_var MESHSTEAD_CADDYFILE ./Caddyfile.preview
+    elif [ "$caddyfile_set" != ./Caddyfile.preview ]; then
+      kept+=("MESHSTEAD_CADDYFILE stays $caddyfile_set (not ./Caddyfile.preview)")
+    fi
   fi
   # With Caddy in front, the core's plain port is this computer's alone.
   [ -n "$(get MESHSTEAD_CORE_PUBLISH)" ] || set_var MESHSTEAD_CORE_PUBLISH 127.0.0.1:8780
@@ -384,7 +418,8 @@ fi
 if [ "$kvm_ok" = 1 ]; then echo "  Workspaces: microVMs ($kvm, group $kvm_gid)."
 else echo "  Workspaces: off. $kvm_why, so workspace tools are off; Meshstead runs everything else. Run setup again once KVM works."
 fi
-if [ -n "$domain" ]; then echo "  HTTPS: Caddy, for $domain, on ports 80 and 443; the core's plain port is published at $core_publish."
+if [ -n "$domain" ] && [ -n "$preview_domain" ]; then echo "  HTTPS: Caddy, for $domain (live previews on $preview_domain), on ports 80 and 443; the core's plain port is published at $core_publish."
+elif [ -n "$domain" ]; then echo "  HTTPS: Caddy, for $domain, on ports 80 and 443; the core's plain port is published at $core_publish."
 else echo "  HTTPS: yours to put in front of port 8780 (a proxy, or tailscale serve); --domain <name> adds Caddy instead."
 fi
 if [ "$build" = 1 ]; then echo "  Images: built."; else echo "  Images: not built (--no-build)."; fi

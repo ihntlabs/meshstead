@@ -13,7 +13,5 @@
 	reverse_proxy core:8080
 }
 
-# Optional single-host live workspace preview (set MESHSTEAD_PREVIEW_URL=https://preview.example.org in deploy/.env):
-# preview.example.org {
-# 	reverse_proxy core:8080
-# }
+# For bundled Caddy live workspace previews, run `sudo deploy/setup.sh --domain <name> --preview-domain <preview>`,
+# which selects deploy/Caddyfile.preview (via MESHSTEAD_CADDYFILE) instead of requiring manual edits here.

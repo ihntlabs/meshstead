@@ -123,4 +123,70 @@ public class PreviewUrlTests
         single.BuildEnterUri("ignored", "abc", "/").ShouldBe(
             "http://127.0.0.1:8780/_meshstead/enter?ticket=abc&next=%2F");
     }
+
+    [Fact]
+    public void localhost_public_url_defaults_to_preview_localhost_wildcard()
+    {
+        var (c1, m1) = Settings(null, "http://localhost:8780");
+        var p1 = PreviewUrl.Read(c1, m1);
+        p1.Configured.ShouldBeTrue();
+        p1.IsWildcard.ShouldBeTrue();
+        p1.Scheme.ShouldBe("http");
+        p1.HostSuffix.ShouldBe("preview.localhost");
+        p1.ExplicitPort.ShouldBe(8780);
+        p1.MatchesRequestHost(new HostString("0123456789abcdef.preview.localhost", 8780), out var slug).ShouldBeTrue();
+        slug.ShouldBe("0123456789abcdef");
+        p1.BuildEnterUri("0123456789abcdef", "tok", "/").ShouldBe(
+            "http://0123456789abcdef.preview.localhost:8780/_meshstead/enter?ticket=tok&next=%2F");
+
+        var (c2, m2) = Settings("   ", "http://localhost");
+        var p2 = PreviewUrl.Read(c2, m2);
+        p2.Configured.ShouldBeTrue();
+        p2.IsWildcard.ShouldBeTrue();
+        p2.Scheme.ShouldBe("http");
+        p2.HostSuffix.ShouldBe("preview.localhost");
+        p2.ExplicitPort.ShouldBeNull();
+
+        var (c3, m3) = Settings(null, "https://localhost:5180");
+        PreviewUrl.Read(c3, m3).ShouldBe(PreviewUrl.Disabled);
+    }
+
+    [Theory]
+    [InlineData("off")]
+    [InlineData("OFF")]
+    [InlineData("disabled")]
+    [InlineData("none")]
+    public void explicit_disable_keywords_disable_localhost_default(string keyword)
+    {
+        var (config, main) = Settings(keyword, "http://localhost:8780");
+        PreviewUrl.Read(config, main).ShouldBe(PreviewUrl.Disabled);
+    }
+
+    [Fact]
+    public void preview_enabled_false_disables_localhost_and_explicit_url()
+    {
+        var map = new Dictionary<string, string?>
+        {
+            ["Meshstead:PublicUrl"] = "http://localhost:8780",
+            ["Meshstead:Preview:Enabled"] = "false",
+        };
+        var config1 = new ConfigurationBuilder().AddInMemoryCollection(map).Build();
+        PreviewUrl.Read(config1, PublicUrl.Read(config1)).ShouldBe(PreviewUrl.Disabled);
+
+        map["Meshstead:PublicUrl"] = "https://meshstead.example.org";
+        map["Meshstead:Preview:PublicUrl"] = "https://preview.example.org";
+        var config2 = new ConfigurationBuilder().AddInMemoryCollection(map).Build();
+        PreviewUrl.Read(config2, PublicUrl.Read(config2)).ShouldBe(PreviewUrl.Disabled);
+    }
+
+    [Fact]
+    public void explicit_preview_url_overrides_localhost_default()
+    {
+        var (config, main) = Settings("http://127.0.0.1:8780", "http://localhost:8780");
+        var url = PreviewUrl.Read(config, main);
+        url.Configured.ShouldBeTrue();
+        url.IsWildcard.ShouldBeFalse();
+        url.HostSuffix.ShouldBe("127.0.0.1");
+        url.ExplicitPort.ShouldBe(8780);
+    }
 }

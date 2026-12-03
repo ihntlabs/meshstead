@@ -466,6 +466,78 @@ public sealed class DeployScriptTests : IDisposable
         (await SetupAsync(s, ["--domain", "m.example.org", "--no-build"])).ShouldSucceed("re-run with Caddy up");
     }
 
+    [Fact]
+    public async Task a_preview_domain_writes_single_host_preview_env_and_caddyfile()
+    {
+        var s = NewScratch(s => OwnEnv(s).Replace("Meshstead__PublicUrl=https://m.example.org\n", "", StringComparison.Ordinal));
+
+        var run = await SetupAsync(s, ["--domain", "m.example.org", "--preview-domain", "preview.example.org", "--no-build"]);
+
+        run.ShouldSucceed("run with preview domain");
+        Value(s, "COMPOSE_FILE")!.ShouldEndWith(":compose.https.yaml");
+        Value(s, "MESHSTEAD_DOMAIN").ShouldBe("m.example.org");
+        Value(s, "MESHSTEAD_PREVIEW_DOMAIN").ShouldBe("preview.example.org");
+        Value(s, "MESHSTEAD_PREVIEW_URL").ShouldBe("https://preview.example.org");
+        Value(s, "MESHSTEAD_CADDYFILE").ShouldBe("./Caddyfile.preview");
+        run.Stdout.ShouldContain("live previews on preview.example.org");
+
+        var bytes = Sha(s.Env);
+        await Task.Delay(1100, TestContext.Current.CancellationToken);
+        var rerun = await SetupAsync(s, ["--domain", "m.example.org", "--preview-domain", "preview.example.org", "--no-build"]);
+        rerun.ShouldSucceed("idempotent rerun");
+        Sha(s.Env).ShouldBe(bytes);
+        rerun.Stdout.ShouldContain("already as it should be");
+    }
+
+    [Fact]
+    public async Task a_preview_domain_can_be_added_on_a_rerun_when_domain_is_already_set()
+    {
+        var s = NewScratch(s => OwnEnv(s).Replace("Meshstead__PublicUrl=https://m.example.org\n", "", StringComparison.Ordinal));
+        (await SetupAsync(s, ["--domain", "m.example.org", "--no-build"])).ShouldSucceed("initial domain setup");
+        Value(s, "MESHSTEAD_PREVIEW_DOMAIN").ShouldBeNull();
+
+        var run = await SetupAsync(s, ["--preview-domain", "preview.example.org", "--no-build"]);
+
+        run.ShouldSucceed("add preview domain on rerun");
+        Value(s, "MESHSTEAD_DOMAIN").ShouldBe("m.example.org");
+        Value(s, "MESHSTEAD_PREVIEW_DOMAIN").ShouldBe("preview.example.org");
+        Value(s, "MESHSTEAD_PREVIEW_URL").ShouldBe("https://preview.example.org");
+        Value(s, "MESHSTEAD_CADDYFILE").ShouldBe("./Caddyfile.preview");
+    }
+
+    [Theory]
+    [InlineData(new[] { "--preview-domain", "preview.example.org", "--no-build" }, "--preview-domain needs --domain")]
+    [InlineData(new[] { "--domain", "m.example.org", "--preview-domain", "M.example.org", "--no-build" }, "different host name than --domain")]
+    [InlineData(new[] { "--domain", "m.example.org", "--preview-domain", "https://preview.example.org", "--no-build" }, "must be a host name")]
+    [InlineData(new[] { "--domain", "m.example.org", "--preview-domain", "*.preview.example.org", "--no-build" }, "must be a host name")]
+    public async Task invalid_or_conflicting_preview_domain_stops_before_anything_is_written(string[] args, string messagePart)
+    {
+        var s = NewScratch();
+
+        var run = await SetupAsync(s, args);
+
+        run.Exit.ShouldNotBe(0);
+        run.Stderr.ShouldContain(messagePart);
+        File.Exists(s.Env).ShouldBeFalse(".env was written");
+        Directory.Exists(s.Sandbox).ShouldBeFalse();
+        s.CallLines.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task existing_preview_domain_and_url_are_kept_when_rerun_differs()
+    {
+        var s = NewScratch(s => OwnEnv(s).Replace("Meshstead__PublicUrl=https://m.example.org\n", "", StringComparison.Ordinal));
+        (await SetupAsync(s, ["--domain", "m.example.org", "--preview-domain", "preview.example.org", "--no-build"])).ShouldSucceed("first");
+
+        var second = await SetupAsync(s, ["--domain", "m.example.org", "--preview-domain", "other-preview.example.org", "--no-build"]);
+
+        second.ShouldSucceed("second");
+        Value(s, "MESHSTEAD_PREVIEW_DOMAIN").ShouldBe("preview.example.org");
+        Value(s, "MESHSTEAD_PREVIEW_URL").ShouldBe("https://preview.example.org");
+        second.Stdout.ShouldContain("MESHSTEAD_PREVIEW_DOMAIN stays preview.example.org");
+        second.Stdout.ShouldContain("MESHSTEAD_PREVIEW_URL stays https://preview.example.org");
+    }
+
     /// <summary>Review Focus 5: run without sudo, setup says so in one sentence and writes nothing.</summary>
     [Fact]
     public async Task without_sudo_nothing_is_written()

@@ -82,6 +82,7 @@ Setup takes these flags (the top of `deploy/setup.sh` lists them too):
 
 - `--url https://<address>`: the address people open Meshstead at. Only `http://localhost` may be plain http.
 - `--domain <name>`: add Caddy, with a certificate for that name ("HTTPS" below). It also gives the address, as `https://<name>`.
+- `--preview-domain <name>`: dedicated single-host domain for live workspace previews through Caddy (requires `--domain`; no wildcard certificate needed).
 - `--engine docker|podman`: use that engine instead of the one setup finds.
 - `--from <folder>`: take cloud-hypervisor and the kernel from a folder instead of downloading them (`deploy/vm/fetch.sh`'s `--from`).
 - `--no-build`: do everything except build the images.
@@ -166,7 +167,10 @@ see "The container backend (frozen)" under "The sandbox".
   `MESHSTEAD_HTTPS_PROXY_IP`, 172.30.80.2 unless set; the core has its own, `MESHSTEAD_HTTPS_CORE_IP`, 172.30.80.3), so the core
   trusts the forwarded headers from Caddy alone. It also sets
   `MESHSTEAD_CORE_PUBLISH=127.0.0.1:8780`, so the core's plain-HTTP port answers only on this computer, never beside the HTTPS one
-  (`curl localhost:8780/health` and the setup link still work).
+  (`curl localhost:8780/health` and the setup link still work). Passing `--preview-domain preview.example.org` as well adds a dedicated
+  single-host live workspace preview site (`MESHSTEAD_PREVIEW_DOMAIN`, `MESHSTEAD_PREVIEW_URL=https://preview.example.org`,
+  `MESHSTEAD_CADDYFILE=./Caddyfile.preview`) with its own automatic HTTP-01 certificate and no wildcard DNS setup needed; on `http://localhost`,
+  previews automatically use `http://*.preview.localhost:<port>` (`MESHSTEAD_PREVIEW_URL=off` disables them).
 - Your own reverse proxy (Traefik, nginx, another host's Caddy): run setup with `--url https://<your address>`, point the proxy at
   port 8780, and set `Meshstead__Proxy__KnownProxies__0` in `deploy/.env` to the address the proxy connects from. Without
   `--domain`, the core is published on port 8780 on every interface, so a proxy on another host reaches it.

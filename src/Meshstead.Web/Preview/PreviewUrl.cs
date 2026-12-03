@@ -9,6 +9,9 @@ namespace Meshstead.Web.Preview;
 /// Supports both wildcard origins (<c>https://*.preview.example.org</c>, isolating each preview session on its own
 /// subdomain) and single-host origins (<c>https://preview.example.org</c>), always distinct from <see cref="PublicUrl"/>
 /// so <c>meshstead.auth</c> cookies never reach untrusted workspace code.
+/// When <see cref="PublicUrl"/> is <c>http://localhost[:port]</c> and <c>Meshstead:Preview:PublicUrl</c> is unset
+/// or blank, automatically defaults to <c>http://*.preview.localhost[:port]</c>. Explicit <c>off</c>/<c>disabled</c>/
+/// <c>none</c> (or <c>Meshstead:Preview:Enabled=false</c>) disables previews.
 /// </summary>
 public sealed partial record PreviewUrl(bool Configured, string Scheme, string HostSuffix, int? ExplicitPort, bool IsWildcard)
 {
@@ -22,10 +25,33 @@ public sealed partial record PreviewUrl(bool Configured, string Scheme, string H
 
     public static PreviewUrl Read(IConfiguration config, PublicUrl mainPublicUrl)
     {
+        if (string.Equals(config[$"{Section}:Enabled"], "false", StringComparison.OrdinalIgnoreCase))
+            return Disabled;
+
         var raw = config[$"{Section}:PublicUrl"];
-        if (string.IsNullOrWhiteSpace(raw)) return Disabled;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            if (mainPublicUrl.Value.Scheme == Uri.UriSchemeHttp
+                && mainPublicUrl.Value.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase))
+            {
+                return new PreviewUrl(
+                    Configured: true,
+                    Scheme: Uri.UriSchemeHttp,
+                    HostSuffix: "preview.localhost",
+                    ExplicitPort: mainPublicUrl.Value.IsDefaultPort ? null : mainPublicUrl.Value.Port,
+                    IsWildcard: true);
+            }
+
+            return Disabled;
+        }
 
         var trimmed = raw.Trim();
+        if (trimmed.Equals("off", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("disabled", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            return Disabled;
+        }
         var wildcard = false;
         string scheme;
         string toParse;

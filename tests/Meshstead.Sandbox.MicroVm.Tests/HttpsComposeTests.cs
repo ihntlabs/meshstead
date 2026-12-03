@@ -65,6 +65,21 @@ public sealed partial class HttpsComposeTests
         caddyfile.ShouldContain("reverse_proxy core:8080");
         // HTTP/3 off: UDP 443 is never published, so a host's VPN on it cannot stop Caddy starting.
         caddyfile.ShouldContain("protocols h1 h2");
+
+        var previewCaddyfile = File.ReadAllText(Path.Combine(Deploy, "Caddyfile.preview"));
+        previewCaddyfile.ShouldContain("{$MESHSTEAD_DOMAIN}");
+        previewCaddyfile.ShouldContain("{$MESHSTEAD_PREVIEW_DOMAIN}");
+        previewCaddyfile.ShouldContain("reverse_proxy core:8080");
+        previewCaddyfile.ShouldContain("protocols h1 h2");
+
+        var source = (YamlScalarNode)((YamlSequenceNode)caddy.Children["volumes"]).Children
+            .OfType<YamlMappingNode>()
+            .Single(m => m.Children.ContainsKey("source"))
+            .Children["source"];
+        source.Value.ShouldBe("${MESHSTEAD_CADDYFILE:-./Caddyfile}");
+
+        var env = (YamlMappingNode)caddy.Children["environment"];
+        ((YamlScalarNode)env.Children["MESHSTEAD_PREVIEW_DOMAIN"]).Value.ShouldBe("${MESHSTEAD_PREVIEW_DOMAIN:-}");
     }
 
     [Fact]

@@ -1,0 +1,17 @@
+# Caddy in front of the core with a dedicated single-host live workspace preview domain
+# (compose.https.yaml with MESHSTEAD_CADDYFILE=./Caddyfile.preview, written by deploy/setup.sh --domain <name> --preview-domain <preview>).
+# Both hostnames get automatic HTTPS certificates from Caddy (HTTP-01 on ports 80 and 443; no wildcard DNS-01 needed) and proxy to
+# core:8080 with their original Host header intact so Meshstead routes preview traffic onto the isolated preview origin.
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+{$MESHSTEAD_DOMAIN} {
+	reverse_proxy core:8080
+}
+
+{$MESHSTEAD_PREVIEW_DOMAIN} {
+	reverse_proxy core:8080
+}
