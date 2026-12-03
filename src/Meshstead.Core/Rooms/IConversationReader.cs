@@ -40,7 +40,35 @@ public interface IConversationReader
     /// </summary>
     Task<IReadOnlyList<MessageRecord>> ReadSinceAsync(ThreadId thread, IReadOnlySet<PersonId> audience, OrgSnapshot org,
         long afterVersion, int max, CancellationToken ct, long? upToVersion = null);
+
+    /// <summary>
+    /// Searches past non-off-record messages across open chats in live rooms visible to the entire <paramref name="audience"/>,
+    /// returning newest matching messages first with optional before/after context neighbors.
+    /// </summary>
+    Task<IReadOnlyList<ConversationSearchHit>> SearchAsync(ConversationSearchOptions options, IReadOnlySet<PersonId> audience,
+        OrgSnapshot org, CancellationToken ct);
 }
+
+/// <summary>Parameters constraining a cross-thread conversation search.</summary>
+public sealed record ConversationSearchOptions(
+    IReadOnlyList<string> Terms,
+    Guid? OnlyRoomId = null,
+    Guid? OnlyThreadId = null,
+    Guid? ExcludeThreadId = null,
+    AuthorKind? AuthorKind = null,
+    DateTimeOffset? After = null,
+    DateTimeOffset? Before = null,
+    int Limit = 8,
+    int ContextMessages = 1);
+
+/// <summary>One matched message together with its room metadata, thread title, and visible surrounding context.</summary>
+public sealed record ConversationSearchHit(
+    MessageRecord Message,
+    string RoomName,
+    RoomKind RoomKind,
+    string ThreadTitle,
+    IReadOnlyList<MessageRecord> Before,
+    IReadOnlyList<MessageRecord> After);
 
 /// <summary>
 /// Messages oldest first, and the steps that reply to them in the order they were decided, all after
