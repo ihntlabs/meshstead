@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text;
 using System.Text.Json;
 
 namespace Meshstead.Plugins.HomeAssistant;
@@ -16,6 +17,9 @@ internal static class HaApi
     /// <summary>The instance's configuration: <c>location_name</c> is the home's name.</summary>
     public const string Config = "api/config";
 
+    /// <summary>All current entity states.</summary>
+    public const string States = "api/states";
+
     /// <summary>
     /// GETs <paramref name="path"/> and reads the answer: its status, and its body as JSON when the status is a success and the body is
     /// JSON (else null). The body is read whole (buffered), so the client's <c>MaxResponseContentBufferSize</c> caps it.
@@ -23,14 +27,43 @@ internal static class HaApi
     /// <exception cref="ArgumentException"><paramref name="path"/> does not start with <c>api/</c>, so could name another place.</exception>
     public static async Task<HaAnswer> GetAsync(HttpClient http, string path, CancellationToken ct)
     {
+        EnsureApiPath(path);
+        using var response = await http.GetAsync(path, ct);
+        return await ReadAnswerAsync(response, ct);
+    }
+
+    /// <summary>POSTs a JSON body to <paramref name="path"/> and parses any JSON answer on success.</summary>
+    /// <exception cref="ArgumentException"><paramref name="path"/> does not start with <c>api/</c>, so could name another place.</exception>
+    public static async Task<HaAnswer> PostAsync(HttpClient http, string path, string jsonBody, CancellationToken ct)
+    {
+        EnsureApiPath(path);
+        using var content = new StringContent(jsonBody, Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync(path, content, ct);
+        return await ReadAnswerAsync(response, ct);
+    }
+
+    public static string DescribeHttpError(HttpStatusCode status, string? notFoundMessage = null) => status switch
+    {
+        HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => HomeAssistantKind.TokenRefused,
+        HttpStatusCode.NotFound => notFoundMessage ?? "Home Assistant reported that endpoint or entity was not found.",
+        HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity =>
+            "Home Assistant rejected that request (check the domain, service, entity_id, and data fields).",
+        _ => $"Home Assistant returned HTTP {(int)status}.",
+    };
+
+    private static void EnsureApiPath(string path)
+    {
         // Every Home Assistant REST path starts with api/. A text that does can't be absolute or name another host (a leading space,
         // say, which HttpClient trims before reading "//host/..." as another host), and ".." can't climb above the origin's root.
         if (!path.StartsWith("api/", StringComparison.Ordinal))
             throw new ArgumentException("A Home Assistant path starts with api/.", nameof(path));
+    }
 
-        using var response = await http.GetAsync(path, ct);
+    private static async Task<HaAnswer> ReadAnswerAsync(HttpResponseMessage response, CancellationToken ct)
+    {
         if (!response.IsSuccessStatusCode) return new HaAnswer(response.StatusCode, null);
         var body = await response.Content.ReadAsByteArrayAsync(ct);
+        if (body.Length == 0) return new HaAnswer(response.StatusCode, null);
         try
         {
             using var json = JsonDocument.Parse(body);

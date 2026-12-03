@@ -8,7 +8,7 @@ public sealed class HomeAssistantPlugin : IMeshsteadPlugin
 {
     public string Id => "home_assistant";
 
-    public IReadOnlyList<Type> Tools => [];
+    public IReadOnlyList<Type> Tools => [typeof(HaListEntitiesTool), typeof(HaGetStateTool), typeof(HaCallServiceTool)];
 
     public IReadOnlyList<Type> ConnectionKinds => [typeof(HomeAssistantKind)];
 }

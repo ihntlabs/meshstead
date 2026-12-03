@@ -29,8 +29,8 @@ public sealed class FakeHa : IAsyncDisposable
         _accepting = AcceptAsync();
     }
 
-    /// <summary>One request as it arrived: method, the <c>Host</c> header, path and the <c>Authorization</c> header (empty for none).</summary>
-    public sealed record Request(string Method, string Host, string Path, string Authorization);
+    /// <summary>One request as it arrived: method, the <c>Host</c> header, path, the <c>Authorization</c> header (empty for none), and UTF-8 body.</summary>
+    public sealed record Request(string Method, string Host, string Path, string Authorization, string Body = "");
 
     public TestWebFetch.ScriptedResolver Resolver { get; } = new();
 
@@ -168,10 +168,15 @@ public sealed class FakeHa : IAsyncDisposable
         string Header(string name) => lines.Skip(1).Select(l => l.Split(':', 2))
             .Where(kv => kv.Length == 2 && kv[0].Trim().Equals(name, StringComparison.OrdinalIgnoreCase))
             .Select(kv => kv[1].Trim()).FirstOrDefault() ?? "";
-        // A body is read and dropped, so the next request on the connection starts where it should.
+        // A body is read into memory so callers can assert service payloads while leaving the stream aligned.
+        var bodyText = "";
         if (int.TryParse(Header("Content-Length"), out var length) && length > 0)
-            await stream.ReadExactlyAsync(new byte[length], ct);
-        return new Request(method, Header("Host"), path, Header("Authorization"));
+        {
+            var buf = new byte[length];
+            await stream.ReadExactlyAsync(buf, ct);
+            bodyText = Encoding.UTF8.GetString(buf);
+        }
+        return new Request(method, Header("Host"), path, Header("Authorization"), bodyText);
     }
 
     public async ValueTask DisposeAsync()
