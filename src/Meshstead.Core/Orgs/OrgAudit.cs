@@ -13,6 +13,8 @@ public enum OrgAuditKind
     JobPaused = 2,
     WorkspaceNetworkOn = 3,
     WorkspaceNetworkOff = 4,
+    // 5 and 6 were retired; never reuse.
+    WorkspaceNetworkAllowlist = 7,
 }
 
 /// <summary>

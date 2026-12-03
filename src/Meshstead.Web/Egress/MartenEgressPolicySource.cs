@@ -22,7 +22,9 @@ public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPoli
         var roomRead = batch.Load<Room>(room.Value);
         await batch.Execute(ct);
         var (o, r) = (await orgRead, await roomRead);
-        if (o is null || r is null || r.OrgId != o.Id || r.Gone) return EgressPolicy.Off;
-        return new EgressPolicy(OrgOn: !o.WorkspaceNetworkOff);
+        if (o is null || r is null || r.OrgId != o.Id || r.Gone || o.WorkspaceNetworkOff) return EgressPolicy.Off;
+        if (o.WorkspaceNetworkRestricted)
+            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts));
+        return new EgressPolicy(OrgOn: true);
     }
 }

@@ -57,6 +57,7 @@ public static class EgressDecision
         var room = ask.Key.StartsWith("r-", StringComparison.Ordinal);
         if (!window.OrgOn || !(person || room)) return EgressAnswer.No(EgressRefusal.Off);
         var listed = internalDestinations.Contains((ask.Host, ask.Port));
+        if (window.IsRestricted && !listed && !window.AllowsHost(ask.Host)) return EgressAnswer.No(EgressRefusal.NotAllowed);
         if (ask.Kind != EgressKind.Connect && !listed) return EgressAnswer.No(EgressRefusal.HttpNotOpen);
         if (ask.Port != HttpsPort && !listed) return EgressAnswer.No(EgressRefusal.Port, ask.Port);
         if (ask.OpenNow >= maxOpen) return EgressAnswer.No(EgressRefusal.TooMany, maxOpen);

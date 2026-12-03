@@ -224,7 +224,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (w.ClosedLocked) continue;
             var p = w.PolicyLocked;
-            and = and is null ? p : new EgressPolicy(and.OrgOn && p.OrgOn);
+            and = and is null ? p : EgressPolicy.Intersect(and, p);
         }
         return and;
     }
