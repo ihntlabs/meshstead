@@ -7,6 +7,8 @@ using Meshstead.Mcp;
 
 namespace Meshstead.Tools.Mcp;
 
+public sealed record McpRegistryEnvVar(string Key, bool IsSecret);
+
 public sealed record McpRegistryEntry(
     string Id,
     string Name,
@@ -20,7 +22,8 @@ public sealed record McpRegistryEntry(
     string? AuthHeaderName,
     IReadOnlyList<string> EnvKeys,
     string? RepositoryUrl,
-    string Source);
+    string Source,
+    IReadOnlyList<McpRegistryEnvVar>? EnvVars = null);
 
 public sealed record McpRegistrySearchResult(IReadOnlyList<McpRegistryEntry> Items, string? Warning = null);
 
@@ -227,9 +230,10 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
                     Args: chosen.Value.Args,
                     AuthKind: "none",
                     AuthHeaderName: null,
-                    EnvKeys: chosen.Value.EnvKeys,
+                    EnvKeys: [.. chosen.Value.EnvVars.Select(e => e.Key)],
                     RepositoryUrl: repoUrl,
-                    Source: "registry");
+                    Source: "registry",
+                    EnvVars: chosen.Value.EnvVars);
             }
         }
 
@@ -278,9 +282,9 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
         return ("none", null);
     }
 
-    private static (string Command, IReadOnlyList<string> Args, IReadOnlyList<string> EnvKeys)? SelectBestPackage(JsonElement packages)
+    private static (string Command, IReadOnlyList<string> Args, IReadOnlyList<McpRegistryEnvVar> EnvVars)? SelectBestPackage(JsonElement packages)
     {
-        (string Command, IReadOnlyList<string> Args, IReadOnlyList<string> EnvKeys)? pypi = null;
+        (string Command, IReadOnlyList<string> Args, IReadOnlyList<McpRegistryEnvVar> EnvVars)? pypi = null;
         foreach (var pkg in packages.EnumerateArray())
         {
             if (pkg.ValueKind != JsonValueKind.Object) continue;
@@ -295,28 +299,34 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
                     continue;
             }
 
-            var envKeys = ExtractEnvKeys(pkg);
+            var envVars = ExtractEnvVars(pkg);
             if (registryType.Equals("npm", StringComparison.OrdinalIgnoreCase))
-                return ("npx", ["-y", identifier], envKeys);
+                return ("npx", ["-y", identifier], envVars);
             if (registryType.Equals("pypi", StringComparison.OrdinalIgnoreCase))
-                pypi ??= ("uvx", [identifier], envKeys);
+                pypi ??= ("uvx", [identifier], envVars);
         }
         return pypi;
     }
 
-    private static IReadOnlyList<string> ExtractEnvKeys(JsonElement pkg)
+    private static IReadOnlyList<McpRegistryEnvVar> ExtractEnvVars(JsonElement pkg)
     {
         if (!pkg.TryGetProperty("environmentVariables", out var envArr) || envArr.ValueKind != JsonValueKind.Array)
             return [];
-        var keys = new List<string>();
+        var vars = new List<McpRegistryEnvVar>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in envArr.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
             var name = Str(item, "name");
-            if (McpRules.TryValidateEnvKey(name, out var clean, out _) && !keys.Contains(clean, StringComparer.Ordinal))
-                keys.Add(clean);
+            if (!McpRules.TryValidateEnvKey(name, out var clean, out _) || !seen.Add(clean))
+                continue;
+            var isSecret = item.TryGetProperty("isSecret", out var secProp)
+                && secProp.ValueKind is JsonValueKind.True or JsonValueKind.False
+                ? secProp.GetBoolean()
+                : McpRules.LooksLikeSecretEnvKey(clean);
+            vars.Add(new McpRegistryEnvVar(clean, isSecret));
         }
-        return keys;
+        return vars;
     }
 
     internal static string DeriveSlug(string raw)

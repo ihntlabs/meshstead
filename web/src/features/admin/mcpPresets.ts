@@ -1,3 +1,18 @@
+const SECRET_ENV_WORDS = new Set([
+  'SECRET', 'SECRETS', 'TOKEN', 'TOKENS', 'KEY', 'KEYS', 'PASSWORD', 'PASSWD', 'PASS',
+  'AUTH', 'CREDENTIAL', 'CREDENTIALS', 'PAT', 'JWT', 'COOKIE', 'COOKIES',
+  'PRIVATE', 'SIGNING', 'BEARER', 'APIKEY',
+])
+
+export function looksLikeSecretEnvKey(key: string): boolean {
+  if (!key.trim()) return false
+  return key
+    .trim()
+    .toUpperCase()
+    .split('_')
+    .some((part) => SECRET_ENV_WORDS.has(part))
+}
+
 export type McpPreset = {
   id: string
   label: string

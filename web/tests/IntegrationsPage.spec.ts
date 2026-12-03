@@ -403,5 +403,102 @@ describe('IntegrationsPage', () => {
     expect(wrapper.get('[data-mcp-effective-prefix]').text()).toBe('mcp_github_stdio_*')
     expect(wrapper.find('[data-mcp-env-key]').exists()).toBe(true)
     expect((wrapper.get('[data-mcp-env-key]').element as HTMLInputElement).value).toBe('GITHUB_PERSONAL_ACCESS_TOKEN')
+    expect((wrapper.get('[data-mcp-env-val]').element as HTMLInputElement).type).toBe('password')
+  })
+
+  it('supports_plain_and_secret_stdio_env_vars_with_per_row_toggle', async () => {
+    const { wrapper, fetchMock } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'GET /api/admin/mcp/registry': { status: 200, body: { warning: null, items: [] } },
+      'PUT /api/admin/mcp/sqlite': {
+        status: 200,
+        body: {
+          slug: 'sqlite',
+          name: 'SQLite',
+          transport: 'stdio',
+          url: '',
+          enabled: true,
+          authKind: 'none',
+          authHeaderName: null,
+          hasSecret: false,
+          command: 'npx',
+          args: ['-y', '@database-mcp/sqlite'],
+          envKeys: ['API_TOKEN'],
+          envEntries: [
+            { key: 'API_TOKEN', value: null, isSecret: true },
+            { key: 'SQLITE_PATH', value: '/workspace/app.db', isSecret: false },
+          ],
+          lastSyncedAt: '2026-12-03T12:10:00Z',
+          lastSyncError: null,
+          tools: [],
+        },
+      },
+    })
+
+    const origImpl = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString()
+      if (rawUrl.startsWith('/api/admin/mcp/registry')) {
+        return new Response(
+          JSON.stringify({
+            warning: null,
+            items: [
+              {
+                id: 'sqlite',
+                name: 'SQLite',
+                slug: 'sqlite',
+                description: 'SQLite MCP',
+                transport: 'stdio',
+                url: null,
+                command: 'npx',
+                args: ['-y', '@database-mcp/sqlite'],
+                authKind: 'none',
+                authHeaderName: null,
+                envKeys: ['SQLITE_PATH', 'API_TOKEN'],
+                envVars: [
+                  { key: 'SQLITE_PATH', isSecret: false },
+                  { key: 'API_TOKEN', isSecret: true },
+                ],
+                repositoryUrl: null,
+                source: 'registry',
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return origImpl(input, init)
+    })
+
+    await wrapper.get('[data-mcp-catalog-toggle]').trigger('click')
+    await flush()
+    await wrapper.get('[data-mcp-catalog-item="sqlite"] [data-mcp-catalog-install]').trigger('click')
+
+    const valInputs = wrapper.findAll('[data-mcp-env-val]')
+    expect((valInputs[0].element as HTMLInputElement).type).toBe('text')
+    expect((valInputs[1].element as HTMLInputElement).type).toBe('password')
+
+    await valInputs[0].setValue('/workspace/app.db')
+    await valInputs[1].setValue('tok-abc')
+
+    // Flipping API_TOKEN to Plain changes input type to text, then back to Secret restores password
+    const toggles = wrapper.findAll('[data-mcp-env-secret]')
+    await toggles[1].trigger('click')
+    expect((wrapper.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('text')
+    await toggles[1].trigger('click')
+    expect((wrapper.findAll('[data-mcp-env-val]')[1].element as HTMLInputElement).type).toBe('password')
+
+    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+
+    const saveCall = fetchMock.mock.calls.find(
+      ([url, init]) => String(url) === '/api/admin/mcp/sqlite' && (init as RequestInit | undefined)?.method === 'PUT',
+    )
+    expect(saveCall).toBeDefined()
+    const sent = JSON.parse(String((saveCall![1] as RequestInit).body))
+    expect(sent).toMatchObject({
+      plainEnv: { SQLITE_PATH: '/workspace/app.db' },
+      env: { API_TOKEN: 'tok-abc' },
+    })
   })
 })

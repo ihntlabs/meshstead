@@ -112,7 +112,8 @@ for line in sys.stdin:
         name = msg["params"]["name"]
         arg = (msg["params"].get("arguments") or {}).get("msg", "")
         token = os.environ.get("TEST_MCP_SECRET", "")
-        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"isError":False,"content":[{"type":"text","text":f"{name}:{arg}:{token}"}]}}), flush=True)
+        db_path = os.environ.get("SQLITE_PATH", "")
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"isError":False,"content":[{"type":"text","text":f"{name}:{arg}:{token}:{db_path}"}]}}), flush=True)
 """;
 
         async Task<RunResult> RunPythonDriverAsync(string stdinPayload, Dictionary<string, string>? env = null)
@@ -147,8 +148,10 @@ for line in sys.stdin:
         var client = new McpStdioClient(sandbox, new EgressWindows(new AllowAllPolicies()));
         var org = new OrgId(Guid.NewGuid());
         var env = new Dictionary<string, string> { ["TEST_MCP_SECRET"] = "sec-val-42" };
+        var plainEnv = new Dictionary<string, string> { ["SQLITE_PATH"] = "/data/app.db" };
 
-        var sync = await client.DiscoverToolsAsync(org, "demo", "python3", ["-u", "-c", fakeServerPy], env, CancellationToken.None);
+        var sync = await client.DiscoverToolsAsync(org, "demo", "python3", ["-u", "-c", fakeServerPy], env, CancellationToken.None, plainEnv);
+        sandbox.LastRequest!.SecretEnvironment.ShouldBe(env);
         sync.Tools.Select(t => t.ToolName).ShouldBe(["mcp_demo_echo_env", "mcp_demo_wipe"]);
         sync.Tools[0].Effect.ShouldBe(ToolEffect.Read);
         sync.Tools[1].Effect.ShouldBe(ToolEffect.Destructive);
@@ -162,10 +165,12 @@ for line in sys.stdin:
             Transport = McpTransportKind.Stdio,
             Command = "python3",
             Args = ["-u", "-c", fakeServerPy],
+            PlainEnv = new Dictionary<string, string>(plainEnv),
             Enabled = true,
         };
-        var res = await client.CallToolAsync(org, null, server, env, "echo_env", """{"msg":"hi"}""", CancellationToken.None);
+        var res = await client.CallToolAsync(org, null, server, env, "echo_env", """{"msg":"hi"}""", CancellationToken.None, server.PlainEnv);
+        sandbox.LastRequest!.SecretEnvironment.ShouldBe(env);
         res.IsError.ShouldBeFalse();
-        res.Content.ShouldBe("echo_env:hi:sec-val-42");
+        res.Content.ShouldBe("echo_env:hi:sec-val-42:/data/app.db");
     }
 }

@@ -13,7 +13,8 @@ public interface IMcpStdioClient
         string command,
         IReadOnlyList<string> args,
         IReadOnlyDictionary<string, string> env,
-        CancellationToken ct);
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null);
 
     Task<McpCallResult> CallToolAsync(
         OrgId org,
@@ -22,7 +23,8 @@ public interface IMcpStdioClient
         IReadOnlyDictionary<string, string> env,
         string remoteToolName,
         string argumentsJson,
-        CancellationToken ct);
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null);
 }
 
 public sealed class McpStdioClient(ISandboxClient sandbox, EgressWindows egress) : IMcpStdioClient
@@ -40,7 +42,7 @@ public sealed class McpStdioClient(ISandboxClient sandbox, EgressWindows egress)
     /// <see cref="ResultPrefix"/> JSON line before terminating the child process.
     /// </summary>
     internal const string DriverScript = """
-import json, queue, subprocess, sys, threading, time
+import json, os, queue, subprocess, sys, threading, time
 
 PREFIX = "MESHSTEAD_MCP_RESULT:"
 
@@ -58,17 +60,20 @@ def main():
 
     cmd = spec.get("command") or ""
     args = spec.get("args") or []
+    plain_env = spec.get("env") or {}
     op = spec.get("op") or ""
     init_timeout = float(spec.get("initTimeoutSeconds") or 60)
     req_timeout = float(spec.get("reqTimeoutSeconds") or 30)
     max_tools = int(spec.get("maxTools") or 100)
 
+    child_env = {**{str(k): str(v) for k, v in plain_env.items()}, **os.environ}
     try:
         proc = subprocess.Popen(
             [cmd, *args],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            env=child_env,
             text=True,
             bufsize=1,
             encoding="utf-8",
@@ -232,13 +237,15 @@ if __name__ == "__main__":
         string command,
         IReadOnlyList<string> args,
         IReadOnlyDictionary<string, string> env,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null)
     {
         var payload = JsonSerializer.Serialize(new
         {
             op = "discover",
             command,
             args,
+            env = plainEnv is { Count: > 0 } ? plainEnv : null,
             initTimeoutSeconds = 90,
             reqTimeoutSeconds = 30,
             maxTools = McpRules.MaxToolsPerServer,
@@ -269,7 +276,8 @@ if __name__ == "__main__":
         IReadOnlyDictionary<string, string> env,
         string remoteToolName,
         string argumentsJson,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null)
     {
         if (string.IsNullOrWhiteSpace(server.Command))
             throw new McpClientException("MCP stdio server has no command configured.");
@@ -278,11 +286,13 @@ if __name__ == "__main__":
         if (argsDoc.RootElement.ValueKind != JsonValueKind.Object)
             throw new McpClientException("Tool arguments must be a JSON object.");
 
+        var effectivePlain = plainEnv ?? server.PlainEnv;
         var payload = JsonSerializer.Serialize(new
         {
             op = "call",
             command = server.Command,
             args = server.Args ?? [],
+            env = effectivePlain is { Count: > 0 } ? effectivePlain : null,
             tool = remoteToolName,
             arguments = argsDoc.RootElement,
             initTimeoutSeconds = 40,

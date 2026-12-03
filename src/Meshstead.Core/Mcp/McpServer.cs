@@ -48,6 +48,7 @@ public sealed class McpServer
     public string? Command { get; set; }
     public List<string> Args { get; set; } = [];
     public List<string> EnvKeys { get; set; } = [];
+    public Dictionary<string, string> PlainEnv { get; set; } = [];
     public Guid? SecretBlobId { get; set; }
     public List<McpToolSpec> Tools { get; set; } = [];
     public DateTimeOffset? LastSyncedAt { get; set; }
@@ -197,6 +198,18 @@ public static partial class McpRules
         key = trimmed;
         return true;
     }
+
+    private static readonly HashSet<string> SecretEnvWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "SECRET", "SECRETS", "TOKEN", "TOKENS", "KEY", "KEYS", "PASSWORD", "PASSWD", "PASS",
+        "AUTH", "CREDENTIAL", "CREDENTIALS", "PAT", "JWT", "COOKIE", "COOKIES",
+        "PRIVATE", "SIGNING", "BEARER", "APIKEY",
+    };
+
+    /// <summary>Heuristic guess for whether an env var name likely holds a sensitive credential.</summary>
+    public static bool LooksLikeSecretEnvKey(string key) =>
+        !string.IsNullOrWhiteSpace(key)
+        && key.Split('_', StringSplitOptions.RemoveEmptyEntries).Any(SecretEnvWords.Contains);
 
     private static readonly HashSet<string> ForbiddenHeaderNames = new(StringComparer.OrdinalIgnoreCase)
     {

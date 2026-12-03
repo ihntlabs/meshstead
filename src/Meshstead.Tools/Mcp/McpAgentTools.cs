@@ -153,7 +153,12 @@ internal static partial class McpManagementHelpers
         return true;
     }
 
-    public static bool TryGetOptionalStringMap(JsonElement root, string name, out Dictionary<string, string> values, out string? error)
+    public static bool TryGetOptionalStringMap(
+        JsonElement root,
+        string name,
+        out Dictionary<string, string> values,
+        out string? error,
+        bool allowEmpty = false)
     {
         values = new Dictionary<string, string>(StringComparer.Ordinal);
         error = null;
@@ -161,17 +166,21 @@ internal static partial class McpManagementHelpers
             return true;
         if (el.ValueKind != JsonValueKind.Object)
         {
-            error = $"Parameter \"{name}\" must be an object mapping strings to saved secret names.";
+            error = $"Parameter \"{name}\" must be a JSON object mapping strings to strings.";
             return false;
         }
         foreach (var prop in el.EnumerateObject())
         {
-            if (prop.Value.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(prop.Value.GetString()))
+            if (prop.Value.ValueKind != JsonValueKind.String
+                || (!allowEmpty && string.IsNullOrWhiteSpace(prop.Value.GetString())))
             {
-                error = $"Entry \"{prop.Name}\" in \"{name}\" must name a saved secret in Settings → Secrets.";
+                error = allowEmpty
+                    ? $"Entry \"{prop.Name}\" in \"{name}\" must be a string."
+                    : $"Entry \"{prop.Name}\" in \"{name}\" must name a saved secret in Settings → Secrets.";
                 return false;
             }
-            values[prop.Name] = prop.Value.GetString()!.Trim();
+            var raw = prop.Value.GetString()!;
+            values[prop.Name] = allowEmpty ? raw : raw.Trim();
         }
         return true;
     }
@@ -300,6 +309,11 @@ public sealed class McpRegisterServerTool : ITool
               "items": { "type": "string" },
               "description": "Command arguments for stdio transport."
             },
+            "plain_env": {
+              "type": "object",
+              "additionalProperties": { "type": "string" },
+              "description": "Non-secret config env vars for stdio transport (e.g. SQLITE_PATH, PORT). Never pass tokens or passwords here."
+            },
             "env_secret_map": {
               "type": "object",
               "additionalProperties": { "type": "string" },
@@ -333,6 +347,7 @@ public sealed class McpRegisterServerTool : ITool
         string? HttpSecretValue,
         string? Command,
         List<string> Args,
+        Dictionary<string, string> PlainEnv,
         Dictionary<string, string> EnvSecretNames,
         Dictionary<string, string?> EnvUpdates,
         McpServer? Existing);
@@ -350,6 +365,9 @@ public sealed class McpRegisterServerTool : ITool
                     ? $"\nAuth: {plan.AuthKind} using saved secret \"{plan.SecretName}\""
                     : $"\nAuth: {plan.AuthKind} (reusing existing server secret)")
             : $"Command: {plan.Command} {string.Join(' ', plan.Args)}".TrimEnd()
+                + (plan.PlainEnv.Count > 0
+                    ? "\nPlain env: " + string.Join(", ", plan.PlainEnv.Select(kv => $"{kv.Key}={kv.Value}"))
+                    : "")
                 + (plan.EnvSecretNames.Count > 0
                     ? "\nEnv secrets: " + string.Join(", ", plan.EnvSecretNames.Select(kv => $"{kv.Key} ← \"{kv.Value}\""))
                     : "");
@@ -477,7 +495,7 @@ public sealed class McpRegisterServerTool : ITool
         McpSyncResult syncResult;
         try
         {
-            syncResult = await stdioClient.DiscoverToolsAsync(ctx.Org, plan.Slug, plan.Command!, plan.Args, resolvedEnv, ct);
+            syncResult = await stdioClient.DiscoverToolsAsync(ctx.Org, plan.Slug, plan.Command!, plan.Args, resolvedEnv, ct, plan.PlainEnv);
         }
         catch (McpClientException ex)
         {
@@ -488,7 +506,7 @@ public sealed class McpRegisterServerTool : ITool
         try
         {
             prepared = await store.PrepareStdioUpsertAsync(
-                ctx.Org, plan.Slug, plan.Name, plan.Command!, plan.Args, plan.EnvUpdates, plan.Enabled, syncResult.Tools, now, ct);
+                ctx.Org, plan.Slug, plan.Name, plan.Command!, plan.Args, plan.EnvUpdates, plan.Enabled, syncResult.Tools, now, ct, plan.PlainEnv);
         }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         {
@@ -602,7 +620,7 @@ public sealed class McpRegisterServerTool : ITool
 
             return (new ValidatedRegistration(
                 rawName, slug, McpTransportKind.Http, enabled, uri, authKind, headerName, secretName, secretValue,
-                null, [], [], [], existing), null);
+                null, [], [], [], [], existing), null);
         }
 
         if (!McpManagementHelpers.TryGetOptionalString(root, "command", out var rawCmd, out var cmdArgErr))
@@ -614,6 +632,9 @@ public sealed class McpRegisterServerTool : ITool
             return (null, argsArgErr);
         if (!McpRules.TryValidateArgs(rawArgs, out var args, out var argsErr))
             return (null, argsErr);
+
+        if (!McpManagementHelpers.TryGetOptionalStringMap(root, "plain_env", out var rawPlainEnv, out var plainMapErr, allowEmpty: true))
+            return (null, plainMapErr);
 
         if (!McpManagementHelpers.TryGetOptionalStringMap(root, "env_secret_map", out var envSecretMap, out var envMapErr))
             return (null, envMapErr);
@@ -632,9 +653,25 @@ public sealed class McpRegisterServerTool : ITool
             cleanSecretNames[cleanKey] = secretRef;
         }
 
+        var plainEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (rawKey, rawVal) in rawPlainEnv)
+        {
+            if (!McpRules.TryValidateEnvKey(rawKey, out var cleanKey, out var keyErr))
+                return (null, keyErr);
+            if (McpRules.LooksLikeSecretEnvKey(cleanKey))
+                return (null, $"Environment variable \"{cleanKey}\" looks like a secret. Pass it in env_secret_map referencing Settings → Secrets instead of plain_env.");
+            if (rawVal.Contains('\0', StringComparison.Ordinal) || System.Text.Encoding.UTF8.GetByteCount(rawVal) > McpRules.MaxEnvValueBytes)
+                return (null, $"Environment variable \"{cleanKey}\" is invalid or exceeds {McpRules.MaxEnvValueBytes} bytes.");
+            if (envUpdates.ContainsKey(cleanKey) || !plainEnv.TryAdd(cleanKey, rawVal))
+                return (null, $"Duplicate environment variable \"{cleanKey}\".");
+        }
+
+        if (envUpdates.Count + plainEnv.Count > McpRules.MaxEnvVars)
+            return (null, $"At most {McpRules.MaxEnvVars} environment variables are allowed.");
+
         return (new ValidatedRegistration(
             rawName, slug, McpTransportKind.Stdio, enabled, null, McpAuthKind.None, null, null, null,
-            command, args, cleanSecretNames, envUpdates, existing), null);
+            command, args, plainEnv, cleanSecretNames, envUpdates, existing), null);
     }
 
     private static async Task<IPAddress[]> ResolveAddressesAsync(IHostResolver resolver, string host, CancellationToken ct)

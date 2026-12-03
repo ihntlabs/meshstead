@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
+import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Lock, LockOpen, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -31,10 +31,10 @@ import {
   type McpToolView,
   type PluginListing,
 } from '../integrationsApi'
-import { mcpPresets, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
+import { looksLikeSecretEnvKey, mcpPresets, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
 import AdminPage from '../components/AdminPage.vue'
 
-type EnvRow = { key: string; value: string; saved?: boolean }
+type EnvRow = { key: string; value: string; isSecret: boolean; secretManual?: boolean; saved?: boolean }
 
 const queryClient = useQueryClient()
 
@@ -152,7 +152,7 @@ function applyPreset(preset: McpPreset) {
   form.secret = ''
   form.command = preset.command ?? 'npx'
   form.argsText = (preset.args ?? []).join('\n')
-  form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '' }))
+  form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   mcpError.value = null
 }
 
@@ -176,7 +176,9 @@ function openFromCatalog(entry: McpRegistryEntry) {
   form.secret = ''
   form.command = entry.command ?? 'npx'
   form.argsText = (entry.args ?? []).join('\n')
-  form.envRows = (entry.envKeys ?? []).map((key) => ({ key, value: '' }))
+  form.envRows = entry.envVars?.length
+    ? entry.envVars.map((v) => ({ key: v.key, value: '', isSecret: v.isSecret, secretManual: true }))
+    : (entry.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   catalogOpen.value = false
   formOpen.value = true
 }
@@ -211,7 +213,15 @@ function openEdit(server: McpServerView) {
   form.secret = ''
   form.command = server.command ?? 'npx'
   form.argsText = (server.args ?? []).join('\n')
-  form.envRows = (server.envKeys ?? []).map((key) => ({ key, value: '', saved: true }))
+  form.envRows = server.envEntries?.length
+    ? server.envEntries.map((e) => ({
+        key: e.key,
+        value: e.value ?? '',
+        isSecret: e.isSecret,
+        secretManual: true,
+        saved: e.isSecret,
+      }))
+    : (server.envKeys ?? []).map((key) => ({ key, value: '', isSecret: true, secretManual: true, saved: true }))
   form.enabled = server.enabled
   mcpError.value = null
   formOpen.value = true
@@ -228,11 +238,23 @@ function toggleCustomizeSlug() {
 }
 
 function addEnvRow() {
-  form.envRows.push({ key: '', value: '' })
+  form.envRows.push({ key: '', value: '', isSecret: false })
 }
 
 function removeEnvRow(idx: number) {
   form.envRows.splice(idx, 1)
+}
+
+function onEnvKeyInput(row: EnvRow) {
+  if (!row.secretManual && !row.saved) {
+    row.isSecret = looksLikeSecretEnvKey(row.key)
+  }
+}
+
+function toggleEnvSecret(row: EnvRow) {
+  row.secretManual = true
+  row.isSecret = !row.isSecret
+  if (!row.isSecret) row.saved = false
 }
 
 function applyJsonSnippet() {
@@ -248,7 +270,12 @@ function applyJsonSnippet() {
   if (parsed.transport === 'stdio') {
     form.command = parsed.command
     form.argsText = parsed.args.join('\n')
-    form.envRows = parsed.env.map((e) => ({ key: e.key, value: e.value }))
+    form.envRows = parsed.env.map((e) => ({
+      key: e.key,
+      value: e.value,
+      isSecret: looksLikeSecretEnvKey(e.key),
+      secretManual: true,
+    }))
   } else {
     form.url = parsed.url
     form.authKind = parsed.authKind
@@ -303,6 +330,13 @@ const togglePlugin = useMutation({
 const saveMcp = useMutation({
   mutationFn: () => {
     const slug = effectiveSlug.value
+    const nonEmptyRows = form.envRows.filter((r) => r.key.trim().length > 0)
+    const secretEnv = Object.fromEntries(
+      nonEmptyRows.filter((r) => r.isSecret).map((r) => [r.key.trim(), r.value !== '' ? r.value : null]),
+    )
+    const plainEnv = Object.fromEntries(
+      nonEmptyRows.filter((r) => !r.isSecret).map((r) => [r.key.trim(), r.value]),
+    )
     const payload: McpServerInput =
       form.transport === 'stdio'
         ? {
@@ -310,11 +344,8 @@ const saveMcp = useMutation({
             transport: 'stdio',
             command: form.command.trim(),
             args: parseArgs(form.argsText),
-            env: Object.fromEntries(
-              form.envRows
-                .filter((r) => r.key.trim().length > 0)
-                .map((r) => [r.key.trim(), r.value !== '' ? r.value : null]),
-            ),
+            env: secretEnv,
+            plainEnv,
             enabled: form.enabled,
           }
         : {
@@ -440,8 +471,13 @@ function serverSubtitle(server: McpServerView) {
 
 function authSummary(server: McpServerView) {
   if (server.transport === 'stdio') {
-    const n = server.envKeys?.length ?? 0
-    return n > 0 ? `${n} sealed env var${n === 1 ? '' : 's'}` : 'Sandboxed microVM'
+    const entries = server.envEntries ?? (server.envKeys ?? []).map((key) => ({ key, value: null, isSecret: true }))
+    const secrets = entries.filter((e) => e.isSecret).length
+    const plain = entries.filter((e) => !e.isSecret).length
+    if (secrets > 0 && plain > 0) return `${plain} env + ${secrets} secret${secrets === 1 ? '' : 's'}`
+    if (secrets > 0) return `${secrets} sealed secret${secrets === 1 ? '' : 's'}`
+    if (plain > 0) return `${plain} env var${plain === 1 ? '' : 's'}`
+    return 'Sandboxed microVM'
   }
   if (server.authKind === 'bearer') return 'Bearer auth'
   if (server.authKind === 'header') return `Header (${server.authHeaderName || 'custom'})`
@@ -855,12 +891,12 @@ function effectLabel(effect: McpToolView['effect']) {
                 </Field>
               </FieldGroup>
 
-              <!-- Sealed environment variables -->
+              <!-- Environment variables (plain config or sealed secrets) -->
               <div class="flex flex-col gap-2">
                 <div class="flex items-center justify-between gap-2">
                   <div>
-                    <span class="text-sm font-medium">Environment variables (sealed secrets)</span>
-                    <p class="text-xs text-muted-foreground">Passed ephemerally to the sandboxed MCP process and scrubbed from outputs.</p>
+                    <span class="text-sm font-medium">Environment variables</span>
+                    <p class="text-xs text-muted-foreground">Plain values are visible and saved as config; mark tokens or passwords as Secret to seal at rest and scrub from outputs.</p>
                   </div>
                   <Button type="button" size="sm" variant="outline" data-mcp-env-add @click="addEnvRow">
                     <Plus class="size-3.5" />
@@ -868,21 +904,35 @@ function effectLabel(effect: McpToolView['effect']) {
                   </Button>
                 </div>
 
-                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
                   <Input
                     v-model="row.key"
-                    placeholder="API_TOKEN"
+                    placeholder="ENV_VAR_NAME"
                     class="font-mono text-xs"
                     data-mcp-env-key
+                    @update:model-value="onEnvKeyInput(row)"
                   />
                   <Input
                     v-model="row.value"
-                    type="password"
-                    autocomplete="new-password"
-                    :placeholder="row.saved ? 'Saved — leave blank to keep' : 'Secret value'"
+                    :type="row.isSecret ? 'password' : 'text'"
+                    :autocomplete="row.isSecret ? 'new-password' : 'off'"
+                    :placeholder="row.isSecret ? (row.saved ? 'Saved — leave blank to keep' : 'Secret value') : 'Plain value (e.g. /data/app.db)'"
                     class="font-mono text-xs"
                     data-mcp-env-val
                   />
+                  <Button
+                    type="button"
+                    size="sm"
+                    :variant="row.isSecret ? 'secondary' : 'outline'"
+                    :aria-pressed="row.isSecret"
+                    :title="row.isSecret ? 'Sealed secret (click to make plain config)' : 'Plain config value (click to mark as secret)'"
+                    data-mcp-env-secret
+                    @click="toggleEnvSecret(row)"
+                  >
+                    <Lock v-if="row.isSecret" class="size-3.5" />
+                    <LockOpen v-else class="size-3.5" />
+                    {{ row.isSecret ? 'Secret' : 'Plain' }}
+                  </Button>
                   <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove variable" data-mcp-env-remove @click="removeEnvRow(idx)">
                     <X class="size-4" />
                   </Button>

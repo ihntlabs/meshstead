@@ -172,7 +172,8 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         bool enabled,
         IReadOnlyList<McpToolSpec> tools,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyDictionary<string, string>? plainEnv = null)
     {
         await using var q = store.QuerySession();
         var existing = await LoadExistingForUpsertAsync(q, org, slug, ct);
@@ -181,6 +182,13 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
         var envJson = resolvedEnv.Count > 0 ? JsonSerializer.Serialize(resolvedEnv) : null;
         if (envJson is not null && !key.Present)
             throw new InvalidOperationException("There is no secrets key, so MCP environment variables cannot be sealed.");
+
+        var cleanPlain = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (plainEnv is not null)
+        {
+            foreach (var (k, v) in plainEnv.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+                cleanPlain[k] = v;
+        }
 
         var next = new McpServer
         {
@@ -195,6 +203,7 @@ public sealed class McpServerStore(IDocumentStore store, SecretKey key)
             Command = command,
             Args = [.. args],
             EnvKeys = [.. resolvedEnv.Keys.OrderBy(k => k, StringComparer.Ordinal)],
+            PlainEnv = cleanPlain,
             SecretBlobId = envJson is not null ? Guid.NewGuid() : null,
             Tools = [.. tools],
             LastSyncedAt = now,

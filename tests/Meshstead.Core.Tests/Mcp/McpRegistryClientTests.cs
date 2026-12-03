@@ -62,7 +62,7 @@ public class McpRegistryClientTests
                       "registryType": "pypi",
                       "identifier": "mcp-server-sqlite",
                       "transport": { "type": "stdio" },
-                      "environmentVariables": [{ "name": "SQLITE_DB_PATH" }]
+                      "environmentVariables": [{ "name": "SQLITE_DB_PATH", "isSecret": false }, { "name": "DATA_DIR" }]
                     }
                   ]
                 },
@@ -108,13 +108,15 @@ public class McpRegistryClientTests
         sqlite.Transport.ShouldBe("stdio");
         sqlite.Command.ShouldBe("uvx");
         sqlite.Args.ShouldBe(["mcp-server-sqlite"]);
-        sqlite.EnvKeys.ShouldBe(["SQLITE_DB_PATH"]);
+        sqlite.EnvKeys.ShouldBe(["SQLITE_DB_PATH", "DATA_DIR"]);
+        sqlite.EnvVars.ShouldBe([new McpRegistryEnvVar("SQLITE_DB_PATH", false), new McpRegistryEnvVar("DATA_DIR", false)]);
 
-        // Reserved env keys like PATH are stripped by ExtractEnvKeys.
+        // Reserved env keys like PATH are stripped by ExtractEnvVars.
         var gh = result.Items.Single(i => i.Name == "GitHub Stdio");
         gh.Command.ShouldBe("npx");
         gh.Args.ShouldBe(["-y", "@modelcontextprotocol/server-github"]);
         gh.EnvKeys.ShouldBe(["GITHUB_PERSONAL_ACCESS_TOKEN"]);
+        gh.EnvVars.ShouldBe([new McpRegistryEnvVar("GITHUB_PERSONAL_ACCESS_TOKEN", true)]);
     }
 
     [Fact]
