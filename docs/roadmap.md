@@ -31,7 +31,9 @@
 7. **Shared-room jobs:** Scheduled jobs targeting shared rooms.
 8. **MCP client & browser:** Core MCP client + browser automation over MCP with per-person profiles and approvals.
    - **8a — Streamable HTTP MCP client + org-level plugin toggles:** Completed (Deploy 53, `c4ddc697`, PR #270, live on APPSVR2). Added org-wide enable/disable toggles for bundled plugins (`home_assistant`, `github`) so admins can hide them from **Settings → Connections** and **Admin → Agents** and refuse calls at runtime, plus a Streamable HTTP MCP client (`Admin → Integrations`) with `SecretBox`-sealed Bearer/custom-header auth, SSRF-guarded `IConnectionTransport` + `InternalDestinations` approval, dynamic `mcp_{slug}_{tool}` discovery/sync, Read/Write/Destructive approval gating, and scrubbed logs.
-   - **8b — Browser automation & optional stdio bridge (planned):** Per-person Playwright/browser profiles over Streamable HTTP MCP sidecar, plus optional sandboxed `stdio` MCP bridge if needed.
+   - **8b — Sandboxed `stdio` MCP runner:** Added Firecracker-isolated `stdio` MCP runner (`m-{org}-{slug}` microVM workspace, `McpStdioClient`, sealed `SecretBox` env vars, output scrubbing via `McpServerKnownSecrets`, `npx`/`uvx` presets, and Claude Desktop `mcpServers` JSON snippet importer in **Admin → Integrations**).
+   - **8c — MCP OAuth 2.1 + per-person auth (planned):** Dynamic client registration / PKCE OAuth flow for hosted SaaS MCPs (Notion, Linear, Atlassian, Figma) with org-wide and per-person connection tokens.
+   - **8d — MCP Registry search & 1-click install (planned):** Built-in searchable MCP catalog backed by the official MCP Registry (`registry.modelcontextprotocol.io`) for 1-click discovery and guided install in **Admin → Integrations**.
 9. **Search past conversations:** Completed (Deploy 49, `26796ee9`, live on APPSVR2). Added `session_search` across visible threads through `IConversationReader`.
    - **Multi-room UX friction cleanups (planned):**
      - **Open-to-org shared rooms:** Room-scoped `"Everyone in org"` option so new org members join open rooms automatically and cross-room recall stays seamless while invite-only rooms stay firewalled.

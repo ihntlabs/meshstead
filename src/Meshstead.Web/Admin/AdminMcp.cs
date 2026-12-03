@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Meshstead.Web.Auth;
@@ -23,11 +24,15 @@ public sealed record McpToolView(string RemoteName, string ToolName, string Desc
 public sealed record McpServerView(
     string Slug,
     string Name,
+    string Transport,
     string Url,
     bool Enabled,
     string AuthKind,
     string? AuthHeaderName,
     bool HasSecret,
+    string? Command,
+    IReadOnlyList<string> Args,
+    IReadOnlyList<string> EnvKeys,
     DateTimeOffset? LastSyncedAt,
     string? LastSyncError,
     IReadOnlyList<McpToolView> Tools)
@@ -35,11 +40,15 @@ public sealed record McpServerView(
     public static McpServerView Of(McpServer s) => new(
         s.Slug,
         s.Name,
+        McpRules.ToWireTransportKind(s.Transport),
         s.Url,
         s.Enabled,
         McpRules.ToWireAuthKind(s.AuthKind),
         s.AuthHeaderName,
         s.SecretBlobId is not null,
+        s.Command,
+        s.Args ?? [],
+        s.EnvKeys ?? [],
         s.LastSyncedAt,
         s.LastSyncError,
         [.. s.Tools.Select(t => new McpToolView(t.RemoteName, t.ToolName, t.Description, t.Effect))]);
@@ -47,11 +56,15 @@ public sealed record McpServerView(
 
 public sealed record McpServerInput(
     string? Name,
-    string? Url,
+    string? Url = null,
     string? AuthKind = null,
     string? AuthHeaderName = null,
     string? Secret = null,
-    bool Enabled = true);
+    bool Enabled = true,
+    string? Transport = null,
+    string? Command = null,
+    List<string>? Args = null,
+    Dictionary<string, string?>? Env = null);
 
 public sealed record McpEnabledInput(bool? Enabled);
 
@@ -81,6 +94,7 @@ public static class AdminPutMcpEndpoint
         [NotBody] Person caller,
         McpServerStore store,
         IMcpClient mcpClient,
+        IMcpStdioClient stdioClient,
         SecretKey key,
         InternalDestinations destinations,
         IHostResolver resolver,
@@ -95,6 +109,14 @@ public static class AdminPutMcpEndpoint
         var trimmedName = input.Name.Trim();
         if (trimmedName.Length > McpRules.MaxNameLength)
             return (Refusals.BadRequest($"Name must be at most {McpRules.MaxNameLength} characters."), null);
+        if (!McpRules.TryParseTransportKind(input.Transport, out var transport))
+            return (Refusals.BadRequest("Transport must be 'http' or 'stdio'."), null);
+
+        var org = new OrgId(caller.OrgId);
+        var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
+
+        if (transport == McpTransportKind.Stdio)
+            return await LoadStdioAsync(normalizedSlug, trimmedName, input, org, existing, store, stdioClient, key, clock, ct);
 
         if (!McpRules.TryNormalizeUrl(input.Url, out var uri, out var urlError))
             return (Refusals.BadRequest(urlError!), null);
@@ -108,9 +130,7 @@ public static class AdminPutMcpEndpoint
         if (!string.IsNullOrEmpty(input.Secret) && Encoding.UTF8.GetByteCount(input.Secret) > McpRules.MaxSecretBytes)
             return (Refusals.BadRequest($"Secret must be at most {McpRules.MaxSecretBytes} bytes."), null);
 
-        var org = new OrgId(caller.OrgId);
-        var existing = await store.FindBySlugAsync(org, normalizedSlug, ct);
-
+        var existingUrl = existing;
         string? discoverySecret = null;
         if (authKind != McpAuthKind.None)
         {
@@ -120,9 +140,9 @@ public static class AdminPutMcpEndpoint
             {
                 discoverySecret = input.Secret;
             }
-            else if (existing is not null && existing.SecretBlobId is not null)
+            else if (existingUrl is { Transport: McpTransportKind.Http, SecretBlobId: not null })
             {
-                discoverySecret = await store.OpenSecretAsync(existing, ct);
+                discoverySecret = await store.OpenSecretAsync(existingUrl, ct);
                 if (discoverySecret is null)
                     return (Refusals.BadRequest("The existing auth secret could not be read; enter a new token."), null);
             }
@@ -203,6 +223,78 @@ public static class AdminPutMcpEndpoint
             plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>());
     }
 
+    private static async Task<(ProblemDetails, Plan?)> LoadStdioAsync(
+        string slug,
+        string name,
+        McpServerInput input,
+        OrgId org,
+        McpServer? existing,
+        McpServerStore store,
+        IMcpStdioClient stdioClient,
+        SecretKey key,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (!McpRules.TryValidateCommand(input.Command, out var command, out var cmdErr))
+            return (Refusals.BadRequest(cmdErr!), null);
+        if (!McpRules.TryValidateArgs(input.Args, out var args, out var argsErr))
+            return (Refusals.BadRequest(argsErr!), null);
+
+        var envUpdates = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (input.Env is not null)
+        {
+            if (input.Env.Count > McpRules.MaxEnvVars)
+                return (Refusals.BadRequest($"At most {McpRules.MaxEnvVars} environment variables are allowed."), null);
+            foreach (var (rawKey, rawVal) in input.Env)
+            {
+                if (!McpRules.TryValidateEnvKey(rawKey, out var cleanKey, out var keyErr))
+                    return (Refusals.BadRequest(keyErr!), null);
+                if (rawVal is not null && (rawVal.Contains('\0', StringComparison.Ordinal) || Encoding.UTF8.GetByteCount(rawVal) > McpRules.MaxEnvValueBytes))
+                    return (Refusals.BadRequest($"Environment variable \"{cleanKey}\" is invalid or exceeds {McpRules.MaxEnvValueBytes} bytes."), null);
+                if (!envUpdates.TryAdd(cleanKey, rawVal))
+                    return (Refusals.BadRequest($"Duplicate environment variable \"{cleanKey}\"."), null);
+            }
+        }
+
+        if (envUpdates.Count > 0 && !key.Present)
+            return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
+
+        IReadOnlyDictionary<string, string> resolvedEnv;
+        try
+        {
+            resolvedEnv = await store.ResolveStdioEnvForCheckAsync(existing, envUpdates, ct);
+        }
+        catch (ArgumentException ex)
+        {
+            return (Refusals.BadRequest(ex.Message), null);
+        }
+
+        McpSyncResult syncResult;
+        try
+        {
+            syncResult = await stdioClient.DiscoverToolsAsync(org, slug, command, args, resolvedEnv, ct);
+        }
+        catch (McpClientException ex)
+        {
+            return (Refusals.BadRequest($"Could not start or query MCP server: {ex.Message}"), null);
+        }
+
+        try
+        {
+            var prepared = await store.PrepareStdioUpsertAsync(
+                org, slug, name, command, args, envUpdates, input.Enabled, syncResult.Tools, clock.GetUtcNow(), ct);
+            return (WolverineContinue.NoProblems, new Plan(prepared, null, null));
+        }
+        catch (ArgumentException ex)
+        {
+            return (Refusals.BadRequest(ex.Message), null);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (Refusals.BadRequest(ex.Message), null);
+        }
+    }
+
     private static async Task<IPAddress[]> ResolveAddressesAsync(IHostResolver resolver, string host, CancellationToken ct)
     {
         if (IPAddress.TryParse(host, out var literal)) return [literal];
@@ -218,20 +310,58 @@ public static class AdminSyncMcpEndpoint
         [NotBody] Person caller,
         McpServerStore store,
         IMcpClient mcpClient,
+        IMcpStdioClient stdioClient,
         InternalDestinations destinations,
         IDocumentStore docStore,
         TimeProvider clock,
         CancellationToken ct)
     {
-        var server = await store.FindBySlugAsync(new OrgId(caller.OrgId), slug, ct);
+        var org = new OrgId(caller.OrgId);
+        var server = await store.FindBySlugAsync(org, slug, ct);
         if (server is null) return (Refusals.NotFound(), null);
+
+        if (server.Transport == McpTransportKind.Stdio)
+        {
+            if (string.IsNullOrWhiteSpace(server.Command))
+                return (Refusals.BadRequest("Saved MCP stdio server command is missing."), null);
+            IReadOnlyDictionary<string, string> env;
+            try
+            {
+                env = await store.OpenEnvAsync(server, ct);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return (Refusals.BadRequest(ex.Message), null);
+            }
+
+            try
+            {
+                var result = await stdioClient.DiscoverToolsAsync(org, server.Slug, server.Command, server.Args ?? [], env, ct);
+                var now = clock.GetUtcNow();
+                server.Tools = [.. result.Tools];
+                server.LastSyncedAt = now;
+                server.LastSyncError = null;
+                server.UpdatedAt = now;
+                return (WolverineContinue.NoProblems, server);
+            }
+            catch (McpClientException ex)
+            {
+                var err = ex.Message.Length > 500 ? ex.Message[..500] : ex.Message;
+                server.LastSyncError = err;
+                server.UpdatedAt = clock.GetUtcNow();
+                await using var errSession = docStore.LightweightSession();
+                errSession.Store(server);
+                await errSession.SaveChangesAsync(ct);
+                return (Refusals.BadRequest($"Could not sync MCP server: {err}"), null);
+            }
+        }
 
         if (!Uri.TryCreate(server.Url, UriKind.Absolute, out var uri)
             || !Origin.TryParse(uri.GetLeftPart(UriPartial.Authority), out var origin))
             return (Refusals.BadRequest("Saved MCP server URL is invalid."), null);
 
         var listed = new List<ApprovedDestination>();
-        if (await destinations.FindAsync(new OrgId(caller.OrgId), origin.Host, origin.Port, ct) is { } entry)
+        if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } entry)
             listed.Add(ApprovedDestination.Of(entry));
 
         string? secret = null;
@@ -313,10 +443,21 @@ public static class AdminDeleteMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/mcp/{slug}"), EmptyResponse]
-    public static void Delete([NotBody] McpServer server, IDocumentSession session)
+    public static async Task Delete([NotBody] McpServer server, IDocumentSession session, ISandboxClient sandbox, CancellationToken ct)
     {
         session.Delete(server);
         if (server.SecretBlobId is { } blobId)
             session.Delete<SecretBlob>(blobId);
+        if (server.Transport == McpTransportKind.Stdio)
+        {
+            try
+            {
+                await sandbox.DeleteWorkspaceAsync(WorkspaceKey.ForMcp(server.OrgId, server.Slug), ct);
+            }
+            catch (SandboxUnavailableException)
+            {
+                // Best-effort cleanup of the isolated sandbox microVM; deletion succeeds even if sandbox is down.
+            }
+        }
     }
 }

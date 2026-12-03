@@ -177,4 +177,9 @@ public class StoredEnumTests
     [InlineData(Meshstead.Mcp.McpAuthKind.Bearer, 1)]
     [InlineData(Meshstead.Mcp.McpAuthKind.Header, 2)]
     public void mcp_auth_kind_numbers_never_change(Meshstead.Mcp.McpAuthKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(Meshstead.Mcp.McpTransportKind.Http, 0)] // McpServer
+    [InlineData(Meshstead.Mcp.McpTransportKind.Stdio, 1)]
+    public void mcp_transport_kind_numbers_never_change(Meshstead.Mcp.McpTransportKind value, int stored) => ((int)value).ShouldBe(stored);
 }

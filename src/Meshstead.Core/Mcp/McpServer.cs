@@ -5,6 +5,13 @@ using Meshstead.Tools;
 
 namespace Meshstead.Mcp;
 
+/// <summary>Transport mode for an org-level MCP server (numbers stored in Marten).</summary>
+public enum McpTransportKind
+{
+    Http = 0,
+    Stdio = 1,
+}
+
 /// <summary>Authentication header mode for an MCP Streamable HTTP server (numbers stored in Marten).</summary>
 public enum McpAuthKind
 {
@@ -24,8 +31,8 @@ public sealed record McpToolSpec(
     bool DestructiveHint);
 
 /// <summary>
-/// An org-level remote Streamable HTTP MCP server and its cached discovered tools. Auth secrets live in a separate
-/// <c>SecretBlob</c> referenced by <see cref="SecretBlobId"/>.
+/// An org-level MCP server (Streamable HTTP or sandboxed stdio command) and its cached discovered tools.
+/// Auth secrets and sealed stdio env vars live in a separate <c>SecretBlob</c> referenced by <see cref="SecretBlobId"/>.
 /// </summary>
 public sealed class McpServer
 {
@@ -33,10 +40,14 @@ public sealed class McpServer
     public Guid OrgId { get; set; }
     public string Slug { get; set; } = "";
     public string Name { get; set; } = "";
+    public McpTransportKind Transport { get; set; } = McpTransportKind.Http;
     public string Url { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public McpAuthKind AuthKind { get; set; } = McpAuthKind.None;
     public string? AuthHeaderName { get; set; }
+    public string? Command { get; set; }
+    public List<string> Args { get; set; } = [];
+    public List<string> EnvKeys { get; set; } = [];
     public Guid? SecretBlobId { get; set; }
     public List<McpToolSpec> Tools { get; set; } = [];
     public DateTimeOffset? LastSyncedAt { get; set; }
@@ -50,6 +61,11 @@ public static partial class McpRules
     public const int MaxSlugLength = 20;
     public const int MaxNameLength = 100;
     public const int MaxUrlLength = 2_048;
+    public const int MaxCommandLength = 128;
+    public const int MaxArgsCount = 32;
+    public const int MaxArgLength = 512;
+    public const int MaxEnvVars = 32;
+    public const int MaxEnvValueBytes = 8_192;
     public const int MaxServersPerOrg = 25;
     public const int MaxToolsPerServer = 100;
     public const int MaxToolNameLength = 64;
@@ -62,6 +78,125 @@ public static partial class McpRules
 
     [GeneratedRegex(@"^[A-Za-z0-9-]{1,64}\z")]
     private static partial Regex ValidHeaderNameRegex();
+
+    [GeneratedRegex(@"^[^\s\p{Cc}]{1,128}\z")]
+    private static partial Regex ValidCommandRegex();
+
+    [GeneratedRegex(@"^[A-Z][A-Z0-9_]{1,63}\z")]
+    private static partial Regex ValidEnvKeyRegex();
+
+    private static bool IsReservedEnvKey(string key) =>
+        key is "PATH" or "HOME" or "USER" or "LOGNAME" or "SHELL" or "PWD" or "OLDPWD"
+            or "TMPDIR" or "TERM" or "LANG" or "NODE_OPTIONS" or "NODE_PATH"
+            or "BASH_ENV" or "ENV" or "IFS" or "CDPATH"
+            or "HTTP_PROXY" or "HTTPS_PROXY" or "ALL_PROXY" or "NO_PROXY"
+        || key.StartsWith("LC_", StringComparison.Ordinal)
+        || key.StartsWith("LD_", StringComparison.Ordinal)
+        || key.StartsWith("GIT_", StringComparison.Ordinal)
+        || key.StartsWith("MESHSTEAD_", StringComparison.Ordinal)
+        || key.StartsWith("PYTHON", StringComparison.Ordinal)
+        || key.StartsWith("SSH_", StringComparison.Ordinal);
+
+    public static bool TryParseTransportKind(string? raw, out McpTransportKind kind)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || string.Equals(raw.Trim(), "http", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpTransportKind.Http;
+            return true;
+        }
+        if (string.Equals(raw.Trim(), "stdio", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = McpTransportKind.Stdio;
+            return true;
+        }
+        kind = default;
+        return false;
+    }
+
+    public static string ToWireTransportKind(McpTransportKind kind) => kind switch
+    {
+        McpTransportKind.Http => "http",
+        McpTransportKind.Stdio => "stdio",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
+
+    public static bool TryValidateCommand(string? raw, [NotNullWhen(true)] out string? command, out string? error)
+    {
+        command = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Enter a command to launch (for example, npx or uvx).";
+            return false;
+        }
+        var trimmed = raw.Trim();
+        if (!ValidCommandRegex().IsMatch(trimmed))
+        {
+            error = $"Command \"{trimmed}\" must be 1–{MaxCommandLength} non-whitespace characters.";
+            return false;
+        }
+        command = trimmed;
+        return true;
+    }
+
+    public static bool TryValidateArgs(IReadOnlyList<string>? raw, out List<string> args, out string? error)
+    {
+        args = [];
+        error = null;
+        if (raw is null || raw.Count == 0) return true;
+        if (raw.Count > MaxArgsCount)
+        {
+            error = $"At most {MaxArgsCount} arguments are allowed.";
+            return false;
+        }
+        foreach (var item in raw)
+        {
+            if (item is null)
+            {
+                error = "Arguments cannot be null.";
+                return false;
+            }
+            if (item.Length > MaxArgLength)
+            {
+                error = $"Each argument must be at most {MaxArgLength} characters.";
+                return false;
+            }
+            foreach (var ch in item)
+            {
+                if (ch == '\0' || (char.IsControl(ch) && ch != '\t'))
+                {
+                    error = "Arguments cannot contain control characters.";
+                    return false;
+                }
+            }
+            args.Add(item);
+        }
+        return true;
+    }
+
+    public static bool TryValidateEnvKey(string? raw, [NotNullWhen(true)] out string? key, out string? error)
+    {
+        key = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            error = "Enter an environment variable name (for example, LINEAR_API_KEY).";
+            return false;
+        }
+        var trimmed = raw.Trim();
+        if (!ValidEnvKeyRegex().IsMatch(trimmed))
+        {
+            error = $"Environment variable \"{trimmed}\" must be 2–64 uppercase letters, digits, or underscores starting with a letter.";
+            return false;
+        }
+        if (IsReservedEnvKey(trimmed))
+        {
+            error = $"Environment variable \"{trimmed}\" is reserved and cannot be overridden.";
+            return false;
+        }
+        key = trimmed;
+        return true;
+    }
 
     private static readonly HashSet<string> ForbiddenHeaderNames = new(StringComparer.OrdinalIgnoreCase)
     {

@@ -11,11 +11,13 @@ public static partial class WorkspaceKey
     /// <paramref name="run"/> is whatever the caller keys the scratch run by.
     /// </summary>
     public static string ForScratch(Guid run) => $"s-{run:N}";
+    /// <summary>A per-org MCP stdio sandbox workspace key: slug underscores normalize to dashes so it satisfies the shared key format.</summary>
+    public static string ForMcp(Guid org, string slug) => $"m-{org:N}-{slug.Replace('_', '-')}";
 
-    [GeneratedRegex(@"^([pr]-[0-9a-f]{32}-[a-z][a-z0-9-]{1,31}|s-[0-9a-f]{32})\z")]
+    [GeneratedRegex(@"^([prm]-[0-9a-f]{32}-[a-z][a-z0-9-]{1,31}|s-[0-9a-f]{32})\z")]
     private static partial Regex Valid();
 
-    /// <summary>True only for exactly what the three methods above produce: ^([pr]-[0-9a-f]{32}-[a-z][a-z0-9-]{1,31}|s-[0-9a-f]{32})\z</summary>
+    /// <summary>True only for exactly what the factory methods above produce: ^([prm]-[0-9a-f]{32}-[a-z][a-z0-9-]{1,31}|s-[0-9a-f]{32})\z</summary>
     public static bool IsValid(string? key) => key is not null && Valid().IsMatch(key);
 
     /// <summary>The agent's id in a key made by <see cref="ForPerson"/> or <see cref="ForRoom"/> (the part after <c>[pr]-&lt;32 hex&gt;-</c>); null for any other key.</summary>
@@ -29,4 +31,7 @@ public static partial class WorkspaceKey
 
     /// <summary>True for a valid key made by <see cref="ForScratch"/>.</summary>
     public static bool IsScratch(string? key) => IsValid(key) && key![0] == 's';
+
+    /// <summary>True for a valid key made by <see cref="ForMcp"/>.</summary>
+    public static bool IsMcp(string? key) => IsValid(key) && key![0] == 'm';
 }

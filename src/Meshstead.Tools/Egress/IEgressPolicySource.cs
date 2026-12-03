@@ -56,10 +56,12 @@ public sealed record EgressPolicy(bool OrgOn, IReadOnlyList<IReadOnlySet<string>
 public interface IEgressPolicySource
 {
     Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct);
+    Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct) => ReadAsync(org, new RoomId(Guid.Empty), ct);
 }
 
 /// <summary>The policy source registered when the host registers none: every org and room reads as off, so no connection is allowed.</summary>
 public sealed class NoEgressPolicySource : IEgressPolicySource
 {
     public Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct) => Task.FromResult(EgressPolicy.Off);
+    public Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct) => Task.FromResult(EgressPolicy.Off);
 }

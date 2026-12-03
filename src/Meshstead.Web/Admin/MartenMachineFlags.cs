@@ -20,6 +20,7 @@ public sealed class MartenMachineFlags(IDocumentStore store) : IMachineFlags
 {
     public async Task<bool?> ForKeyAsync(string key, CancellationToken ct)
     {
+        if (WorkspaceKey.IsMcp(key)) return false;
         if (WorkspaceKey.AgentOf(key) is { } agent)
         {
             await using var session = store.QuerySession();

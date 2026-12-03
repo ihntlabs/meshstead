@@ -51,22 +51,33 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room, CancellationToken ct) =>
         OpenAsync(key, org, room, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), ct);
 
+    /// <summary>Opens a workspace egress window governed by org-wide network settings (used by org-level sandboxed MCP runners).</summary>
+    public Task<EgressWindow> OpenForOrgAsync(string key, OrgId org, CancellationToken ct) =>
+        OpenCoreAsync(key, org, () => policies.ReadForOrgAsync(org, ct),
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), ct);
+
     /// <summary>
     /// A window for a command that resolves its Git transports: registered <em>pending</em> before the first await, so a connection
     /// arriving while the resolution is in flight is refused as ambiguous rather than mistaken for a window with no descriptor; the
     /// resolution lands under the gate, where a revocation that arrived during it disposes the late lease at once. The policy and held
     /// secrets are read as in the plain overload; a resolver that fails closes the window, as an unreadable policy does.
     /// </summary>
-    public async Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
+    public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(resolveGit);
+        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, ct);
+    }
+
+    private async Task<EgressWindow> OpenCoreAsync(string key, OrgId org, Func<Task<EgressPolicy>> readPolicy,
         Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, CancellationToken ct)
     {
         if (!WorkspaceKey.IsValid(key)) throw new ArgumentException("Not a workspace key.", nameof(key));
-        ArgumentNullException.ThrowIfNull(resolveGit);
         var window = new EgressWindow(this, key, org);
         lock (_gate) StateOf(key).Windows.Add(window);
         try
         {
-            var policy = await policies.ReadAsync(org, room, ct);
+            var policy = await readPolicy();
             var held = await ReadSecretsAsync(ct);
             // The policy lands before the Git resolution starts: while that runs, the window is the policy it read with its Git
             // transports still pending, so a connection arriving mid-resolution is refused as ambiguous, not as off (a window
