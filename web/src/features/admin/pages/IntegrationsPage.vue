@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
+import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -21,9 +21,11 @@ import {
   listMcpServers,
   listPlugins,
   saveMcpServer,
+  searchMcpRegistry,
   setMcpServerEnabled,
   setPluginEnabled,
   syncMcpServer,
+  type McpRegistryEntry,
   type McpServerInput,
   type McpServerView,
   type McpToolView,
@@ -48,12 +50,27 @@ const guideOpen = ref(false)
 const lastSavedBanner = ref<{ name: string; count: number } | null>(null)
 
 const formOpen = ref(false)
+const catalogOpen = ref(false)
+const catalogSearchInput = ref('')
+const catalogSubmittedQuery = ref('')
+const catalogSelectedSlug = ref<{ name: string; slug: string } | null>(null)
 const editingSlug = ref<string | null>(null)
 const selectedPresetId = ref<string | null>(null)
 const customSlugOpen = ref(false)
 const jsonImporterOpen = ref(false)
 const jsonSnippet = ref('')
 const jsonError = ref<string | null>(null)
+
+const catalogQuery = useQuery({
+  queryKey: computed(() => keys.mcp.registry(catalogSubmittedQuery.value)),
+  queryFn: () => searchMcpRegistry(catalogSubmittedQuery.value),
+  enabled: catalogOpen,
+})
+
+const catalogItems = computed(() => catalogQuery.data.value?.items ?? [])
+const catalogWarning = computed(() => catalogQuery.data.value?.warning ?? null)
+const catalogPending = computed(() => catalogQuery.isPending.value)
+const catalogError = computed(() => (catalogQuery.error.value ? messageOf(catalogQuery.error.value, 'Could not search MCP catalog.') : null))
 
 const form = reactive({
   transport: 'http' as 'http' | 'stdio',
@@ -83,6 +100,11 @@ const visiblePresets = computed(() => mcpPresets.filter((p) => p.transport === f
 const effectiveSlug = computed(() => {
   if (editingSlug.value !== null) return editingSlug.value
   if (customSlugOpen.value && form.slug.trim() !== '') return slugifyMcpName(form.slug)
+  if (catalogSelectedSlug.value && form.name.trim() === catalogSelectedSlug.value.name) {
+    return existingSlugs.value.includes(catalogSelectedSlug.value.slug)
+      ? slugifyMcpName(catalogSelectedSlug.value.slug, existingSlugs.value)
+      : catalogSelectedSlug.value.slug
+  }
   if (selectedPreset.value?.slug && form.name.trim() === selectedPreset.value.name) return selectedPreset.value.slug
   return slugifyMcpName(form.name, existingSlugs.value)
 })
@@ -90,6 +112,7 @@ const effectiveSlug = computed(() => {
 function resetForm(transport: 'http' | 'stdio' = 'http') {
   editingSlug.value = null
   selectedPresetId.value = null
+  catalogSelectedSlug.value = null
   customSlugOpen.value = false
   jsonImporterOpen.value = false
   jsonSnippet.value = ''
@@ -111,12 +134,14 @@ function resetForm(transport: 'http' | 'stdio' = 'http') {
 function setTransport(next: 'http' | 'stdio') {
   if (editingSlug.value !== null || form.transport === next) return
   selectedPresetId.value = null
+  catalogSelectedSlug.value = null
   form.transport = next
   mcpError.value = null
 }
 
 function applyPreset(preset: McpPreset) {
   selectedPresetId.value = preset.id
+  catalogSelectedSlug.value = null
   customSlugOpen.value = false
   form.transport = preset.transport
   form.name = preset.name
@@ -129,6 +154,31 @@ function applyPreset(preset: McpPreset) {
   form.argsText = (preset.args ?? []).join('\n')
   form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '' }))
   mcpError.value = null
+}
+
+function toggleCatalog() {
+  catalogOpen.value = !catalogOpen.value
+}
+
+function submitCatalogSearch() {
+  catalogSubmittedQuery.value = catalogSearchInput.value.trim()
+}
+
+function openFromCatalog(entry: McpRegistryEntry) {
+  resetForm(entry.transport)
+  catalogSelectedSlug.value = { name: entry.name, slug: entry.slug }
+  form.transport = entry.transport
+  form.name = entry.name
+  form.slug = entry.slug
+  form.url = entry.url ?? ''
+  form.authKind = entry.authKind
+  form.authHeaderName = entry.authHeaderName ?? 'X-API-Key'
+  form.secret = ''
+  form.command = entry.command ?? 'npx'
+  form.argsText = (entry.args ?? []).join('\n')
+  form.envRows = (entry.envKeys ?? []).map((key) => ({ key, value: '' }))
+  catalogOpen.value = false
+  formOpen.value = true
 }
 
 function openCreate(preset?: McpPreset, withJsonImporter = false) {
@@ -149,6 +199,7 @@ function openWithPlaywright() {
 function openEdit(server: McpServerView) {
   editingSlug.value = server.slug
   selectedPresetId.value = null
+  catalogSelectedSlug.value = null
   customSlugOpen.value = false
   jsonImporterOpen.value = false
   form.transport = server.transport
@@ -483,11 +534,97 @@ function effectLabel(effect: McpToolView['effect']) {
             {{ guideOpen ? 'Hide setup guide' : 'How to connect an MCP server' }}
           </button>
         </div>
-        <Button type="button" data-add-mcp :disabled="formOpen && editingSlug === null" @click="openCreate()">
-          <Plus class="size-4" />
-          Add MCP server
-        </Button>
+        <div class="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="outline" data-mcp-catalog-toggle :aria-expanded="catalogOpen" @click="toggleCatalog">
+            <Search class="size-4" />
+            {{ catalogOpen ? 'Close catalog' : 'Browse catalog' }}
+          </Button>
+          <Button type="button" data-add-mcp :disabled="formOpen && editingSlug === null" @click="openCreate()">
+            <Plus class="size-4" />
+            Add MCP server
+          </Button>
+        </div>
       </div>
+
+      <!-- Browse MCP catalog drawer -->
+      <Card v-if="catalogOpen" data-mcp-catalog class="border-primary/30 shadow-soft">
+        <CardHeader class="pb-3">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <CardTitle class="text-base">Browse MCP catalog</CardTitle>
+              <CardDescription>
+                Search curated servers and the official MCP Registry, then click Install to prefill setup.
+              </CardDescription>
+            </div>
+            <Button type="button" size="sm" variant="ghost" aria-label="Close catalog" @click="catalogOpen = false">
+              <X class="size-4" />
+            </Button>
+          </div>
+          <form class="mt-2 flex flex-wrap gap-2" @submit.prevent="submitCatalogSearch">
+            <Input
+              v-model="catalogSearchInput"
+              type="search"
+              placeholder="Search registry (e.g. context7, playwright, github, sqlite)…"
+              class="min-w-56 flex-1"
+              data-mcp-catalog-search
+            />
+            <Button type="submit" size="sm" variant="secondary" data-mcp-catalog-submit>
+              <Search class="size-3.5" />
+              Search
+            </Button>
+          </form>
+        </CardHeader>
+        <CardContent class="flex flex-col gap-3">
+          <p v-if="catalogError" role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive" data-mcp-catalog-error>
+            {{ catalogError }}
+          </p>
+          <p v-else-if="catalogWarning" class="rounded-xl border bg-muted/50 px-3 py-2 text-xs text-muted-foreground" data-mcp-catalog-warning>
+            {{ catalogWarning }}
+          </p>
+
+          <div v-if="catalogPending" class="flex flex-col gap-2" aria-busy="true">
+            <Skeleton v-for="n in 3" :key="n" class="h-14 w-full" />
+          </div>
+
+          <p v-else-if="!catalogItems.length" class="py-4 text-center text-sm text-muted-foreground" data-mcp-catalog-empty>
+            No matching MCP servers found. Try a broader query or paste a custom URL / command with Add MCP server.
+          </p>
+
+          <div v-else class="grid gap-2.5 sm:grid-cols-2">
+            <div
+              v-for="entry in catalogItems"
+              :key="entry.id"
+              :data-mcp-catalog-item="entry.slug"
+              class="flex flex-col justify-between gap-2.5 rounded-xl border bg-card p-3"
+            >
+              <div class="flex flex-col gap-1">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-semibold">{{ entry.name }}</span>
+                  <Badge variant="outline" class="text-[11px]">
+                    {{ entry.transport === 'stdio' ? 'Sandboxed stdio' : 'HTTP' }}
+                  </Badge>
+                  <Badge variant="secondary" class="text-[11px]">
+                    {{ entry.source === 'curated' ? 'Featured' : 'Registry' }}
+                  </Badge>
+                </div>
+                <p v-if="entry.description" class="line-clamp-2 text-xs text-muted-foreground">{{ entry.description }}</p>
+                <p class="truncate font-mono text-[11px] text-muted-foreground">
+                  {{ entry.transport === 'stdio' ? [entry.command, ...entry.args].filter(Boolean).join(' ') : entry.url }}
+                </p>
+                <p v-if="entry.envKeys.length" class="text-[11px] text-muted-foreground">
+                  Env: <span class="font-mono">{{ entry.envKeys.join(', ') }}</span>
+                </p>
+              </div>
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-mono text-[11px] text-muted-foreground">mcp_{{ entry.slug }}_*</span>
+                <Button type="button" size="sm" data-mcp-catalog-install @click="openFromCatalog(entry)">
+                  Install
+                </Button>
+              </div>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       <!-- Collapsible setup guide -->
       <div v-if="guideOpen" data-mcp-guide class="rounded-2xl border bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">

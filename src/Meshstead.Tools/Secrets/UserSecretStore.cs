@@ -141,6 +141,19 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         return true;
     }
 
+    /// <summary>Resolves and unseals a single saved secret's primary token/password value for the caller.</summary>
+    public async Task<(string? Value, string? MissingReason)> TryOpenSecretValueAsync(OrgId org, PersonId owner, string name, CancellationToken ct)
+    {
+        if (!key.Present) return (null, "There is no secrets key configured to open saved secrets.");
+        var secret = await FindAsync(org, owner, name, ct);
+        if (secret is null) return (null, $"You have no saved secret named \"{name}\" in Settings > Secrets.");
+        await using var q = store.QuerySession();
+        var blob = await q.LoadAsync<SecretBlob>(secret.SecretBlobId, ct);
+        if (blob is null || !SecretBox.TryOpen(blob.ToSealed(), BindOf(secret), key, out var plain))
+            return (null, $"The saved secret \"{secret.Name}\" could not be read.");
+        return (plain, null);
+    }
+
     /// <summary>Resolves and unseals the requested secret names for a single private command execution.</summary>
     public async Task<(IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> RawSecrets, string? MissingName)>
         ResolveEnvironmentAsync(OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)

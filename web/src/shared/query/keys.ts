@@ -183,7 +183,9 @@ export const keys = {
   mcp: {
     /** Every org-level MCP server query. */
     root: () => ['admin', 'mcp'] as const,
-    /** Configured Streamable HTTP MCP servers and their discovered tools. */
+    /** Configured Streamable HTTP / stdio MCP servers and their discovered tools. */
     all: () => ['admin', 'mcp', 'all'] as const,
+    /** Curated + official MCP Registry search results by query string. */
+    registry: (q: string) => ['admin', 'mcp', 'registry', q] as const,
   },
 }

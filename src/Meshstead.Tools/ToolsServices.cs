@@ -52,8 +52,12 @@ public static class ToolsServices
             sp.GetServices<IConnectionKind>()));
         services.TryAddSingleton<IMcpClient, McpHttpClient>();
         services.TryAddSingleton<IMcpStdioClient, McpStdioClient>();
+        services.TryAddSingleton<IMcpRegistryClient, McpRegistryClient>();
         services.AddScoped<McpServerStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpServerKnownSecrets>();
+        services.AddSingleton<ITool, McpSearchRegistryTool>();
+        services.AddSingleton<ITool, McpRegisterServerTool>();
+        services.AddSingleton<ITool, McpEnableToolsTool>();
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 

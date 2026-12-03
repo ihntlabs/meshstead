@@ -168,6 +168,16 @@ public class AdminAnswerTests
             "The normalized Meshstead tool identifier (mcp_<slug>_<tool>) derived for agent tool assignment."),
         new("McpToolView", "Description", ["GET /api/admin/mcp", "PUT /api/admin/mcp/{slug}", "POST /api/admin/mcp/{slug}/sync", "PUT /api/admin/mcp/{slug}/enabled"],
             "The schema description advertised by the MCP server's tools/list response so an admin knows what the discovered tool does."),
+        new("McpRegistryEntry", "Name", ["GET /api/admin/mcp/registry"],
+            "The public catalog display name of an MCP server entry from the built-in presets or MCP Registry, never user chat or job content."),
+        new("McpRegistryEntry", "Description", ["GET /api/admin/mcp/registry"],
+            "The public catalog description of an MCP server entry from the built-in presets or MCP Registry, never user chat or job content."),
+        new("McpRegistryEntry", "AuthHeaderName", ["GET /api/admin/mcp/registry"],
+            "The public catalog HTTP header name (for example X-API-Key) advertised by a registry entry, configuration metadata only."),
+        new("McpRegistryEntry", "Command", ["GET /api/admin/mcp/registry"],
+            "The package runner command (for example npx or uvx) advertised by a stdio registry entry, configuration metadata only."),
+        new("McpRegistrySearchResult", "Warning", ["GET /api/admin/mcp/registry"],
+            "A fixed operational notice when the live public MCP Registry could not be reached and curated entries are shown instead."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);
