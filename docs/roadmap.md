@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 49 (`26796ee9`, live workspace web preview, `session_search` across visible conversations, and Home Assistant tools with sensitive-action approvals; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-26796ee9.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), Channels left-rail layout (PR #263), Telegram reply fallback fix (PR #264), job & chat yolo mode (`8d60f35f`), and Deploy 49 (`26796ee9`: live workspace preview, `session_search`, and Home Assistant tools).
+- **Live on APPSVR2:** Deploy 50 (`4f9153c8`, PR #265 `/api/me/connections` endpoints + **Settings → Connections** Services cards for non-Git plugins like Home Assistant, plus `1a9b53d6` localhost/Caddy preview self-hosting improvements; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-4f9153c8.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** Provider fallback chain (PR #247), Slices 1–3 + idiomatic Wolverine/Marten pass (PRs #250–#258), Core Delivery + Web Push (PR #259; quiet hours deferred out of MVP), Channel contract + link codes + Telegram adapter (PR #260), Telegram UX + private-chat topics + streaming drafts + per-agent bots (PR #261), dedicated `Settings → Channels` UI (PR #262), Channels left-rail layout (PR #263), Telegram reply fallback fix (PR #264), job & chat yolo mode (`8d60f35f`), Deploy 49 (`26796ee9`: live workspace preview, `session_search`, and Home Assistant tools), and Deploy 50 (`4f9153c8`, PR #265: service connections UI/API for non-Git plugins + localhost/Caddy preview self-hosting improvements).
 
 ## Cleanup Phases (Completed)
 
@@ -25,7 +25,7 @@
 3. **Live workspace web preview:** Completed (Deploy 49, `26796ee9`, live on APPSVR2 with `GuestWire.Version = 2` microVM root image; activates once `MESHSTEAD_PREVIEW_URL` and Traefik preview routing are set). Preview apps running inside microVMs over a separate preview host/origin without leaking Meshstead cookies.
 4. **Outside services allow-list + credential-injecting egress guard:** Let small services run as workspace skills/scripts without exposing tokens to the guest.
 5. **Mail and calendar:** Standards first (JMAP, IMAP, CalDAV), then Google; general arrival trigger for jobs (morning brief, mail triage/sweep).
-6. **Home Assistant tools:** Completed (Deploy 49, `26796ee9`, live on APPSVR2). Added `ha_list_entities`, `ha_get_state`, and `ha_call_service` with sensitive-action approvals to `Meshstead.Plugins.HomeAssistant`.
+6. **Home Assistant tools:** Completed (Deploy 49 `26796ee9`, wired into **Settings → Connections** in Deploy 50 `4f9153c8` / PR #265; live on APPSVR2). Added `ha_list_entities`, `ha_get_state`, and `ha_call_service` with sensitive-action approvals to `Meshstead.Plugins.HomeAssistant` and `/api/me/connections` UI support.
 7. **Shared-room jobs:** Scheduled jobs targeting shared rooms.
 8. **MCP client & browser:** Core MCP client + browser automation over MCP with per-person profiles and approvals.
 9. **Search past conversations:** Completed (Deploy 49, `26796ee9`, live on APPSVR2). Added `session_search` across visible threads through `IConversationReader`.
