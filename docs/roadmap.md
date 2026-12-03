@@ -28,9 +28,13 @@
 6. **Home Assistant tools:** Completed (Deploy 49 `26796ee9`, wired into **Settings → Connections** in Deploy 50 `4f9153c8` / PR #265; live on APPSVR2). Added `ha_list_entities`, `ha_get_state`, and `ha_call_service` with sensitive-action approvals to `Meshstead.Plugins.HomeAssistant` and `/api/me/connections` UI support.
 7. **Shared-room jobs:** Scheduled jobs targeting shared rooms.
 8. **MCP client & browser:** Core MCP client + browser automation over MCP with per-person profiles and approvals.
+   - **Plugin boundary & org-level enablement (planned):**
+     - **Org-level plugin toggles:** Keep first-party plugins (`home_assistant`, `github`, future `mail`/`calendar`) bundled in the single image for zero-friction self-hosting, but allow admins to enable/disable plugins per org so disabled plugins are hidden from **Settings → Connections** and **Admin → Agents** (letting corporate installs hide Home Assistant and non-developer installs hide Git without parallel copy packs).
+     - **First-party plugins vs MCP boundary:** Reserve built-in C# `IMeshsteadPlugin`s for integrations that need deep core plumbing (credential-brokered Git, arrival-triggered Mail/Calendar, curated homelab Home Assistant); route corporate SaaS and long-tail integrations through MCP and the credential-injecting egress guard.
 9. **Search past conversations:** Completed (Deploy 49, `26796ee9`, live on APPSVR2). Added `session_search` across visible threads through `IConversationReader`.
    - **Multi-room UX friction cleanups (planned):**
      - **Open-to-org shared rooms:** Room-scoped `"Everyone in org"` option so new org members join open rooms automatically and cross-room recall stays seamless while invite-only rooms stay firewalled.
      - **Preview-before-share (private chat → shared room):** Let a person privately inspect matched personal-chat snippets and explicitly share chosen excerpts into a shared room (avoiding blind-approval oversharing).
+     - **Collapse / de-clutter multi-agent `"remembered:"` lines:** Avoid stacking repetitive per-agent `"<Agent> remembered: ..."` notices in the chat stream when multiple agents in a room run memory extraction/recall.
 10. **Agent teams & work board:** Card-based delegation with owner authority, step/token budgets, and tracker/coding-agent plugins.
 11. **Voice, devices, and remaining adapters:** OpenAI-compatible device endpoint, voice/TTS/STT, Discord/Teams adapters as needed.
