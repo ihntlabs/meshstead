@@ -1,5 +1,5 @@
 import { api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, PersonSummary, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, WorkspaceFileContent, WorkspaceFolder } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -18,7 +18,13 @@ export const sendAway = (threadId: string, agentId: string) =>
   api(`/api/threads/${threadId}/agents/${encodeURIComponent(agentId)}/send-away`, { method: 'POST' })
 export const postMessage = (threadId: string, text: string) => api<{ messageId: string }>(`/api/threads/${threadId}/messages`, { method: 'POST', body: { text } })
 export const listFiles = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/files`)
+export const listThreadPreviews = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/previews`)
 export const artifactUrl = (threadId: string, artifactId: string) => `/api/threads/${threadId}/artifacts/${artifactId}`
+export const getPreviewConfig = () => api<PreviewConfig>('/api/preview/config')
+export const openPreview = (threadId: string, body: OpenPreviewRequest) =>
+  api<OpenPreviewResponse>(`/api/threads/${threadId}/preview`, { method: 'POST', body })
+export const listWorkspacePorts = (threadId: string, reference: string) =>
+  api<WorkspacePorts>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/ports`)
 export const listRunningTurns = (threadId: string) => api<RunningTurn[]>(`/api/threads/${threadId}/turns/running`)
 export const listApprovals = (threadId: string) => api<Approval[]>(`/api/threads/${threadId}/approvals`)
 export const grantApproval = (threadId: string, turnId: string, callId: string, mode: ApprovalMode = 'once') =>

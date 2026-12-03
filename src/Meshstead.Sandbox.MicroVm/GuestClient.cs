@@ -106,6 +106,40 @@ public static class GuestClient
         }
     }
 
+    /// <summary>Opens a raw bidirectional TCP tunnel through the guest agent to loopback <paramref name="port"/> inside the guest.</summary>
+    public static Task<Stream> ConnectTcpAsync(string sockPath, BootSecret secret, int port, CancellationToken ct) =>
+        ConnectTcpAsync(t => ConnectAsync(sockPath, GuestPorts.Agent, t), secret, port, ct);
+
+    /// <summary>As <see cref="ConnectTcpAsync(string, BootSecret, int, CancellationToken)"/>, the connection (its handshake done) made by <paramref name="connect"/>.</summary>
+    public static async Task<Stream> ConnectTcpAsync(Func<CancellationToken, Task<Stream>> connect, BootSecret secret, int port, CancellationToken ct)
+    {
+        if (port is < 1 or > ushort.MaxValue) throw new ArgumentOutOfRangeException(nameof(port), "That port cannot be previewed.");
+        var stream = await connect(ct);
+        try
+        {
+            await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.Auth, secret.Bytes, ct);
+            await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.TcpConnect, FrameCodec.Port((ushort)port), ct);
+            var reply = await FrameCodec.ReadAsync(stream, Sender.Guest, ct)
+                ?? throw new SandboxTcpConnectException("The guest agent closed the connection before answering.");
+            switch (reply.Type)
+            {
+                case FrameType.TcpConnected:
+                    return stream;
+                case FrameType.Error when reply.Int == (int)GuestError.PortRefused:
+                    throw new ArgumentOutOfRangeException(nameof(port), "That port cannot be previewed.");
+                case FrameType.Error when reply.Int == (int)GuestError.ConnectFailed:
+                    throw new SandboxTcpConnectException("Nothing is listening on that port.");
+                default:
+                    throw new GuestProtocolException($"The guest agent answered TcpConnect with {reply.Type}.");
+            }
+        }
+        catch
+        {
+            await stream.DisposeAsync();
+            throw;
+        }
+    }
+
     /// <summary>One connection to the guest's <paramref name="port"/> through cloud-hypervisor's socket, its handshake done.</summary>
     internal static async Task<Stream> ConnectAsync(string sockPath, uint port, CancellationToken ct)
     {

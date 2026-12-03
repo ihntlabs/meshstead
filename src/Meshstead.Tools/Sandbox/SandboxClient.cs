@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Net.WebSockets;
 using System.Text.Json;
 using Meshstead.Sandbox.Protocol;
 using Microsoft.Extensions.Options;
@@ -238,6 +239,72 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
                 // A body that is not a manifest (older sandbox, a proxy's page) is "none", like its missing route.
                 return manifest.Entries is not null ? manifest : null;
             }, ct);
+
+    public Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/ports", null, Status,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound) return new ListeningPorts([], Running: false);
+                var result = await ReadBody<ListeningPorts>(response, token);
+                return result.Ports is not null ? result : new ListeningPorts([], result.Running);
+            }, ct);
+
+    public async Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct)
+    {
+        if (!PreviewPort.IsAllowed(port)) throw new ArgumentOutOfRangeException(nameof(port), "That port cannot be previewed.");
+        var baseUri = http.BaseAddress ?? throw new InvalidOperationException("Sandbox BaseAddress is not set.");
+        var wsScheme = string.Equals(baseUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ? "wss" : "ws";
+        var uri = new UriBuilder(new Uri(baseUri, $"v1/workspaces/{Segment(workspace)}/tcp/{port}")) { Scheme = wsScheme }.Uri;
+
+        var ws = new ClientWebSocket();
+        ws.Options.SetRequestHeader("Authorization", $"Bearer {options.Value.Token}");
+        ws.Options.CollectHttpResponseDetails = true;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10), time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        try
+        {
+            await ws.ConnectAsync(uri, http, linked.Token);
+            return WebSocketStream.Create(ws, WebSocketMessageType.Binary, ownsWebSocket: true);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            ws.Dispose();
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            ws.Dispose();
+            throw new SandboxUnavailableException(TookTooLong);
+        }
+        catch (Exception ex) when (FindUnavailable(ex) is { } unavailable)
+        {
+            ws.Dispose();
+            throw unavailable;
+        }
+        catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.BadGateway)
+        {
+            ws.Dispose();
+            throw new PreviewPortClosedException("Nothing is listening on that port.");
+        }
+        catch (WebSocketException) when (ws.HttpStatusCode == HttpStatusCode.BadRequest)
+        {
+            ws.Dispose();
+            throw new SandboxUnavailableException(Refused);
+        }
+        catch (Exception)
+        {
+            ws.Dispose();
+            throw new SandboxUnavailableException(CantBeReached);
+        }
+    }
+
+    private static SandboxUnavailableException? FindUnavailable(Exception ex)
+    {
+        for (var cur = ex; cur is not null; cur = cur.InnerException)
+            if (cur is SandboxUnavailableException u)
+                return u;
+        return null;
+    }
 
     private static string Segment(string value) => Uri.EscapeDataString(value);
 

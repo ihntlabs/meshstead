@@ -8,7 +8,7 @@ import { Button } from '@/shared/ui/button'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import * as chatApi from '../api'
 import { useChat } from '../store'
-import type { ThreadWorkspace, WorkspaceFolder } from '../types'
+import type { PreviewTarget, ThreadWorkspace, WorkspaceFolder, WorkspacePorts } from '../types'
 import WorkspaceFilesPanelBody from './WorkspaceFilesPanelBody.vue'
 import WorkspaceHistory from './WorkspaceHistory.vue'
 
@@ -23,7 +23,7 @@ import WorkspaceHistory from './WorkspaceHistory.vue'
  */
 const props = withDefaults(defineProps<{ threadId: string; wide: boolean; refreshKey?: number }>(), { refreshKey: 0 })
 const open = defineModel<boolean>('open', { required: true })
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 
 const chat = useChat()
 
@@ -38,6 +38,8 @@ const changesTruncated = shallowRef(false)
 const openFile = shallowRef<string | null>(null)
 const fileView = shallowRef<{ text: string; size: number; cut: boolean; binary: boolean } | null>(null)
 const fileFailed = shallowRef(false)
+const ports = shallowRef<WorkspacePorts | null>(null)
+const portsFailed = shallowRef(false)
 
 /** Bumped on every thread or selection change; an answer from an older generation is dropped. */
 let generation = 0
@@ -51,6 +53,8 @@ function clearSelection() {
   openFile.value = null
   fileView.value = null
   fileFailed.value = false
+  ports.value = null
+  portsFailed.value = false
 }
 
 /** The folders the tree shows, derived from what has loaded; the tree walks the loaded rows by path. */
@@ -92,6 +96,7 @@ async function loadWorkspaces() {
       selectedRef.value = moved.ref
       for (const path of Object.keys(folders.value)) void loadFolder(path)
       if (openFile.value) void loadFile(openFile.value)
+      if (chat.previewConfig.enabled) void loadPorts()
     } else if (selectedRef.value && !list.some((w) => w.ref === selectedRef.value)) {
       // The newest read no longer names this workspace: the selection cannot stand, so the panel falls back to the list.
       generation++
@@ -100,6 +105,7 @@ async function loadWorkspaces() {
       // Fresh badges for the folder the reader is looking at, and fresh text for the open file; the paths are kept.
       for (const path of Object.keys(folders.value)) void loadFolder(path)
       if (openFile.value) void loadFile(openFile.value)
+      if (chat.previewConfig.enabled) void loadPorts()
     }
   } catch {
     if (gen !== generation || props.threadId !== threadId) return
@@ -148,6 +154,29 @@ async function loadFile(path: string) {
   }
 }
 
+async function loadPorts() {
+  if (!chat.previewConfig.enabled) return
+  const ref = selectedRef.value
+  if (!ref) return
+  const gen = generation
+  const threadId = props.threadId
+  portsFailed.value = false
+  try {
+    const view = await chatApi.listWorkspacePorts(threadId, ref)
+    if (stale(gen, ref) || props.threadId !== threadId) return
+    ports.value = view
+  } catch {
+    if (stale(gen, ref) || props.threadId !== threadId) return
+    portsFailed.value = true
+  }
+}
+
+function handleOpenPort(port: number, newTab: boolean) {
+  const ref = selectedRef.value
+  if (!ref) return
+  emit('openPreview', { reference: ref, port, path: '/', title: `Port ${port}` }, newTab)
+}
+
 function pick(ref: string) {
   if (ref === selectedRef.value) return
   generation++
@@ -158,7 +187,10 @@ function pick(ref: string) {
   openFile.value = null
   fileView.value = null
   fileFailed.value = false
+  ports.value = null
+  portsFailed.value = false
   void loadFolder('.')
+  if (chat.previewConfig.enabled) void loadPorts()
 }
 
 /** A directory row opens its folder on demand and folds it away when open; a file row opens the preview. */
@@ -241,9 +273,14 @@ const fileUrl = (path: string) =>
         :file-view="fileView"
         :file-failed="fileFailed"
         :file-url="fileUrl"
+        :preview-enabled="chat.previewConfig.enabled"
+        :ports="ports"
+        :ports-failed="portsFailed"
         @pick="pick"
         @activate="activate"
         @retry-workspaces="loadWorkspaces"
+        @refresh-ports="loadPorts"
+        @open-port="handleOpenPort"
       />
       <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
     </div>
@@ -268,9 +305,14 @@ const fileUrl = (path: string) =>
           :file-view="fileView"
           :file-failed="fileFailed"
           :file-url="fileUrl"
+          :preview-enabled="chat.previewConfig.enabled"
+          :ports="ports"
+          :ports-failed="portsFailed"
           @pick="pick"
           @activate="activate"
           @retry-workspaces="loadWorkspaces"
+          @refresh-ports="loadPorts"
+          @open-port="handleOpenPort"
         />
         <WorkspaceHistory v-if="selectedGroup" :thread-id="threadId" :group="selectedGroup" :refresh-key="refreshKey" />
       </div>

@@ -12,7 +12,7 @@ import BrandMark from '@/shared/ui/BrandMark.vue'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
-import { setThreadYolo } from '../api'
+import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
 import Conversation from '../components/Conversation.vue'
 import RoomMenu from '../components/RoomMenu.vue'
@@ -20,7 +20,9 @@ import RememberedLines from '../components/RememberedLines.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
 import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
+import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
+import type { PreviewTarget } from '../types'
 import { useChat } from '../store'
 
 const route = useRoute()
@@ -34,8 +36,54 @@ const threadId = computed(() => (route.params.threadId as string | undefined) ??
 const composingNew = computed(() => route.name === 'new-thread')
 /** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
 const filesOpen = ref(false)
+/** Live workspace preview panel state (mutually exclusive with Files panel). */
+const previewOpen = ref(false)
+const previewTarget = ref<PreviewTarget | null>(null)
 /** Bumped when the conversation says the thread's checkpoints were re-read: the panel refreshes badges, keeping the open path. */
 const filesRefreshKey = ref(0)
+
+function toggleFilesPanel() {
+  filesOpen.value = !filesOpen.value
+  if (filesOpen.value) previewOpen.value = false
+}
+
+async function openPreviewInNewTab(target: PreviewTarget) {
+  const tid = threadId.value
+  if (!tid) return
+  const blank = window.open('', '_blank')
+  try {
+    const res = await openPreview(tid, {
+      reference: target.reference,
+      agent: target.agent,
+      port: target.port,
+      path: target.path,
+    })
+    if (blank) {
+      blank.opener = null
+      blank.location.href = res.url
+    } else {
+      window.open(res.url, '_blank', 'noopener,noreferrer')
+    }
+  } catch (e) {
+    blank?.close()
+    toast.error(e instanceof Error ? e.message : "Couldn't open the live preview.")
+  }
+}
+
+function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
+  if (newTab) {
+    void openPreviewInNewTab(target)
+    return
+  }
+  previewTarget.value = target
+  previewOpen.value = true
+  filesOpen.value = false
+}
+
+watch(threadId, () => {
+  previewOpen.value = false
+  previewTarget.value = null
+})
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. */
 const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
 /** The room's conversations are on their way: the list shows its skeleton. */
@@ -227,14 +275,14 @@ const subtitle = computed(() => {
             class="rounded-pill"
             aria-label="Files"
             :aria-expanded="filesOpen"
-            @click="filesOpen = !filesOpen"
+            @click="toggleFilesPanel"
           >
             <FolderOpen />
           </Button>
           <NavButton />
         </header>
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
-        <Conversation @send="send" @checkpoints-changed="filesRefreshKey++">
+        <Conversation @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
             <RememberedLines v-if="threadId" :key="threadId" :thread-id="threadId" />
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
@@ -249,6 +297,15 @@ const subtitle = computed(() => {
         :thread-id="threadId"
         :wide="wide"
         :refresh-key="filesRefreshKey"
+        @open-preview="handleOpenPreview"
+      />
+      <WorkspacePreviewPanel
+        v-if="threadId"
+        v-model:open="previewOpen"
+        :thread-id="threadId"
+        :wide="wide"
+        :target="previewTarget"
+        @open-tab="openPreviewInNewTab"
       />
     </div>
     <YoloConfirmDialog

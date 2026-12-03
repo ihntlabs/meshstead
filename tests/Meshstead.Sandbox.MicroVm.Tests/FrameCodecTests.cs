@@ -17,19 +17,25 @@ public sealed class FrameCodecTests
         var secret = BootSecret.Create();
         await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.Hello, secret.Bytes, default);
         await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.StdinEnd, ReadOnlyMemory<byte>.Empty, default);
+        await FrameCodec.WriteAsync(stream, Sender.Host, FrameType.TcpConnect, FrameCodec.Port(5173), default);
         stream.Position = 0;
         var hello = await FrameCodec.ReadAsync(stream, Sender.Host, default);
         hello!.Value.Type.ShouldBe(FrameType.Hello);
         secret.Matches(hello.Value.Payload).ShouldBeTrue();
         (await FrameCodec.ReadAsync(stream, Sender.Host, default))!.Value.Type.ShouldBe(FrameType.StdinEnd);
+        var tcpReq = (await FrameCodec.ReadAsync(stream, Sender.Host, default))!.Value;
+        tcpReq.Type.ShouldBe(FrameType.TcpConnect);
+        FrameCodec.ReadPort(tcpReq.Payload).ShouldBe((ushort)5173);
         (await FrameCodec.ReadAsync(stream, Sender.Host, default)).ShouldBeNull("a clean end of the stream");
 
         stream.SetLength(0);
         await FrameCodec.WriteAsync(stream, Sender.Guest, FrameType.Exit, FrameCodec.Int(-3), default);
-        await FrameCodec.WriteAsync(stream, Sender.Guest, FrameType.Hello, new GuestHello(1, WorkspaceState.Unmountable).Encode(), default);
+        await FrameCodec.WriteAsync(stream, Sender.Guest, FrameType.Hello, new GuestHello(2, WorkspaceState.Unmountable).Encode(), default);
+        await FrameCodec.WriteAsync(stream, Sender.Guest, FrameType.TcpConnected, ReadOnlyMemory<byte>.Empty, default);
         stream.Position = 0;
         (await FrameCodec.ReadAsync(stream, Sender.Guest, default))!.Value.Int.ShouldBe(-3);
-        GuestHello.Decode((await FrameCodec.ReadAsync(stream, Sender.Guest, default))!.Value.Payload).ShouldBe(new GuestHello(1, WorkspaceState.Unmountable));
+        GuestHello.Decode((await FrameCodec.ReadAsync(stream, Sender.Guest, default))!.Value.Payload).ShouldBe(new GuestHello(2, WorkspaceState.Unmountable));
+        (await FrameCodec.ReadAsync(stream, Sender.Guest, default))!.Value.Type.ShouldBe(FrameType.TcpConnected);
         stream.ToArray()[..5].ShouldBe(new byte[] { 8, 0, 0, 0, 4 }, "type, then the length big-endian");
     }
 
@@ -47,6 +53,10 @@ public sealed class FrameCodecTests
     [InlineData(Sender.Host, FrameType.Auth, 31)]
     [InlineData(Sender.Host, FrameType.Hello, 33)]
     [InlineData(Sender.Host, FrameType.StdinEnd, 1)]
+    [InlineData(Sender.Host, FrameType.TcpConnect, 3)]
+    [InlineData(Sender.Guest, FrameType.TcpConnected, 1)]
+    [InlineData(Sender.Guest, FrameType.TcpConnect, 2)]
+    [InlineData(Sender.Host, FrameType.TcpConnected, 0)]
     [InlineData(Sender.Host, (FrameType)0, 0)]
     [InlineData(Sender.Guest, (FrameType)200, 1)]
     public async Task a_frame_outside_its_limits_is_refused_before_its_payload(Sender from, FrameType type, int length)

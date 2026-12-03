@@ -28,6 +28,8 @@ internal sealed class NoBackendRunner(string reason) : ISandboxRunner
     public Task StopAsync(string workspace, CancellationToken ct) => Refuse<bool>();
     public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => Refuse<bool>();
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) => Refuse<bool>();
+    public Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct) => Refuse<ListeningPorts>();
+    public Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct) => Refuse<Stream>();
 
     private Task<T> Refuse<T>() => Task.FromException<T>(new InvalidOperationException(reason));
 }

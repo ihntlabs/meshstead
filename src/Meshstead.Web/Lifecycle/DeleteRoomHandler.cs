@@ -52,7 +52,7 @@ public static class DeleteRoomHandler
     /// of them. Failures are redacted by <see cref="OnException"/>.
     /// </summary>
     public static async Task<OutgoingMessages> Handle(DeleteRoom m, IDocumentSession session, TimeProvider clock,
-        CheckpointStore checkpoints, CancellationToken ct)
+        CheckpointStore checkpoints, Preview.PreviewSessionStore previews, CancellationToken ct)
     {
         var roomId = m.RoomId;
         var deletion = await session.LoadAsync<RoomDeletion>(roomId, ct);
@@ -90,7 +90,11 @@ public static class DeleteRoomHandler
             .Select(a => WorkspaceKey.ForRoom(roomId, a))
             .ToList();
         var messages = new OutgoingMessages();
-        foreach (var ws in workspaces) messages.Add(new RemoveWorkspace(ws));
+        foreach (var ws in workspaces)
+        {
+            previews.RevokeForWorkspace(ws);
+            messages.Add(new RemoveWorkspace(ws));
+        }
         if (firstTime)
         {
             deletion.Lists = lists;

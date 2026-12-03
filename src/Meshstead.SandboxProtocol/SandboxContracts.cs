@@ -146,7 +146,18 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 7;
+    public const int Current = 8;
+}
+
+/// <summary>The listening loopback TCP ports in a running workspace machine (excluding the egress forwarder on 3128).</summary>
+public sealed record ListeningPorts(IReadOnlyList<int> Ports, bool Running);
+
+/// <summary>Validates workspace TCP ports exposed through live preview.</summary>
+public static class PreviewPort
+{
+    public const int ForwarderPort = 3128;
+
+    public static bool IsAllowed(int port) => port is >= 1 and <= 65535 && port != ForwarderPort;
 }
 
 /// <summary>

@@ -11,6 +11,19 @@ http:
       service: meshstead
       tls:
         certResolver: letsencrypt
+    meshstead-preview:
+      # Isolated wildcard preview host (requires DNS wildcard + DNS-01/wildcard cert on certResolver).
+      # Single-host fallback without wildcard TLS: Host(`porchlight-preview.homelab.familytimeoverland.org`)
+      rule: HostRegexp(`^[a-z0-9]{12,32}\.preview\.porchlight\.homelab\.familytimeoverland\.org$`)
+      entryPoints:
+        - websecure
+      service: meshstead
+      tls:
+        certResolver: letsencrypt
+        domains:
+          - main: "preview.porchlight.homelab.familytimeoverland.org"
+            sans:
+              - "*.preview.porchlight.homelab.familytimeoverland.org"
   services:
     meshstead:
       loadBalancer:

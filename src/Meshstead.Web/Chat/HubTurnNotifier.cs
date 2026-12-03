@@ -70,7 +70,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
         // Only what a reload would show too: a part the projection rejects has no file to fetch.
-        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
+        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part) || IsPreview(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
 
         OrgSnapshot org;
         await using (var q = store.QuerySession())
@@ -84,6 +84,11 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     /// <summary>A skill-change part, version 1: the in-turn notice of a save (only skill_manage's result makes one, from its stored version).</summary>
     private static bool IsSkillChange(TurnPartAdded part) =>
         part is { Kind: TurnPartKinds.SkillChange, KindVersion: TurnPartKinds.SkillChangeVersion };
+
+    /// <summary>A live preview part, version 1: points at a workspace server port.</summary>
+    private static bool IsPreview(TurnPartAdded part) =>
+        part is { Kind: TurnPartKinds.Preview, KindVersion: TurnPartKinds.PreviewVersion }
+        && PreviewPartData.TryParse(part.DataJson) is not null;
 
     /// <summary>The turn ended: clients drop its bubble. To the turn's audience still in the room.</summary>
     public Task TurnCompleted(TurnContext ctx) =>

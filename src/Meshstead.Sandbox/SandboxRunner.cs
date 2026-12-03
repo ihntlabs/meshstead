@@ -232,6 +232,45 @@ abstract class SandboxRunner(IOptions<SandboxSettings> options, IRunnerDelays de
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) =>
         Checkpoints.DeleteAsync(workspace, ids, ct);
 
+    public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
+    {
+        if (WorkspaceKey.IsScratch(workspace) || !Machines.TryTouchRunning(workspace, out var id))
+            return new ListeningPorts([], Running: false);
+        try
+        {
+            using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(5), time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+            var backend = MachineBackend;
+            await using var pending = await backend.PrepareExecAsync(id, ExecUser.Agent, PortScanner.Argv, ExecKind.Service, linked.Token, null);
+            await using var session = await pending.StartAsync(linked.Token);
+            var raw = await ReadToEndAsync(session, linked.Token);
+            _ = await session.ExitCodeAsync(linked.Token);
+            return new ListeningPorts(PortScanner.ParseProcNetTcp(Encoding.UTF8.GetString(raw)), Running: true);
+        }
+        catch (MachineExecRefusedException)
+        {
+            return new ListeningPorts([], Running: false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception e)
+        {
+            log.LogWarning("Could not list ports in {Workspace}: {ExceptionType}", workspace, Logged(e).GetType().Name);
+            return new ListeningPorts([], Running: Machines.TryTouchRunning(workspace, out _));
+        }
+    }
+
+    public Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct)
+    {
+        if (WorkspaceKey.IsScratch(workspace)) throw new SandboxTcpConnectException("A scratch workspace cannot be previewed.");
+        if (!PreviewPort.IsAllowed(port)) throw new ArgumentOutOfRangeException(nameof(port), "That port cannot be previewed.");
+        if (!Machines.TryTouchRunning(workspace, out var id) || MachineBackend is not ITcpTunnelBackend tcp)
+            throw new SandboxTcpConnectException("The workspace machine is not running.");
+        return tcp.ConnectTcpAsync(id, port, ct);
+    }
+
     /// <summary>The request's time ran out before the command started: nothing ran, so there is no exit code.</summary>
     private static Ended NotStarted() => new(null, -1, RunEnd.NotStarted);
 

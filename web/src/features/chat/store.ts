@@ -20,6 +20,7 @@ import type {
   Listening,
   ListeningChangedEvent,
   PersonSummary,
+  PreviewConfig,
   Room,
   RoomChangedEvent,
   RoomDeletedEvent,
@@ -94,6 +95,8 @@ export const useChat = defineStore('chat', () => {
   // A decision in flight, keyed `${turnId}:${callId}`: the card's buttons go quiet while it runs.
   const pendingApprovals = ref(new Set<string>())
   const hub = shallowRef<ReturnType<typeof createHub> | null>(null)
+  const previewConfig = ref<PreviewConfig>({ enabled: false, wildcard: false })
+  let previewConfigLoaded = false
   const listeningByThread = ref<Record<string, Listening[]>>({})
   // Listening expires on the clock, not on an event; re-check twice a minute.
   const now = ref(Date.now())
@@ -584,6 +587,17 @@ export const useChat = defineStore('chat', () => {
       const own = selfDeleting.has(`leave:${openAtStart}`) || selfDeleting.has(`room:${openAtStart}`)
       await depart(openAtStart, { own, removed: true })
     }
+    void loadPreviewConfig()
+  }
+
+  async function loadPreviewConfig() {
+    if (previewConfigLoaded) return
+    try {
+      previewConfig.value = await chatApi.getPreviewConfig()
+      previewConfigLoaded = true
+    } catch {
+      // Keep disabled until a fetch succeeds.
+    }
   }
 
   /** A directory read nobody waits for: a failure is dropped (the next event or reload corrects it), never an unhandled rejection. */
@@ -647,13 +661,17 @@ export const useChat = defineStore('chat', () => {
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
-      // The turn's files as they stand now: a part drawn while we were away is here, and an undo is in them.
-      const files = await chatApi.listFiles(threadId).catch(() => null)
+      // The turn's files and live-preview cards as they stand now.
+      const [files, previews] = await Promise.all([
+        chatApi.listFiles(threadId).catch(() => null),
+        chatApi.listThreadPreviews(threadId).catch(() => null),
+      ])
       // The server's list replaces what is shown, so a part the viewer may no longer see goes. The only live parts kept are
       // ones newer than everything in it: pushed while the list was on its way.
-      if (files && currentThreadId.value === threadId) {
-        const newest = files.reduce((max, p) => Math.max(max, p.seq), -Infinity)
-        parts.value = filesByTurn([...files, ...Object.values(parts.value).flat().filter((p) => p.seq > newest)])
+      if ((files || previews) && currentThreadId.value === threadId) {
+        const fetched = [...(files ?? []), ...(previews ?? [])]
+        const newest = fetched.reduce((max, p) => Math.max(max, p.seq), -Infinity)
+        parts.value = filesByTurn([...fetched, ...Object.values(parts.value).flat().filter((p) => p.seq > newest)])
       }
       void reloadCheckpoints(threadId)
     } finally {
@@ -765,6 +783,8 @@ export const useChat = defineStore('chat', () => {
     endedTurns.clear()
     pendingApprovals.value.clear()
     listeningByThread.value = {}
+    previewConfig.value = { enabled: false, wildcard: false }
+    previewConfigLoaded = false
   }
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
@@ -804,7 +824,7 @@ export const useChat = defineStore('chat', () => {
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
-    loadDirectory, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
   }
 })
 

@@ -163,6 +163,23 @@ internal sealed class FdStream(SafeFileHandle fd) : Stream
     public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
     public override void SetLength(long value) => throw new NotSupportedException();
 
+    /// <summary>Ends the write direction so the peer reads EOF while keeping reads open.</summary>
+    public void ShutWrite()
+    {
+        if (Volatile.Read(ref _shut) != 0) return;
+        var added = false;
+        try
+        {
+            fd.DangerousAddRef(ref added);
+            _ = Native.shutdown((int)fd.DangerousGetHandle(), Native.SHUT_WR);
+        }
+        catch (ObjectDisposedException) { }
+        finally
+        {
+            if (added) fd.DangerousRelease();
+        }
+    }
+
     /// <summary>Ends both directions: a blocked read or write returns.</summary>
     public void Shut()
     {
@@ -207,6 +224,7 @@ internal static unsafe partial class Native
     public const int AF_VSOCK = 40;
     public const int SOCK_STREAM = 1;
     public const int SOCK_CLOEXEC = 0x80000;
+    public const int SHUT_WR = 1;
     public const int SHUT_RDWR = 2;
     public const int MSG_NOSIGNAL = 0x4000;
     public const int EINTR = 4;

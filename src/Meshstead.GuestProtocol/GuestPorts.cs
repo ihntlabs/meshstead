@@ -3,7 +3,7 @@ namespace Meshstead.GuestProtocol;
 /// <summary>The version of the guest protocol. The guest agent says it in its <see cref="FrameType.Hello"/> reply.</summary>
 public static class GuestWire
 {
-    public const int Version = 1;
+    public const int Version = 2;
 }
 
 /// <summary>

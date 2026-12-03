@@ -220,4 +220,10 @@ public static class TurnPartKinds
 
     /// <summary>The version of <see cref="SkillChange"/>'s data.</summary>
     public const int SkillChangeVersion = 1;
+
+    /// <summary>A live preview card pointing at a workspace port; its data is <see cref="Meshstead.Artifacts.PreviewPartData"/>.</summary>
+    public const string Preview = "preview";
+
+    /// <summary>The version of <see cref="Preview"/>'s data.</summary>
+    public const int PreviewVersion = 1;
 }

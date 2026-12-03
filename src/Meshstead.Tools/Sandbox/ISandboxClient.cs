@@ -73,6 +73,9 @@ public sealed class SandboxZip(Stream content, IDisposable owner) : IAsyncDispos
     }
 }
 
+/// <summary>The previewed TCP port is not listening or the workspace machine is stopped.</summary>
+public sealed class PreviewPortClosedException(string message) : SandboxUnavailableException(message);
+
 /// <summary>The sandbox refused to zip a workspace larger than the most it will. Nothing was sent.</summary>
 public sealed class WorkspaceTooLargeException(string message) : SandboxUnavailableException(message);
 
@@ -125,4 +128,12 @@ public interface ISandboxClient
     Task DeleteWorkspaceAsync(string workspace, CancellationToken ct);
     /// <summary>Deletes the checkpoints' files, in requests of at most <see cref="SandboxLimits.MaxCheckpointIds"/>. Ids that are not there are fine.</summary>
     Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct);
+
+    /// <summary>Lists listening TCP ports inside an already-running workspace machine without waking stopped machines.</summary>
+    Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct) =>
+        Task.FromResult(new ListeningPorts([], Running: false));
+
+    /// <summary>Opens a bidirectional byte stream into an already-running workspace machine's loopback TCP port.</summary>
+    Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct) =>
+        Task.FromException<Stream>(new SandboxUnavailableException("Live preview is not available."));
 }

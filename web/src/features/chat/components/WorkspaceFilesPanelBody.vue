@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ChevronRight, FileText, Folder, RefreshCw } from '@lucide/vue'
-import { computed } from 'vue'
+import { ChevronRight, ExternalLink, FileText, Folder, Globe, RefreshCw } from '@lucide/vue'
+import { computed, ref } from 'vue'
 import { Button } from '@/shared/ui/button'
-import type { WorkspaceFolder } from '../types'
+import type { WorkspaceFolder, WorkspacePorts } from '../types'
 import FileTextPreview from './FileTextPreview.vue'
 
 /**
@@ -18,7 +18,7 @@ interface TreeRow {
   depth: number
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** Null while the first read is on its way. */
   workspaces: unknown[] | null
   workspacesFailed: boolean
@@ -32,13 +32,30 @@ const props = defineProps<{
   fileView: { text: string; size: number; cut: boolean; binary: boolean } | null
   fileFailed: boolean
   fileUrl: (path: string) => string
-}>()
+  previewEnabled?: boolean
+  ports?: WorkspacePorts | null
+  portsFailed?: boolean
+}>(), {
+  previewEnabled: false,
+  ports: null,
+  portsFailed: false,
+})
 
 const emit = defineEmits<{
   pick: [ref: string]
   activate: [row: TreeRow]
   retryWorkspaces: []
+  refreshPorts: []
+  openPort: [port: number, newTab: boolean]
 }>()
+
+const customPort = ref<string | number>('')
+function submitCustomPort() {
+  const port = Number.parseInt(String(customPort.value).trim(), 10)
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || port === 3128) return
+  emit('openPort', port, false)
+  customPort.value = ''
+}
 
 const root = computed(() => props.folders['.'] ?? null)
 const rootFailed = computed(() => props.folderFailed['.'] === true)
@@ -71,6 +88,54 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
     </label>
 
     <template v-if="selectedRef">
+      <div v-if="previewEnabled" data-preview-ports class="flex flex-col gap-2 rounded-lg border bg-card p-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <Globe class="size-3.5" />Live preview
+          </span>
+          <Button variant="ghost" size="icon" class="size-6" aria-label="Refresh listening ports" data-refresh-ports @click="emit('refreshPorts')">
+            <RefreshCw class="size-3" />
+          </Button>
+        </div>
+        <p v-if="portsFailed" class="text-xs text-muted-foreground">Couldn't check listening ports.</p>
+        <p v-else-if="ports && !ports.running" class="text-xs text-muted-foreground">Workspace machine is asleep; open a port or run a server to wake it.</p>
+        <div v-else-if="ports && ports.ports.length > 0" class="flex flex-wrap gap-1.5">
+          <div v-for="port in ports.ports" :key="port" class="inline-flex items-center rounded-md border bg-background">
+            <button
+              type="button"
+              :data-port-pill="port"
+              class="px-2 py-1 font-mono text-xs font-medium hover:bg-muted"
+              @click="emit('openPort', port, false)"
+            >
+              :{{ port }}
+            </button>
+            <button
+              type="button"
+              :data-port-tab="port"
+              :aria-label="`Open port ${port} in new tab`"
+              class="border-l px-1.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              @click="emit('openPort', port, true)"
+            >
+              <ExternalLink class="size-3" />
+            </button>
+          </div>
+        </div>
+        <p v-else-if="ports" class="text-xs text-muted-foreground">No listening ports detected.</p>
+        <form class="flex items-center gap-1.5" @submit.prevent="submitCustomPort">
+          <input
+            v-model="customPort"
+            type="number"
+            min="1"
+            max="65535"
+            placeholder="Port (e.g. 5173)"
+            aria-label="Preview port"
+            data-custom-port
+            class="h-7 min-w-0 flex-1 rounded-md border border-input bg-background px-2 font-mono text-xs"
+          />
+          <Button type="submit" variant="outline" size="sm" class="h-7 px-2 text-xs" data-custom-port-open>Open</Button>
+        </form>
+      </div>
+
       <p v-if="changesTruncated" data-truncated role="note" class="rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
         The latest turn changed more files than are listed: the Changed marks may be incomplete.
       </p>

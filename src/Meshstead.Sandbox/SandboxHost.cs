@@ -87,6 +87,7 @@ public static class SandboxHost
         if (!app.Services.GetRequiredService<IServiceProviderIsService>().IsService(typeof(ISandboxRunner)))
             throw new InvalidOperationException("No sandbox runner is registered.");
         app.UseSandboxToken();
+        app.UseWebSockets();
         app.MapGet("/health", () => "ok");
         SandboxApi.Map(app);
     }

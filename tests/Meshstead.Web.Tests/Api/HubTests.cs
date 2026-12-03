@@ -573,7 +573,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
             await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(fam.G, []), q,
                 services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+                services.GetRequiredService<RoomMembershipCache>(), services.GetRequiredService<Meshstead.Web.Preview.PreviewSessionStore>(), CancellationToken.None);
         release.SetResult();
         await jeff.WaitForAsync((n, _) => n == "turnCompleted");
 
@@ -603,7 +603,7 @@ public class HubTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
             await RoomPeopleChangedHandler.Handle(new RoomPeopleChanged(room, []), q,
                 services.GetRequiredService<ConnectionRegistry>(), services.GetRequiredService<IHubContext<ChatHub>>(),
-                services.GetRequiredService<RoomMembershipCache>(), CancellationToken.None);
+                services.GetRequiredService<RoomMembershipCache>(), services.GetRequiredService<Meshstead.Web.Preview.PreviewSessionStore>(), CancellationToken.None);
         await using var amanda = await HubClient.ConnectAsync(f, fam.Amanda);
         await amanda.JoinAsync(thread);
         release.SetResult();

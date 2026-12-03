@@ -117,6 +117,12 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>The zip of a workspace with no files: only the end-of-central-directory record, as the sandbox answers it.</summary>
     public static readonly byte[] EmptyZip = [0x50, 0x4B, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
+    /// <summary>What <see cref="ListPortsAsync"/> answers for a workspace; one not listed answers <c>new ListeningPorts([], Running: false)</c>.</summary>
+    public Dictionary<string, ListeningPorts> ListeningPorts { get; } = new();
+
+    /// <summary>Opens a stream to a workspace's loopback TCP port; when unset, throws <see cref="PreviewPortClosedException"/>.</summary>
+    public Func<string, int, CancellationToken, Task<Stream>>? OnOpenTcp { get; set; }
+
     public bool Down { get; set; }
 
     /// <summary>The real sandbox every call goes to, from <see cref="Use"/> until <see cref="Reset"/>.</summary>
@@ -197,6 +203,7 @@ public sealed class FakeSandbox : ISandboxClient
             DeletedCheckpoints.Clear();
             Usage.Clear();
             Zips.Clear();
+            ListeningPorts.Clear();
             UsageAsked.Clear();
             ZipsAsked.Clear();
             Manifests.Clear();
@@ -219,6 +226,7 @@ public sealed class FakeSandbox : ISandboxClient
         OnRun = (workspace, request) => new RunResult(0, "", "", RunEnd.Exited, false);
         OnRead = null;
         OnWrite = null;
+        OnOpenTcp = null;
         WrapExport = null;
         WrapZip = null;
         BeforeCommand = null;
@@ -527,6 +535,22 @@ public sealed class FakeSandbox : ISandboxClient
                 DeletedCheckpoints.Add((workspace, id));
                 Checkpoints.GetValueOrDefault(workspace)?.Remove(id);
             }
+    }
+
+    public async Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.ListPortsAsync(workspace, ct);
+        await Guard();
+        lock (Gate)
+            return ListeningPorts.GetValueOrDefault(workspace) ?? new ListeningPorts([], Running: false);
+    }
+
+    public async Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct)
+    {
+        if (_real is { } real) return await real.OpenTcpAsync(workspace, port, ct);
+        await Guard();
+        if (OnOpenTcp is { } open) return await open(workspace, port, ct);
+        throw new PreviewPortClosedException($"Nothing is listening on port {port}.");
     }
 
     /// <summary>

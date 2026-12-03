@@ -122,4 +122,20 @@ public sealed class FakeRunner : ISandboxRunner
         if (Throws is not null) throw Throws;
         return Task.CompletedTask;
     }
+
+    public ListeningPorts Ports { get; set; } = new([], false);
+    public Func<string, int, CancellationToken, Task<Stream>>? OnOpenTcp { get; set; }
+
+    public Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct)
+    {
+        if (Throws is not null) throw Throws;
+        return Task.FromResult(Ports);
+    }
+
+    public Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct)
+    {
+        if (Throws is not null) throw Throws;
+        if (OnOpenTcp is not null) return OnOpenTcp(workspace, port, ct);
+        return Task.FromException<Stream>(new Meshstead.Sandbox.Abstractions.SandboxTcpConnectException("Nothing is listening on that port."));
+    }
 }

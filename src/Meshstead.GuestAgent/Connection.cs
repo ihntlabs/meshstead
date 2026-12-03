@@ -20,7 +20,7 @@ namespace Meshstead.GuestAgent;
 /// its output is still read (and dropped) until it ends; the host's group killer ends a command it gives up on.
 /// </summary>
 public sealed class Connection(Stream stream, BootBinding binding, Func<ExecRequest, Process> start, GuestHello hello,
-    TimeSpan? firstFrameLimit = null)
+    TimeSpan? firstFrameLimit = null, Func<ushort, CancellationToken, Task<Stream?>>? dialTcp = null, SemaphoreSlim? tcpCap = null)
 {
     public static readonly TimeSpan FirstFrameLimit = TimeSpan.FromSeconds(10);
     public static readonly TimeSpan ExecFrameLimit = TimeSpan.FromSeconds(30);
@@ -47,8 +47,14 @@ public sealed class Connection(Stream stream, BootBinding binding, Func<ExecRequ
                 }
                 if (frame.Type != FrameType.Auth || !binding.Verify(frame.Payload)) return;
 
-                if (await ReadWithinAsync(ExecFrameLimit) is not { Type: FrameType.Exec } exec) return;
-                if (ExecRequest.Decode(exec.Payload) is not { } request)
+                if (await ReadWithinAsync(ExecFrameLimit) is not { } next) return;
+                if (next.Type == FrameType.TcpConnect)
+                {
+                    await TcpTunnel.RunAsync(stream, FrameCodec.ReadPort(next.Payload), tcpCap, dialTcp, SendAsync);
+                    return;
+                }
+                if (next.Type != FrameType.Exec) return;
+                if (ExecRequest.Decode(next.Payload) is not { } request)
                 {
                     await SendAsync(FrameType.Error, FrameCodec.Int((int)GuestError.BadRequest));
                     return;
