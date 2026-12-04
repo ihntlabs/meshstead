@@ -129,28 +129,28 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// Merging with gh waits for the asker like any danger: alone in a person's own workspace it may be allowed for the turn or always, for
-    /// that one rule; in a room's it may be allowed for the turn and never always.
+    /// A non-floor danger rule (`settings-file`) waits for the asker like any danger: alone in a person's own workspace it may be allowed
+    /// for the turn or always; in a room's it may be allowed for the turn and never always.
     /// </summary>
     [Fact]
-    public async Task merging_with_gh_asks_and_is_widened_always_only_in_a_persons_own_workspace()
+    public async Task settings_file_asks_and_is_widened_always_only_in_a_persons_own_workspace()
     {
         var fam = await FamilyAsync();
 
-        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("gh pr merge 7 --squash"))).ShouldNotBeNull();
+        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("echo x >> .bashrc"))).ShouldNotBeNull();
 
-        asked.Reason.ShouldBe("This merges into a branch on the remote.\n\ngh pr merge 7 --squash");
+        asked.Reason.ShouldBe("This changes a settings file that other tools trust.\n\necho x >> .bashrc");
         Sandbox.Runs.ShouldBeEmpty();
-        var own = (await NeedAsync(await ContextAsync(fam.PJThread, fam.Jeff, fam.Jeff), Command("gh pr merge 7"))).ShouldNotBeNull();
-        (own.TurnKey, own.StandingKey).ShouldBe(("danger:gh-merge", "danger:gh-merge"));
-        own.TurnLabel.ShouldBe("Merge on the remote, for any command in the rest of this reply");
-        own.StandingLabel.ShouldBe("Merge on the remote (in your own workspaces, with any agent)");
-        var room = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command("gh pr merge 7"))).ShouldNotBeNull();
-        (room.TurnKey, room.StandingKey).ShouldBe(("danger:gh-merge", null));
+        var own = (await NeedAsync(await ContextAsync(fam.PJThread, fam.Jeff, fam.Jeff), Command("echo x >> .bashrc"))).ShouldNotBeNull();
+        (own.TurnKey, own.StandingKey).ShouldBe(("danger:settings-file", "danger:settings-file"));
+        own.TurnLabel.ShouldBe("Change a settings file that other tools trust, for any command in the rest of this reply");
+        own.StandingLabel.ShouldBe("Change a settings file that other tools trust (in your own workspaces, with any agent)");
+        var room = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command("echo x >> .bashrc"))).ShouldNotBeNull();
+        (room.TurnKey, room.StandingKey).ShouldBe(("danger:settings-file", null));
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_names_both_and_is_widened_only_in_a_persons_own_workspace_when_neither_is_a_floor_rule()
+    public async Task a_command_with_two_dangers_names_both_and_never_widens_a_floor_rule()
     {
         var fam = await FamilyAsync();
         const string command = "rm -rf . && git push --force";
@@ -165,34 +165,21 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         floor.Reason.ShouldBe(asked.Reason);
         (floor.TurnKey, floor.StandingKey, floor.StandingLabel).ShouldBe((null, null, null));
 
-        // Deleting what is on the remote is a floor rule too: with another danger it is asked each time, however the other is allowed.
-        var remote = (await NeedAsync(own, Command("git clean -fd && git push origin --delete main"))).ShouldNotBeNull();
-        remote.Reason.ShouldStartWith("This can delete branches or tags on the remote.\nThis deletes untracked files.\n\n");
+        // Deleting what is on the remote and the remaining gh hardlines are floor rules too: with another danger they ask each time.
+        var remote = (await NeedAsync(own, Command("echo x >> .bashrc && git push origin --delete main"))).ShouldNotBeNull();
+        remote.Reason.ShouldStartWith("This can delete branches or tags on the remote.\nThis changes a settings file that other tools trust.\n\n");
         (remote.TurnKey, remote.StandingKey, remote.StandingLabel).ShouldBe((null, null, null));
 
-        // So are merging, deleting and publishing with gh.
         foreach (var (gh, reason) in new[]
                  {
-                     ("gh pr merge 1", "This merges into a branch on the remote."),
-                     ("gh release delete v1", "This deletes something on the remote."),
-                     ("gh repo delete o/r", "This deletes or archives a repository, or can."),
+                     ("gh repo delete o/r", "This deletes or archives a repository."),
                      ("gh repo edit --visibility public", "This makes a repository public."),
                  })
         {
-            var shared = (await NeedAsync(own, Command(gh + " && git clean -fd"))).ShouldNotBeNull();
-            shared.Reason.ShouldStartWith(reason + "\nThis deletes untracked files.\n\n");
+            var shared = (await NeedAsync(own, Command(gh + " && echo x >> .bashrc"))).ShouldNotBeNull();
+            shared.Reason.ShouldStartWith(reason + "\nThis changes a settings file that other tools trust.\n\n");
             (shared.TurnKey, shared.StandingKey, shared.StandingLabel).ShouldBe((null, null, null), gh);
         }
-
-        // Two ordinary dangers in his own workspace: the card offers what a one-danger card does, for the two together.
-        const string tidy = "git reset --hard && git clean -fd";
-        var together = (await NeedAsync(own, Command(tidy))).ShouldNotBeNull();
-        (together.TurnKey, together.StandingKey).ShouldBe(("danger:clean+danger:reset-hard", "danger:clean+danger:reset-hard"));
-        together.TurnLabel.ShouldBe("Throw away uncommitted changes, delete untracked files, all together, for any command in the rest of this reply");
-        together.StandingLabel.ShouldBe("Throw away uncommitted changes, delete untracked files (all together, in your own workspaces, with any agent)");
-        // In a room's workspace they are still approved once.
-        var inRoom = (await NeedAsync(await ContextAsync(fam.GThread, fam.Jeff, fam.Jeff, fam.Amanda), Command(tidy))).ShouldNotBeNull();
-        (inRoom.TurnKey, inRoom.StandingKey).ShouldBe((null, null));
     }
 
     [Fact]
@@ -231,7 +218,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task in_a_private_workspace_only_its_person_approves()
     {
         var fam = await FamilyAsync();
-        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("git reset --hard"))).ShouldNotBeNull();
+        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("echo x >> .bashrc"))).ShouldNotBeNull();
         asked.Target.ShouldBe($"person:{fam.Jeff}");
         Can((await CardsAsync(fam.Jeff, fam.PJThread)).Cards.ShouldHaveSingleItem()).ShouldBe((true, true));
         // Amanda is not in Jeff's room, so through the API she cannot even see the card.
@@ -274,7 +261,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var sam = (await f.AddPersonAsync(fam.Jeff, "Sam")).PersonId;
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, sam }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
 
-        var asked = (await AskAsync(fam.Amanda, fam.GThread, Command("git clean -fd"))).ShouldNotBeNull();
+        var asked = (await AskAsync(fam.Amanda, fam.GThread, Command("echo x >> .bashrc"))).ShouldNotBeNull();
 
         asked.Target.ShouldBe($"room:{fam.G}");
         Can((await CardsAsync(fam.Amanda, fam.GThread)).Cards.ShouldHaveSingleItem()).ShouldBe((true, true));
@@ -284,9 +271,9 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         Sandbox.Runs.ShouldBeEmpty();
 
         // In a room's workspace the danger may be allowed for the turn, never always (call 14).
-        var need = (await NeedAsync(await ContextAsync(fam.GThread, fam.Amanda, fam.Jeff, fam.Amanda, sam), Command("git clean -fd"))).ShouldNotBeNull();
+        var need = (await NeedAsync(await ContextAsync(fam.GThread, fam.Amanda, fam.Jeff, fam.Amanda, sam), Command("echo x >> .bashrc"))).ShouldNotBeNull();
         need.Target.ShouldBe(Meshstead.Scope.Room(new RoomId(fam.G)));
-        need.TurnKey.ShouldBe("danger:clean");
+        need.TurnKey.ShouldBe("danger:settings-file");
         need.StandingKey.ShouldBeNull();
         need.StandingLabel.ShouldBeNull();
 
@@ -317,7 +304,7 @@ public class DangerousCommandApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task denied_it_never_runs()
     {
         var fam = await FamilyAsync();
-        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("chmod -R 777 ."))).ShouldNotBeNull();
+        var asked = (await AskAsync(fam.Jeff, fam.PJThread, Command("echo x >> .bashrc"))).ShouldNotBeNull();
     }
 
     [Fact]

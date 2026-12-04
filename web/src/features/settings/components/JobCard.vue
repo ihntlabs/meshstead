@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, KeyRound, Zap } from '@lucide/vue'
+import { Bell, BellOff, KeyRound, ShieldOff, Users, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -14,7 +14,7 @@ import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
  * be resumed is the server's own, shown as it is.
  */
 const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean; hasSavedSecrets?: boolean }>()
-const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; configureSecrets: []; edit: []; delete: [] }>()
+const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; toggleDenyAndCarryOn: []; configureSecrets: []; edit: []; delete: [] }>()
 
 /** After an action the page puts focus back on the card, since the button that was pressed may be gone. */
 const card = useTemplateRef<{ $el: HTMLElement }>('card')
@@ -45,6 +45,8 @@ const next = computed(() => {
         <span class="min-w-0 break-words">{{ job.name }}</span>
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
         <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Yolo</Badge>
+        <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; carry on</Badge>
+        <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
         <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
       </CardTitle>
       <CardDescription class="break-words">{{ agentName }} · {{ job.schedule }}</CardDescription>
@@ -105,7 +107,19 @@ const next = computed(() => {
           <span>{{ job.yolo ? 'Yolo: On' : 'Yolo: Off' }}</span>
         </Button>
         <Button
-          v-if="hasSavedSecrets || (job.secrets?.length ?? 0) > 0"
+          data-deny-carry-on
+          variant="outline"
+          size="sm"
+          :disabled="busy || (!job.denyAndCarryOn && job.state === 'done')"
+          :aria-pressed="Boolean(job.denyAndCarryOn)"
+          :aria-label="`If card needed ${job.name}`"
+          @click="emit('toggleDenyAndCarryOn')"
+        >
+          <ShieldOff class="size-3.5" />
+          <span>{{ job.denyAndCarryOn ? 'If card needed: Deny & carry on' : 'If card needed: Wait' }}</span>
+        </Button>
+        <Button
+          v-if="!job.targetRoomId && (hasSavedSecrets || (job.secrets?.length ?? 0) > 0)"
           data-job-secrets
           variant="outline"
           size="sm"

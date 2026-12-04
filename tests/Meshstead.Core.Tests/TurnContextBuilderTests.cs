@@ -120,6 +120,32 @@ public class TurnContextBuilderTests
             .Message.ShouldBe("A job's trigger starts a turn only in its owner's private room with the agent.");
     }
 
+    [Fact]
+    public void shared_room_job_trigger_targets_shared_room_and_its_members()
+    {
+        var shared = new Room { Id = Guid.NewGuid(), OrgId = G.OrgId, Kind = RoomKind.Shared, People = [Owner, Member], Agents = ["jules"] };
+        var trigger = JobMessage(shared, new JobPost(JobPart.Trigger, Owner, "Team digest", SharedRoom: true));
+
+        var ctx = TurnContextBuilder.Build(trigger, shared, Snap(), Jules);
+
+        ctx.Speaker.ShouldBe(new PersonId(Owner));
+        ctx.Room.ShouldBe(new RoomId(shared.Id));
+        ctx.Audience.ShouldBe(new HashSet<PersonId> { new(Owner), new(Member) });
+        ctx.InitiatedBy.ShouldBe([new Initiator(InitiatorKind.Job, JobId.ToString())]);
+
+        // OutputScope returns Scope.Room when TargetRoomId is set, Scope.Person otherwise.
+        var sharedJob = new Meshstead.Jobs.Job
+        {
+            Id = JobId, OrgId = G.OrgId, Owner = Owner, Agent = "jules", Name = "Digest", TargetRoomId = shared.Id,
+        };
+        Meshstead.Jobs.JobChecks.OutputScope(sharedJob).ShouldBe(Scope.Room(new RoomId(shared.Id)));
+        var privateJob = new Meshstead.Jobs.Job
+        {
+            Id = JobId, OrgId = G.OrgId, Owner = Owner, Agent = "jules", Name = "Private",
+        };
+        Meshstead.Jobs.JobChecks.OutputScope(privateJob).ShouldBe(Scope.Person(new PersonId(Owner)));
+    }
+
     [Theory]
     [InlineData("an output post")]
     [InlineData("a notice")]

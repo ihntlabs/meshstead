@@ -19,24 +19,31 @@ public static class JobCard
     /// <c>{name}: {schedule}. Next: {three runs}. Posts in Briefs &amp; alerts. Up to {budget} tokens a day.</c>, then the instruction.
     /// </summary>
     public static string Create(string name, JobSchedule schedule, string zone, string? instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null) =>
-        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens, arrival), Checks(check), ArrivalLine(arrival), Does(instruction), Script(check));
+        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null, string? targetRoomName = null) =>
+        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens, arrival, targetRoomName), Checks(check), ArrivalLine(arrival), Does(instruction), Script(check));
 
     /// <summary>
     /// An update: the job as it will be, then each field that changes as it was and as it will be, the instruction last. A paused job's
     /// card says it won't run until it is resumed (an update leaves it paused).
     /// </summary>
     public static string Update(Job before, string name, JobSchedule schedule, string? instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null)
+        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null,
+        string? beforeTargetRoomName = null, string? afterTargetRoomName = null, Guid? afterTargetRoomId = null)
     {
         var lines = new List<string>
         {
             $"Change the job {before.Name}.",
-            Summary(name, schedule, before.TimeZone, next, before.State == JobState.Paused, dailyTokens, arrival),
+            Summary(name, schedule, before.TimeZone, next, before.State == JobState.Paused, dailyTokens, arrival, afterTargetRoomName),
         };
         if (name != before.Name) lines.Add($"Name was {before.Name}, now {name}.");
         if (schedule != before.Schedule)
             lines.Add($"Schedule was {JobTimes.Describe(before.Schedule, before.TimeZone)}, now {JobTimes.Describe(schedule, before.TimeZone)}.");
+        if (afterTargetRoomId != before.TargetRoomId)
+        {
+            var wasWhere = before.TargetRoomId is null ? "Briefs & alerts (private)" : $"shared room: {beforeTargetRoomName ?? before.TargetRoomId.Value.ToString()}";
+            var nowWhere = afterTargetRoomId is null ? "Briefs & alerts (private)" : $"shared room: {afterTargetRoomName ?? afterTargetRoomId.Value.ToString()}";
+            lines.Add($"Where it posts was {wasWhere}, now {nowWhere}.");
+        }
         if (!SameCheck(check, before.Check)) lines.Add($"Check was: {Fetches(before.Check, below: false)}. Now: {Fetches(check)}.");
         else if (Checks(check) is { } checks) lines.Add(checks);
         if (!SameArrival(arrival, before.Arrival)) lines.Add($"Trigger was: {DescribeArrivalOrNone(before.Arrival)}. Now: {DescribeArrivalOrNone(arrival)}.");
@@ -64,8 +71,8 @@ public static class JobCard
               && a.PollIntervalMinutes == b.PollIntervalMinutes;
 
     /// <summary>A resume: the job as it will run again, from now.</summary>
-    public static string Resume(Job job, IReadOnlyList<DateTimeOffset> next, long dailyTokens) =>
-        Lines($"Turn the job {job.Name} back on.", Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens, job.Arrival), Checks(job.Check),
+    public static string Resume(Job job, IReadOnlyList<DateTimeOffset> next, long dailyTokens, string? targetRoomName = null) =>
+        Lines($"Turn the job {job.Name} back on.", Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens, job.Arrival, targetRoomName), Checks(job.Check),
             ArrivalLine(job.Arrival), Does(job.Instruction), Script(job.Check));
 
     public static string Delete(Job job) =>
@@ -109,7 +116,7 @@ public static class JobCard
     private static string DescribeArrivalOrNone(JobArrivalTrigger? arrival) => arrival is null ? "no mail/calendar trigger"
         : $"{JobTimes.DescribeArrival(arrival)}";
 
-    private static string Summary(string name, JobSchedule schedule, string zone, IReadOnlyList<DateTimeOffset> next, bool paused, long dailyTokens, JobArrivalTrigger? arrival = null)
+    private static string Summary(string name, JobSchedule schedule, string zone, IReadOnlyList<DateTimeOffset> next, bool paused, long dailyTokens, JobArrivalTrigger? arrival = null, string? targetRoomName = null)
     {
         var when = paused ? "Paused: it runs again only once it's resumed."
             : next.Count == 0 ? "No run is left."
@@ -118,6 +125,7 @@ public static class JobCard
         var schedDesc = schedule.Cron is null && schedule.Once is null && arrival is not null
             ? $"{JobTimes.DescribeArrival(arrival)} · {zone}"
             : JobTimes.Describe(schedule, zone);
-        return $"{name}: {schedDesc}. {when} Posts in Briefs & alerts. Up to {budget} tokens a day.";
+        var where = targetRoomName is null ? "Posts in Briefs & alerts." : $"Posts in shared room: {targetRoomName}.";
+        return $"{name}: {schedDesc}. {when} {where} Up to {budget} tokens a day.";
     }
 }

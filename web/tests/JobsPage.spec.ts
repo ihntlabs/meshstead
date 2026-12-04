@@ -27,6 +27,9 @@ const job = (over: Partial<Job> = {}): Job => ({
   canRunNow: true,
   notify: true,
   yolo: false,
+  denyAndCarryOn: false,
+  targetRoomId: null,
+  targetRoomName: null,
   waitingForApprovalSince: null,
   waitingRoomId: null,
   waitingThreadId: null,
@@ -88,11 +91,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -182,6 +185,7 @@ describe('JobsPage', () => {
       'Run now Weekly summary',
       'Notify Weekly summary',
       'Yolo Weekly summary',
+      'If card needed Weekly summary',
       'Edit in chat Weekly summary',
       'Delete Weekly summary',
     ])
@@ -202,7 +206,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -423,5 +427,42 @@ describe('JobsPage', () => {
     expect(put).toBeDefined()
     expect(JSON.parse(put![1]!.body as string)).toEqual({ secrets: ['PAPERLESS_TOKEN'] })
     expect(rowOf(wrapper, 's1').findAll('[data-job-secret-pill]').map((b) => b.text())).toEqual(['PAPERLESS_TOKEN'])
+  })
+
+  it('toggles_deny_and_carry_on_and_shows_shared_room_badge_without_secrets_button', async () => {
+    const savedSecrets = {
+      keyConfigured: true,
+      secrets: [
+        { name: 'PAPERLESS_TOKEN', kind: 'token', description: 'Paperless API', username: null, envVars: ['PAPERLESS_TOKEN'], updatedAt: '2026-12-03T12:00:00Z' },
+      ],
+    }
+    const getJobsRoute: Route = {
+      status: 200,
+      body: rows([
+        job({ id: 'sr1', name: 'Morning team brief', targetRoomId: 'room-shared', targetRoomName: 'Ops Team', denyAndCarryOn: false }),
+      ]),
+    }
+    const { wrapper, fetchMock } = await mountPage(getJobsRoute.body as JobRows, {
+      'GET /api/jobs': getJobsRoute,
+      'GET /api/me/secrets': { status: 200, body: savedSecrets },
+      'PUT /api/jobs/sr1/deny-and-carry-on': { status: 204 },
+    })
+
+    const row = rowOf(wrapper, 'sr1')
+    expect(row.get('[data-target-room-pill]').text()).toContain('Ops Team')
+    expect(row.find('[data-job-secrets]').exists()).toBe(false)
+    expect(row.find('[data-deny-carry-on-pill]').exists()).toBe(false)
+
+    getJobsRoute.body = rows([
+      job({ id: 'sr1', name: 'Morning team brief', targetRoomId: 'room-shared', targetRoomName: 'Ops Team', denyAndCarryOn: true }),
+    ])
+    await row.get('[data-deny-carry-on]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/sr1/deny-and-carry-on'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ denyAndCarryOn: true })
+    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on-pill]').text()).toBe('Deny & carry on')
+    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on]').text()).toContain('If card needed: Deny & carry on')
   })
 })

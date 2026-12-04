@@ -9,17 +9,21 @@ public static class ApprovalKeys
 {
     private const char Joiner = '+';
     private const string DangerPrefix = "danger:";
+    private const string SecretPrefix = "secret:";
 
     /// <summary>The one key for <paramref name="ruleKeys"/>, however they are ordered.</summary>
     public static string Join(IEnumerable<string> ruleKeys) => string.Join(Joiner, ruleKeys.Order(StringComparer.Ordinal));
 
     /// <summary>
-    /// The keys <paramref name="key"/> is made of: more than one for a key <see cref="Join"/> made of danger keys, otherwise
-    /// <paramref name="key"/> alone, whatever it holds (a host or a list id is never split).
+    /// The keys <paramref name="key"/> is made of: more than one for a key <see cref="Join"/> made of danger or secret keys,
+    /// otherwise <paramref name="key"/> alone, whatever it holds (a host or a list id is never split).
     /// </summary>
     public static IReadOnlyList<string> Parts(string key)
     {
         var parts = key.Split(Joiner);
-        return parts.Length > 1 && parts.All(p => p.StartsWith(DangerPrefix, StringComparison.Ordinal)) ? parts : [key];
+        return parts.Length > 1 && parts.All(p =>
+                p.StartsWith(DangerPrefix, StringComparison.Ordinal) || p.StartsWith(SecretPrefix, StringComparison.Ordinal))
+            ? parts
+            : [key];
     }
 }

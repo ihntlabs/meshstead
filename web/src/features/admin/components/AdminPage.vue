@@ -1,12 +1,17 @@
 <script setup lang="ts">
 import { ArrowLeft } from '@lucide/vue'
+import { inject, provide, type InjectionKey } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
 import { Button } from '@/shared/ui/button'
 
+const EMBEDDED_PAGE_KEY: InjectionKey<boolean> = Symbol('embedded-admin-page')
+
 const props = withDefaults(defineProps<{ title: string; description: string; back?: 'settings' | 'chats'; wide?: boolean }>(), { back: 'settings', wide: false })
 const router = useRouter()
+const embedded = inject(EMBEDDED_PAGE_KEY, false)
+if (!embedded) provide(EMBEDDED_PAGE_KEY, true)
 
 // On a settings or admin page the sidebar already shows the settings menu, so the phone's back
 // button lands on /settings; the settings index itself goes straight back to the chats.
@@ -14,7 +19,10 @@ const backTo = props.back === 'chats' ? '/' : '/settings'
 </script>
 
 <template>
-  <AppShell>
+  <div v-if="embedded" class="flex flex-col gap-6">
+    <slot />
+  </div>
+  <AppShell v-else>
     <div class="min-h-0 flex-1 scroll-pb-24 overflow-y-auto">
       <div
         class="page-in mx-auto flex w-full flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10"

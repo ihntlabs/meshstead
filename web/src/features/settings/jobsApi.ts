@@ -37,6 +37,9 @@ export type Job = {
   canRunNow: boolean
   notify: boolean
   yolo: boolean
+  denyAndCarryOn?: boolean
+  targetRoomId?: string | null
+  targetRoomName?: string | null
   secrets?: string[]
   waitingForApprovalSince: string | null
   waitingRoomId: string | null
@@ -54,6 +57,7 @@ export const resumeJob = (id: string) => api(`${job(id)}/resume`, { method: 'POS
 export const runJobNow = (id: string) => api(`${job(id)}/run`, { method: 'POST' })
 export const setJobNotify = (id: string, notify: boolean) => api(`${job(id)}/notify`, { method: 'PUT', body: { notify } })
 export const setJobYolo = (id: string, yolo: boolean) => api(`${job(id)}/yolo`, { method: 'PUT', body: { yolo } })
+export const setJobDenyAndCarryOn = (id: string, denyAndCarryOn: boolean) => api(`${job(id)}/deny-and-carry-on`, { method: 'PUT', body: { denyAndCarryOn } })
 export const setJobSecrets = (id: string, secrets: string[]) => api(`${job(id)}/secrets`, { method: 'PUT', body: { secrets } })
 export const deleteJob = (id: string) => api(job(id), { method: 'DELETE' })
 

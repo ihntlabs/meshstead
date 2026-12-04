@@ -124,7 +124,14 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(headings).toContain('Rooms')
     expect(wrapper.text()).toContain('Kitchen table')
     // The create form offers everyone and every agent.
-    expect(wrapper.get('form').findAll('label').map((l) => l.text())).toEqual(['Name', 'The gardener', 'The reader', 'The admin', 'The cartographer'])
+    expect(wrapper.get('form').findAll('label').map((l) => l.text())).toEqual([
+      'Name',
+      'Everyone in orgAutomatically includes current and future members',
+      'The gardener',
+      'The reader',
+      'The admin',
+      'The cartographer',
+    ])
   })
 
   it('a_rooms_people_are_changed_through_its_menu_and_the_page_has_no_editor_of_its_own', async () => {

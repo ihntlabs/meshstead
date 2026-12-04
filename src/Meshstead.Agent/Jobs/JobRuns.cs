@@ -74,6 +74,10 @@ public static class JobRuns
     public const string RoomLeft = "Paused because its private chat with the agent is gone. It won't run unless it is resumed.";
     public const string OwnerLeftRoom = "Paused because the person it runs for is no longer in its private chat with the agent. It won't run unless it is resumed.";
     public const string RoomArchived = "Paused because its private chat is archived. Restore the chat, then resume the job.";
+    public const string SharedAgentLeft = "Paused because its agent is no longer in the shared room. It won't run unless it is resumed.";
+    public const string SharedRoomLeft = "Paused because its shared room is gone. It won't run unless it is resumed.";
+    public const string SharedOwnerLeftRoom = "Paused because the person it runs for is no longer in the shared room. It won't run unless it is resumed.";
+    public const string SharedRoomArchived = "Paused because its shared room is archived. Restore the room, then resume the job.";
 
     /// <summary>
     /// The claim (scheduling design §4 step 1), against the job as loaded and the turn its run started, if any:
@@ -223,7 +227,7 @@ public static class JobRuns
         [
             new MessagePosted(trigger, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), job.Instruction ?? "",
                 Scope.Room(new RoomId(place.Id)).ToString(), now, null,
-                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated),
+                Job: new JobPost(JobPart.Trigger, job.Owner, job.Name, Gated: gated, SharedRoom: job.TargetRoomId is not null),
                 OffRecord: open?.Aggregate?.OffRecord == true),
             new TurnQueued(turn, job.Agent, trigger, TurnMode.Required),
         ];
@@ -278,11 +282,13 @@ public static class JobRuns
     internal static string? WhyPause(Job job, Person? owner, AgentDefinition? agent, Room? room)
     {
         if (owner is null || owner.OrgId != job.OrgId || !Enum.IsDefined(owner.Role)) return OwnerLeft;
-        if (agent is null || agent.OrgId != job.OrgId) return AgentLeft;
-        if (room is null || room.Gone || room.OrgId != job.OrgId) return RoomLeft;
-        if (!room.People.Contains(job.Owner)) return OwnerLeftRoom;
-        if (!room.Agents.Contains(job.Agent)) return AgentLeft;
-        if (room.Archived) return RoomArchived;
+        var shared = job.TargetRoomId is not null;
+        if (agent is null || agent.OrgId != job.OrgId) return shared ? SharedAgentLeft : AgentLeft;
+        if (room is null || room.Gone || room.OrgId != job.OrgId || (shared && room.Kind != RoomKind.Shared))
+            return shared ? SharedRoomLeft : RoomLeft;
+        if (!room.People.Contains(job.Owner)) return shared ? SharedOwnerLeftRoom : OwnerLeftRoom;
+        if (!room.Agents.Contains(job.Agent)) return shared ? SharedAgentLeft : AgentLeft;
+        if (room.Archived) return shared ? SharedRoomArchived : RoomArchived;
         return null;
     }
 

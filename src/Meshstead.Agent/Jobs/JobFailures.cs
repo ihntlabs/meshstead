@@ -35,7 +35,7 @@ public sealed record JobScene(Organization? Org, Person? Owner, AgentDefinition?
         var org = batch.Load<Organization>(job.OrgId);
         var owner = batch.Load<Person>(job.Owner);
         var agent = batch.Load<AgentDefinition>(job.Agent);
-        var room = AgentId.TryParse(job.Agent, out var agentId) ? batch.Load<Room>(Room.PrivateRoomId(new PersonId(job.Owner), agentId)) : null;
+        var room = AgentId.TryParse(job.Agent, out var agentId) ? batch.Load<Room>(job.EffectiveRoomId(agentId)) : null;
         await batch.Execute(ct);
 
         var place = room is null ? null : await room;
@@ -115,6 +115,10 @@ public static class JobFailures
         JobRuns.AgentLeft => "Its agent is no longer in the private chat.",
         JobRuns.OwnerLeftRoom => "The person it runs for is no longer in its private chat with the agent.",
         JobRuns.RoomArchived => "Its private chat is archived.",
+        JobRuns.SharedAgentLeft => "Its agent is no longer in the shared room.",
+        JobRuns.SharedOwnerLeftRoom => "The person it runs for is no longer in the shared room.",
+        JobRuns.SharedRoomArchived => "Its shared room is archived.",
+        JobRuns.SharedRoomLeft => "Its shared room is gone.",
         _ => "Its private chat with the agent is gone.",
     };
 
@@ -355,7 +359,7 @@ public static class JobFailures
             .. all.Select(n => new MessagePosted(n.Id, threadId, place.Id, place.OrgId, AuthorKind.Job, job.Id.ToString(), n.Text,
                 // A check's output is scoped by the one rule for it (JobChecks.OutputScope), as its kept artifact is; a notice, by its room.
                 (n.Part == JobPart.Output ? JobChecks.OutputScope(job) : Scope.Room(new RoomId(place.Id))).ToString(), now, null,
-                Job: new JobPost(n.Part, job.Owner, job.Name),
+                Job: new JobPost(n.Part, job.Owner, job.Name, SharedRoom: job.TargetRoomId is not null),
                 OffRecord: open?.Aggregate?.OffRecord == true)),
         ];
         if (open is not null)

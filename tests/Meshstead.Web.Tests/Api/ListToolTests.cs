@@ -168,9 +168,9 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         // One danger in a workspace: many commands in one answer.
         await using var scope = f.Host.Services.CreateAsyncScope();
         registry.TryGet("terminal", out var terminal).ShouldBeTrue();
-        var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "git clean -fd" })),
+        var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "echo x >> .bashrc" })),
             Private.Context(), scope.ServiceProvider, CancellationToken.None);
-        danger.ShouldNotBeNull().TurnKey.ShouldBe("danger:clean");
+        danger.ShouldNotBeNull().TurnKey.ShouldBe("danger:settings-file");
         danger.TurnLabel.ShouldNotBeNull();
     }
 

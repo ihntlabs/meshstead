@@ -1,4 +1,5 @@
 using Marten.Schema;
+using Meshstead.Rooms;
 
 namespace Meshstead.Jobs;
 
@@ -81,6 +82,21 @@ public sealed class Job
     /// instruction or check changes.
     /// </summary>
     public bool Yolo { get; set; }
+
+    /// <summary>
+    /// When <c>true</c>, any tool call during an unattended run that is not already covered by an allowance/yolo and would
+    /// otherwise park on an approval card is immediately denied so the agent can carry on without blocking overnight.
+    /// </summary>
+    public bool DenyAndCarryOn { get; set; }
+
+    /// <summary>
+    /// Optional shared room id where this job runs and posts. When null, the job runs in the owner's private room with
+    /// <see cref="Agent"/>.
+    /// </summary>
+    public Guid? TargetRoomId { get; set; }
+
+    /// <summary>The room id this job runs and posts in (either <see cref="TargetRoomId"/> or the owner's private room).</summary>
+    public Guid EffectiveRoomId(AgentId agentId) => TargetRoomId ?? Room.PrivateRoomId(new PersonId(Owner), agentId);
 
     /// <summary>
     /// Names of the owner's saved <see cref="Meshstead.Secrets.UserSecret"/> entries pre-authorized for this job's unattended runs.

@@ -10,7 +10,7 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomPeople, transferRoom } from '../api'
+import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
 import { useArchiveRestore } from '../lib/roomActions'
 import { useChat } from '../store'
 import type { Room } from '../types'
@@ -79,6 +79,15 @@ const changePeople = useMutation({
     toast.success('People updated. Anyone removed can no longer see this room.')
   },
   onError: (e) => toast.error(message(e, 'The people were not updated.')),
+})
+
+const toggleOpenToOrg = useMutation({
+  mutationFn: (openToOrg: boolean) => setRoomOpenToOrg(props.room.id, openToOrg),
+  onSuccess: (_data, openToOrg) => {
+    refresh()
+    toast.success(openToOrg ? 'Opened to everyone in the organization.' : 'Room is now invite-only.')
+  },
+  onError: (e) => toast.error(message(e, 'The room visibility was not updated.')),
 })
 
 // --- the room's computer ------------------------------------------------------------------------
@@ -208,13 +217,16 @@ function archiveInstead() {
       <DropdownMenuContent align="end" class="w-auto min-w-48 max-w-72">
         <template v-if="room.canManage">
           <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
-          <DropdownMenuItem @select="asking = 'people'">People</DropdownMenuItem>
+          <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">People</DropdownMenuItem>
+          <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
+            {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in org' }}
+          </DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
           <DropdownMenuItem @select="asking = 'reset'">Reset the room's computer</DropdownMenuItem>
           <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
           <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
         </template>
-        <DropdownMenuItem v-if="isMember" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
+        <DropdownMenuItem v-if="isMember && !room.openToOrg" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
         <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
         <template v-if="isMember">
           <DropdownMenuSeparator />
