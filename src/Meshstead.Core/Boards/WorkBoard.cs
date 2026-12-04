@@ -31,6 +31,7 @@ public sealed class WorkBoard
     public bool AutoDispatch { get; set; } = true;
     public string? ReviewerAgentId { get; set; }
     public string? CoordinatorAgentId { get; set; }
+    public Guid? WorkflowRoomId { get; set; }
     public int MaxConcurrentDispatches { get; set; } = 2;
     public int MaxHandoffsPerCard { get; set; } = 6;
     public bool DenyAndCarryOn { get; set; }

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Meshstead.Tools;
 using Wolverine.Attributes;
 
@@ -8,14 +9,15 @@ namespace Meshstead.Messages;
 /// tools side sees a job's turn as the job's; a message from before it existed reads as null, which was its speaker's message.
 /// </summary>
 public sealed record TurnContextWire(Guid Org, Guid Room, Guid Thread, Guid Speaker, List<Guid> Audience, string Agent, Guid Turn,
-    List<Initiator>? InitiatedBy = null)
+    List<Initiator>? InitiatedBy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkspaceKeyOverride = null)
 {
     public static TurnContextWire From(TurnContext c) => new(c.Org.Value, c.Room.Value, c.Thread.Value, c.Speaker.Value,
-        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value, [.. c.InitiatedBy]);
+        c.Audience.Select(p => p.Value).Order().ToList(), c.Agent.Value, c.Turn.Value, [.. c.InitiatedBy], c.WorkspaceKeyOverride);
 
     public TurnContext ToContext() => new(new OrgId(Org), new RoomId(Room), new ThreadId(Thread), new PersonId(Speaker),
         Audience.Select(a => new PersonId(a)).ToHashSet(), new AgentId(Agent), null,
-        Initiators.StoredOr(InitiatedBy, new PersonId(Speaker)), new TurnId(Turn));
+        Initiators.StoredOr(InitiatedBy, new PersonId(Speaker)), new TurnId(Turn), WorkspaceKeyOverride);
 }
 
 /// <summary>

@@ -95,7 +95,8 @@ public sealed class WorkspacePreviewTool : ITool
                 + "(redirecting stdin/stdout/stderr so `terminal` finishes) and try again.");
         }
 
+        var previewAgent = WorkspaceKey.AgentOf(workspace.Key) ?? ctx.Agent.Value;
         return ToolResult.Ok($"Live preview ready for '{title}' on port {port} ({path}). It shows automatically; don't paste a URL.", visibility)
-            with { Outputs = [new PreviewOutput(port, path, title, ctx.Agent.Value)] };
+            with { Outputs = [new PreviewOutput(port, path, title, previewAgent)] };
     }
 }

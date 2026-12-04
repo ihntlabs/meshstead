@@ -34,12 +34,20 @@ internal static class ScreenWorkspaceResolver
         var agent = string.IsNullOrWhiteSpace(requestedAgent)
             ? room!.Agents.FirstOrDefault()
             : requestedAgent.Trim();
-        if (string.IsNullOrWhiteSpace(agent) || !room!.Agents.Contains(agent, StringComparer.Ordinal))
+        if (string.IsNullOrWhiteSpace(agent))
             return (Refusals.NotFound(), room!.Id, null, null);
 
-        var workspace = room.Kind == RoomKind.Private
-            ? Workspaces.TryOfPrivateRoom(room.People, [agent])
-            : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+        Workspace? workspace;
+        if (room!.Agents.Contains(agent, StringComparer.Ordinal))
+        {
+            workspace = room.Kind == RoomKind.Private
+                ? Workspaces.TryOfPrivateRoom(room.People, [agent])
+                : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+        }
+        else
+        {
+            workspace = await OpenPreviewEndpoint.TryResolveCardWorkspaceAsync(threadId, agent, caller.OrgId, session, ct);
+        }
         if (workspace is null)
             return (Refusals.NotFound(), room.Id, null, null);
 

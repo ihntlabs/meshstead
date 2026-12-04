@@ -12,6 +12,7 @@ const defaultSettings: BoardWorkflowSettings = {
   autoDispatch: true,
   reviewerAgentId: null,
   coordinatorAgentId: null,
+  workflowRoomId: null,
   maxConcurrentDispatches: 2,
   maxHandoffsPerCard: 6,
   denyAndCarryOn: false,
@@ -390,6 +391,7 @@ describe('BoardsPage', () => {
         settings = { ...settings, autoDispatch: false, reviewerAgentId: 'coder' }
         return { status: 200, body: settings }
       },
+      'GET /api/threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/previews': { status: 200, body: [] },
     })
 
     expect(wrapper.get('[data-dispatch-status="Queued"]').text()).toContain('Queued')
@@ -428,5 +430,95 @@ describe('BoardsPage', () => {
     await flush()
 
     expect(wrapper.get('[data-auto-dispatch-pill]').text()).toContain('Auto-dispatch: Off')
+  })
+
+  it('renders WaitingSubagents badge, preview pills, notify checkbox, and workflow room selector', async () => {
+    const sharedRoomId = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'
+    const card = sampleCard({
+      dispatchStatus: 'WaitingSubagents',
+      lastDispatchSummary: 'Waiting on 1 subagent(s)...',
+      linkedRoomId: sharedRoomId,
+      linkedThreadId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+      workspaceKey: `r-${sharedRoomId.replaceAll('-', '')}-coder`,
+    })
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': {
+        status: 200,
+        body: {
+          boards: [
+            {
+              id: boardId,
+              name: 'Engineering',
+              description: '',
+              scope: 'org:o1',
+              roomId: null,
+              columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+              totalCards: 1,
+              settings: defaultSettings,
+              createdAt: '2026-12-03T20:00:00Z',
+              updatedAt: '2026-12-03T20:05:00Z',
+            },
+          ],
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          sharedRooms: [{ id: sharedRoomId, name: 'Bill/Scout' }],
+        },
+      },
+      [`GET /api/boards/${boardId}`]: {
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: '',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [card],
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      },
+      'GET /api/threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa/previews': {
+        status: 200,
+        body: [
+          {
+            threadId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+            turnId: 't1',
+            seq: 1,
+            at: '2026-12-04T12:00:00Z',
+            part: {
+              partId: 'pv1',
+              kind: 'preview',
+              kindVersion: 1,
+              callId: 'c1',
+              summary: 'TODO app',
+              data: { agent: 'coder', port: 5080, path: '/', title: 'TODO App' },
+            },
+          },
+        ],
+      },
+    })
+
+    expect(wrapper.get('[data-dispatch-status="WaitingSubagents"]').text()).toContain('Subagents')
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+    await flush()
+
+    expect(document.body.querySelector('[data-card-preview-button]')?.textContent).toContain('TODO App :5080')
+    const notifyCheckbox = document.body.querySelector('[data-comment-notify]') as HTMLInputElement
+    expect(notifyCheckbox).not.toBeNull()
+    expect(notifyCheckbox.checked).toBe(true)
+
+    const closeBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Close')
+    closeBtn?.click()
+    await flush()
+
+    await wrapper.get('[data-board-settings-button]').trigger('click')
+    await flush()
+
+    const wfSelect = document.body.querySelector('[data-workflow-room-select]') as HTMLSelectElement
+    expect(wfSelect).not.toBeNull()
+    expect(wfSelect.textContent).toContain('Room: Bill/Scout')
   })
 })

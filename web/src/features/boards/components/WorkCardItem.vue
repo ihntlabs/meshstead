@@ -38,6 +38,8 @@ const dispatchBadge = computed(() => {
       return { label: 'Running', cls: 'border-primary/40 bg-primary/10 text-primary' }
     case 'WaitingApproval':
       return { label: 'Approval', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' }
+    case 'WaitingSubagents':
+      return { label: 'Subagents', cls: 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300' }
     case 'Failed':
       return { label: 'Failed', cls: 'border-destructive/40 bg-destructive/10 text-destructive' }
     default:

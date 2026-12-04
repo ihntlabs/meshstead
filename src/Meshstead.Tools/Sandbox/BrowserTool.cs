@@ -147,10 +147,11 @@ public sealed class BrowserTool : ITool
         }
 
         var path = $"/vnc.html?autoconnect=1&resize=scale&view_only={(interactive ? "0" : "1")}";
+        var screenAgent = WorkspaceKey.AgentOf(workspace.Key) ?? ctx.Agent.Value;
         return ToolResult.Ok(
                 "Live desktop screen shared in chat — the user's Screen drawer opens automatically with a View / Take control card.",
                 visibility)
-            with { Outputs = [new PreviewOutput(6080, path, title, ctx.Agent.Value)] };
+            with { Outputs = [new PreviewOutput(6080, path, title, screenAgent)] };
     }
 
     internal static bool TryMapAction(JsonElement root, out string? remoteTool, out string? argsJson, out string? error)

@@ -37,6 +37,7 @@ public sealed record WorkCardView(
     string? BlockedReason,
     Guid? LinkedRoomId,
     Guid? LinkedThreadId,
+    string? WorkspaceKey,
     CardDispatchStatus DispatchStatus,
     Guid? ActiveDispatchTurnId,
     string? LastDispatchSummary,
@@ -64,6 +65,7 @@ public sealed record WorkCardView(
         c.BlockedReason,
         c.LinkedRoomId,
         c.LinkedThreadId,
+        c.WorkspaceKey,
         c.DispatchStatus,
         c.ActiveDispatchTurnId,
         c.LastDispatchSummary,
@@ -83,7 +85,8 @@ public sealed record BoardWorkflowSettingsView(
     string? CoordinatorAgentId,
     int MaxConcurrentDispatches,
     int MaxHandoffsPerCard,
-    bool DenyAndCarryOn)
+    bool DenyAndCarryOn,
+    Guid? WorkflowRoomId = null)
 {
     public static BoardWorkflowSettingsView Of(WorkBoard b) => new(
         b.AutoDispatch,
@@ -91,7 +94,8 @@ public sealed record BoardWorkflowSettingsView(
         b.CoordinatorAgentId,
         b.MaxConcurrentDispatches,
         b.MaxHandoffsPerCard,
-        b.DenyAndCarryOn);
+        b.DenyAndCarryOn,
+        b.WorkflowRoomId);
 }
 
 public sealed record BoardSummaryView(

@@ -66,7 +66,7 @@ public static class MoveCardEndpoint
             cascade.Add(new CardManuallyMoved(card.Id, card.Column.ToString()));
         }
         else if (board.AutoDispatch
-            && ((card.Column == CardColumn.Ready && card.Assignee?.Kind == AssigneeKind.Agent)
+            && ((card.Column == CardColumn.Ready && (card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(board.CoordinatorAgentId)))
                 || (card.Column == CardColumn.InReview && !string.IsNullOrWhiteSpace(board.ReviewerAgentId))))
         {
             cascade.Add(new DispatchCard(card.Id, card.BoardId, caller.Id, Manual: false));

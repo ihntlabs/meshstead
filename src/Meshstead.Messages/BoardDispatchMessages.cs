@@ -38,3 +38,18 @@ public sealed record CardManuallyMoved(
 public sealed record CardStallTimeout(
     [property: SagaIdentity] Guid CardId,
     Guid TurnId) : TimeoutMessage(TimeSpan.FromMinutes(30));
+
+/// <summary>Notifies <c>CardWorkflowSaga</c> that a person commented on a card and wants the assignee notified.</summary>
+public sealed record CardCommentAdded(
+    [property: SagaIdentity] Guid CardId,
+    Guid BoardId,
+    Guid AuthorPersonId,
+    string AuthorName,
+    Guid CommentId,
+    string Body);
+
+/// <summary>Notifies <c>CardWorkflowSaga</c> that a card-linked subagent finished and queued a follow-up turn.</summary>
+public sealed record CardSubagentCompleted(
+    [property: SagaIdentity] Guid CardId,
+    Guid SubagentRunId,
+    Guid FollowUpTurnId);

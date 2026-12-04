@@ -121,7 +121,7 @@ public static class CreateCardEndpoint
         };
         if (prepared.Board.AutoDispatch
             && prepared.Card.Column == CardColumn.Ready
-            && prepared.Card.Assignee?.Kind == AssigneeKind.Agent)
+            && (prepared.Card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(prepared.Board.CoordinatorAgentId)))
         {
             cascade.Add(new DispatchCard(prepared.Card.Id, prepared.Board.Id, caller.Id, Manual: false));
         }

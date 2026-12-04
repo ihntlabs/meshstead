@@ -37,6 +37,7 @@ public enum CardDispatchStatus
     Running = 2,
     WaitingApproval = 3,
     Failed = 4,
+    WaitingSubagents = 5,
 }
 
 public sealed record CardAssignee(AssigneeKind Kind, string Id, string DisplayName);
@@ -101,6 +102,7 @@ public sealed class WorkCard
     public string? BlockedReason { get; set; }
     public Guid? LinkedRoomId { get; set; }
     public Guid? LinkedThreadId { get; set; }
+    public string? WorkspaceKey { get; set; }
     public CardDispatchStatus DispatchStatus { get; set; } = CardDispatchStatus.Idle;
     public Guid? ActiveDispatchTurnId { get; set; }
     public string? LastDispatchSummary { get; set; }

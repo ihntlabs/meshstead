@@ -5,6 +5,7 @@ using Meshstead.Boards;
 using Meshstead.Jobs;
 using Meshstead.Messages;
 using Meshstead.Rooms;
+using Meshstead.Subagents;
 using Meshstead.Turns;
 using Wolverine;
 using Wolverine.Marten;
@@ -31,6 +32,8 @@ public sealed class CardWorkflowSaga : Saga
     public Guid TriggerPersonId { get; set; }
     public int HandoffCount { get; set; }
     public DateTimeOffset StartedAt { get; set; }
+    public List<Guid> PendingTurnIds { get; set; } = [];
+    public bool WaitingForSubagents { get; set; }
 
     public async Task<OutgoingMessages> StartOrHandleAsync(
         DispatchCard cmd,
@@ -55,6 +58,163 @@ public sealed class CardWorkflowSaga : Saga
             if (card is not { DispatchStatus: CardDispatchStatus.Queued or CardDispatchStatus.Running })
                 MarkCompleted();
         }
+        return cascade;
+    }
+
+    public async Task<OutgoingMessages> StartOrHandleAsync(
+        CardCommentAdded cmd,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var isNew = Id == Guid.Empty;
+        if (isNew)
+        {
+            Id = cmd.CardId;
+            BoardId = cmd.BoardId;
+            TriggerPersonId = cmd.AuthorPersonId;
+            StartedAt = clock.GetUtcNow();
+        }
+
+        var cascade = new OutgoingMessages();
+        var card = await session.LoadAsync<WorkCard>(cmd.CardId, ct);
+        var board = card is null ? null : await session.LoadAsync<WorkBoard>(card.BoardId, ct);
+        if (card is null || board is null || board.Archived || card.Column == CardColumn.Done)
+        {
+            if (isNew || (ActiveTurnId is null && PendingTurnIds.Count == 0 && !WaitingForSubagents))
+                MarkCompleted();
+            return cascade;
+        }
+
+        var targetAgentId = card.Assignee is { Kind: AssigneeKind.Agent } assignee
+            ? assignee.Id
+            : board.CoordinatorAgentId;
+        if (string.IsNullOrWhiteSpace(targetAgentId))
+        {
+            if (isNew) MarkCompleted();
+            return cascade;
+        }
+
+        var agent = await session.LoadAsync<AgentDefinition>(targetAgentId, ct);
+        if (agent is null || agent.OrgId != board.OrgId)
+        {
+            if (isNew) MarkCompleted();
+            return cascade;
+        }
+
+        var now = clock.GetUtcNow();
+        var triggerPersonId = cmd.AuthorPersonId != Guid.Empty
+            ? cmd.AuthorPersonId
+            : (TriggerPersonId != Guid.Empty
+                ? TriggerPersonId
+                : (Guid.TryParse(board.CreatedById, out var creatorId) ? creatorId : Guid.Empty));
+        var room = await ResolveOrCreateRoomAsync(session, board, agent, triggerPersonId, now, ct);
+        if (room is null)
+        {
+            if (isNew) MarkCompleted();
+            return cascade;
+        }
+
+        var (threadId, existingThread) = await ResolveLinkedThreadAsync(session, card, room, ct);
+        PinWorkspaceKey(card, room, agent.Id, triggerPersonId);
+
+        var messageId = Guid.NewGuid();
+        var turnId = TurnIds.ForTrigger(messageId, agent.Id).Value;
+        var promptText = BuildCommentPrompt(card, cmd.AuthorName, cmd.Body);
+        var posted = new MessagePosted(
+            messageId,
+            threadId,
+            room.Id,
+            board.OrgId,
+            AuthorKind.Person,
+            triggerPersonId.ToString(),
+            promptText,
+            Scope.Room(new RoomId(room.Id)).ToString(),
+            now,
+            TurnId: null,
+            BoardCardId: card.Id);
+        var queued = new TurnQueued(turnId, agent.Id, messageId, TurnMode.Required);
+
+        if (existingThread)
+        {
+            session.Events.Append(threadId, posted, queued);
+        }
+        else
+        {
+            var title = $"Card #{card.Number}: {card.Title}";
+            if (title.Length > 120) title = title[..117] + "...";
+            session.Events.StartStream<ConversationThread>(
+                threadId,
+                new ThreadStarted(threadId, room.Id, room.OrgId, title, triggerPersonId),
+                posted,
+                queued);
+        }
+
+        card.LinkedRoomId = room.Id;
+        card.LinkedThreadId = threadId;
+        card.UpdatedAt = now;
+
+        OrgId = board.OrgId;
+        BoardId = board.Id;
+        RoomId = room.Id;
+        LinkedThreadId = threadId;
+        CurrentAgentId = agent.Id;
+        TriggerPersonId = triggerPersonId;
+
+        if (ActiveTurnId is null)
+        {
+            ActiveTurnId = turnId;
+            WaitingForSubagents = false;
+            card.DispatchStatus = CardDispatchStatus.Running;
+            card.ActiveDispatchTurnId = turnId;
+            card.LastDispatchSummary = $"Responding to comment ({agent.DisplayName})";
+            cascade.Add(new CardStallTimeout(card.Id, turnId));
+        }
+        else
+        {
+            PendingTurnIds.Add(turnId);
+        }
+
+        session.Store(card);
+        cascade.Add(new BroadcastMessage(messageId, threadId));
+        cascade.Add(new RunTurn(threadId, messageId, agent.Id, TurnMode.Required, NamedPlainly: true));
+        cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        return cascade;
+    }
+
+    public async Task<OutgoingMessages> HandleAsync(
+        CardSubagentCompleted msg,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var cascade = new OutgoingMessages();
+        var card = await session.LoadAsync<WorkCard>(Id, ct);
+        if (card is null)
+        {
+            MarkCompleted();
+            return cascade;
+        }
+
+        var now = clock.GetUtcNow();
+        WaitingForSubagents = false;
+        if (ActiveTurnId is null)
+        {
+            ActiveTurnId = msg.FollowUpTurnId;
+        }
+        else if (ActiveTurnId != msg.FollowUpTurnId && !PendingTurnIds.Contains(msg.FollowUpTurnId))
+        {
+            PendingTurnIds.Add(msg.FollowUpTurnId);
+        }
+
+        card.DispatchStatus = CardDispatchStatus.Running;
+        card.ActiveDispatchTurnId = ActiveTurnId;
+        card.LastDispatchSummary = $"Processing subagent result ({CurrentAgentId ?? card.Assignee?.DisplayName ?? "agent"})";
+        card.UpdatedAt = now;
+        session.Store(card);
+
+        cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        cascade.Add(new CardStallTimeout(Id, msg.FollowUpTurnId));
         return cascade;
     }
 
@@ -88,7 +248,10 @@ public sealed class CardWorkflowSaga : Saga
     {
         var cascade = new OutgoingMessages();
         if (ActiveTurnId != msg.TurnId)
+        {
+            PendingTurnIds.Remove(msg.TurnId);
             return cascade;
+        }
 
         var finishedAgent = CurrentAgentId;
         ActiveTurnId = null;
@@ -99,6 +262,7 @@ public sealed class CardWorkflowSaga : Saga
 
         if (card is null || board is null || board.Archived)
         {
+            PendingTurnIds.Clear();
             MarkCompleted();
             return cascade;
         }
@@ -107,6 +271,7 @@ public sealed class CardWorkflowSaga : Saga
 
         if (msg.Ending == JobEndings.Failed)
         {
+            PendingTurnIds.Clear();
             card.DispatchStatus = CardDispatchStatus.Failed;
             card.LastDispatchSummary = "Agent turn failed.";
             card.UpdatedAt = now;
@@ -118,11 +283,43 @@ public sealed class CardWorkflowSaga : Saga
 
         if (card.Column is CardColumn.Done or CardColumn.Blocked or CardColumn.Backlog)
         {
+            PendingTurnIds.Clear();
             card.DispatchStatus = CardDispatchStatus.Idle;
             card.LastDispatchSummary = $"Completed in {card.Column}.";
             card.UpdatedAt = now;
             session.Store(card);
             MarkCompleted();
+            cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+            return cascade;
+        }
+
+        if (PendingTurnIds.Count > 0)
+        {
+            var nextTurnId = PendingTurnIds[0];
+            PendingTurnIds.RemoveAt(0);
+            ActiveTurnId = nextTurnId;
+            card.DispatchStatus = CardDispatchStatus.Running;
+            card.ActiveDispatchTurnId = nextTurnId;
+            card.LastDispatchSummary = $"Continuing ({CurrentAgentId ?? card.Assignee?.DisplayName ?? "agent"})";
+            card.UpdatedAt = now;
+            session.Store(card);
+            cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+            cascade.Add(new CardStallTimeout(Id, nextTurnId));
+            return cascade;
+        }
+
+        var activeSubagents = await session.Query<SubagentRun>()
+            .CountAsync(r => r.BoardCardId == Id
+                && (r.Status == SubagentStatus.Queued
+                    || r.Status == SubagentStatus.Running
+                    || r.Status == SubagentStatus.WaitingOnChild), ct);
+        if (activeSubagents > 0)
+        {
+            WaitingForSubagents = true;
+            card.DispatchStatus = CardDispatchStatus.WaitingSubagents;
+            card.LastDispatchSummary = $"Waiting on {activeSubagents} subagent(s)...";
+            card.UpdatedAt = now;
+            session.Store(card);
             cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
             return cascade;
         }
@@ -243,6 +440,7 @@ public sealed class CardWorkflowSaga : Saga
     public static void NotFound(CardTurnEnded msg) { }
     public static void NotFound(CardManuallyMoved msg) { }
     public static void NotFound(CardStallTimeout msg) { }
+    public static void NotFound(CardSubagentCompleted msg) { }
 
     private static async Task<OutgoingMessages> ExecuteDispatchAsync(
         CardWorkflowSaga saga,
@@ -268,6 +466,7 @@ public sealed class CardWorkflowSaga : Saga
 
         var now = clock.GetUtcNow();
         string? targetAgentId;
+        var isCoordinatorTriage = false;
 
         if (card.Column == CardColumn.InReview && !cmd.Manual)
         {
@@ -280,9 +479,19 @@ public sealed class CardWorkflowSaga : Saga
         }
         else if (cmd.Manual || card.Column == CardColumn.Ready)
         {
-            if (card.Assignee is not { Kind: AssigneeKind.Agent } assignee)
+            if (card.Assignee is { Kind: AssigneeKind.Agent } assignee)
+            {
+                targetAgentId = assignee.Id;
+            }
+            else if (!string.IsNullOrWhiteSpace(board.CoordinatorAgentId))
+            {
+                targetAgentId = board.CoordinatorAgentId;
+                isCoordinatorTriage = true;
+            }
+            else
+            {
                 return cascade;
-            targetAgentId = assignee.Id;
+            }
         }
         else
         {
@@ -346,8 +555,9 @@ public sealed class CardWorkflowSaga : Saga
         }
 
         var (threadId, existingThread) = await ResolveLinkedThreadAsync(session, card, room, ct);
+        PinWorkspaceKey(card, room, agent.Id, triggerPersonId);
         var moved = false;
-        if (card.Column == CardColumn.Ready)
+        if (card.Column == CardColumn.Ready && !isCoordinatorTriage)
         {
             BoardStore.ApplyMove(
                 card,
@@ -359,9 +569,12 @@ public sealed class CardWorkflowSaga : Saga
             moved = true;
         }
 
+        var isReviewHandoff = card.Column == CardColumn.InReview;
         var messageId = Guid.NewGuid();
         var turnId = TurnIds.ForTrigger(messageId, agent.Id).Value;
-        var promptText = BuildDispatchPrompt(board, card);
+        var promptText = existingThread
+            ? BuildResumePrompt(board, card, isReviewHandoff, isCoordinatorTriage)
+            : BuildDispatchPrompt(board, card, isReviewHandoff, isCoordinatorTriage);
         var posted = new MessagePosted(
             messageId,
             threadId,
@@ -437,7 +650,7 @@ public sealed class CardWorkflowSaga : Saga
         DateTimeOffset now,
         CancellationToken ct)
     {
-        if (board.RoomId is { } sharedRoomId)
+        if ((board.RoomId ?? board.WorkflowRoomId) is { } sharedRoomId)
         {
             var shared = await session.LoadAsync<Room>(sharedRoomId, ct);
             if (shared is null || shared.OrgId != board.OrgId || shared.Gone || shared.Archived)
@@ -496,7 +709,25 @@ public sealed class CardWorkflowSaga : Saga
         return (Guid.NewGuid(), false);
     }
 
-    private static string BuildDispatchPrompt(WorkBoard board, WorkCard card)
+    private static void PinWorkspaceKey(WorkCard card, Room room, string agentId, Guid triggerPersonId)
+    {
+        var defaultKey = room.Kind == RoomKind.Private
+            ? $"p-{triggerPersonId:N}-{agentId}"
+            : $"r-{room.Id:N}-{agentId}";
+
+        if (!string.IsNullOrWhiteSpace(card.WorkspaceKey))
+        {
+            var compatible = room.Kind == RoomKind.Shared
+                ? card.WorkspaceKey.StartsWith($"r-{room.Id:N}-", StringComparison.Ordinal)
+                : card.WorkspaceKey.StartsWith($"p-{triggerPersonId:N}-", StringComparison.Ordinal);
+            if (compatible)
+                return;
+        }
+
+        card.WorkspaceKey = defaultKey;
+    }
+
+    private static string BuildDispatchPrompt(WorkBoard board, WorkCard card, bool isReviewHandoff, bool isCoordinatorTriage)
     {
         var sb = new StringBuilder();
         sb.AppendLine($"Kanban Card Dispatched — **{board.Name}** (#{card.Number}: {card.Title})");
@@ -524,7 +755,43 @@ public sealed class CardWorkflowSaga : Saga
                 sb.AppendLine($"- **{comment.AuthorName}**: {comment.Body}");
         }
         sb.AppendLine();
-        sb.AppendLine("Please execute this card. Use `card_comment` / `card_update` to record progress, and use `card_move` to move the card to `InReview` (or `Done` / `Blocked` with a reason) when finished.");
+        AppendRoleInstructions(sb, isReviewHandoff, isCoordinatorTriage);
         return sb.ToString();
+    }
+
+    private static string BuildResumePrompt(WorkBoard board, WorkCard card, bool isReviewHandoff, bool isCoordinatorTriage)
+    {
+        var sb = new StringBuilder();
+        sb.AppendLine($"Kanban Card Update — **{board.Name}** (#{card.Number}: {card.Title}) | Column: `{card.Column}`");
+        if (card.Comments.Count > 0)
+        {
+            sb.AppendLine();
+            sb.AppendLine("**Latest Comments:**");
+            foreach (var comment in card.Comments.TakeLast(3))
+                sb.AppendLine($"- **{comment.AuthorName}**: {comment.Body}");
+        }
+        sb.AppendLine();
+        AppendRoleInstructions(sb, isReviewHandoff, isCoordinatorTriage);
+        return sb.ToString();
+    }
+
+    private static string BuildCommentPrompt(WorkCard card, string authorName, string body) =>
+        $"New comment on Card #{card.Number} (**{card.Title}**) from **{authorName}**:\n\n> {body}\n\n" +
+        "Please review this comment and update the card (`card_comment` / `card_update` / `card_move`) as needed.";
+
+    private static void AppendRoleInstructions(StringBuilder sb, bool isReviewHandoff, bool isCoordinatorTriage)
+    {
+        if (isCoordinatorTriage)
+        {
+            sb.AppendLine("You are triaging this unassigned `Ready` card as the board coordinator. Inspect the card, refine acceptance criteria if helpful, and use `card_assign` to assign it to the right agent (or handle it directly and move it when complete).");
+        }
+        else if (isReviewHandoff)
+        {
+            sb.AppendLine("This card is in `InReview` for QA verification. You are running inside the card's pinned workspace, so `/workspace` files and local servers are directly accessible. Verify the work, record your findings with `card_comment`, and move the card to `Done` (or back to `Ready` with feedback if fixes are needed).");
+        }
+        else
+        {
+            sb.AppendLine("Please execute this card. Use `card_comment` / `card_update` to record progress, and use `card_move` to move the card to `InReview` (or `Done` / `Blocked` with a reason) when finished.");
+        }
     }
 }

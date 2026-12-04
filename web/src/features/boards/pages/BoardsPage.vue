@@ -261,7 +261,7 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
         @update="(cardId, input) => selectedBoardId && updateCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
         @move="(cardId, input) => selectedBoardId && moveCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
         @assign="(cardId, input) => selectedBoardId && assignCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
-        @comment="(cardId, body) => selectedBoardId && commentCardMutation.mutate({ boardId: selectedBoardId, cardId, body })"
+        @comment="(cardId, body, notifyAssignee) => selectedBoardId && commentCardMutation.mutate({ boardId: selectedBoardId, cardId, body, notifyAssignee })"
         @dispatch="(cardId) => selectedBoardId && dispatchCardMutation.mutate({ boardId: selectedBoardId, cardId })"
         @delete="async (cardId) => { if (selectedBoardId) { await deleteCardMutation.mutateAsync({ boardId: selectedBoardId, cardId }); selectedCardId = null } }"
       />
@@ -270,6 +270,7 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
         v-model:open="boardSettingsOpen"
         :board="activeBoard"
         :assignees="assignees"
+        :shared-rooms="sharedRooms"
         :busy="busy"
         @submit="handleSaveSettings"
       />

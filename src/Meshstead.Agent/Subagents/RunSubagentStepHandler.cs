@@ -138,7 +138,8 @@ public static class RunSubagentStepHandler
             new AgentId(run.TargetAgentId),
             ActingAgent: null,
             InitiatedBy: run.InitiatedBy,
-            Turn: new TurnId(run.Id));
+            Turn: new TurnId(run.Id),
+            WorkspaceKeyOverride: run.WorkspaceKeyOverride);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(turnSettings.Timeout);
@@ -430,6 +431,11 @@ public static class RunSubagentStepHandler
             .Append("You have a clean context and do NOT see the parent conversation.\n")
             .Append("Complete the assigned task using only the tools offered to you. Do not fabricate outputs or file changes. ")
             .Append("Return a concise, accurate final report with concrete facts, file paths, or results you verified.");
+        if (!string.IsNullOrWhiteSpace(run.WorkspaceKeyOverride)
+            && !run.WorkspaceKeyOverride.EndsWith($"-{run.TargetAgentId}", StringComparison.Ordinal))
+        {
+            head.Append($"\nYou are running inside {run.ParentAgentId}'s shared task workspace, so `/workspace` files and local loopback servers (`127.0.0.1`) started by {run.ParentAgentId} are directly accessible.");
+        }
 
         var platformBlocks = PlatformPrompt.For(
             run.AllowedTools,

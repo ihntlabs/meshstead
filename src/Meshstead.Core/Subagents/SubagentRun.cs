@@ -76,4 +76,6 @@ public sealed class SubagentRun
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public bool CompletionInjected { get; set; }
+    public string? WorkspaceKeyOverride { get; set; }
+    public Guid? BoardCardId { get; set; }
 }

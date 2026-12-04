@@ -30,9 +30,34 @@ public static class Workspaces
     /// The speaker's own workspace for this agent when the turn's home scope is a person (<see cref="ListStore.HomeScope"/>),
     /// otherwise this agent's workspace in the shared room.
     /// </summary>
-    public static Workspace For(TurnContext ctx) => ListStore.HomeScope(ctx).Kind == ScopeKind.Person
-        ? new Workspace(WorkspaceKey.ForPerson(ctx.Speaker.Value, ctx.Agent.Value), Scope.Person(ctx.Speaker))
-        : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value, ctx.Agent.Value), Scope.Room(ctx.Room));
+    public static Workspace For(TurnContext ctx)
+    {
+        if (TryOverride(ctx) is { } overridden)
+            return overridden;
+        return ListStore.HomeScope(ctx).Kind == ScopeKind.Person
+            ? new Workspace(WorkspaceKey.ForPerson(ctx.Speaker.Value, ctx.Agent.Value), Scope.Person(ctx.Speaker))
+            : new Workspace(WorkspaceKey.ForRoom(ctx.Room.Value, ctx.Agent.Value), Scope.Room(ctx.Room));
+    }
+
+    private static Workspace? TryOverride(TurnContext ctx)
+    {
+        var key = ctx.WorkspaceKeyOverride;
+        if (string.IsNullOrWhiteSpace(key) || !WorkspaceKey.IsValid(key))
+            return null;
+
+        if (WorkspaceKey.RoomOf(key) is { } roomId && roomId == ctx.Room.Value)
+            return new Workspace(key, Scope.Room(new RoomId(roomId)));
+
+        if (WorkspaceKey.PersonOf(key) is { } personId
+            && personId == ctx.Speaker.Value
+            && ctx.Audience.Count == 1
+            && ctx.Audience.Contains(ctx.Speaker))
+        {
+            return new Workspace(key, Scope.Person(ctx.Speaker));
+        }
+
+        return null;
+    }
 
     /// <summary>The workspace of a private room: its one person's with its one agent, or null when the room has neither.</summary>
     public static Workspace? TryOfPrivateRoom(IReadOnlyList<Guid> people, IReadOnlyList<string> agents) =>

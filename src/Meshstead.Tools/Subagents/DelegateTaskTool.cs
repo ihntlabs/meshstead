@@ -31,7 +31,8 @@ public sealed class DelegateTaskTool : ITool
             "agent": { "type": "string", "maxLength": 64, "description": "Optional target agent id in this org (defaults to yourself). Its toolset is intersected with yours." },
             "tools": { "type": "array", "items": { "type": "string", "maxLength": 64 }, "maxItems": 64, "description": "Optional subset of tool names to grant the subagent (still intersected with your toolset)." },
             "max_steps": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Optional step budget for the subagent." },
-            "context": { "type": "string", "maxLength": 16000, "description": "Optional focused context snippet (parent chat history is not inherited)." }
+            "context": { "type": "string", "maxLength": 16000, "description": "Optional focused context snippet (parent chat history is not inherited)." },
+            "share_workspace": { "type": "boolean", "description": "When true (default on Kanban card turns), the subagent runs inside your workspace so it can inspect files, build, and test running servers directly. Set false for an isolated workspace." }
           },
           "required": ["task"]
         }
@@ -80,6 +81,8 @@ public sealed class DelegateTaskTool : ITool
             AllowedTools = [.. plan.AllowedTools],
             TaskPrompt = plan.Task,
             ContextSummary = plan.Context,
+            WorkspaceKeyOverride = plan.SharedWorkspaceKey,
+            BoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy),
             Status = SubagentStatus.Queued,
             CreatedAt = now,
         };
@@ -132,7 +135,7 @@ public sealed class DelegateTaskTool : ITool
         sb.Append(run.AllowedTools.Count > 0
             ? $"Allowed tools ({run.AllowedTools.Count}): {string.Join(", ", run.AllowedTools)}."
             : "Allowed tools: none (answer-only).");
-        sb.Append(" Completion will be delivered back to this thread when finished.");
+        sb.Append(" Completion will be delivered back to this thread automatically — do not poll it with `process`, and wait for the result before moving a Kanban card to InReview or Done.");
         return ToolResult.Ok(sb.ToString(), visibility);
     }
 
@@ -144,7 +147,8 @@ public sealed class DelegateTaskTool : ITool
         int MaxDepth,
         int StepBudget,
         IReadOnlyList<string> AllowedTools,
-        Guid? ParentSubagentRunId);
+        Guid? ParentSubagentRunId,
+        string? SharedWorkspaceKey);
 
     private static async Task<(DelegationPlan? Plan, string? Error)> PrepareAsync(
         ToolCall call,
@@ -200,15 +204,28 @@ public sealed class DelegateTaskTool : ITool
         bool IsPluginAllowed(string toolName) =>
             plugins is null || org is null || org.IsPluginEnabled(plugins.PluginOfTool(toolName));
 
-        var parentTools = callScope?.EffectiveTools ?? parentAgent.Tools;
+        var registry = services.GetService<ToolRegistry>();
+        IReadOnlyCollection<string> ExpandWorkspaceBrowser(IReadOnlyCollection<string> tools)
+        {
+            if (registry is null || tools.Contains(BrowserTool.Name, StringComparer.Ordinal))
+                return tools;
+            var hasWorkspace = tools.Any(name => registry.TryGet(name, out var t) && t.Definition.Group == ToolGroups.Workspace);
+            return hasWorkspace ? [.. tools, BrowserTool.Name] : tools;
+        }
+
+        var parentTools = callScope?.EffectiveTools ?? ExpandWorkspaceBrowser(parentAgent.Tools);
+        var targetTools = ExpandWorkspaceBrowser(targetAgent.Tools);
         var nextDepth = currentDepth + 1;
         var allowed = SubagentDelegationPolicy.IntersectTools(
             parentTools,
-            targetAgent.Tools,
+            targetTools,
             args.Tools,
             nextDepth,
             settings.MaxDepth,
             IsPluginAllowed);
+
+        var shareWorkspace = args.ShareWorkspace ?? (Initiators.BoardCardOf(ctx.InitiatedBy) is not null);
+        var sharedWorkspaceKey = shareWorkspace ? Workspaces.For(ctx).Key : null;
 
         return (new DelegationPlan(
             args.Task,
@@ -218,14 +235,15 @@ public sealed class DelegateTaskTool : ITool
             settings.MaxDepth,
             budget,
             allowed,
-            parentSubRunId), null);
+            parentSubRunId,
+            sharedWorkspaceKey), null);
     }
 
-    private sealed record Args(string Task, string? Agent, IReadOnlyList<string>? Tools, int? MaxSteps, string? Context);
+    private sealed record Args(string Task, string? Agent, IReadOnlyList<string>? Tools, int? MaxSteps, string? Context, bool? ShareWorkspace);
 
     private static bool TryParseArgs(string json, out Args args, out string error)
     {
-        args = new Args("", null, null, null, null);
+        args = new Args("", null, null, null, null, null);
         error = "";
         JsonElement root;
         try
@@ -321,7 +339,18 @@ public sealed class DelegateTaskTool : ITool
             if (c.Length > 0) context = c;
         }
 
-        args = new Args(task, agent, tools, maxSteps, context);
+        bool? shareWorkspace = null;
+        if (root.TryGetProperty("share_workspace", out var swEl) && swEl.ValueKind != JsonValueKind.Null)
+        {
+            if (swEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error = "\"share_workspace\" must be true or false.";
+                return false;
+            }
+            shareWorkspace = swEl.GetBoolean();
+        }
+
+        args = new Args(task, agent, tools, maxSteps, context, shareWorkspace);
         return true;
     }
 }

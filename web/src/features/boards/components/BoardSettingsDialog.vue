@@ -4,12 +4,13 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
-import type { AssigneeOption, BoardSummary, UpdateBoardSettingsInput } from '../types'
+import type { AssigneeOption, BoardRoomOption, BoardSummary, UpdateBoardSettingsInput } from '../types'
 
 interface Props {
   open: boolean
   board: BoardSummary | null
   assignees: AssigneeOption[]
+  sharedRooms?: BoardRoomOption[]
   busy: boolean
 }
 
@@ -24,6 +25,7 @@ const emit = defineEmits<Emits>()
 const autoDispatch = shallowRef(true)
 const reviewerAgentId = shallowRef('')
 const coordinatorAgentId = shallowRef('')
+const workflowRoomId = shallowRef('')
 const maxConcurrentDispatches = shallowRef(2)
 const maxHandoffsPerCard = shallowRef(6)
 const denyAndCarryOn = shallowRef(false)
@@ -37,6 +39,7 @@ watch(
     autoDispatch.value = board.settings.autoDispatch
     reviewerAgentId.value = board.settings.reviewerAgentId ?? ''
     coordinatorAgentId.value = board.settings.coordinatorAgentId ?? ''
+    workflowRoomId.value = board.settings.workflowRoomId ?? ''
     maxConcurrentDispatches.value = board.settings.maxConcurrentDispatches
     maxHandoffsPerCard.value = board.settings.maxHandoffsPerCard
     denyAndCarryOn.value = board.settings.denyAndCarryOn
@@ -49,6 +52,7 @@ function onSubmit() {
     autoDispatch: autoDispatch.value,
     reviewerAgentId: reviewerAgentId.value || null,
     coordinatorAgentId: coordinatorAgentId.value || null,
+    workflowRoomId: workflowRoomId.value || null,
     maxConcurrentDispatches: Math.min(10, Math.max(1, Number(maxConcurrentDispatches.value) || 2)),
     maxHandoffsPerCard: Math.min(20, Math.max(1, Number(maxHandoffsPerCard.value) || 6)),
     denyAndCarryOn: denyAndCarryOn.value,
@@ -108,6 +112,25 @@ function onSubmit() {
               <option v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</option>
             </select>
           </div>
+          <p class="text-xs text-muted-foreground sm:col-span-2">
+            QA reviewer runs automatically on In Review cards inside the builder's pinned workspace. Coordinator triages unassigned Ready cards.
+          </p>
+        </div>
+
+        <div v-if="!board?.roomId && (sharedRooms?.length ?? 0) > 0" class="flex flex-col gap-1.5">
+          <Label for="settings-workflow-room">Workflow room (shared card threads)</Label>
+          <select
+            id="settings-workflow-room"
+            v-model="workflowRoomId"
+            data-workflow-room-select
+            class="h-9 rounded-lg border bg-background px-2.5 text-sm"
+          >
+            <option value="">Auto (assignee DM / board room)</option>
+            <option v-for="room in sharedRooms" :key="room.id" :value="room.id">Room: {{ room.name }}</option>
+          </select>
+          <p class="text-xs text-muted-foreground">
+            Route all card dispatches and multi-agent handoffs into one shared room thread so history stays together.
+          </p>
         </div>
 
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
