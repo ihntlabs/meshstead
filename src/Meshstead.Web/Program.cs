@@ -104,7 +104,9 @@ artifactSettings.Root = artifactSection.GetValue<string?>("Root") is { Length: >
 artifactSettings.MaxFileBytes = artifactSection.GetValue("MaxFileBytes", artifactSettings.MaxFileBytes);
 artifactSettings.MaxFilesPerTurn = artifactSection.GetValue("MaxFilesPerTurn", artifactSettings.MaxFilesPerTurn);
 artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", artifactSettings.MaxThreadBytes);
-artifactSettings.MaxUploadBytes = artifactSection.GetValue("MaxUploadBytes", artifactSettings.MaxUploadBytes);
+artifactSettings.MaxUploadBytes = artifactSection["MaxUploadBytes"] is { Length: > 0 }
+    ? artifactSection.GetValue("MaxUploadBytes", artifactSettings.MaxUploadBytes)
+    : Math.Min(artifactSettings.MaxUploadBytes, artifactSettings.MaxFileBytes);
 artifactSettings.MaxAttachmentsPerMessage = artifactSection.GetValue("MaxAttachmentsPerMessage", artifactSettings.MaxAttachmentsPerMessage);
 artifactSettings.MaxPromptAttachmentBytes = artifactSection.GetValue("MaxPromptAttachmentBytes", artifactSettings.MaxPromptAttachmentBytes);
 artifactSettings.MaxPromptAttachments = artifactSection.GetValue("MaxPromptAttachments", artifactSettings.MaxPromptAttachments);

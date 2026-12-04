@@ -1,4 +1,4 @@
-using Marten;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -49,14 +49,13 @@ public sealed class ScratchpadTool : ITool
             return ToolResult.Fail("Scratchpad arguments were not a valid JSON object.", vis);
 
         string? current = null;
-        if (action is "read" or "append" && services.GetService<IDocumentStore>() is { } store)
+        if (action is "read" or "append"
+            && services.GetService<IConversationReader>() is { } reader
+            && services.GetService<IOrgSnapshotSource>() is { } snapshots)
         {
-            await using var q = store.QuerySession();
-            var steps = await q.Query<TurnStepRecord>()
-                .Where(s => s.ThreadId == ctx.Thread.Value && s.TurnId == ctx.Turn.Value)
-                .OrderBy(s => s.Step)
-                .ToListAsync(ct);
-            current = TurnScratchpad.FromSteps(steps);
+            var org = await snapshots.GetAsync(ctx.Org, ct);
+            var context = await reader.ReadContextAsync(ctx.Thread, ctx.Audience, org, ct, liveTurn: ctx.Turn);
+            current = TurnScratchpad.FromSteps(context.Steps.Where(s => s.TurnId == ctx.Turn.Value));
         }
 
         var (updated, error) = TurnScratchpad.Apply(current, action, notes);
