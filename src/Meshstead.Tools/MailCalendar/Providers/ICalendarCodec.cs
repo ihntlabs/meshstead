@@ -132,7 +132,7 @@ internal static class ICalendarCodec
         sb.Append("VERSION:2.0\r\n");
         sb.Append("PRODID:-//Meshstead//MailCalendar//EN\r\n");
         sb.Append("BEGIN:VEVENT\r\n");
-        AppendFolded(sb, $"UID:{uid}");
+        AppendFolded(sb, $"UID:{RejectControlChars(uid, "UID")}");
         AppendFolded(sb, $"DTSTAMP:{nowUtc.ToUniversalTime():yyyyMMdd'T'HHmmss'Z'}");
         AppendFolded(sb, $"LAST-MODIFIED:{nowUtc.ToUniversalTime():yyyyMMdd'T'HHmmss'Z'}");
         if (create.AllDay)
@@ -155,7 +155,7 @@ internal static class ICalendarCodec
         if (create.Attendees is { Count: > 0 })
         {
             foreach (var attendee in create.Attendees.Where(a => !string.IsNullOrWhiteSpace(a)))
-                AppendFolded(sb, $"ATTENDEE:mailto:{attendee.Trim()}");
+                AppendFolded(sb, $"ATTENDEE:mailto:{RejectControlChars(attendee.Trim(), "attendee")}");
         }
         sb.Append("END:VEVENT\r\n");
         sb.Append("END:VCALENDAR\r\n");
@@ -278,8 +278,18 @@ internal static class ICalendarCodec
         return result;
     }
 
+    private static string RejectControlChars(string value, string field)
+    {
+        if (value.IndexOfAny(['\r', '\n', '\0']) >= 0)
+            throw new MailCalProviderException($"Calendar {field} contains invalid line break or control characters.");
+        return value;
+    }
+
     private static void AppendFolded(StringBuilder sb, string line)
     {
+        line = line.Replace("\r", "", StringComparison.Ordinal)
+            .Replace("\n", "", StringComparison.Ordinal)
+            .Replace("\0", "", StringComparison.Ordinal);
         const int maxRun = 72;
         if (line.Length <= maxRun)
         {

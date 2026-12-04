@@ -272,4 +272,78 @@ public class ImapProviderTests
         cts.Cancel();
         await Task.WhenAll(smtpTask, imapTask.ContinueWith(_ => { }));
     }
+
+    [Theory]
+    [InlineData("victim@a.test>\r\nRCPT TO:<evil@b.test")]
+    [InlineData("alice@example.com\r\nDATA")]
+    [InlineData("alice@example.com\nX-Injected: 1")]
+    [InlineData("alice@example.com\0")]
+    [InlineData("Alice <alice@example.com><evil@b.test>")]
+    [InlineData("alice@example.com>")]
+    [InlineData("<alice@example.com")]
+    public void smtp_extract_email_rejects_crlf_control_chars_and_invalid_brackets(string maliciousAddress)
+    {
+        Should.Throw<MailCalProviderException>(() => ImapMailProvider.SmtpSession.ExtractEmail(maliciousAddress));
+    }
+
+    [Fact]
+    public async Task smtp_send_aborts_before_rcpt_command_when_recipient_contains_crlf_injection()
+    {
+        var smtpCommands = new List<string>();
+        var smtpListener = new TcpListener(IPAddress.Loopback, 0);
+        smtpListener.Start();
+        var smtpPort = ((IPEndPoint)smtpListener.LocalEndpoint).Port;
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var smtpTask = Task.Run(async () =>
+        {
+            using var client = await smtpListener.AcceptTcpClientAsync(cts.Token);
+            using var stream = client.GetStream();
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\r\n" };
+            await writer.WriteLineAsync("220 smtp.test ESMTP");
+            while (!cts.Token.IsCancellationRequested)
+            {
+                var line = await reader.ReadLineAsync(cts.Token);
+                if (line is null) break;
+                smtpCommands.Add(line);
+                if (line.StartsWith("EHLO", StringComparison.Ordinal))
+                    await writer.WriteLineAsync("250-smtp.test\r\n250 AUTH PLAIN");
+                else if (line.StartsWith("AUTH PLAIN", StringComparison.Ordinal))
+                    await writer.WriteLineAsync("235 OK");
+                else if (line.StartsWith("MAIL FROM:", StringComparison.Ordinal))
+                    await writer.WriteLineAsync("250 OK");
+                else if (line.StartsWith("QUIT", StringComparison.Ordinal))
+                {
+                    await writer.WriteLineAsync("221 Bye");
+                    break;
+                }
+            }
+            smtpListener.Stop();
+        }, cts.Token);
+
+        var imapListener = new TcpListener(IPAddress.Loopback, 0);
+        imapListener.Start();
+        var imapPort = ((IPEndPoint)imapListener.LocalEndpoint).Port;
+        var provider = new ImapMailProvider(
+            new LoopbackPlainTransport(),
+            "127.0.0.1",
+            imapPort,
+            useTls: true,
+            "bob@example.com",
+            "app-pass",
+            [],
+            smtpHost: "127.0.0.1",
+            smtpPort: smtpPort,
+            smtpUseTls: true);
+
+        await Should.ThrowAsync<MailCalProviderException>(() => provider.SendMessageAsync(
+            new MailDraftRequest(["victim@a.test>\r\nRCPT TO:<evil@b.test"], "Test", "Body"),
+            cts.Token));
+
+        smtpCommands.ShouldNotContain(c => c.Contains("RCPT TO:", StringComparison.OrdinalIgnoreCase));
+        cts.Cancel();
+        imapListener.Stop();
+        await smtpTask.ContinueWith(_ => { });
+    }
 }

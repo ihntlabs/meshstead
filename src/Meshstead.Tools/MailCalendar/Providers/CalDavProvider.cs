@@ -157,7 +157,7 @@ public sealed class CalDavProvider : ICalendarProvider
         var calUri = await ResolveCalendarUriAsync(create.CalendarId, ct);
         var uid = $"{Guid.NewGuid():N}@meshstead.local";
         var ics = ICalendarCodec.BuildVCalendar(create, uid, DateTimeOffset.UtcNow);
-        var itemUri = AppendSegment(calUri, $"{uid}.ics");
+        var itemUri = SafeEventUri(calUri, uid);
 
         using var req = new HttpRequestMessage(HttpMethod.Put, itemUri)
         {
@@ -326,8 +326,8 @@ public sealed class CalDavProvider : ICalendarProvider
             }
         }
 
-        // Fallback to direct {uid}.ics GET.
-        var fallbackUri = AppendSegment(calendarUri, $"{uid}.ics");
+        // Fallback to direct {escapedUid}.ics GET.
+        var fallbackUri = SafeEventUri(calendarUri, uid);
         using var getReq = new HttpRequestMessage(HttpMethod.Get, fallbackUri);
         getReq.Headers.Authorization = _auth;
         using var getResp = await _http.SendAsync(getReq, ct);
@@ -408,6 +408,18 @@ public sealed class CalDavProvider : ICalendarProvider
 
     private bool IsSameOrigin(Uri uri) =>
         uri.Scheme == _baseUri.Scheme && uri.Host == _baseUri.Host && uri.Port == _baseUri.Port;
+
+    internal Uri SafeEventUri(Uri calendarUri, string uid)
+    {
+        if (string.IsNullOrWhiteSpace(uid))
+            throw new MailCalProviderException("Calendar event UID cannot be empty.");
+        var escapedUid = Uri.EscapeDataString(uid);
+        var eventUri = AppendSegment(calendarUri, $"{escapedUid}.ics");
+        var dirPath = calendarUri.AbsolutePath.EndsWith('/') ? calendarUri.AbsolutePath : calendarUri.AbsolutePath + "/";
+        if (!IsSameOrigin(eventUri) || !eventUri.AbsolutePath.StartsWith(dirPath, StringComparison.Ordinal))
+            throw new MailCalProviderException("Calendar event UID resolved outside the calendar collection.");
+        return eventUri;
+    }
 
     private static Uri AppendSegment(Uri directoryUri, string segment)
     {

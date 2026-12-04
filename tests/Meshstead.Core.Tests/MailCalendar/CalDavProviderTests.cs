@@ -183,6 +183,84 @@ public class CalDavProviderTests
         stub.Requests.All(r => r.Auth == "Basic").ShouldBeTrue();
     }
 
+    [Theory]
+    [InlineData("alice@example.com\r\nSUMMARY:Injected")]
+    [InlineData("alice@example.com\nATTENDEE:mailto:evil@b.test")]
+    [InlineData("alice@example.com\0")]
+    public void icalendar_codec_rejects_control_characters_in_attendee_and_uid(string malicious)
+    {
+        var start = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+        Should.Throw<MailCalProviderException>(() => ICalendarCodec.BuildVCalendar(
+            new CalendarEventCreate(null, "Meeting", start, start.AddHours(1), Attendees: [malicious]),
+            "safe-uid-1",
+            start));
+
+        Should.Throw<MailCalProviderException>(() => ICalendarCodec.BuildVCalendar(
+            new CalendarEventCreate(null, "Meeting", start, start.AddHours(1)),
+            malicious,
+            start));
+    }
+
+    [Fact]
+    public async Task caldav_escapes_uid_to_prevent_path_traversal_on_fallback_get()
+    {
+        var seenUris = new List<Uri>();
+        var handler = new PathCaptureHandler(seenUris);
+        var caldav = new CalDavProvider(
+            new HttpClient(handler),
+            new Uri("https://cal.example/dav/"),
+            "user",
+            "pass",
+            defaultCalendarId: "/dav/calendars/work/");
+
+        var safe = caldav.SafeEventUri(new Uri("https://cal.example/dav/calendars/work/"), "../secret/item?a=1#frag");
+        safe.Scheme.ShouldBe("https");
+        safe.Host.ShouldBe("cal.example");
+        safe.AbsoluteUri.ShouldBe("https://cal.example/dav/calendars/work/..%2Fsecret%2Fitem%3Fa%3D1%23frag.ics");
+
+        // Trigger UpdateEventAsync where REPORT returns empty so it exercises the fallback GET with traversal UID.
+        await caldav.UpdateEventAsync(
+            new CalendarEventUpdate("../secret/ev1", CalendarId: "/dav/calendars/work/", Summary: "Patched"),
+            CancellationToken.None);
+
+        var icsUris = seenUris.Where(u => u.AbsoluteUri.EndsWith(".ics", StringComparison.Ordinal)).ToList();
+        icsUris.Count.ShouldBe(2); // fallback GET + update PUT
+        icsUris.ShouldAllBe(u => u.AbsoluteUri == "https://cal.example/dav/calendars/work/..%2Fsecret%2Fev1.ics");
+    }
+
+    private sealed class PathCaptureHandler(List<Uri> seenUris) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            seenUris.Add(request.RequestUri!);
+            if (request.Method.Method == "REPORT")
+            {
+                return Task.FromResult(XmlMultiStatus("""
+                    <?xml version="1.0" encoding="utf-8" ?>
+                    <d:multistatus xmlns:d="DAV:" />
+                    """));
+            }
+            if (request.Method == HttpMethod.Get)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""
+                        BEGIN:VCALENDAR
+                        VERSION:2.0
+                        BEGIN:VEVENT
+                        UID:../secret/ev1
+                        DTSTART:20260601T100000Z
+                        DTEND:20260601T110000Z
+                        SUMMARY:Original
+                        END:VEVENT
+                        END:VCALENDAR
+                        """, Encoding.UTF8, "text/calendar")
+                });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NoContent));
+        }
+    }
+
     private static HttpResponseMessage XmlMultiStatus(string xml) =>
         new((HttpStatusCode)207) { Content = new StringContent(xml.Trim(), Encoding.UTF8, "application/xml") };
 }

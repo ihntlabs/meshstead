@@ -485,6 +485,8 @@ public sealed partial class ImapMailProvider : IMailProvider
 
         public async Task AppendAsync(string mailbox, string flags, string rfc5322Message, CancellationToken ct)
         {
+            if (mailbox.IndexOfAny(['\r', '\n', '\0']) >= 0 || flags.IndexOfAny(['\r', '\n', '\0']) >= 0)
+                throw new MailCalProviderException("IMAP mailbox or flags contain invalid control characters.");
             var tag = NextTag();
             var bytes = Encoding.UTF8.GetBytes(rfc5322Message);
             var cmd = Encoding.ASCII.GetBytes($"{tag} APPEND {QuoteImap(mailbox)} {flags} {{{bytes.Length}}}\r\n");
@@ -515,6 +517,8 @@ public sealed partial class ImapMailProvider : IMailProvider
 
         private async Task<ImapResponse> CommandAsync(string command, CancellationToken ct)
         {
+            if (command.IndexOfAny(['\r', '\n', '\0']) >= 0)
+                throw new MailCalProviderException("IMAP command contains invalid control characters.");
             var tag = NextTag();
             var raw = Encoding.UTF8.GetBytes($"{tag} {command}\r\n");
             await _stream.WriteAsync(raw, ct);
@@ -556,7 +560,7 @@ public sealed partial class ImapMailProvider : IMailProvider
         public ValueTask DisposeAsync() => _stream.DisposeAsync();
     }
 
-    private sealed class SmtpSession(Stream stream, IMailCalTransport transport, string host) : IAsyncDisposable
+    internal sealed class SmtpSession(Stream stream, IMailCalTransport transport, string host) : IAsyncDisposable
     {
         private Stream _stream = stream;
         private ByteLineReader _reader = new(stream);
@@ -621,6 +625,8 @@ public sealed partial class ImapMailProvider : IMailProvider
 
         private async Task<(int Code, string Text)> SendCommandAsync(string line, CancellationToken ct)
         {
+            if (line.IndexOfAny(['\r', '\n', '\0']) >= 0)
+                throw new MailCalProviderException("SMTP command contains invalid line break or control characters.");
             await _stream.WriteAsync(Encoding.UTF8.GetBytes(line + "\r\n"), ct);
             await _stream.FlushAsync(ct);
             return await ReadReplyAsync(ct);
@@ -656,12 +662,29 @@ public sealed partial class ImapMailProvider : IMailProvider
             return sb.ToString();
         }
 
-        private static string ExtractEmail(string addr)
+        internal static string ExtractEmail(string addr)
         {
+            if (string.IsNullOrWhiteSpace(addr)) return "";
+            if (addr.Any(char.IsControl))
+                throw new MailCalProviderException("Email address contains invalid control characters.");
+
             var lt = addr.IndexOf('<');
             var gt = addr.IndexOf('>');
-            if (lt >= 0 && gt > lt) return addr[(lt + 1)..gt].Trim();
-            return addr.Trim();
+            string candidate;
+            if (lt >= 0 || gt >= 0)
+            {
+                if (lt < 0 || gt <= lt || addr.IndexOf('<', lt + 1) >= 0 || addr.IndexOf('>', gt + 1) >= 0)
+                    throw new MailCalProviderException("Email address contains invalid angle brackets.");
+                candidate = addr[(lt + 1)..gt].Trim();
+            }
+            else
+            {
+                candidate = addr.Trim();
+            }
+
+            if (candidate.Any(c => char.IsControl(c) || c is '<' or '>'))
+                throw new MailCalProviderException("Email address contains invalid characters.");
+            return candidate;
         }
 
         public ValueTask DisposeAsync() => _stream.DisposeAsync();
