@@ -391,7 +391,8 @@ def main():
                             del buf[:nl + 1]
                             break
                         if not authenticated and time.monotonic() > auth_deadline:
-                            raise TimeoutError("Auth timeout")
+                            line_bytes = None
+                            break
                         if time.monotonic() - last_activity > idle_timeout:
                             stop_flag = True
                             break
@@ -504,25 +505,28 @@ def main():
                     else:
                         send_conn(conn, {"ok": False, "error": f"Unknown MCP operation '{rop}'.", "dead": False})
             except TimeoutError as exc:
-                try:
-                    send_conn(conn, {"ok": False, "error": str(exc), "dead": True})
-                except Exception:
-                    pass
-                stop_flag = True
-            except ValueError as exc:
-                is_dead = proc.poll() is not None
-                try:
-                    send_conn(conn, {"ok": False, "error": str(exc), "dead": is_dead})
-                except Exception:
-                    pass
-                if is_dead:
+                if authenticated:
+                    try:
+                        send_conn(conn, {"ok": False, "error": str(exc), "dead": True})
+                    except Exception:
+                        pass
                     stop_flag = True
+            except ValueError as exc:
+                if authenticated:
+                    is_dead = proc.poll() is not None
+                    try:
+                        send_conn(conn, {"ok": False, "error": str(exc), "dead": is_dead})
+                    except Exception:
+                        pass
+                    if is_dead:
+                        stop_flag = True
             except Exception as exc:
-                try:
-                    send_conn(conn, {"ok": False, "error": str(exc), "dead": True})
-                except Exception:
-                    pass
-                stop_flag = True
+                if authenticated:
+                    try:
+                        send_conn(conn, {"ok": False, "error": str(exc), "dead": True})
+                    except Exception:
+                        pass
+                    stop_flag = True
             finally:
                 try:
                     conn.close()
@@ -1099,12 +1103,15 @@ if __name__ == "__main__":
         var shutdownTasks = entries.Select(async pair =>
         {
             var (_, slot) = pair;
+            var acquired = false;
             try
             {
-                using var bound = new CancellationTokenSource(ShutdownRpcTimeout);
+                using var bound = new CancellationTokenSource(ShutdownRpcTimeout, _time);
                 await slot.Gate.WaitAsync(bound.Token);
+                acquired = true;
                 try
                 {
+                    slot.Removed = true;
                     if (slot.Live is { } live)
                     {
                         slot.Live = null;
@@ -1118,15 +1125,13 @@ if __name__ == "__main__":
             }
             catch (Exception)
             {
-                if (slot.Live is { } live)
-                {
-                    slot.Live = null;
-                    await live.CloseTransportAsync();
-                }
+                // If an in-flight call still holds slot.Gate past ShutdownRpcTimeout, leave its transport and gate intact
+                // so its finally block can release cleanly without ObjectDisposedException.
             }
             finally
             {
-                slot.Gate.Dispose();
+                if (acquired)
+                    slot.Gate.Dispose();
             }
         });
 
@@ -1176,6 +1181,10 @@ if __name__ == "__main__":
         {
             throw;
         }
+        catch (OperationCanceledException)
+        {
+            return (LiveCallOutcome.ServerDiedDuringCall, null, "Timed out waiting for the MCP stdio server.");
+        }
         catch (Exception ex) when (hadExistingStream && ex is IOException or SocketException or WebSocketException or ObjectDisposedException)
         {
             // Cached transport dropped while idle; redial once before declaring the bridge dead.
@@ -1192,6 +1201,10 @@ if __name__ == "__main__":
             {
                 throw;
             }
+            catch (OperationCanceledException)
+            {
+                return (LiveCallOutcome.ServerDiedDuringCall, null, "Timed out waiting for the MCP stdio server.");
+            }
             catch (Exception ex2)
             {
                 return (LiveCallOutcome.ServerDiedDuringCall, null, scrubber.Scrub($"MCP stdio session failed: {ex2.Message}"));
@@ -1200,12 +1213,12 @@ if __name__ == "__main__":
         catch (Exception ex)
         {
             var reason = scrubber.Scrub(ex.Message);
-            return (hadExistingStream ? LiveCallOutcome.TransportLostBeforeCall : LiveCallOutcome.ServerDiedDuringCall,
+            return (LiveCallOutcome.ServerDiedDuringCall,
                 null, string.IsNullOrWhiteSpace(reason) ? "MCP stdio session closed unexpectedly." : reason);
         }
 
         if (responseLine is null)
-            return (LiveCallOutcome.TransportLostBeforeCall, null, "MCP stdio session closed unexpectedly.");
+            return (LiveCallOutcome.ServerDiedDuringCall, null, "MCP stdio session closed unexpectedly.");
 
         JsonDocument doc;
         try
@@ -1241,11 +1254,14 @@ if __name__ == "__main__":
         McpSecretScrubber scrubber,
         CancellationToken ct)
     {
+        Stream? stream = null;
+        StreamReader? reader = null;
+        StreamWriter? writer = null;
         try
         {
-            var stream = await _sandbox.OpenTcpAsync(session.WorkspaceKey, session.Port, ct);
-            var reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 16 * 1024, leaveOpen: true);
-            var writer = new StreamWriter(stream, Utf8NoBom, bufferSize: 4096, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
+            stream = await _sandbox.OpenTcpAsync(session.WorkspaceKey, session.Port, ct);
+            reader = new StreamReader(stream, Utf8NoBom, detectEncodingFromByteOrderMarks: false, bufferSize: 16 * 1024, leaveOpen: true);
+            writer = new StreamWriter(stream, Utf8NoBom, bufferSize: 4096, leaveOpen: true) { NewLine = "\n", AutoFlush = true };
 
             var authJson = JsonSerializer.Serialize(new { auth = session.AuthToken });
             using var authTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(5), _time);
@@ -1267,15 +1283,25 @@ if __name__ == "__main__":
             }
 
             session.AttachTransport(stream, reader, writer);
+            stream = null;
+            reader = null;
+            writer = null;
             return (true, null);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            await DisposeTransportAsync(stream, reader, writer);
             throw;
         }
         catch (Exception ex) when (ex is SandboxUnavailableException or PreviewPortClosedException or IOException or SocketException or WebSocketException or JsonException or OperationCanceledException)
         {
+            await DisposeTransportAsync(stream, reader, writer);
             return (false, scrubber.Scrub(ex.Message));
+        }
+        catch
+        {
+            await DisposeTransportAsync(stream, reader, writer);
+            throw;
         }
     }
 

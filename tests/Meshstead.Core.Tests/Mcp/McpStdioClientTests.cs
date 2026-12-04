@@ -665,7 +665,7 @@ for line in sys.stdin:
         client.TryGetSessionInfo(org, room, "recon", out var port, out var pid1).ShouldBeTrue();
         c1.Content.ShouldBe($"count=1:pid={pid1}");
 
-        // Unauthorized TCP connection to the bridge port is rejected.
+        // Unauthorized TCP connections (wrong auth, malformed JSON) are rejected without killing the daemon.
         using (var rogue = new TcpClient())
         {
             await rogue.ConnectAsync(IPAddress.Loopback, port);
@@ -674,6 +674,15 @@ for line in sys.stdin:
             using var rr = new StreamReader(rs, new UTF8Encoding(false), leaveOpen: true);
             await rw.WriteLineAsync("""{"auth":"wrong-token-value"}""");
             (await rr.ReadLineAsync()).ShouldBeNull();
+        }
+        using (var malformed = new TcpClient())
+        {
+            await malformed.ConnectAsync(IPAddress.Loopback, port);
+            await using var ms = malformed.GetStream();
+            using var mw = new StreamWriter(ms, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            using var mr = new StreamReader(ms, new UTF8Encoding(false), leaveOpen: true);
+            await mw.WriteLineAsync("{not-json");
+            (await mr.ReadLineAsync()).ShouldBeNull();
         }
 
         // Concurrent calls on the same session serialize cleanly over one bridge (no duplicate RunAsync).
@@ -704,5 +713,155 @@ for line in sys.stdin:
         pid2.ShouldNotBe(pid1);
         c5.Content.ShouldBe($"count=1:pid={pid2}");
         sandbox.RunCount.ShouldBe(2);
+    }
+
+    private sealed class TrackingHandshakeFailStream : Stream
+    {
+        public bool IsDisposed { get; private set; }
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => 0;
+        public override long Position { get => 0; set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => 0;
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.FromResult(0);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) { }
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+        protected override void Dispose(bool disposing)
+        {
+            IsDisposed = true;
+            base.Dispose(disposing);
+        }
+        public override ValueTask DisposeAsync()
+        {
+            IsDisposed = true;
+            return base.DisposeAsync();
+        }
+    }
+
+    [Fact]
+    public async Task timeout_on_cached_stream_does_not_replay_and_failed_handshake_disposes_stream()
+    {
+        var callsFile = Path.Combine(Path.GetTempPath(), $"meshstead-mcp-calls-{Guid.NewGuid():N}.log");
+        try
+        {
+            const string slowServerPy = """
+import json, os, sys, time
+calls_path = os.environ["CALLS_FILE"]
+for line in sys.stdin:
+    line = line.strip()
+    if not line: continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"protocolVersion":"2025-03-26","capabilities":{}}}), flush=True)
+    elif m == "tools/call":
+        name = msg["params"]["name"]
+        with open(calls_path, "a") as f:
+            f.write(name + "\n")
+        if name == "slow":
+            time.sleep(1.5)
+            continue
+        print(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{"isError":False,"content":[{"type":"text","text":"ok:" + str(os.getpid())}]}}), flush=True)
+""";
+
+            var manualTime = new ManualTime();
+            var handshakeStreams = new List<TrackingHandshakeFailStream>();
+            var injectBadStream = false;
+
+            var sandbox = new StubSandbox(
+                (_, req) => RunPythonDriverAsync(req.Stdin!, req.SecretEnvironment?.ToDictionary(kv => kv.Key, kv => kv.Value)).GetAwaiter().GetResult(),
+                async (_, port, ct) =>
+                {
+                    if (injectBadStream)
+                    {
+                        var bad = new TrackingHandshakeFailStream();
+                        handshakeStreams.Add(bad);
+                        return bad;
+                    }
+                    var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+                    await socket.ConnectAsync(IPAddress.Loopback, port, ct);
+                    return new NetworkStream(socket, ownsSocket: true);
+                });
+
+            var options = Options.Create(new McpStdioOptions { CallTimeout = TimeSpan.FromSeconds(15) });
+            await using var client = new McpStdioClient(sandbox, new EgressWindows(new AllowAllPolicies()), options, manualTime);
+
+            var org = new OrgId(Guid.NewGuid());
+            var room = new RoomId(Guid.NewGuid());
+            var plainEnv = new Dictionary<string, string> { ["CALLS_FILE"] = callsFile };
+            var server = MakeServer(org, "timeout_demo", "python3", ["-u", "-c", slowServerPy], plainEnv);
+            var env = new Dictionary<string, string>();
+
+            // Call 1 starts bridge and caches session.
+            await client.CallToolAsync(org, room, server, env, "fast", "{}", CancellationToken.None, plainEnv);
+            sandbox.RunCount.ShouldBe(1);
+
+            // Call 2 ("slow") writes to cached stream; once server receives it, advance ManualTime past CallTimeout -> NO replay!
+            var slowTask = client.CallToolAsync(org, room, server, env, "slow", "{}", CancellationToken.None, plainEnv);
+            await Eventually.TrueAsync(
+                () => File.Exists(callsFile) && File.ReadAllLines(callsFile).Contains("slow"),
+                "server received slow call");
+            manualTime.Advance(TimeSpan.FromSeconds(20));
+
+            var timeoutEx = await Should.ThrowAsync<McpClientException>(() => slowTask);
+            timeoutEx.Message.ShouldContain("Timed out");
+            sandbox.RunCount.ShouldBe(1);
+            File.ReadAllLines(callsFile).Count(l => l == "slow").ShouldBe(1);
+
+            // Failed handshake on a new stream disposes that stream cleanly without leaking and recovers once.
+            await client.CallToolAsync(org, room, server, env, "fast", "{}", CancellationToken.None, plainEnv);
+            sandbox.RunCount.ShouldBe(2);
+            injectBadStream = true;
+            var recovered = await client.CallToolAsync(org, room, server, env, "fast", "{}", CancellationToken.None, plainEnv);
+            recovered.Content.ShouldStartWith("ok:");
+            handshakeStreams.Count.ShouldBe(2);
+            handshakeStreams.ShouldAllBe(s => s.IsDisposed);
+            sandbox.RunCount.ShouldBe(4); // 2 prior bridges + 1 fallback kill + 1 recovered bridge
+        }
+        finally
+        {
+            if (File.Exists(callsFile))
+                File.Delete(callsFile);
+        }
+    }
+
+    [Fact]
+    public async Task dispose_while_in_flight_call_holds_gate_does_not_throw_object_disposed_on_release()
+    {
+        var gate = new SemaphoreSlim(0, 1);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var manualTime = new ManualTime();
+
+        var sandbox = new StubSandbox((_, _) =>
+        {
+            started.TrySetResult();
+            gate.Wait();
+            return new RunResult(0,
+                McpStdioClient.ResultPrefix + """{"ok":true,"result":{"isError":false,"content":[{"type":"text","text":"done"}]}}""",
+                "", RunEnd.Exited, false);
+        });
+
+        var client = new McpStdioClient(sandbox, new EgressWindows(new AllowAllPolicies()), Options.Create(new McpStdioOptions()), manualTime);
+        var org = new OrgId(Guid.NewGuid());
+        var room = new RoomId(Guid.NewGuid());
+        var server = MakeServer(org, "inflight", "npx", ["-y", "@example/mcp"]);
+
+        var inFlight = Task.Run(() => client.CallToolAsync(org, room, server, new Dictionary<string, string>(), "ping", "{}", CancellationToken.None));
+        await started.Task;
+
+        // Start DisposeAsync while CallToolAsync holds slot.Gate, then advance ManualTime past ShutdownRpcTimeout (5s).
+        var disposeTask = client.DisposeAsync().AsTask();
+        await Task.Delay(50);
+        manualTime.Advance(TimeSpan.FromSeconds(10));
+        await disposeTask;
+
+        // Release in-flight call: its finally block must release slot.Gate cleanly without ObjectDisposedException.
+        gate.Release();
+        var res = await inFlight;
+        res.Content.ShouldBe("done");
     }
 }
