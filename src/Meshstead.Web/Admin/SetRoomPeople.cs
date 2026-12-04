@@ -26,6 +26,7 @@ public sealed record OrgPeople(IReadOnlyList<Guid> Ids, IReadOnlyList<Person>? P
 public static class SetRoomPeopleEndpoint
 {
     public const string HandOnFirstTitle = "Hand this room to someone before you leave.";
+    public const string OpenToOrgTitle = "Turn off \"Everyone in org\" before removing individual people from this room.";
 
     /// <summary>
     /// The managed-room gate (<see cref="RoomAccess.ManagedAsync(IQuerySession, Guid, Person, CancellationToken)"/>): the owner or any
@@ -60,6 +61,7 @@ public static class SetRoomPeopleEndpoint
         var next = people.Distinct().ToList();
         if (RoomRules.CheckPeople(org.Ids, next) is { } problem) return Refusals.BadRequest(problem);
 
+        if (room.OpenToOrg && org.Ids.Except(next).Any()) return Refusals.Conflict(OpenToOrgTitle);
         if (next.Except(room.People).Any() && room.Archived) return Refusals.Conflict(RoomAccess.ArchivedTitle);
         if (room.Owner == caller.Id && room.People.Contains(caller.Id) && !next.Contains(caller.Id))
             return Refusals.Conflict(HandOnFirstTitle);

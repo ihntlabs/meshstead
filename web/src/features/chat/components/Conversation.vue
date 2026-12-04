@@ -19,13 +19,14 @@ import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
+import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-import type { PreviewTarget } from '../types'
+import type { ComposerAttachment, PreviewTarget } from '../types'
 
-const emit = defineEmits<{ send: [text: string]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
 const scroller = ref<HTMLElement | null>(null)
@@ -50,6 +51,14 @@ const slashCommands = computed<SlashCommand[]>(() => {
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
+
+const sharingMessageIds = ref<string[] | null>(null)
+const canShareFromPrivate = computed(
+  () =>
+    chat.currentRoom?.kind === 'Private'
+    && !chat.currentRoom.archivedAt
+    && chat.rooms.some((r) => r.kind === 'Shared' && !r.archivedAt),
+)
 
 /** Turns Stop was pressed on that have not ended. A failed press is taken back off, so it can be pressed again. */
 const stopping = ref(new Set<string>())
@@ -208,6 +217,8 @@ watch(
                 :message="row.item.message"
                 :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
                 :grouped="row.continues"
+                :can-share="canShareFromPrivate"
+                @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard
                 v-else-if="row.item.kind === 'approval'"
@@ -280,15 +291,23 @@ watch(
         <Composer
           ref="composerEl"
           v-model="draft"
+          :thread-id="chat.currentThreadId"
           :agents="mentionable"
           :commands="slashCommands"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
-          @send="(text) => emit('send', text)"
+          @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"
         />
       </div>
     </div>
+    <ShareExcerptDialog
+      v-if="sharingMessageIds && chat.currentThreadId"
+      :thread-id="chat.currentThreadId"
+      :message-ids="sharingMessageIds"
+      @shared="sharingMessageIds = null"
+      @cancel="sharingMessageIds = null"
+    />
   </div>
 </template>
 

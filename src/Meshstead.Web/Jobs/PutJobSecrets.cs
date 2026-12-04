@@ -25,6 +25,9 @@ public static class PutJobSecretsEndpoint
         if (req?.Secrets is null)
             return Refusals.BadRequest("Give the list of saved secret names for this job.");
 
+        if (req.Secrets.Count > 0 && job.TargetRoomId is not null)
+            return Refusals.BadRequest("Saved secrets cannot be granted to a job targeting a shared room.");
+
         if (req.Secrets.Count > 0 && job.State == JobState.Done)
             return Refusals.Conflict("That job has already run.");
 

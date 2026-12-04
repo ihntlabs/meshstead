@@ -1,9 +1,11 @@
 using Meshstead.Agents;
+using Meshstead.Boards;
 using Meshstead.Channels;
 using Meshstead.Delivery;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Skills;
+using Meshstead.Subagents;
 using Meshstead.Tools;
 
 namespace Meshstead.Core.Tests;
@@ -49,6 +51,8 @@ public class StoredEnumTests
     [InlineData(AuthorKind.Person, 0)] // MessagePosted, MessageRecord
     [InlineData(AuthorKind.Agent, 1)]
     [InlineData(AuthorKind.Job, 2)]
+    [InlineData(AuthorKind.Process, 3)]
+    [InlineData(AuthorKind.Subagent, 4)]
     public void author_kind_numbers_never_change(AuthorKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -61,6 +65,8 @@ public class StoredEnumTests
     [InlineData(InitiatorKind.Person, 0)] // TurnStarted, TurnRecord, TurnContextWire
     [InlineData(InitiatorKind.Agent, 1)]
     [InlineData(InitiatorKind.Job, 2)]
+    [InlineData(InitiatorKind.Process, 3)]
+    [InlineData(InitiatorKind.Subagent, 4)]
     public void initiator_kind_numbers_never_change(InitiatorKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -182,4 +188,40 @@ public class StoredEnumTests
     [InlineData(Meshstead.Mcp.McpTransportKind.Http, 0)] // McpServer
     [InlineData(Meshstead.Mcp.McpTransportKind.Stdio, 1)]
     public void mcp_transport_kind_numbers_never_change(Meshstead.Mcp.McpTransportKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(SubagentStatus.Queued, 0)]
+    [InlineData(SubagentStatus.Running, 1)]
+    [InlineData(SubagentStatus.WaitingOnChild, 2)]
+    [InlineData(SubagentStatus.Completed, 3)]
+    [InlineData(SubagentStatus.Failed, 4)]
+    [InlineData(SubagentStatus.Cancelled, 5)]
+    public void subagent_status_numbers_never_change(SubagentStatus value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(CardColumn.Backlog, 0)]
+    [InlineData(CardColumn.Ready, 1)]
+    [InlineData(CardColumn.InProgress, 2)]
+    [InlineData(CardColumn.InReview, 3)]
+    [InlineData(CardColumn.Blocked, 4)]
+    [InlineData(CardColumn.Done, 5)]
+    public void card_column_numbers_never_change(CardColumn value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(CardPriority.Low, 0)]
+    [InlineData(CardPriority.Medium, 1)]
+    [InlineData(CardPriority.High, 2)]
+    [InlineData(CardPriority.Urgent, 3)]
+    public void card_priority_numbers_never_change(CardPriority value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(AssigneeKind.Agent, 0)]
+    [InlineData(AssigneeKind.Person, 1)]
+    public void assignee_kind_numbers_never_change(AssigneeKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(AttachmentKind.Image, 0)] // ChatAttachment, MessagePosted, MessageRecord
+    [InlineData(AttachmentKind.Audio, 1)]
+    [InlineData(AttachmentKind.File, 2)]
+    public void attachment_kind_numbers_never_change(AttachmentKind value, int stored) => ((int)value).ShouldBe(stored);
 }

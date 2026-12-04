@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Marten;
 using Meshstead.Jobs;
+using Meshstead.Rooms;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Tools;
@@ -36,10 +37,14 @@ public sealed class JobsListTool : ITool
 
         await using var query = services.GetRequiredService<IDocumentStore>().QuerySession();
         var jobs = (await JobStore.MineAsync(query, ctx.Speaker.Value, ctx.Org.Value, ct)).Where(j => j.Agent == ctx.Agent.Value).ToList();
-        return ToolResult.Ok(jobs.Count == 0 ? NoJobs : JsonSerializer.Serialize(jobs.Select(Row), Json), visibility);
+        var targetIds = jobs.Select(j => j.TargetRoomId).OfType<Guid>().Distinct().ToArray();
+        var roomNames = targetIds.Length > 0
+            ? (await query.LoadManyAsync<Room>(ct, targetIds)).ToDictionary(r => r.Id, r => r.Name)
+            : new Dictionary<Guid, string>();
+        return ToolResult.Ok(jobs.Count == 0 ? NoJobs : JsonSerializer.Serialize(jobs.Select(j => Row(j, roomNames)), Json), visibility);
     }
 
-    private static object Row(Job j) => new
+    private static object Row(Job j, IReadOnlyDictionary<Guid, string> roomNames) => new
     {
         id = j.Id.ToString(),
         version = j.Version.ToString(),
@@ -47,9 +52,13 @@ public sealed class JobsListTool : ITool
         cron = j.Schedule.Cron,
         once = j.Schedule.Once is { } at ? JobCard.Local(at, j.TimeZone).ToString("yyyy-MM-dd'T'HH:mm", CultureInfo.InvariantCulture) : null,
         instruction = j.Instruction,
+        target_room_id = j.TargetRoomId?.ToString(),
+        target_room_name = j.TargetRoomId is { } tid && roomNames.TryGetValue(tid, out var rname) ? rname : null,
+        deny_and_carry_on = j.DenyAndCarryOn,
         // The check as it is stored, script and all: an update sends it back whole (Task 8b).
         check = j.Check is { } c ? new { fetch = c.Fetch, script = c.Script } : null,
-        schedule = JobTimes.Describe(j.Schedule, j.TimeZone),
+        arrival = j.Arrival is { } a ? new { source = a.Source.ToString().ToLowerInvariant(), mode = a.Mode.ToString().ToLowerInvariant(), account_id = a.AccountId } : null,
+        schedule = JobTimes.Describe(j),
         state = j.State.ToString().ToLowerInvariant(),
         // Only an on job has a next run: a paused one runs again from when it is resumed, and a done one never.
         next_run = j.State == JobState.On && j.NextRunAt is { } next ? JobCard.When(next, j.TimeZone) : null,

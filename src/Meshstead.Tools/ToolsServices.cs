@@ -1,7 +1,13 @@
 using Meshstead.Agents;
+using Meshstead.Boards;
 using Meshstead.Connections;
+using Meshstead.MailCalendar;
 using Meshstead.Plugins;
+using Meshstead.Subagents;
+using Meshstead.Tools.Boards;
 using Meshstead.Tools.Mcp;
+using Meshstead.Tools.Subagents;
+using Meshstead.Turns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -50,14 +56,17 @@ public static class ToolsServices
             sp.GetServices<RegisteredPlugin>(),
             sp.GetServices<ITool>(),
             sp.GetServices<IConnectionKind>()));
+        services.Configure<McpStdioOptions>(config.GetSection(McpStdioOptions.Section));
         services.TryAddSingleton<IMcpClient, McpHttpClient>();
         services.TryAddSingleton<IMcpStdioClient, McpStdioClient>();
+        services.AddHostedService<McpStdioIdleReaper>();
         services.TryAddSingleton<IMcpRegistryClient, McpRegistryClient>();
         services.AddScoped<McpServerStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpServerKnownSecrets>();
         services.AddSingleton<ITool, McpSearchRegistryTool>();
         services.AddSingleton<ITool, McpRegisterServerTool>();
         services.AddSingleton<ITool, McpEnableToolsTool>();
+        services.AddSingleton<ITool, ToolSearchTool>();
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 
@@ -75,6 +84,7 @@ public static class ToolsServices
         // The orgs' search keys: the agent scrubs them from every call's arguments too, as it does every held secret.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SearchKeySecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
+        services.AddSingleton<ITool, ScratchpadTool>();
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();
@@ -106,11 +116,19 @@ public static class ToolsServices
         services.AddScoped<InternalDestinations>();
         services.AddSingleton<ITool, NetworkAllowEndpointsTool>();
 
-        // Connections: the secrets key, read once at start (a missing or unsafe key logs one warning and turns connections off), the
-        // store that is the only reader of connections and their sealed secrets, and every readable connection's secret as a known secret.
-        services.AddSingleton(sp => SecretKey.Load(
-            config["Meshstead:Secrets:KeyDir"] ?? "/run/meshstead-keys", config["Meshstead:DataDir"] ?? "/data",
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<SecretKey>()));
+        // Connections: the secrets key, read once at start (or auto-generated in the data folder when no external key dir is
+        // configured/mounted and strict mode is not enabled), the store that is the only reader of connections and their sealed
+        // secrets, and every readable connection's secret as a known secret.
+        services.AddSingleton(sp =>
+        {
+            var strict = string.Equals(config["Meshstead:Strict"], "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(config["Meshstead:Secrets:AutoGenerate"], "false", StringComparison.OrdinalIgnoreCase);
+            return SecretKey.Resolve(
+                config["Meshstead:Secrets:KeyDir"],
+                config["Meshstead:DataDir"] ?? "/data",
+                strict,
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger<SecretKey>());
+        });
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
@@ -171,6 +189,35 @@ public static class ToolsServices
         // job_check (Task 8b): offered only to a turn a job's check woke (JobTools.OfferedTo), which reads that check's output.
         services.AddSingleton<ITool, JobCheckTool>();
 
+        // Standards-first Mail & Calendar (Phase 4a): sealed credentials, guarded HTTP/TCP-TLS transport, providers, and scoped tools.
+        services.AddScoped<MailCalAccountStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, MailCalKnownSecrets>();
+        services.TryAddSingleton<IMailCalTransport>(sp => new GuardedMailCalTransport(
+            sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<GuardFloor>()));
+        services.AddScoped<MailCalProviderFactory>();
+        services.AddScoped<MailCalAccess>();
+        services.AddSingleton<ITool, MailListAccountsTool>();
+        services.AddSingleton<ITool, MailSearchTool>();
+        services.AddSingleton<ITool, MailReadTool>();
+        services.AddSingleton<ITool, MailDraftTool>();
+        services.AddSingleton<ITool, MailSendTool>();
+        services.AddSingleton<ITool, CalendarListEventsTool>();
+        services.AddSingleton<ITool, CalendarCreateEventTool>();
+        services.AddSingleton<ITool, CalendarUpdateEventTool>();
+
+        // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
+        services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
+        services.AddSingleton<ITool, DelegateTaskTool>();
+
+        // Kanban work boards & cards (Phase 4b).
+        services.AddScoped<BoardStore>();
+        services.AddSingleton<ITool, BoardListTool>();
+        services.AddSingleton<ITool, CardCreateTool>();
+        services.AddSingleton<ITool, CardUpdateTool>();
+        services.AddSingleton<ITool, CardMoveTool>();
+        services.AddSingleton<ITool, CardAssignTool>();
+        services.AddSingleton<ITool, CardCommentTool>();
+
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();
         // What the sandbox is, for the workspace block and the admin page (T12); with no sandbox set up it is always false.
@@ -186,7 +233,11 @@ public static class ToolsServices
             services.AddSingleton<ITool, ExecuteCodeTool>();
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
+            services.AddSingleton<ITool, EditFileTool>();
             services.AddSingleton<ITool, ListFilesTool>();
+            services.AddSingleton<ITool, SearchFilesTool>();
+            services.AddSingleton<ITool, ProcessTool>();
+            services.AddSingleton<IWorkspaceInstructionReader, SandboxWorkspaceInstructionReader>();
             // Shares a file or live web preview from the workspace into the chat; never registered without a sandbox.
             services.AddSingleton<ITool, ShareFileTool>();
             services.AddSingleton<ITool, WorkspacePreviewTool>();
@@ -194,6 +245,7 @@ public static class ToolsServices
         else
         {
             services.AddSingleton<ISandboxClient, NoSandboxClient>();
+            services.AddSingleton<IWorkspaceInstructionReader, NoWorkspaceInstructionReader>();
         }
 
         return services;

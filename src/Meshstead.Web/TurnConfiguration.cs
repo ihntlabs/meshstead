@@ -1,3 +1,4 @@
+using Meshstead.Subagents;
 using Meshstead.Turns;
 
 namespace Meshstead.Web;
@@ -17,6 +18,8 @@ public static class TurnConfiguration
             throw new InvalidOperationException(settings.MaxSteps < 1
                 ? $"Meshstead:Turns:MaxSteps is too small: {problem}"
                 : $"Meshstead:Turns:TimeoutSeconds is too short: {problem}");
+        if (settings.GuardProblem() is { } guard)
+            throw new InvalidOperationException(guard);
         if (settings.ApprovalProblem() is { } approvals)
             throw new InvalidOperationException(approvals);
     }
@@ -51,16 +54,35 @@ public static class TurnConfiguration
             : throw new InvalidOperationException($"{key} must be a whole number of minutes from 1 to 1440.");
     }
 
+    public static SubagentSettings ReadSubagents(IConfiguration config)
+    {
+        var section = config.GetSection("Meshstead:Subagents");
+        var defaults = new SubagentSettings();
+        return new SubagentSettings
+        {
+            MaxDepth = section.GetValue("MaxDepth", defaults.MaxDepth),
+            DefaultSteps = section.GetValue("DefaultSteps", defaults.DefaultSteps),
+            MaxSteps = section.GetValue("MaxSteps", defaults.MaxSteps),
+            MaxConcurrentPerTurn = section.GetValue("MaxConcurrentPerTurn", defaults.MaxConcurrentPerTurn),
+            Timeout = TimeSpan.FromSeconds(section.GetValue("TimeoutSeconds", (int)SubagentSettings.DefaultTimeout.TotalSeconds)),
+        };
+    }
+
     public static TurnSettings Read(IConfiguration config)
     {
         var turns = config.GetSection("Meshstead:Turns");
         var approvalHours = config.GetValue("Meshstead:Approvals:ExpireHours", TurnSettings.DefaultApprovalLifetime.TotalHours);
         // Too many hours to hold as a TimeSpan is refused in the setting's own words, not as an overflow.
         if (!(approvalHours < TimeSpan.MaxValue.TotalHours)) throw new InvalidOperationException(TurnSettings.ApprovalTooLong(approvalHours));
+        var defaults = new TurnSettings();
         return new TurnSettings
         {
             Timeout = TimeSpan.FromSeconds(turns.GetValue("TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds)),
-            MaxSteps = turns.GetValue("MaxSteps", new TurnSettings().MaxSteps),
+            MaxSteps = turns.GetValue("MaxSteps", defaults.MaxSteps),
+            MaxTurnDuration = TimeSpan.FromSeconds(turns.GetValue("MaxDurationSeconds", TurnSettings.DefaultMaxTurnDuration.TotalSeconds)),
+            MaxTurnTokens = turns.GetValue("MaxTokens", defaults.MaxTurnTokens),
+            DoomLoopNudgeThreshold = turns.GetValue("DoomLoopNudgeThreshold", defaults.DoomLoopNudgeThreshold),
+            DoomLoopBreakThreshold = turns.GetValue("DoomLoopBreakThreshold", defaults.DoomLoopBreakThreshold),
             // How long a tool call may wait for a person's approval before it lapses and is declined.
             ApprovalLifetime = TimeSpan.FromHours(approvalHours),
         };
@@ -72,11 +94,13 @@ public static class TurnConfiguration
 /// instead of leaving calls that can outlive their turn. Commands that build the host without starting it (such as
 /// codegen) are not blocked, as with <see cref="PublicUrlCheck"/>.
 /// </summary>
-public sealed class TurnSettingsCheck(TurnSettings settings) : IHostedService
+public sealed class TurnSettingsCheck(TurnSettings settings, SubagentSettings subagents) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         TurnConfiguration.Validate(settings);
+        if (subagents.Problem() is { } subagentProblem)
+            throw new InvalidOperationException(subagentProblem);
         return Task.CompletedTask;
     }
 

@@ -1,9 +1,38 @@
 /** `Job`: a scheduled job's message; its `authorName` is "Scheduled · {name}" and `job` says which of its messages it is. */
-export type AuthorKind = 'Person' | 'Agent' | 'Job'
+export type AuthorKind = 'Person' | 'Agent' | 'Job' | 'Process' | 'Subagent'
 export type RoomKind = 'Private' | 'Shared'
 
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
+
+export type AttachmentKind = 'Image' | 'Audio' | 'File'
+
+export type MessageAttachment = {
+  attachmentId: string
+  fileName: string
+  mediaType: string
+  kind: AttachmentKind
+  size: number
+  fileExtension?: string | null
+}
+
+export type UploadedAttachment = MessageAttachment & {
+  threadId: string
+  createdAt: string
+}
+
+export type ComposerAttachment = {
+  key: string
+  file: File
+  fileName: string
+  mediaType: string
+  kind: AttachmentKind
+  size: number
+  previewUrl: string | null
+  attachmentId?: string
+  uploading?: boolean
+  error?: string | null
+}
 
 /** `job`: set on a job's message only; absent from an older server. `fallback`: on an agent's reply that a backup model answered, the line saying so (e.g. "Answered with b: a hit its usage limit."); null or absent otherwise. */
 export type ChatMessage = {
@@ -17,9 +46,10 @@ export type ChatMessage = {
   turnId: string | null
   job?: MessageJob | null
   fallback?: string | null
+  attachments?: MessageAttachment[] | null
 }
 
-export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
+export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null; openToOrg?: boolean }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
 /** A person's active chat yolo mode in a thread. */
@@ -108,3 +138,13 @@ export type TimelineItem =
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }
+
+export type ShareTargetRoom = { id: string; name: string; openToOrg: boolean }
+export type ShareExcerptPreview = {
+  suggestedTitle: string
+  excerpt: string
+  messageCount: number
+  truncated: boolean
+  targetRooms: ShareTargetRoom[]
+}
+export type ShareExcerptResult = { roomId: string; threadId: string; messageId: string }

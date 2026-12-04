@@ -22,7 +22,7 @@ import ThreadList from '../components/ThreadList.vue'
 import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
 import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
-import type { PreviewTarget } from '../types'
+import type { ComposerAttachment, PreviewTarget } from '../types'
 import { useChat } from '../store'
 
 const route = useRoute()
@@ -153,7 +153,7 @@ async function applyComposerYolo(enabled: boolean, message: string) {
   }
 }
 
-async function send(text: string) {
+async function send(text: string, attachments?: ComposerAttachment[]) {
   const trimmed = text.trim().toLowerCase()
   if (trimmed === '/yolo' || trimmed === '/yolo on' || trimmed === '/yolo off') {
     if (chat.currentRoom?.archivedAt) {
@@ -197,7 +197,7 @@ async function send(text: string) {
   }
 
   try {
-    const id = await chat.send(text)
+    const id = await chat.send(text, attachments)
     if (id !== threadId.value) await router.replace(`/rooms/${roomId.value}/threads/${id}`)
   } catch (e) {
     toast.error(`Your message wasn't sent: ${e instanceof Error ? e.message : 'unknown error'}.`)
@@ -213,7 +213,11 @@ const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
-  return room.kind === 'Private' ? `Just you and ${room.name}` : room.people.map(chat.personName).join(', ')
+  return room.kind === 'Private'
+    ? `Just you and ${room.name}`
+    : room.openToOrg
+      ? `Everyone in org (${room.people.length})`
+      : room.people.map(chat.personName).join(', ')
 })
 </script>
 

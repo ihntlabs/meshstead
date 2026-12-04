@@ -1,0 +1,79 @@
+using Meshstead.Agents;
+using Meshstead.Rooms;
+
+namespace Meshstead.Subagents;
+
+/// <summary>Lifecycle state of an isolated subagent run. Stored as integer by Marten; new values go at the end.</summary>
+public enum SubagentStatus
+{
+    Queued = 0,
+    Running = 1,
+    WaitingOnChild = 2,
+    Completed = 3,
+    Failed = 4,
+    Cancelled = 5,
+}
+
+/// <summary>One tool call executed inside an isolated subagent step.</summary>
+public sealed class SubagentCall
+{
+    public string CallId { get; set; } = "";
+    public string Tool { get; set; } = "";
+    public string ArgumentsJson { get; set; } = "";
+    public Meshstead.Tools.ToolOutcome Outcome { get; set; }
+    public string Content { get; set; } = "";
+    public string Scope { get; set; } = "";
+    public bool Truncated { get; set; }
+    public bool Withheld { get; set; }
+    public Guid? SpawnedChildRunId { get; set; }
+}
+
+/// <summary>One LLM decision + tool execution round inside a subagent run.</summary>
+public sealed class SubagentStep
+{
+    public int Step { get; set; }
+    public string? AssistantText { get; set; }
+    public string? Reasoning { get; set; }
+    public List<SubagentCall> Calls { get; set; } = [];
+    public TokenUsage? Usage { get; set; }
+    public DateTimeOffset At { get; set; }
+}
+
+/// <summary>
+/// Isolated child turn spawned by <c>delegate_task</c>. Has clean context (no parent thread history),
+/// intersected toolsets, recursion depth guard, and configurable step budget.
+/// </summary>
+public sealed class SubagentRun
+{
+    public Guid Id { get; set; }
+    public Guid OrgId { get; set; }
+    public Guid RoomId { get; set; }
+    public Guid ParentThreadId { get; set; }
+    public Guid ParentTurnId { get; set; }
+    public string ParentAgentId { get; set; } = "";
+    public Guid? ParentSubagentRunId { get; set; }
+    public string? ParentSubagentCallId { get; set; }
+    public Guid SpeakerId { get; set; }
+    public List<Guid> Audience { get; set; } = [];
+    public List<Initiator> InitiatedBy { get; set; } = [];
+    public string TargetAgentId { get; set; } = "";
+    public int Depth { get; set; } = 1;
+    public int MaxDepth { get; set; } = SubagentSettings.DefaultMaxDepth;
+    public int MaxSteps { get; set; } = SubagentSettings.DefaultStepBudget;
+    public int Step { get; set; }
+    public List<string> AllowedTools { get; set; } = [];
+    public string TaskPrompt { get; set; } = "";
+    public string? ContextSummary { get; set; }
+    public SubagentStatus Status { get; set; } = SubagentStatus.Queued;
+    public List<SubagentStep> Steps { get; set; } = [];
+    public List<Guid> PendingChildRunIds { get; set; } = [];
+    public string? ResultSummary { get; set; }
+    public string? FailureReason { get; set; }
+    public long InputTokens { get; set; }
+    public long OutputTokens { get; set; }
+    public long CachedInputTokens { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public bool CompletionInjected { get; set; }
+}

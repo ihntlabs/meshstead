@@ -47,4 +47,5 @@ public static class ProviderKinds
     public const string Echo = "echo";
     /// <summary>A linked ChatGPT account (stored only, at most one per org).</summary>
     public const string ChatGptAccount = "chatgpt-account";
+    public const string Anthropic = "anthropic";
 }

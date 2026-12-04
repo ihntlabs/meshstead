@@ -163,12 +163,11 @@ internal static class CommandRun
     }
 
     /// <summary>
-    /// The rules that are never covered along with another: they ask whenever they share a command (the hardline rules, force-push, delete-remote and gh's four).
-    /// This is what keeps yolo's whole-key hardline check sound (approval modes §3.4): a combined key never holds a hardline rule, so
-    /// it can never equal, or hide, one of the constants. The third hardline rule, pipe-to-shell, is deleted (on the owner's
-    /// confirmation, reversing approval modes Decided 4).
+    /// The catastrophic hardline rules that are never covered along with another: they ask whenever they share a command.
+    /// This is what keeps yolo's whole-key hardline check sound: a combined key never holds a hardline rule, so
+    /// it can never equal, or hide, one of the constants.
     /// </summary>
-    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push", "delete-remote", "gh-merge", "gh-delete", "gh-delete-repo", "gh-public"];
+    private static readonly string[] NeverTogether = ["delete-all", "fork-bomb", "force-push", "delete-remote", "gh-delete-repo", "gh-public"];
 
     /// <summary>
     /// The card for a command with several dangers. In a person's own workspace, with none of <see cref="NeverTogether"/> among them, it

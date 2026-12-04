@@ -1,0 +1,336 @@
+using System.Net;
+using System.Net.Sockets;
+using Marten;
+using Meshstead.Connections;
+using Meshstead.Jobs;
+using Meshstead.MailCalendar;
+using Meshstead.Orgs;
+using Meshstead.Tools;
+using Meshstead.Web.Connections;
+using Meshstead.Web.Jobs;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine;
+using Wolverine.Http;
+using Wolverine.Marten;
+using Wolverine.Persistence;
+
+namespace Meshstead.Web.MailCalendar;
+
+public sealed record MailCalAccountView(
+    Guid Id,
+    string Label,
+    string Kind,
+    string AccountAddress,
+    string Endpoint,
+    bool UseTls,
+    string? SmtpEndpoint,
+    bool SmtpUseTls,
+    string? DefaultCalendarId,
+    bool SupportsMail,
+    bool SupportsCalendar,
+    DateTimeOffset ConnectedAt,
+    DateTimeOffset UpdatedAt)
+{
+    public static MailCalAccountView Of(MailCalAccount a) => new(
+        a.Id,
+        a.Label,
+        a.Kind.ToString().ToLowerInvariant(),
+        a.AccountAddress,
+        a.Endpoint,
+        a.UseTls,
+        a.SmtpEndpoint,
+        a.SmtpUseTls,
+        a.DefaultCalendarId,
+        a.SupportsMail,
+        a.SupportsCalendar,
+        a.ConnectedAt,
+        a.UpdatedAt);
+}
+
+public sealed record MailCalAccountInput(
+    string Kind,
+    string AccountAddress,
+    string? Endpoint = null,
+    bool UseTls = true,
+    string? Username = null,
+    string? Password = null,
+    string? BearerToken = null,
+    string? RefreshToken = null,
+    string? ClientId = null,
+    string? ClientSecret = null,
+    string? SmtpEndpoint = null,
+    bool SmtpUseTls = true,
+    string? DefaultCalendarId = null)
+{
+    public override string ToString() => nameof(MailCalAccountInput);
+}
+
+public sealed record MailCalCheckView(bool Ok, string? AccountDisplay, string? Error);
+
+public sealed record MailCalNotifyAccepted(Guid AccountId) : AcceptResponse("/api/me/mail-calendar");
+
+public sealed record PutMailCalPlan(
+    MailCalAccountStore.PreparedUpsert Upsert,
+    InternalDestination? NewDestination,
+    DestinationAudit? DestinationAudit);
+
+public static class ListMailCalAccountsEndpoint
+{
+    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct) =>
+        store.ListAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), ct);
+
+    [WolverineGet("/api/me/mail-calendar")]
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
+        [.. accounts.Select(MailCalAccountView.Of)];
+}
+
+public static class PutMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, PutMailCalPlan?)> LoadAsync(
+        string label,
+        MailCalAccountInput input,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        SecretKey key,
+        InternalDestinations destinations,
+        IHostResolver resolver,
+        GuardFloor floor,
+        MailCalProviderFactory factory,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (!key.Present)
+            return (new ProblemDetails { Status = StatusCodes.Status503ServiceUnavailable, Title = GitConnectionProblems.NoKey }, null);
+
+        if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out var labelError))
+            return (Refusals.BadRequest(labelError!), null);
+
+        if (input is null || !Enum.TryParse<MailCalAccountKind>(input.Kind, ignoreCase: true, out var kind))
+            return (Refusals.BadRequest("Kind must be one of: jmap, imap, caldav, google."), null);
+
+        if (string.IsNullOrWhiteSpace(input.AccountAddress))
+            return (Refusals.BadRequest("An account email address or username is required."), null);
+
+        var payload = new MailCalSecretPayload(
+            Username: string.IsNullOrWhiteSpace(input.Username) ? input.AccountAddress.Trim() : input.Username.Trim(),
+            Password: string.IsNullOrWhiteSpace(input.Password) ? null : input.Password,
+            BearerToken: string.IsNullOrWhiteSpace(input.BearerToken) ? null : input.BearerToken,
+            RefreshToken: string.IsNullOrWhiteSpace(input.RefreshToken) ? null : input.RefreshToken,
+            ClientId: string.IsNullOrWhiteSpace(input.ClientId) ? null : input.ClientId,
+            ClientSecret: string.IsNullOrWhiteSpace(input.ClientSecret) ? null : input.ClientSecret);
+
+        if (!payload.HasAnyCredential())
+            return (Refusals.BadRequest("Provide a password, bearer token, or OAuth refresh token."), null);
+
+        var org = new OrgId(caller.OrgId);
+        var approved = new List<ApprovedDestination>();
+        InternalDestination? newDest = null;
+        DestinationAudit? audit = null;
+        var now = clock.GetUtcNow();
+
+        string canonicalEndpoint;
+        string? canonicalSmtp = null;
+
+        if (kind == MailCalAccountKind.Google)
+        {
+            canonicalEndpoint = "https://gmail.googleapis.com:443";
+        }
+        else if (kind == MailCalAccountKind.Imap)
+        {
+            var defaultPort = input.UseTls ? 993 : 143;
+            if (!MailCalRules.TryParseHostPort(input.Endpoint, defaultPort, out var host, out var port, out var ep, out var epErr))
+                return (Refusals.BadRequest(epErr!), null);
+            canonicalEndpoint = ep;
+
+            var reachProblem = await ClassifyAndPinHostAsync(host, port, isHttps: true, caller, org, destinations, resolver, floor, now, approved, d => newDest = d, a => audit = a, ct);
+            if (reachProblem is not null) return (reachProblem, null);
+
+            if (!string.IsNullOrWhiteSpace(input.SmtpEndpoint))
+            {
+                var smtpDefPort = input.SmtpUseTls ? 465 : 587;
+                if (!MailCalRules.TryParseHostPort(input.SmtpEndpoint, smtpDefPort, out var sh, out var sp, out var sep, out var serr))
+                    return (Refusals.BadRequest(serr!), null);
+                canonicalSmtp = sep;
+                var smtpReach = await ClassifyAndPinHostAsync(sh, sp, isHttps: true, caller, org, destinations, resolver, floor, now, approved, d => newDest ??= d, a => audit ??= a, ct);
+                if (smtpReach is not null) return (smtpReach, null);
+            }
+        }
+        else
+        {
+            if (!Origin.TryParse(input.Endpoint, out var origin))
+                return (Refusals.BadRequest("Enter a valid http:// or https:// server origin (e.g. https://api.fastmail.com)."), null);
+            canonicalEndpoint = origin.ToString();
+
+            var reachProblem = await ClassifyAndPinHostAsync(origin.Host, origin.Port, origin.IsHttps, caller, org, destinations, resolver, floor, now, approved, d => newDest = d, a => audit = a, ct);
+            if (reachProblem is not null) return (reachProblem, null);
+        }
+
+        var earlier = await store.FindByLabelAsync(org, new PersonId(caller.Id), normalized, ct);
+        var candidate = store.PrepareUpsert(
+            org,
+            new PersonId(caller.Id),
+            label.Trim(),
+            kind,
+            input.AccountAddress,
+            canonicalEndpoint,
+            input.UseTls,
+            canonicalSmtp,
+            input.SmtpUseTls,
+            input.DefaultCalendarId,
+            payload,
+            earlier,
+            now);
+
+        using (var session = factory.CreateSession(candidate.Account, payload, approved))
+        {
+            var verify = session.Mail is not null
+                ? await session.Mail.VerifyAsync(ct)
+                : await session.Calendar!.VerifyAsync(ct);
+            if (!verify.Ok)
+                return (Refusals.BadRequest(verify.Error ?? "Could not verify the mail/calendar credentials."), null);
+        }
+
+        return (WolverineContinue.NoProblems, new PutMailCalPlan(candidate, newDest, audit));
+    }
+
+    [WolverinePut("/api/me/mail-calendar/{label}")]
+    public static (MailCalAccountView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
+        MailCalAccountInput input,
+        [NotBody] PutMailCalPlan plan) =>
+        (
+            MailCalAccountView.Of(plan.Upsert.Account),
+            plan.Upsert.ToOp(),
+            plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
+        );
+
+    private static async Task<ProblemDetails?> ClassifyAndPinHostAsync(
+        string host,
+        int port,
+        bool isHttps,
+        Person caller,
+        OrgId org,
+        InternalDestinations destinations,
+        IHostResolver resolver,
+        GuardFloor floor,
+        DateTimeOffset now,
+        List<ApprovedDestination> approved,
+        Action<InternalDestination> setDest,
+        Action<DestinationAudit> setAudit,
+        CancellationToken ct)
+    {
+        if (await destinations.FindAsync(org, host, port, ct) is { Addresses.Count: > 0 } existing)
+        {
+            approved.Add(ApprovedDestination.Of(existing));
+            return null;
+        }
+
+        IPAddress[] addresses;
+        if (IPAddress.TryParse(host, out var literal))
+        {
+            addresses = [literal];
+        }
+        else
+        {
+            try { addresses = await resolver.ResolveAsync(host, ct); }
+            catch (SocketException) { addresses = []; }
+        }
+
+        switch (Reach.Classify(isHttps, addresses, floor))
+        {
+            case ReachVerdict.Public:
+                return null;
+            case ReachVerdict.Refused refused:
+                return Refusals.BadRequest(Reach.Says(refused.Why, host, port));
+            case ReachVerdict.Internal internalReach:
+                if (caller.Role != OrgRole.Admin)
+                {
+                    return new ProblemDetails
+                    {
+                        Status = StatusCodes.Status403Forbidden,
+                        Title = PutServiceConnectionEndpoint.AdminRequiredForLocalNetwork,
+                    };
+                }
+                var dest = InternalDestination.Of(caller.OrgId, host, port, internalReach, caller.Id, now);
+                var audit = DestinationAudit.Of(caller.OrgId, DestinationAuditKind.Allowed, caller.Id, dest.Host, dest.Port, now);
+                setDest(dest);
+                setAudit(audit);
+                approved.Add(ApprovedDestination.Of(dest));
+                return null;
+            default:
+                return null;
+        }
+    }
+}
+
+public static class DeleteMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
+        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverineDelete("/api/me/mail-calendar/{id}"), EmptyResponse]
+    public static IMartenOp Delete([NotBody] MailCalAccount account) => MailCalAccountStore.DeleteOp(account);
+}
+
+public static class CheckMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?, MailCalSecretPayload?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
+        if (account is null) return (Refusals.NotFound(), null, null);
+        var secret = await store.OpenSecretAsync(account, ct);
+        if (secret is null) return (Refusals.BadRequest("Credentials could not be opened."), null, null);
+        return (WolverineContinue.NoProblems, account, secret);
+    }
+
+    [WolverinePost("/api/me/mail-calendar/{id}/check")]
+    public static async Task<MailCalCheckView> PostAsync(
+        [NotBody] MailCalAccount account,
+        [NotBody] MailCalSecretPayload secret,
+        MailCalProviderFactory factory,
+        CancellationToken ct)
+    {
+        using var session = await factory.OpenAsync(account, secret, ct);
+        var result = session.Mail is not null
+            ? await session.Mail.VerifyAsync(ct)
+            : await session.Calendar!.VerifyAsync(ct);
+        return new MailCalCheckView(result.Ok, result.AccountDisplay, result.Error);
+    }
+}
+
+public static class NotifyMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
+        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverinePost("/api/me/mail-calendar/{id}/notify")]
+    public static (MailCalNotifyAccepted, OutgoingMessages) Post(
+        [NotBody] MailCalAccount account,
+        TimeProvider clock) =>
+        (
+            new MailCalNotifyAccepted(account.Id),
+            [new MailCalAccountActivity(account.OrgId, account.Owner, account.Id, clock.GetUtcNow())]
+        );
+}

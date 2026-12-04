@@ -1,0 +1,209 @@
+using System.Globalization;
+using System.Text;
+using JasperFx;
+using JasperFx.Events;
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Messages;
+using Meshstead.Rooms;
+using Meshstead.Subagents;
+using Meshstead.Tools;
+using Meshstead.Turns;
+using Microsoft.Extensions.Logging;
+using Wolverine;
+using Wolverine.ErrorHandling;
+using Wolverine.Runtime.Handlers;
+
+namespace Meshstead.Agent.Subagents;
+
+public sealed record LoadedSubagentCompletion(
+    SubagentRun Run,
+    SubagentRun? ParentRun = null,
+    Room? Room = null,
+    string? TargetAgentName = null,
+    IEventStream<ConversationThread>? ThreadStream = null);
+
+/// <summary>
+/// Durable completion injection for finished subagent runs using Wolverine's transactional outbox:
+/// - If spawned from another subagent (<see cref="SubagentRun.ParentSubagentRunId"/>), injects the result
+///   back into the parent subagent and resumes it atomically.
+/// - If spawned from a root conversation turn, appends an <see cref="AuthorKind.Subagent"/> message into the
+///   parent thread and queues a <see cref="RunTurn"/> for the parent agent atomically.
+/// </summary>
+public static class SubagentRunCompletedHandler
+{
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>().RetryTimes(3);
+
+    public static async Task<LoadedSubagentCompletion?> LoadAsync(
+        SubagentRunCompleted cmd,
+        IDocumentSession session,
+        CancellationToken ct)
+    {
+        var run = await session.LoadAsync<SubagentRun>(cmd.RunId, ct);
+        if (run is null || run.CompletionInjected)
+            return null;
+
+        if (run.ParentSubagentRunId is { } parentSubId)
+        {
+            var parent = await session.LoadAsync<SubagentRun>(parentSubId, ct);
+            return new LoadedSubagentCompletion(run, ParentRun: parent);
+        }
+
+        var room = await session.LoadAsync<Room>(run.RoomId, ct);
+        if (room is null || room.OrgId != run.OrgId || room.Archived || room.Gone)
+            return null;
+        if (!room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
+            return null;
+
+        var parentAgent = await session.LoadAsync<AgentDefinition>(run.ParentAgentId, ct);
+        if (parentAgent is null || parentAgent.OrgId != run.OrgId)
+            return null;
+
+        var targetAgent = run.TargetAgentId == run.ParentAgentId
+            ? parentAgent
+            : await session.LoadAsync<AgentDefinition>(run.TargetAgentId, ct);
+
+        var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(run.ParentThreadId, ct);
+        if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
+            return null;
+
+        return new LoadedSubagentCompletion(
+            run,
+            Room: room,
+            TargetAgentName: targetAgent?.DisplayName ?? run.TargetAgentId,
+            ThreadStream: stream);
+    }
+
+    public static HandlerContinuation Validate(LoadedSubagentCompletion? loaded) =>
+        loaded is null ? HandlerContinuation.Stop : HandlerContinuation.Continue;
+
+    public static OutgoingMessages Handle(
+        SubagentRunCompleted cmd,
+        LoadedSubagentCompletion loaded,
+        IDocumentSession session,
+        TimeProvider clock,
+        ILogger<SubagentRunCompleted> logger)
+    {
+        var run = loaded.Run;
+        if (run.ParentSubagentRunId is not null)
+            return InjectIntoParentSubagent(run, loaded.ParentRun, session, logger);
+
+        return InjectIntoParentThread(run, loaded.Room!, loaded.TargetAgentName!, loaded.ThreadStream!, session, clock, logger);
+    }
+
+    private static OutgoingMessages InjectIntoParentSubagent(
+        SubagentRun child,
+        SubagentRun? parent,
+        IDocumentSession session,
+        ILogger logger)
+    {
+        if (parent is null || parent.Status is SubagentStatus.Completed or SubagentStatus.Failed or SubagentStatus.Cancelled)
+        {
+            child.CompletionInjected = true;
+            session.Store(child);
+            return [];
+        }
+
+        var summary = FormatSubagentBody(child);
+        if (!string.IsNullOrWhiteSpace(child.ParentSubagentCallId))
+        {
+            var call = parent.Steps.SelectMany(s => s.Calls).LastOrDefault(c => c.CallId == child.ParentSubagentCallId);
+            if (call is not null)
+            {
+                call.Content = summary;
+                call.Outcome = child.Status == SubagentStatus.Completed ? ToolOutcome.Succeeded : ToolOutcome.Failed;
+            }
+        }
+
+        parent.PendingChildRunIds.RemoveAll(id => id == child.Id);
+        child.CompletionInjected = true;
+        session.Store(child);
+
+        var outgoing = new OutgoingMessages();
+        if (parent.PendingChildRunIds.Count == 0 && parent.Status == SubagentStatus.WaitingOnChild)
+        {
+            parent.Status = SubagentStatus.Running;
+            outgoing.Add(new RunSubagentStep(parent.Id, parent.Step + 1));
+        }
+        session.Store(parent);
+        logger.LogInformation("Injected child subagent {ChildId} completion into parent subagent {ParentId}.", child.Id, parent.Id);
+        return outgoing;
+    }
+
+    private static OutgoingMessages InjectIntoParentThread(
+        SubagentRun run,
+        Room room,
+        string targetName,
+        IEventStream<ConversationThread> stream,
+        IDocumentSession session,
+        TimeProvider clock,
+        ILogger logger)
+    {
+        var thread = stream.Aggregate!;
+        var now = clock.GetUtcNow();
+        var messageId = Guid.NewGuid();
+        var taskSummary = run.TaskPrompt.Length <= 120 ? run.TaskPrompt : run.TaskPrompt[..120] + "...";
+        var post = new SubagentPost(
+            run.Id,
+            run.TargetAgentId,
+            targetName,
+            run.Status.ToString(),
+            run.Depth,
+            run.Step,
+            taskSummary,
+            run.SpeakerId);
+
+        var text = FormatSubagentBody(run);
+
+        stream.AppendOne(new MessagePosted(
+            messageId,
+            run.ParentThreadId,
+            room.Id,
+            room.OrgId,
+            AuthorKind.Subagent,
+            run.Id.ToString("N"),
+            text,
+            Scope.Room(new RoomId(room.Id)).ToString(),
+            now,
+            TurnId: null,
+            OffRecord: thread.OffRecord,
+            Subagent: post));
+
+        var turnId = TurnIds.ForTrigger(messageId, run.ParentAgentId).Value;
+        stream.AppendOne(new TurnQueued(turnId, run.ParentAgentId, messageId, TurnMode.Required));
+
+        run.CompletionInjected = true;
+        session.Store(run);
+
+        logger.LogInformation("Subagent run {RunId} ({Status}, {Steps} steps) injected completion into thread {ThreadId}.",
+            run.Id, run.Status, run.Step, run.ParentThreadId);
+
+        return
+        [
+            new BroadcastMessage(messageId, run.ParentThreadId),
+            new RunTurn(run.ParentThreadId, messageId, run.ParentAgentId, TurnMode.Required, NamedPlainly: false),
+            new SettleCheckpoint(run.ParentThreadId, run.Id),
+        ];
+    }
+
+    public static string FormatSubagentBody(SubagentRun run)
+    {
+        var sb = new StringBuilder();
+        sb.Append(CultureInfo.InvariantCulture,
+            $"Subagent task {run.Id} ({run.TargetAgentId}, depth {run.Depth}/{run.MaxDepth}, {run.Step}/{run.MaxSteps} steps) finished with status {run.Status}.");
+
+        var body = run.Status == SubagentStatus.Completed
+            ? run.ResultSummary
+            : run.FailureReason ?? run.ResultSummary;
+
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            var trimmed = body.Length <= SubagentDelegationPolicy.MaxResultChars
+                ? body
+                : body[..SubagentDelegationPolicy.MaxResultChars] + "\n[truncated]";
+            sb.Append("\n\n").Append(trimmed);
+        }
+        return sb.ToString();
+    }
+}

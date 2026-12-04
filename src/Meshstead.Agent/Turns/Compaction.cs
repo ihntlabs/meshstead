@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Meshstead.Artifacts;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -28,6 +29,27 @@ public sealed class CompactionSettings
 
     /// <summary>The model that writes summaries; null means the agent's own.</summary>
     public string? Model { get; set; }
+
+    /// <summary>Whether to prune old tool outputs without an LLM call before triggering full conversation compaction.</summary>
+    public bool PruneOldToolOutputs { get; set; } = true;
+
+    /// <summary>The share of the context window a prompt may fill before stale old tool outputs are pruned without an LLM call.</summary>
+    public double PruneThreshold { get; set; } = 0.50;
+
+    /// <summary>The number of most recent tool-call steps whose tool outputs are kept intact when pruning.</summary>
+    public int PruneKeepRecentSteps { get; set; } = 4;
+
+    /// <summary>Minimum character length a tool output must reach before zero-LLM pruning replaces it.</summary>
+    public int PruneMinOutputChars { get; set; } = 400;
+
+    /// <summary>Whether to fold large MCP tool catalogs behind the <c>tool_search</c> discovery tool.</summary>
+    public bool EnableMcpToolFolding { get; set; } = true;
+
+    /// <summary>Minimum number of ticked MCP tools that triggers <c>tool_search</c> folding.</summary>
+    public int McpFoldMinTools { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultMinToolsToFold;
+
+    /// <summary>Share of the context window (in estimated chars) above which MCP tool schemas fold behind <c>tool_search</c>.</summary>
+    public double McpFoldContextShare { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultContextShareThreshold;
 }
 
 /// <summary>The arithmetic of when to compact.</summary>
@@ -42,6 +64,19 @@ public static class CompactionPolicy
     /// </summary>
     public static bool ShouldCompact(long? lastInputTokens, int addedTokens, int window, double threshold) =>
         (lastInputTokens ?? 0) + addedTokens >= window * threshold;
+
+    /// <summary>
+    /// True when zero-LLM old-tool-output pruning should run before deciding whether full LLM compaction is needed.
+    /// </summary>
+    public static bool ShouldPrune(long? lastInputTokens, int addedTokens, int promptTokens, int window, CompactionSettings settings)
+    {
+        if (!settings.PruneOldToolOutputs) return false;
+        var trigger = settings.PruneThreshold > 0 && settings.PruneThreshold < settings.Threshold
+            ? settings.PruneThreshold
+            : settings.Threshold;
+        return ShouldCompact(null, promptTokens, window, trigger)
+            || (lastInputTokens is { } last && ShouldCompact(last, addedTokens, window, trigger));
+    }
 
     /// <summary>
     /// What a summary call may use within the summarizer's <paramref name="window"/>. The summary gets
@@ -128,30 +163,56 @@ public static class CompactionInput
     {
         var version = Versions(woven);
         return woven.Select(e => new PromptItem(version(e), Tokens(e),
-            e.Message is { AuthorKind: AuthorKind.Person } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
+            e.Message is { AuthorKind: AuthorKind.Person or AuthorKind.Process or AuthorKind.Subagent } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
     }
 
-    /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
+    /// <summary>A rough size of one entry: its text, attachments, and for a step every call's arguments and result.</summary>
     public static int Tokens(PromptEntry entry)
     {
-        if (entry.Message is { } m) return CompactionPolicy.Estimate(m.Text) + 4; // and the "[Name] " in front
+        if (entry.Message is { } m)
+        {
+            var baseTokens = CompactionPolicy.Estimate(m.Text) + 4; // and the "[Name] " in front
+            if (m.Attachments is { Count: > 0 } atts)
+                baseTokens += atts.Sum(EstimateAttachmentTokens);
+            return baseTokens;
+        }
         var step = entry.Step!;
         // Reasoning is only ever on the turn being decided's own steps (MartenConversationReader), so it is counted only there.
         return CompactionPolicy.Estimate(step.Text ?? "") + CompactionPolicy.Estimate(step.Reasoning ?? "")
             + step.Calls.Sum(c => CompactionPolicy.Estimate(c.Tool) + CompactionPolicy.Estimate(c.ArgumentsJson) + CompactionPolicy.Estimate(c.Content ?? "") + 8);
     }
 
-    /// <summary>A rough size of a whole prompt: every text, every call's arguments and every result.</summary>
+    /// <summary>A rough size of a whole prompt: every text, attachment, call's arguments and result.</summary>
     public static int Tokens(IEnumerable<ChatMessage> prompt) =>
         prompt.SelectMany(m => m.Contents).Sum(c => c switch
         {
             TextContent t => CompactionPolicy.Estimate(t.Text),
             TextReasoningContent r => CompactionPolicy.Estimate(r.Text),
+            DataContent d => EstimateDataContentTokens(d),
             FunctionCallContent call => CompactionPolicy.Estimate(call.Name) + CompactionPolicy.Estimate(
                 System.Text.Json.JsonSerializer.Serialize(call.Arguments ?? new Dictionary<string, object?>(), AIJsonUtilities.DefaultOptions)),
             FunctionResultContent result => CompactionPolicy.Estimate(result.Result?.ToString() ?? ""),
             _ => 0,
         });
+
+    private static int EstimateAttachmentTokens(MessageAttachment att) => att.Kind switch
+    {
+        AttachmentKind.Image => 1_000,
+        AttachmentKind.Audio => (int)Math.Clamp(att.Size / 200, 256, 8_000),
+        _ when ChatAttachmentPolicy.IsText(att.MediaType) => (int)Math.Clamp(att.Size / 4, 16, 8_000),
+        _ => (int)Math.Clamp(att.Size / 400, 256, 4_000),
+    };
+
+    private static int EstimateDataContentTokens(DataContent data)
+    {
+        var bytes = !data.Data.IsEmpty ? data.Data.Length : !data.Base64Data.IsEmpty ? (data.Base64Data.Length * 3L) / 4L : 0L;
+        var media = ChatAttachmentPolicy.NormalizeDeclaredMime(data.MediaType) ?? "";
+        if (ChatAttachmentPolicy.IsImage(media)) return 1_000;
+        if (ChatAttachmentPolicy.IsAudio(media)) return (int)Math.Clamp(bytes / 200, 256, 8_000);
+        if (media.StartsWith("text/", StringComparison.Ordinal) || media is "application/json" or "application/xml")
+            return (int)Math.Clamp(bytes / 4, 16, 8_000);
+        return (int)Math.Clamp(bytes / 400, 256, 4_000);
+    }
 
     /// <summary>
     /// What was added to the prompt since <paramref name="agent"/>'s last model call: everything from its newest reply
@@ -192,8 +253,14 @@ public static class CompactionInput
             {
                 // A job's message that is not the speaker's own instruction is outside content: like a tool's result, the
                 // summarizer never reads it. With no speaker, no trigger is anyone's instruction.
-                var outside = m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who));
-                lines.Add($"[{author(m)}] {(outside ? SummaryPrompt.ClearedOutput : m.Text)}");
+                var outside = (m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who)))
+                    || m.AuthorKind is AuthorKind.Process or AuthorKind.Subagent;
+                var text = outside ? SummaryPrompt.ClearedOutput : m.Text;
+                var attSuffix = !outside && m.Attachments is { Count: > 0 }
+                    ? (string.IsNullOrEmpty(text) ? "" : " ") + string.Join(" ", m.Attachments.Select(a =>
+                        $"[Attached: {PromptBuilder.OneLine(a.FileName)} ({a.MediaType}, {FileSizes.Text(a.Size)})]"))
+                    : "";
+                lines.Add($"[{author(m)}] {text}{attSuffix}");
                 continue;
             }
             var step = shown[entry.Step!];

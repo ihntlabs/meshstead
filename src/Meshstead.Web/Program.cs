@@ -90,6 +90,8 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
+var subagentSettings = TurnConfiguration.ReadSubagents(builder.Configuration);
+builder.Services.AddSingleton(subagentSettings);
 builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
 builder.Services.AddSingleton(TurnConfiguration.ReadMemoryLearning(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();
@@ -102,6 +104,12 @@ artifactSettings.Root = artifactSection.GetValue<string?>("Root") is { Length: >
 artifactSettings.MaxFileBytes = artifactSection.GetValue("MaxFileBytes", artifactSettings.MaxFileBytes);
 artifactSettings.MaxFilesPerTurn = artifactSection.GetValue("MaxFilesPerTurn", artifactSettings.MaxFilesPerTurn);
 artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", artifactSettings.MaxThreadBytes);
+artifactSettings.MaxUploadBytes = artifactSection["MaxUploadBytes"] is { Length: > 0 }
+    ? artifactSection.GetValue("MaxUploadBytes", artifactSettings.MaxUploadBytes)
+    : Math.Min(artifactSettings.MaxUploadBytes, artifactSettings.MaxFileBytes);
+artifactSettings.MaxAttachmentsPerMessage = artifactSection.GetValue("MaxAttachmentsPerMessage", artifactSettings.MaxAttachmentsPerMessage);
+artifactSettings.MaxPromptAttachmentBytes = artifactSection.GetValue("MaxPromptAttachmentBytes", artifactSettings.MaxPromptAttachmentBytes);
+artifactSettings.MaxPromptAttachments = artifactSection.GetValue("MaxPromptAttachments", artifactSettings.MaxPromptAttachments);
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
 builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
@@ -132,6 +140,13 @@ builder.Services.AddSingleton(_ =>
         MaxInputChars = s.GetValue("MaxInputChars", defaults.MaxInputChars),
         Provider = s.GetValue<string?>("Provider"),
         Model = s.GetValue<string?>("Model"),
+        PruneOldToolOutputs = s.GetValue("PruneOldToolOutputs", defaults.PruneOldToolOutputs),
+        PruneThreshold = s.GetValue("PruneThreshold", defaults.PruneThreshold),
+        PruneKeepRecentSteps = s.GetValue("PruneKeepRecentSteps", defaults.PruneKeepRecentSteps),
+        PruneMinOutputChars = s.GetValue("PruneMinOutputChars", defaults.PruneMinOutputChars),
+        EnableMcpToolFolding = s.GetValue("EnableMcpToolFolding", defaults.EnableMcpToolFolding),
+        McpFoldMinTools = s.GetValue("McpFoldMinTools", defaults.McpFoldMinTools),
+        McpFoldContextShare = s.GetValue("McpFoldContextShare", defaults.McpFoldContextShare),
     };
 });
 // What overflow errors taught about models' windows; kept until restart.
@@ -272,6 +287,8 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug);
+        opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex, a => a.OrgId, a => a.Owner, a => a.NormalizedLabel);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
@@ -301,6 +318,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ToolRun>();
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
+        // User-uploaded multimodal chat attachments: indexed by thread and message, version-checked so claims cannot race.
+        opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).UseOptimisticConcurrency(true);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
         opts.Schema.For<Artifact>();
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and
@@ -355,6 +374,21 @@ builder.Services.AddMarten(sp =>
         // A person's jobs failing for a reason not their own (JobFailures): one row per owner and cause, every write version-checked, so
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
+        opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Subagents.SubagentRun>()
+            .Index(r => r.ParentThreadId)
+            .Index(r => r.ParentTurnId)
+            .Index(r => r.ParentSubagentRunId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkBoard>()
+            .Index(b => b.OrgId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.LiveNameKey)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkCard>()
+            .Index(c => c.OrgId)
+            .Index(c => c.BoardId)
+            .Index(c => new { c.BoardId, c.Column })
+            .UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)
@@ -404,6 +438,7 @@ builder.Host.UseWolverine(opts =>
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunArrivalCheck)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
@@ -444,6 +479,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
     // A run's check is not an IJobMessage (that would route it to the jobs queue too), so its job id is audited by name.
     opts.Policies.ForMessagesOfType<RunCheck>().Audit(x => x.JobId);
+    opts.Policies.ForMessagesOfType<RunArrivalCheck>().Audit(x => x.JobId);
     // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
     opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning
@@ -455,6 +491,11 @@ builder.Host.UseWolverine(opts =>
     opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
     // Measuring a turn's files is a sandbox call too, and must not hold up its thread's partition.
     opts.PublishMessage<SettleCheckpoint>().ToLocalQueue("tools");
+    opts.PublishMessage<CheckBackgroundProcess>().ToLocalQueue("tools");
+    opts.PublishMessage<StartSubagentRun>().ToLocalQueue("subagents");
+    opts.PublishMessage<RunSubagentStep>().ToLocalQueue("subagents");
+    opts.LocalQueue("subagents").UseDurableInbox().MaximumParallelMessages(8);
+    opts.Policies.Add(new StepTimeoutPolicy((int)(subagentSettings.Timeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunSubagentStep)));
     // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.
     opts.PublishMessage<ReviewSkills>().ToLocalQueue(SkillReviewSettings.Queue);
     opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
@@ -496,6 +537,8 @@ builder.Host.UseWolverine(opts =>
     // survives a restart. Its answer (CheckDone, an IJobMessage) goes to "jobs" by the rule above. Checked on the live runtime by
     // JobCheckTests.a_check_runs_on_its_own_queue_and_its_answer_on_the_jobs_queue.
     opts.PublishMessage<RunCheck>().ToLocalQueue(JobChecks.Queue);
+    opts.PublishMessage<RunArrivalCheck>().ToLocalQueue(JobChecks.Queue);
+    opts.PublishMessage<MailCalAccountActivity>().ToLocalQueue(JobRuns.Queue);
     opts.LocalQueue(JobChecks.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // Turning workspace network off cuts every open relay of the org (E1-8): the message is sent in the commit that stores the switch, and
     // runs on its own durable queue, so a cut waits behind no tool call on "tools" and no command on the long queue. Checked on the live
@@ -615,6 +658,14 @@ app.Use(async (context, next) =>
             context.Request.Method, context.Request.Path);
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "An MCP server with this slug was saved at the same moment.")
+            .ExecuteAsync(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Boards.BoardStore.UniqueBoardIndex))
+    {
+        app.Logger.LogInformation("Two writes raced for a work board name; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A board with this name was created at the same moment.")
             .ExecuteAsync(context);
     }
 });

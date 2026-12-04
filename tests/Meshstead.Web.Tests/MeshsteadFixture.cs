@@ -179,6 +179,8 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     GitHubApi.Fallback = Ha.TransportOver(sp.GetRequiredService<GuardFloor>()).Create;
                     return GitHubApi;
                 });
+                services.AddSingleton<Meshstead.MailCalendar.IMailCalTransport>(sp =>
+                    new TestMailCalTransport(Ha.TransportOver(sp.GetRequiredService<GuardFloor>()), Ha.Resolver, sp.GetRequiredService<GuardFloor>()));
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
                 services.AddSingleton<ISandboxClient>(Sandbox);
@@ -285,14 +287,30 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         artifacts.MaxFileBytes = artifactDefaults.MaxFileBytes;
         artifacts.MaxFilesPerTurn = artifactDefaults.MaxFilesPerTurn;
         artifacts.MaxThreadBytes = artifactDefaults.MaxThreadBytes;
+        artifacts.MaxUploadBytes = artifactDefaults.MaxUploadBytes;
+        artifacts.MaxAttachmentsPerMessage = artifactDefaults.MaxAttachmentsPerMessage;
+        artifacts.MaxPromptAttachmentBytes = artifactDefaults.MaxPromptAttachmentBytes;
+        artifacts.MaxPromptAttachments = artifactDefaults.MaxPromptAttachments;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;
         // One attempt per provider call unless a test asks for retries, so failure tests see one failure.
         turns.RetryDelays = [];
-        turns.MaxSteps = new TurnSettings().MaxSteps;
+        var turnDefaults = new TurnSettings();
+        turns.MaxSteps = turnDefaults.MaxSteps;
+        turns.MaxTurnDuration = turnDefaults.MaxTurnDuration;
+        turns.MaxTurnTokens = turnDefaults.MaxTurnTokens;
+        turns.DoomLoopNudgeThreshold = turnDefaults.DoomLoopNudgeThreshold;
+        turns.DoomLoopBreakThreshold = turnDefaults.DoomLoopBreakThreshold;
         turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         turns.ApprovalLifetime = TurnSettings.DefaultApprovalLifetime;
+        var subagents = Host.Services.GetRequiredService<Meshstead.Subagents.SubagentSettings>();
+        var subagentDefaults = new Meshstead.Subagents.SubagentSettings();
+        subagents.MaxDepth = subagentDefaults.MaxDepth;
+        subagents.DefaultSteps = subagentDefaults.DefaultSteps;
+        subagents.MaxSteps = subagentDefaults.MaxSteps;
+        subagents.MaxConcurrentPerTurn = subagentDefaults.MaxConcurrentPerTurn;
+        subagents.Timeout = subagentDefaults.Timeout;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;
@@ -306,6 +324,13 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         compaction.MaxInputChars = defaults.MaxInputChars;
         compaction.Provider = defaults.Provider;
         compaction.Model = defaults.Model;
+        compaction.PruneOldToolOutputs = defaults.PruneOldToolOutputs;
+        compaction.PruneThreshold = defaults.PruneThreshold;
+        compaction.PruneKeepRecentSteps = defaults.PruneKeepRecentSteps;
+        compaction.PruneMinOutputChars = defaults.PruneMinOutputChars;
+        compaction.EnableMcpToolFolding = defaults.EnableMcpToolFolding;
+        compaction.McpFoldMinTools = defaults.McpFoldMinTools;
+        compaction.McpFoldContextShare = defaults.McpFoldContextShare;
         // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
         Host.Services.GetRequiredService<ContextWindows>().Clear();
         // A backstop, not the isolation: SettleHeldWorkAsync waits for the work a test left running. Anything it cannot
@@ -355,5 +380,26 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         if (Directory.Exists(ArtifactsRoot)) Directory.Delete(ArtifactsRoot, recursive: true);
         if (Directory.Exists(KeyDir)) Directory.Delete(KeyDir, recursive: true);
         if (_container is not null) await _container.DisposeAsync();
+    }
+
+    private sealed class TestMailCalTransport(
+        Meshstead.Connections.IConnectionTransport httpTransport,
+        IHostResolver resolver,
+        GuardFloor floor) : Meshstead.MailCalendar.IMailCalTransport
+    {
+        private readonly Meshstead.MailCalendar.GuardedMailCalTransport _tcp = new(resolver, floor);
+
+        public HttpClient CreateHttpClient(IReadOnlyList<ApprovedDestination> destinations) =>
+            new(httpTransport.Create(destinations), disposeHandler: true)
+            {
+                Timeout = Meshstead.Connections.ConnectionAccess.Timeout,
+                MaxResponseContentBufferSize = Meshstead.Connections.ConnectionAccess.MaxResponseBytes,
+            };
+
+        public Task<Stream> ConnectTcpAsync(string host, int port, bool useTls, IReadOnlyList<ApprovedDestination> destinations, CancellationToken ct) =>
+            _tcp.ConnectTcpAsync(host, port, useTls, destinations, ct);
+
+        public Task<Stream> UpgradeToTlsAsync(Stream plainStream, string targetHost, CancellationToken ct) =>
+            _tcp.UpgradeToTlsAsync(plainStream, targetHost, ct);
     }
 }

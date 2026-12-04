@@ -181,7 +181,7 @@ public sealed class ConversationThread
     public void Apply(MessagePosted e)
     {
         if (e.OffRecord) FirstOffRecordAt ??= e.At;
-        if (e.AuthorKind == AuthorKind.Job) return;
+        if (e.AuthorKind is AuthorKind.Job or AuthorKind.Process or AuthorKind.Subagent) return;
         if (e.AuthorKind == AuthorKind.Person)
         {
             foreach (var engagement in Engaged.Values) engagement.PeopleMessagesSince++;

@@ -41,7 +41,7 @@ const unreadSkills = computed(() => (unread.data.value ?? []).reduce((sum, u) =>
       >
         <component :is="link.icon" class="size-4 opacity-75 transition-transform group-hover/link:scale-110" />
         {{ link.label }}
-        <span v-if="link.to === '/settings/skills' && unreadSkills > 0" data-unread-skills class="ml-auto rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground" :aria-label="`${unreadSkills} new`">{{ unreadSkills }}</span>
+        <span v-if="link.to === '/settings/memory' && unreadSkills > 0" data-unread-skills class="ml-auto rounded-full bg-primary px-2 text-xs font-semibold text-primary-foreground" :aria-label="`${unreadSkills} new`">{{ unreadSkills }}</span>
       </RouterLink>
       <template v-if="session.me?.role === 'Admin'">
         <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{{ orgHeading }}</div>

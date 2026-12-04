@@ -316,6 +316,8 @@ public sealed partial class SessionSearchTool : ITool
             AuthorKind.Agent when agents.TryGetValue(msg.AuthorId, out var aName) => aName,
             AuthorKind.Agent => msg.AuthorId,
             AuthorKind.Job => JobPosts.Label(msg.Job),
+            AuthorKind.Process => ProcessPosts.Label(msg.Process),
+            AuthorKind.Subagent => SubagentPosts.Label(msg.Subagent),
             _ => "Someone",
         };
     }

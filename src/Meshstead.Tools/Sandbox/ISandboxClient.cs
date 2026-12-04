@@ -136,4 +136,25 @@ public interface ISandboxClient
     /// <summary>Opens a bidirectional byte stream into an already-running workspace machine's loopback TCP port.</summary>
     Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct) =>
         Task.FromException<Stream>(new SandboxUnavailableException("Live preview is not available."));
+
+    Task<EditFileResult> EditFileAsync(string workspace, string path, EditFileRequest request, CancellationToken ct) =>
+        Task.FromException<EditFileResult>(new SandboxUnavailableException("File editing is not available."));
+
+    Task<SearchFilesResult> SearchFilesAsync(string workspace, SearchFilesRequest request, CancellationToken ct) =>
+        Task.FromException<SearchFilesResult>(new SandboxUnavailableException("Workspace search is not available."));
+
+    Task<StartProcessResult> StartProcessAsync(string workspace, StartProcessRequest request, CancellationToken ct) =>
+        Task.FromException<StartProcessResult>(new SandboxUnavailableException("Background processes are not available."));
+
+    Task<ProcessListResult> ListProcessesAsync(string workspace, CancellationToken ct) =>
+        Task.FromException<ProcessListResult>(new SandboxUnavailableException("Background processes are not available."));
+
+    Task<ProcessLogsResult?> GetProcessAsync(string workspace, string id, int tailLines, CancellationToken ct) =>
+        Task.FromException<ProcessLogsResult?>(new SandboxUnavailableException("Background processes are not available."));
+
+    Task<bool> SendProcessInputAsync(string workspace, string id, ProcessInputRequest request, CancellationToken ct) =>
+        Task.FromException<bool>(new SandboxUnavailableException("Background processes are not available."));
+
+    Task<BackgroundProcessInfo?> KillProcessAsync(string workspace, string id, CancellationToken ct) =>
+        Task.FromException<BackgroundProcessInfo?>(new SandboxUnavailableException("Background processes are not available."));
 }

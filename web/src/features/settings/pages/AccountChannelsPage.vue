@@ -1,0 +1,41 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import AdminPage from '@/features/admin/components/AdminPage.vue'
+import ChannelsAdminPage from '@/features/admin/pages/ChannelsAdminPage.vue'
+import { useSession } from '@/features/auth/store'
+import { useQueryTab } from '@/shared/lib/useQueryTab'
+import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
+import ChannelsPage from './ChannelsPage.vue'
+import NotificationsPage from './NotificationsPage.vue'
+import SignInSettingsPage from './SignInSettingsPage.vue'
+
+const session = useSession()
+const isAdmin = computed(() => session.me?.role === 'Admin')
+
+const tabs = computed<PageTab[]>(() => {
+  const base: PageTab[] = [
+    { id: 'sign-in', label: 'Sign-in' },
+    { id: 'notifications', label: 'Notifications' },
+    { id: 'channels', label: 'Channels' },
+  ]
+  if (isAdmin.value) base.push({ id: 'org-channels', label: 'Org bots' })
+  return base
+})
+
+const activeTab = useQueryTab(tabs)
+const wide = computed(() => activeTab.value === 'channels' || activeTab.value === 'org-channels')
+</script>
+
+<template>
+  <AdminPage
+    :wide="wide"
+    title="Account & Channels"
+    description="Manage how you sign in, browser push notifications, and messaging channels like Telegram."
+  >
+    <PageTabs v-model="activeTab" :tabs="tabs" label="Account & Channels sections" />
+    <NotificationsPage v-if="activeTab === 'notifications'" />
+    <ChannelsPage v-else-if="activeTab === 'channels'" />
+    <ChannelsAdminPage v-else-if="isAdmin && activeTab === 'org-channels'" />
+    <SignInSettingsPage v-else />
+  </AdminPage>
+</template>

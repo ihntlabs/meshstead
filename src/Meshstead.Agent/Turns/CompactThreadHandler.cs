@@ -245,6 +245,8 @@ public static class CompactThreadHandler
         {
             AuthorKind.Person => Guid.TryParse(m.AuthorId, out var id) && names.TryGetValue(new PersonId(id), out var person) ? person : "Someone",
             AuthorKind.Job => PromptBuilder.OneLine(JobPosts.Label(m.Job)),
+            AuthorKind.Process => PromptBuilder.OneLine(ProcessPosts.Label(m.Process)),
+            AuthorKind.Subagent => PromptBuilder.OneLine(SubagentPosts.Label(m.Subagent)),
             _ => agentNames.TryGetValue(m.AuthorId, out var other) ? other : m.AuthorId,
         };
 

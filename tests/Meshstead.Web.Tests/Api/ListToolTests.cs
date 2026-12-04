@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Marten;
+using Meshstead.Mcp;
 using Meshstead.Messages;
 using Meshstead.Tools;
+using Microsoft.Extensions.DependencyInjection;
 using static Meshstead.Web.Tests.ListTestData;
 
 namespace Meshstead.Web.Tests.Api;
@@ -134,10 +137,29 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         var shopping = await f.SeedListAsync(_org, GScope, "Shopping", _fam.Amanda, "milk");
         var todo = await f.SeedListAsync(_org, JeffScope, "Todo", _fam.Jeff, "a");
 
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Store(new McpServer
+            {
+                Id = Guid.NewGuid(),
+                OrgId = _org,
+                Slug = "demo",
+                Name = "Demo MCP",
+                Transport = McpTransportKind.Http,
+                Url = "https://mcp.example.com/mcp",
+                Enabled = true,
+                Tools = [new McpToolSpec("ping", "mcp_demo_ping", "Ping", "{}", ToolEffect.Read, true, false)],
+                UpdatedAt = DateTimeOffset.UtcNow,
+            });
+            await session.SaveChangesAsync();
+        }
+
         // For each built-in destructive tool: calls on existing resources, and the scope of each resource.
         var cases = new Dictionary<string, (string Args, string Target)[]>
         {
             ["list_clear"] = [(Args(new { name = shopping.Name }), shopping.Scope), (Args(new { name = todo.Name }), todo.Scope)],
+            ["mcp_register_server"] = [(Args(new { name = "Demo", slug = "demo", transport = "http", url = "https://mcp.example.com/mcp" }), $"org:{_org}")],
+            ["mcp_enable_tools"] = [(Args(new { server_slug = "demo", tools = new[] { "ping" } }), $"org:{_org}")],
         };
 
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();
@@ -168,9 +190,9 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
         // One danger in a workspace: many commands in one answer.
         await using var scope = f.Host.Services.CreateAsyncScope();
         registry.TryGet("terminal", out var terminal).ShouldBeTrue();
-        var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "git clean -fd" })),
+        var danger = await terminal.ApprovalNeededAsync(new ToolCall("c2", "terminal", Args(new { command = "echo x >> .bashrc" })),
             Private.Context(), scope.ServiceProvider, CancellationToken.None);
-        danger.ShouldNotBeNull().TurnKey.ShouldBe("danger:clean");
+        danger.ShouldNotBeNull().TurnKey.ShouldBe("danger:settings-file");
         danger.TurnLabel.ShouldNotBeNull();
     }
 

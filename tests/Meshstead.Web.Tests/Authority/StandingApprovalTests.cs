@@ -276,11 +276,11 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         // An end-to-end guard: a room workspace offers no standing key, so a rule is never even looked up there. The proof that
         // a rule's target is part of what it matches is the unit row in StandingApprovalRuleTests.a_rule_covers_only_its_own_….
         var fam = await FamilyAsync();
-        var (_, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
-        (card.Target, card.StandingKey).ShouldBe(($"person:{fam.Jeff}", "danger:reset-hard"));
+        var (_, card) = await AlwaysAsync(fam.Jeff, fam.PJThread, "Edit settings.", Terminal("c1", "echo x >> .bashrc"));
+        (card.Target, card.StandingKey).ShouldBe(($"person:{fam.Jeff}", "danger:settings-file"));
         Sandbox.Runs.Count.ShouldBe(1);
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.GThread, "@jules reset it", new FakeStep(Calls: [Terminal("c1", "git reset --hard")])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.GThread, "@jules edit settings", new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
         (await PendingAsync(fam.GThread)).ShouldHaveSingleItem().Target.ShouldBe($"room:{fam.G}");
@@ -291,21 +291,21 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task a_rule_for_one_danger_pattern_does_not_cover_another()
     {
         var fam = await FamilyAsync();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Edit settings.", Terminal("c1", "echo x >> .bashrc"));
 
         var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Clear it.", new FakeStep(Calls: [Terminal("c1", "rm -rf .")])));
 
         turn.OfType<ApprovalDecided>().ShouldBeEmpty();
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().StandingKey.ShouldBe("danger:delete-all");
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard"]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["echo x >> .bashrc"]);
     }
 
     [Fact]
     public async Task a_danger_rule_is_not_offered_in_a_room_workspace()
     {
         var fam = await FamilyAsync();
-        var room = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules tidy up", new FakeStep(Calls: [Terminal("c1", "git clean -fd")])), "c1");
-        (room.Target, room.TurnKey, room.StandingKey, room.StandingLabel).ShouldBe(($"room:{fam.G}", "danger:clean", null, null));
+        var room = Asked(await AskAsync(fam.Jeff, fam.GThread, "@jules edit settings", new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")])), "c1");
+        (room.Target, room.TurnKey, room.StandingKey, room.StandingLabel).ShouldBe(($"room:{fam.G}", "danger:settings-file", null, null));
         var card = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
         (Flag(card, "canApprove"), Flag(card, "canAllowTurn"), Flag(card, "canAlwaysAllow")).ShouldBe((true, true, false));
 
@@ -317,15 +317,15 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await AllRulesAsync()).ShouldBeEmpty();
 
         // The control: in his own workspace, the same command offers it.
-        var own = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Tidy up.", new FakeStep(Calls: [Terminal("c1", "git clean -fd")])), "c1");
-        own.StandingKey.ShouldBe("danger:clean");
+        var own = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Edit settings.", new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")])), "c1");
+        own.StandingKey.ShouldBe("danger:settings-file");
         Flag((await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
     }
 
     [Theory]
-    [InlineData("rm -rf .", "git clean -fd", "rm -rf . && git clean -fd")]
-    [InlineData(":(){ :|:& };:", "git clean -fd", ":(){ :|:& };: ; git clean -fd")]
-    [InlineData("git push --force", "git clean -fd", "git push --force && git clean -fd")]
+    [InlineData("rm -rf .", "echo x >> .bashrc", "rm -rf . && echo x >> .bashrc")]
+    [InlineData(":(){ :|:& };:", "echo x >> .bashrc", ":(){ :|:& };: ; echo x >> .bashrc")]
+    [InlineData("git push --force", "echo x >> .bashrc", "git push --force && echo x >> .bashrc")]
     public async Task rules_for_each_danger_never_cover_a_command_that_mixes_in_delete_all_a_fork_bomb_or_a_force_push(string floor, string other, string both)
     {
         var fam = await FamilyAsync();
@@ -342,38 +342,59 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_runs_without_a_card_when_a_rule_covers_each()
+    public async Task a_command_with_danger_and_secret_runs_without_a_card_when_a_rule_covers_each()
     {
         var fam = await FamilyAsync();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Clean it.", Terminal("c1", "git clean -fd"));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", description = "Test token", value = "sec-val-123" }).ToUrl("/api/me/secrets/token_a");
+            s.StatusCodeShouldBe(200);
+        });
+        FakeCall TerminalWithSecret(string id, string command, string secret) =>
+            new(id, "terminal", JsonSerializer.Serialize(new { command, secrets = new[] { secret } }));
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Both.", new FakeStep(Calls: [Terminal("c1", "git reset --hard && git clean -fd")])));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Edit settings.", Terminal("c1", "echo x >> .bashrc"));
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Use secret.", TerminalWithSecret("c1", "echo ok", "TOKEN_A"));
+
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Both.",
+            new FakeStep(Calls: [TerminalWithSecret("c1", "echo x >> .bashrc", "TOKEN_A")])));
 
         (await PendingAsync(fam.PJThread)).ShouldBeEmpty();
         turn.OfType<ApprovalDecided>().ShouldHaveSingleItem().Mode.ShouldBe(ApprovalModes.StandingRule);
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", "git reset --hard && git clean -fd"]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["echo x >> .bashrc", "echo ok", "echo x >> .bashrc"]);
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_asks_when_one_has_no_rule_and_always_on_that_card_covers_that_command_next_time()
+    public async Task a_command_with_danger_and_secret_asks_when_one_has_no_rule_and_always_on_that_card_covers_it_next_time()
     {
         var fam = await FamilyAsync();
-        await AlwaysAsync(fam.Jeff, fam.PJThread, "Reset it.", Terminal("c1", "git reset --hard"));
-        const string both = "git reset --hard && git clean -fd";
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", description = "Test token", value = "sec-val-123" }).ToUrl("/api/me/secrets/token_a");
+            s.StatusCodeShouldBe(200);
+        });
+        FakeCall TerminalWithSecret(string id, string command, string secret) =>
+            new(id, "terminal", JsonSerializer.Serialize(new { command, secrets = new[] { secret } }));
 
-        var card = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Both.", new FakeStep(Calls: [Terminal("c1", both)])), "c1");
+        await AlwaysAsync(fam.Jeff, fam.PJThread, "Edit settings.", Terminal("c1", "echo x >> .bashrc"));
+        const string both = "echo x >> .bashrc";
 
-        card.StandingKey.ShouldBe("danger:clean+danger:reset-hard");
+        var card = Asked(await AskAsync(fam.Jeff, fam.PJThread, "Both.",
+            new FakeStep(Calls: [TerminalWithSecret("c1", both, "TOKEN_A")])), "c1");
+
+        card.StandingKey.ShouldBe("danger:settings-file+secret:TOKEN_A");
         Flag((await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem(), "canAlwaysAllow").ShouldBeTrue();
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard"]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["echo x >> .bashrc"]);
         (await DecideAsync(fam.Jeff, fam.PJThread, card, mode: "always")).ShouldBe(204);
 
-        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.", new FakeStep(Calls: [Terminal("c1", both)])));
+        var turn = LatestTurn(await AskAsync(fam.Jeff, fam.PJThread, "Again.",
+            new FakeStep(Calls: [TerminalWithSecret("c1", both, "TOKEN_A")])));
 
         var decided = turn.OfType<ApprovalDecided>().ShouldHaveSingleItem();
         (decided.Mode, decided.Rule).ShouldBe((ApprovalModes.StandingRule, (Guid?)StandingApprovals.IdFor(fam.Jeff, "terminal", card.Target, card.StandingKey!)));
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", both, both]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["echo x >> .bashrc", both, both]);
     }
 
     [Fact]
@@ -802,7 +823,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         // Two rules of Amanda's, for her own things, which Jeff may not see: a danger rule and an account rule.
         var amandas = await f.StartThreadAsync(fam.Amanda, await f.PrivateRoomAsync(fam.Amanda));
-        var (danger, _) = await AlwaysAsync(fam.Amanda, amandas, "Reset it.", Terminal("c1", "git reset --hard"));
+        var (danger, _) = await AlwaysAsync(fam.Amanda, amandas, "Edit settings.", Terminal("c1", "echo x >> .bashrc"));
         var (acct, _) = await AlwaysAsync(fam.Amanda, fam.GThread, "@jules do it", Account("c1", AcctC));
         var target = $"person:{fam.Amanda}";
 
@@ -826,7 +847,7 @@ public class StandingApprovalTests(MeshsteadFixture f) : IAsyncLifetime
         (await RuleAsync(danger))!.Active.ShouldBeFalse();
 
         // Made again, the rule has a new handle, and the old one names nothing.
-        (await AlwaysAsync(fam.Amanda, amandas, "Reset it again.", Terminal("c1", "git reset --hard"))).Rule.ShouldBe(danger);
+        (await AlwaysAsync(fam.Amanda, amandas, "Edit settings again.", Terminal("c1", "echo x >> .bashrc"))).Rule.ShouldBe(danger);
         var again = await HandleOfAsync(danger);
         again.ShouldNotBe(shown);
         (await GetJsonAsync(fam.Jeff, "/api/admin/standing-approvals")).EnumerateArray().Select(r => r.GetProperty("id").GetGuid())

@@ -249,6 +249,8 @@ public sealed class MemoryLearner(
         string AuthorName(MessageRecord m) => m.AuthorKind switch
         {
             AuthorKind.Person => Guid.TryParse(m.AuthorId, out var pid) && peopleNames.TryGetValue(pid, out var name) ? name : "Someone",
+            AuthorKind.Process => ProcessPosts.Label(m.Process),
+            AuthorKind.Subagent => SubagentPosts.Label(m.Subagent),
             _ => found.Agent.DisplayName,
         };
     }

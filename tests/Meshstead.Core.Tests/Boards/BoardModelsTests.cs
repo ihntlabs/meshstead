@@ -1,0 +1,90 @@
+using Meshstead.Boards;
+using Shouldly;
+
+namespace Meshstead.Core.Tests.Boards;
+
+public class BoardModelsTests
+{
+    [Fact]
+    public void column_and_priority_parsing_handles_variants()
+    {
+        BoardStore.TryParseColumn("backlog", out var c1).ShouldBeTrue();
+        c1.ShouldBe(CardColumn.Backlog);
+
+        BoardStore.TryParseColumn("in_progress", out var c2).ShouldBeTrue();
+        c2.ShouldBe(CardColumn.InProgress);
+
+        BoardStore.TryParseColumn("in-review", out var c3).ShouldBeTrue();
+        c3.ShouldBe(CardColumn.InReview);
+
+        BoardStore.TryParseColumn("blocked", out var c4).ShouldBeTrue();
+        c4.ShouldBe(CardColumn.Blocked);
+
+        BoardStore.TryParseColumn("Done", out var c5).ShouldBeTrue();
+        c5.ShouldBe(CardColumn.Done);
+
+        BoardStore.TryParseColumn("unknown", out _).ShouldBeFalse();
+
+        BoardStore.TryParsePriority("urgent", out var p1).ShouldBeTrue();
+        p1.ShouldBe(CardPriority.Urgent);
+        BoardStore.TryParsePriority("nope", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void labels_are_trimmed_and_deduplicated_case_insensitively()
+    {
+        var (labels, err) = BoardStore.NormalizeLabels(["  Backend ", "backend", "", "QA"]);
+        err.ShouldBeNull();
+        labels.ShouldBe(["Backend", "QA"]);
+
+        var (_, tooLong) = BoardStore.NormalizeLabels([new string('x', WorkCard.MaxLabelChars + 1)]);
+        tooLong.ShouldNotBeNull();
+    }
+
+    [Fact]
+    public void card_mutations_record_audit_trail_and_toggle_criteria()
+    {
+        var now = new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero);
+        var jules = CardActor.Agent("jules", "Jules");
+        var coder = CardActor.Agent("coder", "Coder");
+
+        var card = new WorkCard
+        {
+            Id = Guid.NewGuid(),
+            Number = 1,
+            Title = "Initial",
+            Column = CardColumn.Backlog,
+            AcceptanceCriteria =
+            [
+                new AcceptanceCriterion { Id = Guid.NewGuid(), Text = "Unit tests pass", Checked = false },
+                new AcceptanceCriterion { Id = Guid.NewGuid(), Text = "QA signoff", Checked = false },
+            ],
+        };
+
+        BoardStore.ApplyUpdate(card, new CardUpdateSpec(
+            Title: "Build Kanban",
+            Priority: CardPriority.High,
+            Labels: ["wave-3"],
+            CheckCriteria: ["1"]), jules, now).ShouldBeNull();
+
+        card.Title.ShouldBe("Build Kanban");
+        card.Priority.ShouldBe(CardPriority.High);
+        card.Labels.ShouldBe(["wave-3"]);
+        card.AcceptanceCriteria[0].Checked.ShouldBeTrue();
+        card.AcceptanceCriteria[1].Checked.ShouldBeFalse();
+
+        BoardStore.ApplyAssign(card, new CardAssignee(AssigneeKind.Agent, "coder", "Coder"), jules, now.AddMinutes(1));
+        BoardStore.ApplyMove(card, CardColumn.Blocked, null, "Waiting on API schema", coder, now.AddMinutes(2)).ShouldBeNull();
+        card.Column.ShouldBe(CardColumn.Blocked);
+        card.BlockedReason.ShouldBe("Waiting on API schema");
+
+        BoardStore.ApplyMove(card, CardColumn.InReview, null, "Schema ready", coder, now.AddMinutes(3)).ShouldBeNull();
+        card.Column.ShouldBe(CardColumn.InReview);
+        card.BlockedReason.ShouldBeNull();
+
+        BoardStore.ApplyComment(card, "Ready for QA verification", coder, now.AddMinutes(4)).ShouldBeNull();
+        card.Comments.ShouldHaveSingleItem().Body.ShouldBe("Ready for QA verification");
+
+        card.AuditTrail.Select(a => a.Action).ShouldBe(["updated", "assigned", "moved", "moved", "commented"]);
+    }
+}

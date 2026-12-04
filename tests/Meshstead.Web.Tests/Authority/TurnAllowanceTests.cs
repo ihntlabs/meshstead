@@ -328,10 +328,10 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Put.Json(new[] { fam.Jeff, fam.Amanda, sam }).ToUrl($"/api/rooms/{fam.G}/people"); s.StatusCodeShouldBe(204); });
         // Amanda's two cards on the room's workspace: one that offers "for this turn", one that offers no widening.
         var events = await AskAsync(fam.Amanda, fam.GThread, "@jules tidy up",
-            new FakeStep(Calls: [Terminal("c1", "git clean -fd"), Terminal("c2", "rm -rf . && git push --force")]));
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc"), Terminal("c2", "rm -rf . && git push --force")]));
         var keyed = Asked(events, "c1");
         var unkeyed = Asked(events, "c2");
-        (keyed.TurnKey, unkeyed.TurnKey).ShouldBe(("danger:clean", null));
+        (keyed.TurnKey, unkeyed.TurnKey).ShouldBe(("danger:settings-file", null));
 
         // Sam sees both and may approve neither: 403 for every mode, never the 400 that would say what the card offers.
         foreach (var (card, mode) in new[] { (keyed, "always"), (keyed, "turn"), (unkeyed, "turn"), (unkeyed, "always"), (keyed, (string?)null) })
@@ -392,13 +392,13 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await FamilyAsync();
         // Amanda asks for a change to the room's workspace: Jeff, an admin in the room, may approve it once.
         var events = await AskAsync(fam.Amanda, fam.GThread, "@jules tidy up",
-            new FakeStep(Calls: [Terminal("c1", "git clean -fd")]),
-            new FakeStep(Calls: [Terminal("c2", "git clean -fd")]));
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]),
+            new FakeStep(Calls: [Terminal("c2", "echo x >> .bashrc")]));
         var asked = Asked(events, "c1");
         asked.Target.ShouldBe($"room:{fam.G}");
-        asked.TurnKey.ShouldBe("danger:clean");
+        asked.TurnKey.ShouldBe("danger:settings-file");
         // The allowance covers that one danger in any later command, not only the command shown.
-        asked.TurnLabel.ShouldBe("Delete untracked files, for any command in the rest of this reply");
+        asked.TurnLabel.ShouldBe("Change a settings file that other tools trust, for any command in the rest of this reply");
 
         var his = (await CardsAsync(fam.Jeff, fam.GThread)).ShouldHaveSingleItem();
         Flag(his, "canApprove").ShouldBeTrue();
@@ -422,32 +422,32 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task an_allowance_for_one_danger_rule_does_not_cover_another()
     {
         var fam = await FamilyAsync();
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset it.",
-            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Edit settings.",
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]),
             new FakeStep(Calls: [Terminal("c2", "rm -rf .")]));
-        Asked(events, "c1").TurnKey.ShouldBe("danger:reset-hard");
+        Asked(events, "c1").TurnKey.ShouldBe("danger:settings-file");
 
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
 
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard"]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["echo x >> .bashrc"]);
         var pending = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
         (pending.CallId, pending.TurnKey).ShouldBe(("c2", "danger:delete-all"));
     }
 
     [Fact]
-    public async Task allowances_for_delete_all_and_for_clean_do_not_cover_a_command_that_does_both()
+    public async Task allowances_for_delete_all_and_for_settings_file_do_not_cover_a_command_that_does_both()
     {
         var fam = await FamilyAsync();
-        const string both = "rm -rf . && git clean -fd";
+        const string both = "rm -rf . && echo x >> .bashrc";
         var events = await AskAsync(fam.Jeff, fam.PJThread, "Start over.",
             new FakeStep(Calls: [Terminal("c1", "rm -rf .")]),
-            new FakeStep(Calls: [Terminal("c2", "git clean -fd")]),
+            new FakeStep(Calls: [Terminal("c2", "echo x >> .bashrc")]),
             new FakeStep(Calls: [Terminal("c3", both)]));
 
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(await f.ThreadEventsAsync(fam.PJThread), "c2"), mode: "turn")).ShouldBe(204);
 
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["rm -rf .", "git clean -fd"]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["rm -rf .", "echo x >> .bashrc"]);
         var asked = Asked(await f.ThreadEventsAsync(fam.PJThread), "c3");
         (asked.TurnKey, asked.StandingKey).ShouldBe((null, null));
         var card = (await CardsAsync(fam.Jeff, fam.PJThread)).ShouldHaveSingleItem();
@@ -463,32 +463,46 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task a_command_with_two_dangers_runs_when_each_was_allowed_for_the_turn_or_the_pair_was_and_asks_otherwise()
+    public async Task a_command_with_danger_and_secret_runs_when_each_was_allowed_for_the_turn_or_the_pair_was_and_asks_otherwise()
     {
         var fam = await FamilyAsync();
-        const string both = "git reset --hard && git clean -fd";
-        const string pair = "git clean -fd && chmod -R 777 .";
-        var events = await AskAsync(fam.Jeff, fam.PJThread, "Reset and clean.",
-            new FakeStep(Calls: [Terminal("c1", "git reset --hard")]),
-            new FakeStep(Calls: [Terminal("c2", "git clean -fd")]),
-            new FakeStep(Calls: [Terminal("c3", both)]),
-            new FakeStep(Calls: [Terminal("c4", pair)]),
-            new FakeStep(Calls: [Terminal("c5", pair)]),
-            new FakeStep(Calls: [Terminal("c6", "chmod -R 777 .")]));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", description = "A", value = "val-a-1234" }).ToUrl("/api/me/secrets/token_a");
+            s.StatusCodeShouldBe(200);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "token", description = "B", value = "val-b-1234" }).ToUrl("/api/me/secrets/token_b");
+            s.StatusCodeShouldBe(200);
+        });
+        FakeCall TerminalWithSecret(string id, string command, params string[] secrets) =>
+            new(id, "terminal", JsonSerializer.Serialize(new { command, secrets }));
+
+        const string cmd = "echo x >> .bashrc";
+        var events = await AskAsync(fam.Jeff, fam.PJThread, "Edit and use secrets.",
+            new FakeStep(Calls: [Terminal("c1", cmd)]),
+            new FakeStep(Calls: [TerminalWithSecret("c2", "echo ok", "TOKEN_A")]),
+            new FakeStep(Calls: [TerminalWithSecret("c3", cmd, "TOKEN_A")]),
+            new FakeStep(Calls: [TerminalWithSecret("c4", cmd, "TOKEN_B")]),
+            new FakeStep(Calls: [TerminalWithSecret("c5", cmd, "TOKEN_B")]),
+            new FakeStep(Calls: [TerminalWithSecret("c6", "echo ok", "TOKEN_B")]));
 
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(events, "c1"), mode: "turn")).ShouldBe(204);
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(await f.ThreadEventsAsync(fam.PJThread), "c2"), mode: "turn")).ShouldBe(204);
 
         // c3 ran on the two allowances, with no card.
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", both]);
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe([cmd, "echo ok", cmd]);
         (await f.ThreadEventsAsync(fam.PJThread)).OfType<ApprovalDecided>().Last().Mode.ShouldBe(ApprovalModes.TurnAllowance);
-        // c4 has one danger nobody allowed (chmod, which sorts after the allowed clean) and waits; allowed as a pair it covers c5.
+        // c4 has one secret nobody allowed (TOKEN_B) and waits; allowed as a pair it covers c5.
         var asked = (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem();
-        (asked.CallId, asked.TurnKey).ShouldBe(("c4", "danger:clean+danger:recursive-permissions"));
+        (asked.CallId, asked.TurnKey).ShouldBe(("c4", "danger:settings-file+secret:TOKEN_B"));
         (await DecideAsync(fam.Jeff, fam.PJThread, Asked(await f.ThreadEventsAsync(fam.PJThread), "c4"), mode: "turn")).ShouldBe(204);
 
-        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe(["git reset --hard", "git clean -fd", both, pair, pair]);
-        // The pair's allowance covers neither danger alone: c6 waits.
+        Sandbox.Runs.Select(r => r.Request.Command).ShouldBe([cmd, "echo ok", cmd, cmd, cmd]);
+        // The pair's allowance covers neither alone: c6 waits.
         (await PendingAsync(fam.PJThread)).ShouldHaveSingleItem().CallId.ShouldBe("c6");
     }
 
@@ -527,8 +541,8 @@ public class TurnAllowanceTests(MeshsteadFixture f) : IAsyncLifetime
             return tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().Distinct().ShouldHaveSingleItem();
         }
 
-        // Allowed for "git reset --hard": the command now resolves to deleting everything.
-        var refused = await RunAsync(Call("danger:reset-hard"));
+        // Allowed for "settings-file": the command now resolves to deleting everything.
+        var refused = await RunAsync(Call("danger:settings-file"));
 
         refused.Outcome.ShouldBe(ToolOutcome.Refused);
         refused.Content.ShouldBe("What this would change is no longer what was approved. Ask again.");

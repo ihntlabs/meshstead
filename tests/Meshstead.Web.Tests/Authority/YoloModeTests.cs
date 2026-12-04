@@ -70,14 +70,14 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         var fam = await f.FamilyAsync(provider: "fake", tools: Tools);
         var thread = await StartPrivateThreadAsync(fam.Jeff);
 
-        // Before yolo: git clean -fd parks for approval.
-        var before = await AskAsync(fam.Jeff, thread, "clean once", new FakeStep(Calls: [Terminal("c0", "git clean -fd")]));
+        // Before yolo: settings-file danger parks for approval.
+        var before = await AskAsync(fam.Jeff, thread, "clean once", new FakeStep(Calls: [Terminal("c0", "echo x >> .bashrc")]));
         before.OfType<TurnParked>().ShouldNotBeEmpty();
 
         // Turn yolo on: expires in 8 hours; covered calls run without parking.
         (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
         var covered = await AskAsync(fam.Jeff, thread, "clean now",
-            new FakeStep(Calls: [Terminal("c1", "git clean -fd")]));
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]));
         covered.OfType<TurnParked>().Where(p => p.TurnId == covered.OfType<TurnStarted>().Last().TurnId).ShouldBeEmpty();
         var decided = covered.OfType<ApprovalDecided>().Single(d => d.CallId == "c1");
         (decided.Granted, decided.By, decided.Mode).ShouldBe((true, (Guid?)fam.Jeff, ApprovalModes.Yolo));
@@ -89,13 +89,13 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         // 5 hours later (10h from initial turn-on, 5h from extension) it is still active.
         f.Clock.Advance(TimeSpan.FromHours(5));
         var extended = await AskAsync(fam.Jeff, thread, "still active",
-            new FakeStep(Calls: [Terminal("c2", "git clean -fd")]));
+            new FakeStep(Calls: [Terminal("c2", "echo x >> .bashrc")]));
         extended.OfType<ApprovalDecided>().Single(d => d.CallId == "c2").Mode.ShouldBe(ApprovalModes.Yolo);
 
         // At exactly 8 hours after extension, yolo expires and parks again.
         f.Clock.Advance(TimeSpan.FromHours(3));
         var expired = await AskAsync(fam.Jeff, thread, "expired now",
-            new FakeStep(Calls: [Terminal("c3", "git clean -fd")]));
+            new FakeStep(Calls: [Terminal("c3", "echo x >> .bashrc")]));
         expired.OfType<TurnParked>().Where(p => p.TurnId == expired.OfType<TurnStarted>().Last().TurnId).ShouldNotBeEmpty();
     }
 
@@ -106,11 +106,11 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         var thread = await StartPrivateThreadAsync(fam.Jeff);
 
         (await SetThreadYoloAsync(fam.Jeff, thread, true)).ShouldBe(200);
-        var onEvents = await AskAsync(fam.Jeff, thread, "run clean", new FakeStep(Calls: [Terminal("c1", "git clean -fd")]));
+        var onEvents = await AskAsync(fam.Jeff, thread, "run clean", new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]));
         onEvents.OfType<ApprovalDecided>().Single(d => d.CallId == "c1").Mode.ShouldBe(ApprovalModes.Yolo);
 
         (await SetThreadYoloAsync(fam.Jeff, thread, false)).ShouldBe(200);
-        var offEvents = await AskAsync(fam.Jeff, thread, "run clean again", new FakeStep(Calls: [Terminal("c2", "git clean -fd")]));
+        var offEvents = await AskAsync(fam.Jeff, thread, "run clean again", new FakeStep(Calls: [Terminal("c2", "echo x >> .bashrc")]));
         var turn2 = offEvents.OfType<TurnStarted>().Last().TurnId;
         offEvents.OfType<TurnParked>().Where(p => p.TurnId == turn2).ShouldNotBeEmpty();
         offEvents.OfType<ApprovalDecided>().Where(d => d.CallId == "c2").ShouldBeEmpty();
@@ -134,7 +134,7 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Multi-danger containing NeverTogether (force-push) still parks.
         var neverTogether = await AskAsync(fam.Jeff, thread, "force push",
-            new FakeStep(Calls: [Terminal("c3", "git clean -fd && git push --force")]));
+            new FakeStep(Calls: [Terminal("c3", "echo x >> .bashrc && git push --force")]));
         neverTogether.OfType<TurnParked>().Where(p => p.TurnId == neverTogether.OfType<TurnStarted>().Last().TurnId).ShouldNotBeEmpty();
         neverTogether.OfType<ApprovalDecided>().Where(d => d.CallId == "c3").ShouldBeEmpty();
     }
@@ -176,7 +176,7 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
 
         // 1. Shared room workspace (Scope.Room) is never covered by Jeff's yolo.
         var roomCmd = await AskAsync(fam.Jeff, fam.GThread, "@jules clean shared room",
-            new FakeStep(Calls: [Terminal("c1", "git clean -fd")]));
+            new FakeStep(Calls: [Terminal("c1", "echo x >> .bashrc")]));
         roomCmd.OfType<TurnParked>().ShouldNotBeEmpty();
         roomCmd.OfType<ApprovalDecided>().Where(d => d.CallId == "c1").ShouldBeEmpty();
 
@@ -296,11 +296,11 @@ public class YoloModeTests(MeshsteadFixture f) : IAsyncLifetime
         var turn = Guid.NewGuid();
         var wire = new TurnContextWire(w.Org, w.PrivateA, Guid.NewGuid(), w.MemberA, [w.MemberA], SkillWorld.Agent, turn);
         var mismatch = new ExecuteTool(wire.Thread, turn, 1,
-            new ToolCall("c1", "terminal", JsonSerializer.Serialize(new { command = "git reset --hard" })),
+            new ToolCall("c1", "terminal", JsonSerializer.Serialize(new { command = "rm -rf ." })),
             wire, f.Clock.GetUtcNow().AddMinutes(1),
             Approved: true,
             ApprovedTarget: $"person:{w.MemberA}",
-            ApprovedKey: "danger:clean",
+            ApprovedKey: "danger:settings-file",
             ApprovedMode: ApprovalModes.Yolo);
 
         var reply = await f.ExecutedListAsync(mismatch);

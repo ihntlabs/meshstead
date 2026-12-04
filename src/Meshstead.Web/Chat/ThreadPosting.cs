@@ -7,6 +7,10 @@ using Wolverine;
 
 namespace Meshstead.Web.Chat;
 
+public enum ThreadPostStatus { Posted, ThreadNotFound, InvalidAttachments }
+
+public sealed record ThreadPostResult(ThreadPostStatus Status, Guid? MessageId, OutgoingMessages Cascade, int QueuedTurns);
+
 /// <summary>
 /// Authoritative shared message-posting helper used by both the Web API (<see cref="PostMessageEndpoint"/>)
 /// and inbound channel adapters (e.g. Telegram) so addressing, engagement, and outbox cascades stay identical.
@@ -23,32 +27,101 @@ public static class ThreadPosting
         EngagementSettings engagement,
         CancellationToken ct)
     {
+        var result = await PostWithAttachmentsAsync(session, room, threadId, caller, text, attachmentIds: null, snapshots: null, clock, engagement, ct);
+        return (result.MessageId, result.Cascade, result.QueuedTurns);
+    }
+
+    public static async Task<ThreadPostResult> PostWithAttachmentsAsync(
+        IDocumentSession session,
+        Room room,
+        Guid threadId,
+        Person caller,
+        string text,
+        IReadOnlyList<string>? attachmentIds,
+        IOrgSnapshotSource? snapshots,
+        TimeProvider clock,
+        EngagementSettings engagement,
+        CancellationToken ct)
+    {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
-            return (null, [], 0);
+            return new ThreadPostResult(ThreadPostStatus.ThreadNotFound, null, [], 0);
+
+        var messageId = Guid.NewGuid();
+        List<MessageAttachment>? messageAttachments = null;
+        if (attachmentIds is { Count: > 0 })
+        {
+            if (snapshots is null)
+                return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
+
+            var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
+            var loaded = (await session.LoadManyAsync<ChatAttachment>(ct, attachmentIds)).ToDictionary(a => a.Id, StringComparer.Ordinal);
+            var actor = new PersonId(caller.Id);
+            var resolved = new List<ChatAttachment>(attachmentIds.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var attachmentId in attachmentIds)
+            {
+                if (!seen.Add(attachmentId)
+                    || !loaded.TryGetValue(attachmentId, out var attachment)
+                    || !AttachmentAuthority.CanAttach(actor, attachment, thread, room, org))
+                {
+                    return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
+                }
+                resolved.Add(attachment);
+            }
+
+            messageAttachments = new List<MessageAttachment>(resolved.Count);
+            foreach (var attachment in resolved)
+            {
+                attachment.MessageId = messageId;
+                session.Store(attachment);
+                messageAttachments.Add(attachment.ToMessageAttachment());
+            }
+        }
 
         var now = clock.GetUtcNow();
+        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+        var events = new List<object>();
+        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments);
+        stream.AppendMany(events.ToArray());
+        return new ThreadPostResult(ThreadPostStatus.Posted, messageId, cascade, queued);
+    }
+
+    public static (Guid MessageId, OutgoingMessages Cascade, int QueuedTurns) AppendPost(
+        IList<object> target,
+        ConversationThread? thread,
+        Guid threadId,
+        Room room,
+        Person caller,
+        string text,
+        AuthorNames names,
+        DateTimeOffset now,
+        EngagementSettings engagement,
+        Guid? messageId = null,
+        List<MessageAttachment>? messageAttachments = null)
+    {
+        var resolvedMessageId = messageId ?? Guid.NewGuid();
         var posted = new MessagePosted(
-            Guid.NewGuid(), threadId, room.Id, room.OrgId,
+            resolvedMessageId, threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
             Scope.Room(new RoomId(room.Id)).ToString(),
-            now, null, OffRecord: thread.OffRecord);
-        stream.AppendOne(posted);
+            now, null, OffRecord: thread?.OffRecord == true,
+            Attachments: messageAttachments);
+        target.Add(posted);
 
-        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
         var decision = Meshstead.Addressing.Addressing.Decide(
-            text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
+            text, room.Kind, agents, otherPeople, thread?.Engaged ?? new Dictionary<string, Engagement>(), now, engagement, dismissed: thread?.Dismissed);
 
         var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId, threadId) };
         foreach (var ending in decision.Ended)
-            stream.AppendOne(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
+            target.Add(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
         foreach (var agent in decision.Engage)
-            stream.AppendOne(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
+            target.Add(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
         foreach (var turn in decision.Turns)
         {
-            stream.AppendOne(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
+            target.Add(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
             var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly);
             if (turn.Mode == TurnMode.Optional && engagement.Debounce > TimeSpan.Zero)
                 cascade.Add(run.DelayedFor(engagement.Debounce));

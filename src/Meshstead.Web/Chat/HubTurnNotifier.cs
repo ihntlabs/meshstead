@@ -148,6 +148,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             AuthorKind.Agent => (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName,
             // From the name the job's message was posted with, never by loading the job.
             AuthorKind.Job => JobPosts.Label(record.Job),
+            AuthorKind.Process => ProcessPosts.Label(record.Process),
+            AuthorKind.Subagent => SubagentPosts.Label(record.Subagent),
             _ => Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null,
         };
 
@@ -163,6 +165,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             turnId = record.TurnId,
             job = MessageJob.Of(record),
             fallback = record.Fallback,
+            attachments = MessageAttachmentView.ListOf(record),
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.

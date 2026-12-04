@@ -89,6 +89,8 @@ public sealed record SkillReviewTranscript(string Text, IReadOnlyDictionary<int,
     {
         AuthorKind.Person => Guid.TryParse(m.AuthorId, out var id) && people.Contains(id) ? "person" : "left",
         AuthorKind.Agent => "agent",
+        AuthorKind.Process => "process",
+        AuthorKind.Subagent => "subagent",
         _ => "scheduled",
     };
 

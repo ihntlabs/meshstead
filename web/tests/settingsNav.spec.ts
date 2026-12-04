@@ -90,11 +90,15 @@ describe('the settings space', () => {
     const wrapper = await mountNav('Member')
 
     expect(wrapper.text()).not.toContain('Riverside Workshop')
-    const hrefs = wrapper.findAll('a').map((a) => a.attributes('href'))
-    expect(hrefs).toContain('/settings/approvals')
-    expect(hrefs).toContain('/settings/channels')
-    expect(hrefs).toContain('/settings/connections')
-    expect(hrefs).toContain('/settings/jobs')
+    const hrefs = wrapper.get('nav[aria-label="Settings"]').findAll('a').map((a) => a.attributes('href'))
+    expect(hrefs).toEqual([
+      '/settings/account',
+      '/settings/jobs',
+      '/settings/memory',
+      '/settings/integrations',
+      '/settings/workspace',
+      '/settings/safety',
+    ])
     expect(hrefs).not.toContain('/admin/people')
   })
 
@@ -105,34 +109,65 @@ describe('the settings space', () => {
     expect(nav.get('[data-unread-skills]').text()).toBe('3')
   })
 
-  it('an_admin_sees_the_org_section_headed_by_its_name_in_order', async () => {
+  it('an_admin_sees_the_consolidated_8_screens_headed_by_org_name', async () => {
     const wrapper = await mountNav('Admin')
     expect(wrapper.text()).toContain('Riverside Workshop')
     const links = wrapper.get('nav[aria-label="Settings"]').findAll('a')
 
     expect(links.map((a) => a.attributes('href'))).toEqual([
-      '/settings/approvals',
-      '/settings/channels',
-      '/settings/connections',
+      '/settings/account',
       '/settings/jobs',
       '/settings/memory',
-      '/settings/network',
-      '/settings/notifications',
-      '/settings/secrets',
-      '/settings/sign-in',
-      '/settings/skills',
+      '/settings/integrations',
+      '/settings/workspace',
+      '/settings/safety',
       '/admin/people',
       '/admin/agents',
-      '/admin/channels',
-      '/admin/providers',
-      '/admin/rooms',
-      '/admin/usage',
-      '/admin/sandbox',
-      '/admin/integrations',
-      '/admin/network',
-      '/admin/approvals',
     ])
-    expect(links.at(-1)!.text()).toContain('Always allowed (everyone)')
+    expect(links.map((a) => a.text())).toEqual([
+      'Account & Channels',
+      'Jobs',
+      'Memory & Skills',
+      'Integrations & Credentials',
+      'Workspace & Network',
+      'Safety & Approvals',
+      'People & Rooms',
+      'Agents, Models & Usage',
+    ])
+  })
+
+  it('preserves_legacy_settings_and_admin_route_redirects', async () => {
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 200, body: { personId: 'p1', displayName: 'owner', role: 'Admin', orgName: 'Riverside Workshop' } },
+    } satisfies Record<string, Route>)
+    const router = createAppRouter(createMemoryHistory())
+
+    const redirects: [string, string][] = [
+      ['/settings/approvals', '/settings/safety'],
+      ['/admin/approvals', '/settings/safety?tab=everyone'],
+      ['/settings/connections', '/settings/integrations?tab=connections'],
+      ['/settings/secrets', '/settings/integrations?tab=secrets'],
+      ['/admin/integrations', '/settings/integrations?tab=plugins'],
+      ['/settings/network', '/settings/workspace'],
+      ['/admin/sandbox', '/settings/workspace?tab=sandbox'],
+      ['/admin/network', '/settings/workspace?tab=network'],
+      ['/settings/skills', '/settings/memory?tab=skills'],
+      ['/settings/sign-in', '/settings/account?tab=sign-in'],
+      ['/settings/notifications', '/settings/account?tab=notifications'],
+      ['/settings/channels', '/settings/account?tab=channels'],
+      ['/admin/channels', '/settings/account?tab=org-channels'],
+      ['/admin/rooms', '/admin/people?tab=rooms'],
+      ['/admin/providers', '/admin/agents?tab=providers'],
+      ['/admin/usage', '/admin/agents?tab=usage'],
+    ]
+
+    for (const [from, expected] of redirects) {
+      await router.push(from)
+      expect(router.currentRoute.value.fullPath).toBe(expected)
+    }
   })
 
   it('the_org_section_falls_back_to_the_noun_when_the_org_has_no_name', async () => {

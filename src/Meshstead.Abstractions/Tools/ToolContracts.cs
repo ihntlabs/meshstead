@@ -21,6 +21,10 @@ public static class ToolGroups
     public const string Skills = "Skills";
     public const string Jobs = "Jobs";
     public const string Lists = "Lists";
+    public const string Mail = "Mail";
+    public const string Calendar = "Calendar";
+    public const string Boards = "Boards";
+    public const string Orchestration = "Orchestration";
     public const string Basics = "Basics";
     public const string Other = "Other";
 }

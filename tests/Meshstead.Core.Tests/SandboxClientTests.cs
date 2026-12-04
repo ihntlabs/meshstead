@@ -525,6 +525,13 @@ public class SandboxClientTests
         [nameof(ISandboxClient.DeleteCheckpointsAsync)] = (c, w) => c.DeleteCheckpointsAsync(w, [CheckpointId.ForTurn(Guid.NewGuid())], default),
         [nameof(ISandboxClient.ListPortsAsync)] = (c, w) => c.ListPortsAsync(w, default),
         [nameof(ISandboxClient.OpenTcpAsync)] = (c, w) => c.OpenTcpAsync(w, 5173, default),
+        [nameof(ISandboxClient.EditFileAsync)] = (c, w) => c.EditFileAsync(w, "a.txt", new EditFileRequest("a", "b"), default),
+        [nameof(ISandboxClient.SearchFilesAsync)] = (c, w) => c.SearchFilesAsync(w, new SearchFilesRequest(".", "a"), default),
+        [nameof(ISandboxClient.StartProcessAsync)] = (c, w) => c.StartProcessAsync(w, new StartProcessRequest("echo hi"), default),
+        [nameof(ISandboxClient.ListProcessesAsync)] = (c, w) => c.ListProcessesAsync(w, default),
+        [nameof(ISandboxClient.GetProcessAsync)] = (c, w) => c.GetProcessAsync(w, "p-0123456789ab", 50, default),
+        [nameof(ISandboxClient.SendProcessInputAsync)] = (c, w) => c.SendProcessInputAsync(w, "p-0123456789ab", new ProcessInputRequest("hi\n"), default),
+        [nameof(ISandboxClient.KillProcessAsync)] = (c, w) => c.KillProcessAsync(w, "p-0123456789ab", default),
     };
 
     /// <summary>Row 4: a lookup that throws sends nothing: no request reaches the stub, and the error is the table's sentence, not the store's.</summary>

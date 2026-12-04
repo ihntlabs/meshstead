@@ -31,7 +31,7 @@ public static class PromptHistory
         {
             if (m.Id == trigger.Id && !includeLater) continue;
             if (m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q)) continue; // placed after its question
-            if ((m.AuthorKind is AuthorKind.Person or AuthorKind.Job) && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
+            if ((m.AuthorKind is AuthorKind.Person or AuthorKind.Job or AuthorKind.Process or AuthorKind.Subagent) && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
                 continue; // a later turn's message: anyone's for a named turn, another person's (or a job's) for a listening one
             arranged.Add(m);
             arranged.AddRange(repliesTo[m.Id]);
@@ -98,5 +98,36 @@ public static class PromptHistory
             if (!into.TryGetValue(key, out var list)) into[key] = list = [];
             list.AddRange(turn);
         }
+    }
+
+    /// <summary>
+    /// Selects the newest attachments from <paramref name="arranged"/> to include inline as <c>DataContent</c>,
+    /// bounded by both <paramref name="maxAttachments"/> and <paramref name="maxTotalBytes"/> so older or oversized
+    /// attachments degrade cleanly to text placeholders.
+    /// </summary>
+    public static HashSet<string> SelectInlineAttachments(IReadOnlyList<MessageRecord> arranged, int maxAttachments, long maxTotalBytes)
+    {
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        if (maxAttachments <= 0 || maxTotalBytes <= 0 || arranged.Count == 0)
+            return selected;
+
+        long usedBytes = 0;
+        for (var i = arranged.Count - 1; i >= 0; i--)
+        {
+            var attachments = arranged[i].Attachments;
+            if (attachments is not { Count: > 0 }) continue;
+
+            for (var j = attachments.Count - 1; j >= 0; j--)
+            {
+                var att = attachments[j];
+                if (selected.Contains(att.AttachmentId)) continue;
+                if (att.Size <= 0 || usedBytes + att.Size > maxTotalBytes) continue;
+                selected.Add(att.AttachmentId);
+                usedBytes += att.Size;
+                if (selected.Count >= maxAttachments)
+                    return selected;
+            }
+        }
+        return selected;
     }
 }

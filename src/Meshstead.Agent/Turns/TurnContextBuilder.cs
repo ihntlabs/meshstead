@@ -34,7 +34,7 @@ public static class TurnContextBuilder
     {
         Guid speakerId;
         Initiator author;
-        var forJob = false;
+        var privateJobOnly = false;
         switch (trigger)
         {
             case { AuthorKind: AuthorKind.Person } when Guid.TryParse(trigger.AuthorId, out speakerId):
@@ -43,10 +43,25 @@ public static class TurnContextBuilder
             case { AuthorKind: AuthorKind.Job, Job: { Part: JobPart.Trigger } job } when Guid.TryParse(trigger.AuthorId, out var jobId):
                 speakerId = job.ActsFor;
                 author = Initiators.Job(jobId);
-                forJob = true;
-                // S3 widens where a job may run; until then its owner's private room is the only place its reply stays theirs.
-                if (room.Id != Room.PrivateRoomId(new PersonId(speakerId), agent))
-                    throw new InvalidOperationException(NotTheOwnersPrivateRoom);
+                if (job.SharedRoom)
+                {
+                    if (room.Kind != RoomKind.Shared)
+                        throw new InvalidOperationException(NotTheOwnersPrivateRoom);
+                }
+                else
+                {
+                    privateJobOnly = true;
+                    if (room.Id != Room.PrivateRoomId(new PersonId(speakerId), agent))
+                        throw new InvalidOperationException(NotTheOwnersPrivateRoom);
+                }
+                break;
+            case { AuthorKind: AuthorKind.Process, Process: { } proc }:
+                speakerId = proc.ActsFor;
+                author = Initiators.Process(proc.ProcessId);
+                break;
+            case { AuthorKind: AuthorKind.Subagent, Subagent: { } sub }:
+                speakerId = sub.ActsFor;
+                author = Initiators.Subagent(sub.RunId);
                 break;
             default:
                 throw new InvalidOperationException(NotATrigger);
@@ -64,9 +79,9 @@ public static class TurnContextBuilder
             new RoomId(room.Id),
             new ThreadId(trigger.ThreadId),
             speaker,
-            // Pinned: the people the turn started with who are still here. Someone who joined since is not spoken to. A job's
-            // turn speaks to its owner alone.
-            room.People.Where(p => Pins(pinned, p)).Where(p => !forJob || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
+            // Pinned: the people the turn started with who are still here. Someone who joined since is not spoken to. A private
+            // job's turn speaks to its owner alone; a shared-room job's turn speaks to the room.
+            room.People.Where(p => Pins(pinned, p)).Where(p => !privateJobOnly || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
             agent,
             ActingAgent: null,
             InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : [author],

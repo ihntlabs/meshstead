@@ -1,0 +1,276 @@
+<script setup lang="ts">
+import { Plus, Trash2 } from '@lucide/vue'
+import { ref, shallowRef, watch } from 'vue'
+import { Button } from '@/shared/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Textarea } from '@/shared/ui/textarea'
+import {
+  CARD_COLUMNS,
+  CARD_PRIORITIES,
+  type AcceptanceCriterionInput,
+  type AssignCardInput,
+  type AssigneeOption,
+  type CardColumn,
+  type CardPriority,
+  type MoveCardInput,
+  type UpdateCardInput,
+  type WorkCard,
+} from '../types'
+
+interface Props {
+  card: WorkCard | null
+  assignees: AssigneeOption[]
+  busy: boolean
+}
+
+interface Emits {
+  close: []
+  update: [cardId: string, payload: UpdateCardInput]
+  move: [cardId: string, payload: MoveCardInput]
+  assign: [cardId: string, payload: AssignCardInput]
+  comment: [cardId: string, body: string]
+  delete: [cardId: string]
+}
+
+const props = defineProps<Props>()
+const emit = defineEmits<Emits>()
+
+const title = shallowRef('')
+const description = shallowRef('')
+const priority = shallowRef<CardPriority>('Medium')
+const labelsText = shallowRef('')
+const column = shallowRef<CardColumn>('Backlog')
+const blockedReason = shallowRef('')
+const selectedAssignee = shallowRef('')
+const criteria = ref<AcceptanceCriterionInput[]>([])
+const newCriterionText = shallowRef('')
+const commentBody = shallowRef('')
+const activeTab = shallowRef<'comments' | 'audit'>('comments')
+
+watch(
+  () => props.card,
+  (card) => {
+    if (!card) return
+    title.value = card.title
+    description.value = card.description
+    priority.value = card.priority
+    labelsText.value = card.labels.join(', ')
+    column.value = card.column
+    blockedReason.value = card.blockedReason ?? ''
+    selectedAssignee.value = card.assignee ? `${card.assignee.kind}:${card.assignee.id}` : ''
+    criteria.value = card.acceptanceCriteria.map((c) => ({ id: c.id, text: c.text, checked: c.checked }))
+    newCriterionText.value = ''
+    commentBody.value = ''
+  },
+  { immediate: true },
+)
+
+function saveDetails() {
+  if (!props.card || !title.value.trim()) return
+  const labels = labelsText.value
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  emit('update', props.card.id, {
+    title: title.value.trim(),
+    description: description.value.trim(),
+    priority: priority.value,
+    labels,
+    criteria: criteria.value,
+  })
+}
+
+function addCriterion() {
+  const text = newCriterionText.value.trim()
+  if (!text) return
+  criteria.value.push({ text, checked: false })
+  newCriterionText.value = ''
+  saveDetails()
+}
+
+function toggleCriterion(index: number) {
+  const item = criteria.value[index]
+  if (!item) return
+  item.checked = !item.checked
+  saveDetails()
+}
+
+function removeCriterion(index: number) {
+  criteria.value.splice(index, 1)
+  saveDetails()
+}
+
+function onMoveColumn() {
+  if (!props.card) return
+  emit('move', props.card.id, {
+    column: column.value,
+    reason: column.value === 'Blocked' ? blockedReason.value.trim() || null : null,
+  })
+}
+
+function onAssigneeChange() {
+  if (!props.card) return
+  if (!selectedAssignee.value) {
+    emit('assign', props.card.id, { assigneeId: null, assigneeKind: null })
+    return
+  }
+  const [kind, ...rest] = selectedAssignee.value.split(':')
+  emit('assign', props.card.id, {
+    assigneeKind: kind === 'Person' ? 'Person' : 'Agent',
+    assigneeId: rest.join(':'),
+  })
+}
+
+function submitComment() {
+  if (!props.card || !commentBody.value.trim()) return
+  emit('comment', props.card.id, commentBody.value.trim())
+  commentBody.value = ''
+}
+</script>
+
+<template>
+  <Dialog :open="card !== null" @update:open="(open) => { if (!open) emit('close') }">
+    <DialogContent v-if="card" class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle class="flex items-center gap-2">
+          <span class="font-mono text-sm text-muted-foreground">#{{ card.number }}</span>
+          <span class="truncate">{{ card.title }}</span>
+        </DialogTitle>
+        <DialogDescription>
+          Created by {{ card.createdByName }} ({{ card.createdByKind }})
+        </DialogDescription>
+      </DialogHeader>
+
+      <div class="flex flex-col gap-4">
+        <div class="grid grid-cols-1 gap-3 rounded-xl border bg-muted/25 p-3 sm:grid-cols-3">
+          <div class="flex flex-col gap-1">
+            <Label for="detail-column">Column</Label>
+            <select id="detail-column" v-model="column" data-detail-column class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onMoveColumn">
+              <option v-for="col in CARD_COLUMNS" :key="col.id" :value="col.id">{{ col.label }}</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <Label for="detail-priority">Priority</Label>
+            <select id="detail-priority" v-model="priority" class="h-9 rounded-lg border bg-background px-2.5 text-sm">
+              <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
+            </select>
+          </div>
+          <div class="flex flex-col gap-1">
+            <Label for="detail-assignee">Assignee</Label>
+            <select id="detail-assignee" v-model="selectedAssignee" data-detail-assignee class="h-9 rounded-lg border bg-background px-2.5 text-sm" @change="onAssigneeChange">
+              <option value="">Unassigned</option>
+              <option v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="`${a.kind}:${a.id}`">
+                {{ a.displayName }} ({{ a.kind }})
+              </option>
+            </select>
+          </div>
+          <div v-if="column === 'Blocked'" class="flex flex-col gap-1 sm:col-span-3">
+            <Label for="detail-blocked-reason">Blocked reason</Label>
+            <div class="flex gap-2">
+              <Input id="detail-blocked-reason" v-model="blockedReason" placeholder="Why is this card blocked?" />
+              <Button type="button" variant="outline" size="sm" :disabled="busy" @click="onMoveColumn">Update</Button>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-2">
+          <Label for="detail-title">Title</Label>
+          <Input id="detail-title" v-model="title" maxlength="200" />
+          <Label for="detail-desc">Description</Label>
+          <Textarea id="detail-desc" v-model="description" rows="3" />
+          <Label for="detail-labels">Labels (comma-separated)</Label>
+          <Input id="detail-labels" v-model="labelsText" />
+          <div class="flex justify-end">
+            <Button type="button" size="sm" data-save-card-details :disabled="busy || !title.trim()" @click="saveDetails">
+              Save details
+            </Button>
+          </div>
+        </div>
+
+        <section class="flex flex-col gap-2 border-t pt-3">
+          <h3 class="text-sm font-semibold">Acceptance criteria</h3>
+          <ul class="flex flex-col gap-1.5">
+            <li v-for="(item, index) in criteria" :key="item.id ?? index" class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
+              <input
+                type="checkbox"
+                :checked="item.checked"
+                class="size-4 rounded border-input accent-primary"
+                @change="toggleCriterion(index)"
+              />
+              <span :class="item.checked ? 'flex-1 line-through text-muted-foreground' : 'flex-1'">{{ item.text }}</span>
+              <Button type="button" variant="ghost" size="icon" class="size-6" aria-label="Remove criterion" @click="removeCriterion(index)">
+                <Trash2 class="size-3.5" />
+              </Button>
+            </li>
+          </ul>
+          <form class="flex gap-2" @submit.prevent="addCriterion">
+            <Input v-model="newCriterionText" placeholder="Add acceptance criterion..." />
+            <Button type="submit" variant="outline" size="sm" :disabled="busy || !newCriterionText.trim()">
+              <Plus class="mr-1 size-3.5" />
+              Add
+            </Button>
+          </form>
+        </section>
+
+        <section class="flex flex-col gap-3 border-t pt-3">
+          <div class="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              :variant="activeTab === 'comments' ? 'secondary' : 'ghost'"
+              @click="activeTab = 'comments'"
+            >
+              Comments ({{ card.comments.length }})
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-audit-tab
+              :variant="activeTab === 'audit' ? 'secondary' : 'ghost'"
+              @click="activeTab = 'audit'"
+            >
+              Audit trail ({{ card.auditTrail.length }})
+            </Button>
+          </div>
+
+          <div v-if="activeTab === 'comments'" class="flex flex-col gap-2.5">
+            <div v-for="c in card.comments" :key="c.id" class="rounded-xl border bg-card p-3 text-sm">
+              <div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <span class="font-semibold text-foreground">{{ c.authorName }} ({{ c.authorKind }})</span>
+                <time>{{ new Date(c.createdAt).toLocaleString() }}</time>
+              </div>
+              <p class="whitespace-pre-wrap">{{ c.body }}</p>
+            </div>
+            <p v-if="!card.comments.length" class="text-xs text-muted-foreground">No comments yet.</p>
+
+            <form class="flex flex-col gap-2" @submit.prevent="submitComment">
+              <Textarea v-model="commentBody" data-comment-input rows="2" placeholder="Add a comment, review note, or QA result..." />
+              <div class="flex justify-end">
+                <Button type="submit" size="sm" data-comment-submit :disabled="busy || !commentBody.trim()">Post comment</Button>
+              </div>
+            </form>
+          </div>
+
+          <div v-else class="flex flex-col gap-1.5" data-audit-list>
+            <div v-for="entry in [...card.auditTrail].reverse()" :key="entry.id" class="flex items-baseline justify-between gap-3 rounded-lg border px-3 py-2 text-xs">
+              <span>
+                <span class="font-semibold">{{ entry.actorName }}</span>
+                <span class="text-muted-foreground"> · {{ entry.summary }}</span>
+              </span>
+              <time class="shrink-0 text-muted-foreground tabular-nums">{{ new Date(entry.at).toLocaleString() }}</time>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <DialogFooter class="flex items-center justify-between border-t pt-3 sm:justify-between">
+        <Button type="button" variant="destructive" size="sm" data-delete-card :disabled="busy" @click="emit('delete', card.id)">
+          Delete card
+        </Button>
+        <Button type="button" variant="outline" @click="emit('close')">Close</Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+</template>

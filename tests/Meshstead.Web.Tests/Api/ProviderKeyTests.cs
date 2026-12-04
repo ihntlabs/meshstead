@@ -479,4 +479,37 @@ public class ProviderKeyTests(MeshsteadFixture f) : IAsyncLifetime
             catch (Exception e) { return e; }
         }
     }
+
+    [Fact]
+    public async Task anthropic_provider_can_be_saved_resolved_and_scrubbed()
+    {
+        var admin = (await f.SetupOrgAsync()).PersonId;
+
+        await PutAsync(admin, "anthropic", new { kind = "anthropic", baseUrl = (string?)null, apiKey = Key, create = true });
+
+        var found = (await Directory.FindAsync("anthropic", CancellationToken.None)).ShouldNotBeNull();
+        found.Kind.ShouldBe(ProviderKinds.Anthropic);
+        found.BaseUrl.ShouldBe("https://api.anthropic.com");
+        found.ApiKey.ShouldBe(Key);
+
+        var view = await ViewAsync(admin, "anthropic");
+        view.GetProperty("kind").GetString().ShouldBe("anthropic");
+        view.GetProperty("baseUrl").GetString().ShouldBe("https://api.anthropic.com");
+        view.GetProperty("keyLast4").GetString().ShouldBe("7890");
+
+        // Changing a stored provider's kind is refused.
+        (await PutAsync(admin, "anthropic", new { kind = "openai-compatible", baseUrl = StubUrl, apiKey = (string?)null }, 400))
+            .ShouldContain("is a different kind of provider.");
+
+        // Updating key/address with matching kind succeeds.
+        await PutAsync(admin, "anthropic", new { kind = "anthropic", baseUrl = "https://proxy.anthropic.test/v1", apiKey = (string?)null });
+        (await Directory.FindAsync("anthropic", CancellationToken.None))!.BaseUrl.ShouldBe("https://proxy.anthropic.test/v1");
+
+        // Anthropic error responses scrub the key.
+        f.Provider.Answer(HttpStatusCode.Unauthorized, QuotesTheKey);
+        var listed = await Factory.ListModelsAsync("anthropic", CancellationToken.None);
+        listed.Models.ShouldBeNull();
+        listed.Error.ShouldNotBeNull().ShouldContain("[key]");
+        listed.Error.ShouldNotContain("SECRET");
+    }
 }

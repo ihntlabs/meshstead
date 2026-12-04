@@ -147,6 +147,8 @@ public sealed class SkillReviewer(IDocumentStore store, IServiceScopeFactory sco
         {
             AuthorKind.Person => Guid.TryParse(m.AuthorId, out var id) && people.TryGetValue(id, out var name) ? name : "Someone",
             AuthorKind.Job => JobPosts.Label(m.Job),
+            AuthorKind.Process => ProcessPosts.Label(m.Process),
+            AuthorKind.Subagent => SubagentPosts.Label(m.Subagent),
             _ => agents.TryGetValue(m.AuthorId, out var name) ? name : m.AuthorId,
         };
     }

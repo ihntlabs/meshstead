@@ -61,6 +61,20 @@ static class SandboxApi
             ReadFile(key, path, runner, settings.Value, log, time, aborted));
         v1.MapPut("/workspaces/{key}/files", (string key, [FromQuery] string? path, [FromBody] WriteFileRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             WriteFile(key, path, request, runner, settings.Value, log, time, aborted));
+        v1.MapPost("/workspaces/{key}/files/edit", (string key, [FromQuery] string? path, [FromBody] EditFileRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            EditFile(key, path, request, runner, settings.Value, log, time, aborted));
+        v1.MapPost("/workspaces/{key}/search", (string key, [FromBody] SearchFilesRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            SearchFiles(key, request, runner, settings.Value, log, time, aborted));
+        v1.MapPost("/workspaces/{key}/processes", (string key, [FromBody] StartProcessRequest? request, ISandboxRunner runner, CancellationToken aborted) =>
+            StartProcess(key, request, runner, log, time, aborted));
+        v1.MapGet("/workspaces/{key}/processes", (string key, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            ListProcesses(key, runner, settings.Value, log, time, aborted));
+        v1.MapGet("/workspaces/{key}/processes/{id}", (string key, string id, [FromQuery] int? tail, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            GetProcess(key, id, tail, runner, settings.Value, log, time, aborted));
+        v1.MapPost("/workspaces/{key}/processes/{id}/input", (string key, string id, [FromBody] ProcessInputRequest? request, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            SendProcessInput(key, id, request, runner, settings.Value, log, time, aborted));
+        v1.MapPost("/workspaces/{key}/processes/{id}/kill", (string key, string id, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
+            KillProcess(key, id, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/entries", (string key, [FromQuery] string? path, ISandboxRunner runner, IOptions<SandboxSettings> settings, CancellationToken aborted) =>
             ListEntries(key, path, runner, settings.Value, log, time, aborted));
         v1.MapGet("/workspaces/{key}/exports", (string key, [FromQuery(Name = ExportQuery.Path)] string? path, [FromQuery(Name = ExportQuery.Max)] string? max,
@@ -173,28 +187,8 @@ static class SandboxApi
         // The run's Git transports are non-secret descriptors, validated before the runner: the command's environment is the
         // fixed text their canonical kind/host pairs make (<see cref="Git.GitEnvironment"/>), never anything the request shaped.
         // A scratch run names no machine and has no network socket: a descriptor has nothing to attach to there.
-        List<string>? extraEnvironment = null;
-        if (request.GitTransports is { Count: > 0 })
-        {
-            if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoGitTransports);
-            try
-            {
-                if (Git.GitEnvironment.For(request.GitTransports) is { } gitEnv)
-                    (extraEnvironment ??= []).AddRange(gitEnv);
-            }
-            catch (ArgumentException ex)
-            {
-                return BadRequest(ex.Message);
-            }
-        }
-
-        if (request.SecretEnvironment is { Count: > 0 } secretEnv)
-        {
-            if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoSecrets);
-            if (!TryFormatSecretEnvironment(secretEnv, out var formattedSecrets, out var secretError))
-                return BadRequest(secretError!);
-            (extraEnvironment ??= []).AddRange(formattedSecrets);
-        }
+        if (!TryBuildRunEnvironment(key, request.GitTransports, request.SecretEnvironment, out var extraEnvironment, out var envError))
+            return BadRequest(envError!);
 
         // The request's whole budget, the command's own limit within it, and the request's own abort token: a request the
         // core gives up on stops its command. No startup files: Debian's /etc/profile resets PATH for every user but root,
@@ -295,6 +289,185 @@ static class SandboxApi
         return result!.ExitCode == 0
             ? TypedResults.Ok(new WriteFileResult(result.Checkpoint))
             : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+    }
+
+    private static async Task<IResult> EditFile(string key, string? path, EditFileRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (!SandboxPath.TryNormalize(path, out var normalized, out var error)) return BadRequest(error);
+        if (normalized == ".") return BadRequest(NotAFile);
+        if (request is null) return BadRequest("The request has no body.");
+        if (string.IsNullOrEmpty(request.OldText)) return BadRequest("Give the text to replace in \"old_text\".");
+        if (request.NewText is null) return BadRequest("Give the replacement text in \"new_text\".");
+        if (Bytes(request.OldText) > SandboxLimits.MaxFileBytes || Bytes(request.NewText) > SandboxLimits.MaxFileBytes)
+            return BadRequest("The edit text is too long.");
+        if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+        if (request.Checkpoint is not null && WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoCheckpoint);
+
+        var readSpec = new RunSpec(key, FileArgv.Read(normalized), null, FileBudget(settings), ReadOutputBytes, null);
+        var (readResult, readFailure) = await RunFileOperation("EditRead", readSpec, runner, log, time, aborted);
+        if (readFailure is not null) return readFailure;
+        switch (readResult!.ExitCode)
+        {
+            case 0: break;
+            case FileArgv.Missing: return Problem(StatusCodes.Status404NotFound, NothingThere);
+            case FileArgv.WrongKind: return BadRequest(NotAFile);
+            case FileArgv.Unreadable: return BadRequest(CantBeRead);
+            default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+
+        var stdout = readResult.Stdout;
+        var newline = stdout.IndexOf('\n');
+        if (newline < 0 || !long.TryParse(stdout.AsSpan(0, newline), NumberStyles.None, CultureInfo.InvariantCulture, out var size))
+            return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+
+        var text = stdout[(newline + 1)..];
+        if (readResult.OutputCut || size > SandboxLimits.MaxFileBytes || Bytes(text) > SandboxLimits.MaxFileBytes)
+            return TypedResults.Ok(new EditFileResult(EditFileOutcome.TooLarge, 0,
+                Error: $"{normalized} is larger than the {SandboxLimits.MaxFileBytes:N0}-byte edit limit."));
+
+        if (text.Contains('\0') || text.Contains('\uFFFD'))
+            return TypedResults.Ok(new EditFileResult(EditFileOutcome.Binary, 0,
+                Error: $"{normalized} is not text and cannot be edited."));
+
+        var patch = EditPatch.Apply(text, normalized, request.OldText, request.NewText, request.ReplaceAll);
+        if (patch.Kind != EditFileOutcome.Applied)
+            return TypedResults.Ok(new EditFileResult(patch.Kind, 0, Error: patch.Error));
+
+        var writeSpec = new RunSpec(key, FileArgv.Write(normalized), patch.UpdatedText!, FileBudget(settings), WriteOutputBytes, request.Checkpoint);
+        var (writeResult, writeFailure) = await RunFileOperation("EditWrite", writeSpec, runner, log, time, aborted);
+        if (writeFailure is not null) return writeFailure;
+        return writeResult!.ExitCode == 0
+            ? TypedResults.Ok(new EditFileResult(EditFileOutcome.Applied, patch.Replacements, writeResult.Checkpoint,
+                FirstLine: patch.FirstLine, LineDelta: patch.LineDelta))
+            : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+    }
+
+    private static async Task<IResult> SearchFiles(string key, SearchFilesRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (request is null) return BadRequest("The request has no body.");
+        if (!SandboxPath.TryNormalize(request.Path, out var normalized, out var error)) return BadRequest(error);
+        if (string.IsNullOrEmpty(request.Pattern) && string.IsNullOrEmpty(request.Glob))
+            return BadRequest("Give a search \"pattern\" or a file \"glob\".");
+        if (request.Pattern is { Length: > 0 } pat && (pat.Contains('\0', StringComparison.Ordinal) || Bytes(pat) > 2_000))
+            return BadRequest("The search pattern is invalid or too long.");
+        if (request.Glob is { Length: > 0 } glob && (glob.Contains('\0', StringComparison.Ordinal) || Bytes(glob) > 500))
+            return BadRequest("The file glob is invalid or too long.");
+        if (request.MaxResults is < 1 or > SearchArgv.MaxAllowedResults)
+            return BadRequest($"\"max_results\" must be between 1 and {SearchArgv.MaxAllowedResults}.");
+
+        var spec = new RunSpec(key, SearchArgv.For(normalized, request), null, FileBudget(settings), SearchArgv.MaxSearchOutputBytes, null);
+        var (result, failure) = await RunFileOperation("Search", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        switch (result!.ExitCode)
+        {
+            case 0: break;
+            case SearchArgv.Missing: return Problem(StatusCodes.Status404NotFound, NothingThere);
+            case SearchArgv.InvalidQuery: return BadRequest("The search pattern or glob is invalid.");
+            default: return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        }
+
+        return TypedResults.Ok(SearchArgv.Parse(result, request));
+    }
+
+    private const string NoSuchProcess = "There is no such process.";
+    private const string ScratchTakesNoProcesses = "A scratch workspace cannot run background processes.";
+
+    private static async Task<IResult> StartProcess(string key, StartProcessRequest? request, ISandboxRunner runner, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoProcesses);
+        if (request is null) return BadRequest("The request has no body.");
+        if (string.IsNullOrWhiteSpace(request.Command)) return BadRequest("The command is empty.");
+        if (Bytes(request.Command) > SandboxLimits.MaxCommandBytes) return BadRequest("The command is too long.");
+        if (request.Name is { Length: > 100 } || request.Name?.Contains('\0', StringComparison.Ordinal) == true)
+            return BadRequest("The process name is invalid.");
+        if (request.Checkpoint is not null && !CheckpointId.IsValid(request.Checkpoint)) return BadCheckpoint();
+
+        if (!TryBuildRunEnvironment(key, request.GitTransports, request.SecretEnvironment, out var extraEnvironment, out var envError))
+            return BadRequest(envError!);
+
+        var procId = ProcessArgv.NewId();
+        var spec = new RunSpec(key, ProcessArgv.Start(key, procId, request.Name, request.Command), null,
+            TimeSpan.FromSeconds(SandboxLimits.FileOperationSeconds + 15), 64 * 1024, request.Checkpoint, null, extraEnvironment);
+        var (result, failure) = await RunFileOperation("StartProcess", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        if (result!.ExitCode != 0) return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+
+        var info = ProcessArgv.ParseSummaryLine(result.Stdout, procId, request.Name, request.Command)
+            ?? new BackgroundProcessInfo(procId, string.IsNullOrWhiteSpace(request.Name) ? null : request.Name, request.Command,
+                null, BackgroundProcessStatuses.Running, null, time.GetUtcNow(), null);
+        return TypedResults.Ok(new StartProcessResult(info, result.Checkpoint));
+    }
+
+    private static async Task<IResult> ListProcesses(string key, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return TypedResults.Ok(new ProcessListResult([]));
+        var sep = "__PROC_SEP_" + Guid.NewGuid().ToString("N") + "__";
+        var spec = new RunSpec(key, ProcessArgv.List(key, sep), null, FileBudget(settings), 128 * 1024, null);
+        var (result, failure) = await RunFileOperation("ListProcesses", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        if (result!.ExitCode != 0) return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+        return TypedResults.Ok(ProcessArgv.ParseList(result.Stdout));
+    }
+
+    private static async Task<IResult> GetProcess(string key, string id, int? tail, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoProcesses);
+        if (!ProcessArgv.IsValidId(id)) return BadRequest("That is not a process id.");
+        var tailLines = tail ?? ProcessArgv.DefaultTailLines;
+        if (tailLines is < 1 or > ProcessArgv.MaxTailLines)
+            return BadRequest($"\"tail\" must be between 1 and {ProcessArgv.MaxTailLines}.");
+
+        var sep = "__PROC_SEP_" + Guid.NewGuid().ToString("N") + "__";
+        var spec = new RunSpec(key, ProcessArgv.Status(key, id, tailLines, sep), null, FileBudget(settings), 128 * 1024, null);
+        var (result, failure) = await RunFileOperation("GetProcess", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        if (result!.ExitCode == ProcessArgv.Missing) return Problem(StatusCodes.Status404NotFound, NoSuchProcess);
+        if (result.ExitCode != 0) return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+
+        var parsed = ProcessArgv.ParseStatus(result.Stdout, sep);
+        return parsed is not null ? TypedResults.Ok(parsed) : Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+    }
+
+    private static async Task<IResult> SendProcessInput(string key, string id, ProcessInputRequest? request, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoProcesses);
+        if (!ProcessArgv.IsValidId(id)) return BadRequest("That is not a process id.");
+        if (request?.Input is null) return BadRequest("The input is missing.");
+        if (Bytes(request.Input) > SandboxLimits.MaxStdinBytes) return BadRequest("The input is too long.");
+
+        var spec = new RunSpec(key, ProcessArgv.SendInput(key, id), request.Input, FileBudget(settings), 8 * 1024, null);
+        var (result, failure) = await RunFileOperation("SendProcessInput", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        return result!.ExitCode switch
+        {
+            0 => TypedResults.NoContent(),
+            ProcessArgv.Missing => Problem(StatusCodes.Status404NotFound, NoSuchProcess),
+            ProcessArgv.NotRunning => BadRequest("The process is no longer running."),
+            _ => Problem(StatusCodes.Status500InternalServerError, OperationFailed),
+        };
+    }
+
+    private static async Task<IResult> KillProcess(string key, string id, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
+    {
+        if (!WorkspaceKey.IsValid(key)) return BadKey();
+        if (WorkspaceKey.IsScratch(key)) return BadRequest(ScratchTakesNoProcesses);
+        if (!ProcessArgv.IsValidId(id)) return BadRequest("That is not a process id.");
+
+        var spec = new RunSpec(key, ProcessArgv.Kill(key, id), null, FileBudget(settings), 16 * 1024, null);
+        var (result, failure) = await RunFileOperation("KillProcess", spec, runner, log, time, aborted);
+        if (failure is not null) return failure;
+        if (result!.ExitCode == ProcessArgv.Missing) return Problem(StatusCodes.Status404NotFound, NoSuchProcess);
+        if (result.ExitCode != 0) return Problem(StatusCodes.Status500InternalServerError, OperationFailed);
+
+        var info = ProcessArgv.ParseSummaryLine(result.Stdout, id, null, "")
+            ?? new BackgroundProcessInfo(id, null, "", null, BackgroundProcessStatuses.Killed, null, null, null);
+        return TypedResults.Ok(info);
     }
 
     private static async Task<IResult> ListEntries(string key, string? path, ISandboxRunner runner, SandboxSettings settings, ILogger log, TimeProvider time, CancellationToken aborted)
@@ -772,6 +945,50 @@ static class SandboxApi
         }
 
         await Task.WhenAll(FromWebSocket(), FromUpstream());
+    }
+
+    private static bool TryBuildRunEnvironment(
+        string key,
+        IReadOnlyList<GitTransport>? gitTransports,
+        IReadOnlyDictionary<string, string>? secretEnv,
+        out List<string>? extraEnvironment,
+        out string? error)
+    {
+        extraEnvironment = null;
+        error = null;
+        if (gitTransports is { Count: > 0 })
+        {
+            if (WorkspaceKey.IsScratch(key))
+            {
+                error = ScratchTakesNoGitTransports;
+                return false;
+            }
+            try
+            {
+                if (Git.GitEnvironment.For(gitTransports) is { } gitEnv)
+                    (extraEnvironment ??= []).AddRange(gitEnv);
+            }
+            catch (ArgumentException ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+        if (secretEnv is { Count: > 0 })
+        {
+            if (WorkspaceKey.IsScratch(key))
+            {
+                error = ScratchTakesNoSecrets;
+                return false;
+            }
+            if (!TryFormatSecretEnvironment(secretEnv, out var formattedSecrets, out var secretError))
+            {
+                error = secretError;
+                return false;
+            }
+            (extraEnvironment ??= []).AddRange(formattedSecrets);
+        }
+        return true;
     }
 
     private static bool TryFormatSecretEnvironment(IReadOnlyDictionary<string, string> env, out List<string> formatted, out string? error)

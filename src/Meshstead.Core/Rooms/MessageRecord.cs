@@ -18,6 +18,10 @@ public sealed class MessageRecord
     public Guid? InReplyTo { get; set; }
     /// <summary>For a job's message (<see cref="AuthorKind.Job"/>): which of its messages it is, and whom the job acts for.</summary>
     public JobPost? Job { get; set; }
+    /// <summary>For a background process completion (<see cref="AuthorKind.Process"/>): its metadata and whom it acts for.</summary>
+    public ProcessPost? Process { get; set; }
+    /// <summary>For a delegated subagent completion (<see cref="AuthorKind.Subagent"/>): its metadata and whom it acts for.</summary>
+    public SubagentPost? Subagent { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 
@@ -26,6 +30,9 @@ public sealed class MessageRecord
 
     /// <summary>For an agent's reply that a backup answered: the line that says so (<see cref="MessagePosted.Fallback"/>); null otherwise.</summary>
     public string? Fallback { get; set; }
+
+    /// <summary>Multimodal attachments uploaded with this message; null when none.</summary>
+    public List<MessageAttachment>? Attachments { get; set; }
 
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);

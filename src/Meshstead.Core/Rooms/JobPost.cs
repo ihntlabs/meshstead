@@ -15,7 +15,7 @@ public enum JobPart { Trigger, Output, Notice }
 /// decided with no model call); false on every other post, and on a post from before it was kept. A post stored with the check's
 /// addresses (a <c>fetch</c> member, kept until friction slice 1) reads back without them: the member is ignored.
 /// </summary>
-public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false);
+public sealed record JobPost(JobPart Part, Guid ActsFor, string Name, bool Gated = false, bool SharedRoom = false);
 
 /// <summary>How a job's message is read, decided by its stored <see cref="JobPost.Part"/>, never by its text.</summary>
 public static class JobPosts

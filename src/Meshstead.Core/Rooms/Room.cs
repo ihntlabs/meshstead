@@ -35,6 +35,12 @@ public sealed class Room
     /// </summary>
     public Guid? BriefsThreadId { get; set; }
 
+    /// <summary>
+    /// When true on a shared room, every active member of the organization belongs to the room automatically
+    /// (including newly invited people).
+    /// </summary>
+    public bool OpenToOrg { get; set; }
+
     public bool Archived => ArchivedAt is not null;
     public bool Gone => DeletingAt is not null;
 
