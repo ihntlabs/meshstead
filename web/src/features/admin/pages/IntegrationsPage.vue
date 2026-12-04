@@ -332,6 +332,12 @@ function catalogReadiness(entry: McpRegistryEntry): { label: string; variant: 's
   return { label: 'No setup', variant: 'secondary' }
 }
 
+function isLocalOrRawTcpStdio(entry: McpRegistryEntry): boolean {
+  if (entry.transport !== 'stdio') return false
+  const haystack = [entry.id, entry.name, entry.description, ...entry.args].join(' ').toLowerCase()
+  return /\b(postgres|postgresql|mysql|mariadb|mssql|redis|mongodb|sqlite|filesystem|obsidian|apple[- ]notes|imessage)\b/.test(haystack)
+}
+
 const parsedArgsPreview = computed(() => parseMcpArgs(form.argsText))
 
 const mcpErrorHint = computed(() => {
@@ -654,6 +660,9 @@ function effectLabel(effect: McpToolView['effect']) {
           </form>
         </CardHeader>
         <CardContent class="flex flex-col gap-3">
+          <p data-mcp-catalog-scope-note class="rounded-xl border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+            Sandboxed <code class="font-mono text-foreground">stdio</code> servers run inside isolated microVMs with HTTPS-only egress. Servers needing local files or raw-TCP databases (Postgres, MySQL, Redis, existing SQLite files) need a <span class="font-medium text-foreground">Remote HTTP</span> MCP container instead.
+          </p>
           <p v-if="catalogError" role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive" data-mcp-catalog-error>
             {{ catalogError }}
           </p>
@@ -695,6 +704,9 @@ function effectLabel(effect: McpToolView['effect']) {
                 </p>
                 <p v-if="entry.envKeys.length" class="text-[11px] text-muted-foreground">
                   Config / env: <span class="font-mono">{{ entry.envKeys.join(', ') }}</span>
+                </p>
+                <p v-if="isLocalOrRawTcpStdio(entry)" data-mcp-catalog-compat-note class="text-[11px] font-medium text-notice-foreground">
+                  Local files or raw-TCP DBs need a Remote HTTP server (sandbox has HTTPS-only egress and no host disk).
                 </p>
               </div>
               <div class="flex items-center justify-between gap-2">
@@ -966,8 +978,7 @@ function effectLabel(effect: McpToolView['effect']) {
                 <Info class="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden="true" />
                 <div class="flex flex-col gap-0.5">
                   <p>
-                    Runs inside an isolated Firecracker microVM. Any persistent files created or opened by this server should use
-                    <code class="font-mono font-semibold text-foreground">/workspace/...</code> (not your local computer path).
+                    Runs inside an isolated Firecracker microVM with HTTPS-only outbound network (no host disk or raw-TCP DB ports like Postgres/MySQL/Redis). Any persistent files created by the server live under <code class="font-mono font-semibold text-foreground">/workspace/...</code>. For local files or LAN databases, run a <span class="font-medium text-foreground">Remote HTTP</span> MCP container instead.
                   </p>
                   <p>First connect can take 15–60s while <code class="font-mono">npx</code> or <code class="font-mono">uvx</code> downloads the package.</p>
                 </div>
