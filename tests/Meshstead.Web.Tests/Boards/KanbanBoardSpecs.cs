@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Boards;
 using Meshstead.Messages;
+using Meshstead.Orgs;
 using Meshstead.Tools;
 using Meshstead.Web.Boards;
+using Meshstead.Web.Tests.Api;
 using Shouldly;
 
 namespace Meshstead.Web.Tests.Boards;
@@ -210,5 +212,86 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         card.Comments[0].AuthorId.ShouldBe("coder");
         card.Comments[1].AuthorId.ShouldBe("qa");
         card.AuditTrail.Count.ShouldBeGreaterThanOrEqualTo(8);
+    }
+
+    [Fact]
+    public async Task board_and_card_mutations_push_org_scoped_signalr_notifications_without_cross_org_leakage()
+    {
+        var allBoardTools = new[] { "board_list", "card_create", "card_update", "card_move", "card_assign", "card_comment" };
+        var fam = await f.FamilyAsync(tools: allBoardTools);
+        var org1 = await f.OrgOfAsync(fam.Jeff);
+        var otherOrg = Guid.NewGuid();
+        var otherAdmin = Guid.NewGuid();
+        await using (var session = f.Host.DocumentStore().LightweightSession())
+        {
+            session.Store(new Organization { Id = otherOrg, Name = "Other Org" });
+            session.Store(new Person { Id = otherAdmin, OrgId = otherOrg, Role = OrgRole.Admin, DisplayName = "Other Org Admin" });
+            await session.SaveChangesAsync();
+        }
+
+        await using var jeffHub = await HubClient.ConnectAsync(f, fam.Jeff);
+        await using var amandaHub = await HubClient.ConnectAsync(f, fam.Amanda);
+        await using var otherHub = await HubClient.ConnectAsync(f, otherAdmin);
+
+        // 1. HTTP endpoint board creation pushes boardChanged to Org 1 members (without joining any thread), never Org 2.
+        var createBoardRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { name = "Live Sprint" }).ToUrl("/api/boards");
+            s.StatusCodeShouldBe(201);
+        });
+        var board = JsonSerializer.Deserialize<BoardCreatedResponse>(await createBoardRes.ReadAsTextAsync(), WebJson)!.Board;
+
+        var boardCreatedPayload = await amandaHub.WaitForAsync((name, p) =>
+            name == "boardChanged" && p.GetProperty("boardId").GetGuid() == board.Id && p.GetProperty("kind").GetString() == BoardChangeKinds.BoardCreated);
+        boardCreatedPayload.GetProperty("boardId").GetGuid().ShouldBe(board.Id);
+
+        // 2. HTTP endpoint card creation + move push boardChanged with cardId.
+        var createCardRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { title = "Live card" }).ToUrl($"/api/boards/{board.Id}/cards");
+            s.StatusCodeShouldBe(201);
+        });
+        var card = JsonSerializer.Deserialize<CardCreatedResponse>(await createCardRes.ReadAsTextAsync(), WebJson)!.Card;
+
+        await amandaHub.WaitForAsync((name, p) =>
+            name == "boardChanged"
+            && p.GetProperty("boardId").GetGuid() == board.Id
+            && p.GetProperty("kind").GetString() == BoardChangeKinds.CardCreated
+            && p.GetProperty("cardId").GetGuid() == card.Id);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { column = CardColumn.InProgress }).ToUrl($"/api/boards/{board.Id}/cards/{card.Id}/move");
+            s.StatusCodeShouldBe(200);
+        });
+
+        await jeffHub.WaitForAsync((name, p) =>
+            name == "boardChanged"
+            && p.GetProperty("kind").GetString() == BoardChangeKinds.CardMoved
+            && p.GetProperty("cardId").GetGuid() == card.Id);
+
+        // 3. Agent BoardTools (card_comment) also pushes boardChanged to Org 1 clients.
+        amandaHub.Clear();
+        var julesWhere = new ListTestData.Where(org1, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda], Agent: "jules");
+        var commentReply = await f.ExecutedListAsync(julesWhere.ListCall("card_comment", JsonSerializer.Serialize(new
+        {
+            board = board.Id.ToString(),
+            card = card.Id.ToString(),
+            comment = "Agent progress update",
+        }), threadId: fam.GThread, callId: "live-c1"));
+        commentReply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        await amandaHub.WaitForAsync((name, p) =>
+            name == "boardChanged"
+            && p.GetProperty("boardId").GetGuid() == board.Id
+            && p.GetProperty("kind").GetString() == BoardChangeKinds.CardCommented
+            && p.GetProperty("cardId").GetGuid() == card.Id);
+
+        // Other org connection must never receive any boardChanged event from Org 1.
+        await HubClient.SentinelAsync(f, otherHub);
+        otherHub.Received.Where(r => r.Name == "boardChanged").ShouldBeEmpty();
     }
 }

@@ -117,3 +117,9 @@ public static class EngagementChangedHandler
 {
     public static Task Handle(EngagementChanged m, HubTurnNotifier hub) => hub.ListeningChanged(m.ThreadId);
 }
+
+public static class ThreadActivityChangedNoticeHandler
+{
+    public static Task Handle(Meshstead.Messages.ThreadActivityChangedNotice m, IThreadActivityNotifier notifier, CancellationToken ct) =>
+        notifier.ActivityChangedAsync(m.ThreadId, m.RoomId, ct);
+}

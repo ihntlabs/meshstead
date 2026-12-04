@@ -53,12 +53,12 @@ public static class StartSubagentRunHandler
             run.CompletedAt = now;
             session.Store(run);
             logger.LogInformation("Subagent run {RunId} cancelled before start: parent thread or room closed.", run.Id);
-            return [];
+            return [new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId)];
         }
 
         run.Status = SubagentStatus.Running;
         run.StartedAt = now;
         session.Store(run);
-        return [new RunSubagentStep(run.Id, 1)];
+        return [new RunSubagentStep(run.Id, 1), new ThreadActivityChangedNotice(run.ParentThreadId, run.RoomId)];
     }
 }

@@ -19,6 +19,18 @@ internal static class BoardToolSupport
         return CardActor.Agent(ctx.Agent.Value, agent?.DisplayName ?? ctx.Agent.Value);
     }
 
+    public static async Task NotifyChangeAsync(
+        IServiceProvider services,
+        Guid orgId,
+        Guid boardId,
+        string kind,
+        Guid? cardId,
+        CancellationToken ct)
+    {
+        if (services.GetService<IBoardChangeNotifier>() is { } notifier)
+            await notifier.BoardChangedAsync(orgId, boardId, kind, cardId, ct);
+    }
+
     public static Visibility VisibilityFor(WorkBoard board) => Visibility.Of(BoardStore.ScopeOf(board));
 
     public static bool TryParseObject(string json, out JsonElement root, out string error)
@@ -344,9 +356,11 @@ public sealed class CardCreateTool : ITool
 
         var created = await store.CreateCardAsync(
             board.Id, title, description, column, priority, labels, criteria, assignee, actor, now, ctx.Thread.Value, ct);
-        return created.Ok
-            ? ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board), vis)
-            : ToolResult.Fail(created.Error!, vis);
+        if (!created.Ok)
+            return ToolResult.Fail(created.Error!, vis);
+
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCreated, created.Value!.Id, ct);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board), vis);
     }
 }
 
@@ -433,9 +447,11 @@ public sealed class CardUpdateTool : ITool
             now,
             ct);
 
-        return updated.Ok
-            ? ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis)
-            : ToolResult.Fail(updated.Error!, vis);
+        if (!updated.Ok)
+            return ToolResult.Fail(updated.Error!, vis);
+
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardUpdated, updated.Value!.Id, ct);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
 }
 
@@ -506,9 +522,11 @@ public sealed class CardMoveTool : ITool
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var moved = await store.MoveCardAsync(cardRes.Value.Id, column, position, reason, actor, now, ct);
 
-        return moved.Ok
-            ? ToolResult.Ok(BoardToolSupport.FormatCardDetails(moved.Value!, board), vis)
-            : ToolResult.Fail(moved.Error!, vis);
+        if (!moved.Ok)
+            return ToolResult.Fail(moved.Error!, vis);
+
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardMoved, moved.Value!.Id, ct);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(moved.Value!, board), vis);
     }
 }
 
@@ -570,9 +588,11 @@ public sealed class CardAssignTool : ITool
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var updated = await store.AssignCardAsync(cardRes.Value.Id, assignee, actor, now, ct);
 
-        return updated.Ok
-            ? ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis)
-            : ToolResult.Fail(updated.Error!, vis);
+        if (!updated.Ok)
+            return ToolResult.Fail(updated.Error!, vis);
+
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardAssigned, updated.Value!.Id, ct);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
 }
 
@@ -628,8 +648,10 @@ public sealed class CardCommentTool : ITool
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var updated = await store.AddCommentAsync(cardRes.Value.Id, comment, actor, now, ct);
 
-        return updated.Ok
-            ? ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis)
-            : ToolResult.Fail(updated.Error!, vis);
+        if (!updated.Ok)
+            return ToolResult.Fail(updated.Error!, vis);
+
+        await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCommented, updated.Value!.Id, ct);
+        return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
 }

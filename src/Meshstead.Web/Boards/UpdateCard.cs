@@ -84,11 +84,11 @@ public static class UpdateCardEndpoint
     }
 
     [WolverinePut("/api/boards/{boardId:guid}/cards/{cardId:guid}")]
-    public static (WorkCardView, Update<WorkCard>) Put(
+    public static (WorkCardView, Update<WorkCard>, BoardChangedNotice) Put(
         Guid boardId,
         Guid cardId,
         UpdateCard cmd,
         [NotBody] Person caller,
         [NotBody] WorkCard card) =>
-        (WorkCardView.Of(card), Storage.Update(card));
+        (WorkCardView.Of(card), Storage.Update(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
 }

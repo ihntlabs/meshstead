@@ -123,6 +123,9 @@ public sealed class DelegateTaskTool : ITool
         if (services.GetService<ToolCallScope>() is { } callScope)
             callScope.LastSpawnedSubagentRunId = run.Id;
 
+        if (services.GetService<Meshstead.Rooms.IThreadActivityNotifier>() is { } notifier)
+            await notifier.ActivityChangedAsync(ctx.Thread.Value, ctx.Room.Value, ct);
+
         var sb = new StringBuilder();
         sb.Append(CultureInfo.InvariantCulture,
             $"Spawned subagent task {run.Id} (agent: {run.TargetAgentId}, depth: {run.Depth}/{run.MaxDepth}, step budget: {run.MaxSteps}). ");

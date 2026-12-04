@@ -41,11 +41,11 @@ public static class CommentCardEndpoint
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards/{cardId:guid}/comments")]
-    public static (WorkCardView, Update<WorkCard>) Post(
+    public static (WorkCardView, Update<WorkCard>, BoardChangedNotice) Post(
         Guid boardId,
         Guid cardId,
         CommentCard cmd,
         [NotBody] Person caller,
         [NotBody] WorkCard card) =>
-        (WorkCardView.Of(card), Storage.Update(card));
+        (WorkCardView.Of(card), Storage.Update(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardCommented, card.Id));
 }

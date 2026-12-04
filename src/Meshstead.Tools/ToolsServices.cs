@@ -206,10 +206,12 @@ public static class ToolsServices
         services.AddSingleton<ITool, CalendarUpdateEventTool>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
+        services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();
         services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
         services.AddSingleton<ITool, DelegateTaskTool>();
 
         // Kanban work boards & cards (Phase 4b).
+        services.TryAddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Boards.NullBoardChangeNotifier>();
         services.AddScoped<BoardStore>();
         services.AddSingleton<ITool, BoardListTool>();
         services.AddSingleton<ITool, CardCreateTool>();
