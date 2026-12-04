@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 60 (`14d67092`, PRs #278 & #279 — portable container backend, zero-config quickstart & `compose.quickstart.yaml`, persistent `stdio` MCP runner, native Anthropic 4-breakpoint prompt caching, zero-LLM tool-output pruning, configurable step/time/token guards, doom-loop detector, scratchpad, `tool_search`, `edit_file`/`search_files`/background `process`, workspace instruction auto-discovery & `/skill`, Mail & Calendar + arrival triggers, `delegate_task` & Kanban boards, multimodal `DataContent` uploads, 8-screen Settings/Admin consolidation, `DangerousCommands` floors, shared-room jobs, `deny_and_carry_on`, `open_to_org` rooms, and preview-before-share excerpts; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-14d67092.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#279 — Phases 1–4 complete.
+- **Live on APPSVR2:** Deploy 61 (`8bc900de`, PR #280 + `sandbox.Dockerfile` Playwright Chromium fix — Inline Vault / Secure Form + origin-bound blind fill, Mail/Cal & arrival trigger UI, live SignalR Kanban & thread activity UI, Chromium + `@playwright/mcp` packaging, and GitHub Actions tag/manual-only GHCR publish; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-181e342b.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#280 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, Quickstart & KVM verified).
 
 ## Product Direction & Architectural Principles
 
