@@ -1,7 +1,7 @@
 namespace Meshstead.Rooms;
 
-/// <summary>Who wrote a message. Stored as a number: new members go at the end. <see cref="Job"/>: a job's message (<see cref="JobPost"/>). <see cref="Process"/>: a background process completion notice (<see cref="ProcessPost"/>).</summary>
-public enum AuthorKind { Person, Agent, Job, Process }
+/// <summary>Who wrote a message. Stored as a number: new members go at the end. <see cref="Job"/>: a job's message (<see cref="JobPost"/>). <see cref="Process"/>: a background process completion notice (<see cref="ProcessPost"/>). <see cref="Subagent"/>: a delegated subagent completion notice (<see cref="SubagentPost"/>).</summary>
+public enum AuthorKind { Person, Agent, Job, Process, Subagent }
 
 /// <summary>A chat began.</summary>
 public sealed record ThreadStarted(Guid ThreadId, Guid RoomId, Guid OrgId, string Title, Guid StartedBy);
@@ -36,7 +36,8 @@ public sealed record MessagePosted(
     JobPost? Job = null,
     bool OffRecord = false,
     string? Fallback = null,
-    ProcessPost? Process = null);
+    ProcessPost? Process = null,
+    SubagentPost? Subagent = null);
 
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);

@@ -121,6 +121,12 @@ public sealed class FakeChatClient : IChatClient
         lock (_lock) foreach (var step in steps) _script.Enqueue(step);
     }
 
+    /// <summary>
+    /// Optional per-call selector invoked under the fake's lock for concurrent turns (e.g. parent + subagent).
+    /// When it returns a non-null <see cref="FakeStep"/>, that step is used instead of <see cref="Script"/>.
+    /// </summary>
+    public Func<IList<ChatMessage>, IList<AITool>, FakeStep?>? ChooseStep { get; set; }
+
     /// <summary>How many scripted steps are still waiting.</summary>
     public int Scripted { get { lock (_lock) return _script.Count; } }
 
@@ -131,6 +137,7 @@ public sealed class FakeChatClient : IChatClient
     {
         lock (_lock) { _calls.Clear(); _tools.Clear(); _lastToolMode = null; _gate = null; _midStream = null; _held = null; _script.Clear(); _made.Clear(); _created.Clear(); }
         OwnCallsOnly = false;
+        ChooseStep = null;
         SendMessage = null;
         PlainText = null;
         Reply = _ => "ok";
@@ -147,15 +154,18 @@ public sealed class FakeChatClient : IChatClient
         FakeStep? step = null;
         lock (_lock)
         {
-            if (_script.Count > 0)
+            var msgList = messages.ToList();
+            var toolList = options?.Tools?.ToList() ?? [];
+            var picked = ChooseStep?.Invoke(msgList, toolList);
+            if (picked is not null || _script.Count > 0)
             {
-                _calls.Add(messages.ToList());
-                _tools.Add(options?.Tools?.ToList() ?? []);
+                _calls.Add(msgList);
+                _tools.Add(toolList);
                 _lastToolMode = options?.ToolMode;
                 (gate, reached) = TakeGate();
                 // Refused before the step is taken, as the streamed path does: a refused request uses up no scripted step.
-                Refuse(messages);
-                Made(step = _script.Dequeue());
+                Refuse(msgList);
+                Made(step = picked ?? _script.Dequeue());
             }
         }
 
@@ -220,12 +230,16 @@ public sealed class FakeChatClient : IChatClient
         FakeStep? step = null;
         lock (_lock)
         {
-            _calls.Add(messages.ToList());
-            _tools.Add(options?.Tools?.ToList() ?? []);
+            var msgList = messages.ToList();
+            var toolList = options?.Tools?.ToList() ?? [];
+            _calls.Add(msgList);
+            _tools.Add(toolList);
             call = _calls.Count;
             (gate, reached) = TakeGate();
-            Refuse(messages);
-            if (_script.Count > 0) Made(step = _script.Dequeue());
+            Refuse(msgList);
+            var picked = ChooseStep?.Invoke(msgList, toolList);
+            if (picked is not null) Made(step = picked);
+            else if (_script.Count > 0) Made(step = _script.Dequeue());
             else
             {
                 midStream = _midStream;

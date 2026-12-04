@@ -1,5 +1,5 @@
 /** `Job`: a scheduled job's message; its `authorName` is "Scheduled · {name}" and `job` says which of its messages it is. */
-export type AuthorKind = 'Person' | 'Agent' | 'Job'
+export type AuthorKind = 'Person' | 'Agent' | 'Job' | 'Process' | 'Subagent'
 export type RoomKind = 'Private' | 'Shared'
 
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */

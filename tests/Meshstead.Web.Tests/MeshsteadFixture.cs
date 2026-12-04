@@ -300,6 +300,13 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         turns.DoomLoopBreakThreshold = turnDefaults.DoomLoopBreakThreshold;
         turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         turns.ApprovalLifetime = TurnSettings.DefaultApprovalLifetime;
+        var subagents = Host.Services.GetRequiredService<Meshstead.Subagents.SubagentSettings>();
+        var subagentDefaults = new Meshstead.Subagents.SubagentSettings();
+        subagents.MaxDepth = subagentDefaults.MaxDepth;
+        subagents.DefaultSteps = subagentDefaults.DefaultSteps;
+        subagents.MaxSteps = subagentDefaults.MaxSteps;
+        subagents.MaxConcurrentPerTurn = subagentDefaults.MaxConcurrentPerTurn;
+        subagents.Timeout = subagentDefaults.Timeout;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
         engagement.Idle = Meshstead.Addressing.EngagementSettings.DefaultIdle;
         engagement.DriftMessages = Meshstead.Addressing.EngagementSettings.DefaultDriftMessages;

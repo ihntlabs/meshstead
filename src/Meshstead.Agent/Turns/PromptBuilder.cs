@@ -201,6 +201,7 @@ public static partial class PromptBuilder
                 AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
                 AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
                 AuthorKind.Process => new ChatMessage(ChatRole.User, ProcessMessage(m)),
+                AuthorKind.Subagent => new ChatMessage(ChatRole.User, SubagentMessage(m)),
                 _ => new ChatMessage(ChatRole.User,
                     $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
             });
@@ -343,6 +344,12 @@ public static partial class PromptBuilder
     private static string ProcessMessage(MessageRecord m)
     {
         var label = OneLine(ProcessPosts.Label(m.Process));
+        return $"[{label}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
+    }
+
+    private static string SubagentMessage(MessageRecord m)
+    {
+        var label = OneLine(SubagentPosts.Label(m.Subagent));
         return $"[{label}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
     }
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ChevronsUpDown, LogOut, Settings } from '@lucide/vue'
+import { ChevronsUpDown, Kanban, LogOut, Settings } from '@lucide/vue'
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useSession } from '@/features/auth/store'
@@ -60,6 +60,17 @@ async function signOut() {
       <SettingsNav v-if="isSettingsPath(route?.path ?? '')" />
       <template v-else>
         <p v-if="home" class="px-3 pt-1 pb-5 font-serif text-[1.625rem] leading-tight font-semibold tracking-[-0.01em] text-balance lg:hidden">{{ hello }}</p>
+        <div class="mb-3 px-1">
+          <button
+            type="button"
+            class="flex min-h-10 w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-left text-[0.95rem] transition-colors"
+            :class="route?.path?.startsWith('/boards') ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground shadow-soft' : 'text-sidebar-foreground hover:bg-sidebar-accent/70'"
+            @click="router.push('/boards')"
+          >
+            <Kanban class="size-4 shrink-0" aria-hidden="true" />
+            <span class="truncate">Work boards</span>
+          </button>
+        </div>
         <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" />
       </template>
     </div>

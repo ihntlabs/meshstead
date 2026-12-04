@@ -20,6 +20,8 @@ public sealed class MessageRecord
     public JobPost? Job { get; set; }
     /// <summary>For a background process completion (<see cref="AuthorKind.Process"/>): its metadata and whom it acts for.</summary>
     public ProcessPost? Process { get; set; }
+    /// <summary>For a delegated subagent completion (<see cref="AuthorKind.Subagent"/>): its metadata and whom it acts for.</summary>
+    public SubagentPost? Subagent { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 

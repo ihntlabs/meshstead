@@ -52,6 +52,10 @@ public static class TurnContextBuilder
                 speakerId = proc.ActsFor;
                 author = Initiators.Process(proc.ProcessId);
                 break;
+            case { AuthorKind: AuthorKind.Subagent, Subagent: { } sub }:
+                speakerId = sub.ActsFor;
+                author = Initiators.Subagent(sub.RunId);
+                break;
             default:
                 throw new InvalidOperationException(NotATrigger);
         }

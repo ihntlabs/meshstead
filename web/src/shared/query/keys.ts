@@ -188,4 +188,12 @@ export const keys = {
     /** Curated + official MCP Registry search results by query string. */
     registry: (q: string) => ['admin', 'mcp', 'registry', q] as const,
   },
+  boards: {
+    /** Every Kanban board and card query. */
+    root: () => ['boards'] as const,
+    /** Visible boards with column counts, available assignees, and shared rooms. */
+    list: () => ['boards', 'list'] as const,
+    /** Full board detail including all cards, comments, and audit trails. */
+    detail: (boardId: string) => ['boards', 'detail', boardId] as const,
+  },
 }

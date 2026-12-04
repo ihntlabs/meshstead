@@ -1,3 +1,4 @@
+using Meshstead.Subagents;
 using Meshstead.Turns;
 
 namespace Meshstead.Web;
@@ -53,6 +54,20 @@ public static class TurnConfiguration
             : throw new InvalidOperationException($"{key} must be a whole number of minutes from 1 to 1440.");
     }
 
+    public static SubagentSettings ReadSubagents(IConfiguration config)
+    {
+        var section = config.GetSection("Meshstead:Subagents");
+        var defaults = new SubagentSettings();
+        return new SubagentSettings
+        {
+            MaxDepth = section.GetValue("MaxDepth", defaults.MaxDepth),
+            DefaultSteps = section.GetValue("DefaultSteps", defaults.DefaultSteps),
+            MaxSteps = section.GetValue("MaxSteps", defaults.MaxSteps),
+            MaxConcurrentPerTurn = section.GetValue("MaxConcurrentPerTurn", defaults.MaxConcurrentPerTurn),
+            Timeout = TimeSpan.FromSeconds(section.GetValue("TimeoutSeconds", (int)SubagentSettings.DefaultTimeout.TotalSeconds)),
+        };
+    }
+
     public static TurnSettings Read(IConfiguration config)
     {
         var turns = config.GetSection("Meshstead:Turns");
@@ -79,11 +94,13 @@ public static class TurnConfiguration
 /// instead of leaving calls that can outlive their turn. Commands that build the host without starting it (such as
 /// codegen) are not blocked, as with <see cref="PublicUrlCheck"/>.
 /// </summary>
-public sealed class TurnSettingsCheck(TurnSettings settings) : IHostedService
+public sealed class TurnSettingsCheck(TurnSettings settings, SubagentSettings subagents) : IHostedService
 {
     public Task StartAsync(CancellationToken cancellationToken)
     {
         TurnConfiguration.Validate(settings);
+        if (subagents.Problem() is { } subagentProblem)
+            throw new InvalidOperationException(subagentProblem);
         return Task.CompletedTask;
     }
 

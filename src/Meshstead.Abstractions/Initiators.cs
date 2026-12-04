@@ -12,6 +12,8 @@ public static class Initiators
 
     public static Initiator Process(string processId) => new(InitiatorKind.Process, processId);
 
+    public static Initiator Subagent(Guid runId) => new(InitiatorKind.Subagent, runId.ToString("N"));
+
     /// <summary>The job a turn acts for, or null when no job started it.</summary>
     public static Guid? JobOf(IReadOnlyList<Initiator>? initiatedBy)
     {

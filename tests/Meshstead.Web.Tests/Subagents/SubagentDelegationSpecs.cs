@@ -1,0 +1,263 @@
+using System.Text.Json;
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Messages;
+using Meshstead.Rooms;
+using Meshstead.Subagents;
+using Meshstead.Tools;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+
+namespace Meshstead.Web.Tests.Subagents;
+
+[Collection("meshstead")]
+public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
+{
+    public async ValueTask InitializeAsync() => await f.ResetAsync();
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private static bool IsSubagentPrompt(IList<ChatMessage> msgs, int? depth = null)
+    {
+        var sys = msgs.FirstOrDefault()?.Text ?? "";
+        if (!sys.Contains("## Subagent execution", StringComparison.Ordinal)) return false;
+        return depth is null || sys.Contains($"(depth {depth}/", StringComparison.Ordinal);
+    }
+
+    private static string PromptText(IList<ChatMessage> msgs) =>
+        string.Join("\n", msgs.SelectMany(m => m.Text is { Length: > 0 } t ? [t] : Array.Empty<string>()));
+
+    private static void ScriptByRole(
+        FakeChatClient model,
+        Queue<FakeStep> parentSteps,
+        Queue<FakeStep>? depth1Steps = null,
+        Queue<FakeStep>? depth2Steps = null)
+    {
+        model.ChooseStep = (msgs, _) =>
+        {
+            if (IsSubagentPrompt(msgs, 2) && depth2Steps is { Count: > 0 })
+                return depth2Steps.Dequeue();
+            if (IsSubagentPrompt(msgs, 1) && depth1Steps is { Count: > 0 })
+                return depth1Steps.Dequeue();
+            if (!IsSubagentPrompt(msgs) && parentSteps.Count > 0)
+                return parentSteps.Dequeue();
+            return null;
+        };
+    }
+
+    [Fact]
+    public async Task delegate_task_spawns_isolated_child_with_clean_context_and_injects_completion_into_parent_thread()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "current_time"]);
+        // Seed prior parent thread message that MUST NOT leak into the isolated child's context.
+        await f.SeedMessageAsync(fam.PJThread, fam.Jeff, "CONFIDENTIAL_PARENT_CHATTER_TOKEN");
+
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d1", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Check the current time and report back.",
+                        max_steps = 5,
+                    })),
+                ]),
+                new FakeStep(Text: "I delegated this to a subagent."),
+                new FakeStep(Text: "Here is the verified subagent result."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Calls: [new FakeCall("sub_c1", "current_time", "{}")]),
+                new FakeStep(Text: "Subagent report: current time checked cleanly."),
+            ]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Please delegate a time check.");
+
+        f.Model.Calls.Count.ShouldBe(5);
+
+        var childCalls = f.Model.Calls.Where(c => IsSubagentPrompt(c, 1)).ToList();
+        childCalls.Count.ShouldBe(2);
+        foreach (var childPrompt in childCalls)
+        {
+            childPrompt.Select(m => m.Text ?? "").ShouldAllBe(t => !t.Contains("CONFIDENTIAL_PARENT_CHATTER_TOKEN", StringComparison.Ordinal));
+            PromptText(childPrompt).ShouldContain("Check the current time and report back.");
+        }
+
+        // Parent's final woken turn must see the injected AuthorKind.Subagent completion message.
+        var parentCalls = f.Model.Calls.Where(c => !IsSubagentPrompt(c)).ToList();
+        parentCalls.Count.ShouldBe(3);
+        PromptText(parentCalls[^1]).ShouldContain("Subagent report: current time checked cleanly.");
+
+        await using var q = f.Query();
+        var runs = await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).ToListAsync();
+        var run = runs.ShouldHaveSingleItem();
+        run.Status.ShouldBe(SubagentStatus.Completed);
+        run.Depth.ShouldBe(1);
+        run.MaxSteps.ShouldBe(5);
+        run.Step.ShouldBe(2);
+        run.CompletionInjected.ShouldBeTrue();
+        run.AllowedTools.ShouldContain("current_time");
+
+        var subagentMessages = await q.Query<MessageRecord>()
+            .Where(m => m.ThreadId == fam.PJThread && m.AuthorKind == AuthorKind.Subagent)
+            .ToListAsync();
+        var posted = subagentMessages.ShouldHaveSingleItem();
+        posted.Text.ShouldContain("Subagent report: current time checked cleanly.");
+        posted.Subagent.ShouldNotBeNull().RunId.ShouldBe(run.Id);
+    }
+
+    [Fact]
+    public async Task child_toolset_is_intersected_with_parent_and_excess_tools_are_refused()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "current_time"]);
+        // Coder agent has MORE tools than parent jules (list_read, list_add), and lacks delegate_task.
+        await f.CreateAgentAsync(fam.Jeff, id: "coder", provider: "fake", displayName: "Coder",
+            tools: ["current_time", "list_read", "list_add"]);
+
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d1", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Try calling list_read then summarize.",
+                        agent = "coder",
+                    })),
+                ]),
+                new FakeStep(Text: "Delegated to coder."),
+                new FakeStep(Text: "Coder finished."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Calls: [new FakeCall("c1", "list_read", "{}")]),
+                new FakeStep(Text: "list_read was not available."),
+            ]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Ask coder to read lists.");
+
+        // Child offered tools must ONLY include intersected tools (current_time) + always-offered (artifact_read), never list_read or list_add!
+        var childIndex = f.Model.Calls
+            .Select((c, i) => (Call: c, Index: i))
+            .First(x => IsSubagentPrompt(x.Call, 1)).Index;
+        var childOffered = f.Model.OfferedTools[childIndex].Select(t => t.Name).ToList();
+        childOffered.ShouldContain("current_time");
+        childOffered.ShouldNotContain("list_read");
+        childOffered.ShouldNotContain("list_add");
+        childOffered.ShouldNotContain("delegate_task");
+
+        await using var q = f.Query();
+        var run = (await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).ToListAsync()).ShouldHaveSingleItem();
+        run.AllowedTools.ShouldBe(["current_time"]);
+        var refusedCall = run.Steps.First().Calls.ShouldHaveSingleItem();
+        refusedCall.Outcome.ShouldBe(ToolOutcome.Refused);
+        refusedCall.Content.ShouldContain("not in this subagent's allowed toolset");
+    }
+
+    [Fact]
+    public async Task recursion_depth_guard_and_step_budget_enforce_limits()
+    {
+        var subSettings = f.Host.Services.GetRequiredService<SubagentSettings>();
+        subSettings.MaxDepth = 2;
+
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "current_time"]);
+
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d1", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Delegate once more to depth 2.",
+                        max_steps = 4,
+                    })),
+                ]),
+                new FakeStep(Text: "Spawned depth 1."),
+                new FakeStep(Text: "Root received nested completion."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d2", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Run one step at depth 2.",
+                        max_steps = 1,
+                    })),
+                ]),
+                new FakeStep(Text: "Depth 1 aggregated depth 2."),
+            ]),
+            depth2Steps: new(
+            [
+                new FakeStep(Calls: [new FakeCall("c2", "current_time", "{}")]),
+                new FakeStep(Text: "Depth 2 final summary at step budget."),
+            ]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Test nested delegation and step budget.");
+
+        var depth2Indices = f.Model.Calls
+            .Select((c, i) => (Call: c, Index: i))
+            .Where(x => IsSubagentPrompt(x.Call, 2))
+            .Select(x => x.Index)
+            .ToList();
+        depth2Indices.Count.ShouldBe(2);
+
+        // Depth 2 step 1 must NOT be offered delegate_task (depth == maxDepth).
+        var depth2Step1Tools = f.Model.OfferedTools[depth2Indices[0]].Select(t => t.Name).ToList();
+        depth2Step1Tools.ShouldNotContain("delegate_task");
+        depth2Step1Tools.ShouldContain("current_time");
+
+        // Depth 2 step 2 (past max_steps=1) must be offered ZERO tools.
+        f.Model.OfferedTools[depth2Indices[1]].ShouldBeEmpty();
+
+        await using var q = f.Query();
+        var runs = await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).OrderBy(r => r.Depth).ToListAsync();
+        runs.Count.ShouldBe(2);
+        runs[0].Depth.ShouldBe(1);
+        runs[0].Status.ShouldBe(SubagentStatus.Completed);
+        runs[1].Depth.ShouldBe(2);
+        runs[1].MaxSteps.ShouldBe(1);
+        runs[1].Status.ShouldBe(SubagentStatus.Completed);
+    }
+
+    [Fact]
+    public async Task unattended_subagent_auto_denies_destructive_tools_without_parking()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "list_clear"]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "Todo", fam.Jeff, "keep me");
+
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d1", "delegate_task", JsonSerializer.Serialize(new { task = "Try clearing Todo list." })),
+                ]),
+                new FakeStep(Text: "Delegated."),
+                new FakeStep(Text: "Done."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Calls: [new FakeCall("c1", "list_clear", """{"name":"Todo"}""")]),
+                new FakeStep(Text: "Could not clear list because destructive actions are denied."),
+            ]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Test destructive guard in subagent.");
+
+        await using var q = f.Query();
+        var run = (await q.Query<SubagentRun>().Where(r => r.ParentThreadId == fam.PJThread).ToListAsync()).ShouldHaveSingleItem();
+        var call = run.Steps.First().Calls.ShouldHaveSingleItem();
+        call.Outcome.ShouldBe(ToolOutcome.Denied);
+        call.Content.ShouldContain("destructive");
+
+        // The list must remain untouched.
+        (await f.AllListsAsync()).ShouldHaveSingleItem().Items.Select(i => i.Text).ShouldBe(["keep me"]);
+    }
+}

@@ -1,0 +1,578 @@
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+
+namespace Meshstead.Boards;
+
+public sealed record BoardResult<T>(bool Ok, T? Value, string? Error)
+{
+    public static BoardResult<T> Success(T value) => new(true, value, null);
+    public static BoardResult<T> Fail(string error) => new(false, default, error);
+}
+
+public sealed record CardUpdateSpec(
+    string? Title = null,
+    string? Description = null,
+    CardPriority? Priority = null,
+    IReadOnlyList<string>? Labels = null,
+    IReadOnlyList<string>? AcceptanceCriteria = null,
+    IReadOnlyList<string>? CheckCriteria = null,
+    IReadOnlyList<string>? UncheckCriteria = null);
+
+/// <summary>
+/// Persistence and visibility rules for Kanban <see cref="WorkBoard"/> and <see cref="WorkCard"/> documents.
+/// Shared by both the agent Kanban tools and the Wolverine HTTP endpoints.
+/// </summary>
+public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snapshots)
+{
+    public const string UniqueBoardIndex = "idx_work_boards_org_scope_name";
+    public const int WriteAttempts = 5;
+
+    public static bool TryParseColumn(string? raw, out CardColumn column)
+    {
+        column = CardColumn.Backlog;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var normalized = raw.Trim().Replace("_", "", StringComparison.Ordinal).Replace("-", "", StringComparison.Ordinal).Replace(" ", "", StringComparison.Ordinal);
+        return Enum.TryParse(normalized, ignoreCase: true, out column) && Enum.IsDefined(column);
+    }
+
+    public static bool TryParsePriority(string? raw, out CardPriority priority)
+    {
+        priority = CardPriority.Medium;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        return Enum.TryParse(raw.Trim(), ignoreCase: true, out priority) && Enum.IsDefined(priority);
+    }
+
+    public static (List<string> Labels, string? Error) NormalizeLabels(IEnumerable<string>? raw)
+    {
+        if (raw is null) return ([], null);
+        var list = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in raw)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var trimmed = item.Trim();
+            if (trimmed.Length > WorkCard.MaxLabelChars)
+                return ([], $"Each label can be at most {WorkCard.MaxLabelChars} characters.");
+            if (seen.Add(trimmed)) list.Add(trimmed);
+        }
+        if (list.Count > WorkCard.MaxLabels)
+            return ([], $"A card can have at most {WorkCard.MaxLabels} labels.");
+        return (list, null);
+    }
+
+    public static (List<AcceptanceCriterion> Criteria, string? Error) BuildCriteria(IEnumerable<string>? raw)
+    {
+        if (raw is null) return ([], null);
+        var list = new List<AcceptanceCriterion>();
+        foreach (var item in raw)
+        {
+            if (string.IsNullOrWhiteSpace(item)) continue;
+            var trimmed = item.Trim();
+            if (trimmed.Length > WorkCard.MaxCriterionChars)
+                return ([], $"Each acceptance criterion can be at most {WorkCard.MaxCriterionChars} characters.");
+            list.Add(new AcceptanceCriterion { Id = Guid.NewGuid(), Text = trimmed, Checked = false });
+        }
+        if (list.Count > WorkCard.MaxCriteria)
+            return ([], $"A card can have at most {WorkCard.MaxCriteria} acceptance criteria.");
+        return (list, null);
+    }
+
+    public static Scope ScopeOf(WorkBoard board) =>
+        Scope.TryParse(board.Scope, out var s) ? s : throw new InvalidOperationException($"Board {board.Id} has an unreadable scope.");
+
+    public static bool CanSee(WorkBoard board, PersonId viewer, OrgSnapshot org) =>
+        Scope.TryParse(board.Scope, out var s) && VisibilityPolicy.CanSee(viewer, Visibility.Of(s), org);
+
+    public static bool UsableFor(WorkBoard board, TurnContext ctx, OrgSnapshot org) =>
+        Scope.TryParse(board.Scope, out var s) && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(s), org);
+
+    public async Task<IReadOnlyList<WorkBoard>> VisibleBoardsForTurnAsync(TurnContext ctx, CancellationToken ct)
+    {
+        var org = await snapshots.GetAsync(ctx.Org, ct);
+        var all = await session.Query<WorkBoard>()
+            .Where(b => b.OrgId == ctx.Org.Value && !b.Archived)
+            .ToListAsync(ct);
+        return [.. all.Where(b => UsableFor(b, ctx, org)).OrderBy(b => b.NameKey, StringComparer.Ordinal).ThenBy(b => b.CreatedAt)];
+    }
+
+    public async Task<IReadOnlyList<WorkBoard>> VisibleBoardsForPersonAsync(Guid orgId, PersonId viewer, bool includeArchived, CancellationToken ct)
+    {
+        var org = await snapshots.GetAsync(new OrgId(orgId), ct);
+        var all = await session.Query<WorkBoard>()
+            .Where(b => b.OrgId == orgId && (includeArchived || !b.Archived))
+            .ToListAsync(ct);
+        return [.. all.Where(b => CanSee(b, viewer, org)).OrderBy(b => b.NameKey, StringComparer.Ordinal).ThenBy(b => b.CreatedAt)];
+    }
+
+    public async Task<BoardResult<WorkBoard>> ResolveBoardForTurnAsync(
+        TurnContext ctx,
+        string? boardRef,
+        bool autoCreateDefault,
+        CardActor actor,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var visible = await VisibleBoardsForTurnAsync(ctx, ct);
+        if (!string.IsNullOrWhiteSpace(boardRef))
+        {
+            var trimmed = boardRef.Trim();
+            if (Guid.TryParse(trimmed, out var id))
+            {
+                var byId = visible.FirstOrDefault(b => b.Id == id);
+                return byId is not null
+                    ? BoardResult<WorkBoard>.Success(byId)
+                    : BoardResult<WorkBoard>.Fail($"No visible board found with id {id}.");
+            }
+            var key = WorkBoard.KeyFor(trimmed);
+            var matches = visible.Where(b => b.NameKey == key).ToList();
+            if (matches.Count == 1) return BoardResult<WorkBoard>.Success(matches[0]);
+            if (matches.Count > 1)
+            {
+                var roomScope = Scope.Room(ctx.Room).ToString();
+                if (matches.FirstOrDefault(b => b.Scope == roomScope) is { } roomBoard)
+                    return BoardResult<WorkBoard>.Success(roomBoard);
+                return BoardResult<WorkBoard>.Fail($"Multiple visible boards are named “{trimmed}”; specify the board id.");
+            }
+            return BoardResult<WorkBoard>.Fail($"No visible board named “{trimmed}”.");
+        }
+
+        if (visible.Count == 1) return BoardResult<WorkBoard>.Success(visible[0]);
+        if (visible.Count > 1)
+        {
+            var names = string.Join(", ", visible.Select(b => $"“{b.Name}” ({b.Id})"));
+            return BoardResult<WorkBoard>.Fail($"Multiple boards exist ({names}). Specify \"board\" by name or id.");
+        }
+
+        if (!autoCreateDefault)
+            return BoardResult<WorkBoard>.Fail("No boards exist yet.");
+
+        var room = await session.LoadAsync<Room>(ctx.Room.Value, ct);
+        var scope = room?.Kind == RoomKind.Shared ? Scope.Room(ctx.Room) : Scope.Org(ctx.Org);
+        Guid? roomId = room?.Kind == RoomKind.Shared ? ctx.Room.Value : null;
+        return await CreateBoardAsync(ctx.Org.Value, "Main Board", "Team Kanban work board", scope, roomId, actor, now, ct);
+    }
+
+    public async Task<BoardResult<WorkBoard>> CreateBoardAsync(
+        Guid orgId,
+        string name,
+        string? description,
+        Scope scope,
+        Guid? roomId,
+        CardActor actor,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var trimmedName = name.Trim();
+        if (trimmedName.Length is 0 or > WorkBoard.MaxNameChars)
+            return BoardResult<WorkBoard>.Fail($"Board name must be 1 to {WorkBoard.MaxNameChars} characters.");
+        var trimmedDesc = description?.Trim() ?? "";
+        if (trimmedDesc.Length > WorkBoard.MaxDescriptionChars)
+            return BoardResult<WorkBoard>.Fail($"Board description can be at most {WorkBoard.MaxDescriptionChars} characters.");
+
+        var key = WorkBoard.KeyFor(trimmedName);
+        var scopeText = scope.ToString();
+
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var existing = await session.Query<WorkBoard>()
+                .FirstOrDefaultAsync(b => b.OrgId == orgId && b.Scope == scopeText && b.NameKey == key && !b.Archived, ct);
+            if (existing is not null)
+                return BoardResult<WorkBoard>.Success(existing);
+
+            var board = new WorkBoard
+            {
+                Id = Guid.NewGuid(),
+                OrgId = orgId,
+                Name = trimmedName,
+                NameKey = key,
+                Description = trimmedDesc,
+                Scope = scopeText,
+                RoomId = roomId,
+                NextCardNumber = 1,
+                CreatedByKind = actor.Kind,
+                CreatedById = actor.Id,
+                CreatedByName = actor.DisplayName,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            session.Insert(board);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<WorkBoard>.Success(board);
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<WorkBoard>.Fail("Could not create board due to concurrent updates; try again.");
+            }
+        }
+    }
+
+    public async Task<BoardResult<WorkCard>> ResolveCardForTurnAsync(
+        TurnContext ctx,
+        string cardRef,
+        string? boardRef,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(cardRef))
+            return BoardResult<WorkCard>.Fail("\"card\" is required.");
+
+        var visibleBoards = await VisibleBoardsForTurnAsync(ctx, ct);
+        if (visibleBoards.Count == 0)
+            return BoardResult<WorkCard>.Fail("No visible boards found.");
+
+        var trimmed = cardRef.Trim();
+        if (Guid.TryParse(trimmed, out var cardId))
+        {
+            var card = await session.LoadAsync<WorkCard>(cardId, ct);
+            if (card is null || card.OrgId != ctx.Org.Value || visibleBoards.All(b => b.Id != card.BoardId))
+                return BoardResult<WorkCard>.Fail($"No visible card found with id {cardId}.");
+            return BoardResult<WorkCard>.Success(card);
+        }
+
+        var numText = trimmed.StartsWith('#') ? trimmed[1..] : trimmed;
+        if (!int.TryParse(numText, out var number) || number < 1)
+            return BoardResult<WorkCard>.Fail($"Card reference “{trimmed}” must be a card UUID or #number.");
+
+        IReadOnlyList<WorkBoard> targetBoards = visibleBoards;
+        if (!string.IsNullOrWhiteSpace(boardRef))
+        {
+            var resolved = await ResolveBoardForTurnAsync(ctx, boardRef, autoCreateDefault: false, CardActor.Agent(ctx.Agent.Value, ctx.Agent.Value), DateTimeOffset.UtcNow, ct);
+            if (!resolved.Ok) return BoardResult<WorkCard>.Fail(resolved.Error!);
+            targetBoards = [resolved.Value!];
+        }
+
+        var boardIds = targetBoards.Select(b => b.Id).ToArray();
+        var matches = await session.Query<WorkCard>()
+            .Where(c => c.OrgId == ctx.Org.Value && boardIds.Contains(c.BoardId) && c.Number == number)
+            .ToListAsync(ct);
+
+        if (matches.Count == 1) return BoardResult<WorkCard>.Success(matches[0]);
+        if (matches.Count == 0) return BoardResult<WorkCard>.Fail($"No card #{number} found.");
+        return BoardResult<WorkCard>.Fail($"Multiple boards have a card #{number}; specify \"board\" or use the card UUID.");
+    }
+
+    public async Task<(CardAssignee? Assignee, string? Error)> ResolveAssigneeAsync(
+        Guid orgId,
+        string? assigneeId,
+        string? assigneeKind,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(assigneeId))
+            return (null, null);
+
+        var trimmed = assigneeId.Trim();
+        if (string.Equals(trimmed, "unassigned", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, "none", StringComparison.OrdinalIgnoreCase))
+            return (null, null);
+
+        AssigneeKind? parsedKind = null;
+        if (!string.IsNullOrWhiteSpace(assigneeKind))
+        {
+            if (!Enum.TryParse<AssigneeKind>(assigneeKind.Trim(), ignoreCase: true, out var k) || !Enum.IsDefined(k))
+                return (null, "\"assignee_kind\" must be \"agent\" or \"person\".");
+            parsedKind = k;
+        }
+
+        if (parsedKind is null or AssigneeKind.Agent)
+        {
+            var agents = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).ToListAsync(ct);
+            var byId = agents.FirstOrDefault(a => string.Equals(a.Id, trimmed, StringComparison.OrdinalIgnoreCase));
+            if (byId is not null)
+                return (new CardAssignee(AssigneeKind.Agent, byId.Id, byId.DisplayName), null);
+
+            var byName = agents.Where(a => string.Equals(a.DisplayName.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count == 1)
+                return (new CardAssignee(AssigneeKind.Agent, byName[0].Id, byName[0].DisplayName), null);
+
+            if (parsedKind == AssigneeKind.Agent)
+                return (null, $"No agent named “{trimmed}” exists in this organization.");
+        }
+
+        if (parsedKind is null or AssigneeKind.Person)
+        {
+            var people = await session.Query<Person>().Where(p => p.OrgId == orgId).ToListAsync(ct);
+            if (Guid.TryParse(trimmed, out var personId))
+            {
+                var person = people.FirstOrDefault(p => p.Id == personId);
+                return person is not null
+                    ? (new CardAssignee(AssigneeKind.Person, person.Id.ToString(), person.DisplayName), null)
+                    : (null, $"No person with id {personId} exists in this organization.");
+            }
+            var byName = people.Where(p => string.Equals(p.DisplayName.Trim(), trimmed, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (byName.Count == 1)
+                return (new CardAssignee(AssigneeKind.Person, byName[0].Id.ToString(), byName[0].DisplayName), null);
+            if (byName.Count > 1)
+                return (null, $"Multiple people are named “{trimmed}”; specify their person id.");
+            if (parsedKind == AssigneeKind.Person)
+                return (null, $"No person named “{trimmed}” exists in this organization.");
+        }
+
+        return (null, $"Could not find an agent or person matching “{trimmed}” in this organization.");
+    }
+
+    public async Task<BoardResult<WorkCard>> CreateCardAsync(
+        Guid boardId,
+        string title,
+        string? description,
+        CardColumn column,
+        CardPriority priority,
+        IReadOnlyList<string>? labels,
+        IReadOnlyList<string>? acceptanceCriteria,
+        CardAssignee? assignee,
+        CardActor actor,
+        DateTimeOffset now,
+        Guid? linkedThreadId,
+        CancellationToken ct)
+    {
+        var trimmedTitle = title.Trim();
+        if (trimmedTitle.Length is 0 or > WorkCard.MaxTitleChars)
+            return BoardResult<WorkCard>.Fail($"Card title must be 1 to {WorkCard.MaxTitleChars} characters.");
+        var trimmedDesc = description?.Trim() ?? "";
+        if (trimmedDesc.Length > WorkCard.MaxDescriptionChars)
+            return BoardResult<WorkCard>.Fail($"Card description can be at most {WorkCard.MaxDescriptionChars} characters.");
+        var (normalizedLabels, labelErr) = NormalizeLabels(labels);
+        if (labelErr is not null) return BoardResult<WorkCard>.Fail(labelErr);
+        var (criteria, critErr) = BuildCriteria(acceptanceCriteria);
+        if (critErr is not null) return BoardResult<WorkCard>.Fail(critErr);
+
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var board = await session.LoadAsync<WorkBoard>(boardId, ct);
+            if (board is null || board.Archived)
+                return BoardResult<WorkCard>.Fail("Board not found or is archived.");
+
+            var number = board.NextCardNumber < 1 ? 1 : board.NextCardNumber;
+            board.NextCardNumber = number + 1;
+            board.UpdatedAt = now;
+
+            var topCard = await session.Query<WorkCard>()
+                .Where(c => c.BoardId == boardId && c.Column == column)
+                .OrderByDescending(c => c.Position)
+                .FirstOrDefaultAsync(ct);
+
+            var card = new WorkCard
+            {
+                Id = Guid.NewGuid(),
+                OrgId = board.OrgId,
+                BoardId = board.Id,
+                Number = number,
+                Title = trimmedTitle,
+                Description = trimmedDesc,
+                Column = column,
+                Position = (topCard?.Position ?? -1) + 1,
+                Priority = priority,
+                Labels = normalizedLabels,
+                AcceptanceCriteria = criteria,
+                Assignee = assignee,
+                LinkedThreadId = linkedThreadId,
+                CreatedByKind = actor.Kind,
+                CreatedById = actor.Id,
+                CreatedByName = actor.DisplayName,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            card.RecordAudit("created", actor, $"Created #{number} in {column}", now);
+            if (assignee is not null)
+                card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+
+            session.Update(board);
+            session.Insert(card);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<WorkCard>.Success(card);
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<WorkCard>.Fail("Board was busy with concurrent updates; try again.");
+            }
+        }
+    }
+
+    public Task<BoardResult<WorkCard>> UpdateCardAsync(Guid cardId, CardUpdateSpec spec, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
+        MutateCardAsync(cardId, card => ApplyUpdate(card, spec, actor, now), ct);
+
+    public Task<BoardResult<WorkCard>> MoveCardAsync(Guid cardId, CardColumn column, int? position, string? reason, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
+        MutateCardAsync(cardId, card => ApplyMove(card, column, position, reason, actor, now), ct);
+
+    public Task<BoardResult<WorkCard>> AssignCardAsync(Guid cardId, CardAssignee? assignee, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
+        MutateCardAsync(cardId, card =>
+        {
+            ApplyAssign(card, assignee, actor, now);
+            return null;
+        }, ct);
+
+    public Task<BoardResult<WorkCard>> AddCommentAsync(Guid cardId, string body, CardActor actor, DateTimeOffset now, CancellationToken ct) =>
+        MutateCardAsync(cardId, card => ApplyComment(card, body, actor, now), ct);
+
+    public static string? ApplyUpdate(WorkCard card, CardUpdateSpec spec, CardActor actor, DateTimeOffset now)
+    {
+        var changes = new List<string>();
+        if (spec.Title is not null)
+        {
+            var trimmed = spec.Title.Trim();
+            if (trimmed.Length is 0 or > WorkCard.MaxTitleChars)
+                return $"Card title must be 1 to {WorkCard.MaxTitleChars} characters.";
+            if (!string.Equals(card.Title, trimmed, StringComparison.Ordinal))
+            {
+                card.Title = trimmed;
+                changes.Add("title");
+            }
+        }
+        if (spec.Description is not null)
+        {
+            var trimmed = spec.Description.Trim();
+            if (trimmed.Length > WorkCard.MaxDescriptionChars)
+                return $"Card description can be at most {WorkCard.MaxDescriptionChars} characters.";
+            if (!string.Equals(card.Description, trimmed, StringComparison.Ordinal))
+            {
+                card.Description = trimmed;
+                changes.Add("description");
+            }
+        }
+        if (spec.Priority is { } p && card.Priority != p)
+        {
+            card.Priority = p;
+            changes.Add($"priority={p}");
+        }
+        if (spec.Labels is not null)
+        {
+            var (labels, err) = NormalizeLabels(spec.Labels);
+            if (err is not null) return err;
+            card.Labels = labels;
+            changes.Add("labels");
+        }
+        if (spec.AcceptanceCriteria is not null)
+        {
+            var (criteria, err) = BuildCriteria(spec.AcceptanceCriteria);
+            if (err is not null) return err;
+            card.AcceptanceCriteria = criteria;
+            changes.Add("acceptance_criteria");
+        }
+        if (spec.CheckCriteria is { Count: > 0 })
+        {
+            ToggleCriteria(card.AcceptanceCriteria, spec.CheckCriteria, check: true);
+            changes.Add("checked_criteria");
+        }
+        if (spec.UncheckCriteria is { Count: > 0 })
+        {
+            ToggleCriteria(card.AcceptanceCriteria, spec.UncheckCriteria, check: false);
+            changes.Add("unchecked_criteria");
+        }
+        if (changes.Count > 0)
+        {
+            card.UpdatedAt = now;
+            card.RecordAudit("updated", actor, $"Updated {string.Join(", ", changes)}", now);
+        }
+        return null;
+    }
+
+    public static string? ApplyMove(WorkCard card, CardColumn column, int? position, string? reason, CardActor actor, DateTimeOffset now)
+    {
+        var cleanReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        if (cleanReason is { Length: > WorkCard.MaxBlockedReasonChars })
+            return $"Blocked reason can be at most {WorkCard.MaxBlockedReasonChars} characters.";
+
+        var previous = card.Column;
+        card.Column = column;
+        if (position is { } pos) card.Position = Math.Max(0, pos);
+        card.BlockedReason = column == CardColumn.Blocked ? cleanReason ?? card.BlockedReason : null;
+        card.UpdatedAt = now;
+
+        var summary = previous == column
+            ? $"Updated position in {column}"
+            : $"Moved from {previous} to {column}";
+        if (column == CardColumn.Blocked && !string.IsNullOrWhiteSpace(card.BlockedReason))
+            summary += $" ({card.BlockedReason})";
+        else if (cleanReason is not null && column != CardColumn.Blocked)
+            summary += $" ({cleanReason})";
+
+        card.RecordAudit("moved", actor, summary, now);
+        return null;
+    }
+
+    public static void ApplyAssign(WorkCard card, CardAssignee? assignee, CardActor actor, DateTimeOffset now)
+    {
+        card.Assignee = assignee;
+        card.UpdatedAt = now;
+        if (assignee is null)
+            card.RecordAudit("unassigned", actor, "Unassigned card", now);
+        else
+            card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
+    }
+
+    public static string? ApplyComment(WorkCard card, string body, CardActor actor, DateTimeOffset now)
+    {
+        var trimmed = body.Trim();
+        if (trimmed.Length is 0 or > WorkCard.MaxCommentChars)
+            return $"Comment must be 1 to {WorkCard.MaxCommentChars} characters.";
+        if (card.Comments.Count >= WorkCard.MaxComments)
+            return $"A card can have at most {WorkCard.MaxComments} comments.";
+
+        card.Comments.Add(new CardComment
+        {
+            Id = Guid.NewGuid(),
+            AuthorKind = actor.Kind,
+            AuthorId = actor.Id,
+            AuthorName = actor.DisplayName,
+            Body = trimmed,
+            CreatedAt = now,
+        });
+        card.UpdatedAt = now;
+        card.RecordAudit("commented", actor, $"Commented: {(trimmed.Length <= 80 ? trimmed : trimmed[..80] + "...")}", now);
+        return null;
+    }
+
+    private static void ToggleCriteria(List<AcceptanceCriterion> criteria, IReadOnlyList<string> selectors, bool check)
+    {
+        foreach (var raw in selectors)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var sel = raw.Trim();
+            if (Guid.TryParse(sel, out var cid) && criteria.FirstOrDefault(c => c.Id == cid) is { } byId)
+            {
+                byId.Checked = check;
+                continue;
+            }
+            if (int.TryParse(sel, out var oneBased) && oneBased >= 1 && oneBased <= criteria.Count)
+            {
+                criteria[oneBased - 1].Checked = check;
+                continue;
+            }
+            foreach (var c in criteria.Where(c => c.Text.Contains(sel, StringComparison.OrdinalIgnoreCase)))
+                c.Checked = check;
+        }
+    }
+
+    private async Task<BoardResult<WorkCard>> MutateCardAsync(Guid cardId, Func<WorkCard, string?> mutate, CancellationToken ct)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            session.EjectAllPendingChanges();
+            var card = await session.LoadAsync<WorkCard>(cardId, ct);
+            if (card is null) return BoardResult<WorkCard>.Fail("Card not found.");
+
+            var err = mutate(card);
+            if (err is not null) return BoardResult<WorkCard>.Fail(err);
+
+            session.Update(card);
+            try
+            {
+                await session.SaveChangesAsync(ct);
+                return BoardResult<WorkCard>.Success(card);
+            }
+            catch (Exception e) when (StoreRaces.IsLostRace(e))
+            {
+                if (attempt == WriteAttempts)
+                    return BoardResult<WorkCard>.Fail("Card was busy with concurrent updates; try again.");
+            }
+        }
+    }
+}
