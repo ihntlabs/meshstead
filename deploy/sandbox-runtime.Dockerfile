@@ -113,6 +113,15 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends e2fsprogs iproute2 \
  && rm -rf /var/lib/apt/lists/*
 
+# Headless Chromium and web fonts for Playwright MCP (`@playwright/mcp --executable-path /usr/bin/chromium`) without
+# runtime browser downloads. Debian's `chromium` package is multi-arch (amd64/arm64) and pulls its required shared libraries
+# via Depends; `--no-install-recommends` omits fonts, so Liberation, DejaVu, and Noto Color Emoji are installed explicitly.
+# Any setuid helper added by its dependencies (e.g. dbus-daemon-launch-helper) is stripped by the final setuid check below.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+ && /usr/bin/chromium --headless --no-sandbox --version \
+ && rm -rf /var/lib/apt/lists/*
+
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
  && useradd --uid 10001 --gid 10001 --home-dir /workspace --no-create-home --shell /bin/bash agent \

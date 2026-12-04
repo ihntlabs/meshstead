@@ -163,6 +163,19 @@ public class McpRegistryClientTests
 
         result.Warning.ShouldNotBeNull();
         result.Warning.ShouldContain("502");
-        result.Items.ShouldHaveSingleItem().Slug.ShouldBe("playwright");
+        var playwright = result.Items.ShouldHaveSingleItem();
+        playwright.Slug.ShouldBe("playwright");
+        playwright.Command.ShouldBe("npx");
+        playwright.Args.ShouldBe([
+            "-y",
+            "@playwright/mcp@latest",
+            "--headless",
+            "--browser",
+            "chromium",
+            "--executable-path",
+            "/usr/bin/chromium",
+            "--no-sandbox",
+            "--isolated",
+        ]);
     }
 }

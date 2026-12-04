@@ -36,6 +36,14 @@ RUN apt-get update \
         build-essential ripgrep sqlite3 socat openssh-client unzip xz-utils less file e2fsprogs zstd \
     && rm -rf /var/lib/apt/lists/*
 
+# Headless Chromium and web fonts for Playwright MCP (`@playwright/mcp --executable-path /usr/bin/chromium`) in container
+# workspace mode (multi-arch amd64/arm64 Debian package, no runtime browser downloads).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+        chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+    && /usr/bin/chromium --headless --no-sandbox --version \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
