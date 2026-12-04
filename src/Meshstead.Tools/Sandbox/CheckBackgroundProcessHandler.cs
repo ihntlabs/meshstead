@@ -25,13 +25,14 @@ public static class CheckBackgroundProcessHandler
     public static readonly TimeSpan MaxWatchDuration = TimeSpan.FromHours(24);
     private const int PollTailLines = 50;
 
-    public static void Configure(HandlerChain chain) => chain.OnException<ConcurrencyException>().RetryTimes(3);
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>().RetryTimes(3);
 
     public sealed record PollSnapshot(bool StillRunning, ProcessLogsResult? Logs, string CleanTail, bool TimedOut);
 
     public static async Task<(BackgroundProcessWatch?, PollSnapshot?)> LoadAsync(
         CheckBackgroundProcess cmd,
-        IQuerySession session,
+        IDocumentSession session,
         ISandboxClient sandbox,
         IEnumerable<IKnownSecrets> secretSources,
         TimeProvider clock,

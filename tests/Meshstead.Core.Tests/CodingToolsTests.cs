@@ -356,4 +356,16 @@ public class CodingToolsTests
         notification.ShouldContain("exit 0");
         notification.ShouldContain("Build succeeded.");
     }
+
+    [Fact]
+    public void background_process_handlers_use_document_session_for_optimistic_concurrency()
+    {
+        var loadParams = typeof(CheckBackgroundProcessHandler).GetMethod(nameof(CheckBackgroundProcessHandler.LoadAsync))!
+            .GetParameters();
+        loadParams.ShouldContain(p => p.ParameterType == typeof(Marten.IDocumentSession));
+
+        var completedLoadParams = typeof(BackgroundProcessCompletedHandler).GetMethod(nameof(BackgroundProcessCompletedHandler.LoadAsync))!
+            .GetParameters();
+        completedLoadParams.ShouldContain(p => p.ParameterType == typeof(Marten.IDocumentSession));
+    }
 }

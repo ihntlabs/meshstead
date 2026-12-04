@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using JasperFx;
 using Marten;
 using Meshstead.Connections;
 using Meshstead.Messages;
@@ -9,7 +10,9 @@ using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
 using Meshstead.Secrets;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Tools;
 
@@ -154,13 +157,28 @@ public sealed partial class ProcessTool : ITool
                 Status = BackgroundProcessWatchStatus.Watching,
             };
             var store = services.GetRequiredService<IDocumentStore>();
-            await using (var session = store.LightweightSession())
+            var committed = false;
+            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
             {
+                await using var outboxScope = scopeFactory.CreateAsyncScope();
+                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+                {
+                    await using var session = store.LightweightSession();
+                    outbox.Enroll(session);
+                    session.Store(watch);
+                    await outbox.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
+                    await session.SaveChangesAsync(ct);
+                    committed = true;
+                }
+            }
+            if (!committed)
+            {
+                await using var session = store.LightweightSession();
                 session.Store(watch);
                 await session.SaveChangesAsync(ct);
+                var bus = services.GetRequiredService<IMessageBus>();
+                await bus.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
             }
-            var bus = services.GetRequiredService<IMessageBus>();
-            await bus.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
         }
 
         var sb = new StringBuilder();
@@ -277,14 +295,28 @@ public sealed partial class ProcessTool : ITool
         if (services.GetService<IDocumentStore>() is { } store)
         {
             var watchId = BackgroundProcessWatch.IdFor(workspace.Key, ask.Id!);
-            await using var session = store.LightweightSession();
-            var watch = await session.LoadAsync<BackgroundProcessWatch>(watchId, ct);
-            if (watch is { Status: BackgroundProcessWatchStatus.Watching })
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+            for (var attempt = 0; attempt < 3; attempt++)
             {
+                await using var session = store.LightweightSession();
+                var watch = await session.LoadAsync<BackgroundProcessWatch>(watchId, ct);
+                if (watch is not { Status: BackgroundProcessWatchStatus.Watching }) break;
                 watch.Status = BackgroundProcessWatchStatus.Cancelled;
-                watch.CompletedAt = services.GetRequiredService<TimeProvider>().GetUtcNow();
+                watch.CompletedAt = now;
                 session.Store(watch);
-                await session.SaveChangesAsync(ct);
+                try
+                {
+                    await session.SaveChangesAsync(ct);
+                    break;
+                }
+                catch (ConcurrencyException) when (attempt < 2)
+                {
+                }
+                catch (ConcurrencyException ex)
+                {
+                    services.GetService<ILogger<ProcessTool>>()?.LogWarning(ex,
+                        "Could not cancel background process watch {WatchId} due to concurrent update after 3 attempts.", watchId);
+                }
             }
         }
 

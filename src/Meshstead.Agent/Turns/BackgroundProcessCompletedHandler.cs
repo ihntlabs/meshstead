@@ -20,7 +20,8 @@ namespace Meshstead.Turns;
 /// </summary>
 public static class BackgroundProcessCompletedHandler
 {
-    public static void Configure(HandlerChain chain) => chain.OnException<ConcurrencyException>().RetryTimes(3);
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>().RetryTimes(3);
 
     public static async Task<(Room?, AgentDefinition?, IEventStream<ConversationThread>?)> LoadAsync(
         BackgroundProcessCompleted msg,
