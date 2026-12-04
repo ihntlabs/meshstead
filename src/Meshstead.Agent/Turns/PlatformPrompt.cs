@@ -30,7 +30,7 @@ public static class PlatformPrompt
     /// </summary>
     public static readonly IReadOnlySet<string> WorkspaceTools = new HashSet<string>(StringComparer.Ordinal)
     {
-        "terminal", "execute_code", "read_file", WriteFileTool, "list_files",
+        "terminal", "execute_code", "read_file", WriteFileTool, "edit_file", "list_files", "search_files", "process",
     };
 
     /// <summary>The workspace tool a skill's script is written out with; one of <see cref="WorkspaceTools"/>.</summary>

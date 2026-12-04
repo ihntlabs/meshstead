@@ -485,6 +485,7 @@ internal sealed class ContainerSandboxRunner(
             await egress.CloseAsync(key);
             DeleteDirectoryQuietly(WorkspaceDir(key));
             DeleteDirectoryQuietly(CheckpointRoot(key));
+            DeleteDirectoryQuietly(ProcessArgv.BaseDir(key));
             _slots.TryRemove(key, out _);
         }
         finally

@@ -2,6 +2,7 @@ using Meshstead.Agents;
 using Meshstead.Connections;
 using Meshstead.Plugins;
 using Meshstead.Tools.Mcp;
+using Meshstead.Turns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -198,7 +199,11 @@ public static class ToolsServices
             services.AddSingleton<ITool, ExecuteCodeTool>();
             services.AddSingleton<ITool, ReadFileTool>();
             services.AddSingleton<ITool, WriteFileTool>();
+            services.AddSingleton<ITool, EditFileTool>();
             services.AddSingleton<ITool, ListFilesTool>();
+            services.AddSingleton<ITool, SearchFilesTool>();
+            services.AddSingleton<ITool, ProcessTool>();
+            services.AddSingleton<IWorkspaceInstructionReader, SandboxWorkspaceInstructionReader>();
             // Shares a file or live web preview from the workspace into the chat; never registered without a sandbox.
             services.AddSingleton<ITool, ShareFileTool>();
             services.AddSingleton<ITool, WorkspacePreviewTool>();
@@ -206,6 +211,7 @@ public static class ToolsServices
         else
         {
             services.AddSingleton<ISandboxClient, NoSandboxClient>();
+            services.AddSingleton<IWorkspaceInstructionReader, NoWorkspaceInstructionReader>();
         }
 
         return services;

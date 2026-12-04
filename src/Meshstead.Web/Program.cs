@@ -362,6 +362,7 @@ builder.Services.AddMarten(sp =>
         // A person's jobs failing for a reason not their own (JobFailures): one row per owner and cause, every write version-checked, so
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
+        opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)
@@ -462,6 +463,7 @@ builder.Host.UseWolverine(opts =>
     opts.LocalQueue("tools").UseDurableInbox().MaximumParallelMessages(8);
     // Measuring a turn's files is a sandbox call too, and must not hold up its thread's partition.
     opts.PublishMessage<SettleCheckpoint>().ToLocalQueue("tools");
+    opts.PublishMessage<CheckBackgroundProcess>().ToLocalQueue("tools");
     // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.
     opts.PublishMessage<ReviewSkills>().ToLocalQueue(SkillReviewSettings.Queue);
     opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);

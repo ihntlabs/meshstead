@@ -162,7 +162,7 @@ public static class CompactionInput
     {
         var version = Versions(woven);
         return woven.Select(e => new PromptItem(version(e), Tokens(e),
-            e.Message is { AuthorKind: AuthorKind.Person } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
+            e.Message is { AuthorKind: AuthorKind.Person or AuthorKind.Process } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
     }
 
     /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
@@ -226,7 +226,8 @@ public static class CompactionInput
             {
                 // A job's message that is not the speaker's own instruction is outside content: like a tool's result, the
                 // summarizer never reads it. With no speaker, no trigger is anyone's instruction.
-                var outside = m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who));
+                var outside = (m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who)))
+                    || m.AuthorKind == AuthorKind.Process;
                 lines.Add($"[{author(m)}] {(outside ? SummaryPrompt.ClearedOutput : m.Text)}");
                 continue;
             }

@@ -119,6 +119,32 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
         return new SkillText(head.Name, head.Description, version.Body, version.Files, version.Id);
     }
 
+    /// <summary>Read-only lookup of a skill in full for turn-time <c>/skill</c> slash command expansion.</summary>
+    public static async Task<SkillText?> ViewAsync(
+        IQuerySession query,
+        IBundledSkills bundled,
+        SkillUse use,
+        OrgSnapshot org,
+        string name,
+        CancellationToken ct)
+    {
+        if (!LegalName(name)) return null;
+        var winners = Winners(await UsableAsync(query, use, org, name, ct), use);
+        if (winners.TryGetValue(name, out var head))
+        {
+            var version = await query.LoadAsync<SkillVersion>(head.CurrentVersion, ct);
+            if (version is null || version.SkillId != head.Id) return null;
+            return new SkillText(head.Name, head.Description, version.Body, version.Files, version.Id);
+        }
+
+        if (SkillReach.BundledUsable(use, org)
+            && bundled.All.FirstOrDefault(b => string.Equals(b.Name, name, StringComparison.Ordinal)) is { } b)
+        {
+            return new SkillText(b.Name, b.Description, b.Body, b.Files);
+        }
+        return null;
+    }
+
     /// <summary>
     /// The version a change wrote, by its id, or null. For the in-turn notice only (<c>ToolOutputChecks</c>, for <c>skill_manage</c>'s
     /// own output): it answers what the change was, never whether anyone may use the skill.

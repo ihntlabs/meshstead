@@ -164,7 +164,9 @@ public static partial class PromptBuilder
         IReadOnlyList<UserSecretIndexLine>? secrets = null,
         string? scratchpadNotes = null,
         string? deferredMcpNote = null,
-        string? doomLoopNote = null)
+        string? doomLoopNote = null,
+        IReadOnlyList<WorkspaceInstructionFile>? workspaceInstructions = null,
+        InvokedSkillPrompt? invokedSkill = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -178,6 +180,8 @@ public static partial class PromptBuilder
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head) };
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
+        if (toolsOffered && WorkspaceInstructions.FormatBlock(workspaceInstructions) is { } instrBlock)
+            messages.Add(new ChatMessage(ChatRole.User, instrBlock));
         // Fail closed even for steps the reader did not cut: a withheld call takes its step's words with it (StepWithholding).
         // The turn being decided keeps its own steps' words: they came from what this audience may see.
         bool Live(TurnStepRecord s) => ownTurnExempt && s.TurnId == ctx.Turn.Value;
@@ -196,10 +200,13 @@ public static partial class PromptBuilder
                     $"[{(Guid.TryParse(m.AuthorId, out var id) ? Name(new PersonId(id)) : Unknown)}] {m.Text}"),
                 AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
                 AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
+                AuthorKind.Process => new ChatMessage(ChatRole.User, ProcessMessage(m)),
                 _ => new ChatMessage(ChatRole.User,
                     $"[{(agentNames is not null && agentNames.TryGetValue(m.AuthorId, out var an) ? an : m.AuthorId)}] {m.Text}"),
             });
         }
+        if (SkillSlashCommand.FormatExpansion(invokedSkill) is { } expandedSkill)
+            messages.Add(new ChatMessage(ChatRole.User, expandedSkill));
         // What was remembered is data: a message of its own, in the wrapper a tool's result gets, never in a system message.
         if (memories is { Count: > 0 }) messages.Add(new ChatMessage(ChatRole.User, MemoryNotes(memories)));
         if (learned is { Count: > 0 }) messages.Add(new ChatMessage(ChatRole.User, LearnedMemoriesBlock(learned)));
@@ -331,6 +338,12 @@ public static partial class PromptBuilder
         if (JobPosts.IsInstructionFor(m, speaker))
             return $"[Scheduled by {PersonName(names, speaker)}{named}] {m.Text}";
         return $"[Scheduled{named}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
+    }
+
+    private static string ProcessMessage(MessageRecord m)
+    {
+        var label = OneLine(ProcessPosts.Label(m.Process));
+        return $"[{label}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
     }
 
     private const int MaxQuote = 80;

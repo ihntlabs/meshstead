@@ -119,6 +119,96 @@ public sealed class SandboxClient(HttpClient http, IOptions<SandboxOptions> opti
     public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) =>
         Send(HttpMethod.Put, $"v1/workspaces/{Segment(workspace)}/files?path={Segment(path)}", request, FileWrite, ReadBody<WriteFileResult>, ct);
 
+    public async Task<EditFileResult> EditFileAsync(string workspace, string path, EditFileRequest request, CancellationToken ct)
+    {
+        var outcome = await Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/files/edit?path={Segment(path)}", request, FileWrite,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    var title = await ReadProblem(response, token) is { } p ? Text(p, "title", MaxTitleLength, cut: true) : null;
+                    if (title == ExportProblems.NothingThere)
+                        return new EditFileResult(EditFileOutcome.NotFound, 0, Error: $"There is no file at {path}.");
+                    return null;
+                }
+                return await ReadBody<EditFileResult>(response, token);
+            }, ct);
+        if (outcome is not null) return outcome;
+
+        // Fallback for an older sandbox without the /files/edit route.
+        var file = await ReadFileAsync(workspace, path, ct);
+        if (file is null) return new EditFileResult(EditFileOutcome.NotFound, 0, Error: $"There is no file at {path}.");
+        if (file.Binary) return new EditFileResult(EditFileOutcome.Binary, 0, Error: $"{path} is not text and cannot be edited.");
+        if (file.Cut || file.Size > SandboxLimits.MaxFileBytes)
+            return new EditFileResult(EditFileOutcome.TooLarge, 0, Error: $"{path} is larger than the {SandboxLimits.MaxFileBytes:N0}-byte edit limit.");
+
+        var patch = EditPatch.Apply(file.Text, path, request.OldText, request.NewText, request.ReplaceAll);
+        if (patch.Kind != EditFileOutcome.Applied)
+            return new EditFileResult(patch.Kind, 0, Error: patch.Error);
+
+        var written = await WriteFileAsync(workspace, path, new WriteFileRequest(patch.UpdatedText!, request.Checkpoint), ct);
+        return new EditFileResult(EditFileOutcome.Applied, patch.Replacements, written.Checkpoint, FirstLine: patch.FirstLine, LineDelta: patch.LineDelta);
+    }
+
+    public Task<SearchFilesResult> SearchFilesAsync(string workspace, SearchFilesRequest request, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/search", request, FileOperation,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    var title = await ReadProblem(response, token) is { } p ? Text(p, "title", MaxTitleLength, cut: true) : null;
+                    if (title == ExportProblems.NothingThere)
+                        throw new SandboxBadRequestException($"There is no folder or file at {request.Path}.");
+                    throw new SandboxUnavailableException("The sandbox is older than the core: update it to use search_files.");
+                }
+                return await ReadBody<SearchFilesResult>(response, token);
+            }, ct);
+
+    public async Task<StartProcessResult> StartProcessAsync(string workspace, StartProcessRequest request, CancellationToken ct)
+    {
+        if (request.GitTransports is { Count: > 0 } || request.SecretEnvironment is { Count: > 0 })
+        {
+            var status = await StatusAsync(ct);
+            if (request.GitTransports is { Count: > 0 } && status.Protocol < GitTransportProtocol)
+                throw new SandboxUnavailableException(GitUnsupported);
+            if (request.SecretEnvironment is { Count: > 0 } && status.Protocol < SecretEnvironmentProtocol)
+                throw new SandboxUnavailableException(SecretEnvironmentUnsupported);
+        }
+        return await Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/processes", request, FileWrite,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    throw new SandboxUnavailableException("The sandbox is older than the core: update it to use background processes.");
+                return await ReadBody<StartProcessResult>(response, token);
+            }, ct);
+    }
+
+    public Task<ProcessListResult> ListProcessesAsync(string workspace, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/processes", null, FileOperation,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                    throw new SandboxUnavailableException("The sandbox is older than the core: update it to use background processes.");
+                return await ReadBody<ProcessListResult>(response, token);
+            }, ct);
+
+    public Task<ProcessLogsResult?> GetProcessAsync(string workspace, string id, int tailLines, CancellationToken ct) =>
+        Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/processes/{Segment(id)}?tail={tailLines.ToString(CultureInfo.InvariantCulture)}",
+            null, FileOperation, (response, token) => ReadOrNull<ProcessLogsResult>(response, token), ct);
+
+    public Task<bool> SendProcessInputAsync(string workspace, string id, ProcessInputRequest request, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/processes/{Segment(id)}/input", request, FileOperation,
+            async (response, token) =>
+            {
+                if (response.StatusCode == HttpStatusCode.NoContent) return true;
+                if (response.StatusCode == HttpStatusCode.NotFound) return false;
+                throw await Refusal(response, token);
+            }, ct);
+
+    public Task<BackgroundProcessInfo?> KillProcessAsync(string workspace, string id, CancellationToken ct) =>
+        Send(HttpMethod.Post, $"v1/workspaces/{Segment(workspace)}/processes/{Segment(id)}/kill", null, FileOperation,
+            (response, token) => ReadOrNull<BackgroundProcessInfo>(response, token), ct);
+
     public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) =>
         Send(HttpMethod.Get, $"v1/workspaces/{Segment(workspace)}/entries?path={Segment(path)}", null, FileOperation,
             (response, token) => ReadOrNull<FileListing>(response, token), ct);
@@ -451,6 +541,13 @@ internal sealed class NoSandboxClient : ISandboxClient
     public Task StopAsync(string workspace, CancellationToken ct) => Fail<bool>();
     public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => Fail<bool>();
     public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> ids, CancellationToken ct) => Fail<bool>();
+    public Task<EditFileResult> EditFileAsync(string workspace, string path, EditFileRequest request, CancellationToken ct) => Fail<EditFileResult>();
+    public Task<SearchFilesResult> SearchFilesAsync(string workspace, SearchFilesRequest request, CancellationToken ct) => Fail<SearchFilesResult>();
+    public Task<StartProcessResult> StartProcessAsync(string workspace, StartProcessRequest request, CancellationToken ct) => Fail<StartProcessResult>();
+    public Task<ProcessListResult> ListProcessesAsync(string workspace, CancellationToken ct) => Fail<ProcessListResult>();
+    public Task<ProcessLogsResult?> GetProcessAsync(string workspace, string id, int tailLines, CancellationToken ct) => Fail<ProcessLogsResult?>();
+    public Task<bool> SendProcessInputAsync(string workspace, string id, ProcessInputRequest request, CancellationToken ct) => Fail<bool>();
+    public Task<BackgroundProcessInfo?> KillProcessAsync(string workspace, string id, CancellationToken ct) => Fail<BackgroundProcessInfo?>();
 
     private static Task<T> Fail<T>() => Task.FromException<T>(new SandboxUnavailableException(NotSetUp));
 }
