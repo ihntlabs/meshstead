@@ -104,7 +104,7 @@ public class AdminAnswerTests
             "The display name of the person whose job it is: decision 5 lets an admin see whose a job is, and the row carries no name of the job itself."),
         new("AdminStandingApprovalView", "OwnerName", ["GET /api/admin/standing-approvals"],
             "The display name of the person whose rule it is: decision 5 lets an admin see whose a rule is, so any rule can be taken back."),
-        new("NetworkEntryView", "AllowedByName", ["GET /api/admin/network"],
+        new("NetworkEntryView", "AllowedByName", ["GET /api/admin/network", "POST /api/admin/network"],
             "The display name of the person of the org who allowed an address on its network (\"Someone\" when they are gone): decision 5 lets an admin see whose a thing is, as OwnerName does."),
         new("PersonSignIn", "Name", ["GET /api/admin/people/sign-in"],
             "The sign-in name the person chose (null while they have none), so an admin can tell someone which name to type: it names a login, not anything the person wrote in a chat or a job, and it is read by admins only (GET /api/people carries none)."),

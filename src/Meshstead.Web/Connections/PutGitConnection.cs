@@ -48,7 +48,7 @@ public static class PutGitConnectionEndpoint
             // The catalog validated each host as a canonical https host when the kind was registered, so this parse cannot fail.
             Origin.TryParse($"https://{host}", out var origin);
             // An origin the org lists as an internal destination is reached only at its pinned address, as a stored connection is.
-            if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } entry) listed.Add(ApprovedDestination.Of(entry));
+            if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } entry) listed.Add(ApprovedDestination.Of(entry));
             origins.Add(origin);
         }
 

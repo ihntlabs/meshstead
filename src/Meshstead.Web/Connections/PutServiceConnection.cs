@@ -75,7 +75,7 @@ public static class PutServiceConnectionEndpoint
             {
                 if (!Origin.TryParse($"https://{host}", out var origin))
                     throw new InvalidOperationException($"A host of {serviceKind.Id} is not a host.");
-                if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } entry)
+                if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } entry)
                     listed.Add(ApprovedDestination.Of(entry));
                 origins.Add(origin);
             }
@@ -88,7 +88,7 @@ public static class PutServiceConnectionEndpoint
             addressOrigin = origin;
             origins.Add(origin);
 
-            if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } existingEntry)
+            if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } existingEntry)
             {
                 listed.Add(ApprovedDestination.Of(existingEntry));
             }

@@ -14,7 +14,8 @@ public sealed record UserSecretView(
     string Description,
     string? Username,
     IReadOnlyList<string> EnvVars,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? PublicKey = null);
 
 public sealed record SecretsListView(
     bool KeyConfigured,
@@ -26,6 +27,10 @@ public sealed record SaveUserSecretRequest(
     string? Username = null,
     string? Value = null);
 
+public sealed record GenerateSshKeyRequest(
+    string? Description = null,
+    string? Username = null);
+
 public static class UserSecretsEndpoints
 {
     private static UserSecretView ToView(UserSecret s) => new(
@@ -33,8 +38,9 @@ public static class UserSecretsEndpoints
         UserSecretRules.ToWireKind(s.Kind),
         s.Description,
         s.Username,
-        UserSecretRules.EnvVarsFor(s.Name, s.Kind),
-        s.UpdatedAt);
+        UserSecretRules.EnvVarsFor(s.Name, s.Kind, s.Username),
+        s.UpdatedAt,
+        s.PublicKey);
 
     private static IResult BadRequestResult(string title) =>
         TypedResults.Problem(statusCode: StatusCodes.Status400BadRequest, title: title);
@@ -66,20 +72,22 @@ public static class UserSecretsEndpoints
             return BadRequestResult("Send the secret details.");
 
         if (!UserSecretRules.TryParseKind(body.Kind, out var kind))
-            return BadRequestResult("Secret kind must be token or login.");
+            return BadRequestResult("Secret kind must be token, login, or ssh_key.");
 
         var desc = (body.Description ?? "").Trim();
         if (desc.Length > UserSecretRules.MaxDescriptionLength)
             return BadRequestResult($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters.");
 
-        var username = kind == UserSecretKind.Login ? (body.Username ?? "").Trim() : null;
-        if (kind == UserSecretKind.Login)
+        var username = kind switch
         {
-            if (string.IsNullOrEmpty(username))
-                return BadRequestResult("Enter a username for login credentials.");
-            if (username.Length > UserSecretRules.MaxUsernameLength)
-                return BadRequestResult($"Username must be at most {UserSecretRules.MaxUsernameLength} characters.");
-        }
+            UserSecretKind.Login => (body.Username ?? "").Trim(),
+            UserSecretKind.SshKey => string.IsNullOrWhiteSpace(body.Username) ? null : body.Username.Trim(),
+            _ => null,
+        };
+        if (kind == UserSecretKind.Login && string.IsNullOrEmpty(username))
+            return BadRequestResult("Enter a username for login credentials.");
+        if (username is not null && username.Length > UserSecretRules.MaxUsernameLength)
+            return BadRequestResult($"Username must be at most {UserSecretRules.MaxUsernameLength} characters.");
 
         if (body.Value is not null)
         {
@@ -99,6 +107,56 @@ public static class UserSecretsEndpoints
                 desc,
                 username,
                 string.IsNullOrEmpty(body.Value) ? null : body.Value,
+                clock.GetUtcNow(),
+                ct);
+            return TypedResults.Ok(ToView(saved));
+        }
+        catch (UserSecretRaceException e)
+        {
+            return TypedResults.Problem(statusCode: StatusCodes.Status409Conflict, title: e.Message);
+        }
+        catch (ArgumentException e)
+        {
+            return BadRequestResult(e.Message);
+        }
+        catch (InvalidOperationException e)
+        {
+            return BadRequestResult(e.Message);
+        }
+    }
+
+    [WolverinePost("/api/me/secrets/{name}/generate-ssh-key")]
+    public static async Task<IResult> GenerateSshKey(
+        string name,
+        GenerateSshKeyRequest? body,
+        [NotBody] Person caller,
+        SecretKey key,
+        UserSecretStore secrets,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (!key.Present)
+            return TypedResults.Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: GitConnectionProblems.NoKey);
+
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
+            return BadRequestResult(nameError!);
+
+        var desc = (body?.Description ?? "").Trim();
+        if (desc.Length > UserSecretRules.MaxDescriptionLength)
+            return BadRequestResult($"Description must be at most {UserSecretRules.MaxDescriptionLength} characters.");
+
+        var username = string.IsNullOrWhiteSpace(body?.Username) ? null : body.Username.Trim();
+        if (username is not null && username.Length > UserSecretRules.MaxUsernameLength)
+            return BadRequestResult($"Username must be at most {UserSecretRules.MaxUsernameLength} characters.");
+
+        try
+        {
+            var saved = await secrets.GenerateSshKeyAsync(
+                new OrgId(caller.OrgId),
+                new PersonId(caller.Id),
+                normalized,
+                desc,
+                username,
                 clock.GetUtcNow(),
                 ct);
             return TypedResults.Ok(ToView(saved));

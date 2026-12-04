@@ -253,8 +253,18 @@ public static partial class PromptBuilder
         foreach (var s in secrets)
         {
             sb.Append("- ").Append(s.Name);
-            if (s.EnvVars.Count > 1 || (s.EnvVars.Count == 1 && !string.Equals(s.EnvVars[0], s.Name, StringComparison.Ordinal)))
+            if (s.Kind == UserSecretKind.SshKey)
+            {
+                sb.Append(" (SSH key — ephemeral chmod 600 file in ").Append(string.Join(", ", s.EnvVars))
+                  .Append(", auto-used by ssh/scp when injected");
+                if (!string.IsNullOrWhiteSpace(s.Username))
+                    sb.Append("; default user: ").Append(OneLine(s.Username));
+                sb.Append(')');
+            }
+            else if (s.EnvVars.Count > 1 || (s.EnvVars.Count == 1 && !string.Equals(s.EnvVars[0], s.Name, StringComparison.Ordinal)))
+            {
                 sb.Append(" (env: ").Append(string.Join(", ", s.EnvVars)).Append(')');
+            }
             if (!string.IsNullOrWhiteSpace(s.Description))
                 sb.Append(" — ").Append(OneLine(s.Description));
             if (s.PreAuthorized)

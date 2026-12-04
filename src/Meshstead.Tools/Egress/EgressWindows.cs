@@ -177,6 +177,39 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         CancelAll(cancel);
     }
 
+    /// <summary>
+    /// Cuts any live connection of <paramref name="org"/> targeting <paramref name="host"/>:<paramref name="port"/> when an admin
+    /// removes that destination from the org's allow-list, and strips it from any open command window of <paramref name="org"/>.
+    /// </summary>
+    public void CutDestination(OrgId org, string host, int port)
+    {
+        var normal = GuardedConnector.NormaliseHost(host) ?? host.Trim().ToLowerInvariant();
+        var cancel = new List<CancellationTokenSource>();
+        lock (_gate)
+        {
+            foreach (var state in _keys.Values)
+            {
+                var hasOrgWindow = false;
+                foreach (var window in state.Windows)
+                {
+                    if (window.ClosedLocked || window.Org != org) continue;
+                    hasOrgWindow = true;
+                    window.RemoveDestinationLocked(normal, port);
+                }
+                if (!hasOrgWindow) continue;
+                foreach (var connection in state.Live)
+                {
+                    if (connection.Ask is not { } ask || ask.Port != port) continue;
+                    var askHost = GuardedConnector.NormaliseHost(ask.Host) ?? ask.Host.ToLowerInvariant();
+                    if (!string.Equals(askHost, normal, StringComparison.Ordinal)) continue;
+                    if (!connection.Windows.Any(w => !w.ClosedLocked && w.Org == org)) continue;
+                    CutLocked(connection, EgressEnd.SwitchedOff, cancel);
+                }
+            }
+        }
+        CancelAll(cancel);
+    }
+
     /// <summary>The window's Git transports, exposed for the run request: what resolved, nothing while it resolves.</summary>
     internal IReadOnlyList<GitTransport> GitTransportsOf(EgressWindow window) { lock (_gate) return window.GitTransportsLocked(); }
 
@@ -349,7 +382,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (c.Stage != Stage.Registered) throw new InvalidOperationException("A connection is decided once.");
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
-            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask, PolicyOfLocked(c), maxOpen, NoInternalDestinations);
+            var policy = PolicyOfLocked(c);
+            var destinations = policy?.DestinationKeys ?? NoInternalDestinations;
+            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask, policy, maxOpen, destinations);
             // A plain-http request to a registered Git provider's host is judged by the window intersection instead of the
             // plain-http rule; every window with no descriptor for the provider keeps that refusal.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(host, port) is { } provider)
@@ -363,6 +398,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             }
             if (verdict is null)
             {
+                c.ApprovedDestination = policy is not null && policy.TryGetApprovedDestination(host, port, out var pinned)
+                    ? pinned
+                    : null;
                 c.Stage = Stage.Dialling;
                 return null;
             }
@@ -377,7 +415,9 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is opened.");
             // Checked again after the dial: a cut, or its windows closing or turning off, while it dialled is never relayed.
-            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, PolicyOfLocked(c), 1, NoInternalDestinations);
+            var policy = PolicyOfLocked(c);
+            var destinations = policy?.DestinationKeys ?? NoInternalDestinations;
+            var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask! with { OpenNow = 0 }, policy, 1, destinations);
             // The lease intersection too: a lease revoked or a window changed while the connection dialled is refused here.
             if (verdict?.Refused == EgressRefusal.HttpNotOpen && GitProviderFor(c.Ask!.Host, c.Ask.Port) is { } provider)
                 verdict = GitAdmitLocked(c, provider, c.Ask.Host);
@@ -630,6 +670,11 @@ public sealed class EgressWindow : IDisposable
         DropGitLocked();
     }
 
+    internal void RemoveDestinationLocked(string host, int port)
+    {
+        if (_read is not null) _read = _read.WithoutDestination(host, port);
+    }
+
     internal bool GitPendingLocked => _git is null;
 
     internal bool OffLocked => _off;
@@ -798,6 +843,9 @@ public sealed class EgressConnection : IDisposable
 
     /// <summary>Whether <see cref="AdmittedHost"/> is an API host rather than the Git host; a fact of the admission, as that is.</summary>
     internal bool AdmittedForApi { get; set; }
+
+    /// <summary>Pinned LAN destination selected during <see cref="Admit"/>, or null for public destinations.</summary>
+    internal ApprovedDestination? ApprovedDestination { get; set; }
 
     internal void ClearGitLocked() => Git = null;
 

@@ -44,7 +44,7 @@ public sealed class ConnectionAccess(ToolCallScope call, ConnectionStore store, 
             // The origins are bound into the sealed secret, so one that does not read is a record edited since: it did not open above.
             if (!Origin.TryParse(text, out var origin)) return Refused(unreadable);
             // Looked up for every use: an entry an admin removed, or that was never there, lifts nothing.
-            if (await destinations.FindAsync(ctx.Org, origin.Host, origin.Port, ct) is { } entry) listed.Add(ApprovedDestination.Of(entry));
+            if (await destinations.FindAsync(ctx.Org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } entry) listed.Add(ApprovedDestination.Of(entry));
             else if (!origin.IsHttps) return Refused(MayNotReach(origin.Host, origin.Port, k));
             origins.Add(origin);
         }

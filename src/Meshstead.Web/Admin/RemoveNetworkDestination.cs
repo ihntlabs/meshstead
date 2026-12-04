@@ -34,10 +34,11 @@ public static class RemoveNetworkDestinationEndpoint
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/network/{destinationId}"), EmptyResponse]
     public static (Delete<InternalDestination>, Insert<DestinationAudit>) Delete([Entity("destinationId", Required = false)] InternalDestination? destination,
-        [NotBody] Person caller, TimeProvider clock)
+        [NotBody] Person caller, EgressWindows windows, TimeProvider clock)
     {
         // Validate has refused a null, so the load found the caller's own org's entry.
         var entry = destination!;
+        windows.CutDestination(new OrgId(entry.OrgId), entry.Host, entry.Port);
         return (Storage.Delete(entry), Storage.Insert(DestinationAudit.Of(entry.OrgId, DestinationAuditKind.Removed, caller.Id, entry.Host, entry.Port, clock.GetUtcNow())));
     }
 }

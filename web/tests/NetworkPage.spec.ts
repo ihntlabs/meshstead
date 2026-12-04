@@ -63,10 +63,44 @@ describe('NetworkPage', () => {
   })
 
   it('shows_what_a_name_was_pinned_to_and_nothing_extra_for_an_address', async () => {
-    const { wrapper } = await mountPage({ status: 200, body: [row(), row({ id: 'd2', host: 'ha.lan', port: 8080, addresses: ['10.0.0.30', '10.0.0.31'] })] })
+    const { wrapper } = await mountPage({
+      status: 200,
+      body: [
+        row(),
+        row({ id: 'd2', host: 'ha.lan', port: 8080, addresses: ['10.0.0.30', '10.0.0.31'] }),
+        row({ id: 'd3', host: 'db.example.com', port: 5432, addresses: [] }),
+      ],
+    })
 
     expect(wrapper.find('[data-entry="d1"] [data-pinned]').exists()).toBe(false)
     expect(wrapper.get('[data-entry="d2"] [data-pinned]').text()).toBe('10.0.0.30, 10.0.0.31')
+    expect(wrapper.get('[data-entry="d3"] [data-pinned]').text()).toBe('Public (non-HTTPS port)')
+  })
+
+  it('allows_new_addresses_from_the_form', async () => {
+    const added = [row({ id: 'd9', host: '10.0.0.12', port: 22, addresses: ['10.0.0.12'] })]
+    const listRoute: Route = { status: 200, body: [] }
+    const { wrapper, fetchMock } = await mountPage(
+      listRoute,
+      {
+        'GET /api/admin/network': listRoute,
+        'POST /api/admin/network': { status: 200, body: added },
+      },
+    )
+
+    listRoute.body = added
+    await wrapper.get('[data-network-endpoints]').setValue('10.0.0.12\n10.0.0.13:2222')
+    await wrapper.get('[data-network-default-port]').setValue('22')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const post = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'POST' && String(input).endsWith('/api/admin/network'))
+    expect(post).toBeDefined()
+    expect(JSON.parse(post![1]!.body as string)).toEqual({
+      endpoints: ['10.0.0.12', '10.0.0.13:2222'],
+      defaultPort: 22,
+    })
+    expect(wrapper.get('[data-entry="d9"] [data-address]').text()).toBe('10.0.0.12:22')
   })
 
   it('says_so_when_there_are_none', async () => {

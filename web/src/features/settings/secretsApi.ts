@@ -1,6 +1,6 @@
 import { api } from '@/shared/api/client'
 
-export type SecretKind = 'token' | 'login'
+export type SecretKind = 'token' | 'login' | 'ssh_key'
 
 export type UserSecretView = {
   name: string
@@ -9,6 +9,7 @@ export type UserSecretView = {
   username: string | null
   envVars: string[]
   updatedAt: string
+  publicKey?: string | null
 }
 
 export type SecretsListView = {
@@ -24,6 +25,12 @@ export type SaveSecretInput = {
   value?: string
 }
 
+export type GenerateSshKeyInput = {
+  name: string
+  description: string
+  username?: string
+}
+
 export const listSecrets = () => api<SecretsListView>('/api/me/secrets')
 
 export const saveSecret = ({ name, kind, description, username, value }: SaveSecretInput) =>
@@ -32,8 +39,17 @@ export const saveSecret = ({ name, kind, description, username, value }: SaveSec
     body: {
       kind,
       description,
-      username: kind === 'login' ? username ?? '' : null,
+      username: kind === 'token' ? null : (username?.trim() || (kind === 'login' ? '' : null)),
       value: value || null,
+    },
+  })
+
+export const generateSshKeySecret = ({ name, description, username }: GenerateSshKeyInput) =>
+  api<UserSecretView>(`/api/me/secrets/${encodeURIComponent(name)}/generate-ssh-key`, {
+    method: 'POST',
+    body: {
+      description,
+      username: username?.trim() || null,
     },
   })
 

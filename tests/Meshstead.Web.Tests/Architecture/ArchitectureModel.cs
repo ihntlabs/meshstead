@@ -79,14 +79,27 @@ internal static class StoreReads
     private static string MemberName(string name) => name.Split('(')[0];
 }
 
-/// <summary>"Only <see cref="AllowedReader"/> may read <see cref="Document"/>" by one of <see cref="Methods"/>.</summary>
-internal sealed record ReadRule(Type Document, Type AllowedReader, IReadOnlyCollection<string> Methods, string Why)
+/// <summary>"Only <see cref="AllowedReader"/> (and any <see cref="AdditionalReaders"/>) may read <see cref="Document"/>" by one of <see cref="Methods"/>.</summary>
+internal sealed record ReadRule(Type Document, Type AllowedReader, IReadOnlyCollection<string> Methods, string Why, IReadOnlyList<Type>? AdditionalReaders = null)
 {
     public string Name => Document.Name;
 
-    // A hand-written nested type of the reader is part of the reader.
-    private bool IsReader(IType caller) =>
-        caller.FullName == AllowedReader.FullName || caller.FullName.StartsWith(AllowedReader.FullName + "+", StringComparison.Ordinal);
+    // A hand-written nested type of an allowed reader is part of the reader.
+    private bool IsReader(IType caller)
+    {
+        if (Matches(caller, AllowedReader)) return true;
+        if (AdditionalReaders is not null)
+        {
+            foreach (var r in AdditionalReaders)
+            {
+                if (Matches(caller, r)) return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool Matches(IType caller, Type reader) =>
+        caller.FullName == reader.FullName || caller.FullName.StartsWith(reader.FullName + "+", StringComparison.Ordinal);
 
     // The product assemblies unless a test hands in the types of its own fixtures (to prove the rule reports a violation).
     private IEnumerable<StoreRead> Reads(IEnumerable<IType>? callers = null) =>

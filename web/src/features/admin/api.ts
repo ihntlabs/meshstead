@@ -123,9 +123,15 @@ export type AdminStandingApproval = { id: string; ownerName: string; tool: strin
 export const listAllStandingApprovals = () => api<AdminStandingApproval[]>('/api/admin/standing-approvals')
 export const takeBackStandingApproval = (id: string) => api(`/api/admin/standing-approvals/${encodeURIComponent(id)}`, { method: 'DELETE' })
 
-/** One address on the org's local network that Meshstead may reach: `addresses` are what it was pinned to when it was allowed, `allowedByName` a display name. */
+/** One address on the local network or non-HTTPS port that Meshstead may reach: `addresses` are pinned IPs for LAN hosts (empty for public hosts), `allowedByName` a display name. */
 export type NetworkEntry = { id: string; host: string; port: number; addresses: string[]; allowedByName: string; allowedAt: string }
 export const listNetwork = () => api<NetworkEntry[]>('/api/admin/network')
+/** Allows one or more `host:port` endpoints (or bare hosts with `defaultPort`), returning the updated list. */
+export const addNetworkEntries = (endpoints: string[], defaultPort?: number) =>
+  api<NetworkEntry[]>('/api/admin/network', {
+    method: 'POST',
+    body: defaultPort !== undefined ? { endpoints, defaultPort } : { endpoints },
+  })
 /** Removes one address (204). 404 when it is already gone. */
 export const removeNetworkEntry = (id: string) => api(`/api/admin/network/${encodeURIComponent(id)}`, { method: 'DELETE' })
 

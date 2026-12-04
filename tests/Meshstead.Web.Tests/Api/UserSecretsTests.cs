@@ -233,4 +233,112 @@ public class UserSecretsTests(MeshsteadFixture f) : IAsyncLifetime
         jobReply.Content.ShouldNotContain("nas-secret-token-777");
         jobReply.Content.ShouldContain("[redacted]");
     }
+
+    [Fact]
+    public async Task generate_and_paste_ssh_keys_materialize_ephemeral_file_and_never_return_private_key()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["terminal", "execute_code"]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+
+        // Generate an SSH keypair server-side.
+        var genRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { description = "Daily patching", username = "patchbot" })
+                .ToUrl("/api/me/secrets/homelab_ssh/generate-ssh-key");
+            s.StatusCodeShouldBe(200);
+        });
+        var genBody = await genRes.ReadAsTextAsync();
+        genBody.ShouldNotContain("PRIVATE KEY");
+        var genJson = JsonDocument.Parse(genBody).RootElement;
+        genJson.GetProperty("name").GetString().ShouldBe("HOMELAB_SSH");
+        genJson.GetProperty("kind").GetString().ShouldBe("ssh_key");
+        genJson.GetProperty("username").GetString().ShouldBe("patchbot");
+        genJson.GetProperty("envVars").EnumerateArray().Select(x => x.GetString())
+            .ShouldBe(["HOMELAB_SSH_FILE", "HOMELAB_SSH_USERNAME"]);
+        var pubKey = genJson.GetProperty("publicKey").GetString();
+        pubKey.ShouldNotBeNullOrWhiteSpace();
+        pubKey.ShouldStartWith("ecdsa-sha2-nistp256 ");
+
+        // Reject pasting a public key where a private key is required.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "ssh_key", description = "bad", value = pubKey })
+                .ToUrl("/api/me/secrets/BAD_SSH");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Update description/username on existing generated key without losing private key or publicKey.
+        var editRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "ssh_key", description = "Updated patchbot", username = "root" })
+                .ToUrl("/api/me/secrets/HOMELAB_SSH");
+            s.StatusCodeShouldBe(200);
+        });
+        var editJson = JsonDocument.Parse(await editRes.ReadAsTextAsync()).RootElement;
+        editJson.GetProperty("publicKey").GetString().ShouldBe(pubKey);
+        editJson.GetProperty("username").GetString().ShouldBe("root");
+
+        // Resolve and run in a job -> wraps command with mktemp ephemeral file and scrubs inner PEM lines from output.
+        var jobId = Guid.NewGuid();
+        await using (var s = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            s.Insert(new Job
+            {
+                Id = jobId,
+                OrgId = orgId,
+                Owner = fam.Jeff,
+                Agent = "jules",
+                Name = "Patch job",
+                Schedule = new JobSchedule("0 3 * * *", null),
+                TimeZone = "UTC",
+                Instruction = "Patch hosts",
+                State = JobState.On,
+                Secrets = ["HOMELAB_SSH"],
+            });
+            await s.SaveChangesAsync();
+        }
+
+        string? innerLine = null;
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<UserSecretStore>();
+            var (env, _, sshVars, missing) = await store.ResolveCommandEnvironmentAsync(
+                new OrgId(orgId), new PersonId(fam.Jeff), ["HOMELAB_SSH"], default);
+            missing.ShouldBeNull();
+            sshVars.ShouldBe(["HOMELAB_SSH"]);
+            env["HOMELAB_SSH_USERNAME"].ShouldBe("root");
+            innerLine = env["HOMELAB_SSH"].Split('\n', StringSplitOptions.RemoveEmptyEntries)
+                .First(l => !l.StartsWith("-----", StringComparison.Ordinal) && l.Length >= 16);
+        }
+
+        RunRequest? captured = null;
+        f.Sandbox.OnRun = (_, req) =>
+        {
+            captured = req;
+            return new RunResult(0, $"leaked={innerLine}\n", "", RunEnd.Exited, false);
+        };
+
+        var turnId = Guid.NewGuid();
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(
+            new ExecuteTool(
+                fam.PJThread, turnId, 1,
+                new ToolCall("c_ssh", "terminal", """{"command":"ssh root@10.0.0.12 uname -a","secrets":["HOMELAB_SSH"]}"""),
+                new TurnContextWire(orgId, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turnId, [Initiators.Job(jobId)]),
+                DateTimeOffset.UtcNow.AddMinutes(1),
+                BudgetSeconds: 225));
+
+        var reply = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
+            .OfType<ToolExecuted>().ShouldHaveSingleItem();
+        reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        captured.ShouldNotBeNull();
+        captured.Command.ShouldContain("mktemp -d /tmp/meshstead-ssh.XXXXXX");
+        captured.Command.ShouldContain("export HOMELAB_SSH_FILE=");
+        captured.Command.ShouldContain("unset HOMELAB_SSH");
+        captured.Command.ShouldContain("ssh root@10.0.0.12 uname -a");
+        reply.Content.ShouldNotContain(innerLine!);
+        reply.Content.ShouldContain("[redacted]");
+    }
 }

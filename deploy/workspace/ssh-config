@@ -1,0 +1,5 @@
+Host * !localhost !127.0.0.1 !::1
+    ProxyCommand socat - PROXY:127.0.0.1:%h:%p,proxyport=3128
+    StrictHostKeyChecking accept-new
+    BatchMode yes
+    ConnectTimeout 15

@@ -8,11 +8,13 @@ public enum UserSecretKind
 {
     Token = 0,
     Login = 1,
+    SshKey = 2,
 }
 
 /// <summary>
 /// A person's saved external credential metadata in Marten: holds no secret value (<see cref="SecretBlobId"/> points to the sealed
-/// blob). Tokens inject one env var (<see cref="Name"/>); logins inject <c>{Name}_USERNAME</c> and <c>{Name}_PASSWORD</c>.
+/// blob). Tokens inject one env var (<see cref="Name"/>); logins inject <c>{Name}_USERNAME</c> and <c>{Name}_PASSWORD</c>;
+/// SSH keys materialize an ephemeral <c>0600</c> file at <c>${Name}_FILE</c> (and optional <c>{Name}_USERNAME</c>).
 /// </summary>
 public sealed class UserSecret
 {
@@ -23,6 +25,7 @@ public sealed class UserSecret
     public UserSecretKind Kind { get; set; } = UserSecretKind.Token;
     public string Description { get; set; } = "";
     public string? Username { get; set; }
+    public string? PublicKey { get; set; }
     public Guid SecretBlobId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }
@@ -111,6 +114,12 @@ public static partial class UserSecretRules
             kind = UserSecretKind.Login;
             return true;
         }
+        if (string.Equals(raw.Trim(), "ssh_key", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw.Trim(), "ssh-key", StringComparison.OrdinalIgnoreCase))
+        {
+            kind = UserSecretKind.SshKey;
+            return true;
+        }
         kind = default;
         return false;
     }
@@ -119,13 +128,20 @@ public static partial class UserSecretRules
     {
         UserSecretKind.Token => "token",
         UserSecretKind.Login => "login",
+        UserSecretKind.SshKey => "ssh_key",
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
-    public static IReadOnlyList<string> EnvVarsFor(string name, UserSecretKind kind) => kind switch
+    public static IReadOnlyList<string> EnvVarsFor(string name, UserSecretKind kind) =>
+        EnvVarsFor(name, kind, username: null);
+
+    public static IReadOnlyList<string> EnvVarsFor(string name, UserSecretKind kind, string? username) => kind switch
     {
         UserSecretKind.Token => [name],
         UserSecretKind.Login => [$"{name}_USERNAME", $"{name}_PASSWORD"],
+        UserSecretKind.SshKey => string.IsNullOrWhiteSpace(username)
+            ? [$"{name}_FILE"]
+            : [$"{name}_FILE", $"{name}_USERNAME"],
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -137,6 +153,13 @@ public static partial class UserSecretRules
         {
             yield return ($"{secret.Name}_USERNAME", secret.Username ?? "");
             yield return ($"{secret.Name}_PASSWORD", secretValue);
+            yield break;
+        }
+        if (secret.Kind == UserSecretKind.SshKey)
+        {
+            yield return (secret.Name, secretValue);
+            if (!string.IsNullOrWhiteSpace(secret.Username))
+                yield return ($"{secret.Name}_USERNAME", secret.Username);
             yield break;
         }
         yield return (secret.Name, secretValue);

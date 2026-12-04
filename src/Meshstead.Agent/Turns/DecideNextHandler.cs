@@ -349,7 +349,7 @@ public static class DecideNextHandler
                         .OrderBy(s => s.Name, StringComparer.Ordinal)
                         .Select(s => new Meshstead.Secrets.UserSecretIndexLine(
                             s.Name, s.Kind, s.Description, s.Username,
-                            Meshstead.Secrets.UserSecretRules.EnvVarsFor(s.Name, s.Kind),
+                            Meshstead.Secrets.UserSecretRules.EnvVarsFor(s.Name, s.Kind, s.Username),
                             jobGranted.Contains(s.Name)))
                         .ToArray();
                 }

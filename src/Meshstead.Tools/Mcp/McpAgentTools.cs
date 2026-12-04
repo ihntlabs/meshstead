@@ -418,7 +418,7 @@ public sealed class McpRegisterServerTool : ITool
         InternalDestination? newDest = null;
         DestinationAudit? audit = null;
 
-        if (await destinations.FindAsync(ctx.Org, origin.Host, origin.Port, ct) is { } existingDest)
+        if (await destinations.FindAsync(ctx.Org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } existingDest)
         {
             listed.Add(ApprovedDestination.Of(existingDest));
         }

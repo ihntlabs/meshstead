@@ -80,7 +80,7 @@ public sealed class McpDynamicTool(McpServer server, McpToolSpec spec) : ITool
 
         IReadOnlyList<ApprovedDestination> destinations = [];
         var destStore = services.GetRequiredService<InternalDestinations>();
-        if (await destStore.FindAsync(ctx.Org, endpoint.Host, endpoint.Port, ct) is { } approved)
+        if (await destStore.FindAsync(ctx.Org, endpoint.Host, endpoint.Port, ct) is { Addresses.Count: > 0 } approved)
             destinations = [ApprovedDestination.Of(approved)];
 
         var client = services.GetRequiredService<IMcpClient>();

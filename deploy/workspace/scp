@@ -1,0 +1,24 @@
+#!/bin/sh
+# Wrapper standing before /usr/bin/scp on PATH: if MESHSTEAD_SSH_KEYS carries ephemeral 0600 key paths
+# (injected per-command from Settings -> Secrets) and the caller did not pass -i explicitly, prepend -i <path>.
+real=/usr/bin/scp
+has_identity=0
+for arg in "$@"; do
+  case "$arg" in
+    --) break ;;
+    -i|-i?*) has_identity=1; break ;;
+  esac
+done
+if [ "$has_identity" -eq 0 ] && [ -n "${MESHSTEAD_SSH_KEYS:-}" ]; then
+  old_ifs=$IFS
+  IFS=:
+  set -f
+  for k in $MESHSTEAD_SSH_KEYS; do
+    if [ -r "$k" ]; then
+      set -- -i "$k" "$@"
+    fi
+  done
+  IFS=$old_ifs
+  set +f
+fi
+exec "$real" "$@"

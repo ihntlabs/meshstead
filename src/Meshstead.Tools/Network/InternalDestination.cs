@@ -50,4 +50,19 @@ public sealed class InternalDestination
             AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
         };
     }
+
+    /// <summary>
+    /// An external (public-internet) destination allowed on a non-HTTPS port (e.g., an external database on <c>5432</c> or remote SSH on <c>22</c>).
+    /// Carries no pinned addresses (<see cref="Addresses"/> is empty), so outbound connections still resolve DNS and enforce public-only + <see cref="GuardFloor"/>.
+    /// </summary>
+    public static InternalDestination OfPublic(Guid orgId, string host, int port, Guid allowedBy, DateTimeOffset at, Guid? fromThread = null)
+    {
+        var normal = GuardedConnector.NormaliseHost(host) ?? throw new ArgumentException("A destination needs a host.", nameof(host));
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "A destination needs a port from 1 to 65535.");
+        return new()
+        {
+            Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port, Addresses = [],
+            AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
+        };
+    }
 }
