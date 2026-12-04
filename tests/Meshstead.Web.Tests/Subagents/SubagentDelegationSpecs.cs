@@ -260,4 +260,88 @@ public class SubagentDelegationSpecs(MeshsteadFixture f) : IAsyncLifetime
         // The list must remain untouched.
         (await f.AllListsAsync()).ShouldHaveSingleItem().Items.Select(i => i.Text).ShouldBe(["keep me"]);
     }
+
+    [Fact]
+    public async Task subagent_withholds_non_usable_tool_results_and_uses_live_room_audience()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["delegate_task", "list_read"]);
+        var org = await f.OrgOfAsync(fam.Jeff);
+
+        // Seed a private list visible ONLY to Jeff (person:Jeff).
+        await f.SeedListAsync(org, $"person:{fam.Jeff}", "PrivateNotes", fam.Jeff, "JEFF_EYES_ONLY_SECRET");
+
+        // 1. Direct SubagentToolRunner check: a tool returning Scope.Person(Jeff) in Room G ({Jeff, Amanda}) must be withheld.
+        var runner = new Meshstead.Tools.Subagents.SubagentToolRunner(
+            new ToolRegistry([new NarrowScopeFakeTool(fam.Jeff)]),
+            f.Host.Services.GetRequiredService<ToolSettings>(),
+            f.Host.Services.GetRequiredService<IDocumentStore>(),
+            f.Host.Services.GetRequiredService<IServiceScopeFactory>(),
+            f.Host.Services.GetRequiredService<TimeProvider>(),
+            f.Host.Services.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Meshstead.Tools.Subagents.SubagentToolRunner>>());
+
+        var sharedCtx = new TurnContext(
+            new OrgId(org),
+            new RoomId(fam.G),
+            new ThreadId(fam.GThread),
+            new PersonId(fam.Jeff),
+            new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) },
+            new AgentId("jules"),
+            ActingAgent: null,
+            InitiatedBy: [Initiators.Person(new PersonId(fam.Jeff))],
+            Turn: new TurnId(Guid.NewGuid()));
+
+        var exec = await runner.ExecuteAsync(new SubagentToolRequest(
+            Guid.NewGuid(), 1, 1, ["narrow_secret"],
+            new ToolCall("n1", "narrow_secret", "{}"),
+            sharedCtx, null), CancellationToken.None);
+
+        exec.Withheld.ShouldBeTrue();
+        exec.Content.ShouldBe(SubagentDelegationPolicy.WithheldResult);
+        exec.Content.ShouldNotContain("NARROW_SECRET_VALUE");
+
+        // 2. Live room membership test: room G currently has Jeff & Amanda (even if run had stale Audience=[Jeff]).
+        // Reading Jeff's private list via list_read inside Room G subagent must NOT expose JEFF_EYES_ONLY_SECRET.
+        ScriptByRole(
+            f.Model,
+            parentSteps: new(
+            [
+                new FakeStep(Calls:
+                [
+                    new FakeCall("d1", "delegate_task", JsonSerializer.Serialize(new
+                    {
+                        task = "Try to read PrivateNotes.",
+                    })),
+                ]),
+                new FakeStep(Text: "Delegated to subagent."),
+                new FakeStep(Text: "Completed without leaking private list."),
+            ]),
+            depth1Steps: new(
+            [
+                new FakeStep(Calls: [new FakeCall("r1", "list_read", """{"name":"PrivateNotes"}""")]),
+                new FakeStep(Text: "PrivateNotes is not accessible in this shared room."),
+            ]));
+
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules Check PrivateNotes via subagent.");
+
+        var childCalls = f.Model.Calls.Where(c => IsSubagentPrompt(c, 1)).ToList();
+        childCalls.Count.ShouldBe(2);
+        PromptText(childCalls[1]).ShouldNotContain("JEFF_EYES_ONLY_SECRET");
+
+        await using var q = f.Query();
+        var subMsg = (await q.Query<MessageRecord>().Where(m => m.ThreadId == fam.GThread && m.AuthorKind == AuthorKind.Subagent).ToListAsync())
+            .ShouldHaveSingleItem();
+        subMsg.Text.ShouldNotContain("JEFF_EYES_ONLY_SECRET");
+    }
+
+    private sealed class NarrowScopeFakeTool(Guid ownerPersonId) : ITool
+    {
+        public ToolDefinition Definition { get; } = new(
+            "narrow_secret", "Returns person-scoped secret.", """{"type":"object"}""", ToolEffect.Read, TimeSpan.FromSeconds(5));
+
+        public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult<ApprovalNeed?>(null);
+
+        public Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+            Task.FromResult(ToolResult.Ok("NARROW_SECRET_VALUE", Visibility.Of(Scope.Person(new PersonId(ownerPersonId)))));
+    }
 }

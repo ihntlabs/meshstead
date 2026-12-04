@@ -178,7 +178,7 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
         {
             session.EjectAllPendingChanges();
             var existing = await session.Query<WorkBoard>()
-                .FirstOrDefaultAsync(b => b.OrgId == orgId && b.Scope == scopeText && b.NameKey == key && !b.Archived, ct);
+                .FirstOrDefaultAsync(b => b.OrgId == orgId && b.Scope == scopeText && b.LiveNameKey == key && !b.Archived, ct);
             if (existing is not null)
                 return BoardResult<WorkBoard>.Success(existing);
 
@@ -188,6 +188,7 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
                 OrgId = orgId,
                 Name = trimmedName,
                 NameKey = key,
+                LiveNameKey = key,
                 Description = trimmedDesc,
                 Scope = scopeText,
                 RoomId = roomId,

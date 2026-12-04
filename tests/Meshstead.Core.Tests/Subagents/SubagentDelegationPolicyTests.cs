@@ -143,4 +143,64 @@ public class SubagentDelegationPolicyTests
         atLimitPrompt[^1].Role.ShouldBe(Microsoft.Extensions.AI.ChatRole.System);
         atLimitPrompt[^1].Text.ShouldContain("reached your step budget");
     }
+
+    [Fact]
+    public void BuildCleanPrompt_withholds_prior_step_tool_output_not_usable_for_current_audience()
+    {
+        var p1 = new PersonId(Guid.NewGuid());
+        var p2 = new PersonId(Guid.NewGuid());
+        var orgId = new OrgId(Guid.NewGuid());
+        var roomId = new RoomId(Guid.NewGuid());
+        var orgSnapshot = new Meshstead.Orgs.OrgSnapshot(
+            orgId,
+            new Dictionary<PersonId, Meshstead.Orgs.OrgRole> { [p1] = Meshstead.Orgs.OrgRole.Member, [p2] = Meshstead.Orgs.OrgRole.Member },
+            new Dictionary<RoomId, IReadOnlySet<PersonId>> { [roomId] = new HashSet<PersonId> { p1, p2 } });
+
+        var run = new SubagentRun
+        {
+            Id = Guid.NewGuid(),
+            TargetAgentId = "coder",
+            Depth = 1,
+            MaxDepth = 2,
+            MaxSteps = 4,
+            AllowedTools = ["list_read"],
+            TaskPrompt = "Check shared tasks.",
+            Steps =
+            [
+                new SubagentStep
+                {
+                    Step = 1,
+                    AssistantText = "Secret note I read: SECRET_PERSON_TOKEN",
+                    Calls =
+                    [
+                        new SubagentCall
+                        {
+                            CallId = "c1",
+                            Tool = "list_read",
+                            ArgumentsJson = """{"name":"SECRET_LIST_NAME"}""",
+                            Outcome = ToolOutcome.Succeeded,
+                            Content = "SECRET_PERSON_TOKEN",
+                            Scope = Scope.Person(p1).ToString(),
+                        },
+                    ],
+                },
+            ],
+        };
+        var agent = new AgentDefinition { Id = "coder", DisplayName = "Coder", Soul = "Write clean code." };
+        var audience = new HashSet<PersonId> { p1, p2 };
+
+        var prompt = RunSubagentStepHandler.BuildCleanPrompt(
+            run, agent, "Acme", [], atLimit: false, microVmContainers: false, audience: audience, orgSnapshot: orgSnapshot);
+
+        var joined = string.Join("\n", prompt.Select(m => m.Text ?? ""));
+        joined.ShouldNotContain("SECRET_PERSON_TOKEN");
+
+        var assistantCall = prompt[2].Contents.OfType<Microsoft.Extensions.AI.FunctionCallContent>().Single();
+        assistantCall.Arguments.ShouldNotBeNull();
+        assistantCall.Arguments!.ShouldBeEmpty();
+        prompt[2].Contents.OfType<Microsoft.Extensions.AI.TextContent>().ShouldBeEmpty();
+
+        var toolResult = prompt[3].Contents.OfType<Microsoft.Extensions.AI.FunctionResultContent>().Single().Result!.ToString()!;
+        toolResult.ShouldBe(Meshstead.Turns.PromptBuilder.WithheldResult);
+    }
 }

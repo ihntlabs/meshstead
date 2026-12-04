@@ -85,27 +85,39 @@ public sealed class DelegateTaskTool : ITool
         };
 
         var store = services.GetRequiredService<IDocumentStore>();
-        var committed = false;
-        if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
-        {
-            await using var outboxScope = scopeFactory.CreateAsyncScope();
-            if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
-            {
-                await using var session = store.LightweightSession();
-                outbox.Enroll(session);
-                session.Store(run);
-                await outbox.PublishAsync(new StartSubagentRun(run.Id));
-                await session.SaveChangesAsync(ct);
-                committed = true;
-            }
-        }
-        if (!committed)
+        // When spawned from inside an already-running subagent step, persist only as Queued here and let
+        // RunSubagentStepHandler.CommitStepAsync publish StartSubagentRun atomically alongside WaitingOnChild
+        // + PendingChildRunIds so the child cannot finish before the parent is ready to receive its result.
+        if (plan.ParentSubagentRunId is not null)
         {
             await using var session = store.LightweightSession();
             session.Store(run);
             await session.SaveChangesAsync(ct);
-            var bus = services.GetRequiredService<IMessageBus>();
-            await bus.PublishAsync(new StartSubagentRun(run.Id));
+        }
+        else
+        {
+            var committed = false;
+            if (services.GetService<IServiceScopeFactory>() is { } scopeFactory)
+            {
+                await using var outboxScope = scopeFactory.CreateAsyncScope();
+                if (outboxScope.ServiceProvider.GetService<IMartenOutbox>() is { } outbox)
+                {
+                    await using var session = store.LightweightSession();
+                    outbox.Enroll(session);
+                    session.Store(run);
+                    await outbox.PublishAsync(new StartSubagentRun(run.Id));
+                    await session.SaveChangesAsync(ct);
+                    committed = true;
+                }
+            }
+            if (!committed)
+            {
+                await using var session = store.LightweightSession();
+                session.Store(run);
+                await session.SaveChangesAsync(ct);
+                var bus = services.GetRequiredService<IMessageBus>();
+                await bus.PublishAsync(new StartSubagentRun(run.Id));
+            }
         }
 
         if (services.GetService<ToolCallScope>() is { } callScope)

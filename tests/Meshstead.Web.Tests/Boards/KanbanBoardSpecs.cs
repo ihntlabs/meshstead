@@ -123,11 +123,28 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         commented.Comments.ShouldHaveSingleItem().Body.ShouldBe("Design approved!");
         commented.AuditTrail.Select(a => a.Action).ShouldBe(["created", "assigned", "updated", "moved", "assigned", "commented"]);
 
-        // 6. Delete card & archive board
+        // 6. Delete card & archive board, then verify recreating a board with the same archived name succeeds.
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/boards/{orgBoard.Id}/cards/{created.Id}"); s.StatusCodeShouldBe(204); });
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Delete.Url($"/api/boards/{orgBoard.Id}"); s.StatusCodeShouldBe(204); });
 
         await f.Host.Scenario(s => { s.AsPerson(fam.Jeff); s.Get.Url($"/api/boards/{orgBoard.Id}"); s.StatusCodeShouldBe(404); });
+
+        var recreatedRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { name = "Engineering", description = "Recreated after archive" }).ToUrl("/api/boards");
+            s.StatusCodeShouldBe(201);
+        });
+        var recreatedBoard = JsonSerializer.Deserialize<BoardCreatedResponse>(await recreatedRes.ReadAsTextAsync(), WebJson)!.Board;
+        recreatedBoard.Id.ShouldNotBe(orgBoard.Id);
+        recreatedBoard.Name.ShouldBe("Engineering");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { name = "Engineering" }).ToUrl("/api/boards");
+            s.StatusCodeShouldBe(409);
+        });
     }
 
     [Fact]

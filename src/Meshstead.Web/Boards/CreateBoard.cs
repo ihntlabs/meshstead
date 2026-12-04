@@ -47,7 +47,7 @@ public static class CreateBoardEndpoint
         var scopeText = scope.ToString();
         var key = WorkBoard.KeyFor(name);
         var duplicate = await session.Query<WorkBoard>()
-            .AnyAsync(b => b.OrgId == caller.OrgId && b.Scope == scopeText && b.NameKey == key && !b.Archived, ct);
+            .AnyAsync(b => b.OrgId == caller.OrgId && b.Scope == scopeText && b.LiveNameKey == key && !b.Archived, ct);
         if (duplicate)
             return (Refusals.Conflict($"A board named “{name}” already exists in this scope."), null);
 
@@ -58,6 +58,7 @@ public static class CreateBoardEndpoint
             OrgId = caller.OrgId,
             Name = name,
             NameKey = key,
+            LiveNameKey = key,
             Description = description,
             Scope = scopeText,
             RoomId = cmd.RoomId,

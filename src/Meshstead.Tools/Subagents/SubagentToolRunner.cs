@@ -163,8 +163,20 @@ public sealed class SubagentToolRunner(
         if (result is null || result.Visibility is null)
             return new SubagentToolExecutionResult(ToolOutcome.Failed, $"{tool.Definition.Name} returned no valid result.", roomScope, false);
 
-        var (cleaned, windowCut) = await CleanAsync(result.Content ?? "", services);
+        var orgSnapshot = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(request.Context.Org, ct);
         var resultScope = result.Visibility.Scope.ToString();
+        if (!VisibilityPolicy.UsableFor(request.Context.Audience, result.Visibility, orgSnapshot))
+        {
+            return new SubagentToolExecutionResult(
+                result.Outcome,
+                SubagentDelegationPolicy.WithheldResult,
+                resultScope,
+                false,
+                callScope.LastSpawnedSubagentRunId,
+                Withheld: true);
+        }
+
+        var (cleaned, windowCut) = await CleanAsync(result.Content ?? "", services);
         var truncated = windowCut || cleaned.Length > cap;
         var finalText = cleaned.Length <= cap ? cleaned : Cut(cleaned, cap) + $"\n[Result cut at {cap.ToString("N0", CultureInfo.InvariantCulture)} characters.]";
 

@@ -24,6 +24,7 @@ public sealed class SubagentCall
     public string Content { get; set; } = "";
     public string Scope { get; set; } = "";
     public bool Truncated { get; set; }
+    public bool Withheld { get; set; }
     public Guid? SpawnedChildRunId { get; set; }
 }
 

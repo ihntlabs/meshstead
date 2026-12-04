@@ -21,6 +21,7 @@ public static class ArchiveBoardEndpoint
     public static Update<WorkBoard> Delete([NotBody] Person caller, [NotBody] WorkBoard board, TimeProvider clock)
     {
         board.Archived = true;
+        board.LiveNameKey = $"{board.NameKey}|{board.Id:N}";
         board.UpdatedAt = clock.GetUtcNow();
         return Storage.Update(board);
     }

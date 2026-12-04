@@ -18,7 +18,8 @@ public sealed record SubagentToolExecutionResult(
     string Content,
     string Scope,
     bool Truncated,
-    Guid? SpawnedChildRunId = null);
+    Guid? SpawnedChildRunId = null,
+    bool Withheld = false);
 
 /// <summary>
 /// Executes tool calls on behalf of an isolated subagent run, enforcing toolset intersection,

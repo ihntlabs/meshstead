@@ -92,7 +92,6 @@ var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
 var subagentSettings = TurnConfiguration.ReadSubagents(builder.Configuration);
 builder.Services.AddSingleton(subagentSettings);
-builder.Services.AddScoped<Meshstead.Boards.BoardStore>();
 builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
 builder.Services.AddSingleton(TurnConfiguration.ReadMemoryLearning(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();
@@ -371,10 +370,11 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Subagents.SubagentRun>()
             .Index(r => r.ParentThreadId)
             .Index(r => r.ParentTurnId)
+            .Index(r => r.ParentSubagentRunId)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Boards.WorkBoard>()
             .Index(b => b.OrgId)
-            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.NameKey)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.LiveNameKey)
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Boards.WorkCard>()
             .Index(c => c.OrgId)

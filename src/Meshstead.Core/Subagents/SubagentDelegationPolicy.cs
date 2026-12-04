@@ -37,6 +37,7 @@ public sealed class SubagentSettings
 public static class SubagentDelegationPolicy
 {
     public const string DelegateTaskToolName = "delegate_task";
+    public const string WithheldResult = "This result can't be used here: not everyone in this conversation may see it.";
     public const int MaxTaskChars = 16_000;
     public const int MaxContextChars = 16_000;
     public const int MaxResultChars = 32_000;

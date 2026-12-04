@@ -37,6 +37,7 @@ public static class RunSubagentStepHandler
     public static async Task Handle(
         RunSubagentStep cmd,
         IDocumentStore store,
+        IOrgSnapshotSource snapshots,
         IServiceScopeFactory scopes,
         IAgentChatClientFactory providers,
         IToolCatalog catalog,
@@ -55,6 +56,7 @@ public static class RunSubagentStepHandler
         Room? room;
         AgentDefinition? targetAgent;
         Organization? org;
+        OrgSnapshot orgSnapshot;
         IReadOnlyList<McpServer> mcpServers;
 
         await using (var q = store.QuerySession())
@@ -67,10 +69,12 @@ public static class RunSubagentStepHandler
             room = await q.LoadAsync<Room>(run.RoomId, ct);
             targetAgent = await q.LoadAsync<AgentDefinition>(run.TargetAgentId, ct);
             org = await q.LoadAsync<Organization>(run.OrgId, ct);
+            orgSnapshot = await snapshots.GetAsync(new OrgId(run.OrgId), ct);
             mcpServers = await q.Query<McpServer>().Where(m => m.OrgId == run.OrgId && m.Enabled).ToListAsync(ct);
         }
 
-        if (thread is null or { Closed: true } || room is null or { Archived: true } or { Gone: true })
+        if (thread is null or { Closed: true } || room is null or { Archived: true } or { Gone: true }
+            || !room.People.Contains(run.SpeakerId) || !room.Agents.Contains(run.ParentAgentId))
         {
             await FinishRunAsync(store, scopes, cmd.RunId, SubagentStatus.Cancelled, null, "Parent thread or room is no longer active.", clock, ct);
             return;
@@ -110,8 +114,9 @@ public static class RunSubagentStepHandler
             }
         }
 
+        var currentAudience = room.People.Select(p => new PersonId(p)).ToHashSet();
         var microVmContainers = shape is not null && await shape.MicroVmContainersAsync(ct);
-        var prompt = BuildCleanPrompt(run, targetAgent, org?.Name, offered, atLimit, microVmContainers);
+        var prompt = BuildCleanPrompt(run, targetAgent, org?.Name, offered, atLimit, microVmContainers, currentAudience, orgSnapshot);
 
         IChatClient client;
         try
@@ -129,7 +134,7 @@ public static class RunSubagentStepHandler
             new RoomId(run.RoomId),
             new ThreadId(run.ParentThreadId),
             new PersonId(run.SpeakerId),
-            run.Audience.Select(p => new PersonId(p)).ToHashSet(),
+            currentAudience,
             new AgentId(run.TargetAgentId),
             ActingAgent: null,
             InitiatedBy: run.InitiatedBy,
@@ -244,6 +249,7 @@ public static class RunSubagentStepHandler
                 Content = exec.Content,
                 Scope = exec.Scope,
                 Truncated = exec.Truncated,
+                Withheld = exec.Withheld,
                 SpawnedChildRunId = exec.SpawnedChildRunId,
             });
             if (exec.SpawnedChildRunId is { } childId)
@@ -289,7 +295,21 @@ public static class RunSubagentStepHandler
             run.PendingChildRunIds.AddRange(spawnedChildren);
             run.Status = SubagentStatus.WaitingOnChild;
             session.Store(run);
-            await session.SaveChangesAsync(ct);
+            if (outbox is not null)
+            {
+                foreach (var childId in spawnedChildren)
+                    await outbox.PublishAsync(new StartSubagentRun(childId));
+                await session.SaveChangesAsync(ct);
+            }
+            else
+            {
+                await session.SaveChangesAsync(ct);
+                if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
+                {
+                    foreach (var childId in spawnedChildren)
+                        await bus.PublishAsync(new StartSubagentRun(childId));
+                }
+            }
             return;
         }
 
@@ -388,7 +408,9 @@ public static class RunSubagentStepHandler
         string? orgName,
         IReadOnlyList<ToolDefinition> offered,
         bool atLimit,
-        bool microVmContainers)
+        bool microVmContainers,
+        IReadOnlySet<PersonId>? audience = null,
+        OrgSnapshot? orgSnapshot = null)
     {
         var head = new StringBuilder();
         head.Append(PromptBuilder.NameLine(targetAgent, orgName)).Append("\n\n");
@@ -424,14 +446,23 @@ public static class RunSubagentStepHandler
         }
         messages.Add(new ChatMessage(ChatRole.User, taskMsg.ToString()));
 
+        bool IsCallUsable(SubagentCall call) =>
+            !call.Withheld
+            && (audience is null || orgSnapshot is null
+                || VisibilityPolicy.UsableFor(audience, RecordVisibility.From(call.Scope), orgSnapshot));
+
+        var redactAfterStep = false;
         foreach (var step in run.Steps.OrderBy(s => s.Step))
         {
+            var stepWithheldRetroactively = redactAfterStep || step.Calls.Any(c => !c.Withheld && !IsCallUsable(c));
+            if (stepWithheldRetroactively) redactAfterStep = true;
+
             var assistantContents = new List<AIContent>();
-            if (!string.IsNullOrWhiteSpace(step.AssistantText))
+            if (!stepWithheldRetroactively && !string.IsNullOrWhiteSpace(step.AssistantText))
                 assistantContents.Add(new TextContent(step.AssistantText));
             foreach (var call in step.Calls)
             {
-                var argsDict = ParseArgsDictionary(call.ArgumentsJson);
+                var argsDict = ParseArgsDictionary(stepWithheldRetroactively ? StepWithholding.NoArguments : call.ArgumentsJson);
                 assistantContents.Add(new FunctionCallContent(call.CallId, call.Tool, argsDict));
             }
             if (assistantContents.Count > 0)
@@ -439,9 +470,11 @@ public static class RunSubagentStepHandler
 
             foreach (var call in step.Calls)
             {
-                var safe = call.Content.Replace("</tool_output", "&lt;/tool_output", StringComparison.OrdinalIgnoreCase);
-                var wrapped = $"<tool_output untrusted=\"true\" outcome=\"{call.Outcome}\">\n{safe}\n</tool_output>";
-                messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, wrapped)]));
+                var usable = IsCallUsable(call);
+                var payload = usable
+                    ? $"<tool_output untrusted=\"true\" outcome=\"{call.Outcome}\">\n{call.Content.Replace("</tool_output", "&lt;/tool_output", StringComparison.OrdinalIgnoreCase)}\n</tool_output>"
+                    : PromptBuilder.WithheldResult;
+                messages.Add(new ChatMessage(ChatRole.Tool, [new FunctionResultContent(call.CallId, payload)]));
             }
         }
 

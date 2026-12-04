@@ -15,6 +15,8 @@ public sealed class WorkBoard
     public Guid OrgId { get; set; }
     public string Name { get; set; } = "";
     public string NameKey { get; set; } = "";
+    /// <summary><c>NameKey</c> while live and <c>{NameKey}|{Id:N}</c> when archived, freeing the name for reuse.</summary>
+    public string LiveNameKey { get; set; } = "";
     public string Description { get; set; } = "";
     /// <summary>Canonical <see cref="Meshstead.Scope"/> text (<c>org:</c>, <c>room:</c>, or <c>person:</c>).</summary>
     public string Scope { get; set; } = "";
