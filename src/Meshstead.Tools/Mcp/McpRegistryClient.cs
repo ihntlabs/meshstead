@@ -7,7 +7,12 @@ using Meshstead.Mcp;
 
 namespace Meshstead.Tools.Mcp;
 
-public sealed record McpRegistryEnvVar(string Key, bool IsSecret);
+public sealed record McpRegistryEnvVar(
+    string Key,
+    bool IsSecret,
+    string? Description = null,
+    bool IsRequired = false,
+    string? DefaultValue = null);
 
 public sealed record McpRegistryEntry(
     string Id,
@@ -23,7 +28,9 @@ public sealed record McpRegistryEntry(
     IReadOnlyList<string> EnvKeys,
     string? RepositoryUrl,
     string Source,
-    IReadOnlyList<McpRegistryEnvVar>? EnvVars = null);
+    IReadOnlyList<McpRegistryEnvVar>? EnvVars = null,
+    string? WebsiteUrl = null,
+    string? AuthHint = null);
 
 public sealed record McpRegistrySearchResult(IReadOnlyList<McpRegistryEntry> Items, string? Warning = null);
 
@@ -119,8 +126,8 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
         try
         {
             var url = trimmed.Length == 0
-                ? $"{RegistryBaseUrl}?limit={cappedLimit}"
-                : $"{RegistryBaseUrl}?limit={cappedLimit}&search={Uri.EscapeDataString(trimmed)}";
+                ? $"{RegistryBaseUrl}?version=latest&limit={cappedLimit}"
+                : $"{RegistryBaseUrl}?version=latest&limit={cappedLimit}&search={Uri.EscapeDataString(trimmed)}";
 
             using var http = new HttpClient(transport.Create([]), disposeHandler: true)
             {
@@ -172,6 +179,14 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
     private static McpRegistryEntry? TryParseServerEntry(JsonElement item)
     {
         if (item.ValueKind != JsonValueKind.Object) return null;
+        if (item.TryGetProperty("_meta", out var meta)
+            && meta.ValueKind == JsonValueKind.Object
+            && meta.TryGetProperty("io.modelcontextprotocol.registry/official", out var official)
+            && official.ValueKind == JsonValueKind.Object
+            && official.TryGetProperty("isLatest", out var isLatestProp)
+            && isLatestProp.ValueKind == JsonValueKind.False)
+            return null;
+
         var server = item.TryGetProperty("server", out var inner) && inner.ValueKind == JsonValueKind.Object
             ? inner
             : item;
@@ -181,12 +196,12 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
         var displayName = !string.IsNullOrWhiteSpace(title) ? title! : HumanizeRegistryId(rawId);
         if (string.IsNullOrWhiteSpace(displayName)) return null;
 
-        var desc = Str(server, "description") ?? "";
-        if (desc.Length > 240) desc = desc[..237] + "...";
+        var desc = TrimMax(Str(server, "description"), 240) ?? "";
 
         string? repoUrl = null;
         if (server.TryGetProperty("repository", out var repo) && repo.ValueKind == JsonValueKind.Object)
-            repoUrl = Str(repo, "url");
+            repoUrl = ValidHttpUrl(Str(repo, "url"));
+        var websiteUrl = ValidHttpUrl(Str(server, "websiteUrl"));
 
         var slug = DeriveSlug(string.IsNullOrWhiteSpace(title) ? rawId.Split('/').LastOrDefault() ?? displayName : title!);
 
@@ -209,7 +224,9 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
                     AuthHeaderName: chosen.Value.HeaderName,
                     EnvKeys: [],
                     RepositoryUrl: repoUrl,
-                    Source: "registry");
+                    Source: "registry",
+                    WebsiteUrl: websiteUrl,
+                    AuthHint: chosen.Value.AuthHint);
             }
         }
 
@@ -233,16 +250,17 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
                     EnvKeys: [.. chosen.Value.EnvVars.Select(e => e.Key)],
                     RepositoryUrl: repoUrl,
                     Source: "registry",
-                    EnvVars: chosen.Value.EnvVars);
+                    EnvVars: chosen.Value.EnvVars,
+                    WebsiteUrl: websiteUrl);
             }
         }
 
         return null;
     }
 
-    private static (string Url, string AuthKind, string? HeaderName)? SelectBestRemote(JsonElement remotes)
+    private static (string Url, string AuthKind, string? HeaderName, string? AuthHint)? SelectBestRemote(JsonElement remotes)
     {
-        (string Url, string AuthKind, string? HeaderName)? fallback = null;
+        (string Url, string AuthKind, string? HeaderName, string? AuthHint)? fallback = null;
         foreach (var rem in remotes.EnumerateArray())
         {
             if (rem.ValueKind != JsonValueKind.Object) continue;
@@ -255,8 +273,8 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
             if (string.IsNullOrWhiteSpace(url) || !McpRules.TryNormalizeUrl(url, out _, out _))
                 continue;
 
-            var (authKind, headerName) = ParseRemoteAuth(rem);
-            var tuple = (url, authKind, headerName);
+            var (authKind, headerName, authHint) = ParseRemoteAuth(rem);
+            var tuple = (url, authKind, headerName, authHint);
             if (!url.Contains('{', StringComparison.Ordinal))
                 return tuple;
             fallback ??= tuple;
@@ -264,22 +282,23 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
         return fallback;
     }
 
-    private static (string AuthKind, string? HeaderName) ParseRemoteAuth(JsonElement remote)
+    private static (string AuthKind, string? HeaderName, string? AuthHint) ParseRemoteAuth(JsonElement remote)
     {
         if (!remote.TryGetProperty("headers", out var headers) || headers.ValueKind != JsonValueKind.Array)
-            return ("none", null);
+            return ("none", null, null);
 
         foreach (var hdr in headers.EnumerateArray())
         {
             if (hdr.ValueKind != JsonValueKind.Object) continue;
             var name = Str(hdr, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
+            var hint = TrimMax(Str(hdr, "description"), 200);
             if (name.Equals("Authorization", StringComparison.OrdinalIgnoreCase))
-                return ("bearer", null);
+                return ("bearer", null, hint);
             if (McpRules.TryValidateHeaderName(name, out var normalized, out _))
-                return ("header", normalized);
+                return ("header", normalized, hint);
         }
-        return ("none", null);
+        return ("none", null, null);
     }
 
     private static (string Command, IReadOnlyList<string> Args, IReadOnlyList<McpRegistryEnvVar> EnvVars)? SelectBestPackage(JsonElement packages)
@@ -324,10 +343,25 @@ public sealed partial class McpRegistryClient(IConnectionTransport transport) : 
                 && secProp.ValueKind is JsonValueKind.True or JsonValueKind.False
                 ? secProp.GetBoolean()
                 : McpRules.LooksLikeSecretEnvKey(clean);
-            vars.Add(new McpRegistryEnvVar(clean, isSecret));
+            var description = TrimMax(Str(item, "description"), 200);
+            var isRequired = item.TryGetProperty("isRequired", out var reqProp) && reqProp.ValueKind == JsonValueKind.True;
+            var defaultValue = TrimMax(Str(item, "default"), 200);
+            vars.Add(new McpRegistryEnvVar(clean, isSecret, description, isRequired, defaultValue));
         }
         return vars;
     }
+
+    private static string? TrimMax(string? text, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var trimmed = text.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..(maxLen - 1)] + "…";
+    }
+
+    private static string? ValidHttpUrl(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw) && McpRules.TryNormalizeUrl(raw, out _, out _)
+            ? raw.Trim()
+            : null;
 
     internal static string DeriveSlug(string raw)
     {

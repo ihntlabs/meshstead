@@ -2,7 +2,7 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
-import { parseMcpJsonSnippet, slugifyMcpName } from '@/features/admin/mcpPresets'
+import { formatMcpArgs, parseMcpArgs, parseMcpJsonSnippet, slugifyMcpName } from '@/features/admin/mcpPresets'
 import IntegrationsPage from '@/features/admin/pages/IntegrationsPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
@@ -454,12 +454,13 @@ describe('IntegrationsPage', () => {
                 args: ['-y', '@database-mcp/sqlite'],
                 authKind: 'none',
                 authHeaderName: null,
-                envKeys: ['SQLITE_PATH', 'API_TOKEN'],
+      envKeys: ['SQLITE_PATH', 'API_TOKEN'],
                 envVars: [
-                  { key: 'SQLITE_PATH', isSecret: false },
-                  { key: 'API_TOKEN', isSecret: true },
+                  { key: 'SQLITE_PATH', isSecret: false, isRequired: true, description: 'Path inside /workspace', defaultValue: '/workspace/app.db' },
+                  { key: 'API_TOKEN', isSecret: true, isRequired: false, description: 'Optional bearer token' },
                 ],
-                repositoryUrl: null,
+                repositoryUrl: 'https://github.com/example/sqlite',
+                websiteUrl: 'https://sqlite-mcp.example.com',
                 source: 'registry',
               },
             ],
@@ -472,13 +473,25 @@ describe('IntegrationsPage', () => {
 
     await wrapper.get('[data-mcp-catalog-toggle]').trigger('click')
     await flush()
+    expect(wrapper.get('[data-mcp-catalog-readiness]').text()).toBe('API key')
+    expect(wrapper.get('[data-mcp-catalog-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
+
     await wrapper.get('[data-mcp-catalog-item="sqlite"] [data-mcp-catalog-install]').trigger('click')
+    expect(wrapper.find('[data-mcp-catalog-context]').exists()).toBe(true)
+    expect(wrapper.get('[data-mcp-context-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
+    expect(wrapper.find('[data-mcp-stdio-hint]').exists()).toBe(true)
+
+    // Metadata labels & default value populated cleanly; typing args on one line splits cleanly and previews!
+    expect(wrapper.findAll('[data-mcp-env-meta]')[0].text()).toContain('Required')
+    expect(wrapper.findAll('[data-mcp-env-meta]')[0].text()).toContain('Path inside /workspace')
+    await wrapper.get('[data-mcp-args]').setValue('-y\n@database-mcp/sqlite --allow-write')
+    expect(wrapper.get('[data-mcp-command-preview]').text()).toContain('--allow-write')
 
     const valInputs = wrapper.findAll('[data-mcp-env-val]')
     expect((valInputs[0].element as HTMLInputElement).type).toBe('text')
+    expect((valInputs[0].element as HTMLInputElement).value).toBe('/workspace/app.db')
     expect((valInputs[1].element as HTMLInputElement).type).toBe('password')
 
-    await valInputs[0].setValue('/workspace/app.db')
     await valInputs[1].setValue('tok-abc')
 
     // Flipping API_TOKEN to Plain changes input type to text, then back to Secret restores password
@@ -497,8 +510,32 @@ describe('IntegrationsPage', () => {
     expect(saveCall).toBeDefined()
     const sent = JSON.parse(String((saveCall![1] as RequestInit).body))
     expect(sent).toMatchObject({
+      args: ['-y', '@database-mcp/sqlite', '--allow-write'],
       plainEnv: { SQLITE_PATH: '/workspace/app.db' },
       env: { API_TOKEN: 'tok-abc' },
     })
+  })
+
+  it('parses_forgiving_stdio_args_and_renders_actionable_sqlite_error_hint', async () => {
+    expect(parseMcpArgs('-y\n@database-mcp/sqlite --allow-write')).toEqual(['-y', '@database-mcp/sqlite', '--allow-write'])
+    expect(parseMcpArgs('--dsn "/workspace/my db.sqlite" --read-only')).toEqual(['--dsn', '/workspace/my db.sqlite', '--read-only'])
+    expect(formatMcpArgs(['-y', '--dsn', '/workspace/my db.sqlite'])).toBe('-y\n--dsn\n"/workspace/my db.sqlite"')
+
+    const { wrapper } = await mountPage({
+      'GET /api/admin/mcp': { status: 200, body: [] },
+      'PUT /api/admin/mcp/sqlite': {
+        status: 400,
+        body: { detail: 'Could not start or query MCP server: connection failed: unable to open database file' },
+      },
+    })
+
+    await wrapper.get('[data-try-playwright]').trigger('click')
+    await wrapper.get('[data-mcp-name]').setValue('SQLite')
+    await wrapper.get('[data-mcp-args]').setValue('-y @database-mcp/sqlite')
+    await wrapper.get('[data-mcp-form] form').trigger('submit.prevent')
+    await flush()
+
+    expect(wrapper.get('[data-mcp-error]').text()).toContain('unable to open database file')
+    expect(wrapper.get('[data-mcp-error-hint]').text()).toContain('--allow-write')
   })
 })

@@ -13,6 +13,48 @@ export function looksLikeSecretEnvKey(key: string): boolean {
     .some((part) => SECRET_ENV_WORDS.has(part))
 }
 
+/** Splits CLI args on whitespace or newlines while preserving single- or double-quoted tokens. */
+export function parseMcpArgs(raw: string): string[] {
+  const args: string[] = []
+  let current = ''
+  let quote: '"' | "'" | null = null
+  let inToken = false
+
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i]
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length && (raw[i + 1] === '"' || raw[i + 1] === '\\')) {
+        current += raw[++i]
+      } else if (ch === quote) {
+        quote = null
+      } else {
+        current += ch
+      }
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch
+      inToken = true
+    } else if (/\s/.test(ch)) {
+      if (inToken) {
+        args.push(current)
+        current = ''
+        inToken = false
+      }
+    } else {
+      current += ch
+      inToken = true
+    }
+  }
+  if (inToken) args.push(current)
+  return args
+}
+
+export function formatMcpArgs(args: readonly string[] | undefined): string {
+  if (!args?.length) return ''
+  return args.map((a) => (/\s/.test(a) || a === '' ? JSON.stringify(a) : a)).join('\n')
+}
+
 export type McpPreset = {
   id: string
   label: string
