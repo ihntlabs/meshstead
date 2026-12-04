@@ -14,9 +14,24 @@ internal sealed class McpStdioIdleReaper(
     TimeProvider time,
     ILogger<McpStdioIdleReaper> log) : BackgroundService
 {
+    private McpStdioClient? _stdioClient;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (services.GetService<IMcpStdioClient>() is not McpStdioClient stdioClient)
+        await Task.Yield();
+        if (stoppingToken.IsCancellationRequested)
+            return;
+
+        try
+        {
+            _stdioClient = services.GetService<IMcpStdioClient>() as McpStdioClient;
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+
+        if (_stdioClient is not { } stdioClient)
             return;
 
         var interval = options.Value.ReaperInterval > TimeSpan.Zero
@@ -46,7 +61,7 @@ internal sealed class McpStdioIdleReaper(
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
-        if (services.GetService<IMcpStdioClient>() is McpStdioClient stdioClient)
+        if (_stdioClient is { } stdioClient)
             await stdioClient.DisposeAsync();
     }
 }

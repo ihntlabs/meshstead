@@ -56,7 +56,7 @@ public static class ToolsServices
             sp.GetServices<RegisteredPlugin>(),
             sp.GetServices<ITool>(),
             sp.GetServices<IConnectionKind>()));
-        services.AddOptions<McpStdioOptions>().BindConfiguration(McpStdioOptions.Section);
+        services.Configure<McpStdioOptions>(config.GetSection(McpStdioOptions.Section));
         services.TryAddSingleton<IMcpClient, McpHttpClient>();
         services.TryAddSingleton<IMcpStdioClient, McpStdioClient>();
         services.AddHostedService<McpStdioIdleReaper>();
