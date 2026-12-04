@@ -36,20 +36,26 @@ RUN apt-get update \
         build-essential ripgrep sqlite3 socat openssh-client unzip xz-utils less file e2fsprogs zstd \
     && rm -rf /var/lib/apt/lists/*
 
-# Headless Chromium and web fonts for Playwright MCP (`@playwright/mcp --executable-path /usr/bin/chromium`) in container
-# workspace mode (multi-arch amd64/arm64 Debian package, no runtime browser downloads).
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends \
-        chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
-    && /usr/bin/chromium --headless --no-sandbox --version \
-    && rm -rf /var/lib/apt/lists/*
-
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
     && npm install -g --no-fund --no-audit --no-update-notifier pnpm@12.21.0 \
     && rm -rf /tmp/* /tmp/.[!.]* /root/.npm
+
+# Headless Chromium, web fonts, and @playwright/mcp for Playwright MCP (`--executable-path /usr/bin/chromium`)
+# in container workspace mode (avoiding Ubuntu's non-functional snap stub).
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+    && npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp \
+    && npx --yes playwright-core install --with-deps chromium \
+    && CHROME_BIN="$(find /opt/playwright-browsers -type f -path '*/chrome-linux*/chrome' | head -n1)" \
+    && test -n "$CHROME_BIN" \
+    && ln -sf "$CHROME_BIN" /usr/bin/chromium \
+    && chmod -R a+rX /opt/playwright-browsers \
+    && /usr/bin/chromium --headless --no-sandbox --version \
+    && rm -rf /var/lib/apt/lists/* /tmp/* /tmp/.[!.]* /root/.npm
 
 COPY --from=build /usr/share/dotnet /usr/share/dotnet
 COPY --from=uv /uv /uvx /usr/local/bin/
