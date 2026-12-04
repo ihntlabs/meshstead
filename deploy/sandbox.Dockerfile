@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# The Meshstead sandbox service: the HTTP API in front of cloud-hypervisor microVMs.
+# The Meshstead sandbox service: the HTTP API in front of cloud-hypervisor microVMs or in-sandbox container workspaces.
 # Build from the repo root:  docker build -f deploy/sandbox.Dockerfile -t meshstead-sandbox:local .
 
 # --- .NET ---------------------------------------------------------------------------------------
@@ -22,18 +22,60 @@ COPY src/Meshstead.Sandbox.MicroVm/ src/Meshstead.Sandbox.MicroVm/
 COPY src/Meshstead.Sandbox/ src/Meshstead.Sandbox/
 RUN dotnet publish src/Meshstead.Sandbox/Meshstead.Sandbox.csproj -c Release -o /app /p:UseAppHost=false
 
+# Multi-arch toolchains for container workspace mode (pinned by digest, matching deploy/sandbox-runtime.Dockerfile).
+FROM docker.io/library/node@sha256:af02d57b57719b9657a45199a79264a9437940cd55b3c7b3fc99615654f124a0 AS node
+FROM ghcr.io/astral-sh/uv@sha256:d3b601f0c7b118bc1753febf7c41cc80981df678445e0254284eecf84db79a7d AS uv
+
 # --- runtime ------------------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
-# mkfs.ext4, with which the microVM backend makes each workspace's disk and each machine's layer (MachineFolders.CreateSparseExt4).
+# e2fsprogs + zstd for microVM workspace disks; workspace toolchains (python3, git, ripgrep, etc.) for in-sandbox container mode.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends e2fsprogs zstd \
+    && apt-get install -y --no-install-recommends \
+        ca-certificates bash coreutils findutils tar gzip python3 python3-venv python3-pip git curl jq procps \
+        build-essential ripgrep sqlite3 socat openssh-client unzip xz-utils less file e2fsprogs zstd \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && npm install -g --no-fund --no-audit --no-update-notifier pnpm@12.21.0 \
+    && rm -rf /tmp/* /tmp/.[!.]* /root/.npm
+
+COPY --from=build /usr/share/dotnet /usr/share/dotnet
+COPY --from=uv /uv /uvx /usr/local/bin/
+RUN ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
+
+ARG GH_VERSION=2.105.0
+ARG GH_SHA256_AMD64=79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f426370407fe2f
+ARG GH_SHA256_ARM64=b1278c75107423d818f1937fd92cafc9e5e9b606631568f68d7fb816f5885a02
+RUN set -eu; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) sum="$GH_SHA256_AMD64" ;; \
+      arm64) sum="$GH_SHA256_ARM64" ;; \
+      *) echo "no gh build for this architecture" >&2; exit 1 ;; \
+    esac; \
+    mkdir /tmp/gh; \
+    curl -fsSL -o /tmp/gh/gh.tar.gz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${arch}.tar.gz"; \
+    echo "${sum}  /tmp/gh/gh.tar.gz" | sha256sum -c -; \
+    tar -C /tmp/gh -xzf /tmp/gh/gh.tar.gz --strip-components=2 "gh_${GH_VERSION}_linux_${arch}/bin/gh"; \
+    install -D -o 0 -g 0 -m 0755 /tmp/gh/gh /usr/local/libexec/meshstead/gh; \
+    rm -rf /tmp/gh
+
+COPY deploy/workspace/gh /usr/local/bin/gh
+COPY deploy/workspace/ssh /usr/local/bin/ssh
+COPY deploy/workspace/scp /usr/local/bin/scp
+COPY deploy/workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
+    && chmod 0644 /etc/ssh/ssh_config.d/meshstead.conf
+
 COPY --from=build /app .
 # The base image's /etc/localtime is a symlink naming UTC: compose's bind of the host's file would land on the file it points to, and .NET
 # takes the zone from the symlink's name, so the nightly backups would run at their hour in UTC. Without it the bind lands here instead.
 RUN rm -f /etc/localtime
-# Compose runs it as the host user that owns the Podman socket; `app` is only the default.
+# Compose runs it as the host user that owns the data folder; `app` is only the default.
 USER app
 ENV ASPNETCORE_ENVIRONMENT=Production \
     ASPNETCORE_URLS=http://+:8090 \

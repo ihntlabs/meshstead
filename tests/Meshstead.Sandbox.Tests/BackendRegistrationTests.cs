@@ -1,11 +1,13 @@
+using Meshstead.Sandbox.Container;
 using Meshstead.TestSupport;
 using Microsoft.Extensions.Options;
 
 namespace Meshstead.Sandbox.Tests;
 
 /// <summary>
-/// What <c>Sandbox:Backend</c> makes the service build (read from its container, never started): <c>microvm</c> the microVM runner and
-/// placement; <c>auto</c> without KVM builds <see cref="NoBackendRunner"/>; and any other value stops the start with a sentence.
+/// What <c>Sandbox:Backend</c> makes the service build (read from its container, never started): <c>microvm</c> builds the
+/// microVM runner and placement; <c>auto</c> without KVM or <c>container</c> builds <see cref="ContainerSandboxRunner"/>;
+/// <c>none</c> builds <see cref="NoBackendRunner"/>; and any other value stops the start with a sentence.
 /// </summary>
 public sealed class BackendRegistrationTests
 {
@@ -24,20 +26,36 @@ public sealed class BackendRegistrationTests
     }
 
     /// <summary>
-    /// <c>auto</c> (the default) on a host that does not give the sandbox <c>/dev/kvm</c>: the runner that runs nothing, a placement that
-    /// makes no socket, and no idle reaper or backup scheduler.
+    /// <c>auto</c> (the default) on a host without <c>/dev/kvm</c>, or explicit <c>container</c>: builds the in-sandbox
+    /// container runner and placement, with no idle reaper or backup scheduler.
     /// </summary>
     [Theory]
     [InlineData("")]
     [InlineData("--Sandbox:Backend=auto")]
-    public void no_kvm_builds_no_backend(string backend)
+    [InlineData("--Sandbox:Backend=container")]
+    [InlineData("--Sandbox:Backend=containers")]
+    public void no_kvm_or_container_builds_the_container_runner(string backend)
     {
         using var app = SandboxHost.CreateBuilder(Args([.. (backend.Length > 0 ? new[] { backend } : []), "--Sandbox:KvmDevice=/nowhere/kvm"])).Build();
+
+        app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<ContainerSandboxRunner>();
+        app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<ContainerEgressPlacement>();
+        app.Services.GetService<SandboxRunner>().ShouldBeNull();
+        app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(h => h.GetType().Name)
+            .ShouldNotContain(n => n == nameof(IdleReaper) || n == "BackupScheduler");
+        Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value);
+    }
+
+    [Fact]
+    public void none_builds_no_backend()
+    {
+        using var app = SandboxHost.CreateBuilder(Args("--Sandbox:Backend=none")).Build();
 
         app.Services.GetRequiredService<ISandboxRunner>().ShouldBeOfType<NoBackendRunner>();
         app.Services.GetRequiredService<IEgressPlacement>().ShouldBeOfType<NoEgressPlacement>();
         app.Services.GetService<SandboxRunner>().ShouldBeNull();
-        app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(h => h.GetType().Name).ShouldNotContain(n => n == nameof(IdleReaper) || n == "BackupScheduler");
+        app.Services.GetServices<Microsoft.Extensions.Hosting.IHostedService>().Select(h => h.GetType().Name)
+            .ShouldNotContain(n => n == nameof(IdleReaper) || n == "BackupScheduler");
         Should.NotThrow(() => app.Services.GetRequiredService<IOptions<SandboxSettings>>().Value);
     }
 
@@ -64,8 +82,7 @@ public sealed class BackendRegistrationTests
     }
 
     [Theory]
-    [InlineData("--Sandbox:Backend=containers", "Sandbox:Backend must be auto or microvm.")]
-    [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto or microvm.")]
+    [InlineData("--Sandbox:Backend=kata", "Sandbox:Backend must be auto, microvm, container, or none.")]
     public void a_setting_the_backend_cannot_use_stops_the_start(string settings, string sentence)
     {
         using var app = SandboxHost.CreateBuilder(Args(settings.Split('|'))).Build();

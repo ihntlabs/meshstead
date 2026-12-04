@@ -293,7 +293,7 @@ describe('SandboxPage', () => {
   it('the_page_names_the_isolation_the_reason_and_the_machines', async () => {
     const reason = 'microVMs are not set up on this computer. Run deploy/vm/setup.sh, which sets them up where this computer supports KVM.'
     const containers = await mountPage({ ...healthy, isolation: 'containers', isolationReason: reason, machines: { count: 1, reservedMemoryMb: 2048 } })
-    expect(containers.wrapper.get('[data-isolation]').text()).toBe('Isolation: containers (shared kernel)')
+    expect(containers.wrapper.get('[data-isolation]').text()).toBe('Isolation: container (shared kernel — personal / trusted team)')
     expect(containers.wrapper.get('[data-isolation-reason]').text()).toBe(reason)
     expect(containers.wrapper.get('[data-machines-running]').text()).toBe('Running now: 1 machine, 2048 MB reserved')
     containers.wrapper.unmount()

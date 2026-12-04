@@ -28,17 +28,35 @@ public sealed class SandboxSettings
     public string EgressToken { get; set; } = "";
     public string Image { get; set; } = "localhost/meshstead-sandbox-runtime:local";
     /// <summary>
-    /// What makes the workspaces' machines: <c>microvm</c> (a cloud-hypervisor microVM per machine, each with its own kernel)
-    /// or <c>auto</c>: microVMs when the doctor finds every check passing, or no backend when <c>/dev/kvm</c> is absent. One value
+    /// What makes the workspaces' machines: <c>microvm</c> (a cloud-hypervisor microVM per machine, each with its own kernel),
+    /// <c>container</c> (workspace folders inside the sandbox container), <c>none</c> (workspace tools off), or <c>auto</c>:
+    /// microVMs when the doctor finds every check passing, or container mode when <c>/dev/kvm</c> is absent. One value
     /// for the whole installation. <c>microvm</c> never falls back: the service does not start while a check fails. Compose sets it
     /// from <c>MESHSTEAD_SANDBOX_BACKEND</c>.
     /// </summary>
     public string Backend { get; set; } = BackendAuto;
     public const string BackendAuto = "auto";
     public const string BackendMicroVm = "microvm";
+    public const string BackendContainer = "container";
+    public const string BackendContainersAlias = "containers";
+    public const string BackendNone = "none";
 
+    /// <summary>Whether <see cref="Backend"/> is <c>auto</c> (case aside).</summary>
+    public bool IsAuto => string.Equals(Backend, BackendAuto, StringComparison.OrdinalIgnoreCase);
     /// <summary>Whether <see cref="Backend"/> names the microVM backend (case aside).</summary>
     public bool IsMicroVm => string.Equals(Backend, BackendMicroVm, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether <see cref="Backend"/> names the in-sandbox container backend (case aside).</summary>
+    public bool IsContainer => string.Equals(Backend, BackendContainer, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Backend, BackendContainersAlias, StringComparison.OrdinalIgnoreCase);
+    /// <summary>Whether <see cref="Backend"/> disables workspaces explicitly (case aside).</summary>
+    public bool IsNone => string.Equals(Backend, BackendNone, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The container mode's workspace storage folder, as the service sees it. Empty: <c>&lt;EgressDirectory&gt;/workspaces</c>.
+    /// </summary>
+    public string WorkspacesDirectory { get; set; } = "";
+    /// <summary>The <see cref="WorkspacesDirectory"/> in use: the setting, or <c>&lt;EgressDirectory&gt;/workspaces</c> when it is empty.</summary>
+    public string WorkspacesFolder => string.IsNullOrEmpty(WorkspacesDirectory) ? Path.Join(EgressDirectory, "workspaces") : WorkspacesDirectory;
 
     /// <summary>
     /// The microVMs' folder, as the service (and every VMM, its child) sees it: <c>shared/</c> (the root image, the kernel, the VMM;

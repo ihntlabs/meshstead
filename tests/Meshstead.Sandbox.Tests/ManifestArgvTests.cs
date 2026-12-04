@@ -253,12 +253,10 @@ public sealed class ManifestArgvTests : IDisposable
     /// <summary>Runs the script against the test's own folder, returning its stdout and exit code. <paramref name="expectExit"/>: assert this code, or null to return whatever it was.</summary>
     private async Task<(string Stdout, int Exit)> RunScriptAsync(string script, int cap, int? expectExit)
     {
-        // The script's root is /workspace; here it is the test's own folder.
-        const string root = "\"/workspace\"";
-        script.ShouldContain(root);
         using var python = Process.Start(new ProcessStartInfo("python3")
         {
-            ArgumentList = { "-I", "-S", "-c", script.Replace(root, $"\"{_root}\""), cap.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            ArgumentList = { "-I", "-S", "-c", script, cap.ToString(System.Globalization.CultureInfo.InvariantCulture) },
+            WorkingDirectory = _root,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         })!;

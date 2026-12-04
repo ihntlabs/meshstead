@@ -11,7 +11,7 @@ if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then exec "$real" "$@";
 # 2. This command may use the connected account: the core signs these hosts for it.
 case ",${MESHSTEAD_SIGNED_HOSTS:-}," in
 *,api.github.com,*)
-  socket='http_unix_socket: /run/meshstead/egress.sock'
+  socket="http_unix_socket: ${MESHSTEAD_EGRESS_SOCK:-/run/meshstead/egress.sock}"
   # A settings folder of its own, so the caller's stays as it is and always names the socket.
   folder=${HOME:-/workspace}/.cache/meshstead-gh
   if ! [ -d "$folder" ]; then mkdir -p "${folder%/*}" 2>/dev/null; mkdir -m 0700 "$folder" 2>/dev/null; fi
