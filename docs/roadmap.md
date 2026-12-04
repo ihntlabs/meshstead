@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 61 (`8bc900de`, PR #280 + `sandbox.Dockerfile` Playwright Chromium fix — Inline Vault / Secure Form + origin-bound blind fill, Mail/Cal & arrival trigger UI, live SignalR Kanban & thread activity UI, Chromium + `@playwright/mcp` packaging, and GitHub Actions tag/manual-only GHCR publish; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-181e342b.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#280 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, Quickstart & KVM verified).
+- **Live on APPSVR2:** Deploy 62 (`143d3320`, PR #281 — Wolverine `CardWorkflowSaga` autonomous board dispatcher with `Ready` auto-dispatch default, optional `InReview` QA handoff, handoff-cap circuit breaker, 30m stall watchdog, manual dispatch & board settings UI, `McpVaultFillBridge` `browser_run_code_unsafe` fallback, and automatic inline attachment of MCP image/screenshot results in chat; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-8bc900de.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#281 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach).
 
 ## Product Direction & Architectural Principles
 
