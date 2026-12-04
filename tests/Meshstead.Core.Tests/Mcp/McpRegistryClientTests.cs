@@ -44,14 +44,25 @@ public class McpRegistryClientTests
                     "name": "io.github.example/linear-mcp",
                     "title": "Linear MCP",
                     "description": "Manage Linear issues and projects.",
+                    "websiteUrl": "https://linear.app/mcp",
                     "repository": { "url": "https://github.com/example/linear-mcp" },
                     "remotes": [
                       {
                         "type": "streamable-http",
                         "url": "https://mcp.linear.app/mcp",
-                        "headers": [{ "name": "Authorization", "isSecret": true }]
+                        "headers": [{ "name": "Authorization", "isSecret": true, "description": "Linear OAuth or personal API token" }]
                       }
                     ]
+                  }
+                },
+                {
+                  "server": {
+                    "name": "io.github.example/old-sqlite",
+                    "description": "Stale older version should be skipped.",
+                    "packages": [{ "registryType": "pypi", "identifier": "old-sqlite" }]
+                  },
+                  "_meta": {
+                    "io.modelcontextprotocol.registry/official": { "isLatest": false }
                   }
                 },
                 {
@@ -62,7 +73,10 @@ public class McpRegistryClientTests
                       "registryType": "pypi",
                       "identifier": "mcp-server-sqlite",
                       "transport": { "type": "stdio" },
-                      "environmentVariables": [{ "name": "SQLITE_DB_PATH", "isSecret": false }, { "name": "DATA_DIR" }]
+                      "environmentVariables": [
+                        { "name": "SQLITE_DB_PATH", "isSecret": false, "isRequired": true, "description": "Path inside /workspace", "default": "/workspace/test.db" },
+                        { "name": "DATA_DIR" }
+                      ]
                     }
                   ]
                 },
@@ -92,16 +106,19 @@ public class McpRegistryClientTests
 
         result.Warning.ShouldBeNull();
         requestedUri.ShouldNotBeNull();
-        requestedUri.AbsoluteUri.ShouldContain("registry.modelcontextprotocol.io/v0/servers?limit=10");
+        requestedUri.AbsoluteUri.ShouldContain("registry.modelcontextprotocol.io/v0/servers?version=latest&limit=10");
 
-        // Curated entries come first and are not duplicated by the identical mslearn remote URL.
+        // Curated entries come first and are not duplicated by the identical mslearn remote URL; old versions are skipped.
         result.Items.Count(i => i.Url == "https://learn.microsoft.com/api/mcp").ShouldBe(1);
+        result.Items.Any(i => i.Id == "io.github.example/old-sqlite").ShouldBeFalse();
 
         var linear = result.Items.Single(i => i.Name == "Linear MCP");
         linear.Transport.ShouldBe("http");
         linear.Slug.ShouldBe("linear_mcp");
         linear.Url.ShouldBe("https://mcp.linear.app/mcp");
         linear.AuthKind.ShouldBe("bearer");
+        linear.AuthHint.ShouldBe("Linear OAuth or personal API token");
+        linear.WebsiteUrl.ShouldBe("https://linear.app/mcp");
         linear.Source.ShouldBe("registry");
 
         var sqlite = result.Items.Single(i => i.Id == "io.github.example/sqlite-tools");
@@ -109,7 +126,10 @@ public class McpRegistryClientTests
         sqlite.Command.ShouldBe("uvx");
         sqlite.Args.ShouldBe(["mcp-server-sqlite"]);
         sqlite.EnvKeys.ShouldBe(["SQLITE_DB_PATH", "DATA_DIR"]);
-        sqlite.EnvVars.ShouldBe([new McpRegistryEnvVar("SQLITE_DB_PATH", false), new McpRegistryEnvVar("DATA_DIR", false)]);
+        sqlite.EnvVars.ShouldBe([
+            new McpRegistryEnvVar("SQLITE_DB_PATH", false, "Path inside /workspace", true, "/workspace/test.db"),
+            new McpRegistryEnvVar("DATA_DIR", false),
+        ]);
 
         // Reserved env keys like PATH are stripped by ExtractEnvVars.
         var gh = result.Items.Single(i => i.Name == "GitHub Stdio");

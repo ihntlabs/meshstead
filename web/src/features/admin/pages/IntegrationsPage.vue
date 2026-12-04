@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, ChevronDown, ChevronRight, Code2, HelpCircle, Lock, LockOpen, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
+import { ArrowRight, ChevronDown, ChevronRight, Code2, ExternalLink, HelpCircle, Info, Lock, LockOpen, Pause, Play, Plug, Plus, RefreshCw, Search, Sparkles, Terminal, Trash2, X } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -31,10 +31,18 @@ import {
   type McpToolView,
   type PluginListing,
 } from '../integrationsApi'
-import { looksLikeSecretEnvKey, mcpPresets, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
+import { formatMcpArgs, looksLikeSecretEnvKey, mcpPresets, parseMcpArgs, parseMcpJsonSnippet, slugifyMcpName, type McpPreset } from '../mcpPresets'
 import AdminPage from '../components/AdminPage.vue'
 
-type EnvRow = { key: string; value: string; isSecret: boolean; secretManual?: boolean; saved?: boolean }
+type EnvRow = {
+  key: string
+  value: string
+  isSecret: boolean
+  secretManual?: boolean
+  saved?: boolean
+  description?: string
+  required?: boolean
+}
 
 const queryClient = useQueryClient()
 
@@ -54,6 +62,7 @@ const catalogOpen = ref(false)
 const catalogSearchInput = ref('')
 const catalogSubmittedQuery = ref('')
 const catalogSelectedSlug = ref<{ name: string; slug: string } | null>(null)
+const selectedCatalogEntry = ref<McpRegistryEntry | null>(null)
 const editingSlug = ref<string | null>(null)
 const selectedPresetId = ref<string | null>(null)
 const customSlugOpen = ref(false)
@@ -113,6 +122,7 @@ function resetForm(transport: 'http' | 'stdio' = 'http') {
   editingSlug.value = null
   selectedPresetId.value = null
   catalogSelectedSlug.value = null
+  selectedCatalogEntry.value = null
   customSlugOpen.value = false
   jsonImporterOpen.value = false
   jsonSnippet.value = ''
@@ -135,6 +145,7 @@ function setTransport(next: 'http' | 'stdio') {
   if (editingSlug.value !== null || form.transport === next) return
   selectedPresetId.value = null
   catalogSelectedSlug.value = null
+  selectedCatalogEntry.value = null
   form.transport = next
   mcpError.value = null
 }
@@ -142,6 +153,7 @@ function setTransport(next: 'http' | 'stdio') {
 function applyPreset(preset: McpPreset) {
   selectedPresetId.value = preset.id
   catalogSelectedSlug.value = null
+  selectedCatalogEntry.value = null
   customSlugOpen.value = false
   form.transport = preset.transport
   form.name = preset.name
@@ -151,7 +163,7 @@ function applyPreset(preset: McpPreset) {
   form.authHeaderName = preset.authHeaderName ?? 'X-API-Key'
   form.secret = ''
   form.command = preset.command ?? 'npx'
-  form.argsText = (preset.args ?? []).join('\n')
+  form.argsText = formatMcpArgs(preset.args)
   form.envRows = (preset.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   mcpError.value = null
 }
@@ -167,6 +179,7 @@ function submitCatalogSearch() {
 function openFromCatalog(entry: McpRegistryEntry) {
   resetForm(entry.transport)
   catalogSelectedSlug.value = { name: entry.name, slug: entry.slug }
+  selectedCatalogEntry.value = entry
   form.transport = entry.transport
   form.name = entry.name
   form.slug = entry.slug
@@ -175,9 +188,16 @@ function openFromCatalog(entry: McpRegistryEntry) {
   form.authHeaderName = entry.authHeaderName ?? 'X-API-Key'
   form.secret = ''
   form.command = entry.command ?? 'npx'
-  form.argsText = (entry.args ?? []).join('\n')
+  form.argsText = formatMcpArgs(entry.args)
   form.envRows = entry.envVars?.length
-    ? entry.envVars.map((v) => ({ key: v.key, value: '', isSecret: v.isSecret, secretManual: true }))
+    ? entry.envVars.map((v) => ({
+        key: v.key,
+        value: !v.isSecret ? (v.defaultValue ?? '') : '',
+        isSecret: v.isSecret,
+        secretManual: true,
+        description: v.description ?? undefined,
+        required: v.isRequired ?? false,
+      }))
     : (entry.envKeys ?? []).map((key) => ({ key, value: '', isSecret: looksLikeSecretEnvKey(key), secretManual: true }))
   catalogOpen.value = false
   formOpen.value = true
@@ -202,6 +222,7 @@ function openEdit(server: McpServerView) {
   editingSlug.value = server.slug
   selectedPresetId.value = null
   catalogSelectedSlug.value = null
+  selectedCatalogEntry.value = null
   customSlugOpen.value = false
   jsonImporterOpen.value = false
   form.transport = server.transport
@@ -212,7 +233,7 @@ function openEdit(server: McpServerView) {
   form.authHeaderName = server.authHeaderName ?? 'X-API-Key'
   form.secret = ''
   form.command = server.command ?? 'npx'
-  form.argsText = (server.args ?? []).join('\n')
+  form.argsText = formatMcpArgs(server.args)
   form.envRows = server.envEntries?.length
     ? server.envEntries.map((e) => ({
         key: e.key,
@@ -265,11 +286,12 @@ function applyJsonSnippet() {
   }
   jsonError.value = null
   selectedPresetId.value = null
+  selectedCatalogEntry.value = null
   form.transport = parsed.transport
   if (parsed.name && editingSlug.value === null) form.name = parsed.name
   if (parsed.transport === 'stdio') {
     form.command = parsed.command
-    form.argsText = parsed.args.join('\n')
+    form.argsText = formatMcpArgs(parsed.args)
     form.envRows = parsed.env.map((e) => ({
       key: e.key,
       value: e.value,
@@ -296,12 +318,33 @@ function toggleToolsExpanded(slug: string) {
   else expandedTools.add(slug)
 }
 
-function parseArgs(raw: string): string[] {
-  return raw
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0)
+function safeDocsUrl(entry: McpRegistryEntry | null): string | null {
+  if (!entry) return null
+  const candidate = entry.websiteUrl || entry.repositoryUrl
+  if (!candidate) return null
+  return /^https?:\/\//i.test(candidate.trim()) ? candidate.trim() : null
 }
+
+function catalogReadiness(entry: McpRegistryEntry): { label: string; variant: 'secondary' | 'outline' } {
+  const hasSecretEnv = entry.envVars?.some((v) => v.isSecret) || (!entry.envVars?.length && entry.envKeys.some(looksLikeSecretEnvKey))
+  if (entry.authKind !== 'none' || hasSecretEnv) return { label: 'API key', variant: 'outline' }
+  if ((entry.envVars?.length ?? entry.envKeys.length) > 0) return { label: 'Needs config', variant: 'outline' }
+  return { label: 'No setup', variant: 'secondary' }
+}
+
+const parsedArgsPreview = computed(() => parseMcpArgs(form.argsText))
+
+const mcpErrorHint = computed(() => {
+  const msg = mcpError.value
+  if (!msg) return null
+  if (/unable to open database|enoent|no such file|failed to read|package\.json/i.test(msg)) {
+    return 'Sandboxed MCP servers run inside an isolated microVM where persistent files live under /workspace/... Make sure each argument is separated cleanly (space or new line), or for read-only DB servers like @database-mcp/sqlite, add --allow-write to Arguments or use :memory:.'
+  }
+  if (/\b401\b|\b403\b|unauthorized|forbidden/i.test(msg)) {
+    return 'Verify your API key or custom header, or if installing a sandboxed package, check workspace network access in Admin → Sandbox.'
+  }
+  return null
+})
 
 async function invalidateIntegrationDependents() {
   await Promise.all([
@@ -343,7 +386,7 @@ const saveMcp = useMutation({
             name: form.name.trim(),
             transport: 'stdio',
             command: form.command.trim(),
-            args: parseArgs(form.argsText),
+            args: parseMcpArgs(form.argsText),
             env: secretEnv,
             plainEnv,
             enabled: form.enabled,
@@ -639,6 +682,9 @@ function effectLabel(effect: McpToolView['effect']) {
                   <Badge variant="outline" class="text-[11px]">
                     {{ entry.transport === 'stdio' ? 'Sandboxed stdio' : 'HTTP' }}
                   </Badge>
+                  <Badge :variant="catalogReadiness(entry).variant" class="text-[11px]" data-mcp-catalog-readiness>
+                    {{ catalogReadiness(entry).label }}
+                  </Badge>
                   <Badge variant="secondary" class="text-[11px]">
                     {{ entry.source === 'curated' ? 'Featured' : 'Registry' }}
                   </Badge>
@@ -648,11 +694,24 @@ function effectLabel(effect: McpToolView['effect']) {
                   {{ entry.transport === 'stdio' ? [entry.command, ...entry.args].filter(Boolean).join(' ') : entry.url }}
                 </p>
                 <p v-if="entry.envKeys.length" class="text-[11px] text-muted-foreground">
-                  Env: <span class="font-mono">{{ entry.envKeys.join(', ') }}</span>
+                  Config / env: <span class="font-mono">{{ entry.envKeys.join(', ') }}</span>
                 </p>
               </div>
               <div class="flex items-center justify-between gap-2">
-                <span class="font-mono text-[11px] text-muted-foreground">mcp_{{ entry.slug }}_*</span>
+                <span class="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
+                  <span>mcp_{{ entry.slug }}_*</span>
+                  <a
+                    v-if="safeDocsUrl(entry)"
+                    :href="safeDocsUrl(entry)!"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-0.5 font-sans font-medium text-foreground underline-offset-4 hover:underline"
+                    data-mcp-catalog-docs
+                  >
+                    Docs
+                    <ExternalLink class="size-3" />
+                  </a>
+                </span>
                 <Button type="button" size="sm" data-mcp-catalog-install @click="openFromCatalog(entry)">
                   Install
                 </Button>
@@ -703,9 +762,22 @@ function effectLabel(effect: McpToolView['effect']) {
         </div>
       </div>
 
-      <p v-if="mcpError" data-mcp-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
-        {{ mcpError }}
-      </p>
+      <div v-if="mcpError" data-mcp-error role="alert" class="flex flex-col gap-1.5 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+        <p class="font-semibold">{{ mcpError }}</p>
+        <p v-if="mcpErrorHint" data-mcp-error-hint class="text-xs font-normal text-foreground">
+          {{ mcpErrorHint }}
+        </p>
+        <a
+          v-if="safeDocsUrl(selectedCatalogEntry)"
+          :href="safeDocsUrl(selectedCatalogEntry)!"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="inline-flex w-fit items-center gap-1 text-xs font-medium text-foreground underline underline-offset-4"
+        >
+          Check server documentation
+          <ExternalLink class="size-3" />
+        </a>
+      </div>
       <p v-else-if="mcpLoadError" data-mcp-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
         {{ mcpLoadError }}
       </p>
@@ -736,6 +808,29 @@ function effectLabel(effect: McpToolView['effect']) {
         </CardHeader>
         <CardContent>
           <form class="flex flex-col gap-4" @submit.prevent="saveMcp.mutate()">
+            <!-- Catalog context banner -->
+            <div
+              v-if="selectedCatalogEntry"
+              data-mcp-catalog-context
+              class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs"
+            >
+              <p class="min-w-0 flex-1 text-muted-foreground">
+                <span class="font-semibold text-foreground">{{ selectedCatalogEntry.name }}:</span>
+                {{ selectedCatalogEntry.description }}
+              </p>
+              <a
+                v-if="safeDocsUrl(selectedCatalogEntry)"
+                :href="safeDocsUrl(selectedCatalogEntry)!"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 font-medium text-foreground underline underline-offset-4"
+                data-mcp-context-docs
+              >
+                View docs / README
+                <ExternalLink class="size-3" />
+              </a>
+            </div>
+
             <!-- Collapsible JSON snippet importer -->
             <div v-if="jsonImporterOpen" class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3.5">
               <FieldLabel for="mcp-json-input">Paste <code class="font-mono">mcpServers</code> JSON (from Claude Desktop or README)</FieldLabel>
@@ -860,11 +955,24 @@ function effectLabel(effect: McpToolView['effect']) {
                   :placeholder="editingSlug ? 'Leave blank to keep existing secret' : 'Paste API token or header secret'"
                   data-mcp-secret
                 />
-                <FieldDescription>Sealed at rest and automatically scrubbed from tool output and logs.</FieldDescription>
+                <FieldDescription>
+                  {{ selectedCatalogEntry?.authHint ? `${selectedCatalogEntry.authHint} ` : '' }}Sealed at rest and automatically scrubbed from tool output and logs.
+                </FieldDescription>
               </Field>
             </template>
 
             <template v-else>
+              <div data-mcp-stdio-hint class="flex items-start gap-2.5 rounded-xl border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+                <Info class="mt-0.5 size-4 shrink-0 text-foreground" aria-hidden="true" />
+                <div class="flex flex-col gap-0.5">
+                  <p>
+                    Runs inside an isolated Firecracker microVM. Any persistent files created or opened by this server should use
+                    <code class="font-mono font-semibold text-foreground">/workspace/...</code> (not your local computer path).
+                  </p>
+                  <p>First connect can take 15–60s while <code class="font-mono">npx</code> or <code class="font-mono">uvx</code> downloads the package.</p>
+                </div>
+              </div>
+
               <FieldGroup class="grid gap-4 md:grid-cols-2">
                 <Field>
                   <FieldLabel for="mcp-command">Command</FieldLabel>
@@ -875,11 +983,11 @@ function effectLabel(effect: McpToolView['effect']) {
                     class="font-mono"
                     data-mcp-command
                   />
-                  <FieldDescription>Executable installed inside the sandbox image (`npx`, `uvx`, `node`, `python3`, etc.).</FieldDescription>
+                  <FieldDescription>Executable installed inside the sandbox image (<code class="font-mono">npx</code>, <code class="font-mono">uvx</code>, <code class="font-mono">node</code>, <code class="font-mono">python3</code>).</FieldDescription>
                 </Field>
 
                 <Field>
-                  <FieldLabel for="mcp-args">Arguments (one per line)</FieldLabel>
+                  <FieldLabel for="mcp-args">Arguments</FieldLabel>
                   <Textarea
                     id="mcp-args"
                     v-model="form.argsText"
@@ -888,6 +996,12 @@ function effectLabel(effect: McpToolView['effect']) {
                     placeholder="-y&#10;@playwright/mcp@latest"
                     data-mcp-args
                   />
+                  <FieldDescription>Separate arguments with spaces or new lines. Wrap values with spaces in quotes.</FieldDescription>
+                  <div v-if="form.command.trim() || parsedArgsPreview.length" data-mcp-command-preview class="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-muted-foreground">
+                    <span>Command:</span>
+                    <code v-if="form.command.trim()" class="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ form.command.trim() }}</code>
+                    <code v-for="(arg, i) in parsedArgsPreview" :key="i" class="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{{ arg }}</code>
+                  </div>
                 </Field>
               </FieldGroup>
 
@@ -904,38 +1018,46 @@ function effectLabel(effect: McpToolView['effect']) {
                   </Button>
                 </div>
 
-                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
-                  <Input
-                    v-model="row.key"
-                    placeholder="ENV_VAR_NAME"
-                    class="font-mono text-xs"
-                    data-mcp-env-key
-                    @update:model-value="onEnvKeyInput(row)"
-                  />
-                  <Input
-                    v-model="row.value"
-                    :type="row.isSecret ? 'password' : 'text'"
-                    :autocomplete="row.isSecret ? 'new-password' : 'off'"
-                    :placeholder="row.isSecret ? (row.saved ? 'Saved — leave blank to keep' : 'Secret value') : 'Plain value (e.g. /data/app.db)'"
-                    class="font-mono text-xs"
-                    data-mcp-env-val
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    :variant="row.isSecret ? 'secondary' : 'outline'"
-                    :aria-pressed="row.isSecret"
-                    :title="row.isSecret ? 'Sealed secret (click to make plain config)' : 'Plain config value (click to mark as secret)'"
-                    data-mcp-env-secret
-                    @click="toggleEnvSecret(row)"
-                  >
-                    <Lock v-if="row.isSecret" class="size-3.5" />
-                    <LockOpen v-else class="size-3.5" />
-                    {{ row.isSecret ? 'Secret' : 'Plain' }}
-                  </Button>
-                  <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove variable" data-mcp-env-remove @click="removeEnvRow(idx)">
-                    <X class="size-4" />
-                  </Button>
+                <div v-for="(row, idx) in form.envRows" :key="idx" data-mcp-env-row class="flex flex-col gap-1">
+                  <div class="grid grid-cols-[1fr_1fr_auto_auto] items-center gap-2">
+                    <Input
+                      v-model="row.key"
+                      placeholder="ENV_VAR_NAME"
+                      class="font-mono text-xs"
+                      data-mcp-env-key
+                      @update:model-value="onEnvKeyInput(row)"
+                    />
+                    <Input
+                      v-model="row.value"
+                      :type="row.isSecret ? 'password' : 'text'"
+                      :autocomplete="row.isSecret ? 'new-password' : 'off'"
+                      :placeholder="row.isSecret ? (row.saved ? 'Saved — leave blank to keep' : 'Secret value') : 'Plain value (e.g. /workspace/app.db)'"
+                      class="font-mono text-xs"
+                      data-mcp-env-val
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      :variant="row.isSecret ? 'secondary' : 'outline'"
+                      :aria-pressed="row.isSecret"
+                      :title="row.isSecret ? 'Sealed secret (click to make plain config)' : 'Plain config value (click to mark as secret)'"
+                      data-mcp-env-secret
+                      @click="toggleEnvSecret(row)"
+                    >
+                      <Lock v-if="row.isSecret" class="size-3.5" />
+                      <LockOpen v-else class="size-3.5" />
+                      {{ row.isSecret ? 'Secret' : 'Plain' }}
+                    </Button>
+                    <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove variable" data-mcp-env-remove @click="removeEnvRow(idx)">
+                      <X class="size-4" />
+                    </Button>
+                  </div>
+                  <p v-if="row.description || row.required !== undefined" data-mcp-env-meta class="flex flex-wrap items-center gap-1.5 pl-1 text-[11px] text-muted-foreground">
+                    <Badge v-if="row.required !== undefined" :variant="row.required ? 'secondary' : 'outline'" class="text-[10px]">
+                      {{ row.required ? 'Required' : 'Optional' }}
+                    </Badge>
+                    <span v-if="row.description">{{ row.description }}</span>
+                  </p>
                 </div>
               </div>
             </template>

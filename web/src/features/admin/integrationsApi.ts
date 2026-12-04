@@ -57,6 +57,9 @@ export type McpServerInput = {
 export type McpRegistryEnvVar = {
   key: string
   isSecret: boolean
+  description?: string | null
+  isRequired?: boolean
+  defaultValue?: string | null
 }
 
 export type McpRegistryEntry = {
@@ -74,6 +77,8 @@ export type McpRegistryEntry = {
   envVars?: McpRegistryEnvVar[]
   repositoryUrl: string | null
   source: string
+  websiteUrl?: string | null
+  authHint?: string | null
 }
 
 export type McpRegistrySearchResult = {

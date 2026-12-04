@@ -176,6 +176,8 @@ public class AdminAnswerTests
             "The public catalog HTTP header name (for example X-API-Key) advertised by a registry entry, configuration metadata only."),
         new("McpRegistryEntry", "Command", ["GET /api/admin/mcp/registry"],
             "The package runner command (for example npx or uvx) advertised by a stdio registry entry, configuration metadata only."),
+        new("McpRegistryEnvVar", "Description", ["GET /api/admin/mcp/registry"],
+            "The public catalog description of an environment variable advertised by an MCP Registry package, configuration metadata only."),
         new("McpRegistrySearchResult", "Warning", ["GET /api/admin/mcp/registry"],
             "A fixed operational notice when the live public MCP Registry could not be reached and curated entries are shown instead."),
     ];
