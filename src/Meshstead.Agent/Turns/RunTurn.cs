@@ -33,12 +33,42 @@ public sealed class TurnSettings
     public IReadOnlyList<TimeSpan> RetryDelays { get; set; } = ErrorDecisions.ProductionRetryDelays;
 
     /// <summary>
-    /// The most steps (model decisions) one turn may take (<c>Meshstead:Turns:MaxSteps</c>). Sixty: a build or a piece of research
-    /// takes dozens, and a turn stopped part-way is a failure the person has to notice and repair.
+    /// The most steps (model decisions) one turn may take (<c>Meshstead:Turns:MaxSteps</c>). Raised from 60 to 250
+    /// so long coding and research tasks are not silently truncated; also bounded by wall-clock time and token budget.
     /// </summary>
     public int MaxSteps { get; set; } = DefaultMaxSteps;
 
-    public const int DefaultMaxSteps = 60;
+    public const int DefaultMaxSteps = 250;
+
+    /// <summary>Default wall-clock duration guard per turn: 30 minutes (<c>TimeSpan.Zero</c> disables).</summary>
+    public static readonly TimeSpan DefaultMaxTurnDuration = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Maximum wall-clock duration one turn may run from <c>StartedAt</c> (<c>Meshstead:Turns:MaxDurationSeconds</c>).
+    /// <see cref="TimeSpan.Zero"/> disables the wall-clock guard.
+    /// </summary>
+    public TimeSpan MaxTurnDuration { get; set; } = DefaultMaxTurnDuration;
+
+    /// <summary>Default cumulative token budget per turn (input + output tokens): 5,000,000 (<c>0</c> disables).</summary>
+    public const long DefaultMaxTurnTokens = 5_000_000;
+
+    /// <summary>
+    /// Maximum cumulative input + output tokens one turn may spend (<c>Meshstead:Turns:MaxTokens</c>).
+    /// <c>0</c> disables the token-budget guard.
+    /// </summary>
+    public long MaxTurnTokens { get; set; } = DefaultMaxTurnTokens;
+
+    /// <summary>Default consecutive identical/failing steps before injecting a doom-loop nudge (<c>0</c> disables).</summary>
+    public const int DefaultDoomLoopNudgeThreshold = 3;
+
+    /// <summary>Default consecutive identical/failing steps before tripping the doom-loop circuit breaker (<c>0</c> disables).</summary>
+    public const int DefaultDoomLoopBreakThreshold = 5;
+
+    /// <summary>Consecutive identical or failing steps before injecting a doom-loop nudge (<c>0</c> disables).</summary>
+    public int DoomLoopNudgeThreshold { get; set; } = DefaultDoomLoopNudgeThreshold;
+
+    /// <summary>Consecutive identical or failing steps before circuit-breaking the turn (<c>0</c> disables).</summary>
+    public int DoomLoopBreakThreshold { get; set; } = DefaultDoomLoopBreakThreshold;
 
     /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
     public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);
@@ -118,5 +148,22 @@ public sealed class TurnSettings
         return $"the timeout is {Timeout.TotalSeconds:0} s; it must be at least {least} s. A tool call may start up to "
             + $"{ToolStartWindow.TotalSeconds:0} s after the step that asked for it and run for up to {OrdinaryCallLimit.TotalSeconds:0} s, "
             + "and it must end inside the turn's lease (the timeout plus 60 s), or it could still be running after its turn was closed as interrupted.";
+    }
+
+    /// <summary>
+    /// Why the configurable turn guards (wall-clock duration, token budget, doom-loop thresholds) cannot hold,
+    /// naming the setting; null when valid.
+    /// </summary>
+    public string? GuardProblem()
+    {
+        if (MaxTurnDuration < TimeSpan.Zero)
+            return $"Meshstead:Turns:MaxDurationSeconds is {MaxTurnDuration.TotalSeconds:0.##}; it must be 0 or more.";
+        if (MaxTurnTokens < 0)
+            return $"Meshstead:Turns:MaxTokens is {MaxTurnTokens}; it must be 0 or more.";
+        if (DoomLoopNudgeThreshold < 0)
+            return $"Meshstead:Turns:DoomLoopNudgeThreshold is {DoomLoopNudgeThreshold}; it must be 0 or more.";
+        if (DoomLoopBreakThreshold < 0)
+            return $"Meshstead:Turns:DoomLoopBreakThreshold is {DoomLoopBreakThreshold}; it must be 0 or more.";
+        return null;
     }
 }

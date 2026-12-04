@@ -161,7 +161,10 @@ public static partial class PromptBuilder
         bool microVmContainers = false,
         IReadOnlyList<(string Name, IReadOnlyList<string> Lines)>? cards = null,
         string? reasoningSource = null,
-        IReadOnlyList<UserSecretIndexLine>? secrets = null)
+        IReadOnlyList<UserSecretIndexLine>? secrets = null,
+        string? scratchpadNotes = null,
+        string? deferredMcpNote = null,
+        string? doomLoopNote = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -224,6 +227,9 @@ public static partial class PromptBuilder
                 listening += "\n" + between;
             tail += "\n\n" + listening;
         }
+        if (!string.IsNullOrWhiteSpace(scratchpadNotes)) tail += "\n\n## Working notes (scratchpad)\n" + scratchpadNotes;
+        if (!string.IsNullOrWhiteSpace(deferredMcpNote)) tail += "\n\n" + deferredMcpNote;
+        if (!string.IsNullOrWhiteSpace(doomLoopNote)) tail += "\n\n" + doomLoopNote;
         messages.Add(new ChatMessage(ChatRole.System, tail));
         return messages;
     }

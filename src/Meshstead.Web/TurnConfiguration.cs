@@ -17,6 +17,8 @@ public static class TurnConfiguration
             throw new InvalidOperationException(settings.MaxSteps < 1
                 ? $"Meshstead:Turns:MaxSteps is too small: {problem}"
                 : $"Meshstead:Turns:TimeoutSeconds is too short: {problem}");
+        if (settings.GuardProblem() is { } guard)
+            throw new InvalidOperationException(guard);
         if (settings.ApprovalProblem() is { } approvals)
             throw new InvalidOperationException(approvals);
     }
@@ -57,10 +59,15 @@ public static class TurnConfiguration
         var approvalHours = config.GetValue("Meshstead:Approvals:ExpireHours", TurnSettings.DefaultApprovalLifetime.TotalHours);
         // Too many hours to hold as a TimeSpan is refused in the setting's own words, not as an overflow.
         if (!(approvalHours < TimeSpan.MaxValue.TotalHours)) throw new InvalidOperationException(TurnSettings.ApprovalTooLong(approvalHours));
+        var defaults = new TurnSettings();
         return new TurnSettings
         {
             Timeout = TimeSpan.FromSeconds(turns.GetValue("TimeoutSeconds", (int)TurnSettings.DefaultTimeout.TotalSeconds)),
-            MaxSteps = turns.GetValue("MaxSteps", new TurnSettings().MaxSteps),
+            MaxSteps = turns.GetValue("MaxSteps", defaults.MaxSteps),
+            MaxTurnDuration = TimeSpan.FromSeconds(turns.GetValue("MaxDurationSeconds", TurnSettings.DefaultMaxTurnDuration.TotalSeconds)),
+            MaxTurnTokens = turns.GetValue("MaxTokens", defaults.MaxTurnTokens),
+            DoomLoopNudgeThreshold = turns.GetValue("DoomLoopNudgeThreshold", defaults.DoomLoopNudgeThreshold),
+            DoomLoopBreakThreshold = turns.GetValue("DoomLoopBreakThreshold", defaults.DoomLoopBreakThreshold),
             // How long a tool call may wait for a person's approval before it lapses and is declined.
             ApprovalLifetime = TimeSpan.FromHours(approvalHours),
         };

@@ -60,6 +60,7 @@ public static class ToolsServices
         services.AddSingleton<ITool, McpSearchRegistryTool>();
         services.AddSingleton<ITool, McpRegisterServerTool>();
         services.AddSingleton<ITool, McpEnableToolsTool>();
+        services.AddSingleton<ITool, ToolSearchTool>();
         // The call a tool is running, filled by ExecuteToolHandler in each message's scope.
         services.AddScoped<ToolCallScope>();
 
@@ -77,6 +78,7 @@ public static class ToolsServices
         // The orgs' search keys: the agent scrubs them from every call's arguments too, as it does every held secret.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SearchKeySecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
+        services.AddSingleton<ITool, ScratchpadTool>();
         services.AddSingleton<ITool, WebFetchTool>();
         // A job's check fetches with web_fetch's own path (RunCheckHandler takes it by its type), and job_manage checks a check's addresses with it.
         services.AddSingleton<WebFetchTool>();

@@ -80,6 +80,19 @@ public static class TurnNotices
     public static string StepLimitMessage(string agentName, int steps) =>
         $"{agentName} used up its {steps} {(steps == 1 ? "step" : "steps")} on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
 
+    /// <summary>What people are told when a turn hits its wall-clock time guard before giving an answer.</summary>
+    public static string TimeLimitMessage(string agentName, TimeSpan duration) =>
+        $"{agentName} reached the {FormatDuration(duration)} time limit on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
+
+    /// <summary>What people are told when a turn hits its cumulative token budget before giving an answer.</summary>
+    public static string TokenLimitMessage(string agentName, long maxTokens) =>
+        $"{agentName} reached its {maxTokens.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)}-token budget on this and stopped before giving an answer. Say \"continue\" and it will carry on from there.";
+
+    private static string FormatDuration(TimeSpan duration) =>
+        duration.TotalMinutes >= 1 && duration.TotalSeconds % 60 == 0
+            ? $"{(int)duration.TotalMinutes} {((int)duration.TotalMinutes == 1 ? "minute" : "minutes")}"
+            : $"{duration.TotalSeconds:0.#} {(Math.Abs(duration.TotalSeconds - 1) < 0.001 ? "second" : "seconds")}";
+
     /// <summary>
     /// What people are told when the turn's own steps no longer fit the model's window, even after the thread was summarized. Saying
     /// "continue" helps: the next turn reads the stopped steps, and past the window it summarizes them (they then sit before its trigger). The summary keeps what was done, not what was read, hence the wording.
