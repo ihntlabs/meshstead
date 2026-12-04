@@ -1,9 +1,11 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Channels;
+using Meshstead.Channels.Discord;
 using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Web.Admin;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Channels;
@@ -29,7 +31,8 @@ public sealed record MyChannelView(
     string? ActiveAgentId,
     string? ActiveRoomName,
     string? ActiveThreadTitle,
-    IReadOnlyList<MyAgentBotView> AgentBots);
+    IReadOnlyList<MyAgentBotView> AgentBots,
+    string? BotInviteUrl = null);
 
 public static class ListMyChannelsEndpoint
 {
@@ -77,9 +80,12 @@ public static class ListMyChannelsEndpoint
                 {
                     agents.TryGetValue(c.AgentId!, out var agent);
                     var activated = acct?.ActivatedAgentBots.Contains(c.AgentId!, StringComparer.Ordinal) ?? false;
-                    var openUrl = ch.ChannelId == TelegramChannel.Id && !string.IsNullOrWhiteSpace(c.BotHandle)
-                        ? $"https://t.me/{c.BotHandle.TrimStart('@')}"
-                        : null;
+                    var openUrl = ch.ChannelId switch
+                    {
+                        TelegramChannel.Id when !string.IsNullOrWhiteSpace(c.BotHandle) => $"https://t.me/{c.BotHandle.TrimStart('@')}",
+                        DiscordChannel.Id when !string.IsNullOrWhiteSpace(c.BotId) => $"https://discord.com/users/{c.BotId}",
+                        _ => null,
+                    };
                     return new MyAgentBotView(
                         c.AgentId!,
                         agent?.DisplayName ?? c.AgentId!,
@@ -98,6 +104,10 @@ public static class ListMyChannelsEndpoint
             if (acct?.ActiveThreadId is { } tid && threadMap.TryGetValue(tid, out var activeThread))
                 activeThreadTitle = activeThread.Title;
 
+            var inviteUrl = ch.ChannelId == DiscordChannel.Id
+                ? DiscordBotConfigHelper.BuildInviteUrl(orgCfg?.BotId)
+                : null;
+
             return new MyChannelView(
                 ch.ChannelId,
                 ch.DisplayName,
@@ -112,7 +122,8 @@ public static class ListMyChannelsEndpoint
                 acct?.ActiveAgentId,
                 activeRoomName,
                 activeThreadTitle,
-                agentBots);
+                agentBots,
+                inviteUrl);
         }).ToList();
     }
 }

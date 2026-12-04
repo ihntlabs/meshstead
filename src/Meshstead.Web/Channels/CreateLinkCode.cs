@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Channels;
+using Meshstead.Channels.Discord;
 using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
@@ -67,9 +68,11 @@ public static class CreateLinkCodeEndpoint
         };
         session.Insert(codeDoc);
 
-        var deepLink = channelId == TelegramChannel.Id && !string.IsNullOrWhiteSpace(config.BotHandle)
-            ? $"https://t.me/{config.BotHandle.TrimStart('@')}?start={token}"
-            : "";
+        var deepLink = "";
+        if (channelId == TelegramChannel.Id && !string.IsNullOrWhiteSpace(config.BotHandle))
+            deepLink = $"https://t.me/{config.BotHandle.TrimStart('@')}?start={token}";
+        else if (channelId == DiscordChannel.Id && !string.IsNullOrWhiteSpace(config.BotId))
+            deepLink = $"https://discord.com/users/{config.BotId}";
 
         return new LinkCodeView(displayCode, deepLink, codeDoc.ExpiresAt);
     }

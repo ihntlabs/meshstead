@@ -4,6 +4,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Meshstead.Agent\Meshstead.Agent.csproj" />
+    <ProjectReference Include="..\Meshstead.Channels.Discord\Meshstead.Channels.Discord.csproj" />
     <ProjectReference Include="..\Meshstead.Channels.Telegram\Meshstead.Channels.Telegram.csproj" />
     <ProjectReference Include="..\Meshstead.Identity\Meshstead.Identity.csproj" />
     <ProjectReference Include="..\Meshstead.Plugins.GitHub\Meshstead.Plugins.GitHub.csproj" />

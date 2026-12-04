@@ -181,3 +181,35 @@ export const saveAdminAgentTelegramChannel = (agentId: string, input: { enabled:
   api(`/api/admin/channels/telegram/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
 export const deleteAdminAgentTelegramChannel = (agentId: string) =>
   api(`/api/admin/channels/telegram/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })
+
+export type DiscordBotSlotView = {
+  agentId: string
+  enabled: boolean
+  tokenSet: boolean
+  tokenLast4: string | null
+  botHandle: string | null
+  botUserId: string | null
+  inviteUrl: string | null
+  running: boolean
+}
+
+export type DiscordAdminView = {
+  enabled: boolean
+  tokenSet: boolean
+  tokenLast4: string | null
+  botHandle: string | null
+  botUserId: string | null
+  inviteUrl: string | null
+  running: boolean
+  linkedCount: number
+  agentBots: DiscordBotSlotView[]
+}
+
+export const getAdminDiscordChannel = () => api<DiscordAdminView>('/api/admin/channels/discord')
+export const saveAdminDiscordChannel = (input: { enabled: boolean; botToken: string | null }) =>
+  api('/api/admin/channels/discord', { method: 'PUT', body: input })
+export const deleteAdminDiscordChannel = () => api('/api/admin/channels/discord', { method: 'DELETE' })
+export const saveAdminAgentDiscordChannel = (agentId: string, input: { enabled: boolean; botToken: string | null }) =>
+  api(`/api/admin/channels/discord/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
+export const deleteAdminAgentDiscordChannel = (agentId: string) =>
+  api(`/api/admin/channels/discord/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })

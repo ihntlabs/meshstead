@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Meshstead.Abstractions/Meshstead.Abstractions.csproj" />
     <Project Path="src/Meshstead.Agent/Meshstead.Agent.csproj" />
+    <Project Path="src/Meshstead.Channels.Discord/Meshstead.Channels.Discord.csproj" />
     <Project Path="src/Meshstead.Channels.Telegram/Meshstead.Channels.Telegram.csproj" />
     <Project Path="src/Meshstead.Core/Meshstead.Core.csproj" />
     <Project Path="src/Meshstead.GuestAgent/Meshstead.GuestAgent.csproj" />

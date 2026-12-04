@@ -23,6 +23,7 @@ export type MyChannelView = {
   activeRoomName: string | null
   activeThreadTitle: string | null
   agentBots: MyAgentBotView[]
+  botInviteUrl?: string | null
 }
 
 export type LinkCodeView = {

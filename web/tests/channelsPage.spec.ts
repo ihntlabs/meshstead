@@ -173,4 +173,73 @@ describe('ChannelsPage', () => {
     expect(wrapper.find('[data-telegram-section]').exists()).toBe(false)
     expect(wrapper.get('[data-channel-panel="discord"]').text()).toContain('Discord is not configured for this organization yet.')
   })
+
+  it('supports_discord_linking_default_agent_delivery_toggle_test_and_unlink', async () => {
+    const discordUnlinked = {
+      channelId: 'discord',
+      displayName: 'Discord',
+      configured: true,
+      botHandle: 'meshstead_discord_bot',
+      threadedMode: false,
+      linked: false,
+      deliveryEnabled: false,
+      externalDisplay: null,
+      linkedAt: null,
+      lastDeliveredAt: null,
+      activeAgentId: null,
+      activeRoomName: null,
+      activeThreadTitle: null,
+      agentBots: [],
+      botInviteUrl: 'https://discord.com/oauth2/authorize?client_id=123456789012345678',
+    }
+    const { wrapper, calls } = await mountPage({
+      'GET /api/me/channels': { status: 200, body: [discordUnlinked] },
+      'POST /api/me/channels/discord/link-code': {
+        status: 200,
+        body: { code: 'WXYZ-2345-6789', deepLinkUrl: 'https://discord.com/users/123456789012345678', expiresAt: '2030-11-27T12:10:00Z' },
+      },
+    })
+
+    await wrapper.get('[data-discord-link-button]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/me/channels/discord/link-code')
+    expect(wrapper.get('[data-discord-link-code]').text()).toContain('WXYZ-2345-6789')
+    expect(wrapper.get('[data-discord-deep-link]').attributes('href')).toBe('https://discord.com/users/123456789012345678')
+
+    const linkedPage = await mountPage({
+      'GET /api/agents': {
+        status: 200,
+        body: [{ id: 'bill', displayName: 'Bill', role: 'Assistant', provider: 'p', model: 'm', tools: [] }],
+      },
+      'GET /api/me/channels': {
+        status: 200,
+        body: [{
+          ...discordUnlinked,
+          linked: true,
+          deliveryEnabled: true,
+          externalDisplay: '@amanda',
+          linkedAt: '2030-11-27T12:00:00Z',
+          activeAgentId: 'bill',
+          activeRoomName: 'Bill',
+        }],
+      },
+      'PUT /api/me/channels/discord/default-agent': { status: 204 },
+      'PUT /api/me/channels/discord/delivery': { status: 204 },
+      'POST /api/me/channels/discord/test': { status: 200, body: { sent: true, error: null } },
+      'DELETE /api/me/channels/discord': { status: 204 },
+    })
+
+    expect(linkedPage.wrapper.get('[data-discord-linked-info]').text()).toContain('@amanda')
+    await linkedPage.wrapper.get('[data-discord-delivery-toggle]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/discord/delivery')
+
+    await linkedPage.wrapper.get('[data-discord-test]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('POST /api/me/channels/discord/test')
+
+    await linkedPage.wrapper.get('[data-discord-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('DELETE /api/me/channels/discord')
+  })
 })
