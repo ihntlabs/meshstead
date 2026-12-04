@@ -384,8 +384,8 @@ public sealed class ChannelInboundProcessor(
         {
             var statusText = statusCode switch
             {
-                StatusCodes.Status204NoContent when grant => "✓ Approved from Telegram.",
-                StatusCodes.Status204NoContent => "✕ Denied from Telegram.",
+                StatusCodes.Status204NoContent when grant => $"✓ Approved from {channel.DisplayName}.",
+                StatusCodes.Status204NoContent => $"✕ Denied from {channel.DisplayName}.",
                 StatusCodes.Status409Conflict => "Expired or no longer available.",
                 _ => "Already decided.",
             };
@@ -671,7 +671,7 @@ public sealed class ChannelInboundProcessor(
                         "/status — show active agent, room, and thread\n" +
                         "/stop — stop the running turn\n" +
                         "/yolo [off] — auto-approve your own actions in this thread for 8 hours\n" +
-                        "/unlink — disconnect this Telegram account\n\n" +
+                        $"/unlink — disconnect this {channel.DisplayName} account\n\n" +
                         "Tips: Start a DM with @agent (like @jules check status) to message them right away, or swipe/reply to any bot message to continue that exact thread.",
                         msg.ExternalMessageId, ct);
                 }

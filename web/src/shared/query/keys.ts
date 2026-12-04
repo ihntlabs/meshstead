@@ -33,6 +33,8 @@ export const keys = {
     mine: () => ['channels', 'mine'] as const,
     /** The org's Telegram bot status, for Admin → Channels. */
     adminTelegram: () => ['channels', 'admin', 'telegram'] as const,
+    /** The org's Discord bot status, for Admin → Channels. */
+    adminDiscord: () => ['channels', 'admin', 'discord'] as const,
   },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */

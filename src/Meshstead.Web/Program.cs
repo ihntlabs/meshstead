@@ -16,6 +16,7 @@ using Npgsql;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.Channels;
+using Meshstead.Channels.Discord;
 using Meshstead.Channels.Telegram;
 using Meshstead.Delivery;
 using Meshstead.Identity;
@@ -207,12 +208,27 @@ builder.Services.AddSingleton<ITelegramBotApi>(sp => new TelegramBotApiClient(
 builder.Services.AddSingleton<TelegramChannel>();
 builder.Services.AddSingleton<IMessagingChannel>(sp => sp.GetRequiredService<TelegramChannel>());
 builder.Services.AddSingleton<IDeliveryChannel>(sp => sp.GetRequiredService<TelegramChannel>());
+builder.Services.AddHttpClient("discord")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<IDiscordBotApi>(sp => new DiscordBotApiClient(
+    () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("discord")));
+builder.Services.AddSingleton<IDiscordGatewayClient, DiscordGatewayClient>();
+builder.Services.AddSingleton<DiscordChannel>();
+builder.Services.AddSingleton<IMessagingChannel>(sp => sp.GetRequiredService<DiscordChannel>());
+builder.Services.AddSingleton<IDeliveryChannel>(sp => sp.GetRequiredService<DiscordChannel>());
 builder.Services.AddSingleton<ChannelDirectory>();
 builder.Services.AddSingleton<ChannelSecretStore>();
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ChannelSecretStore>());
 builder.Services.AddSingleton<IChannelInboundSink, ChannelInboundProcessor>();
 builder.Services.AddSingleton<TelegramPollingSignal>();
 builder.Services.AddHostedService<TelegramPollingService>();
+builder.Services.AddSingleton<DiscordGatewaySignal>();
+builder.Services.AddHostedService<DiscordGatewayService>();
 // Providers come from configuration and from what admins store in the app (keys encrypted with Data
 // Protection, so they are readable only by this install); configuration wins.
 builder.Services.AddSingleton<ISecretProtector, DataProtectionSecretProtector>();

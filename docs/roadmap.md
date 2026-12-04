@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 65 (`dd29057e`, PR #284 — Agent-initiated `browser(action: "share_screen")` emitting Live Desktop Screen card in chat + auto-opening `AgentScreenPanel` over SignalR; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-95712655.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#284 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
+- **Live on APPSVR2:** Deploy 66 (`282a0a9c`, PR #285 — Kanban board workflow overhaul: workspace pinning, live subagent/comment coordination, coordinator triage, and board UI; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-dd29057e.dump`). Deploy 67 pending for Discord channel adapter (`Meshstead.Channels.Discord`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#285 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul).
 
 ## Product Direction & Architectural Principles
 
@@ -60,8 +60,7 @@ If a security or isolation feature makes the personal/small-team happy path mate
 ### Phase 5 — Parked & Growth Wedges *(Deferred While Cutting Over Personal/Dev Workflows)*
 - **Parked on Hermes for now:** **Jibo** (voice/TTS/STT + OpenAI-compatible `/v1/*` device endpoint) and **Teams / Atlas** (Microsoft Teams adapter + strict per-channel tool scoping).
 - **Company / Team Adoption Wedge:** OIDC/SSO sign-in (standard ASP.NET Core `AddOpenIdConnect` for Entra ID / Okta / Google Workspace), Slack & Microsoft Teams channel adapters, MCP OAuth 2.1 + per-person SaaS tokens (Notion, Linear, Atlassian, Figma), pluggable remote sandbox backend (Daytona/Modal/E2B for Kubernetes/cloud without KVM).
-- **Power-User Ecosystem Wedge:** OpenAI-compatible `/v1/chat/completions` + `/v1/responses` API endpoint (IDEs/devices), Discord adapter, voice/TTS/STT, pluggable external memory provider interface (e.g., Hindsight/Honcho), `agentskills.io` pack import/export.
-- **Inline Vault / Secure Form Credential UX:** Grokbot-style inline chat credential cards (`Vault · Secure form`) that save user logins directly into `core` Sealed Secrets (LLM-blind) and perform origin-bound blind form-filling in browser automation — see [Inline Vault & Blind-Fill UX Note](research/2026-12-03-inline-vault-secure-form.md).
+- **Power-User Ecosystem Wedge:** OpenAI-compatible `/v1/chat/completions` + `/v1/responses` API endpoint (IDEs/devices), voice/TTS/STT, pluggable external memory provider interface (e.g., Hindsight/Honcho), `agentskills.io` pack import/export.
 
 ## Completed History
 

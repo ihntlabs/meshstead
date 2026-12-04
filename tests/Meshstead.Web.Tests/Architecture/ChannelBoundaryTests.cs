@@ -1,3 +1,4 @@
+using Meshstead.Channels.Discord;
 using Meshstead.Channels.Telegram;
 
 namespace Meshstead.Web.Tests.Architecture;
@@ -8,12 +9,15 @@ namespace Meshstead.Web.Tests.Architecture;
 public class ChannelBoundaryTests
 {
     private const string TelegramProject = "Meshstead.Channels.Telegram";
+    private const string DiscordProject = "Meshstead.Channels.Discord";
 
-    [Fact]
-    public void telegram_adapter_references_only_abstractions()
+    [Theory]
+    [InlineData(typeof(TelegramChannel), TelegramProject)]
+    [InlineData(typeof(DiscordChannel), DiscordProject)]
+    public void channel_adapter_references_only_abstractions(Type channelType, string projectName)
     {
-        var references = typeof(TelegramChannel).Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
-        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", TelegramProject, TelegramProject + ".csproj"));
+        var references = channelType.Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
+        var csproj = File.ReadAllText(Path.Combine(RepoRoot(), "src", projectName, projectName + ".csproj"));
 
         references.ShouldContain("Meshstead.Abstractions");
         references.Where(n => n is not ("Meshstead.Abstractions" or "System" or "netstandard" or "mscorlib")
@@ -24,12 +28,14 @@ public class ChannelBoundaryTests
             csproj.ShouldNotContain(forbidden, Case.Insensitive);
     }
 
-    [Fact]
-    public void only_the_composition_root_references_the_telegram_adapter()
+    [Theory]
+    [InlineData(TelegramProject)]
+    [InlineData(DiscordProject)]
+    public void only_the_composition_root_references_channel_adapters(string projectName)
     {
         var referencing = Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src"), "*.csproj", SearchOption.AllDirectories)
-            .Where(p => Path.GetFileNameWithoutExtension(p) != TelegramProject)
-            .Where(p => File.ReadAllText(p).Contains(TelegramProject, StringComparison.OrdinalIgnoreCase))
+            .Where(p => Path.GetFileNameWithoutExtension(p) != projectName)
+            .Where(p => File.ReadAllText(p).Contains(projectName, StringComparison.OrdinalIgnoreCase))
             .Select(Path.GetFileNameWithoutExtension)
             .ToList();
 

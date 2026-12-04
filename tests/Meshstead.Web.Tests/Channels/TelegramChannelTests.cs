@@ -229,7 +229,7 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.Get.Url("/api/me/channels");
             s.StatusCodeShouldBe(200);
         })).ReadAsJsonAsync<List<MyChannelView>>();
-        var tg = list!.ShouldHaveSingleItem();
+        var tg = list!.Single(c => c.ChannelId == TelegramChannel.Id);
         tg.Linked.ShouldBeTrue();
         tg.ExternalDisplay.ShouldBe("@jeffcj");
 
@@ -245,7 +245,7 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.Get.Url("/api/me/channels");
             s.StatusCodeShouldBe(200);
         })).ReadAsJsonAsync<List<MyChannelView>>();
-        afterUnlink!.ShouldHaveSingleItem().Linked.ShouldBeFalse();
+        afterUnlink!.Single(c => c.ChannelId == TelegramChannel.Id).Linked.ShouldBeFalse();
     }
 
     [Fact]
@@ -538,7 +538,7 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.Get.Url("/api/me/channels");
             s.StatusCodeShouldBe(200);
         })).ReadAsJsonAsync<List<MyChannelView>>();
-        var tgView = channelsList!.ShouldHaveSingleItem();
+        var tgView = channelsList!.Single(c => c.ChannelId == TelegramChannel.Id);
         tgView.ThreadedMode.ShouldBeTrue();
         tgView.ActiveAgentId.ShouldBe("jules");
 

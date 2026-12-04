@@ -24,6 +24,22 @@ async function mountAdminChannels(extra: Record<string, Route> = {}) {
         ],
       },
     },
+    'GET /api/admin/channels/discord': {
+      status: 200,
+      body: {
+        enabled: false,
+        tokenSet: false,
+        tokenLast4: null,
+        botHandle: null,
+        botUserId: null,
+        inviteUrl: null,
+        running: false,
+        linkedCount: 0,
+        agentBots: [
+          { agentId: 'bill', enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, botUserId: null, inviteUrl: null, running: false },
+        ],
+      },
+    },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': {
@@ -106,5 +122,46 @@ describe('ChannelsAdminPage', () => {
     await wrapper.get('[data-agent-bot="bill"] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/telegram/agents/bill')
+  })
+
+  it('switches_to_discord_tab_saves_bot_token_and_configures_agent_bot', async () => {
+    const { wrapper, calls } = await mountAdminChannels({
+      'GET /api/admin/channels/discord': {
+        status: 200,
+        body: {
+          enabled: true,
+          tokenSet: true,
+          tokenLast4: '0001',
+          botHandle: 'meshstead_discord_bot',
+          botUserId: '123456789012345678',
+          inviteUrl: 'https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot%20applications.commands&permissions=2048',
+          running: true,
+          linkedCount: 1,
+          agentBots: [
+            { agentId: 'bill', enabled: false, tokenSet: false, tokenLast4: null, botHandle: null, botUserId: null, inviteUrl: null, running: false },
+          ],
+        },
+      },
+      'PUT /api/admin/channels/discord': { status: 204 },
+      'DELETE /api/admin/channels/discord': { status: 204 },
+      'PUT /api/admin/channels/discord/agents/bill': { status: 204 },
+    })
+
+    await wrapper.get('[data-channel-tab="discord"]').trigger('click')
+    for (let i = 0; i < 2; i++) await flush()
+
+    expect(wrapper.get('[data-channel-tab="discord"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-discord-status]').text()).toContain('@meshstead_discord_bot')
+    expect(wrapper.get('[data-discord-linked-count]').text()).toContain('1')
+    expect(wrapper.get('[data-discord-invite-url]').attributes('href')).toContain('client_id=123456789012345678')
+
+    await wrapper.get('[data-discord-pause]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/discord')
+
+    await wrapper.get('[data-discord-agent-token="bill"]').setValue('MTIzNDU2Nzg5MDEyMzQ1Njc4.Gabcde.AGENT_DISCORD_TOKEN_0002')
+    await wrapper.get('[data-discord-agent-bot="bill"] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/discord/agents/bill')
   })
 })
