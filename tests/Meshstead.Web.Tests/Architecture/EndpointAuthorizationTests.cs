@@ -78,6 +78,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/admin/mcp/{slug}/enabled"] = Audience.AdminPolicy,
         ["DELETE /api/admin/mcp/{slug}"] = Audience.AdminPolicy,
         ["GET /api/admin/network"] = Audience.AdminPolicy,
+        ["POST /api/admin/network"] = Audience.AdminPolicy,
         ["GET /api/admin/plugins"] = Audience.AdminPolicy,
         ["PUT /api/admin/plugins/{id}"] = Audience.AdminPolicy,
         ["GET /api/admin/org-audit"] = Audience.AdminPolicy,
@@ -198,6 +199,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/me"] = Audience.Member,
         ["GET /api/me/secrets"] = Audience.Member,
         ["PUT /api/me/secrets/{name}"] = Audience.Member,
+        ["POST /api/me/secrets/{name}/generate-ssh-key"] = Audience.Member,
         ["DELETE /api/me/secrets/{name}"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
         // ListNetworkActivityEndpoint: the fallback policy, and NetworkUseStore.ListAsync answers only the caller's own workspaces and the rooms the

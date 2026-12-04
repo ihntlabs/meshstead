@@ -23,9 +23,10 @@ public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPoli
         await batch.Execute(ct);
         var (o, r) = (await orgRead, await roomRead);
         if (o is null || r is null || r.OrgId != o.Id || r.Gone || o.WorkspaceNetworkOff) return EgressPolicy.Off;
+        var destinations = await LoadDestinationsAsync(session, org, ct);
         if (o.WorkspaceNetworkRestricted)
-            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts));
-        return new EgressPolicy(OrgOn: true);
+            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts), destinations);
+        return new EgressPolicy(OrgOn: true, Destinations: destinations);
     }
 
     public async Task<EgressPolicy> ReadForOrgAsync(OrgId org, CancellationToken ct)
@@ -33,8 +34,20 @@ public sealed class MartenEgressPolicySource(IDocumentStore store) : IEgressPoli
         await using var session = store.QuerySession();
         var o = await session.LoadAsync<Organization>(org.Value, ct);
         if (o is null || o.WorkspaceNetworkOff) return EgressPolicy.Off;
+        var destinations = await LoadDestinationsAsync(session, org, ct);
         if (o.WorkspaceNetworkRestricted)
-            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts));
-        return new EgressPolicy(OrgOn: true);
+            return EgressPolicy.Restricted(WorkspaceNetworkAllowlist.EffectivePatterns(o.WorkspaceNetworkPresets, o.WorkspaceNetworkAllowedHosts), destinations);
+        return new EgressPolicy(OrgOn: true, Destinations: destinations);
+    }
+
+    private static async Task<IReadOnlyDictionary<(string Host, int Port), ApprovedDestination?>?> LoadDestinationsAsync(
+        IQuerySession session, OrgId org, CancellationToken ct)
+    {
+        var entries = await new InternalDestinations(session).ListAsync(org, ct);
+        if (entries.Count == 0) return null;
+        var map = new Dictionary<(string Host, int Port), ApprovedDestination?>(entries.Count);
+        foreach (var e in entries)
+            map[(e.Host, e.Port)] = e.Addresses.Count > 0 ? ApprovedDestination.Of(e) : null;
+        return map;
     }
 }

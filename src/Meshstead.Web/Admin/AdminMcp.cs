@@ -173,7 +173,7 @@ public static class AdminPutMcpEndpoint
         InternalDestination? newDest = null;
         DestinationAudit? audit = null;
 
-        if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } existingDest)
+        if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } existingDest)
         {
             listed.Add(ApprovedDestination.Of(existingDest));
         }
@@ -435,7 +435,7 @@ public static class AdminSyncMcpEndpoint
             return (Refusals.BadRequest("Saved MCP server URL is invalid."), null);
 
         var listed = new List<ApprovedDestination>();
-        if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { } entry)
+        if (await destinations.FindAsync(org, origin.Host, origin.Port, ct) is { Addresses.Count: > 0 } entry)
             listed.Add(ApprovedDestination.Of(entry));
 
         string? secret = null;

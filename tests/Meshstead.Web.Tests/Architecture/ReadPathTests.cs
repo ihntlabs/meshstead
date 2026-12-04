@@ -53,7 +53,8 @@ public class ReadPathTests
         new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
             "Connections are read only through ConnectionStore, which finds one by org, owner and kind, and opens its secret only for the record it was sealed for."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
-            "A connection's sealed secret is read only through ConnectionStore, which opens it only for the connection it was sealed for."),
+            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore), each of which opens a blob only for its own bound record.",
+            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore)]),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));

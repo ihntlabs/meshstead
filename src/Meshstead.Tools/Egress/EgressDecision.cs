@@ -57,7 +57,8 @@ public static class EgressDecision
         var room = ask.Key.StartsWith("r-", StringComparison.Ordinal);
         var mcp = ask.Key.StartsWith("m-", StringComparison.Ordinal);
         if (!window.OrgOn || !(person || room || mcp)) return EgressAnswer.No(EgressRefusal.Off);
-        var listed = internalDestinations.Contains((ask.Host, ask.Port));
+        var normalHost = GuardedConnector.NormaliseHost(ask.Host) ?? ask.Host.ToLowerInvariant();
+        var listed = internalDestinations.Contains((normalHost, ask.Port));
         if (window.IsRestricted && !listed && !window.AllowsHost(ask.Host)) return EgressAnswer.No(EgressRefusal.NotAllowed);
         if (ask.Kind != EgressKind.Connect && !listed) return EgressAnswer.No(EgressRefusal.HttpNotOpen);
         if (ask.Port != HttpsPort && !listed) return EgressAnswer.No(EgressRefusal.Port, ask.Port);

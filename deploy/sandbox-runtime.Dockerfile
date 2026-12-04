@@ -33,7 +33,7 @@ RUN apt-get update \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       bash coreutils findutils tar gzip python3 python3-venv python3-pip git curl jq procps \
-      build-essential ripgrep sqlite3 socat unzip xz-utils less file sudo \
+      build-essential ripgrep sqlite3 socat openssh-client unzip xz-utils less file sudo \
       libicu76 libssl3t64 zlib1g \
  && rm -rf /var/lib/apt/lists/*
 
@@ -138,13 +138,17 @@ COPY workspace/hostname /etc/hostname
 COPY workspace/npmrc /usr/local/etc/npmrc
 COPY workspace/pip.conf /etc/pip.conf
 COPY workspace/gh /usr/local/bin/gh
-RUN chown root:root /usr/local/bin/gh /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
+COPY workspace/ssh /usr/local/bin/ssh
+COPY workspace/scp /usr/local/bin/scp
+COPY workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
+RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /etc/ssh/ssh_config.d/meshstead.conf \
+      /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
       /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \
- && chmod 0644 /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
+ && chmod 0644 /etc/ssh/ssh_config.d/meshstead.conf /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
       /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/record-packages \
-      /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh \
+      /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
  && visudo -c
 
 # `pip install` as typed, as the agent, in a person's own workspace. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the

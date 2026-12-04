@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { KeyRound, Pencil, Trash2 } from '@lucide/vue'
+import { Check, Copy, KeyRound, Pencil, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
@@ -14,7 +14,8 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { deleteSecret, listSecrets, saveSecret, type SecretKind, type UserSecretView } from '../secretsApi'
+import { Textarea } from '@/shared/ui/textarea'
+import { deleteSecret, generateSshKeySecret, listSecrets, saveSecret, type SecretKind, type UserSecretView } from '../secretsApi'
 
 const queryClient = useQueryClient()
 const query = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets })
@@ -29,10 +30,16 @@ const kind = ref<SecretKind>('token')
 const description = ref('')
 const username = ref('')
 const value = ref('')
+const generatedPublicKey = ref<{ name: string; publicKey: string } | null>(null)
+const copiedKeyName = ref<string | null>(null)
 
 const previewEnvVars = computed(() => {
   const n = (editingName.value ?? name.value).trim().toUpperCase() || 'SECRET_NAME'
-  return kind.value === 'login' ? [`${n}_USERNAME`, `${n}_PASSWORD`] : [n]
+  if (kind.value === 'login') return [`${n}_USERNAME`, `${n}_PASSWORD`]
+  if (kind.value === 'ssh_key') {
+    return username.value.trim() ? [`${n}_FILE`, `${n}_USERNAME`] : [`${n}_FILE`]
+  }
+  return [n]
 })
 
 function resetForm() {
@@ -51,6 +58,7 @@ function startEdit(s: UserSecretView) {
   description.value = s.description
   username.value = s.username ?? ''
   value.value = ''
+  generatedPublicKey.value = null
 }
 
 const save = useMutation({
@@ -59,7 +67,7 @@ const save = useMutation({
       name: (editingName.value ?? name.value).trim().toUpperCase(),
       kind: kind.value,
       description: description.value.trim(),
-      username: kind.value === 'login' ? username.value.trim() : undefined,
+      username: kind.value === 'token' ? undefined : username.value.trim(),
       value: value.value || undefined,
     }),
   onSuccess: (saved) => {
@@ -69,6 +77,34 @@ const save = useMutation({
   },
 })
 
+const generateKey = useMutation({
+  mutationFn: () =>
+    generateSshKeySecret({
+      name: (editingName.value ?? name.value).trim().toUpperCase(),
+      description: description.value.trim(),
+      username: username.value.trim(),
+    }),
+  onSuccess: (saved) => {
+    toast.success(`Generated SSH key ${saved.name}.`)
+    generatedPublicKey.value = saved.publicKey ? { name: saved.name, publicKey: saved.publicKey } : null
+    resetForm()
+    return queryClient.invalidateQueries({ queryKey: keys.secrets.root() })
+  },
+})
+
+async function copyPublicKey(secretName: string, pubKey: string) {
+  try {
+    await navigator.clipboard.writeText(pubKey)
+    copiedKeyName.value = secretName
+    toast.success(`Copied ${secretName} public key.`)
+    setTimeout(() => {
+      if (copiedKeyName.value === secretName) copiedKeyName.value = null
+    }, 2000)
+  } catch {
+    toast.error('Could not copy to clipboard.')
+  }
+}
+
 const deleting = ref<UserSecretView | null>(null)
 const remove = useMutation({
   mutationFn: (secretName: string) => deleteSecret(secretName),
@@ -76,14 +112,15 @@ const remove = useMutation({
     toast.success(`Removed ${secretName}.`)
     deleting.value = null
     if (editingName.value === secretName) resetForm()
+    if (generatedPublicKey.value?.name === secretName) generatedPublicKey.value = null
     return queryClient.invalidateQueries({ queryKey: keys.secrets.root() })
   },
 })
 
-const pending = computed(() => save.isPending.value || remove.isPending.value)
+const pending = computed(() => save.isPending.value || generateKey.isPending.value || remove.isPending.value)
 
 const formError = computed(() => {
-  const e = save.error.value ?? remove.error.value
+  const e = save.error.value ?? generateKey.error.value ?? remove.error.value
   if (!e) return null
   return e instanceof ApiError ? e.message : 'That could not be saved.'
 })
@@ -93,18 +130,38 @@ const loadError = computed(() => {
   if (!e) return null
   return e instanceof ApiError ? e.message : 'Your secrets could not be loaded.'
 })
+
+const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' ? 'SSH key' : 'Token')
 </script>
 
 <template>
   <AdminPage
     title="Secrets"
-    description="Saved API tokens and username/password logins injected per command in your private chats and scheduled jobs. Values are sealed on this server and never shown again."
+    description="Saved API tokens, username/password logins, and SSH keys injected per command in your private chats and scheduled jobs. Values are sealed on this server and never shown again."
   >
     <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
 
     <p v-if="data && !keyConfigured" data-key-missing role="status" class="rounded-2xl border border-notice-border bg-notice px-4 py-3 text-sm text-notice-foreground">
       Saving secrets is disabled until a secrets key is configured on this server.
     </p>
+
+    <Card v-if="generatedPublicKey" data-generated-public-key class="border-primary/40 bg-primary/5">
+      <CardHeader class="pb-2">
+        <CardTitle class="text-base">Add {{ generatedPublicKey.name }} public key to your hosts</CardTitle>
+        <CardDescription>Copy this line into <code class="font-mono text-xs">~/.ssh/authorized_keys</code> on the target machines.</CardDescription>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-2">
+        <pre class="overflow-x-auto rounded-lg border bg-card p-2.5 font-mono text-xs">{{ generatedPublicKey.publicKey }}</pre>
+        <div class="flex gap-2">
+          <Button type="button" size="sm" variant="outline" data-copy-generated-public-key @click="copyPublicKey(generatedPublicKey.name, generatedPublicKey.publicKey)">
+            <Check v-if="copiedKeyName === generatedPublicKey.name" class="size-3.5" />
+            <Copy v-else class="size-3.5" />
+            <span>{{ copiedKeyName === generatedPublicKey.name ? 'Copied' : 'Copy public key' }}</span>
+          </Button>
+          <Button type="button" size="sm" variant="ghost" @click="generatedPublicKey = null">Dismiss</Button>
+        </div>
+      </CardContent>
+    </Card>
 
     <Card data-secret-form-card>
       <CardHeader>
@@ -124,14 +181,14 @@ const loadError = computed(() => {
                 id="secret-name"
                 v-model="name"
                 data-secret-name
-                placeholder="PAPERLESS_TOKEN"
+                :placeholder="kind === 'ssh_key' ? 'HOMELAB_SSH' : 'PAPERLESS_TOKEN'"
                 :disabled="pending || editingName !== null || !keyConfigured"
                 class="font-mono uppercase"
               />
             </div>
             <div class="flex flex-col gap-1.5">
               <Label>Type</Label>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap gap-2">
                 <Button
                   type="button"
                   data-secret-kind-token
@@ -148,6 +205,14 @@ const loadError = computed(() => {
                   :disabled="pending || !keyConfigured"
                   @click="kind = 'login'"
                 >Username & password</Button>
+                <Button
+                  type="button"
+                  data-secret-kind-ssh-key
+                  :variant="kind === 'ssh_key' ? 'default' : 'outline'"
+                  size="sm"
+                  :disabled="pending || !keyConfigured"
+                  @click="kind = 'ssh_key'"
+                >SSH key</Button>
               </div>
             </div>
           </div>
@@ -177,6 +242,31 @@ const loadError = computed(() => {
             </div>
           </div>
 
+          <div v-else-if="kind === 'ssh_key'" class="flex flex-col gap-3">
+            <div class="flex flex-col gap-1.5">
+              <Label for="secret-ssh-username">Default SSH username (optional)</Label>
+              <Input
+                id="secret-ssh-username"
+                v-model="username"
+                data-secret-username
+                placeholder="patchbot"
+                :disabled="pending || !keyConfigured"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="secret-ssh-value">{{ editingName ? 'Replace private key (optional)' : 'Private key (paste PEM/OpenSSH, or click Generate SSH key below)' }}</Label>
+              <Textarea
+                id="secret-ssh-value"
+                v-model="value"
+                data-secret-ssh-key-value
+                rows="4"
+                class="font-mono text-xs"
+                :placeholder="editingName ? 'Leave blank to keep existing key' : '-----BEGIN OPENSSH PRIVATE KEY-----'"
+                :disabled="pending || !keyConfigured"
+              />
+            </div>
+          </div>
+
           <div v-else class="flex flex-col gap-1.5">
             <Label for="secret-value">{{ editingName ? 'New secret value (optional)' : 'Secret value' }}</Label>
             <Input
@@ -196,19 +286,35 @@ const loadError = computed(() => {
               id="secret-description"
               v-model="description"
               data-secret-description
-              placeholder="Paperless-ngx API token for receipt sweeps"
+              :placeholder="kind === 'ssh_key' ? 'Daily security updates on homelab Linux hosts' : 'Paperless-ngx API token for receipt sweeps'"
               :disabled="pending || !keyConfigured"
             />
           </div>
 
           <p class="text-xs text-muted-foreground">
-            Injects environment variable{{ previewEnvVars.length > 1 ? 's' : '' }}:
+            <template v-if="kind === 'ssh_key'">
+              Materialized per command as an ephemeral <code class="font-mono text-[0.75rem]">chmod 600</code> file (used automatically by <code class="font-mono text-[0.75rem]">ssh</code>/<code class="font-mono text-[0.75rem]">scp</code>):
+            </template>
+            <template v-else>
+              Injects environment variable{{ previewEnvVars.length > 1 ? 's' : '' }}:
+            </template>
             <code v-for="(env, idx) in previewEnvVars" :key="env" class="rounded bg-muted px-1 py-0.5 font-mono text-[0.75rem]">{{ idx > 0 ? `, ${env}` : env }}</code>
           </p>
 
           <div class="flex flex-wrap gap-2">
             <Button type="submit" data-secret-save :disabled="pending || !keyConfigured">
               {{ editingName ? 'Save changes' : 'Save secret' }}
+            </Button>
+            <Button
+              v-if="kind === 'ssh_key'"
+              type="button"
+              variant="outline"
+              data-secret-generate-ssh-key
+              :disabled="pending || !keyConfigured || !(editingName ?? name).trim()"
+              @click="generateKey.mutate()"
+            >
+              <Sparkles class="size-3.5" />
+              <span>{{ editingName ? 'Rotate & generate SSH key' : 'Generate SSH key' }}</span>
             </Button>
             <Button v-if="editingName" type="button" data-secret-cancel variant="outline" :disabled="pending" @click="resetForm">Cancel</Button>
           </div>
@@ -224,7 +330,7 @@ const loadError = computed(() => {
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><KeyRound class="size-5" /></EmptyMedia>
         <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No saved secrets yet.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Add an API token or login above so your agents and scheduled jobs can call scripts cleanly without seeing raw keys.</EmptyDescription>
+        <EmptyDescription class="text-muted-foreground">Add an API token, login, or SSH key above so your agents and scheduled jobs can call scripts cleanly without seeing raw keys.</EmptyDescription>
       </EmptyHeader>
     </Empty>
 
@@ -233,13 +339,26 @@ const loadError = computed(() => {
         <div class="flex min-w-0 flex-1 flex-col gap-1.5">
           <div class="flex flex-wrap items-center gap-2">
             <span class="font-mono text-sm font-semibold text-card-foreground">{{ s.name }}</span>
-            <Badge variant="outline">{{ s.kind === 'login' ? 'Login' : 'Token' }}</Badge>
+            <Badge variant="outline">{{ kindLabel(s.kind) }}</Badge>
             <Badge v-for="env in s.envVars" :key="env" variant="secondary" class="font-mono text-xs">{{ env }}</Badge>
           </div>
           <p v-if="s.username" data-secret-row-username class="text-xs text-muted-foreground">Username: {{ s.username }}</p>
           <p v-if="s.description" class="text-sm text-muted-foreground">{{ s.description }}</p>
         </div>
-        <div class="flex shrink-0 gap-2">
+        <div class="flex shrink-0 flex-wrap gap-2">
+          <Button
+            v-if="s.publicKey"
+            type="button"
+            variant="outline"
+            size="sm"
+            :data-secret-copy-public-key="s.name"
+            :disabled="pending"
+            @click="copyPublicKey(s.name, s.publicKey!)"
+          >
+            <Check v-if="copiedKeyName === s.name" class="size-3.5" />
+            <Copy v-else class="size-3.5" />
+            <span>{{ copiedKeyName === s.name ? 'Copied' : 'Copy public key' }}</span>
+          </Button>
           <Button type="button" variant="outline" size="sm" :data-secret-edit="s.name" :disabled="pending" @click="startEdit(s)">
             <Pencil class="size-3.5" />
             <span>Edit</span>

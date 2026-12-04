@@ -35,7 +35,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             .SingleOrDefaultAsync(ct);
     }
 
-    public async Task<UserSecret> SaveAsync(
+    public Task<UserSecret> SaveAsync(
         OrgId org,
         PersonId owner,
         string name,
@@ -44,13 +44,31 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         string? username,
         string? value,
         DateTimeOffset now,
+        CancellationToken ct) =>
+        SaveAsync(org, owner, name, kind, description, username, value, publicKey: null, now, ct);
+
+    public async Task<UserSecret> SaveAsync(
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        DateTimeOffset now,
         CancellationToken ct)
     {
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
             throw new ArgumentException(nameError, nameof(name));
         var desc = (description ?? "").Trim();
-        var user = kind == UserSecretKind.Login ? (username ?? "").Trim() : null;
+        var user = kind switch
+        {
+            UserSecretKind.Login => (username ?? "").Trim(),
+            UserSecretKind.SshKey => string.IsNullOrWhiteSpace(username) ? null : username.Trim(),
+            _ => null,
+        };
         if (kind == UserSecretKind.Login && string.IsNullOrEmpty(user))
             throw new ArgumentException("A username is required for login credentials.", nameof(username));
 
@@ -68,9 +86,21 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         }
 
         string plainValue;
+        string? storedPublicKey;
         if (!string.IsNullOrEmpty(value))
         {
-            plainValue = value;
+            if (kind == UserSecretKind.SshKey)
+            {
+                if (!SshKeyGen.TryValidatePrivateKey(value, out var validKey, out var keyError))
+                    throw new ArgumentException(keyError, nameof(value));
+                plainValue = validKey;
+                storedPublicKey = publicKey;
+            }
+            else
+            {
+                plainValue = value;
+                storedPublicKey = null;
+            }
         }
         else if (existing is not null)
         {
@@ -78,10 +108,17 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             if (oldBlob is null || !SecretBox.TryOpen(oldBlob.ToSealed(), BindOf(existing), key, out var kept))
                 throw new InvalidOperationException("The existing secret value could not be read; enter a new value to overwrite it.");
             plainValue = kept;
+            storedPublicKey = kind == UserSecretKind.SshKey && existing.Kind == UserSecretKind.SshKey
+                ? (publicKey ?? existing.PublicKey)
+                : null;
         }
         else
         {
-            throw new ArgumentException("A secret value is required.", nameof(value));
+            throw new ArgumentException(
+                kind == UserSecretKind.SshKey
+                    ? "Paste an SSH private key or click Generate SSH key."
+                    : "A secret value is required.",
+                nameof(value));
         }
 
         var next = new UserSecret
@@ -93,6 +130,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
             Kind = kind,
             Description = desc,
             Username = user,
+            PublicKey = storedPublicKey,
             SecretBlobId = Guid.NewGuid(),
             UpdatedAt = now,
         };
@@ -154,14 +192,42 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         return (plain, null);
     }
 
+    /// <summary>
+    /// Generates a new ECDSA P-256 SSH keypair server-side, sealing the private key and storing its OpenSSH public key line.
+    /// </summary>
+    public async Task<UserSecret> GenerateSshKeyAsync(
+        OrgId org,
+        PersonId owner,
+        string name,
+        string description,
+        string? username,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
+        if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
+            throw new ArgumentException(nameError, nameof(name));
+        var (privatePem, publicKeyLine) = SshKeyGen.GenerateP256($"meshstead-{normalized.ToLowerInvariant()}");
+        return await SaveAsync(org, owner, normalized, UserSecretKind.SshKey, description, username, privatePem, publicKeyLine, now, ct);
+    }
+
     /// <summary>Resolves and unseals the requested secret names for a single private command execution.</summary>
     public async Task<(IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> RawSecrets, string? MissingName)>
         ResolveEnvironmentAsync(OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)
     {
+        var (env, raw, _, missing) = await ResolveCommandEnvironmentAsync(org, owner, names, ct);
+        return (env, raw, missing);
+    }
+
+    /// <summary>Resolves and unseals the requested secret names, also listing any SSH key variable names needing ephemeral files.</summary>
+    public async Task<(IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> RawSecrets, IReadOnlyList<string> SshKeyEnvVars, string? MissingName)>
+        ResolveCommandEnvironmentAsync(OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)
+    {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         var raw = new List<string>();
-        if (names.Count == 0) return (env, raw, null);
-        if (!key.Present) return (env, raw, names[0]);
+        var sshKeys = new List<string>();
+        if (names.Count == 0) return (env, raw, sshKeys, null);
+        if (!key.Present) return (env, raw, sshKeys, names[0]);
 
         await using var q = store.QuerySession();
         var docs = await q.Query<UserSecret>()
@@ -173,7 +239,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         foreach (var requested in names)
         {
             if (!byName.TryGetValue(requested, out var doc))
-                return (new Dictionary<string, string>(StringComparer.Ordinal), [], requested);
+                return (new Dictionary<string, string>(StringComparer.Ordinal), [], [], requested);
             selected.Add(doc);
         }
 
@@ -183,12 +249,20 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         foreach (var s in selected)
         {
             if (!blobs.TryGetValue(s.SecretBlobId, out var blob) || !SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
-                return (new Dictionary<string, string>(StringComparer.Ordinal), [], s.Name);
-            raw.Add(plain);
+                return (new Dictionary<string, string>(StringComparer.Ordinal), [], [], s.Name);
+            if (s.Kind == UserSecretKind.SshKey)
+            {
+                sshKeys.Add(s.Name);
+                raw.AddRange(SshKeyGen.ScrubFragments(plain));
+            }
+            else
+            {
+                raw.Add(plain);
+            }
             foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
                 env[envKey] = envValue;
         }
-        return (env, raw, null);
+        return (env, raw, sshKeys, null);
     }
 
     /// <summary>Returns every readable saved secret value install-wide for scrubbing and host-leak checks.</summary>
@@ -204,7 +278,12 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         foreach (var s in secrets)
         {
             if (blobs.TryGetValue(s.SecretBlobId, out var blob) && SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
-                result.Add(plain);
+            {
+                if (s.Kind == UserSecretKind.SshKey)
+                    result.AddRange(SshKeyGen.ScrubFragments(plain));
+                else
+                    result.Add(plain);
+            }
         }
         return result;
     }

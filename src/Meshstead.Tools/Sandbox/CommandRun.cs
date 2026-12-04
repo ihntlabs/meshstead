@@ -306,16 +306,19 @@ internal static class CommandRun
         var workspace = Workspaces.For(ctx);
         IReadOnlyDictionary<string, string>? secretEnv = null;
         IReadOnlyList<string> rawSecrets = [];
+        var effectiveCommand = command;
         if (secrets is { Count: > 0 })
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
             if (!own) return await FailAsync(ctx, services, SharedRoomSecretsRefusal, ct);
-            var (resolvedEnv, resolvedRaw, missing) = await services.GetRequiredService<UserSecretStore>()
-                .ResolveEnvironmentAsync(ctx.Org, ctx.Speaker, secrets, ct);
+            var (resolvedEnv, resolvedRaw, sshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
+                .ResolveCommandEnvironmentAsync(ctx.Org, ctx.Speaker, secrets, ct);
             if (missing is not null)
                 return await FailAsync(ctx, services, $"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", ct);
             secretEnv = resolvedEnv;
             rawSecrets = resolvedRaw;
+            if (sshKeyVars.Count > 0)
+                effectiveCommand = WrapWithSshKeys(command, sshKeyVars);
         }
 
         var sandbox = services.GetRequiredService<ISandboxClient>();
@@ -338,7 +341,7 @@ internal static class CommandRun
             // Read while the window is open: closing it drops them.
             transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,
-                new RunRequest(command, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
+                new RunRequest(effectiveCommand, stdin, seconds + RequestMarginSeconds, CheckpointId.ForTurn(ctx.Turn.Value), CommandSeconds: seconds,
                     GitTransports: transports.Count > 0 ? transports : null,
                     SecretEnvironment: secretEnv is { Count: > 0 } ? secretEnv : null), ct);
         }
@@ -378,6 +381,29 @@ internal static class CommandRun
                 scrubbed = scrubbed.Replace(raw, "[redacted]", StringComparison.Ordinal);
         }
         return scrubbed;
+    }
+
+    /// <summary>
+    /// Wraps <paramref name="command"/> with an ephemeral <c>mktemp -d</c> preamble that materializes injected SSH key
+    /// environment variables into <c>0600</c> files (<c>${NAME}_FILE</c>), exports <c>MESHSTEAD_SSH_KEYS</c>, unsets the
+    /// raw secret env vars, leaves stdin untouched, and deletes the temporary directory on exit.
+    /// </summary>
+    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars)
+    {
+        if (sshKeyEnvVars.Count == 0) return command;
+        var sb = new System.Text.StringBuilder();
+        sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" && trap 'rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM");
+        foreach (var keyVar in sshKeyEnvVars)
+        {
+            sb.Append($" && printf '%s\\n' \"${keyVar}\" > \"$__ms_ssh_dir/{keyVar}\"")
+              .Append($" && chmod 600 \"$__ms_ssh_dir/{keyVar}\"")
+              .Append($" && export {keyVar}_FILE=\"$__ms_ssh_dir/{keyVar}\"")
+              .Append($" MESHSTEAD_SSH_KEYS=\"${{MESHSTEAD_SSH_KEYS:+$MESHSTEAD_SSH_KEYS:}}$__ms_ssh_dir/{keyVar}\"")
+              .Append($" && unset {keyVar}");
+        }
+        sb.Append(" || exit 1\n");
+        sb.Append(command);
+        return sb.ToString();
     }
 
     /// <summary>

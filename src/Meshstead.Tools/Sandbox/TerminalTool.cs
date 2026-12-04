@@ -21,6 +21,7 @@ public sealed class TerminalTool : ITool
         + "its next line is the server's Network line (what the command connected to, and what was refused), "
         + "written before anything the command printed, so a Network line further down is the command's own output; "
         + "then its output, then anything it wrote to stderr. "
+        + "If a command is refused for a LAN host or non-443 port (such as SSH :22 or a database :5432), or an admin asks to allow hosts, call network_allow_endpoints to propose them for approval. "
         + "Commands that could destroy work are put to a person first.",
         """{"type":"object","properties":{"command":{"type":"string","description":"The command to run, as you would type it in bash."},"timeout_seconds":{"type":"integer","minimum":1,"description":"How long it may run. Leave it out for the longest allowed."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional names of saved secrets (from this turn's prompt) whose env vars should be injected for this command only."}},"required":["command"]}""",
         ToolEffect.Write,

@@ -142,4 +142,41 @@ describe('SecretsPage', () => {
 
     expect(wrapper.get('[data-secret-error]').text()).toContain('reserved system or proxy variable')
   })
+
+  it('generates_an_ssh_key_and_shows_copyable_public_key', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const pub = 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY= meshstead-homelab_ssh'
+    const listRoute: Route = { status: 200, body: { keyConfigured: true, secrets: [] } }
+    const generated = {
+      name: 'HOMELAB_SSH',
+      kind: 'ssh_key' as const,
+      description: 'Patch servers',
+      username: 'patchbot',
+      envVars: ['HOMELAB_SSH_FILE', 'HOMELAB_SSH_USERNAME'],
+      updatedAt: '2026-12-03T12:00:00Z',
+      publicKey: pub,
+    }
+    const { wrapper, fetchMock } = await mountSecrets(listRoute.body as SecretsListView, {
+      'GET /api/me/secrets': listRoute,
+      'POST /api/me/secrets/HOMELAB_SSH/generate-ssh-key': {
+        status: 200,
+        body: generated,
+      },
+    })
+
+    listRoute.body = { keyConfigured: true, secrets: [generated] }
+
+    await wrapper.get('[data-secret-kind-ssh-key]').trigger('click')
+    await wrapper.get('[data-secret-name]').setValue('homelab_ssh')
+    await wrapper.get('[data-secret-username]').setValue('patchbot')
+    await wrapper.get('[data-secret-description]').setValue('Patch servers')
+    await wrapper.get('[data-secret-generate-ssh-key]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const post = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'POST' && String(input).endsWith('/api/me/secrets/HOMELAB_SSH/generate-ssh-key'))
+    expect(post).toBeDefined()
+    expect(wrapper.get('[data-generated-public-key]').text()).toContain(pub)
+    expect(wrapper.get('[data-secret-row="HOMELAB_SSH"]').text()).toContain('HOMELAB_SSH_FILE')
+    expect(wrapper.find('[data-secret-copy-public-key="HOMELAB_SSH"]').exists()).toBe(true)
+  })
 })
