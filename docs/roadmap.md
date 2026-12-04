@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 64 (`95712655`, PR #283 — Fix `McpStdioClient.ExecuteDriverAsync` to honor `workspaceKeyOverride` so built-in `browser` runs on the agent's workspace `DISPLAY=:99` VM + hold an `EgressWindow` during live noVNC Screen WebSocket sessions; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-be62f8b0.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#283 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
+- **Live on APPSVR2:** Deploy 65 (`dd29057e`, PR #284 — Agent-initiated `browser(action: "share_screen")` emitting Live Desktop Screen card in chat + auto-opening `AgentScreenPanel` over SignalR; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-95712655.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#284 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
 
 ## Product Direction & Architectural Principles
 
