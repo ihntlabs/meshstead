@@ -105,4 +105,62 @@ public class ToolOutputPrunerTests
         settings.PruneOldToolOutputs = false;
         CompactionPolicy.ShouldPrune(null, 0, 30_000, 32_000, settings).ShouldBeFalse();
     }
+
+    [Fact]
+    public void consecutive_pruned_steps_do_not_double_subtract_already_pruned_outputs()
+    {
+        var big = new string('x', 4_000 + ToolOutputPruner.ClearedOutput.Length); // saves exactly 4,000 chars (1,000 tokens) each
+        var settings = new CompactionSettings
+        {
+            PruneOldToolOutputs = true,
+            PruneThreshold = 0.50,
+            Threshold = 0.75,
+            PruneKeepRecentSteps = 2,
+            PruneMinOutputChars = 400,
+        };
+        const int window = 10_000; // prune at 5,000 tokens
+
+        // Three prior steps (before anchor) + one current step (after anchor).
+        var old1 = Step(1, "read_file", big);
+        var old2 = Step(2, "read_file", big);
+        var old3 = Step(3, "read_file", big);
+        var cur = Step(4, "read_file", big);
+
+        var steps = new List<TurnStepRecord> { old1, old2, old3, cur };
+        var beforeAnchor = new HashSet<TurnStepRecord>(ReferenceEqualityComparer.Instance) { old1, old2, old3 };
+        var previousCallSteps = new List<TurnStepRecord> { old1, old2, old3 };
+
+        var pruned = ToolOutputPruner.Prune(steps, settings.PruneKeepRecentSteps, settings.PruneMinOutputChars);
+        pruned.PrunedCalls.ShouldBe(2); // old1 and old2 pruned; old3 and cur kept
+
+        // At the previous call (previousCallSteps = [old1, old2, old3]), unpruned tokens were 6,000 >= 5,000, so old1 was
+        // ALREADY pruned in lastInput! Only old2 newly aged out on this step (1,000 tokens saved, NOT 2,000).
+        var effective = ToolOutputPruner.EstimateEffectiveLastInput(
+            lastInput: 4_500,
+            currentSteps: steps,
+            prunedSteps: pruned.Steps,
+            previousCallSteps: previousCallSteps,
+            stepsBeforeAnchor: beforeAnchor,
+            unprunedPromptTokens: 7_000,
+            lastStepAddedTokens: 1_000,
+            window: window,
+            settings: settings);
+
+        effective.ShouldBe(3_500);
+
+        // And when the previous call had NOT pruned (unprunedPromptTokens - lastStepAddedTokens < 5,000 and lastInput unpruned),
+        // all newly pruned before-anchor steps (old1 + old2 = 2,000 tokens) are subtracted once.
+        var firstTimeEffective = ToolOutputPruner.EstimateEffectiveLastInput(
+            lastInput: 4_500,
+            currentSteps: steps,
+            prunedSteps: pruned.Steps,
+            previousCallSteps: previousCallSteps,
+            stepsBeforeAnchor: beforeAnchor,
+            unprunedPromptTokens: 5_200,
+            lastStepAddedTokens: 1_000,
+            window: window,
+            settings: settings);
+
+        firstTimeEffective.ShouldBe(2_500);
+    }
 }

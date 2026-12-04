@@ -430,6 +430,7 @@ public static class DecideNextHandler
             // Too close to the window: prune stale old tool outputs first without an LLM call, then check whether full
             // LLM conversation compaction is still needed.
             var promptTokens = CompactionInput.Tokens(prompt);
+            var unprunedPromptTokens = promptTokens;
             var added = lastInput is null ? null : CompactionInput.AddedSince(woven, agent.Id);
             var effectiveLastInput = lastInput;
             if (CompactionPolicy.ShouldPrune(lastInput, added ?? 0, promptTokens, window, compaction))
@@ -445,13 +446,28 @@ public static class DecideNextHandler
                         for (var i = 0; i < steps.Count; i++)
                             stepMap[steps[i]] = pruned.Steps[i];
                         var prunedWoven = woven.Select(e => e.Step is { } s && stepMap.TryGetValue(s, out var ps) ? new PromptEntry(null, ps) : e).ToList();
-                        var prunedAdded = CompactionInput.AddedSince(prunedWoven, agent.Id) ?? 0;
-                        var savedInAdded = Math.Max(0, added.Value - prunedAdded);
-                        var savedTotal = pruned.SavedChars / 4;
-                        var savedBeforeAnchor = Math.Max(0, savedTotal - savedInAdded);
-                        added = prunedAdded;
+                        added = CompactionInput.AddedSince(prunedWoven, agent.Id) ?? 0;
+
                         if (effectiveLastInput is { } prevInput)
-                            effectiveLastInput = Math.Max(0, prevInput - savedBeforeAnchor);
+                        {
+                            var versions = CompactionInput.Versions(woven);
+                            var anchor = woven
+                                .Where(e => e.Message is { AuthorKind: AuthorKind.Agent } m ? m.AuthorId == agent.Id : e.Step?.Agent == agent.Id)
+                                .Select(versions)
+                                .DefaultIfEmpty(-1)
+                                .Max();
+                            var stepsBeforeAnchor = new HashSet<TurnStepRecord>(
+                                woven.Where(e => e.Step is not null && versions(e) < anchor).Select(e => e.Step!),
+                                ReferenceEqualityComparer.Instance);
+                            var latestStep = currentTurnSteps.OrderByDescending(s => s.Step).FirstOrDefault();
+                            var previousCallSteps = latestStep is null
+                                ? steps
+                                : steps.Where(s => !ReferenceEquals(s, latestStep)).ToList();
+                            var lastStepAddedTokens = latestStep is null ? 0 : CompactionInput.Tokens(new PromptEntry(null, latestStep));
+                            effectiveLastInput = ToolOutputPruner.EstimateEffectiveLastInput(
+                                prevInput, steps, pruned.Steps, previousCallSteps, stepsBeforeAnchor,
+                                unprunedPromptTokens, lastStepAddedTokens, window, compaction);
+                        }
                     }
                 }
             }

@@ -93,6 +93,66 @@ public static class ToolOutputPruner
             : new ToolPruneResult(result, prunedCalls, savedChars);
     }
 
+    /// <summary>
+    /// Computes the adjusted <c>lastInput</c> after pruning <paramref name="currentSteps"/> without double-subtracting
+    /// outputs that were already pruned when <paramref name="lastInput"/> was reported on the previous call.
+    /// </summary>
+    public static long EstimateEffectiveLastInput(
+        long lastInput,
+        IReadOnlyList<TurnStepRecord> currentSteps,
+        IReadOnlyList<TurnStepRecord> prunedSteps,
+        IReadOnlyList<TurnStepRecord> previousCallSteps,
+        IReadOnlySet<TurnStepRecord> stepsBeforeAnchor,
+        int unprunedPromptTokens,
+        int lastStepAddedTokens,
+        int window,
+        CompactionSettings settings)
+    {
+        var savedBeforeAnchorChars = 0;
+        for (var i = 0; i < currentSteps.Count; i++)
+        {
+            if (!stepsBeforeAnchor.Contains(currentSteps[i])) continue;
+            for (var j = 0; j < currentSteps[i].Calls.Count; j++)
+            {
+                var before = currentSteps[i].Calls[j].Content;
+                var after = prunedSteps[i].Calls[j].Content;
+                if (before is not null && after is not null && before.Length > after.Length)
+                    savedBeforeAnchorChars += before.Length - after.Length;
+            }
+        }
+        if (savedBeforeAnchorChars <= 0) return lastInput;
+
+        // Check how much of stepsBeforeAnchor was already pruned at the previous model call that produced lastInput.
+        var prevPruned = Prune(previousCallSteps, settings.PruneKeepRecentSteps, settings.PruneMinOutputChars);
+        var alreadyPrunedBeforeAnchorChars = 0;
+        if (prevPruned.PrunedCalls > 0)
+        {
+            var trigger = settings.PruneThreshold > 0 && settings.PruneThreshold < settings.Threshold
+                ? settings.PruneThreshold
+                : settings.Threshold;
+            var prevUnprunedTokens = Math.Max(0, unprunedPromptTokens - lastStepAddedTokens);
+            var previousCallLikelyPruned = prevUnprunedTokens >= window * trigger
+                || lastInput < prevUnprunedTokens - (prevPruned.SavedChars / 8);
+            if (previousCallLikelyPruned)
+            {
+                for (var i = 0; i < previousCallSteps.Count; i++)
+                {
+                    if (!stepsBeforeAnchor.Contains(previousCallSteps[i])) continue;
+                    for (var j = 0; j < previousCallSteps[i].Calls.Count; j++)
+                    {
+                        var before = previousCallSteps[i].Calls[j].Content;
+                        var after = prevPruned.Steps[i].Calls[j].Content;
+                        if (before is not null && after is not null && before.Length > after.Length)
+                            alreadyPrunedBeforeAnchorChars += before.Length - after.Length;
+                    }
+                }
+            }
+        }
+
+        var newlySavedChars = Math.Max(0, savedBeforeAnchorChars - alreadyPrunedBeforeAnchorChars);
+        return Math.Max(0, lastInput - (newlySavedChars / 4));
+    }
+
     private static bool HasPrunableCall(TurnStepRecord step, int minChars) =>
         step.Calls.Any(c => IsPrunable(c, minChars));
 

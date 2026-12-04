@@ -53,7 +53,7 @@ public sealed class ScratchpadTool : ITool
         {
             await using var q = store.QuerySession();
             var steps = await q.Query<TurnStepRecord>()
-                .Where(s => s.TurnId == ctx.Turn.Value)
+                .Where(s => s.ThreadId == ctx.Thread.Value && s.TurnId == ctx.Turn.Value)
                 .OrderBy(s => s.Step)
                 .ToListAsync(ct);
             current = TurnScratchpad.FromSteps(steps);
