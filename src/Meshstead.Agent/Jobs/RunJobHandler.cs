@@ -43,7 +43,7 @@ public static class RunJobHandler
         var owner = await session.LoadAsync<Person>(job.Owner, ct);
         var agent = await session.LoadAsync<AgentDefinition>(job.Agent, ct);
         var room = AgentId.TryParse(job.Agent, out var agentId)
-            ? await session.LoadAsync<Room>(Room.PrivateRoomId(new PersonId(job.Owner), agentId), ct)
+            ? await session.LoadAsync<Room>(job.EffectiveRoomId(agentId), ct)
             : null;
         // Idiom deviation: the chat's stream id comes from a loaded document (the room's BriefsThreadId), so [WriteAggregate] cannot
         // name it (the Admin PR's finding); it is locked here, after the checks above, as PostMessage's Post locks its chat after its

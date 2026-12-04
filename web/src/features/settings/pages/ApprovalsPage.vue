@@ -2,7 +2,7 @@
 import { ShieldCheck } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed } from 'vue'
-import AppShell from '@/app/AppShell.vue'
+import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -31,15 +31,11 @@ const error = computed(() => {
 </script>
 
 <template>
-  <AppShell>
-    <div class="min-h-0 flex-1 overflow-y-auto">
-      <div class="page-in mx-auto flex w-full max-w-3xl flex-col gap-7 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-10 sm:px-8 lg:pt-10">
-        <header class="flex flex-col gap-1.5">
-          <h1 class="font-serif text-[2rem] leading-[1.15] font-semibold tracking-[-0.015em]">Always allowed</h1>
-          <p class="max-w-prose text-[1.0625rem] leading-relaxed text-muted-foreground">Things you told your agents they may do without asking. They apply only when you are the one asking.</p>
-        </header>
-
-        <!-- Outside the chain below, so a message can never hide the list or the empty state next to it. -->
+  <AdminPage
+    title="Always allowed"
+    description="Things you told your agents they may do without asking. They apply only when you are the one asking."
+  >
+    <!-- Outside the chain below, so a message can never hide the list or the empty state next to it. -->
         <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
           {{ error }}
         </p>
@@ -76,7 +72,5 @@ const error = computed(() => {
             </ul>
           </section>
         </template>
-      </div>
-    </div>
-  </AppShell>
+  </AdminPage>
 </template>

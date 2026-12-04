@@ -23,7 +23,8 @@ public sealed record WaitingJobApproval(DateTimeOffset RequestedAt, Guid RoomId,
 public sealed record JobRow(Guid Id, string Name, string Agent, string Schedule, string TimeZone, string State, string? PausedWhy, bool Running,
     DateTimeOffset? NextRunAt, JobLastView? Last, long TokensToday, bool CanPause, bool CanResume, string? ResumeRefusal, bool CanRunNow,
     bool Notify, DateTimeOffset? WaitingForApprovalSince = null, Guid? WaitingRoomId = null, Guid? WaitingThreadId = null,
-    bool Yolo = false, IReadOnlyList<string>? Secrets = null);
+    bool Yolo = false, IReadOnlyList<string>? Secrets = null, Guid? TargetRoomId = null, string? TargetRoomName = null,
+    bool DenyAndCarryOn = false);
 
 /// <summary>The caller's jobs, by name, with the org's switch and the day's token budget each job is held to.</summary>
 public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<JobRow> Jobs);
@@ -31,10 +32,16 @@ public sealed record JobRows(bool JobsPaused, long DailyTokens, IReadOnlyList<Jo
 public static class JobRowView
 {
     public static JobRows Of(IReadOnlyList<Job> jobs, bool jobsPaused, long dailyTokens, DateTimeOffset now,
-        IReadOnlyDictionary<Guid, WaitingJobApproval>? waiting = null) =>
-        new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(j, jobsPaused, now, waiting is not null && waiting.TryGetValue(j.Id, out var w) ? w : null))]);
+        IReadOnlyDictionary<Guid, WaitingJobApproval>? waiting = null,
+        IReadOnlyDictionary<Guid, string>? targetRoomNames = null) =>
+        new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(
+            j,
+            jobsPaused,
+            now,
+            waiting is not null && waiting.TryGetValue(j.Id, out var w) ? w : null,
+            j.TargetRoomId is { } tid && targetRoomNames is not null && targetRoomNames.TryGetValue(tid, out var rn) ? rn : null))]);
 
-    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null) => new(
+    public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null, string? targetRoomName = null) => new(
         job.Id, job.Name, job.Agent, JobTimes.Describe(job), job.TimeZone,
         job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
         Running: job.Run is not null, job.NextRunAt,
@@ -51,7 +58,10 @@ public static class JobRowView
         WaitingRoomId: waiting?.RoomId,
         WaitingThreadId: waiting?.ThreadId,
         Yolo: job.Yolo,
-        Secrets: job.Secrets is { Count: > 0 } ? [.. job.Secrets] : []);
+        Secrets: job.Secrets is { Count: > 0 } ? [.. job.Secrets] : [],
+        TargetRoomId: job.TargetRoomId,
+        TargetRoomName: targetRoomName,
+        DenyAndCarryOn: job.DenyAndCarryOn);
 
     private static bool SpentOneShot(Job job, DateTimeOffset now) => JobTimes.Next(job.Schedule, job.TimeZone, now) is null;
 

@@ -14,7 +14,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
 import JobCard from '../components/JobCard.vue'
-import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobNotify, setJobSecrets, setJobYolo } from '../jobsApi'
+import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobDenyAndCarryOn, setJobNotify, setJobSecrets, setJobYolo } from '../jobsApi'
 import { listSecrets } from '../secretsApi'
 
 const queryClient = useQueryClient()
@@ -149,6 +149,7 @@ const error = computed(() => {
           @run="doing(job.id, () => runJobNow(job.id))"
           @toggle-notify="doing(job.id, () => setJobNotify(job.id, !job.notify))"
           @toggle-yolo="onToggleYolo(job)"
+          @toggle-deny-and-carry-on="doing(job.id, () => setJobDenyAndCarryOn(job.id, !job.denyAndCarryOn))"
           @configure-secrets="openSecretsDialog(job)"
           @edit="edit.mutate(job)"
           @delete="deleting = job"

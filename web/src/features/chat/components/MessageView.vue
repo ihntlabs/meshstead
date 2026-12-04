@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FileText, Music } from '@lucide/vue'
+import { FileText, Music, Share2 } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
@@ -16,7 +16,8 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean }>()
+const emit = defineEmits<{ share: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
@@ -66,7 +67,7 @@ const when = computed(() => clockTime(props.message.at))
 </script>
 
 <template>
-  <article :class="cn('flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
+  <article :class="cn('group/message flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
     <template v-if="!mine">
       <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
       <!-- A run keeps its column: later messages line up under the first one's bubble. -->
@@ -142,6 +143,12 @@ const when = computed(() => clockTime(props.message.at))
         v-html="html"
       />
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
+      <div v-if="canShare" class="px-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+        <Button type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground" @click="emit('share', message.messageId)">
+          <Share2 class="size-3" />
+          Share to room
+        </Button>
+      </div>
       <ImageViewer
         v-if="viewing"
         v-model:open="viewerOpen"

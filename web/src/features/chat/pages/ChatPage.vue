@@ -213,7 +213,11 @@ const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
-  return room.kind === 'Private' ? `Just you and ${room.name}` : room.people.map(chat.personName).join(', ')
+  return room.kind === 'Private'
+    ? `Just you and ${room.name}`
+    : room.openToOrg
+      ? `Everyone in org (${room.people.length})`
+      : room.people.map(chat.personName).join(', ')
 })
 </script>
 

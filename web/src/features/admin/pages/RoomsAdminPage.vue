@@ -27,7 +27,7 @@ const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents 
 const rooms = computed(() => roomsQuery.data.value ?? [])
 const people = computed(() => peopleQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
-const draft = ref({ name: '', people: [] as string[], agents: [] as string[] })
+const draft = ref({ name: '', openToOrg: false, people: [] as string[], agents: [] as string[] })
 const chat = useChat()
 
 /** Who looks after a room, in words: only someone in the room can, so an owner who has left it is no one. */
@@ -44,13 +44,13 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 
 // A new room changes what the room list and the chat's directory of rooms show, so both are refetched.
 const createRoom = useMutation({
-  mutationFn: () => createSharedRoom(draft.value.name.trim(), draft.value.people, draft.value.agents),
+  mutationFn: () => createSharedRoom(draft.value.name.trim(), draft.value.openToOrg ? [] : draft.value.people, draft.value.agents, draft.value.openToOrg),
   onSuccess: () => {
     const name = draft.value.name.trim()
     void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
     void chat.loadDirectory()
     toast.success(`${name} created.`)
-    draft.value = { name: '', people: [], agents: [] }
+    draft.value = { name: '', openToOrg: false, people: [], agents: [] }
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not created.'),
 })
@@ -82,7 +82,14 @@ const error = computed(() => {
               <FieldLabel for="room-name">Name</FieldLabel>
               <Input id="room-name" v-model="draft.name" placeholder="Family" maxlength="100" required />
             </Field>
-            <FieldSet>
+            <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+              <Checkbox :model-value="draft.openToOrg" @update:model-value="(v) => (draft.openToOrg = v === true)" />
+              <span class="min-w-0 flex-1">
+                <span class="block">Everyone in org</span>
+                <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
+              </span>
+            </label>
+            <FieldSet v-if="!draft.openToOrg">
               <FieldLegend variant="label">People</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
                 <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
@@ -112,6 +119,7 @@ const error = computed(() => {
         <CardHeader>
           <CardTitle class="flex flex-wrap items-center gap-2">
             <span class="min-w-0 break-words">{{ room.name }}</span>
+            <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in org</Badge>
             <Badge v-if="room.archivedAt" data-archived variant="secondary">Archived</Badge>
           </CardTitle>
           <CardDescription data-owner>Owner: {{ ownerName(room) }}</CardDescription>

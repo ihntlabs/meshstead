@@ -22,6 +22,7 @@ const session = useSession()
 const queryClient = useQueryClient()
 
 const name = ref('')
+const openToOrg = ref(false)
 const picked = ref<string[]>([])
 const pickedAgents = ref<string[]>([])
 const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
@@ -33,7 +34,7 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 }
 
 const create = useMutation({
-  mutationFn: () => createRoom(name.value.trim(), picked.value, pickedAgents.value),
+  mutationFn: () => createRoom(name.value.trim(), openToOrg.value ? [] : picked.value, pickedAgents.value, openToOrg.value),
   onSuccess: async ({ roomId }) => {
     toast.success(`${name.value.trim()} created.`)
     void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
@@ -61,7 +62,14 @@ const optionClass =
           Name
           <Input v-model="name" type="text" maxlength="100" autocomplete="off" placeholder="Family" />
         </label>
-        <fieldset v-if="others.length" class="grid gap-2">
+        <label :class="optionClass">
+          <Checkbox :model-value="openToOrg" @update:model-value="(v) => (openToOrg = v === true)" />
+          <span class="min-w-0 flex-1">
+            <span class="block">Everyone in org</span>
+            <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
+          </span>
+        </label>
+        <fieldset v-if="!openToOrg && others.length" class="grid gap-2">
           <legend class="pb-1 text-sm font-semibold">People</legend>
           <div class="grid max-h-[24dvh] gap-2 overflow-y-auto">
             <label v-for="p in others" :key="p.id" :class="optionClass">

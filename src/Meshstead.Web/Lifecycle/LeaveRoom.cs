@@ -12,6 +12,7 @@ namespace Meshstead.Web.Lifecycle;
 public static class LeaveRoomEndpoint
 {
     public const string LastPersonTitle = "You're the last person here. Delete the room instead.";
+    public const string OpenToOrgTitle = "Everyone in the organization is in this room. Ask the room owner or an admin to turn off \"Everyone in org\" first.";
 
     /// <summary>
     /// The member gate (<see cref="RoomAccess.MemberAsync"/>): a continue for someone in the room, otherwise a 404 problem with the
@@ -27,6 +28,7 @@ public static class LeaveRoomEndpoint
     public static ProblemDetails Validate([NotBody] Room room, [NotBody] Person caller)
     {
         if (room.Kind != RoomKind.Shared) return Refusals.NotFound();
+        if (room.OpenToOrg) return Refusals.Conflict(OpenToOrgTitle);
         if (room.People.Count == 1) return Refusals.Conflict(LastPersonTitle);
         if (room.Owner == caller.Id) return Refusals.Conflict(SetRoomPeopleEndpoint.HandOnFirstTitle);
         return WolverineContinue.NoProblems;

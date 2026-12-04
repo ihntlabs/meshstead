@@ -19,6 +19,7 @@ import FailedTurn from './FailedTurn.vue'
 import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
+import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
@@ -50,6 +51,14 @@ const slashCommands = computed<SlashCommand[]>(() => {
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
+
+const sharingMessageIds = ref<string[] | null>(null)
+const canShareFromPrivate = computed(
+  () =>
+    chat.currentRoom?.kind === 'Private'
+    && !chat.currentRoom.archivedAt
+    && chat.rooms.some((r) => r.kind === 'Shared' && !r.archivedAt),
+)
 
 /** Turns Stop was pressed on that have not ended. A failed press is taken back off, so it can be pressed again. */
 const stopping = ref(new Set<string>())
@@ -208,6 +217,8 @@ watch(
                 :message="row.item.message"
                 :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
                 :grouped="row.continues"
+                :can-share="canShareFromPrivate"
+                @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard
                 v-else-if="row.item.kind === 'approval'"
@@ -290,6 +301,13 @@ watch(
         />
       </div>
     </div>
+    <ShareExcerptDialog
+      v-if="sharingMessageIds && chat.currentThreadId"
+      :thread-id="chat.currentThreadId"
+      :message-ids="sharingMessageIds"
+      @shared="sharingMessageIds = null"
+      @cancel="sharingMessageIds = null"
+    />
   </div>
 </template>
 

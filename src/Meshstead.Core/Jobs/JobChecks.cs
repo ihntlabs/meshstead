@@ -28,7 +28,8 @@ public static class JobChecks
     /// Who may read what a job's check found, wherever it is kept (the artifact its woken turn reads, the post a job with no instruction
     /// makes): its owner alone. The one rule for both, so a wider audience (S3) changes this line only.
     /// </summary>
-    public static Scope OutputScope(Job job) => Scope.Person(new PersonId(job.Owner));
+    public static Scope OutputScope(Job job) =>
+        job.TargetRoomId is { } roomId ? Scope.Room(new RoomId(roomId)) : Scope.Person(new PersonId(job.Owner));
 
     /// <summary>
     /// The host an approved address names, lower-case, as an outage of that site is keyed (<see cref="JobOutageCauses.Source"/>); the

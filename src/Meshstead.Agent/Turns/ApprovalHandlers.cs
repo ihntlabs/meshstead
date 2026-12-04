@@ -111,6 +111,12 @@ public static class Approvals
     /// <summary>The reason Stop gives: the turn passes with it, and a card it withdraws is declined with it.</summary>
     public const string StoppedReason = StopReasons.Stopped;
 
+    /// <summary>The reason an unattended job with <see cref="Job.DenyAndCarryOn"/> declines a call instead of parking on a card.</summary>
+    public const string DenyAndCarryOnReason = "deny-and-carry-on";
+
+    /// <summary>The words the model is given when a job with <see cref="Job.DenyAndCarryOn"/> declines an unapproved call and carries on.</summary>
+    public const string DenyAndCarryOnContent = "Denied automatically because this job is set to deny and carry on rather than wait for approval.";
+
     /// <summary>The words for a call not run for <paramref name="reason"/> (<see cref="ConversationThread.StopReason"/>).</summary>
     public static string RefusalFor(string reason) => reason == StoppedReason ? Stopped : SentAway;
 
@@ -389,6 +395,9 @@ public static class ToolApprovalNeededHandler
             // An earlier grant covers this call, and it is granted with no card: "allow for this turn" on an earlier card of
             // this turn, or else a standing rule of the turn's asker. A call stored with placeholders where its arguments
             // couldn't be checked for keys never runs (Task 17), so nothing covers it.
+            Job? runningJob = Initiators.ByJob(record.InitiatedBy) && Initiators.JobOf(record.InitiatedBy) is { } jobId
+                ? await JobStore.OwnedAsync(session, jobId, record.Speaker, thread.OrgId, ct)
+                : null;
             var cover = room is null || call.ArgumentsJson.Contains(SecretForms.Unchecked, StringComparison.Ordinal) ? null
                 : msg.TurnKey is { } turnKey && AllowanceFor(record, call.Tool, msg.Target, turnKey) is { } allowance
                     ? new Cover(allowance.GrantedBy, ApprovalModes.TurnAllowance, turnKey, null)
@@ -402,7 +411,7 @@ public static class ToolApprovalNeededHandler
                 // turn's scope (job or chat), and MayYolo permits it below.
                 : msg.TurnKey is { } yoloKey
                   && (record.Mode ?? TurnMode.Required) == TurnMode.Required
-                  && await IsYoloCoveredAsync(session, thread, record, now, ct)
+                  && IsYoloCovered(thread, record, runningJob, now)
                     ? new Cover(record.Speaker, ApprovalModes.Yolo, yoloKey, null)
                 : null;
             if (cover is not null)
@@ -443,6 +452,16 @@ public static class ToolApprovalNeededHandler
                 }
                 // Not covered after all: the card is put, made from the same reads under the lock.
                 asked = allowed;
+            }
+
+            if (runningJob is { DenyAndCarryOn: true, State: JobState.On })
+            {
+                asked = null;
+                declined = Approvals.DeclinedResult(thread, record, msg.Step, msg.CallId, ToolOutcome.Denied,
+                    Approvals.DenyAndCarryOnContent, now);
+                w.Stream.AppendOne(declined);
+                await ToolReplies.MoveOnAsync(w, msg.ThreadId, record, others, now);
+                return;
             }
 
             asked ??= Asked(msg, record, call, loaded!.Context, settings, now);
@@ -518,15 +537,10 @@ public static class ToolApprovalNeededHandler
     /// Whether yolo mode is active for <paramref name="record"/> at <paramref name="now"/>: a job turn reads only its own
     /// <see cref="Job"/> (never its thread's chat yolo), and a person turn reads only that person's chat yolo on the thread.
     /// </summary>
-    private static async Task<bool> IsYoloCoveredAsync(IDocumentSession session, ConversationThread thread, TurnRecord record,
-        DateTimeOffset now, CancellationToken ct)
+    private static bool IsYoloCovered(ConversationThread thread, TurnRecord record, Job? runningJob, DateTimeOffset now)
     {
         if (Initiators.ByJob(record.InitiatedBy))
-        {
-            if (Initiators.JobOf(record.InitiatedBy) is not { } jobId) return false;
-            var job = await JobStore.OwnedAsync(session, jobId, record.Speaker, thread.OrgId, ct);
-            return job is { Yolo: true, State: JobState.On };
-        }
+            return runningJob is { Yolo: true, State: JobState.On };
 
         return thread.IsYoloActive(record.Speaker, now);
     }

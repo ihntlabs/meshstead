@@ -80,28 +80,48 @@ public static class ThreadPosting
         }
 
         var now = clock.GetUtcNow();
+        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+        var events = new List<object>();
+        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments);
+        stream.AppendMany(events.ToArray());
+        return new ThreadPostResult(ThreadPostStatus.Posted, messageId, cascade, queued);
+    }
+
+    public static (Guid MessageId, OutgoingMessages Cascade, int QueuedTurns) AppendPost(
+        IList<object> target,
+        ConversationThread? thread,
+        Guid threadId,
+        Room room,
+        Person caller,
+        string text,
+        AuthorNames names,
+        DateTimeOffset now,
+        EngagementSettings engagement,
+        Guid? messageId = null,
+        List<MessageAttachment>? messageAttachments = null)
+    {
+        var resolvedMessageId = messageId ?? Guid.NewGuid();
         var posted = new MessagePosted(
-            messageId, threadId, room.Id, room.OrgId,
+            resolvedMessageId, threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
             Scope.Room(new RoomId(room.Id)).ToString(),
-            now, null, OffRecord: thread.OffRecord,
+            now, null, OffRecord: thread?.OffRecord == true,
             Attachments: messageAttachments);
-        stream.AppendOne(posted);
+        target.Add(posted);
 
-        var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
         var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
         var decision = Meshstead.Addressing.Addressing.Decide(
-            text, room.Kind, agents, otherPeople, thread.Engaged, now, engagement, dismissed: thread.Dismissed);
+            text, room.Kind, agents, otherPeople, thread?.Engaged ?? new Dictionary<string, Engagement>(), now, engagement, dismissed: thread?.Dismissed);
 
         var cascade = new OutgoingMessages { new BroadcastMessage(posted.MessageId, threadId) };
         foreach (var ending in decision.Ended)
-            stream.AppendOne(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
+            target.Add(new AgentDisengaged(ending.Agent, ending.Reason, null, ending.At));
         foreach (var agent in decision.Engage)
-            stream.AppendOne(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
+            target.Add(new AgentEngaged(agent, caller.Id, posted.MessageId, now));
         foreach (var turn in decision.Turns)
         {
-            stream.AppendOne(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
+            target.Add(new TurnQueued(TurnIds.ForTrigger(posted.MessageId, turn.Agent).Value, turn.Agent, posted.MessageId, turn.Mode));
             var run = new RunTurn(threadId, posted.MessageId, turn.Agent, turn.Mode, turn.NamedPlainly);
             if (turn.Mode == TurnMode.Optional && engagement.Debounce > TimeSpan.Zero)
                 cascade.Add(run.DelayedFor(engagement.Debounce));

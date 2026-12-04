@@ -49,7 +49,7 @@ export type ChatMessage = {
   attachments?: MessageAttachment[] | null
 }
 
-export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null }
+export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null; openToOrg?: boolean }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
 /** A person's active chat yolo mode in a thread. */
@@ -138,3 +138,13 @@ export type TimelineItem =
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }
+
+export type ShareTargetRoom = { id: string; name: string; openToOrg: boolean }
+export type ShareExcerptPreview = {
+  suggestedTitle: string
+  excerpt: string
+  messageCount: number
+  truncated: boolean
+  targetRooms: ShareTargetRoom[]
+}
+export type ShareExcerptResult = { roomId: string; threadId: string; messageId: string }

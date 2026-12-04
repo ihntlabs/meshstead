@@ -132,4 +132,32 @@ public class WorkspaceNetworkTests(MeshsteadFixture f) : IAsyncLifetime
         org.WorkspaceNetworkOff.ShouldBeFalse();
         org.WorkspaceNetworkRestricted.ShouldBeFalse();
     }
+
+    [Fact]
+    public async Task private_workspace_egress_defaults_to_open_internet_with_allowlist_opt_in()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var orgId = await f.OrgOfAsync(admin);
+        await f.CreateAgentAsync(admin);
+        var roomId = await f.PrivateRoomAsync(admin);
+
+        var source = f.Host.Services.GetRequiredService<Meshstead.Tools.IEgressPolicySource>();
+        var policy = await source.ReadAsync(new OrgId(orgId), new RoomId(roomId), CancellationToken.None);
+        policy.OrgOn.ShouldBeTrue();
+        policy.IsRestricted.ShouldBeFalse();
+
+        // Any public HTTPS host is admitted by EgressDecision (allow-lists are strictly opt-in);
+        // the SSRF floor in GuardedConnector/GuardFloor remains active for private/loopback IPs.
+        var key = Meshstead.Sandbox.Protocol.WorkspaceKey.ForPerson(admin, "jules");
+        Meshstead.Tools.EgressDecision.Decide(
+            new Meshstead.Tools.EgressAsk(key, Meshstead.Sandbox.Protocol.EgressKind.Connect, "api.example.org", 443, false, false, 0),
+            policy,
+            maxOpen: 8,
+            new HashSet<(string, int)>()).ShouldBeNull();
+
+        Meshstead.Tools.GuardFloor.None.Refuses(System.Net.IPAddress.Loopback).ShouldBeTrue();
+        Meshstead.Tools.GuardFloor.None.Refuses(System.Net.IPAddress.Parse("169.254.169.254")).ShouldBeTrue();
+        Meshstead.Tools.UrlGuard.IsPublic(System.Net.IPAddress.Parse("10.0.0.1")).ShouldBeFalse();
+        Meshstead.Tools.UrlGuard.IsPublic(System.Net.IPAddress.Parse("93.184.216.34")).ShouldBeTrue();
+    }
 }

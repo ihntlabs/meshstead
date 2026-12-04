@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -84,12 +84,14 @@ export const threadDownloadUrl = (threadId: string, workspace = false) =>
   `/api/threads/${threadId}/download${workspace ? '?workspace=true' : ''}`
 export const roomDownloadUrl = (roomId: string, workspace = true) =>
   `/api/rooms/${roomId}/download${workspace ? '' : '?workspace=false'}`
-export const createRoom = (name: string, people: string[], agents: string[]) =>
-  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: { name, people, agents } })
+export const createRoom = (name: string, people: string[], agents: string[], openToOrg = false) =>
+  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: openToOrg ? { name, people, agents, openToOrg: true } : { name, people, agents } })
 export const renameRoom = (roomId: string, name: string) =>
   api(`/api/rooms/${roomId}/name`, { method: 'PUT', body: { name } })
 export const setRoomPeople = (roomId: string, people: string[]) =>
   api(`/api/rooms/${roomId}/people`, { method: 'PUT', body: people })
+export const setRoomOpenToOrg = (roomId: string, openToOrg: boolean) =>
+  api(`/api/rooms/${roomId}/open-to-org`, { method: 'PUT', body: { openToOrg } })
 export const setRoomAgents = (roomId: string, agents: string[]) =>
   api(`/api/rooms/${roomId}/agents`, { method: 'PUT', body: agents })
 export const transferRoom = (roomId: string, personId: string) =>
@@ -106,3 +108,14 @@ export const listRoomNotices = (roomId: string) => api<RoomNotice[]>(`/api/rooms
 export type RememberedItem = { kind: 'note' | 'learned'; id: string; agent: string; text: string; at: string }
 /** What was remembered in this chat that the signed-in person may read, oldest first. */
 export const listRemembered = (threadId: string) => api<RememberedItem[]>(`/api/threads/${threadId}/remembered`)
+
+export const previewShareExcerpt = (threadId: string, messageIds?: string[]) =>
+  api<ShareExcerptPreview>(`/api/threads/${threadId}/share/preview`, {
+    method: 'POST',
+    body: messageIds?.length ? { messageIds } : {},
+  })
+
+export const shareExcerpt = (
+  threadId: string,
+  body: { targetRoomId: string; targetThreadId?: string | null; title?: string; excerpt?: string },
+) => api<ShareExcerptResult>(`/api/threads/${threadId}/share`, { method: 'POST', body })

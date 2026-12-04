@@ -6,6 +6,8 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Jobs;
 
+public sealed record TargetRoomNames(IReadOnlyDictionary<Guid, string> ById);
+
 public static class ListJobsEndpoint
 {
     /// <summary>
@@ -13,7 +15,7 @@ public static class ListJobsEndpoint
     /// endpoints"). The jobs come through <see cref="JobStore.MineAsync"/>, the only reader. The caller is the caller middleware's
     /// (<c>[NotBody] Person caller</c>). Also finds any job whose active run is currently parked on a pending approval card.
     /// </summary>
-    public static async Task<(IReadOnlyList<Job>, Organization, IReadOnlyDictionary<Guid, WaitingJobApproval>)> LoadAsync(
+    public static async Task<(IReadOnlyList<Job>, Organization, IReadOnlyDictionary<Guid, WaitingJobApproval>, TargetRoomNames)> LoadAsync(
         [NotBody] Person caller,
         IQuerySession session,
         CancellationToken ct)
@@ -21,7 +23,11 @@ public static class ListJobsEndpoint
         var jobs = await JobStore.MineAsync(session, caller.Id, caller.OrgId, ct);
         var org = await JobGate.OrgAsync(caller, session, ct);
         var waiting = await LoadWaitingAsync(jobs, caller, session, ct);
-        return (jobs, org, waiting);
+        var targetRoomIds = jobs.Select(j => j.TargetRoomId).OfType<Guid>().Distinct().ToArray();
+        var targetRoomNames = targetRoomIds.Length > 0
+            ? (await session.LoadManyAsync<Room>(ct, targetRoomIds)).Where(r => !r.Gone).ToDictionary(r => r.Id, r => r.Name)
+            : new Dictionary<Guid, string>();
+        return (jobs, org, waiting, new TargetRoomNames(targetRoomNames));
     }
 
     private static async Task<IReadOnlyDictionary<Guid, WaitingJobApproval>> LoadWaitingAsync(
@@ -35,7 +41,7 @@ public static class ListJobsEndpoint
 
         var person = new PersonId(caller.Id);
         var roomIds = running
-            .Select(j => AgentId.TryParse(j.Agent, out var a) ? Room.PrivateRoomId(person, a) : Guid.Empty)
+            .Select(j => j.TargetRoomId ?? (AgentId.TryParse(j.Agent, out var a) ? Room.PrivateRoomId(person, a) : Guid.Empty))
             .Where(id => id != Guid.Empty)
             .Distinct()
             .ToArray();
@@ -58,7 +64,7 @@ public static class ListJobsEndpoint
         {
             if (job.Run?.TurnId is not { } turnId) continue;
             if (!AgentId.TryParse(job.Agent, out var agentId)) continue;
-            var roomId = Room.PrivateRoomId(person, agentId);
+            var roomId = job.EffectiveRoomId(agentId);
             if (!rooms.TryGetValue(roomId, out var room) || room.BriefsThreadId is not { } tid) continue;
             if (!threads.TryGetValue(tid, out var thread)) continue;
 
@@ -81,7 +87,8 @@ public static class ListJobsEndpoint
         [NotBody] IReadOnlyList<Job> jobs,
         [NotBody] Organization org,
         [NotBody] IReadOnlyDictionary<Guid, WaitingJobApproval> waiting,
+        [NotBody] TargetRoomNames targetRoomNames,
         JobSettings settings,
         TimeProvider clock) =>
-        JobRowView.Of(jobs, org.JobsPaused, settings.DailyTokens, clock.GetUtcNow(), waiting);
+        JobRowView.Of(jobs, org.JobsPaused, settings.DailyTokens, clock.GetUtcNow(), waiting, targetRoomNames.ById);
 }

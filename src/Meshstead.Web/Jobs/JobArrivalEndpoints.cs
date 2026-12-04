@@ -128,6 +128,8 @@ public static class PutJobArrivalEndpoint
     {
         if (input is null) return Refusals.BadRequest("Arrival trigger settings are required.");
         if (job.State == JobState.Done) return Refusals.Conflict("That job has already run.");
+        if (job.TargetRoomId is not null)
+            return Refusals.BadRequest("Personal mail and calendar arrival triggers cannot be used on a job targeting a shared room.");
         if (job.Check is not null) return Refusals.Conflict("This job already has a web check; remove it before setting an arrival trigger.");
         if (input.AccountId is { } accId
             && await accountStore.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), accId, ct) is null)
