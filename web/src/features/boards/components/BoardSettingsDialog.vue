@@ -1,0 +1,161 @@
+<script setup lang="ts">
+import { computed, shallowRef, watch } from 'vue'
+import { Button } from '@/shared/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import type { AssigneeOption, BoardSummary, UpdateBoardSettingsInput } from '../types'
+
+interface Props {
+  open: boolean
+  board: BoardSummary | null
+  assignees: AssigneeOption[]
+  busy: boolean
+}
+
+interface Emits {
+  'update:open': [value: boolean]
+  submit: [payload: UpdateBoardSettingsInput]
+}
+
+const props = defineProps<Props>()
+const emit = defineEmits<Emits>()
+
+const autoDispatch = shallowRef(true)
+const reviewerAgentId = shallowRef('')
+const coordinatorAgentId = shallowRef('')
+const maxConcurrentDispatches = shallowRef(2)
+const maxHandoffsPerCard = shallowRef(6)
+const denyAndCarryOn = shallowRef(false)
+
+const agentOptions = computed(() => props.assignees.filter((a) => a.kind === 'Agent'))
+
+watch(
+  () => [props.open, props.board] as const,
+  ([isOpen, board]) => {
+    if (!isOpen || !board) return
+    autoDispatch.value = board.settings.autoDispatch
+    reviewerAgentId.value = board.settings.reviewerAgentId ?? ''
+    coordinatorAgentId.value = board.settings.coordinatorAgentId ?? ''
+    maxConcurrentDispatches.value = board.settings.maxConcurrentDispatches
+    maxHandoffsPerCard.value = board.settings.maxHandoffsPerCard
+    denyAndCarryOn.value = board.settings.denyAndCarryOn
+  },
+  { immediate: true },
+)
+
+function onSubmit() {
+  emit('submit', {
+    autoDispatch: autoDispatch.value,
+    reviewerAgentId: reviewerAgentId.value || null,
+    coordinatorAgentId: coordinatorAgentId.value || null,
+    maxConcurrentDispatches: Math.min(10, Math.max(1, Number(maxConcurrentDispatches.value) || 2)),
+    maxHandoffsPerCard: Math.min(20, Math.max(1, Number(maxHandoffsPerCard.value) || 6)),
+    denyAndCarryOn: denyAndCarryOn.value,
+  })
+}
+</script>
+
+<template>
+  <Dialog :open="open" @update:open="emit('update:open', $event)">
+    <DialogContent class="sm:max-w-lg">
+      <DialogHeader>
+        <DialogTitle>Board Workflow Settings</DialogTitle>
+        <DialogDescription>
+          Configure autonomous card dispatch, optional QA handoffs, and circuit breakers for {{ board?.name }}.
+        </DialogDescription>
+      </DialogHeader>
+
+      <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
+        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <input
+            v-model="autoDispatch"
+            type="checkbox"
+            data-auto-dispatch-toggle
+            class="mt-0.5 size-4 rounded border-input accent-primary"
+          />
+          <span>
+            <span class="block font-medium">Auto-dispatch Ready cards</span>
+            <span class="text-xs text-muted-foreground">
+              Automatically start an agent turn when an agent-assigned card enters Ready.
+            </span>
+          </span>
+        </label>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="flex flex-col gap-1.5">
+            <Label for="settings-reviewer">QA reviewer agent (In Review)</Label>
+            <select
+              id="settings-reviewer"
+              v-model="reviewerAgentId"
+              data-reviewer-select
+              class="h-9 rounded-lg border bg-background px-2.5 text-sm"
+            >
+              <option value="">None (human review)</option>
+              <option v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</option>
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <Label for="settings-coordinator">Coordinator agent (optional)</Label>
+            <select
+              id="settings-coordinator"
+              v-model="coordinatorAgentId"
+              data-coordinator-select
+              class="h-9 rounded-lg border bg-background px-2.5 text-sm"
+            >
+              <option value="">None</option>
+              <option v-for="a in agentOptions" :key="a.id" :value="a.id">{{ a.displayName }}</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div class="flex flex-col gap-1.5">
+            <Label for="settings-concurrency">Max concurrent dispatches (1–10)</Label>
+            <Input
+              id="settings-concurrency"
+              v-model.number="maxConcurrentDispatches"
+              type="number"
+              min="1"
+              max="10"
+              data-max-concurrent
+            />
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <Label for="settings-handoffs">Max handoffs per card (1–20)</Label>
+            <Input
+              id="settings-handoffs"
+              v-model.number="maxHandoffsPerCard"
+              type="number"
+              min="1"
+              max="20"
+              data-max-handoffs
+            />
+          </div>
+        </div>
+
+        <label class="flex items-start gap-3 rounded-xl border bg-muted/25 p-3 text-sm">
+          <input
+            v-model="denyAndCarryOn"
+            type="checkbox"
+            data-deny-carry-on
+            class="mt-0.5 size-4 rounded border-input accent-primary"
+          />
+          <span>
+            <span class="block font-medium">Deny-and-carry-on for high-risk approvals</span>
+            <span class="text-xs text-muted-foreground">
+              Automatically deny risky tool calls during autonomous board runs and let the agent continue safely.
+            </span>
+          </span>
+        </label>
+
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="emit('update:open', false)">Cancel</Button>
+          <Button type="submit" data-save-board-settings :disabled="busy">Save settings</Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  </Dialog>
+</template>

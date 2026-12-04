@@ -28,6 +28,12 @@ public sealed class WorkBoard
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
     public bool Archived { get; set; }
+    public bool AutoDispatch { get; set; } = true;
+    public string? ReviewerAgentId { get; set; }
+    public string? CoordinatorAgentId { get; set; }
+    public int MaxConcurrentDispatches { get; set; } = 2;
+    public int MaxHandoffsPerCard { get; set; } = 6;
+    public bool DenyAndCarryOn { get; set; }
 
     public static string KeyFor(string name) => name.Trim().Normalize(NormalizationForm.FormC).ToLowerInvariant();
 }

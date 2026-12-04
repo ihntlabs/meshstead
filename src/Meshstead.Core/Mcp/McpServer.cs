@@ -72,7 +72,7 @@ public static partial class McpRules
     public const int MaxToolNameLength = 64;
     public const int MaxToolDescriptionLength = 1_024;
     public const int MaxSecretBytes = 8_192;
-    public const int MaxResponseBytes = 1_048_576;
+    public const int MaxResponseBytes = 8_388_608;
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]{1,19}\z")]
     private static partial Regex ValidSlugRegex();

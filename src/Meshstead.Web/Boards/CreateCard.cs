@@ -1,7 +1,9 @@
 using Marten;
 using Meshstead.Boards;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Boards;
@@ -104,7 +106,7 @@ public static class CreateCardEndpoint
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards")]
-    public static (CardCreatedResponse, BoardChangedNotice) Post(
+    public static (CardCreatedResponse, OutgoingMessages) Post(
         Guid boardId,
         CreateCard cmd,
         [NotBody] Person caller,
@@ -113,8 +115,16 @@ public static class CreateCardEndpoint
     {
         session.Update(prepared.Board);
         session.Insert(prepared.Card);
-        return (
-            new CardCreatedResponse(WorkCardView.Of(prepared.Card)),
-            new BoardChangedNotice(prepared.Board.OrgId, prepared.Board.Id, BoardChangeKinds.CardCreated, prepared.Card.Id));
+        var cascade = new OutgoingMessages
+        {
+            new BoardChangedNotice(prepared.Board.OrgId, prepared.Board.Id, BoardChangeKinds.CardCreated, prepared.Card.Id),
+        };
+        if (prepared.Board.AutoDispatch
+            && prepared.Card.Column == CardColumn.Ready
+            && prepared.Card.Assignee?.Kind == AssigneeKind.Agent)
+        {
+            cascade.Add(new DispatchCard(prepared.Card.Id, prepared.Board.Id, caller.Id, Manual: false));
+        }
+        return (new CardCreatedResponse(WorkCardView.Of(prepared.Card)), cascade);
     }
 }

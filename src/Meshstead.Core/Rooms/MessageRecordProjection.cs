@@ -26,6 +26,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         OffRecord = e.Data.OffRecord,
         Fallback = e.Data.Fallback,
         Attachments = e.Data.Attachments,
+        BoardCardId = e.Data.BoardCardId,
     };
 
     /// <summary>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Kanban, Plus, Search, Trash2 } from '@lucide/vue'
+import { Kanban, Plus, Search, Settings, Trash2 } from '@lucide/vue'
 import { computed, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import AppShell from '@/app/AppShell.vue'
@@ -9,11 +9,20 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import BoardColumn from '../components/BoardColumn.vue'
+import BoardSettingsDialog from '../components/BoardSettingsDialog.vue'
 import CardDetailDialog from '../components/CardDetailDialog.vue'
 import CreateBoardDialog from '../components/CreateBoardDialog.vue'
 import CreateCardDialog from '../components/CreateCardDialog.vue'
 import { useBoards } from '../composables/useBoards'
-import { CARD_COLUMNS, CARD_PRIORITIES, type CardColumn, type CreateBoardInput, type CreateCardInput, type WorkCard } from '../types'
+import {
+  CARD_COLUMNS,
+  CARD_PRIORITIES,
+  type CardColumn,
+  type CreateBoardInput,
+  type CreateCardInput,
+  type UpdateBoardSettingsInput,
+  type WorkCard,
+} from '../types'
 
 const route = useRoute()
 const router = useRouter()
@@ -40,11 +49,14 @@ const {
   assignCardMutation,
   commentCardMutation,
   deleteCardMutation,
+  updateBoardSettingsMutation,
+  dispatchCardMutation,
 } = useBoards(routeBoardId)
 
 const activeBoard = computed(() => boards.value.find((b) => b.id === selectedBoardId.value) ?? null)
 const createBoardOpen = shallowRef(false)
 const createCardOpen = shallowRef(false)
+const boardSettingsOpen = shallowRef(false)
 const createCardColumn = shallowRef<CardColumn>('Backlog')
 const selectedCardId = shallowRef<string | null>(null)
 
@@ -86,6 +98,12 @@ function handleDropCard(cardId: string, column: CardColumn) {
   const current = detailQuery.data.value?.cards.find((c) => c.id === cardId)
   if (!current || current.column === column) return
   moveCardMutation.mutate({ boardId: selectedBoardId.value, cardId, input: { column } })
+}
+
+async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
+  if (!selectedBoardId.value) return
+  await updateBoardSettingsMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
+  boardSettingsOpen.value = false
 }
 </script>
 
@@ -144,6 +162,26 @@ function handleDropCard(cardId: string, column: CardColumn) {
               <option value="all">All priorities</option>
               <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
             </select>
+            <span
+              v-if="activeBoard"
+              data-auto-dispatch-pill
+              class="rounded-pill border px-2.5 py-1 text-xs font-medium text-muted-foreground"
+            >
+              Auto-dispatch: {{ activeBoard.settings.autoDispatch ? 'On' : 'Off' }}
+            </span>
+            <Button
+              v-if="activeBoard"
+              type="button"
+              variant="outline"
+              size="icon"
+              class="size-9"
+              aria-label="Board settings"
+              data-board-settings-button
+              :disabled="busy"
+              @click="boardSettingsOpen = true"
+            >
+              <Settings class="size-4" />
+            </Button>
             <Button
               v-if="activeBoard"
               type="button"
@@ -224,7 +262,16 @@ function handleDropCard(cardId: string, column: CardColumn) {
         @move="(cardId, input) => selectedBoardId && moveCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
         @assign="(cardId, input) => selectedBoardId && assignCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
         @comment="(cardId, body) => selectedBoardId && commentCardMutation.mutate({ boardId: selectedBoardId, cardId, body })"
+        @dispatch="(cardId) => selectedBoardId && dispatchCardMutation.mutate({ boardId: selectedBoardId, cardId })"
         @delete="async (cardId) => { if (selectedBoardId) { await deleteCardMutation.mutateAsync({ boardId: selectedBoardId, cardId }); selectedCardId = null } }"
+      />
+
+      <BoardSettingsDialog
+        v-model:open="boardSettingsOpen"
+        :board="activeBoard"
+        :assignees="assignees"
+        :busy="busy"
+        @submit="handleSaveSettings"
       />
     </div>
   </AppShell>

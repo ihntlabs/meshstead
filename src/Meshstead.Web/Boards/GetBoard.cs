@@ -53,6 +53,7 @@ public static class GetBoardEndpoint
             b.Description,
             b.Scope,
             b.RoomId,
+            BoardWorkflowSettingsView.Of(b),
             [.. loaded.Cards.Select(WorkCardView.Of)],
             loaded.Assignees,
             b.CreatedAt,

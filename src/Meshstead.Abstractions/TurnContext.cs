@@ -1,6 +1,6 @@
 namespace Meshstead;
 
-public enum InitiatorKind { Person, Agent, Job, Process, Subagent }
+public enum InitiatorKind { Person, Agent, Job, Process, Subagent, BoardCard }
 
 public readonly record struct Initiator(InitiatorKind Kind, string Id);
 

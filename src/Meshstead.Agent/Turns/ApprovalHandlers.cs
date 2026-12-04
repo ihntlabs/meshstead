@@ -454,7 +454,18 @@ public static class ToolApprovalNeededHandler
                 asked = allowed;
             }
 
-            if (runningJob is { DenyAndCarryOn: true, State: JobState.On })
+            var cardDenyAndCarryOn = false;
+            if (Initiators.BoardCardOf(record.InitiatedBy) is { } cardId)
+            {
+                var card = await session.LoadAsync<Meshstead.Boards.WorkCard>(cardId, ct);
+                if (card is not null && card.OrgId == thread.OrgId)
+                {
+                    var board = await session.LoadAsync<Meshstead.Boards.WorkBoard>(card.BoardId, ct);
+                    cardDenyAndCarryOn = board is { Archived: false, DenyAndCarryOn: true };
+                }
+            }
+
+            if (runningJob is { DenyAndCarryOn: true, State: JobState.On } || cardDenyAndCarryOn)
             {
                 asked = null;
                 declined = Approvals.DeclinedResult(thread, record, msg.Step, msg.CallId, ToolOutcome.Denied,

@@ -396,6 +396,7 @@ builder.Services.AddMarten(sp =>
             .Index(c => c.BoardId)
             .Index(c => new { c.BoardId, c.Column })
             .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Agent.Boards.CardWorkflowSaga>();
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)

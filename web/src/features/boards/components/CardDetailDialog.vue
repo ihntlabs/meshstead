@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { Plus, Trash2 } from '@lucide/vue'
-import { ref, shallowRef, watch } from 'vue'
+import { ExternalLink, Play, Plus, Trash2 } from '@lucide/vue'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { RouterLink } from 'vue-router'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
@@ -31,11 +33,25 @@ interface Emits {
   move: [cardId: string, payload: MoveCardInput]
   assign: [cardId: string, payload: AssignCardInput]
   comment: [cardId: string, body: string]
+  dispatch: [cardId: string]
   delete: [cardId: string]
 }
 
 const props = defineProps<Props>()
 const emit = defineEmits<Emits>()
+
+const canDispatch = computed(() => {
+  const c = props.card
+  if (!c) return false
+  return c.column !== 'Done' && c.assignee?.kind === 'Agent' && !(c.dispatchStatus === 'Running' && c.activeDispatchTurnId)
+})
+
+const dispatchStatusLabel: Record<string, string> = {
+  Queued: 'Queued',
+  Running: 'Running',
+  WaitingApproval: 'Waiting approval',
+  Failed: 'Failed',
+}
 
 const title = shallowRef('')
 const description = shallowRef('')
@@ -144,6 +160,46 @@ function submitComment() {
       </DialogHeader>
 
       <div class="flex flex-col gap-4">
+        <div
+          v-if="card.dispatchStatus !== 'Idle' || card.lastDispatchSummary || (card.linkedRoomId && card.linkedThreadId) || card.assignee?.kind === 'Agent'"
+          class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3 py-2 text-xs"
+        >
+          <div class="flex flex-wrap items-center gap-2">
+            <Badge
+              v-if="card.dispatchStatus !== 'Idle'"
+              :variant="card.dispatchStatus === 'Failed' ? 'destructive' : 'secondary'"
+              data-detail-dispatch-status
+            >
+              {{ dispatchStatusLabel[card.dispatchStatus] ?? card.dispatchStatus }}
+            </Badge>
+            <span v-if="card.lastDispatchSummary" class="text-muted-foreground">{{ card.lastDispatchSummary }}</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <RouterLink
+              v-if="card.linkedRoomId && card.linkedThreadId"
+              :to="`/rooms/${card.linkedRoomId}/threads/${card.linkedThreadId}`"
+              data-open-card-thread
+              class="inline-flex h-7 items-center gap-1 rounded-md border bg-background px-2.5 text-xs font-medium hover:bg-accent"
+            >
+              <ExternalLink class="size-3.5" />
+              Open thread
+            </RouterLink>
+            <Button
+              v-if="card.assignee?.kind === 'Agent'"
+              type="button"
+              size="sm"
+              variant="secondary"
+              class="h-7 px-2.5 text-xs"
+              data-dispatch-card
+              :disabled="busy || !canDispatch"
+              @click="emit('dispatch', card.id)"
+            >
+              <Play class="mr-1 size-3.5" />
+              Dispatch now
+            </Button>
+          </div>
+        </div>
+
         <div class="grid grid-cols-1 gap-3 rounded-xl border bg-muted/25 p-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1">
             <Label for="detail-column">Column</Label>

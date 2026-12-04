@@ -1452,7 +1452,8 @@ if __name__ == "__main__":
     {
         var isError = resEl.TryGetProperty("isError", out var errProp)
             && errProp.ValueKind == JsonValueKind.True;
-        return new McpCallResult(isError, McpJsonRpc.ExtractContentText(resEl));
+        var (text, images) = McpJsonRpc.ExtractContent(resEl);
+        return new McpCallResult(isError, text, images.Count > 0 ? images : null);
     }
 
     private static string GenerateAuthToken() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));

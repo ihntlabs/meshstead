@@ -35,7 +35,12 @@ public sealed record WorkCardView(
     IReadOnlyList<AcceptanceCriterionView> AcceptanceCriteria,
     CardAssigneeView? Assignee,
     string? BlockedReason,
+    Guid? LinkedRoomId,
     Guid? LinkedThreadId,
+    CardDispatchStatus DispatchStatus,
+    Guid? ActiveDispatchTurnId,
+    string? LastDispatchSummary,
+    DateTimeOffset? DispatchedAt,
     string CreatedByKind,
     string CreatedById,
     string CreatedByName,
@@ -57,7 +62,12 @@ public sealed record WorkCardView(
         [.. c.AcceptanceCriteria.Select(AcceptanceCriterionView.Of)],
         CardAssigneeView.Of(c.Assignee),
         c.BlockedReason,
+        c.LinkedRoomId,
         c.LinkedThreadId,
+        c.DispatchStatus,
+        c.ActiveDispatchTurnId,
+        c.LastDispatchSummary,
+        c.DispatchedAt,
         c.CreatedByKind,
         c.CreatedById,
         c.CreatedByName,
@@ -65,6 +75,23 @@ public sealed record WorkCardView(
         c.UpdatedAt,
         [.. c.Comments.Select(CardCommentView.Of)],
         [.. c.AuditTrail.Select(CardAuditView.Of)]);
+}
+
+public sealed record BoardWorkflowSettingsView(
+    bool AutoDispatch,
+    string? ReviewerAgentId,
+    string? CoordinatorAgentId,
+    int MaxConcurrentDispatches,
+    int MaxHandoffsPerCard,
+    bool DenyAndCarryOn)
+{
+    public static BoardWorkflowSettingsView Of(WorkBoard b) => new(
+        b.AutoDispatch,
+        b.ReviewerAgentId,
+        b.CoordinatorAgentId,
+        b.MaxConcurrentDispatches,
+        b.MaxHandoffsPerCard,
+        b.DenyAndCarryOn);
 }
 
 public sealed record BoardSummaryView(
@@ -75,6 +102,7 @@ public sealed record BoardSummaryView(
     Guid? RoomId,
     IReadOnlyDictionary<CardColumn, int> ColumnCounts,
     int TotalCards,
+    BoardWorkflowSettingsView Settings,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt);
 
@@ -93,6 +121,7 @@ public sealed record BoardDetailView(
     string Description,
     string Scope,
     Guid? RoomId,
+    BoardWorkflowSettingsView Settings,
     IReadOnlyList<WorkCardView> Cards,
     IReadOnlyList<AssigneeOptionView> Assignees,
     DateTimeOffset CreatedAt,

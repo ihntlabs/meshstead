@@ -4,9 +4,11 @@ import type {
   BoardDetail,
   BoardListResponse,
   BoardSummary,
+  BoardWorkflowSettings,
   CreateBoardInput,
   CreateCardInput,
   MoveCardInput,
+  UpdateBoardSettingsInput,
   UpdateCardInput,
   WorkCard,
 } from './types'
@@ -39,3 +41,9 @@ export const commentCard = (boardId: string, cardId: string, body: string) =>
   api<WorkCard>(`${cardUrl(boardId, cardId)}/comments`, { method: 'POST', body: { body } })
 
 export const deleteCard = (boardId: string, cardId: string) => api(cardUrl(boardId, cardId), { method: 'DELETE' })
+
+export const updateBoardSettings = (boardId: string, input: UpdateBoardSettingsInput) =>
+  api<BoardWorkflowSettings>(`${boardUrl(boardId)}/settings`, { method: 'PUT', body: input })
+
+export const dispatchCard = (boardId: string, cardId: string) =>
+  api<WorkCard>(`${cardUrl(boardId, cardId)}/dispatch`, { method: 'POST' })

@@ -1,9 +1,11 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using Meshstead.Connections;
 using Meshstead.Mcp;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Meshstead.Core.Tests.Mcp;
 
@@ -166,5 +168,117 @@ public class McpHttpClientTests
         seenHeader.ShouldBe("api-secret");
         result.IsError.ShouldBeFalse();
         result.Content.ShouldBe("hello sse");
+    }
+
+    [Fact]
+    public async Task call_tool_extracts_image_blocks_and_mcp_dynamic_tool_attaches_them_to_chat()
+    {
+        var pngBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        var b64 = Convert.ToBase64String(pngBytes);
+        var transport = new StubTransport(async req =>
+        {
+            var body = await req.Content!.ReadAsStringAsync();
+            using var doc = JsonDocument.Parse(body);
+            var method = doc.RootElement.GetProperty("method").GetString();
+            var id = doc.RootElement.TryGetProperty("id", out var idProp) ? idProp.GetInt32() : 0;
+
+            if (method == "initialize")
+                return JsonResponse(JsonSerializer.Serialize(new { jsonrpc = "2.0", id, result = new { protocolVersion = "2025-03-26" } }));
+            if (method == "notifications/initialized")
+                return new HttpResponseMessage(HttpStatusCode.Accepted);
+            if (method == "tools/call")
+            {
+                return JsonResponse(JsonSerializer.Serialize(new
+                {
+                    jsonrpc = "2.0",
+                    id,
+                    result = new
+                    {
+                        isError = false,
+                        content = new object[]
+                        {
+                            new { type = "text", text = "Screenshot captured." },
+                            new { type = "image", mimeType = "image/png", data = b64 },
+                        },
+                    },
+                }));
+            }
+            throw new InvalidOperationException($"Unexpected method {method}");
+        });
+
+        var client = new McpHttpClient(transport);
+        var server = new McpServer
+        {
+            Id = Guid.NewGuid(),
+            OrgId = Guid.NewGuid(),
+            Slug = "playwright",
+            Name = "Playwright",
+            Url = "https://playwright.example.com/mcp",
+            Enabled = true,
+        };
+
+        var extracted = await client.CallToolAsync(server, null, [], "browser_take_screenshot", "{}", CancellationToken.None);
+        extracted.IsError.ShouldBeFalse();
+        extracted.Content.ShouldContain("Screenshot captured.");
+        extracted.Content.ShouldContain("[image: image/png]");
+        extracted.Images.ShouldNotBeNull().ShouldHaveSingleItem().Base64Data.ShouldBe(b64);
+
+        var spec = new McpToolSpec("browser_take_screenshot", "mcp_playwright_browser_take_screenshot", "", "{}", Meshstead.Tools.ToolEffect.Write, false, false);
+        var tool = new McpDynamicTool(server, spec);
+        var files = new InMemoryArtifactFiles();
+        var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddSingleton<Meshstead.Artifacts.IArtifactFileStore>(files)
+            .AddSingleton(new Meshstead.Artifacts.ArtifactSettings())
+            .BuildServiceProvider();
+
+        var ctx = new TurnContext(
+            new OrgId(server.OrgId),
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            new PersonId(Guid.NewGuid()),
+            new HashSet<PersonId>(),
+            new AgentId("bill"),
+            null,
+            [],
+            new TurnId(Guid.NewGuid()));
+
+        var toolResult = await tool.ToToolResultAsync(extracted, ctx, services, Visibility.Of(Workspaces.For(ctx).Scope), CancellationToken.None);
+        toolResult.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        toolResult.Content.ShouldContain("Attached 1 image(s) in chat");
+        var fileOutput = toolResult.Outputs.ShouldHaveSingleItem().ShouldBeOfType<Meshstead.Tools.FileOutput>();
+        fileOutput.Title.ShouldBe("screenshot.png");
+        fileOutput.FileExtension.ShouldBe(".png");
+        files.Stored.ShouldContainKey(fileOutput.ArtifactId);
+        files.Stored[fileOutput.ArtifactId].ShouldBe(pngBytes);
+    }
+
+    private sealed class InMemoryArtifactFiles : Meshstead.Artifacts.IArtifactFileStore
+    {
+        public Dictionary<string, byte[]> Stored { get; } = new(StringComparer.Ordinal);
+
+        public async Task<Meshstead.Artifacts.StoredFile?> WriteAsync(Guid threadId, string artifactId, Stream source, long maxBytes, CancellationToken ct)
+        {
+            using var ms = new MemoryStream();
+            await source.CopyToAsync(ms, ct);
+            var bytes = ms.ToArray();
+            if (bytes.Length > maxBytes) return null;
+            Stored[artifactId] = bytes;
+            return new Meshstead.Artifacts.StoredFile(bytes.Length, "sha256");
+        }
+
+        public Task<Stream?> OpenReadAsync(Guid threadId, string artifactId, CancellationToken ct) =>
+            Task.FromResult<Stream?>(Stored.TryGetValue(artifactId, out var b) ? new MemoryStream(b, writable: false) : null);
+
+        public Task DeleteAsync(Guid threadId, string artifactId)
+        {
+            Stored.Remove(artifactId);
+            return Task.CompletedTask;
+        }
+
+        public Task DeleteThreadAsync(Guid threadId)
+        {
+            Stored.Clear();
+            return Task.CompletedTask;
+        }
     }
 }

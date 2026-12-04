@@ -14,6 +14,16 @@ public static class Initiators
 
     public static Initiator Subagent(Guid runId) => new(InitiatorKind.Subagent, runId.ToString("N"));
 
+    public static Initiator BoardCard(Guid cardId) => new(InitiatorKind.BoardCard, cardId.ToString("N"));
+
+    /// <summary>The board card a turn acts for, or null when no board card started it.</summary>
+    public static Guid? BoardCardOf(IReadOnlyList<Initiator>? initiatedBy)
+    {
+        foreach (var initiator in initiatedBy ?? [])
+            if (initiator.Kind == InitiatorKind.BoardCard && Guid.TryParse(initiator.Id, out var cardId)) return cardId;
+        return null;
+    }
+
     /// <summary>The job a turn acts for, or null when no job started it.</summary>
     public static Guid? JobOf(IReadOnlyList<Initiator>? initiatedBy)
     {

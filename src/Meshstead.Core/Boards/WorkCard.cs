@@ -1,3 +1,5 @@
+using Marten.Schema;
+
 namespace Meshstead.Boards;
 
 /// <summary>Kanban workflow columns. Stored as integers by Marten; new values go at the end.</summary>
@@ -25,6 +27,16 @@ public enum AssigneeKind
 {
     Agent = 0,
     Person = 1,
+}
+
+/// <summary>Live autonomous dispatch status of a Kanban card. Stored as integers by Marten; new values go at the end.</summary>
+public enum CardDispatchStatus
+{
+    Idle = 0,
+    Queued = 1,
+    Running = 2,
+    WaitingApproval = 3,
+    Failed = 4,
 }
 
 public sealed record CardAssignee(AssigneeKind Kind, string Id, string DisplayName);
@@ -87,7 +99,14 @@ public sealed class WorkCard
     public List<AcceptanceCriterion> AcceptanceCriteria { get; set; } = [];
     public CardAssignee? Assignee { get; set; }
     public string? BlockedReason { get; set; }
+    public Guid? LinkedRoomId { get; set; }
     public Guid? LinkedThreadId { get; set; }
+    public CardDispatchStatus DispatchStatus { get; set; } = CardDispatchStatus.Idle;
+    public Guid? ActiveDispatchTurnId { get; set; }
+    public string? LastDispatchSummary { get; set; }
+    public DateTimeOffset? DispatchedAt { get; set; }
+    [Version]
+    public Guid Version { get; set; }
     public string CreatedByKind { get; set; } = "";
     public string CreatedById { get; set; } = "";
     public string CreatedByName { get; set; } = "";

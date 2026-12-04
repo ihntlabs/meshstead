@@ -47,12 +47,15 @@ internal static class McpJsonRpc
         return new McpToolSpec(remoteName, toolName, desc, schemaJson, effect, readOnlyHint, destructiveHint);
     }
 
-    public static string ExtractContentText(JsonElement result)
+    public static string ExtractContentText(JsonElement result) => ExtractContent(result).Text;
+
+    public static (string Text, IReadOnlyList<McpImageContent> Images) ExtractContent(JsonElement result)
     {
         if (!result.TryGetProperty("content", out var content) || content.ValueKind != JsonValueKind.Array)
-            return result.GetRawText();
+            return (result.GetRawText(), []);
 
         var parts = new List<string>();
+        var images = new List<McpImageContent>();
         foreach (var item in content.EnumerateArray())
         {
             if (item.ValueKind != JsonValueKind.Object) continue;
@@ -60,7 +63,19 @@ internal static class McpJsonRpc
             if (type == "text" && item.TryGetProperty("text", out var txt) && txt.ValueKind == JsonValueKind.String)
                 parts.Add(txt.GetString() ?? "");
             else if (type == "image")
-                parts.Add($"[image: {(item.TryGetProperty("mimeType", out var mime) && mime.ValueKind == JsonValueKind.String ? mime.GetString() : "binary")}]");
+            {
+                var mime = item.TryGetProperty("mimeType", out var mimeProp) && mimeProp.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrWhiteSpace(mimeProp.GetString())
+                    ? mimeProp.GetString()!
+                    : "image/png";
+                if (item.TryGetProperty("data", out var dataProp) && dataProp.ValueKind == JsonValueKind.String)
+                {
+                    var data = dataProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(data))
+                        images.Add(new McpImageContent(mime, data));
+                }
+                parts.Add($"[image: {mime}]");
+            }
             else if (type == "resource" && item.TryGetProperty("resource", out var res) && res.ValueKind == JsonValueKind.Object)
             {
                 if (res.TryGetProperty("text", out var rtxt) && rtxt.ValueKind == JsonValueKind.String)
@@ -71,7 +86,7 @@ internal static class McpJsonRpc
             else
                 parts.Add(item.GetRawText());
         }
-        return parts.Count > 0 ? string.Join("\n", parts) : "(empty MCP result)";
+        return (parts.Count > 0 ? string.Join("\n", parts) : "(empty MCP result)", images);
     }
 
     public static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];

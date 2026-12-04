@@ -35,6 +35,7 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
 {
     public const string DefaultServerSlug = "playwright";
     private const string RunCodeTool = "browser_run_code";
+    private const string RunCodeUnsafeTool = "browser_run_code_unsafe";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -114,6 +115,7 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
     {
         if (server.Tools.Count == 0) return RunCodeTool;
         if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeTool, StringComparison.Ordinal))) return RunCodeTool;
+        if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeUnsafeTool, StringComparison.Ordinal))) return RunCodeUnsafeTool;
         return null;
     }
 

@@ -9,7 +9,9 @@ namespace Meshstead.Tools.Mcp;
 
 public sealed record McpSyncResult(IReadOnlyList<McpToolSpec> Tools);
 
-public sealed record McpCallResult(bool IsError, string Content);
+public sealed record McpImageContent(string MimeType, string Base64Data);
+
+public sealed record McpCallResult(bool IsError, string Content, IReadOnlyList<McpImageContent>? Images = null);
 
 public sealed class McpClientException(string message) : Exception(message);
 
@@ -115,8 +117,8 @@ public sealed class McpHttpClient(IConnectionTransport transport) : IMcpClient
         var isError = rpc.Result.TryGetProperty("isError", out var errProp)
             && errProp.ValueKind == JsonValueKind.True;
 
-        var contentText = McpJsonRpc.ExtractContentText(rpc.Result);
-        return new McpCallResult(isError, contentText);
+        var (contentText, images) = McpJsonRpc.ExtractContent(rpc.Result);
+        return new McpCallResult(isError, contentText, images.Count > 0 ? images : null);
     }
 
     private HttpClient CreateClient(IReadOnlyList<ApprovedDestination> destinations) =>

@@ -87,4 +87,28 @@ public class BoardModelsTests
 
         card.AuditTrail.Select(a => a.Action).ShouldBe(["updated", "assigned", "moved", "moved", "commented"]);
     }
+
+    [Fact]
+    public void apply_settings_validates_bounds_and_normalizes_agents()
+    {
+        var now = new DateTimeOffset(2026, 12, 4, 4, 0, 0, TimeSpan.Zero);
+        var board = new WorkBoard { Id = Guid.NewGuid(), OrgId = Guid.NewGuid(), Name = "Ops" };
+
+        board.AutoDispatch.ShouldBeTrue();
+        board.MaxConcurrentDispatches.ShouldBe(2);
+        board.MaxHandoffsPerCard.ShouldBe(6);
+
+        BoardStore.ApplySettings(board, false, "  qa  ", " ", 0, 6, true, now).ShouldNotBeNull().ShouldContain("between 1 and 10");
+        BoardStore.ApplySettings(board, false, "  qa  ", " ", 2, 0, true, now).ShouldNotBeNull().ShouldContain("between 1 and 20");
+        BoardStore.ApplySettings(board, false, "  qa  ", " ", 2, 21, true, now).ShouldNotBeNull().ShouldContain("between 1 and 20");
+
+        BoardStore.ApplySettings(board, false, "  qa  ", "   ", 4, 8, true, now).ShouldBeNull();
+        board.AutoDispatch.ShouldBeFalse();
+        board.ReviewerAgentId.ShouldBe("qa");
+        board.CoordinatorAgentId.ShouldBeNull();
+        board.MaxConcurrentDispatches.ShouldBe(4);
+        board.MaxHandoffsPerCard.ShouldBe(8);
+        board.DenyAndCarryOn.ShouldBeTrue();
+        board.UpdatedAt.ShouldBe(now);
+    }
 }

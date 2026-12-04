@@ -38,6 +38,7 @@ public static class ListBoardsEndpoint
                 b.RoomId,
                 counts,
                 bCards.Count,
+                BoardWorkflowSettingsView.Of(b),
                 b.CreatedAt,
                 b.UpdatedAt);
         }).ToList();

@@ -68,6 +68,7 @@ public class StoredEnumTests
     [InlineData(InitiatorKind.Job, 2)]
     [InlineData(InitiatorKind.Process, 3)]
     [InlineData(InitiatorKind.Subagent, 4)]
+    [InlineData(InitiatorKind.BoardCard, 5)]
     public void initiator_kind_numbers_never_change(InitiatorKind value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
@@ -219,6 +220,14 @@ public class StoredEnumTests
     [InlineData(AssigneeKind.Agent, 0)]
     [InlineData(AssigneeKind.Person, 1)]
     public void assignee_kind_numbers_never_change(AssigneeKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(CardDispatchStatus.Idle, 0)]
+    [InlineData(CardDispatchStatus.Queued, 1)]
+    [InlineData(CardDispatchStatus.Running, 2)]
+    [InlineData(CardDispatchStatus.WaitingApproval, 3)]
+    [InlineData(CardDispatchStatus.Failed, 4)]
+    public void card_dispatch_status_numbers_never_change(CardDispatchStatus value, int stored) => ((int)value).ShouldBe(stored);
 
     [Theory]
     [InlineData(AttachmentKind.Image, 0)] // ChatAttachment, MessagePosted, MessageRecord

@@ -509,6 +509,31 @@ public sealed class BoardStore(IDocumentSession session, IOrgSnapshotSource snap
             card.RecordAudit("assigned", actor, $"Assigned to {assignee.DisplayName} ({assignee.Kind.ToString().ToLowerInvariant()})", now);
     }
 
+    public static string? ApplySettings(
+        WorkBoard board,
+        bool autoDispatch,
+        string? reviewerAgentId,
+        string? coordinatorAgentId,
+        int maxConcurrentDispatches,
+        int maxHandoffsPerCard,
+        bool denyAndCarryOn,
+        DateTimeOffset now)
+    {
+        if (maxConcurrentDispatches is < 1 or > 10)
+            return "Max concurrent dispatches must be between 1 and 10.";
+        if (maxHandoffsPerCard is < 1 or > 20)
+            return "Max handoffs per card must be between 1 and 20.";
+
+        board.AutoDispatch = autoDispatch;
+        board.ReviewerAgentId = string.IsNullOrWhiteSpace(reviewerAgentId) ? null : reviewerAgentId.Trim();
+        board.CoordinatorAgentId = string.IsNullOrWhiteSpace(coordinatorAgentId) ? null : coordinatorAgentId.Trim();
+        board.MaxConcurrentDispatches = maxConcurrentDispatches;
+        board.MaxHandoffsPerCard = maxHandoffsPerCard;
+        board.DenyAndCarryOn = denyAndCarryOn;
+        board.UpdatedAt = now;
+        return null;
+    }
+
     public static string? ApplyComment(WorkCard card, string body, CardActor actor, DateTimeOffset now)
     {
         var trimmed = body.Trim();
