@@ -132,9 +132,34 @@ export type ToolStartedEvent = { threadId: string; turnId: string; callId: strin
 export type ToolFinishedEvent = { threadId: string; turnId: string; callId: string; outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied' }
 export type TurnResetEvent = { turnId: string }
 
+export type VaultRequestStatus = 'pending' | 'submitted' | 'cancelled'
+export type VaultFieldName = 'username' | 'password' | 'token'
+export type VaultSubmitPayload = { username?: string; password?: string; token?: string }
+
+export type VaultRequest = {
+  id: string
+  threadId: string
+  turnId: string
+  agent: string
+  targetPersonId: string
+  targetPersonName: string
+  serviceName: string
+  description: string | null
+  allowedOrigins: string[]
+  fields: VaultFieldName[]
+  secretName: string
+  status: VaultRequestStatus
+  canSubmit: boolean
+  canCancel: boolean
+  createdAt: string
+  submittedAt: string | null
+  cancelledAt: string | null
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
+  | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }

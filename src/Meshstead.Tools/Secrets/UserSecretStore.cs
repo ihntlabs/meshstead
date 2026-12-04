@@ -59,6 +59,36 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         DateTimeOffset now,
         CancellationToken ct)
     {
+        await using var session = store.LightweightSession();
+        var next = await SaveInSessionAsync(session, org, owner, name, kind, description, username, value, publicKey, now, ct);
+        try
+        {
+            await session.SaveChangesAsync(ct);
+        }
+        catch (Exception e) when (StoreRaces.IsUniqueViolationOn(e, UniqueIndex))
+        {
+            throw new UserSecretRaceException(e);
+        }
+        return next;
+    }
+
+    /// <summary>
+    /// Validates, seals, and stages a <see cref="UserSecret"/> and its <see cref="SecretBlob"/> onto the caller-owned
+    /// <paramref name="session"/> without committing, so enclosing endpoints can share a single Marten transaction.
+    /// </summary>
+    public async Task<UserSecret> SaveInSessionAsync(
+        IDocumentSession session,
+        OrgId org,
+        PersonId owner,
+        string name,
+        UserSecretKind kind,
+        string description,
+        string? username,
+        string? value,
+        string? publicKey,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
             throw new ArgumentException(nameError, nameof(name));
@@ -72,7 +102,6 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         if (kind == UserSecretKind.Login && string.IsNullOrEmpty(user))
             throw new ArgumentException("A username is required for login credentials.", nameof(username));
 
-        await using var session = store.LightweightSession();
         var existing = await session.Query<UserSecret>()
             .Where(s => s.OrgId == org.Value && s.Owner == owner.Value && s.Name == normalized)
             .SingleOrDefaultAsync(ct);
@@ -154,14 +183,6 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         }
         session.Insert(blob);
         session.Insert(next);
-        try
-        {
-            await session.SaveChangesAsync(ct);
-        }
-        catch (Exception e) when (StoreRaces.IsUniqueViolationOn(e, UniqueIndex))
-        {
-            throw new UserSecretRaceException(e);
-        }
         return next;
     }
 

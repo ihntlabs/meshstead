@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -119,3 +119,10 @@ export const shareExcerpt = (
   threadId: string,
   body: { targetRoomId: string; targetThreadId?: string | null; title?: string; excerpt?: string },
 ) => api<ShareExcerptResult>(`/api/threads/${threadId}/share`, { method: 'POST', body })
+
+export const listVaultRequests = (threadId: string) =>
+  api<VaultRequest[]>(`/api/threads/${threadId}/vault-requests`)
+export const submitVaultRequest = (id: string, body: VaultSubmitPayload) =>
+  api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/submit`, { method: 'POST', body })
+export const cancelVaultRequest = (id: string) =>
+  api<VaultRequest>(`/api/vault-requests/${encodeURIComponent(id)}/cancel`, { method: 'POST' })

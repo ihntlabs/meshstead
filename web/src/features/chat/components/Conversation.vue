@@ -22,9 +22,10 @@ import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
+import VaultRequestCard from './VaultRequestCard.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-import type { ComposerAttachment, PreviewTarget } from '../types'
+import type { ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
@@ -51,6 +52,8 @@ const slashCommands = computed<SlashCommand[]>(() => {
 })
 
 const rows = computed(() => groupTimeline(chat.timeline))
+
+const onVaultSubmit = (id: string, payload: VaultSubmitPayload) => chat.submitVaultRequest(id, payload)
 
 const sharingMessageIds = ref<string[] | null>(null)
 const canShareFromPrivate = computed(
@@ -230,6 +233,15 @@ watch(
                 @approve-always="chat.approve(row.item.approval, 'always')"
                 @deny="chat.deny(row.item.approval)"
                 @send-away="sendAwayWithNotice(row.item.approval.agent)"
+              />
+              <VaultRequestCard
+                v-else-if="row.item.kind === 'vault'"
+                :vault-request="row.item.vaultRequest"
+                :agent-name="chat.agentName(row.item.vaultRequest.agent)"
+                :busy="chat.isVaultPending(row.item.vaultRequest.id)"
+                :error="chat.vaultError(row.item.vaultRequest.id)"
+                @submit="onVaultSubmit(row.item.vaultRequest.id, $event)"
+                @cancel="chat.cancelVaultRequest(row.item.vaultRequest.id)"
               />
               <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />

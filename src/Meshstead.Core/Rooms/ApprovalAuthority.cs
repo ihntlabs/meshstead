@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using Meshstead.Orgs;
+using Meshstead.Vault;
 
 namespace Meshstead.Rooms;
 
@@ -104,4 +105,30 @@ public static class ApprovalAuthority
         && Scope.TryParse(approval.Target, out var target)
         && target == Scope.Person(holder)
         && For(holder, approval, threadRoom, org).Approve;
+
+    /// <summary>
+    /// Whether <paramref name="viewer"/> may see an inline vault request card: they are currently in
+    /// <paramref name="threadRoom"/> of the request's org and were in the request's audience (or are its target person).
+    /// </summary>
+    public static bool CanSeeVaultRequest(PersonId viewer, VaultRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.OrgId != org.Id.Value || request.RoomId != threadRoom.Value) return false;
+        if (!org.RoomMembers.TryGetValue(threadRoom, out var members) || !members.Contains(viewer)) return false;
+        return request.Audience.Count == 0
+            ? viewer.Value == request.TargetPersonId
+            : request.Audience.Contains(viewer.Value);
+    }
+
+    /// <summary>
+    /// What <paramref name="viewer"/> may do with an inline vault request card: only the target person may submit
+    /// credentials into their own vault (<see cref="ScopeKind.Person"/>); the target person or an org admin in the room may cancel.
+    /// </summary>
+    public static (bool Submit, bool Cancel) ForVaultRequest(PersonId viewer, VaultRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (!CanSeeVaultRequest(viewer, request, threadRoom, org)) return (false, false);
+        var target = Scope.Person(new PersonId(request.TargetPersonId));
+        var isTarget = target == Scope.Person(viewer);
+        var isAdmin = org.People.TryGetValue(viewer, out var role) && role == OrgRole.Admin;
+        return (isTarget, isTarget || isAdmin);
+    }
 }
