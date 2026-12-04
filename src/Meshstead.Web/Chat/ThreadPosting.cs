@@ -131,6 +131,6 @@ public static class ThreadPosting
         if (decision.Ended.Count > 0 || decision.Engage.Count > 0)
             cascade.Add(new EngagementChanged(threadId));
 
-        return new ThreadPostResult(ThreadPostStatus.Posted, posted.MessageId, cascade, decision.Turns.Count);
+        return (posted.MessageId, cascade, decision.Turns.Count);
     }
 }

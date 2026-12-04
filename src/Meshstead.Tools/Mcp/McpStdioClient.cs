@@ -1106,7 +1106,7 @@ if __name__ == "__main__":
             var acquired = false;
             try
             {
-                using var bound = new CancellationTokenSource(ShutdownRpcTimeout, _time);
+                using var bound = new CancellationTokenSource(ShutdownRpcTimeout);
                 await slot.Gate.WaitAsync(bound.Token);
                 acquired = true;
                 try
@@ -1320,7 +1320,7 @@ if __name__ == "__main__":
 
     private async Task ShutdownSessionAsync(LiveSession session, McpSecretScrubber scrubber, CancellationToken ct)
     {
-        using var bound = new CancellationTokenSource(ShutdownRpcTimeout, _time);
+        using var bound = new CancellationTokenSource(ShutdownRpcTimeout);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
         var rpcShutdownOk = false;
 

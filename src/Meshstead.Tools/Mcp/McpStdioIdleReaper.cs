@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -8,14 +9,14 @@ namespace Meshstead.Tools.Mcp;
 /// Periodically reaps idle persistent stdio MCP sessions and cleanly shuts down all active MCP process groups when the host stops.
 /// </summary>
 internal sealed class McpStdioIdleReaper(
-    IMcpStdioClient client,
+    IServiceProvider services,
     IOptions<McpStdioOptions> options,
     TimeProvider time,
     ILogger<McpStdioIdleReaper> log) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        if (client is not McpStdioClient stdioClient)
+        if (services.GetService<IMcpStdioClient>() is not McpStdioClient stdioClient)
             return;
 
         var interval = options.Value.ReaperInterval > TimeSpan.Zero
@@ -45,7 +46,7 @@ internal sealed class McpStdioIdleReaper(
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         await base.StopAsync(cancellationToken);
-        if (client is McpStdioClient stdioClient)
+        if (services.GetService<IMcpStdioClient>() is McpStdioClient stdioClient)
             await stdioClient.DisposeAsync();
     }
 }
