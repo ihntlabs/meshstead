@@ -50,8 +50,10 @@ public static class ToolsServices
             sp.GetServices<RegisteredPlugin>(),
             sp.GetServices<ITool>(),
             sp.GetServices<IConnectionKind>()));
+        services.AddOptions<McpStdioOptions>().BindConfiguration(McpStdioOptions.Section);
         services.TryAddSingleton<IMcpClient, McpHttpClient>();
         services.TryAddSingleton<IMcpStdioClient, McpStdioClient>();
+        services.AddHostedService<McpStdioIdleReaper>();
         services.TryAddSingleton<IMcpRegistryClient, McpRegistryClient>();
         services.AddScoped<McpServerStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, McpServerKnownSecrets>();
