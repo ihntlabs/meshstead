@@ -21,6 +21,7 @@ public sealed partial class MessageRecordProjection : EventProjection
         InReplyTo = e.Data.InReplyTo,
         Job = e.Data.Job,
         Process = e.Data.Process,
+        Subagent = e.Data.Subagent,
         Version = e.Version,
         OffRecord = e.Data.OffRecord,
         Fallback = e.Data.Fallback,

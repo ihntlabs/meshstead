@@ -28,6 +28,7 @@ public sealed class AuthorNames(Dictionary<Guid, string> people, Dictionary<stri
         // From the name the job's message was posted with, so an old post keeps its name after the job is gone.
         AuthorKind.Job => JobPosts.Label(r.Job),
         AuthorKind.Process => ProcessPosts.Label(r.Process),
+        AuthorKind.Subagent => SubagentPosts.Label(r.Subagent),
         _ => "Someone",
     };
 }

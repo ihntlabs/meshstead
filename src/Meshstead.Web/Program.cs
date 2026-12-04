@@ -90,6 +90,8 @@ builder.Services.AddScoped<IConversationReader, MartenConversationReader>();
 var turnSettings = TurnConfiguration.Read(builder.Configuration);
 var turnTimeoutSeconds = (int)turnSettings.Timeout.TotalSeconds;
 builder.Services.AddSingleton(turnSettings);
+var subagentSettings = TurnConfiguration.ReadSubagents(builder.Configuration);
+builder.Services.AddSingleton(subagentSettings);
 builder.Services.AddSingleton(TurnConfiguration.ReadReviews(builder.Configuration));
 builder.Services.AddSingleton(TurnConfiguration.ReadMemoryLearning(builder.Configuration));
 builder.Services.AddSingleton<TurnWriter>();
@@ -365,6 +367,20 @@ builder.Services.AddMarten(sp =>
         // of two runs that open or close one outage only one posts its notice.
         opts.Schema.For<JobOutage>().Index(o => o.Owner).UseOptimisticConcurrency(true);
         opts.Schema.For<BackgroundProcessWatch>().Index(w => w.ThreadId).UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Subagents.SubagentRun>()
+            .Index(r => r.ParentThreadId)
+            .Index(r => r.ParentTurnId)
+            .Index(r => r.ParentSubagentRunId)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkBoard>()
+            .Index(b => b.OrgId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Boards.BoardStore.UniqueBoardIndex, b => b.OrgId, b => b.Scope, b => b.LiveNameKey)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Boards.WorkCard>()
+            .Index(c => c.OrgId)
+            .Index(c => c.BoardId)
+            .Index(c => new { c.BoardId, c.Column })
+            .UseOptimisticConcurrency(true);
 
         // A person's standing rules ("always allow"): one stream each, found by id (StandingApprovals.IdFor), listed by owner.
         opts.Schema.For<StandingApprovalRule>().Index(r => r.Owner).Index(r => r.OrgId)
@@ -468,6 +484,10 @@ builder.Host.UseWolverine(opts =>
     // Measuring a turn's files is a sandbox call too, and must not hold up its thread's partition.
     opts.PublishMessage<SettleCheckpoint>().ToLocalQueue("tools");
     opts.PublishMessage<CheckBackgroundProcess>().ToLocalQueue("tools");
+    opts.PublishMessage<StartSubagentRun>().ToLocalQueue("subagents");
+    opts.PublishMessage<RunSubagentStep>().ToLocalQueue("subagents");
+    opts.LocalQueue("subagents").UseDurableInbox().MaximumParallelMessages(8);
+    opts.Policies.Add(new StepTimeoutPolicy((int)(subagentSettings.Timeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunSubagentStep)));
     // A skills review is a few model calls long: its own queue, two at a time, so it holds up no chat and no tool.
     opts.PublishMessage<ReviewSkills>().ToLocalQueue(SkillReviewSettings.Queue);
     opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
@@ -630,6 +650,14 @@ app.Use(async (context, next) =>
             context.Request.Method, context.Request.Path);
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "An MCP server with this slug was saved at the same moment.")
+            .ExecuteAsync(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Boards.BoardStore.UniqueBoardIndex))
+    {
+        app.Logger.LogInformation("Two writes raced for a work board name; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A board with this name was created at the same moment.")
             .ExecuteAsync(context);
     }
 });

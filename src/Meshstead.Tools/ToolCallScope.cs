@@ -29,6 +29,14 @@ public sealed class ToolCallScope
     /// <c>ExecuteTool.MaxResultChars</c>); 0 until the handler sets it. A tool that pages (<c>artifact_read</c>) keeps a page inside it.
     /// </summary>
     public int MaxResultChars;
+    /// <summary>Current subagent delegation depth (0 for a root conversation turn).</summary>
+    public int DelegationDepth;
+    /// <summary>When executing inside an isolated subagent run, that run's id; null for a root turn.</summary>
+    public Guid? ParentSubagentRunId;
+    /// <summary>When executing inside a subagent run, the intersected toolset offered to that subagent.</summary>
+    public IReadOnlyCollection<string>? EffectiveTools;
+    /// <summary>Set by <c>delegate_task</c> when it spawns a child run during a subagent step.</summary>
+    public Guid? LastSpawnedSubagentRunId;
     /// <summary>
     /// The call's turn, as the handler rebuilt it from the message: whose connection a tool reaches (<c>ConnectionAccess</c>) is read from
     /// here, never from anything the tool says. Null until the handler sets it, and then no connection is reached. Set once: the

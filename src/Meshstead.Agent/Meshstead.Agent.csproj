@@ -7,6 +7,7 @@
     <ProjectReference Include="..\Meshstead.Messages\Meshstead.Messages.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Core.Tests" />
     <InternalsVisibleTo Include="Meshstead.Web.Tests" />
   </ItemGroup>
   <ItemGroup>

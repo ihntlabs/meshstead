@@ -1,8 +1,12 @@
 using Meshstead.Agents;
+using Meshstead.Boards;
 using Meshstead.Connections;
 using Meshstead.MailCalendar;
 using Meshstead.Plugins;
+using Meshstead.Subagents;
+using Meshstead.Tools.Boards;
 using Meshstead.Tools.Mcp;
+using Meshstead.Tools.Subagents;
 using Meshstead.Turns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -200,6 +204,19 @@ public static class ToolsServices
         services.AddSingleton<ITool, CalendarListEventsTool>();
         services.AddSingleton<ITool, CalendarCreateEventTool>();
         services.AddSingleton<ITool, CalendarUpdateEventTool>();
+
+        // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
+        services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
+        services.AddSingleton<ITool, DelegateTaskTool>();
+
+        // Kanban work boards & cards (Phase 4b).
+        services.AddScoped<BoardStore>();
+        services.AddSingleton<ITool, BoardListTool>();
+        services.AddSingleton<ITool, CardCreateTool>();
+        services.AddSingleton<ITool, CardUpdateTool>();
+        services.AddSingleton<ITool, CardMoveTool>();
+        services.AddSingleton<ITool, CardAssignTool>();
+        services.AddSingleton<ITool, CardCommentTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();

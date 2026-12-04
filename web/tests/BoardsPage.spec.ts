@@ -1,0 +1,257 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory } from 'vue-router'
+import { createAppRouter } from '@/app/router'
+import { useSession } from '@/features/auth/store'
+import BoardsPage from '@/features/boards/pages/BoardsPage.vue'
+import type { BoardDetail, BoardListResponse, WorkCard } from '@/features/boards/types'
+import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
+}))
+
+const boardId = '11111111-1111-1111-1111-111111111111'
+const cardId = '22222222-2222-2222-2222-222222222222'
+
+function sampleCard(overrides: Partial<WorkCard> = {}): WorkCard {
+  return {
+    id: cardId,
+    boardId,
+    number: 1,
+    title: 'Implement Kanban board',
+    description: 'Full stack board with audit trail',
+    column: 'InProgress',
+    position: 0,
+    priority: 'High',
+    labels: ['wave-3', 'backend'],
+    acceptanceCriteria: [
+      { id: '33333333-3333-3333-3333-333333333333', text: 'Unit tests pass', checked: true },
+      { id: '44444444-4444-4444-4444-444444444444', text: 'QA verified', checked: false },
+    ],
+    assignee: { kind: 'Agent', id: 'coder', displayName: 'Coder' },
+    blockedReason: null,
+    linkedThreadId: null,
+    createdByKind: 'Agent',
+    createdById: 'jules',
+    createdByName: 'Jules',
+    createdAt: '2026-12-03T20:00:00Z',
+    updatedAt: '2026-12-03T20:05:00Z',
+    comments: [
+      {
+        id: '55555555-5555-5555-5555-555555555555',
+        authorKind: 'Agent',
+        authorId: 'jules',
+        authorName: 'Jules',
+        body: 'Assigned to Coder',
+        createdAt: '2026-12-03T20:01:00Z',
+      },
+    ],
+    auditTrail: [
+      {
+        id: '66666666-6666-6666-6666-666666666666',
+        action: 'created',
+        actorKind: 'Agent',
+        actorId: 'jules',
+        actorName: 'Jules',
+        summary: 'Created #1 in InProgress',
+        at: '2026-12-03T20:00:00Z',
+      },
+    ],
+    ...overrides,
+  }
+}
+
+type DynamicRoute = Route | (() => Route)
+
+const mountedWrappers: Array<{ unmount: () => void }> = []
+
+async function mountBoards(routes: Record<string, DynamicRoute>) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  const session = useSession(pinia)
+  session.me = { personId: 'p1', displayName: 'Jeff', role: 'Admin', orgName: 'Workshop' }
+
+  const allRoutes: Record<string, DynamicRoute> = {
+    'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+    'GET /api/me': { status: 200, body: session.me },
+    'GET /api/rooms': { status: 200, body: [] },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [] },
+    ...routes,
+  }
+  const { fetchMock } = stubApi({})
+  fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(typeof input === 'string' ? input : input.toString(), 'http://localhost')
+    const key = `${(init?.method ?? 'GET').toUpperCase()} ${url.pathname}`
+    const entry = allRoutes[key]
+    if (!entry) throw new Error(`unexpected fetch: ${key}`)
+    const route = typeof entry === 'function' ? entry() : entry
+    return new Response(route.body === undefined ? null : JSON.stringify(route.body), {
+      status: route.status,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  })
+
+  const router = createAppRouter(createMemoryHistory())
+  await router.push('/boards')
+  const wrapper = mount(BoardsPage, {
+    global: {
+      plugins: [pinia, router, queryPlugin(testQueryClient())],
+      stubs: { AppSidebar: { template: '<div />' } },
+    },
+    attachTo: document.body,
+  })
+  mountedWrappers.push(wrapper)
+  await flush()
+  await flush()
+  return { wrapper, router }
+}
+
+describe('BoardsPage', () => {
+  afterEach(() => {
+    while (mountedWrappers.length > 0) {
+      mountedWrappers.pop()?.unmount()
+    }
+    vi.unstubAllGlobals()
+    document.body.innerHTML = ''
+  })
+
+  it('shows empty state when no boards exist', async () => {
+    const empty: BoardListResponse = { boards: [], assignees: [], sharedRooms: [] }
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: empty },
+    })
+
+    expect(wrapper.find('[data-boards-empty]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('No boards yet')
+  })
+
+  it('renders all six Kanban columns and places cards accurately', async () => {
+    const list: BoardListResponse = {
+      boards: [
+        {
+          id: boardId,
+          name: 'Engineering',
+          description: 'Main sprint board',
+          scope: 'org:o1',
+          roomId: null,
+          columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+          totalCards: 1,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      ],
+      assignees: [
+        { kind: 'Agent', id: 'coder', displayName: 'Coder' },
+        { kind: 'Person', id: 'p1', displayName: 'Jeff' },
+      ],
+      sharedRooms: [],
+    }
+    const detail: BoardDetail = {
+      id: boardId,
+      name: 'Engineering',
+      description: 'Main sprint board',
+      scope: 'org:o1',
+      roomId: null,
+      cards: [sampleCard()],
+      assignees: list.assignees,
+      createdAt: '2026-12-03T20:00:00Z',
+      updatedAt: '2026-12-03T20:05:00Z',
+    }
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: list },
+      [`GET /api/boards/${boardId}`]: { status: 200, body: detail },
+    })
+
+    for (const col of ['Backlog', 'Ready', 'InProgress', 'InReview', 'Blocked', 'Done']) {
+      expect(wrapper.find(`[data-board-column="${col}"]`).exists()).toBe(true)
+    }
+
+    const inProgress = wrapper.get('[data-board-column="InProgress"]')
+    expect(inProgress.text()).toContain('#1')
+    expect(inProgress.text()).toContain('Implement Kanban board')
+    expect(inProgress.text()).toContain('Coder')
+    expect(inProgress.text()).toContain('1/2')
+  })
+
+  it('opens card details, posts a comment, and shows audit trail', async () => {
+    const card = sampleCard()
+    const updatedCard = sampleCard({
+      comments: [
+        ...card.comments,
+        {
+          id: '77777777-7777-7777-7777-777777777777',
+          authorKind: 'Person',
+          authorId: 'p1',
+          authorName: 'Jeff',
+          body: 'Looks solid!',
+          createdAt: '2026-12-03T20:10:00Z',
+        },
+      ],
+    })
+    const list: BoardListResponse = {
+      boards: [
+        {
+          id: boardId,
+          name: 'Engineering',
+          description: '',
+          scope: 'org:o1',
+          roomId: null,
+          columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+          totalCards: 1,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      ],
+      assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+      sharedRooms: [],
+    }
+    let currentCard = card
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': { status: 200, body: list },
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: '',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [currentCard],
+          assignees: list.assignees,
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      }),
+      [`POST /api/boards/${boardId}/cards/${cardId}/comments`]: () => {
+        currentCard = updatedCard
+        return { status: 200, body: updatedCard }
+      },
+    })
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+
+    const commentInput = document.body.querySelector('[data-comment-input]') as HTMLTextAreaElement
+    expect(commentInput).not.toBeNull()
+    commentInput.value = 'Looks solid!'
+    commentInput.dispatchEvent(new Event('input'))
+    await flush()
+
+    const commentForm = commentInput.closest('form')!
+    commentForm.dispatchEvent(new Event('submit'))
+    await flush()
+    await flush()
+
+    expect(document.body.textContent).toContain('Looks solid!')
+
+    const auditTab = document.body.querySelector('[data-audit-tab]') as HTMLButtonElement
+    auditTab.click()
+    await flush()
+    expect(document.body.querySelector('[data-audit-list]')?.textContent).toContain('Created #1 in InProgress')
+  })
+})

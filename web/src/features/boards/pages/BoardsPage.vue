@@ -1,0 +1,231 @@
+<script setup lang="ts">
+import { Kanban, Plus, Search, Trash2 } from '@lucide/vue'
+import { computed, shallowRef } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import AppShell from '@/app/AppShell.vue'
+import NavButton from '@/app/NavButton.vue'
+import { Button } from '@/shared/ui/button'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Input } from '@/shared/ui/input'
+import { Skeleton } from '@/shared/ui/skeleton'
+import BoardColumn from '../components/BoardColumn.vue'
+import CardDetailDialog from '../components/CardDetailDialog.vue'
+import CreateBoardDialog from '../components/CreateBoardDialog.vue'
+import CreateCardDialog from '../components/CreateCardDialog.vue'
+import { useBoards } from '../composables/useBoards'
+import { CARD_COLUMNS, CARD_PRIORITIES, type CardColumn, type CreateBoardInput, type CreateCardInput, type WorkCard } from '../types'
+
+const route = useRoute()
+const router = useRouter()
+const routeBoardId = computed(() => (typeof route.params.boardId === 'string' ? route.params.boardId : undefined))
+
+const {
+  boards,
+  assignees,
+  sharedRooms,
+  selectedBoardId,
+  boardsQuery,
+  detailQuery,
+  searchQuery,
+  assigneeFilter,
+  priorityFilter,
+  cardsByColumn,
+  busy,
+  errorMessage,
+  createBoardMutation,
+  archiveBoardMutation,
+  createCardMutation,
+  updateCardMutation,
+  moveCardMutation,
+  assignCardMutation,
+  commentCardMutation,
+  deleteCardMutation,
+} = useBoards(routeBoardId)
+
+const activeBoard = computed(() => boards.value.find((b) => b.id === selectedBoardId.value) ?? null)
+const createBoardOpen = shallowRef(false)
+const createCardOpen = shallowRef(false)
+const createCardColumn = shallowRef<CardColumn>('Backlog')
+const selectedCardId = shallowRef<string | null>(null)
+
+const selectedCard = computed<WorkCard | null>(() => {
+  if (!selectedCardId.value) return null
+  return detailQuery.data.value?.cards.find((c) => c.id === selectedCardId.value) ?? null
+})
+
+function selectBoard(boardId: string) {
+  selectedBoardId.value = boardId
+  void router.replace(`/boards/${boardId}`)
+}
+
+function openCreateCard(column: CardColumn) {
+  createCardColumn.value = column
+  createCardOpen.value = true
+}
+
+async function handleCreateBoard(payload: CreateBoardInput) {
+  const { board } = await createBoardMutation.mutateAsync(payload)
+  createBoardOpen.value = false
+  await router.replace(`/boards/${board.id}`)
+}
+
+async function handleArchiveBoard() {
+  if (!activeBoard.value) return
+  await archiveBoardMutation.mutateAsync(activeBoard.value.id)
+  await router.replace('/boards')
+}
+
+async function handleCreateCard(payload: CreateCardInput) {
+  if (!selectedBoardId.value) return
+  await createCardMutation.mutateAsync({ boardId: selectedBoardId.value, input: payload })
+  createCardOpen.value = false
+}
+
+function handleDropCard(cardId: string, column: CardColumn) {
+  if (!selectedBoardId.value) return
+  const current = detailQuery.data.value?.cards.find((c) => c.id === cardId)
+  if (!current || current.column === column) return
+  moveCardMutation.mutate({ boardId: selectedBoardId.value, cardId, input: { column } })
+}
+</script>
+
+<template>
+  <AppShell>
+    <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header class="flex flex-col gap-3 border-b bg-background px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-3 sm:px-6 lg:pt-5">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <NavButton />
+            <div>
+              <h1 class="font-serif text-2xl font-semibold tracking-tight">Work Boards</h1>
+              <p class="text-sm text-muted-foreground">Coordinate tasks across agents and teammates.</p>
+            </div>
+          </div>
+          <div class="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" data-new-board @click="createBoardOpen = true">
+              <Plus class="mr-1.5 size-4" />
+              New board
+            </Button>
+            <Button v-if="activeBoard" type="button" size="sm" data-new-card @click="openCreateCard('Backlog')">
+              <Plus class="mr-1.5 size-4" />
+              New card
+            </Button>
+          </div>
+        </div>
+
+        <div v-if="boards.length" class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Boards">
+            <Button
+              v-for="board in boards"
+              :key="board.id"
+              type="button"
+              size="sm"
+              :variant="board.id === selectedBoardId ? 'secondary' : 'ghost'"
+              @click="selectBoard(board.id)"
+            >
+              {{ board.name }}
+              <span class="ml-1.5 text-xs text-muted-foreground tabular-nums">{{ board.totalCards }}</span>
+            </Button>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative w-44">
+              <Search class="pointer-events-none absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
+              <Input v-model="searchQuery" class="h-9 pl-8 text-sm" placeholder="Filter cards..." />
+            </div>
+            <select v-model="assigneeFilter" aria-label="Filter by assignee" class="h-9 rounded-xl border bg-background px-2.5 text-sm">
+              <option value="all">All assignees</option>
+              <option value="unassigned">Unassigned</option>
+              <option v-for="a in assignees" :key="`${a.kind}:${a.id}`" :value="a.id">
+                {{ a.displayName }}
+              </option>
+            </select>
+            <select v-model="priorityFilter" aria-label="Filter by priority" class="h-9 rounded-xl border bg-background px-2.5 text-sm">
+              <option value="all">All priorities</option>
+              <option v-for="p in CARD_PRIORITIES" :key="p" :value="p">{{ p }}</option>
+            </select>
+            <Button
+              v-if="activeBoard"
+              type="button"
+              variant="ghost"
+              size="icon"
+              class="size-9 text-muted-foreground hover:text-destructive"
+              aria-label="Archive board"
+              :disabled="busy"
+              @click="handleArchiveBoard"
+            >
+              <Trash2 class="size-4" />
+            </Button>
+          </div>
+        </div>
+      </header>
+
+      <p v-if="errorMessage" role="alert" class="mx-6 mt-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-sm font-semibold text-destructive">
+        {{ errorMessage }}
+      </p>
+
+      <div class="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
+        <div v-if="boardsQuery.isPending.value" class="flex gap-4">
+          <Skeleton v-for="n in 4" :key="n" class="h-64 w-72 shrink-0 rounded-2xl" />
+        </div>
+
+        <Empty v-else-if="!boards.length" data-boards-empty class="mx-auto max-w-md rounded-2xl border bg-card py-12 shadow-soft">
+          <EmptyHeader>
+            <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground">
+              <Kanban class="size-5" />
+            </EmptyMedia>
+            <EmptyTitle class="font-serif text-lg font-semibold">No boards yet</EmptyTitle>
+            <EmptyDescription>Create a Kanban board to track work across agents and people, or ask an agent to create cards in chat.</EmptyDescription>
+          </EmptyHeader>
+          <div class="mt-4 flex justify-center">
+            <Button type="button" @click="createBoardOpen = true">
+              <Plus class="mr-1.5 size-4" />
+              Create your first board
+            </Button>
+          </div>
+        </Empty>
+
+        <div v-else class="flex min-h-full items-start gap-4 pb-4">
+          <BoardColumn
+            v-for="col in CARD_COLUMNS"
+            :key="col.id"
+            :column-id="col.id"
+            :label="col.label"
+            :description="col.description"
+            :cards="cardsByColumn[col.id]"
+            @add-card="openCreateCard"
+            @select-card="selectedCardId = $event.id"
+            @drop-card="handleDropCard"
+          />
+        </div>
+      </div>
+
+      <CreateBoardDialog
+        v-model:open="createBoardOpen"
+        :shared-rooms="sharedRooms"
+        :busy="busy"
+        @submit="handleCreateBoard"
+      />
+
+      <CreateCardDialog
+        v-model:open="createCardOpen"
+        :initial-column="createCardColumn"
+        :assignees="assignees"
+        :busy="busy"
+        @submit="handleCreateCard"
+      />
+
+      <CardDetailDialog
+        :card="selectedCard"
+        :assignees="assignees"
+        :busy="busy"
+        @close="selectedCardId = null"
+        @update="(cardId, input) => selectedBoardId && updateCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
+        @move="(cardId, input) => selectedBoardId && moveCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
+        @assign="(cardId, input) => selectedBoardId && assignCardMutation.mutate({ boardId: selectedBoardId, cardId, input })"
+        @comment="(cardId, body) => selectedBoardId && commentCardMutation.mutate({ boardId: selectedBoardId, cardId, body })"
+        @delete="async (cardId) => { if (selectedBoardId) { await deleteCardMutation.mutateAsync({ boardId: selectedBoardId, cardId }); selectedCardId = null } }"
+      />
+    </div>
+  </AppShell>
+</template>

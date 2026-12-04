@@ -249,6 +249,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/threads/{threadId}/turns/{turnId}/stop"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
         ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,
+        // Kanban boards & cards: the fallback policy + BoardAccess visibility checks in LoadAsync.
+        ["GET /api/boards"] = Audience.Member,
+        ["POST /api/boards"] = Audience.Member,
+        ["GET /api/boards/{boardId:guid}"] = Audience.Member,
+        ["DELETE /api/boards/{boardId:guid}"] = Audience.Member,
+        ["POST /api/boards/{boardId:guid}/cards"] = Audience.Member,
+        ["PUT /api/boards/{boardId:guid}/cards/{cardId:guid}"] = Audience.Member,
+        ["DELETE /api/boards/{boardId:guid}/cards/{cardId:guid}"] = Audience.Member,
+        ["POST /api/boards/{boardId:guid}/cards/{cardId:guid}/move"] = Audience.Member,
+        ["PUT /api/boards/{boardId:guid}/cards/{cardId:guid}/assignee"] = Audience.Member,
+        ["POST /api/boards/{boardId:guid}/cards/{cardId:guid}/comments"] = Audience.Member,
         // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
         ["* /hubs/chat"] = Audience.Member,
         ["* /hubs/chat/negotiate"] = Audience.Member,

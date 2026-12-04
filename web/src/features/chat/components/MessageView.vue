@@ -35,8 +35,9 @@ function onProseClick(e: MouseEvent) {
   }
 }
 const isAgent = computed(() => props.message.authorKind === 'Agent')
-/** A scheduled job's message: named by a chip, with no avatar, since no person or agent wrote it. */
+/** A scheduled job, background process, or subagent notice: named by a chip, with no avatar, since no person or chat agent wrote it. */
 const isJob = computed(() => props.message.authorKind === 'Job')
+const isSystemPost = computed(() => props.message.authorKind === 'Job' || props.message.authorKind === 'Process' || props.message.authorKind === 'Subagent')
 /** The time alone: the day is on the line above the run (see groupTimeline). */
 const when = computed(() => clockTime(props.message.at))
 </script>
@@ -44,14 +45,14 @@ const when = computed(() => clockTime(props.message.at))
 <template>
   <article :class="cn('flex gap-2.5', mine && 'flex-row-reverse')" :aria-label="`${message.authorName} said`" :data-grouped="grouped ? '' : undefined">
     <template v-if="!mine">
-      <SpeakerAvatar v-if="!grouped && !isJob" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
+      <SpeakerAvatar v-if="!grouped && !isSystemPost" :name="message.authorName" :agent="isAgent" class="mt-0.5 max-sm:hidden" />
       <!-- A run keeps its column: later messages line up under the first one's bubble. -->
       <span v-else class="w-9 shrink-0 max-sm:hidden" aria-hidden="true" />
     </template>
     <div :class="cn('flex min-w-0 flex-col gap-1', mine ? 'max-w-[88%] items-end' : 'flex-1 items-start gap-1.5 sm:gap-1')">
       <header v-if="!grouped" :class="cn('flex items-center gap-2 px-1 text-sm', mine && 'flex-row-reverse')">
-        <template v-if="!mine && isJob">
-          <span data-scheduled class="rounded-pill border px-2 text-xs leading-5 font-semibold text-muted-foreground">{{ message.authorName }}</span>
+        <template v-if="!mine && isSystemPost">
+          <span :data-scheduled="isJob ? '' : undefined" class="rounded-pill border px-2 text-xs leading-5 font-semibold text-muted-foreground">{{ message.authorName }}</span>
         </template>
         <template v-else-if="!mine">
           <SpeakerAvatar :name="message.authorName" :agent="isAgent" size="sm" class="sm:hidden" />
