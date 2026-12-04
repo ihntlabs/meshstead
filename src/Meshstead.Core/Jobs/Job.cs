@@ -55,6 +55,8 @@ public sealed class Job
     /// </summary>
     public string? Instruction { get; set; }
     public JobCheck? Check { get; set; }
+    /// <summary>Optional mail/calendar arrival or sweep trigger (Phase 4a).</summary>
+    public JobArrivalTrigger? Arrival { get; set; }
 
     public JobState State { get; set; } = JobState.On;
     /// <summary>The person who paused it; null when the system did.</summary>

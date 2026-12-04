@@ -49,7 +49,8 @@ public sealed class JobsListTool : ITool
         instruction = j.Instruction,
         // The check as it is stored, script and all: an update sends it back whole (Task 8b).
         check = j.Check is { } c ? new { fetch = c.Fetch, script = c.Script } : null,
-        schedule = JobTimes.Describe(j.Schedule, j.TimeZone),
+        arrival = j.Arrival is { } a ? new { source = a.Source.ToString().ToLowerInvariant(), mode = a.Mode.ToString().ToLowerInvariant(), account_id = a.AccountId } : null,
+        schedule = JobTimes.Describe(j),
         state = j.State.ToString().ToLowerInvariant(),
         // Only an on job has a next run: a paused one runs again from when it is resumed, and a done one never.
         next_run = j.State == JobState.On && j.NextRunAt is { } next ? JobCard.When(next, j.TimeZone) : null,

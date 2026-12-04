@@ -17,6 +17,10 @@ public static class JobIds
     public static Guid ManualRunId(Job job, DateTimeOffset requestedAt) =>
         Derive($"job-run-manual:{job.Id:N}:{requestedAt.UtcTicks}");
 
+    /// <summary>An arrival-triggered run, keyed by the job and its arrival dedup key.</summary>
+    public static Guid ArrivalRunId(Job job, string arrivalKey) =>
+        Derive($"job-run-arrival:{job.Id:N}:{arrivalKey}");
+
     /// <summary>
     /// The one job a reply may create with no card (friction slice 2, review 1 M4): derived from the turn, so a second no-card create in
     /// the same reply finds it and is carded, and two at once collide on the insert instead of both being stored.

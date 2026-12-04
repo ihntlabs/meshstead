@@ -1,0 +1,59 @@
+using System.Globalization;
+using JasperFx;
+using Marten;
+using Wolverine;
+using Wolverine.ErrorHandling;
+using Wolverine.Marten;
+using Wolverine.Runtime.Handlers;
+
+namespace Meshstead.Jobs;
+
+/// <summary>
+/// Reactive arrival handler (A-frame compound handler): when mail/calendar activity arrives for an account (via webhook/push or
+/// on-demand poll), finds matching idle active jobs and dispatches <see cref="RunJob"/> immediately.
+/// </summary>
+public static class MailCalAccountActivityHandler
+{
+    public static void Configure(HandlerChain chain) =>
+        chain.OnException<ConcurrencyException>().OrInner<ConcurrencyException>().RetryTimes(3);
+
+    public static async Task<IReadOnlyList<Job>> LoadAsync(
+        MailCalAccountActivity activity,
+        IDocumentSession session,
+        CancellationToken ct)
+    {
+        var mine = await JobStore.MineAsync(session, activity.Owner, activity.OrgId, ct);
+        return
+        [
+            .. mine.Where(j =>
+                j.State == JobState.On
+                && j.Run is null
+                && j.Arrival is { } arr
+                && (arr.AccountId is null || arr.AccountId == activity.AccountId)),
+        ];
+    }
+
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) Handle(
+        MailCalAccountActivity activity,
+        IReadOnlyList<Job> matchingJobs,
+        TimeProvider clock)
+    {
+        if (matchingJobs.Count == 0) return ([], []);
+
+        var now = clock.GetUtcNow();
+        var ops = new List<IMartenOp>();
+        var outbox = new OutgoingMessages();
+        var key = activity.ObservedAt.UtcTicks.ToString(CultureInfo.InvariantCulture);
+
+        foreach (var job in matchingJobs)
+        {
+            var runId = JobIds.ArrivalRunId(job, key);
+            job.Run = new JobRun(runId, DueAt: now, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
+            job.NextRunAt = JobTimes.Next(job, now);
+            ops.Add(MartenOps.Update(job));
+            outbox.Add(new RunJob(job.Id, runId));
+        }
+
+        return (ops, outbox);
+    }
+}

@@ -163,9 +163,17 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/me/memories/{id}"] = Audience.InlineGate,
         ["DELETE /api/me/memories/{id}"] = Audience.InlineGate,
         ["PUT /api/me/git/connections/{kind}"] = Audience.Member,
+        // The caller's Mail & Calendar accounts: owner-scoped via MailCalAccountStore; PUT enforces admin gate for unapproved LAN endpoints.
+        ["GET /api/me/mail-calendar"] = Audience.Member,
+        ["PUT /api/me/mail-calendar/{label}"] = Audience.InlineGate,
+        ["DELETE /api/me/mail-calendar/{id}"] = Audience.InlineGate,
+        ["POST /api/me/mail-calendar/{id}/check"] = Audience.InlineGate,
+        ["POST /api/me/mail-calendar/{id}/notify"] = Audience.InlineGate,
 
         // A person's own jobs (JobGate, behind JobStore.OwnedAsync): only the owner's job: another person's, the admin's view of a
         // member's, another org's and a missing one are the same 404.
+        ["POST /api/jobs/arrival"] = Audience.Member,
+        ["PUT /api/jobs/{jobId}/arrival"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/pause"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/resume"] = Audience.InlineGate,
         ["POST /api/jobs/{jobId}/run"] = Audience.InlineGate,
