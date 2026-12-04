@@ -37,6 +37,7 @@ public class MultimodalTests
             ("hello world\n"u8.ToArray(), "text/plain; charset=utf-8", "notes.txt", "text/plain", AttachmentKind.File),
             ("# Heading\n"u8.ToArray(), "text/markdown", "readme.md", "text/markdown", AttachmentKind.File),
             ("{\"ok\":true}"u8.ToArray(), "application/json", "data.json", "application/json", AttachmentKind.File),
+            ("{\"a\":1}\n{\"b\":2}\n"u8.ToArray(), "application/octet-stream", "events.jsonl", "text/plain", AttachmentKind.File),
             ("print('hi')"u8.ToArray(), "application/octet-stream", "script.py", "text/plain", AttachmentKind.File),
         };
 

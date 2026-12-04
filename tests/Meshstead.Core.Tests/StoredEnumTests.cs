@@ -182,4 +182,10 @@ public class StoredEnumTests
     [InlineData(Meshstead.Mcp.McpTransportKind.Http, 0)] // McpServer
     [InlineData(Meshstead.Mcp.McpTransportKind.Stdio, 1)]
     public void mcp_transport_kind_numbers_never_change(Meshstead.Mcp.McpTransportKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(AttachmentKind.Image, 0)] // ChatAttachment, MessagePosted, MessageRecord
+    [InlineData(AttachmentKind.Audio, 1)]
+    [InlineData(AttachmentKind.File, 2)]
+    public void attachment_kind_numbers_never_change(AttachmentKind value, int stored) => ((int)value).ShouldBe(stored);
 }

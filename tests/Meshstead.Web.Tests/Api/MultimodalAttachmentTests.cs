@@ -253,5 +253,60 @@ public class MultimodalAttachmentTests(MeshsteadFixture f) : IAsyncLifetime
             s.IgnoreStatusCode();
         });
         reuse.Status().ShouldBe(400);
+
+        // Claimed/posted attachment can no longer be deleted (404)
+        var deletePosted = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Delete.Url($"/api/threads/{fam.GThread}/attachments/{secondAtt.AttachmentId}");
+            s.IgnoreStatusCode();
+        });
+        deletePosted.Status().ShouldBe(404);
+    }
+
+    [Fact]
+    public async Task failed_post_with_mixed_valid_and_invalid_attachments_does_not_claim_valid_draft()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+
+        using var upload = await UploadAsync(fam.Jeff, fam.GThread, PngBytes, "draft.png", "image/png");
+        upload.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var draft = JsonSerializer.Deserialize<UploadedAttachmentView>(await upload.Content.ReadAsStringAsync(), WebJson)!;
+
+        // Posting [validId, nonexistentId] must return 400 and leave validId unclaimed.
+        var badPost = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { text = "mixed", attachmentIds = new[] { draft.AttachmentId, ArtifactIds.New() } })
+                .ToUrl($"/api/threads/{fam.GThread}/messages");
+            s.IgnoreStatusCode();
+        });
+        badPost.Status().ShouldBe(400);
+
+        await using (var q = f.Query())
+        {
+            var persisted = await q.LoadAsync<ChatAttachment>(draft.AttachmentId);
+            persisted.ShouldNotBeNull();
+            persisted.MessageId.ShouldBeNull();
+        }
+
+        // The unclaimed draft can still be posted cleanly afterward.
+        await f.Host.TrackActivity().Timeout(Wait).ExecuteAndWaitAsync((Func<IMessageContext, Task>)(async _ =>
+        {
+            await f.Host.Scenario(s =>
+            {
+                s.AsPerson(fam.Jeff);
+                s.Post.Json(new { text = "valid now", attachmentIds = new[] { draft.AttachmentId } })
+                    .ToUrl($"/api/threads/{fam.GThread}/messages");
+                s.StatusCodeShouldBe(202);
+            });
+        }));
+
+        await using (var q = f.Query())
+        {
+            var persisted = await q.LoadAsync<ChatAttachment>(draft.AttachmentId);
+            persisted.ShouldNotBeNull();
+            persisted.MessageId.ShouldNotBeNull();
+        }
     }
 }

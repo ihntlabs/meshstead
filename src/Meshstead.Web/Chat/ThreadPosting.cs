@@ -57,14 +57,22 @@ public static class ThreadPosting
             var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
             var loaded = (await session.LoadManyAsync<ChatAttachment>(ct, attachmentIds)).ToDictionary(a => a.Id, StringComparer.Ordinal);
             var actor = new PersonId(caller.Id);
-            messageAttachments = new List<MessageAttachment>(attachmentIds.Count);
+            var resolved = new List<ChatAttachment>(attachmentIds.Count);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var attachmentId in attachmentIds)
             {
-                if (!loaded.TryGetValue(attachmentId, out var attachment)
+                if (!seen.Add(attachmentId)
+                    || !loaded.TryGetValue(attachmentId, out var attachment)
                     || !AttachmentAuthority.CanAttach(actor, attachment, thread, room, org))
                 {
                     return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
                 }
+                resolved.Add(attachment);
+            }
+
+            messageAttachments = new List<MessageAttachment>(resolved.Count);
+            foreach (var attachment in resolved)
+            {
                 attachment.MessageId = messageId;
                 session.Store(attachment);
                 messageAttachments.Add(attachment.ToMessageAttachment());

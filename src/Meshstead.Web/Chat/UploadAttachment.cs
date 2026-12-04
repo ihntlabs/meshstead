@@ -54,7 +54,7 @@ public static class UploadAttachmentEndpoint
     /// </summary>
     // Idiom deviation: streams a multipart file upload via MultipartReader and returns dynamic 201 / 400 / 413 ProblemDetails
     // depending on stream validation while compensating on disk if persistence fails.
-    [DisableRequestSizeLimit]
+    [RequestSizeLimit(ArtifactSettings.MaxFileBytesCeiling + 65_536)]
     [RequestFormLimits(MultipartBodyLengthLimit = ArtifactSettings.MaxFileBytesCeiling + 65_536)]
     [WolverinePost("/api/threads/{threadId}/attachments")]
     public static async Task<IResult> Post(
@@ -85,8 +85,6 @@ public static class UploadAttachmentEndpoint
             {
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var cd) || !cd.IsFileDisposition())
                     continue;
-                if (fileSection is not null)
-                    return TypedResults.Problem(Refusals.BadRequest("Upload one file per request."));
                 fileSection = section;
                 rawFileName = HeaderUtilities.RemoveQuotes(cd.FileNameStar.HasValue ? cd.FileNameStar : cd.FileName).Value;
                 break;

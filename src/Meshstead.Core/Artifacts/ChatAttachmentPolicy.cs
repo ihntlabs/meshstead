@@ -122,7 +122,7 @@ public static class ChatAttachmentPolicy
             canonical = SniffBinary(headSpan, ext);
             if (canonical is null && ext is not null && SafeTextFallbackExtensions.Contains(ext))
             {
-                canonical = ext is "json" or "jsonl" ? "application/json"
+                canonical = ext is "json" ? "application/json"
                     : ext is "md" or "markdown" ? "text/markdown"
                     : ext is "csv" ? "text/csv"
                     : "text/plain";
