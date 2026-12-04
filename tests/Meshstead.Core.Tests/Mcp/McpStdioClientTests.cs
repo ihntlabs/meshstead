@@ -864,4 +864,36 @@ for line in sys.stdin:
         var res = await inFlight;
         res.Content.ShouldBe("done");
     }
+
+    [Fact]
+    public async Task call_tool_uses_workspace_key_override_when_starting_driver()
+    {
+        string? seenWorkspaceKey = null;
+        var sandbox = new StubSandbox((wsKey, _) =>
+        {
+            seenWorkspaceKey = wsKey;
+            return new RunResult(0,
+                McpStdioClient.ResultPrefix + """{"ok":true,"result":{"isError":false,"content":[{"type":"text","text":"navigated"}]}}""",
+                "", RunEnd.Exited, false);
+        });
+
+        await using var client = new McpStdioClient(sandbox, new EgressWindows(new AllowAllPolicies()), Options.Create(new McpStdioOptions()));
+        var org = new OrgId(Guid.NewGuid());
+        var room = new RoomId(Guid.NewGuid());
+        var server = MakeServer(org, "builtin_browser", "/usr/local/bin/meshstead-browser-mcp", []);
+        var customKey = WorkspaceKey.ForRoom(room.Value, "bill");
+
+        var res = await client.CallToolAsync(
+            org,
+            room,
+            server,
+            new Dictionary<string, string>(),
+            "browser_navigate",
+            """{"url":"https://loc.gov"}""",
+            CancellationToken.None,
+            workspaceKeyOverride: customKey);
+
+        res.Content.ShouldBe("navigated");
+        seenWorkspaceKey.ShouldBe(customKey);
+    }
 }

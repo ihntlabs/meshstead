@@ -189,6 +189,10 @@ public sealed class PreviewProxyMiddleware(RequestDelegate next, PreviewUrl prev
             return;
         }
 
+        using var screenWindow = session.Port == ScreenWorkspaceResolver.NoVncPort
+            && context.RequestServices.GetService<EgressWindows>() is { } egress
+            ? await egress.OpenAsync(session.WorkspaceKey, session.Org, session.Room, context.RequestAborted)
+            : null;
         using var downstream = await context.WebSockets.AcceptWebSocketAsync(upstream.SubProtocol);
         await RelayWebSocketsAsync(downstream, upstream, context.RequestAborted);
     }
