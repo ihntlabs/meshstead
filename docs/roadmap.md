@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 62 (`143d3320`, PR #281 — Wolverine `CardWorkflowSaga` autonomous board dispatcher with `Ready` auto-dispatch default, optional `InReview` QA handoff, handoff-cap circuit breaker, 30m stall watchdog, manual dispatch & board settings UI, `McpVaultFillBridge` `browser_run_code_unsafe` fallback, and automatic inline attachment of MCP image/screenshot results in chat; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-8bc900de.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#281 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach).
+- **Live on APPSVR2:** Deploy 63 (`be62f8b0`, PR #282 — Built-in workspace `browser` tool backed by Playwright MCP, automatic `vault_fill` fallback, Xvfb + Openbox + x11vnc + noVNC live desktop in container & microVM `root.img`, `POST/DELETE /api/threads/{threadId}/screen`, and collapsible live Agent Screen drawer with View-only / Take control toggle; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-143d3320.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#282 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
 
 ## Product Direction & Architectural Principles
 
