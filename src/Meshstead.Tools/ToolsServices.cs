@@ -106,11 +106,19 @@ public static class ToolsServices
         services.AddScoped<InternalDestinations>();
         services.AddSingleton<ITool, NetworkAllowEndpointsTool>();
 
-        // Connections: the secrets key, read once at start (a missing or unsafe key logs one warning and turns connections off), the
-        // store that is the only reader of connections and their sealed secrets, and every readable connection's secret as a known secret.
-        services.AddSingleton(sp => SecretKey.Load(
-            config["Meshstead:Secrets:KeyDir"] ?? "/run/meshstead-keys", config["Meshstead:DataDir"] ?? "/data",
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger<SecretKey>()));
+        // Connections: the secrets key, read once at start (or auto-generated in the data folder when no external key dir is
+        // configured/mounted and strict mode is not enabled), the store that is the only reader of connections and their sealed
+        // secrets, and every readable connection's secret as a known secret.
+        services.AddSingleton(sp =>
+        {
+            var strict = string.Equals(config["Meshstead:Strict"], "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(config["Meshstead:Secrets:AutoGenerate"], "false", StringComparison.OrdinalIgnoreCase);
+            return SecretKey.Resolve(
+                config["Meshstead:Secrets:KeyDir"],
+                config["Meshstead:DataDir"] ?? "/data",
+                strict,
+                sp.GetRequiredService<ILoggerFactory>().CreateLogger<SecretKey>());
+        });
         services.AddHostedService<SecretKeyStartup>();
         services.AddScoped<ConnectionStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
