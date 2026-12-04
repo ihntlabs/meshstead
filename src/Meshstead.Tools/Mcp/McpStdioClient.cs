@@ -961,7 +961,7 @@ if __name__ == "__main__":
             {
                 doc = await ExecuteDriverAsync(
                     org, room, server.Slug, payload, env, scrubber,
-                    callTimeoutSeconds, commandSeconds, ct);
+                    callTimeoutSeconds, commandSeconds, ct, wsKey);
             }
             catch (McpClientException ex)
             {
@@ -1017,8 +1017,9 @@ if __name__ == "__main__":
 
     public async Task EvictAsync(OrgId org, string slug, CancellationToken ct = default)
     {
+        var slugPrefix = slug + "@";
         var targets = _sessions.Keys
-            .Where(k => k.OrgId == org.Value && string.Equals(k.Slug, slug, StringComparison.Ordinal))
+            .Where(k => k.OrgId == org.Value && (string.Equals(k.Slug, slug, StringComparison.Ordinal) || k.Slug.StartsWith(slugPrefix, StringComparison.Ordinal)))
             .ToList();
 
         foreach (var key in targets)
@@ -1380,9 +1381,12 @@ if __name__ == "__main__":
         McpSecretScrubber scrubber,
         int timeoutSeconds,
         int commandSeconds,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? workspaceKeyOverride = null)
     {
-        var wsKey = WorkspaceKey.ForMcp(org.Value, slug);
+        var wsKey = !string.IsNullOrWhiteSpace(workspaceKeyOverride)
+            ? workspaceKeyOverride
+            : WorkspaceKey.ForMcp(org.Value, slug);
         using var window = await OpenWindowAsync(wsKey, org, room, ct);
 
         var shellCmd = BuildShellCommand();
