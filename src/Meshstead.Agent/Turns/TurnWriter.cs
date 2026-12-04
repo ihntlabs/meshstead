@@ -96,6 +96,15 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             // A job's turn that ended tells its job, in the same commit, so the run's end is never lost between the two.
             foreach (var ended in JobRunsEnded(records, stream.Events.Select(e => e.Data).ToList(), settled))
                 await outbox.PublishAsync(ended);
+            // A board card's turn that ended or parked tells its CardWorkflowSaga in the same commit.
+            var appendedData = stream.Events.Select(e => e.Data).ToList();
+            foreach (var ended in CardRunsEnded(records, appendedData, settled))
+                await outbox.PublishAsync(ended);
+            if (record is not null && Initiators.BoardCardOf(record.InitiatedBy) is { } parkedCardId)
+            {
+                foreach (var parked in appendedData.OfType<TurnParked>())
+                    await outbox.PublishAsync(new CardTurnParked(parkedCardId, parked.TurnId));
+            }
             // Every agent reply posted here cascades a durable delivery request in the same commit.
             foreach (var delivery in ReplyDeliveries(records, stream.Events.Select(e => e.Data).ToList()))
                 await outbox.PublishAsync(delivery);
@@ -147,6 +156,25 @@ public sealed class TurnWriter(IDocumentStore store, IServiceScopeFactory scopes
             };
             var reply = appended.OfType<MessagePosted>().LastOrDefault(m => m.TurnId == turn && m.AuthorKind == AuthorKind.Agent);
             ends.Add(new JobRunEnded(job, turn, ending, ending == JobEndings.Completed ? reply?.MessageId : null));
+        }
+        return ends;
+    }
+
+    private static IReadOnlyList<CardTurnEnded> CardRunsEnded(IReadOnlyDictionary<Guid, TurnRecord> records, IReadOnlyList<object> appended,
+        IReadOnlyList<Guid> settled)
+    {
+        var ends = new List<CardTurnEnded>();
+        foreach (var turn in settled)
+        {
+            if (!records.TryGetValue(turn, out var r) || Initiators.BoardCardOf(r.InitiatedBy) is not { } cardId) continue;
+            var ending = appended.OfType<ITurnEvent>().Last(e => e.TurnId == turn && e is TurnCompleted or TurnFailed or TurnPassed) switch
+            {
+                TurnCompleted => JobEndings.Completed,
+                TurnPassed p => JobEndings.ForPass(p.Reason),
+                _ => JobEndings.Failed,
+            };
+            var reply = appended.OfType<MessagePosted>().LastOrDefault(m => m.TurnId == turn && m.AuthorKind == AuthorKind.Agent);
+            ends.Add(new CardTurnEnded(cardId, turn, ending, ending == JobEndings.Completed ? reply?.MessageId : null));
         }
         return ends;
     }

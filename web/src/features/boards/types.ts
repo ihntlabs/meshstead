@@ -4,6 +4,19 @@ export type CardPriority = 'Low' | 'Medium' | 'High' | 'Urgent'
 
 export type AssigneeKind = 'Agent' | 'Person'
 
+export type CardDispatchStatus = 'Idle' | 'Queued' | 'Running' | 'WaitingApproval' | 'Failed'
+
+export type BoardWorkflowSettings = {
+  autoDispatch: boolean
+  reviewerAgentId: string | null
+  coordinatorAgentId: string | null
+  maxConcurrentDispatches: number
+  maxHandoffsPerCard: number
+  denyAndCarryOn: boolean
+}
+
+export type UpdateBoardSettingsInput = BoardWorkflowSettings
+
 export const CARD_COLUMNS: readonly { id: CardColumn; label: string; description: string }[] = [
   { id: 'Backlog', label: 'Backlog', description: 'Ideas and upcoming work' },
   { id: 'Ready', label: 'Ready', description: 'Refined and ready to pick up' },
@@ -59,7 +72,12 @@ export type WorkCard = {
   acceptanceCriteria: AcceptanceCriterion[]
   assignee: CardAssignee | null
   blockedReason: string | null
+  linkedRoomId: string | null
   linkedThreadId: string | null
+  dispatchStatus: CardDispatchStatus
+  activeDispatchTurnId: string | null
+  lastDispatchSummary: string | null
+  dispatchedAt: string | null
   createdByKind: string
   createdById: string
   createdByName: string
@@ -77,6 +95,7 @@ export type BoardSummary = {
   roomId: string | null
   columnCounts: Record<CardColumn, number>
   totalCards: number
+  settings: BoardWorkflowSettings
   createdAt: string
   updatedAt: string
 }

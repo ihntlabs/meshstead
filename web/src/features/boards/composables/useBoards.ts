@@ -11,9 +11,11 @@ import {
   createBoard,
   createCard,
   deleteCard,
+  dispatchCard,
   getBoard,
   listBoards,
   moveCard,
+  updateBoardSettings,
   updateCard,
 } from '../api'
 import {
@@ -24,6 +26,7 @@ import {
   type CreateBoardInput,
   type CreateCardInput,
   type MoveCardInput,
+  type UpdateBoardSettingsInput,
   type UpdateCardInput,
   type WorkCard,
 } from '../types'
@@ -175,6 +178,17 @@ export function useBoards(routeBoardId?: Ref<string | undefined>) {
     onSuccess: refreshAll,
   })
 
+  const updateBoardSettingsMutation = useMutation({
+    mutationFn: ({ boardId, input }: { boardId: string; input: UpdateBoardSettingsInput }) =>
+      updateBoardSettings(boardId, input),
+    onSuccess: refreshAll,
+  })
+
+  const dispatchCardMutation = useMutation({
+    mutationFn: ({ boardId, cardId }: { boardId: string; cardId: string }) => dispatchCard(boardId, cardId),
+    onSuccess: refreshAll,
+  })
+
   const busy = computed(
     () =>
       createBoardMutation.isPending.value ||
@@ -184,7 +198,9 @@ export function useBoards(routeBoardId?: Ref<string | undefined>) {
       moveCardMutation.isPending.value ||
       assignCardMutation.isPending.value ||
       commentCardMutation.isPending.value ||
-      deleteCardMutation.isPending.value,
+      deleteCardMutation.isPending.value ||
+      updateBoardSettingsMutation.isPending.value ||
+      dispatchCardMutation.isPending.value,
   )
 
   const errorMessage = computed(() => {
@@ -199,6 +215,8 @@ export function useBoards(routeBoardId?: Ref<string | undefined>) {
       assignCardMutation.error.value,
       commentCardMutation.error.value,
       deleteCardMutation.error.value,
+      updateBoardSettingsMutation.error.value,
+      dispatchCardMutation.error.value,
     ]
     const first = errs.find(Boolean)
     if (!first) return null
@@ -227,5 +245,7 @@ export function useBoards(routeBoardId?: Ref<string | undefined>) {
     assignCardMutation,
     commentCardMutation,
     deleteCardMutation,
+    updateBoardSettingsMutation,
+    dispatchCardMutation,
   }
 }

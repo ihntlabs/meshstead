@@ -4,6 +4,7 @@ namespace Meshstead.Boards;
 public static class BoardChangeKinds
 {
     public const string BoardCreated = "board.created";
+    public const string BoardUpdated = "board.updated";
     public const string BoardArchived = "board.archived";
     public const string CardCreated = "card.created";
     public const string CardUpdated = "card.updated";

@@ -4,7 +4,9 @@ using System.Text.Json;
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Boards;
+using Meshstead.Messages;
 using Microsoft.Extensions.DependencyInjection;
+using Wolverine;
 
 namespace Meshstead.Tools.Boards;
 
@@ -29,6 +31,36 @@ internal static class BoardToolSupport
     {
         if (services.GetService<IBoardChangeNotifier>() is { } notifier)
             await notifier.BoardChangedAsync(orgId, boardId, kind, cardId, ct);
+    }
+
+    public static async Task PublishDispatchIfEligibleAsync(
+        IServiceProvider services,
+        WorkBoard board,
+        WorkCard card,
+        TurnContext ctx)
+    {
+        // Don't self-cancel or self-dispatch when the card's own active saga turn moves/updates it;
+        // CardTurnEnded will cleanly complete or hand off once the turn finishes.
+        if (Initiators.BoardCardOf(ctx.InitiatedBy) == card.Id)
+            return;
+
+        if (services.GetService<IMessageBus>() is not { } bus)
+            return;
+
+        if (card.Column is CardColumn.Done or CardColumn.Backlog or CardColumn.Blocked)
+        {
+            await bus.PublishAsync(new CardManuallyMoved(card.Id, card.Column.ToString()));
+            return;
+        }
+
+        if (!board.AutoDispatch)
+            return;
+
+        if ((card.Column == CardColumn.Ready && card.Assignee?.Kind == AssigneeKind.Agent)
+            || (card.Column == CardColumn.InReview && !string.IsNullOrWhiteSpace(board.ReviewerAgentId)))
+        {
+            await bus.PublishAsync(new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: false));
+        }
     }
 
     public static Visibility VisibilityFor(WorkBoard board) => Visibility.Of(BoardStore.ScopeOf(board));
@@ -360,6 +392,7 @@ public sealed class CardCreateTool : ITool
             return ToolResult.Fail(created.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardCreated, created.Value!.Id, ct);
+        await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, created.Value!, ctx);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(created.Value!, board), vis);
     }
 }
@@ -526,6 +559,7 @@ public sealed class CardMoveTool : ITool
             return ToolResult.Fail(moved.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardMoved, moved.Value!.Id, ct);
+        await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, moved.Value!, ctx);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(moved.Value!, board), vis);
     }
 }
@@ -592,6 +626,7 @@ public sealed class CardAssignTool : ITool
             return ToolResult.Fail(updated.Error!, vis);
 
         await BoardToolSupport.NotifyChangeAsync(services, ctx.Org.Value, board.Id, BoardChangeKinds.CardAssigned, updated.Value!.Id, ct);
+        await BoardToolSupport.PublishDispatchIfEligibleAsync(services, board, updated.Value!, ctx);
         return ToolResult.Ok(BoardToolSupport.FormatCardDetails(updated.Value!, board), vis);
     }
 }

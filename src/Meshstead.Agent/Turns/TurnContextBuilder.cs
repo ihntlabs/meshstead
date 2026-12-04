@@ -38,7 +38,9 @@ public static class TurnContextBuilder
         switch (trigger)
         {
             case { AuthorKind: AuthorKind.Person } when Guid.TryParse(trigger.AuthorId, out speakerId):
-                author = Initiators.Person(new PersonId(speakerId));
+                author = trigger.BoardCardId is { } boardCardId
+                    ? Initiators.BoardCard(boardCardId)
+                    : Initiators.Person(new PersonId(speakerId));
                 break;
             case { AuthorKind: AuthorKind.Job, Job: { Part: JobPart.Trigger } job } when Guid.TryParse(trigger.AuthorId, out var jobId):
                 speakerId = job.ActsFor;

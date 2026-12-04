@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Boards;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
@@ -84,7 +85,7 @@ public static class CreateBoardEndpoint
         var counts = Enum.GetValues<CardColumn>().ToDictionary(c => c, _ => 0);
         return (
             new BoardCreatedResponse(new BoardSummaryView(
-                b.Id, b.Name, b.Description, b.Scope, b.RoomId, counts, 0, b.CreatedAt, b.UpdatedAt)),
+                b.Id, b.Name, b.Description, b.Scope, b.RoomId, counts, 0, BoardWorkflowSettingsView.Of(b), b.CreatedAt, b.UpdatedAt)),
             new BoardChangedNotice(b.OrgId, b.Id, BoardChangeKinds.BoardCreated));
     }
 }

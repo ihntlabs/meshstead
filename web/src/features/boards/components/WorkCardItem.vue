@@ -30,6 +30,21 @@ const criteriaProgress = computed(() => {
   return `${done}/${total}`
 })
 
+const dispatchBadge = computed(() => {
+  switch (props.card.dispatchStatus) {
+    case 'Queued':
+      return { label: 'Queued', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' }
+    case 'Running':
+      return { label: 'Running', cls: 'border-primary/40 bg-primary/10 text-primary' }
+    case 'WaitingApproval':
+      return { label: 'Approval', cls: 'border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300' }
+    case 'Failed':
+      return { label: 'Failed', cls: 'border-destructive/40 bg-destructive/10 text-destructive' }
+    default:
+      return null
+  }
+})
+
 function onDragStart(event: DragEvent) {
   event.dataTransfer?.setData('text/plain', props.card.id)
   if (event.dataTransfer) {
@@ -50,9 +65,19 @@ function onDragStart(event: DragEvent) {
   >
     <div class="flex items-center justify-between gap-2">
       <span class="font-mono text-xs font-semibold text-muted-foreground">#{{ card.number }}</span>
-      <span :class="cn('rounded-pill border px-2 py-0.5 text-[0.6875rem] font-semibold', priorityClasses[card.priority])">
-        {{ card.priority }}
-      </span>
+      <div class="flex items-center gap-1.5">
+        <span
+          v-if="dispatchBadge"
+          :title="card.lastDispatchSummary ?? undefined"
+          :data-dispatch-status="card.dispatchStatus"
+          :class="cn('rounded-pill border px-1.5 py-0.5 text-[0.625rem] font-semibold', dispatchBadge.cls)"
+        >
+          {{ dispatchBadge.label }}
+        </span>
+        <span :class="cn('rounded-pill border px-2 py-0.5 text-[0.6875rem] font-semibold', priorityClasses[card.priority])">
+          {{ card.priority }}
+        </span>
+      </div>
     </div>
 
     <p class="line-clamp-2 text-sm font-semibold leading-snug text-foreground">{{ card.title }}</p>

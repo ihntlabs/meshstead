@@ -266,11 +266,13 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/boards"] = Audience.Member,
         ["GET /api/boards/{boardId:guid}"] = Audience.Member,
         ["DELETE /api/boards/{boardId:guid}"] = Audience.Member,
+        ["PUT /api/boards/{boardId:guid}/settings"] = Audience.Member,
         ["POST /api/boards/{boardId:guid}/cards"] = Audience.Member,
         ["PUT /api/boards/{boardId:guid}/cards/{cardId:guid}"] = Audience.Member,
         ["DELETE /api/boards/{boardId:guid}/cards/{cardId:guid}"] = Audience.Member,
         ["POST /api/boards/{boardId:guid}/cards/{cardId:guid}/move"] = Audience.Member,
         ["PUT /api/boards/{boardId:guid}/cards/{cardId:guid}/assignee"] = Audience.Member,
+        ["POST /api/boards/{boardId:guid}/cards/{cardId:guid}/dispatch"] = Audience.Member,
         ["POST /api/boards/{boardId:guid}/cards/{cardId:guid}/comments"] = Audience.Member,
         // ChatHub's [Authorize] is the default policy, which is the fallback's; JoinThread checks the room.
         ["* /hubs/chat"] = Audience.Member,

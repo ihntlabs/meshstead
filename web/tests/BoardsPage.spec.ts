@@ -5,8 +5,17 @@ import { createMemoryHistory } from 'vue-router'
 import { createAppRouter } from '@/app/router'
 import { useSession } from '@/features/auth/store'
 import BoardsPage from '@/features/boards/pages/BoardsPage.vue'
-import type { BoardDetail, BoardListResponse, WorkCard } from '@/features/boards/types'
+import type { BoardDetail, BoardListResponse, BoardWorkflowSettings, WorkCard } from '@/features/boards/types'
 import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
+
+const defaultSettings: BoardWorkflowSettings = {
+  autoDispatch: true,
+  reviewerAgentId: null,
+  coordinatorAgentId: null,
+  maxConcurrentDispatches: 2,
+  maxHandoffsPerCard: 6,
+  denyAndCarryOn: false,
+}
 
 const hubHandlers = vi.hoisted(() => ({ current: {} as Record<string, (payload: unknown) => void> }))
 vi.mock('@/shared/realtime/hub', () => ({
@@ -36,7 +45,12 @@ function sampleCard(overrides: Partial<WorkCard> = {}): WorkCard {
     ],
     assignee: { kind: 'Agent', id: 'coder', displayName: 'Coder' },
     blockedReason: null,
+    linkedRoomId: null,
     linkedThreadId: null,
+    dispatchStatus: 'Idle',
+    activeDispatchTurnId: null,
+    lastDispatchSummary: null,
+    dispatchedAt: null,
     createdByKind: 'Agent',
     createdById: 'jules',
     createdByName: 'Jules',
@@ -143,6 +157,7 @@ describe('BoardsPage', () => {
           roomId: null,
           columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
           totalCards: 1,
+          settings: defaultSettings,
           createdAt: '2026-12-03T20:00:00Z',
           updatedAt: '2026-12-03T20:05:00Z',
         },
@@ -206,6 +221,7 @@ describe('BoardsPage', () => {
           roomId: null,
           columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
           totalCards: 1,
+          settings: defaultSettings,
           createdAt: '2026-12-03T20:00:00Z',
           updatedAt: '2026-12-03T20:05:00Z',
         },
@@ -274,6 +290,7 @@ describe('BoardsPage', () => {
               roomId: null,
               columnCounts: { Backlog: 0, Ready: cards.length - 1, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
               totalCards: cards.length,
+              settings: defaultSettings,
               createdAt: '2026-12-03T20:00:00Z',
               updatedAt: '2026-12-03T20:05:00Z',
             },
@@ -318,5 +335,98 @@ describe('BoardsPage', () => {
     const ready = wrapper.get('[data-board-column="Ready"]')
     expect(ready.text()).toContain('#2')
     expect(ready.text()).toContain('Agent created card')
+  })
+
+  it('shows live dispatch status, open thread link, dispatch button, and saves board settings', async () => {
+    let settings = { ...defaultSettings }
+    let card = sampleCard({
+      dispatchStatus: 'Queued',
+      lastDispatchSummary: 'Queued for Coder',
+      linkedRoomId: '99999999-9999-9999-9999-999999999999',
+      linkedThreadId: 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa',
+    })
+
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': () => ({
+        status: 200,
+        body: {
+          boards: [
+            {
+              id: boardId,
+              name: 'Engineering',
+              description: '',
+              scope: 'org:o1',
+              roomId: null,
+              columnCounts: { Backlog: 0, Ready: 0, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+              totalCards: 1,
+              settings,
+              createdAt: '2026-12-03T20:00:00Z',
+              updatedAt: '2026-12-03T20:05:00Z',
+            },
+          ],
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          sharedRooms: [],
+        },
+      }),
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: '',
+          scope: 'org:o1',
+          roomId: null,
+          cards: [card],
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      }),
+      [`POST /api/boards/${boardId}/cards/${cardId}/dispatch`]: () => {
+        card = { ...card, dispatchStatus: 'Running', lastDispatchSummary: 'Running (Coder)' }
+        return { status: 200, body: card }
+      },
+      [`PUT /api/boards/${boardId}/settings`]: () => {
+        settings = { ...settings, autoDispatch: false, reviewerAgentId: 'coder' }
+        return { status: 200, body: settings }
+      },
+    })
+
+    expect(wrapper.get('[data-dispatch-status="Queued"]').text()).toContain('Queued')
+    expect(wrapper.get('[data-auto-dispatch-pill]').text()).toContain('Auto-dispatch: On')
+
+    await wrapper.get(`[data-card-id="${cardId}"]`).trigger('click')
+    await flush()
+
+    const threadLink = document.body.querySelector('[data-open-card-thread]') as HTMLAnchorElement
+    expect(threadLink).not.toBeNull()
+    expect(threadLink.getAttribute('href')).toContain('/rooms/99999999-9999-9999-9999-999999999999/threads/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+
+    const dispatchBtn = document.body.querySelector('[data-dispatch-card]') as HTMLButtonElement
+    dispatchBtn.click()
+    await flush()
+    await flush()
+    expect(document.body.querySelector('[data-detail-dispatch-status]')?.textContent).toContain('Running')
+
+    // Close card detail dialog and open board settings dialog
+    const closeBtn = Array.from(document.body.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Close')
+    closeBtn?.click()
+    await flush()
+
+    await wrapper.get('[data-board-settings-button]').trigger('click')
+    await flush()
+
+    const toggle = document.body.querySelector('[data-auto-dispatch-toggle]') as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+    toggle.checked = false
+    toggle.dispatchEvent(new Event('change'))
+    await flush()
+
+    const saveBtn = document.body.querySelector('[data-save-board-settings]') as HTMLButtonElement
+    saveBtn.closest('form')!.dispatchEvent(new Event('submit'))
+    await flush()
+    await flush()
+
+    expect(wrapper.get('[data-auto-dispatch-pill]').text()).toContain('Auto-dispatch: Off')
   })
 })

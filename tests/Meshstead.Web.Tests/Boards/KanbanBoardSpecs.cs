@@ -36,6 +36,13 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         });
         var orgBoard = JsonSerializer.Deserialize<BoardCreatedResponse>(await orgRes.ReadAsTextAsync(), WebJson)!.Board;
 
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { autoDispatch = false }).ToUrl($"/api/boards/{orgBoard.Id}/settings");
+            s.StatusCodeShouldBe(200);
+        });
+
         var roomRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
@@ -157,6 +164,20 @@ public class KanbanBoardSpecs(MeshsteadFixture f) : IAsyncLifetime
         var org = await f.OrgOfAsync(fam.Jeff);
         await f.CreateAgentAsync(fam.Jeff, id: "coder", displayName: "Coder", tools: allBoardTools);
         await f.CreateAgentAsync(fam.Jeff, id: "qa", displayName: "QA", tools: allBoardTools);
+
+        var mainBoardRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { name = "Main Board", roomId = fam.G }).ToUrl("/api/boards");
+            s.StatusCodeShouldBe(201);
+        });
+        var mainBoard = JsonSerializer.Deserialize<BoardCreatedResponse>(await mainBoardRes.ReadAsTextAsync(), WebJson)!.Board;
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { autoDispatch = false }).ToUrl($"/api/boards/{mainBoard.Id}/settings");
+            s.StatusCodeShouldBe(200);
+        });
 
         var thread = fam.GThread;
         var julesWhere = new ListTestData.Where(org, fam.G, fam.Jeff, [fam.Jeff, fam.Amanda], Agent: "jules");

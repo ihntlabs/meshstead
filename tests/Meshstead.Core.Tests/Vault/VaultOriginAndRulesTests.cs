@@ -185,6 +185,16 @@ public class VaultOriginAndRulesTests
         };
         McpVaultFillBridge.SelectRemoteTool(serverWithRunCode).ShouldBe("browser_run_code");
 
+        var serverWithUnsafeRunCode = new Meshstead.Mcp.McpServer
+        {
+            Slug = "playwright",
+            Tools =
+            [
+                new Meshstead.Mcp.McpToolSpec("browser_run_code_unsafe", "mcp_playwright_browser_run_code_unsafe", "", "{}", Meshstead.Tools.ToolEffect.Write, false, false),
+            ],
+        };
+        McpVaultFillBridge.SelectRemoteTool(serverWithUnsafeRunCode).ShouldBe("browser_run_code_unsafe");
+
         var serverWithEvalOnly = new Meshstead.Mcp.McpServer
         {
             Slug = "playwright",
