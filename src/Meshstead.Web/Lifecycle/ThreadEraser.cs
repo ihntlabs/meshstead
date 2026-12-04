@@ -4,6 +4,7 @@ using Meshstead.Memories;
 using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Tools;
+using Meshstead.Vault;
 
 namespace Meshstead.Web.Lifecycle;
 
@@ -42,6 +43,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);
         SkillStore.ForgetThread(session, threadId);
         LearnedStore.EraseThread(session, threadId);
+        VaultRequestStore.EraseThread(session, threadId);
         DeleteTurnKeyed(session, turns);
         session.Delete<ConversationThread>(threadId);
         return new ErasedThread(turns, files);

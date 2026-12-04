@@ -4,7 +4,9 @@ using Meshstead.MailCalendar;
 using Meshstead.Rooms;
 using Meshstead.Jobs;
 using Meshstead.Skills;
+using Meshstead.Subagents;
 using Meshstead.Tools;
+using Meshstead.Vault;
 
 namespace Meshstead.Web.Tests.Architecture;
 
@@ -58,6 +60,13 @@ public class ReadPathTests
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
             "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, MailCalAccountStore), each of which opens a blob only for its own bound record.",
             [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(MailCalAccountStore)]),
+        new(typeof(SubagentRun), typeof(ThreadActivityReader), StoreReads.Queries,
+            "Subagent runs are queried only through ThreadActivityReader (with DelegateTaskTool counting active children for its turn or run), keeping org, room, and thread scoping in one place.",
+            [typeof(Meshstead.Tools.Subagents.DelegateTaskTool)]),
+        new(typeof(BackgroundProcessWatch), typeof(ThreadActivityReader), StoreReads.Queries,
+            "Background process watches are queried only through ThreadActivityReader, keeping org, room, and thread scoping in one place."),
+        new(typeof(VaultRequest), typeof(VaultRequestStore), StoreReads.AnyRead,
+            "Inline vault requests are read only through VaultRequestStore, which binds each request to its org, room, thread, and target person."),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -77,7 +86,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name, typeof(SubagentRun).Name, typeof(BackgroundProcessWatch).Name, typeof(VaultRequest).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

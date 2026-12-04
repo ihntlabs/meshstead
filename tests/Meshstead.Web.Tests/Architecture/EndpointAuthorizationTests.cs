@@ -122,6 +122,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/grant"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/approvals/{turnId}/{callId}/deny"] = Audience.InlineGate,
+        // Inline vault requests: ApprovalAuthority.ForVaultRequest (Meshstead.Core) allows only the target person to submit, and the target person or an admin in the room to cancel.
+        ["POST /api/vault-requests/{id}/submit"] = Audience.InlineGate,
+        ["POST /api/vault-requests/{id}/cancel"] = Audience.InlineGate,
         // CheckpointAuthority.CanUndo / CanRedo (Meshstead.Tools), from CheckpointView: the turn's asker or an admin; never someone not in the org.
         ["POST /api/threads/{threadId}/checkpoints/{turnId}/undo"] = Audience.InlineGate,
         ["POST /api/threads/{threadId}/checkpoints/{turnId}/redo"] = Audience.InlineGate,
@@ -226,6 +229,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/rooms/{roomId}/leave"] = Audience.Member,
         ["POST /api/rooms/{roomId}/threads"] = Audience.Member,
         ["GET /api/threads/{threadId}/approvals"] = Audience.Member,
+        ["GET /api/threads/{threadId}/vault-requests"] = Audience.Member,
         ["GET /api/threads/{threadId}/artifacts/{id}"] = Audience.Member,
         ["POST /api/threads/{threadId}/attachments"] = Audience.Member,
         ["GET /api/threads/{threadId}/attachments/{attachmentId}"] = Audience.InlineGate,
@@ -236,6 +240,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/previews"] = Audience.Member,
         ["GET /api/threads/{threadId}/loss"] = Audience.Member,
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
+        ["GET /api/threads/{threadId}/activity"] = Audience.Member,
         ["GET /api/threads/{threadId}/turns/running"] = Audience.Member,
         // A chat's "remembered" lines: the member gate, then each store's admission for the caller.
         ["GET /api/threads/{threadId}/remembered"] = Audience.Member,

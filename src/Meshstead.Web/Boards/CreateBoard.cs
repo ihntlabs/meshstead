@@ -73,7 +73,7 @@ public static class CreateBoardEndpoint
     }
 
     [WolverinePost("/api/boards")]
-    public static BoardCreatedResponse Post(
+    public static (BoardCreatedResponse, BoardChangedNotice) Post(
         CreateBoard cmd,
         [NotBody] Person caller,
         [NotBody] PreparedCreate prepared,
@@ -82,7 +82,9 @@ public static class CreateBoardEndpoint
         session.Insert(prepared.Board);
         var b = prepared.Board;
         var counts = Enum.GetValues<CardColumn>().ToDictionary(c => c, _ => 0);
-        return new BoardCreatedResponse(new BoardSummaryView(
-            b.Id, b.Name, b.Description, b.Scope, b.RoomId, counts, 0, b.CreatedAt, b.UpdatedAt));
+        return (
+            new BoardCreatedResponse(new BoardSummaryView(
+                b.Id, b.Name, b.Description, b.Scope, b.RoomId, counts, 0, b.CreatedAt, b.UpdatedAt)),
+            new BoardChangedNotice(b.OrgId, b.Id, BoardChangeKinds.BoardCreated));
     }
 }

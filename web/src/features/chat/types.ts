@@ -132,9 +132,34 @@ export type ToolStartedEvent = { threadId: string; turnId: string; callId: strin
 export type ToolFinishedEvent = { threadId: string; turnId: string; callId: string; outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied' }
 export type TurnResetEvent = { turnId: string }
 
+export type VaultRequestStatus = 'pending' | 'submitted' | 'cancelled'
+export type VaultFieldName = 'username' | 'password' | 'token'
+export type VaultSubmitPayload = { username?: string; password?: string; token?: string }
+
+export type VaultRequest = {
+  id: string
+  threadId: string
+  turnId: string
+  agent: string
+  targetPersonId: string
+  targetPersonName: string
+  serviceName: string
+  description: string | null
+  allowedOrigins: string[]
+  fields: VaultFieldName[]
+  secretName: string
+  status: VaultRequestStatus
+  canSubmit: boolean
+  canCancel: boolean
+  createdAt: string
+  submittedAt: string | null
+  cancelledAt: string | null
+}
+
 export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
+  | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
   | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }
@@ -148,3 +173,65 @@ export type ShareExcerptPreview = {
   targetRooms: ShareTargetRoom[]
 }
 export type ShareExcerptResult = { roomId: string; threadId: string; messageId: string }
+
+export type SubagentStatus = 'Queued' | 'Running' | 'WaitingOnChild' | 'Completed' | 'Failed' | 'Cancelled'
+export type SubagentCallSummary = {
+  callId: string
+  tool: string
+  outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied'
+  withheld: boolean
+  spawnedChildRunId: string | null
+}
+export type SubagentStepSummary = {
+  step: number
+  at: string
+  calls: SubagentCallSummary[]
+}
+export type SubagentRunActivity = {
+  id: string
+  parentTurnId: string
+  parentSubagentRunId: string | null
+  parentAgentId: string
+  parentAgentName: string
+  targetAgentId: string
+  targetAgentName: string
+  status: SubagentStatus
+  depth: number
+  maxDepth: number
+  step: number
+  maxSteps: number
+  taskSummary: string
+  allowedTools: string[]
+  resultSummary: string | null
+  failureReason: string | null
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  createdAt: string
+  startedAt: string | null
+  completedAt: string | null
+  steps: SubagentStepSummary[]
+}
+
+export type BackgroundProcessStatus = 'watching' | 'completed' | 'cancelled'
+export type BackgroundProcessActivity = {
+  processId: string
+  name: string | null
+  commandSummary: string
+  agentId: string
+  agentName: string
+  status: BackgroundProcessStatus
+  exitCode: number | null
+  pollCount: number
+  startedAt: string
+  completedAt: string | null
+}
+
+export type ThreadActivity = {
+  threadId: string
+  subagentRuns: SubagentRunActivity[]
+  processes: BackgroundProcessActivity[]
+}
+
+export type ThreadActivityChangedEvent = { threadId: string }
+export type BoardChangedEvent = { boardId: string; cardId?: string | null; kind: string }

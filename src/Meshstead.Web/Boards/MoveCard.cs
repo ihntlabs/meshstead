@@ -43,11 +43,11 @@ public static class MoveCardEndpoint
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards/{cardId:guid}/move")]
-    public static (WorkCardView, Update<WorkCard>) Post(
+    public static (WorkCardView, Update<WorkCard>, BoardChangedNotice) Post(
         Guid boardId,
         Guid cardId,
         MoveCard cmd,
         [NotBody] Person caller,
         [NotBody] WorkCard card) =>
-        (WorkCardView.Of(card), Storage.Update(card));
+        (WorkCardView.Of(card), Storage.Update(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardMoved, card.Id));
 }

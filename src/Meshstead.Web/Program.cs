@@ -120,6 +120,7 @@ builder.Services.AddSingleton(backupSettings);
 builder.Services.AddScoped<Meshstead.Web.Lifecycle.ThreadEraser>();
 // The files shared into chats, read only through here (visibility and the thread checked on every read).
 builder.Services.AddScoped<ChatArtifactStore>();
+builder.Services.AddScoped<ThreadActivityReader>();
 // Skills, read only through here (SkillReach decides what a conversation may use). No skill ships in the image yet.
 builder.Services.AddScoped<SkillStore>();
 // A singleton, as TurnWriter is: it opens a scope of its own for each read and write.
@@ -181,6 +182,8 @@ builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredServic
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ChannelTurnNotifier>();
 builder.Services.AddSingleton<HubRoomNotifier>();
+builder.Services.AddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Web.Boards.HubBoardChangeNotifier>();
+builder.Services.AddSingleton<IThreadActivityNotifier, HubThreadActivityNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<ChannelTurnNotifier>());
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();
@@ -285,6 +288,10 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
+        opts.Schema.For<Meshstead.Vault.VaultRequest>()
+            .Index(v => v.ThreadId)
+            .Index(v => v.OrgId)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug);
         opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()

@@ -7,7 +7,9 @@ using Meshstead.Subagents;
 using Meshstead.Tools.Boards;
 using Meshstead.Tools.Mcp;
 using Meshstead.Tools.Subagents;
+using Meshstead.Tools.Vault;
 using Meshstead.Turns;
+using Meshstead.Vault;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -134,6 +136,10 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ConnectionSecrets>();
         services.AddScoped<Meshstead.Secrets.UserSecretStore>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Secrets.UserSecretKnownSecrets>();
+        services.AddScoped<VaultRequestStore>();
+        services.TryAddScoped<IVaultBrowserBridge, McpVaultFillBridge>();
+        services.AddSingleton<ITool, RequestCredentialsTool>();
+        services.AddSingleton<ITool, VaultFillTool>();
         // A tool reaches its speaker's connection through ConnectionAccess, and each use's requests go out through a guarded handler of
         // their own: web_fetch's connector, with the floor, and no allowed host but the use's own internal destinations.
         services.TryAddSingleton<IConnectionTransport>(sp => new GuardedConnectionTransport(new GuardedConnector(
@@ -206,10 +212,12 @@ public static class ToolsServices
         services.AddSingleton<ITool, CalendarUpdateEventTool>();
 
         // Subagent delegation (Phase 4b): isolated child turn spawning & unattended tool execution.
+        services.TryAddSingleton<Meshstead.Rooms.IThreadActivityNotifier, Meshstead.Rooms.NullThreadActivityNotifier>();
         services.TryAddSingleton<ISubagentToolRunner, SubagentToolRunner>();
         services.AddSingleton<ITool, DelegateTaskTool>();
 
         // Kanban work boards & cards (Phase 4b).
+        services.TryAddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Boards.NullBoardChangeNotifier>();
         services.AddScoped<BoardStore>();
         services.AddSingleton<ITool, BoardListTool>();
         services.AddSingleton<ITool, CardCreateTool>();

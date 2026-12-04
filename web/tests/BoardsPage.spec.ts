@@ -8,8 +8,12 @@ import BoardsPage from '@/features/boards/pages/BoardsPage.vue'
 import type { BoardDetail, BoardListResponse, WorkCard } from '@/features/boards/types'
 import { flush, queryPlugin, stubApi, testQueryClient, type Route } from './helpers'
 
+const hubHandlers = vi.hoisted(() => ({ current: {} as Record<string, (payload: unknown) => void> }))
 vi.mock('@/shared/realtime/hub', () => ({
-  createHub: vi.fn(() => ({ start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) })),
+  createHub: vi.fn((handlers: Record<string, (payload: unknown) => void>) => {
+    hubHandlers.current = handlers
+    return { start: vi.fn(async () => {}), join: vi.fn(async () => {}), leave: vi.fn(async () => {}), stop: vi.fn(async () => {}) }
+  }),
 }))
 
 const boardId = '11111111-1111-1111-1111-111111111111'
@@ -253,5 +257,66 @@ describe('BoardsPage', () => {
     auditTab.click()
     await flush()
     expect(document.body.querySelector('[data-audit-list]')?.textContent).toContain('Created #1 in InProgress')
+  })
+
+  it('refreshes board list and cards live when a boardChanged SignalR event arrives', async () => {
+    let cards: WorkCard[] = [sampleCard()]
+    const { wrapper } = await mountBoards({
+      'GET /api/boards': () => ({
+        status: 200,
+        body: {
+          boards: [
+            {
+              id: boardId,
+              name: 'Engineering',
+              description: '',
+              scope: 'org:o1',
+              roomId: null,
+              columnCounts: { Backlog: 0, Ready: cards.length - 1, InProgress: 1, InReview: 0, Blocked: 0, Done: 0 },
+              totalCards: cards.length,
+              createdAt: '2026-12-03T20:00:00Z',
+              updatedAt: '2026-12-03T20:05:00Z',
+            },
+          ],
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          sharedRooms: [],
+        },
+      }),
+      [`GET /api/boards/${boardId}`]: () => ({
+        status: 200,
+        body: {
+          id: boardId,
+          name: 'Engineering',
+          description: '',
+          scope: 'org:o1',
+          roomId: null,
+          cards,
+          assignees: [{ kind: 'Agent', id: 'coder', displayName: 'Coder' }],
+          createdAt: '2026-12-03T20:00:00Z',
+          updatedAt: '2026-12-03T20:05:00Z',
+        },
+      }),
+    })
+
+    expect(wrapper.text()).not.toContain('Agent created card')
+
+    cards = [
+      sampleCard(),
+      sampleCard({
+        id: '88888888-8888-8888-8888-888888888888',
+        number: 2,
+        title: 'Agent created card',
+        column: 'Ready',
+      }),
+    ]
+
+    hubHandlers.current.boardChanged?.({ boardId, cardId: '88888888-8888-8888-8888-888888888888', kind: 'card.created' })
+    await flush()
+    await flush()
+    await flush()
+
+    const ready = wrapper.get('[data-board-column="Ready"]')
+    expect(ready.text()).toContain('#2')
+    expect(ready.text()).toContain('Agent created card')
   })
 })

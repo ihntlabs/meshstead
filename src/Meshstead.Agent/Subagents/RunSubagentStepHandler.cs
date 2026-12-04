@@ -310,6 +310,8 @@ public static class RunSubagentStepHandler
                         await bus.PublishAsync(new StartSubagentRun(childId));
                 }
             }
+            if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } childNotifier)
+                await childNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
             return;
         }
 
@@ -326,6 +328,8 @@ public static class RunSubagentStepHandler
             if (scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
                 await bus.PublishAsync(next);
         }
+        if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } stepNotifier)
+            await stepNotifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
 
     private static async Task ScheduleRetryAsync(IDocumentStore store, IServiceScopeFactory scopes, RunSubagentStep cmd, TimeSpan delay, CancellationToken ct)
@@ -400,6 +404,8 @@ public static class RunSubagentStepHandler
             if (publishCompletion && scope.ServiceProvider.GetService<IMessageBus>() is { } bus)
                 await bus.PublishAsync(new SubagentRunCompleted(run.Id, run.ParentThreadId));
         }
+        if (scope.ServiceProvider.GetService<IThreadActivityNotifier>() is { } notifier)
+            await notifier.ActivityChangedAsync(run.ParentThreadId, run.RoomId, ct);
     }
 
     internal static IList<ChatMessage> BuildCleanPrompt(

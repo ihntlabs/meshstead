@@ -104,7 +104,7 @@ public static class CreateCardEndpoint
     }
 
     [WolverinePost("/api/boards/{boardId:guid}/cards")]
-    public static CardCreatedResponse Post(
+    public static (CardCreatedResponse, BoardChangedNotice) Post(
         Guid boardId,
         CreateCard cmd,
         [NotBody] Person caller,
@@ -113,6 +113,8 @@ public static class CreateCardEndpoint
     {
         session.Update(prepared.Board);
         session.Insert(prepared.Card);
-        return new CardCreatedResponse(WorkCardView.Of(prepared.Card));
+        return (
+            new CardCreatedResponse(WorkCardView.Of(prepared.Card)),
+            new BoardChangedNotice(prepared.Board.OrgId, prepared.Board.Id, BoardChangeKinds.CardCreated, prepared.Card.Id));
     }
 }

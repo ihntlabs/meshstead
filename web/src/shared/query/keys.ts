@@ -116,6 +116,12 @@ export const keys = {
     /** The signed-in person's own non-Git service connection cards (e.g. Home Assistant). */
     services: () => ['connections', 'services'] as const,
   },
+  mailCal: {
+    /** Every mail and calendar account query. Invalidate when accounts are added, updated, or removed. */
+    root: () => ['mail-cal'] as const,
+    /** The signed-in person's connected mail and calendar accounts. */
+    mine: () => ['mail-cal', 'mine'] as const,
+  },
   memories: {
     /** Every memory query. Invalidate this when one is edited or forgotten. */
     root: () => ['memories'] as const,

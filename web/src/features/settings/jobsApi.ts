@@ -1,5 +1,8 @@
 import { api } from '@/shared/api/client'
 import type { JobOutcome } from './jobWords'
+import type { CreateArrivalJobInput, JobArrivalInput, JobArrivalTrigger } from './mailCalTypes'
+
+export type { CreateArrivalJobInput, JobArrivalInput, JobArrivalTrigger } from './mailCalTypes'
 
 /** What a run last did. `reason` is a plain sentence from the server for a run that did not do its work. */
 export type JobLast = {
@@ -41,6 +44,7 @@ export type Job = {
   targetRoomId?: string | null
   targetRoomName?: string | null
   secrets?: string[]
+  arrival?: JobArrivalTrigger | null
   waitingForApprovalSince: string | null
   waitingRoomId: string | null
   waitingThreadId: string | null
@@ -59,6 +63,8 @@ export const setJobNotify = (id: string, notify: boolean) => api(`${job(id)}/not
 export const setJobYolo = (id: string, yolo: boolean) => api(`${job(id)}/yolo`, { method: 'PUT', body: { yolo } })
 export const setJobDenyAndCarryOn = (id: string, denyAndCarryOn: boolean) => api(`${job(id)}/deny-and-carry-on`, { method: 'PUT', body: { denyAndCarryOn } })
 export const setJobSecrets = (id: string, secrets: string[]) => api(`${job(id)}/secrets`, { method: 'PUT', body: { secrets } })
+export const createArrivalJob = (input: CreateArrivalJobInput) => api<Job>('/api/jobs/arrival', { method: 'POST', body: input })
+export const setJobArrival = (id: string, input: JobArrivalInput) => api(`${job(id)}/arrival`, { method: 'PUT', body: input })
 export const deleteJob = (id: string) => api(job(id), { method: 'DELETE' })
 
 /** An admin's switch: every job of the org is held (or let go) at once. */

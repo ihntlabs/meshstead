@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Bell, BellOff, KeyRound, ShieldOff, Users, Zap } from '@lucide/vue'
+import { Bell, BellOff, KeyRound, Mail, ShieldOff, Users, Zap } from '@lucide/vue'
 import { computed, useTemplateRef } from 'vue'
 import { RouterLink } from 'vue-router'
 import { Badge } from '@/shared/ui/badge'
@@ -13,8 +13,27 @@ import { lastRunLine, nextRunLine, statePill, when } from '../jobWords'
  * (`canPause`, `canResume`, `canRunNow`), so an action shows only when it would work; the sentence for a paused one-shot that cannot
  * be resumed is the server's own, shown as it is.
  */
-const props = defineProps<{ job: Job; agentName: string; jobsPaused: boolean; dailyTokens: number; busy: boolean; hasSavedSecrets?: boolean }>()
-const emit = defineEmits<{ pause: []; resume: []; run: []; toggleNotify: []; toggleYolo: []; toggleDenyAndCarryOn: []; configureSecrets: []; edit: []; delete: [] }>()
+const props = defineProps<{
+  job: Job
+  agentName: string
+  jobsPaused: boolean
+  dailyTokens: number
+  busy: boolean
+  hasSavedSecrets?: boolean
+  hasMailCalAccounts?: boolean
+}>()
+const emit = defineEmits<{
+  pause: []
+  resume: []
+  run: []
+  toggleNotify: []
+  toggleYolo: []
+  toggleDenyAndCarryOn: []
+  configureSecrets: []
+  configureArrival: []
+  edit: []
+  delete: []
+}>()
 
 /** After an action the page puts focus back on the card, since the button that was pressed may be gone. */
 const card = useTemplateRef<{ $el: HTMLElement }>('card')
@@ -36,6 +55,13 @@ const next = computed(() => {
   if (j.state === 'paused') return j.canResume ? "It won't run until it is resumed." : j.resumeRefusal
   return nextRunLine(j, props.jobsPaused, Date.now())
 })
+
+const arrivalPillLabel = computed(() => {
+  const src = props.job.arrival?.source
+  if (src === 'Calendar') return 'Calendar arrival'
+  if (src === 'MailAndCalendar') return 'Mail & calendar arrival'
+  return 'Mail arrival'
+})
 </script>
 
 <template>
@@ -47,6 +73,7 @@ const next = computed(() => {
         <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Yolo</Badge>
         <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; carry on</Badge>
         <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
+        <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1"><Mail class="size-3" />{{ arrivalPillLabel }}</Badge>
         <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
       </CardTitle>
       <CardDescription class="break-words">{{ agentName }} · {{ job.schedule }}</CardDescription>
@@ -129,6 +156,18 @@ const next = computed(() => {
         >
           <KeyRound class="size-3.5" />
           <span>{{ (job.secrets?.length ?? 0) > 0 ? `Secrets (${job.secrets!.length})` : 'Secrets' }}</span>
+        </Button>
+        <Button
+          v-if="!job.targetRoomId && (hasMailCalAccounts || Boolean(job.arrival))"
+          data-job-arrival
+          variant="outline"
+          size="sm"
+          :disabled="busy || job.state === 'done'"
+          :aria-label="`Arrival trigger ${job.name}`"
+          @click="emit('configureArrival')"
+        >
+          <Mail class="size-3.5" />
+          <span>{{ job.arrival ? 'Arrival trigger: On' : 'Arrival trigger' }}</span>
         </Button>
         <Button variant="outline" size="sm" :disabled="busy" :aria-label="`Edit in chat ${job.name}`" @click="emit('edit')">Edit in chat</Button>
         <Button variant="destructive" size="sm" :disabled="busy" :aria-label="`Delete ${job.name}`" @click="emit('delete')">Delete</Button>

@@ -1,4 +1,4 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -8,6 +8,9 @@ import NewRoomDialog from '@/features/chat/components/NewRoomDialog.vue'
 import ShareExcerptDialog from '@/features/chat/components/ShareExcerptDialog.vue'
 import { useChat } from '@/features/chat/store'
 import type { ChatMessage } from '@/features/chat/types'
+import type { Job, JobRows } from '@/features/settings/jobsApi'
+import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
+import JobsPage from '@/features/settings/pages/JobsPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
 
 const mounted: VueWrapper[] = []
@@ -194,5 +197,194 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
       excerpt: 'Trimmed excerpt only.',
     })
     expect(wrapper.emitted('shared')).toEqual([[{ roomId: 'r-org', threadId: 't-shared' }]])
+  })
+
+  it('JobsPage creates and updates mail/calendar arrival triggers and hides arrival trigger on shared-room jobs', async () => {
+    const account: MailCalAccountView = {
+      id: 'mc-1',
+      label: 'fastmail',
+      kind: 'jmap',
+      accountAddress: 'alice@fastmail.com',
+      endpoint: 'https://api.fastmail.com:443',
+      useTls: true,
+      smtpEndpoint: null,
+      smtpUseTls: true,
+      defaultCalendarId: null,
+      supportsMail: true,
+      supportsCalendar: false,
+      connectedAt: '2026-12-01T10:00:00Z',
+      updatedAt: '2026-12-01T10:00:00Z',
+    }
+    const baseJob = (over: Partial<Job> = {}): Job => ({
+      id: 'j1',
+      name: 'Morning brief',
+      agent: 'a1',
+      schedule: 'Every day at 8:00 · America/New_York',
+      timeZone: 'America/New_York',
+      state: 'on',
+      pausedWhy: null,
+      running: false,
+      nextRunAt: '2030-12-02T13:00:00Z',
+      last: null,
+      tokensToday: 0,
+      canPause: true,
+      canResume: false,
+      resumeRefusal: null,
+      canRunNow: true,
+      notify: true,
+      yolo: false,
+      denyAndCarryOn: false,
+      targetRoomId: null,
+      targetRoomName: null,
+      waitingForApprovalSince: null,
+      waitingRoomId: null,
+      waitingThreadId: null,
+      ...over,
+    })
+
+    const createdJob = baseJob({
+      id: 'j-arr',
+      name: 'Invoice watcher',
+      schedule: 'On mail arrival (every 5 min) · America/New_York',
+      arrival: {
+        source: 'Mail',
+        mode: 'OnArrival',
+        accountId: 'mc-1',
+        folder: 'INBOX',
+        fromFilter: 'billing@vendor.com',
+        subjectFilter: 'Invoice',
+        unreadOnly: true,
+        lookaheadHours: 24,
+        pollIntervalMinutes: 5,
+      },
+    })
+
+    const jobsRoute: Route = {
+      status: 200,
+      body: {
+        jobsPaused: false,
+        dailyTokens: 100_000,
+        jobs: [
+          baseJob({ id: 'j-priv', name: 'Private digest' }),
+          baseJob({ id: 'j-shared', name: 'Shared digest', targetRoomId: 'r-shared', targetRoomName: 'Engineering' }),
+        ],
+      } satisfies JobRows,
+    }
+
+    const { fetchMock } = stubApi({
+      'GET /api/jobs': jobsRoute,
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [{ id: 'a1', displayName: 'Jules' }] },
+      'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
+      'GET /api/me/mail-calendar': { status: 200, body: [account] },
+      'POST /api/jobs/arrival': { status: 200, body: createdJob },
+      'PUT /api/jobs/j-priv/arrival': { status: 204 },
+    })
+
+    const { pinia, router } = setupPiniaAndRouter()
+    const wrapper = mount(JobsPage, {
+      global: { plugins: [pinia, router, queryPlugin(testQueryClient())] },
+      attachTo: document.body,
+    })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    // Personal job shows arrival trigger button; shared-room job hides it.
+    expect(wrapper.get('[data-job="j-priv"]').find('[data-job-arrival]').exists()).toBe(true)
+    expect(wrapper.get('[data-job="j-shared"]').find('[data-job-arrival]').exists()).toBe(false)
+
+    // Create a new arrival job via POST /api/jobs/arrival.
+    await wrapper.get('[data-new-arrival-job]').trigger('click')
+    await flushPromises()
+
+    const createDialog = document.querySelector('[role="dialog"]')!
+    const nameInput = createDialog.querySelector<HTMLInputElement>('[data-arrival-job-name]')!
+    nameInput.value = 'Invoice watcher'
+    nameInput.dispatchEvent(new Event('input'))
+
+    const folderInput = createDialog.querySelector<HTMLInputElement>('[data-arrival-folder]')!
+    folderInput.value = 'INBOX'
+    folderInput.dispatchEvent(new Event('input'))
+
+    const fromInput = createDialog.querySelector<HTMLInputElement>('[data-arrival-from]')!
+    fromInput.value = 'billing@vendor.com'
+    fromInput.dispatchEvent(new Event('input'))
+
+    const subjectInput = createDialog.querySelector<HTMLInputElement>('[data-arrival-subject]')!
+    subjectInput.value = 'Invoice'
+    subjectInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    jobsRoute.body = {
+      jobsPaused: false,
+      dailyTokens: 100_000,
+      jobs: [
+        baseJob({ id: 'j-priv', name: 'Private digest' }),
+        baseJob({ id: 'j-shared', name: 'Shared digest', targetRoomId: 'r-shared', targetRoomName: 'Engineering' }),
+        createdJob,
+      ],
+    }
+
+    createDialog.querySelector<HTMLButtonElement>('[data-arrival-save]')!.click()
+    for (let i = 0; i < 6; i++) await flush()
+
+    const postArrival = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/api/jobs/arrival') && (init?.method ?? 'GET') === 'POST')
+    expect(postArrival).toBeDefined()
+    expect(JSON.parse(postArrival![1]!.body as string)).toEqual({
+      name: 'Invoice watcher',
+      agent: 'a1',
+      cron: null,
+      instruction: null,
+      arrival: {
+        source: 'Mail',
+        mode: 'OnArrival',
+        accountId: 'mc-1',
+        folder: 'INBOX',
+        fromFilter: 'billing@vendor.com',
+        subjectFilter: 'Invoice',
+        unreadOnly: true,
+        lookaheadHours: 24,
+        pollIntervalMinutes: 5,
+      },
+    })
+    expect(wrapper.get('[data-job="j-arr"] [data-job-arrival-pill]').text()).toBe('Mail arrival')
+
+    // Update an existing private job's arrival trigger via PUT /api/jobs/j-priv/arrival.
+    await wrapper.get('[data-job="j-priv"] [data-job-arrival]').trigger('click')
+    await flushPromises()
+
+    const editDialog = document.querySelector('[role="dialog"]')!
+    const sourceSelect = editDialog.querySelector<HTMLSelectElement>('[data-arrival-source]')!
+    sourceSelect.value = 'MailAndCalendar'
+    sourceSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    const modeSelect = editDialog.querySelector<HTMLSelectElement>('[data-arrival-mode]')!
+    modeSelect.value = 'Always'
+    modeSelect.dispatchEvent(new Event('change'))
+    await flushPromises()
+
+    const lookaheadInput = editDialog.querySelector<HTMLInputElement>('[data-arrival-lookahead]')!
+    lookaheadInput.value = '48'
+    lookaheadInput.dispatchEvent(new Event('input'))
+
+    const pollInput = editDialog.querySelector<HTMLInputElement>('[data-arrival-poll-minutes]')!
+    pollInput.value = '15'
+    pollInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
+    editDialog.querySelector<HTMLButtonElement>('[data-arrival-save]')!.click()
+    for (let i = 0; i < 6; i++) await flush()
+
+    const putArrival = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/api/jobs/j-priv/arrival') && (init?.method ?? 'GET') === 'PUT')
+    expect(putArrival).toBeDefined()
+    expect(JSON.parse(putArrival![1]!.body as string)).toMatchObject({
+      source: 'MailAndCalendar',
+      mode: 'Always',
+      accountId: null,
+      lookaheadHours: 48,
+      pollIntervalMinutes: 15,
+    })
   })
 })

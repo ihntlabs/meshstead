@@ -36,7 +36,7 @@ public static class AssignCardEndpoint
     }
 
     [WolverinePut("/api/boards/{boardId:guid}/cards/{cardId:guid}/assignee")]
-    public static (WorkCardView, Update<WorkCard>) Put(
+    public static (WorkCardView, Update<WorkCard>, BoardChangedNotice) Put(
         Guid boardId,
         Guid cardId,
         AssignCard cmd,
@@ -45,6 +45,9 @@ public static class AssignCardEndpoint
         TimeProvider clock)
     {
         BoardStore.ApplyAssign(prepared.Card, prepared.Assignee, CardActor.Person(caller.Id, caller.DisplayName), clock.GetUtcNow());
-        return (WorkCardView.Of(prepared.Card), Storage.Update(prepared.Card));
+        return (
+            WorkCardView.Of(prepared.Card),
+            Storage.Update(prepared.Card),
+            new BoardChangedNotice(prepared.Card.OrgId, prepared.Card.BoardId, BoardChangeKinds.CardAssigned, prepared.Card.Id));
     }
 }
