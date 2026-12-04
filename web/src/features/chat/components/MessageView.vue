@@ -1,11 +1,14 @@
 <script setup lang="ts">
+import { FileText, Music } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import AgentTag from '@/shared/ui/AgentTag.vue'
+import { Button } from '@/shared/ui/button'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
-import type { ChatMessage } from '../types'
+import { attachmentUrl } from '../api'
+import type { ChatMessage, MessageAttachment } from '../types'
 import ImageViewer from './ImageViewer.vue'
 
 /**
@@ -16,9 +19,29 @@ import ImageViewer from './ImageViewer.vue'
 const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
+const hasText = computed(() => props.message.text.trim().length > 0)
+const attachments = computed(() => props.message.attachments ?? [])
 const html = computed(() => renderMarkdown(props.message.text, loadedImages.value))
-const viewing = ref<{ src: string; alt: string } | null>(null)
+const viewing = ref<{ src: string; alt: string; title?: string; label?: string; downloadUrl?: string } | null>(null)
 const viewerOpen = ref(false)
+
+function formatSize(bytes: number): string {
+  if (bytes < 1_024) return `${bytes} B`
+  if (bytes < 1_048_576) return `${Math.max(1, Math.floor(bytes / 1_024))} KB`
+  return `${(bytes / 1_048_576).toFixed(1)} MB`
+}
+
+function openAttachmentImage(att: MessageAttachment) {
+  const src = attachmentUrl(props.message.threadId, att.attachmentId)
+  viewing.value = {
+    src,
+    alt: att.fileName,
+    title: att.fileName,
+    label: formatSize(att.size),
+    downloadUrl: src,
+  }
+  viewerOpen.value = true
+}
 
 /** The rendered markdown is plain HTML, so its image buttons are handled here by delegation. */
 function onProseClick(e: MouseEvent) {
@@ -63,8 +86,50 @@ const when = computed(() => clockTime(props.message.at))
         <time class="text-xs text-muted-foreground tabular-nums" :datetime="message.at">{{ when }}</time>
       </header>
       <time v-else class="sr-only" :datetime="message.at">{{ when }}</time>
+      <div v-if="attachments.length" data-message-attachments :class="cn('flex flex-col gap-2', mine ? 'items-end' : 'items-start')">
+        <template v-for="att in attachments" :key="att.attachmentId">
+          <Button
+            v-if="att.kind === 'Image'"
+            variant="ghost"
+            size="sm"
+            class="h-auto w-fit p-0"
+            :aria-label="`View ${att.fileName}`"
+            @click="openAttachmentImage(att)"
+          >
+            <img
+              :src="attachmentUrl(message.threadId, att.attachmentId)"
+              :alt="att.fileName"
+              referrerpolicy="no-referrer"
+              loading="lazy"
+              class="block max-h-72 max-w-full rounded-xl border"
+            />
+          </Button>
+          <div
+            v-else-if="att.kind === 'Audio'"
+            class="flex flex-col gap-1.5 rounded-xl border bg-card px-3 py-2 text-card-foreground"
+          >
+            <div class="flex items-center gap-2 text-xs">
+              <Music class="size-3.5 shrink-0 text-muted-foreground" />
+              <span class="font-medium break-words">{{ att.fileName }}</span>
+              <span class="text-muted-foreground tabular-nums">{{ formatSize(att.size) }}</span>
+              <a :href="attachmentUrl(message.threadId, att.attachmentId)" :download="att.fileName" class="ml-auto font-medium underline underline-offset-2">Download</a>
+            </div>
+            <audio controls preload="metadata" :src="attachmentUrl(message.threadId, att.attachmentId)" class="h-8 max-w-full" />
+          </div>
+          <div
+            v-else
+            class="flex flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl border bg-card px-3 py-2 text-card-foreground"
+          >
+            <FileText class="size-4 shrink-0 text-muted-foreground" />
+            <span class="text-sm font-medium break-words">{{ att.fileName }}</span>
+            <span class="text-xs text-muted-foreground tabular-nums">{{ formatSize(att.size) }}</span>
+            <a :href="attachmentUrl(message.threadId, att.attachmentId)" :download="att.fileName" class="text-sm font-medium underline underline-offset-2">Download</a>
+          </div>
+        </template>
+      </div>
       <!-- Sanitized: markdown-it with html:false, then DOMPurify. -->
       <div
+        v-if="hasText || !attachments.length"
         :class="cn(
           'message-prose w-fit max-w-full rounded-2xl px-4 py-2.5',
           isAgent && 'bg-bubble-agent text-bubble-agent-foreground',
@@ -77,7 +142,15 @@ const when = computed(() => clockTime(props.message.at))
         v-html="html"
       />
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <ImageViewer v-if="viewing" v-model:open="viewerOpen" :src="viewing.src" :alt="viewing.alt" />
+      <ImageViewer
+        v-if="viewing"
+        v-model:open="viewerOpen"
+        :src="viewing.src"
+        :alt="viewing.alt"
+        :title="viewing.title"
+        :label="viewing.label"
+        :download-url="viewing.downloadUrl"
+      />
     </div>
   </article>
 </template>

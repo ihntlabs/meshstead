@@ -1,4 +1,5 @@
 using Microsoft.Extensions.AI;
+using Meshstead.Artifacts;
 using Meshstead.Rooms;
 
 namespace Meshstead.Turns;
@@ -165,27 +166,53 @@ public static class CompactionInput
             e.Message is { AuthorKind: AuthorKind.Person or AuthorKind.Process or AuthorKind.Subagent } || (e.Message is { } m && JobPosts.IsTrigger(m)))).ToList();
     }
 
-    /// <summary>A rough size of one entry: its text, and for a step every call's arguments and result.</summary>
+    /// <summary>A rough size of one entry: its text, attachments, and for a step every call's arguments and result.</summary>
     public static int Tokens(PromptEntry entry)
     {
-        if (entry.Message is { } m) return CompactionPolicy.Estimate(m.Text) + 4; // and the "[Name] " in front
+        if (entry.Message is { } m)
+        {
+            var baseTokens = CompactionPolicy.Estimate(m.Text) + 4; // and the "[Name] " in front
+            if (m.Attachments is { Count: > 0 } atts)
+                baseTokens += atts.Sum(EstimateAttachmentTokens);
+            return baseTokens;
+        }
         var step = entry.Step!;
         // Reasoning is only ever on the turn being decided's own steps (MartenConversationReader), so it is counted only there.
         return CompactionPolicy.Estimate(step.Text ?? "") + CompactionPolicy.Estimate(step.Reasoning ?? "")
             + step.Calls.Sum(c => CompactionPolicy.Estimate(c.Tool) + CompactionPolicy.Estimate(c.ArgumentsJson) + CompactionPolicy.Estimate(c.Content ?? "") + 8);
     }
 
-    /// <summary>A rough size of a whole prompt: every text, every call's arguments and every result.</summary>
+    /// <summary>A rough size of a whole prompt: every text, attachment, call's arguments and result.</summary>
     public static int Tokens(IEnumerable<ChatMessage> prompt) =>
         prompt.SelectMany(m => m.Contents).Sum(c => c switch
         {
             TextContent t => CompactionPolicy.Estimate(t.Text),
             TextReasoningContent r => CompactionPolicy.Estimate(r.Text),
+            DataContent d => EstimateDataContentTokens(d),
             FunctionCallContent call => CompactionPolicy.Estimate(call.Name) + CompactionPolicy.Estimate(
                 System.Text.Json.JsonSerializer.Serialize(call.Arguments ?? new Dictionary<string, object?>(), AIJsonUtilities.DefaultOptions)),
             FunctionResultContent result => CompactionPolicy.Estimate(result.Result?.ToString() ?? ""),
             _ => 0,
         });
+
+    private static int EstimateAttachmentTokens(MessageAttachment att) => att.Kind switch
+    {
+        AttachmentKind.Image => 1_000,
+        AttachmentKind.Audio => (int)Math.Clamp(att.Size / 200, 256, 8_000),
+        _ when ChatAttachmentPolicy.IsText(att.MediaType) => (int)Math.Clamp(att.Size / 4, 16, 8_000),
+        _ => (int)Math.Clamp(att.Size / 400, 256, 4_000),
+    };
+
+    private static int EstimateDataContentTokens(DataContent data)
+    {
+        var bytes = !data.Data.IsEmpty ? data.Data.Length : !data.Base64Data.IsEmpty ? (data.Base64Data.Length * 3L) / 4L : 0L;
+        var media = ChatAttachmentPolicy.NormalizeDeclaredMime(data.MediaType) ?? "";
+        if (ChatAttachmentPolicy.IsImage(media)) return 1_000;
+        if (ChatAttachmentPolicy.IsAudio(media)) return (int)Math.Clamp(bytes / 200, 256, 8_000);
+        if (media.StartsWith("text/", StringComparison.Ordinal) || media is "application/json" or "application/xml")
+            return (int)Math.Clamp(bytes / 4, 16, 8_000);
+        return (int)Math.Clamp(bytes / 400, 256, 4_000);
+    }
 
     /// <summary>
     /// What was added to the prompt since <paramref name="agent"/>'s last model call: everything from its newest reply
@@ -228,7 +255,12 @@ public static class CompactionInput
                 // summarizer never reads it. With no speaker, no trigger is anyone's instruction.
                 var outside = (m.AuthorKind == AuthorKind.Job && (speaker is not { } who || JobPosts.IsOutsideFor(m, who)))
                     || m.AuthorKind is AuthorKind.Process or AuthorKind.Subagent;
-                lines.Add($"[{author(m)}] {(outside ? SummaryPrompt.ClearedOutput : m.Text)}");
+                var text = outside ? SummaryPrompt.ClearedOutput : m.Text;
+                var attSuffix = !outside && m.Attachments is { Count: > 0 }
+                    ? (string.IsNullOrEmpty(text) ? "" : " ") + string.Join(" ", m.Attachments.Select(a =>
+                        $"[Attached: {PromptBuilder.OneLine(a.FileName)} ({a.MediaType}, {FileSizes.Text(a.Size)})]"))
+                    : "";
+                lines.Add($"[{author(m)}] {text}{attSuffix}");
                 continue;
             }
             var step = shown[entry.Step!];

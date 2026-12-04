@@ -1,26 +1,217 @@
 <script setup lang="ts">
-import { ArrowUp } from '@lucide/vue'
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { ArrowUp, FileText, Music, Paperclip, X } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { toast } from 'vue-sonner'
+import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
 import { Textarea } from '@/shared/ui/textarea'
+import { deleteAttachment, uploadAttachment } from '../api'
+import type { AttachmentKind, ComposerAttachment } from '../types'
 import MentionMenu from './MentionMenu.vue'
 import SlashCommandMenu, { type SlashCommand } from './SlashCommandMenu.vue'
 
 const MAX = 64_000
+const DEFAULT_MAX_ATTACHMENTS = 5
+const DEFAULT_MAX_FILE_BYTES = 10 * 1024 * 1024
+const ACCEPT =
+  'image/png,image/jpeg,image/gif,image/webp,audio/mpeg,audio/mp3,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/flac,application/pdf,text/plain,text/markdown,text/csv,application/json,.txt,.md,.csv,.json,.pdf'
 
 type Mentionable = { id: string; displayName: string }
 
-const props = defineProps<{ disabled?: boolean; busy?: boolean; placeholder?: string; agents?: Mentionable[]; commands?: SlashCommand[] }>()
-const emit = defineEmits<{ send: [text: string] }>()
+const props = withDefaults(
+  defineProps<{
+    threadId?: string | null
+    disabled?: boolean
+    busy?: boolean
+    placeholder?: string
+    agents?: Mentionable[]
+    commands?: SlashCommand[]
+    maxAttachments?: number
+    maxFileBytes?: number
+  }>(),
+  {
+    maxAttachments: DEFAULT_MAX_ATTACHMENTS,
+    maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+  },
+)
+
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]] }>()
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
 const form = useTemplateRef<HTMLFormElement>('formEl')
+const fileInput = useTemplateRef<HTMLInputElement>('fileInputEl')
 /** True for a moment after a send, while the arrow takes off. */
 const launched = ref(false)
 const caret = ref(0)
 const active = ref(0)
 const dismissed = ref(false)
+const dragging = ref(false)
+const attachments = ref<ComposerAttachment[]>([])
+
+function kindForFile(file: File): AttachmentKind {
+  const mime = file.type.toLowerCase()
+  if (mime.startsWith('image/')) return 'Image'
+  if (mime.startsWith('audio/')) return 'Audio'
+  const ext = file.name.split('.').pop()?.toLowerCase()
+  if (ext && ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(ext)) return 'Image'
+  if (ext && ['mp3', 'wav', 'ogg', 'webm', 'm4a', 'flac'].includes(ext)) return 'Audio'
+  return 'File'
+}
+
+function formatSize(bytes: number): string {
+  if (bytes < 1_024) return `${bytes} B`
+  if (bytes < 1_048_576) return `${Math.max(1, Math.floor(bytes / 1_024))} KB`
+  return `${(bytes / 1_048_576).toFixed(1)} MB`
+}
+
+function revokePreview(item: ComposerAttachment) {
+  if (item.previewUrl && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(item.previewUrl)
+  }
+}
+
+function clearAttachments(deleteDrafts = false) {
+  const current = attachments.value
+  attachments.value = []
+  for (const item of current) {
+    revokePreview(item)
+    if (deleteDrafts && item.attachmentId && props.threadId) {
+      void deleteAttachment(props.threadId, item.attachmentId).catch(() => {})
+    }
+  }
+}
+
+watch(
+  () => props.threadId,
+  (next, prev) => {
+    // Switching between existing threads drops unposted drafts; creating a new thread (null -> id) keeps staged files for send.
+    if (prev && next !== prev) clearAttachments(false)
+  },
+)
+
+onBeforeUnmount(() => {
+  for (const item of attachments.value) revokePreview(item)
+})
+
+async function addFiles(list: FileList | File[]) {
+  if (props.disabled) return
+  const incoming = Array.from(list)
+  for (const file of incoming) {
+    if (attachments.value.length >= props.maxAttachments) {
+      toast.error(`You can attach up to ${props.maxAttachments} files per message.`)
+      break
+    }
+    if (file.size <= 0) {
+      toast.error(`"${file.name}" is empty and cannot be attached.`)
+      continue
+    }
+    if (file.size > props.maxFileBytes) {
+      toast.error(`"${file.name}" exceeds the ${formatSize(props.maxFileBytes)} limit.`)
+      continue
+    }
+
+    const kind = kindForFile(file)
+    const previewUrl =
+      kind === 'Image' && typeof URL.createObjectURL === 'function' ? URL.createObjectURL(file) : null
+    const key = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const entry: ComposerAttachment = {
+      key,
+      file,
+      fileName: file.name || 'attachment',
+      mediaType: file.type || 'application/octet-stream',
+      kind,
+      size: file.size,
+      previewUrl,
+      uploading: Boolean(props.threadId),
+      error: null,
+    }
+    attachments.value.push(entry)
+
+    if (props.threadId) {
+      const targetThread = props.threadId
+      void uploadIntoEntry(targetThread, key, file)
+    }
+  }
+}
+
+async function uploadIntoEntry(threadId: string, key: string, file: File) {
+  try {
+    const uploaded = await uploadAttachment(threadId, file)
+    const target = attachments.value.find((a) => a.key === key)
+    if (!target) {
+      // User removed it while upload was in flight: clean up server draft.
+      void deleteAttachment(threadId, uploaded.attachmentId).catch(() => {})
+      return
+    }
+    target.attachmentId = uploaded.attachmentId
+    target.fileName = uploaded.fileName
+    target.mediaType = uploaded.mediaType
+    target.kind = uploaded.kind
+    target.size = uploaded.size
+    target.uploading = false
+  } catch (e) {
+    const target = attachments.value.find((a) => a.key === key)
+    const msg = e instanceof ApiError ? e.message : 'Upload failed.'
+    if (target) {
+      target.uploading = false
+      target.error = msg
+    }
+    toast.error(`Could not upload "${file.name}": ${msg}`)
+  }
+}
+
+function removeAttachment(key: string) {
+  const index = attachments.value.findIndex((a) => a.key === key)
+  if (index < 0) return
+  const [removed] = attachments.value.splice(index, 1)
+  if (!removed) return
+  revokePreview(removed)
+  if (removed.attachmentId && props.threadId) {
+    void deleteAttachment(props.threadId, removed.attachmentId).catch(() => {})
+  }
+}
+
+function openFilePicker() {
+  if (props.disabled) return
+  fileInput.value?.click()
+}
+
+function onFileSelect(e: Event) {
+  const input = e.target as HTMLInputElement
+  if (input.files?.length) void addFiles(input.files)
+  input.value = ''
+}
+
+function onPaste(e: ClipboardEvent) {
+  const files = e.clipboardData?.files
+  if (files && files.length > 0) {
+    e.preventDefault()
+    void addFiles(files)
+  }
+}
+
+function onDragOver(e: DragEvent) {
+  if (props.disabled) return
+  if (e.dataTransfer?.types?.includes('Files')) {
+    e.preventDefault()
+    dragging.value = true
+  }
+}
+
+function onDragLeave() {
+  dragging.value = false
+}
+
+function onDrop(e: DragEvent) {
+  dragging.value = false
+  if (props.disabled) return
+  const files = e.dataTransfer?.files
+  if (files && files.length > 0) {
+    e.preventDefault()
+    void addFiles(files)
+  }
+}
 
 /** The "@que" being typed right before the caret, if any (not inside a word or an address). */
 const query = computed(() => /(?:^|[\s(])@([\w-]*)$/.exec(text.value.slice(0, caret.value))?.[1] ?? null)
@@ -80,11 +271,28 @@ function pick(index: number, box?: HTMLTextAreaElement | null) {
   }
 }
 const remaining = computed(() => MAX - text.value.length)
-const canSend = computed(() => !props.disabled && text.value.trim().length > 0 && remaining.value >= 0)
+const readyAttachments = computed(() => attachments.value.filter((a) => !a.uploading && !a.error))
+const hasUploading = computed(() => attachments.value.some((a) => a.uploading))
+const hasError = computed(() => attachments.value.some((a) => Boolean(a.error)))
+const canSend = computed(
+  () =>
+    !props.disabled &&
+    !hasUploading.value &&
+    !hasError.value &&
+    (text.value.trim().length > 0 || readyAttachments.value.length > 0) &&
+    remaining.value >= 0,
+)
 
 function submit() {
   if (!canSend.value) return
-  emit('send', text.value)
+  const staged = readyAttachments.value
+  if (staged.length > 0) {
+    emit('send', text.value, staged)
+    for (const item of attachments.value) revokePreview(item)
+    attachments.value = []
+  } else {
+    emit('send', text.value)
+  }
   text.value = ''
   launched.value = true
   setTimeout(() => (launched.value = false), 450)
@@ -138,29 +346,102 @@ function onKeydown(e: KeyboardEvent) {
 </script>
 
 <template>
-  <form ref="formEl" class="flex flex-col gap-1.5" @submit.prevent="submit">
-    <div class="relative flex items-end gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60">
+  <form
+    ref="formEl"
+    class="flex flex-col gap-1.5"
+    @submit.prevent="submit"
+    @dragover="onDragOver"
+    @dragleave="onDragLeave"
+    @drop="onDrop"
+  >
+    <div
+      class="relative flex flex-col gap-1.5 rounded-composer border border-input bg-card p-1.5 shadow-soft transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/25 has-[textarea:disabled]:opacity-60"
+      :class="{ 'border-primary ring-3 ring-primary/25': dragging }"
+    >
       <SlashCommandMenu v-if="activeMenu === 'command'" :items="commandSuggestions" :active="active" @pick="(i) => pickCommand(i, true)" />
       <MentionMenu v-else-if="activeMenu === 'mention'" :items="suggestions" :active="active" @pick="(i) => pick(i)" />
-      <label for="composer" class="sr-only">Message</label>
-      <Textarea
-        id="composer"
-        v-model="text"
-        class="max-h-[40dvh] min-h-11 resize-none rounded-xl border-0 bg-transparent px-3 py-2.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
-        :placeholder="placeholder ?? 'Write a message'"
-        :disabled="disabled"
-        rows="1"
-        :aria-expanded="activeMenu !== null"
-        @keydown="onKeydown"
-        @focus="onFocus"
-        @input="track"
-        @click="track"
-        @keyup="track"
-      />
-      <Button type="submit" size="icon-lg" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
-        <Spinner v-if="busy" />
-        <ArrowUp v-else class="send-arrow" />
-      </Button>
+      <div v-if="attachments.length" data-composer-attachments class="flex flex-wrap gap-2 px-2 pt-1.5">
+        <div
+          v-for="item in attachments"
+          :key="item.key"
+          data-composer-attachment
+          class="group relative flex max-w-52 items-center gap-2 rounded-xl border bg-muted/40 p-1.5 pr-7 text-xs"
+          :class="{ 'border-destructive/60 bg-destructive/10': item.error }"
+        >
+          <img
+            v-if="item.kind === 'Image' && item.previewUrl"
+            :src="item.previewUrl"
+            :alt="item.fileName"
+            class="size-9 shrink-0 rounded-lg object-cover"
+          />
+          <span
+            v-else
+            class="grid size-9 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground"
+            aria-hidden="true"
+          >
+            <Music v-if="item.kind === 'Audio'" class="size-4" />
+            <FileText v-else class="size-4" />
+          </span>
+          <div class="flex min-w-0 flex-col">
+            <span class="truncate font-medium text-foreground" :title="item.fileName">{{ item.fileName }}</span>
+            <span v-if="item.uploading" class="flex items-center gap-1 text-muted-foreground">
+              <Spinner class="size-3" /> Uploading…
+            </span>
+            <span v-else-if="item.error" class="truncate text-destructive" :title="item.error">{{ item.error }}</span>
+            <span v-else class="text-muted-foreground tabular-nums">{{ formatSize(item.size) }}</span>
+          </div>
+          <button
+            type="button"
+            class="absolute top-1 right-1 grid size-5 place-items-center rounded-full text-muted-foreground hover:bg-background hover:text-foreground"
+            :aria-label="`Remove ${item.fileName}`"
+            @click="removeAttachment(item.key)"
+          >
+            <X class="size-3" />
+          </button>
+        </div>
+      </div>
+      <div class="flex items-end gap-1.5">
+        <input
+          ref="fileInputEl"
+          type="file"
+          multiple
+          :accept="ACCEPT"
+          class="sr-only"
+          aria-label="Choose attachments"
+          @change="onFileSelect"
+        />
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          class="shrink-0 rounded-pill text-muted-foreground hover:text-foreground"
+          :disabled="disabled || attachments.length >= maxAttachments"
+          aria-label="Attach files"
+          @click="openFilePicker"
+        >
+          <Paperclip class="size-4" />
+        </Button>
+        <label for="composer" class="sr-only">Message</label>
+        <Textarea
+          id="composer"
+          v-model="text"
+          class="max-h-[40dvh] min-h-11 resize-none rounded-xl border-0 bg-transparent px-1.5 py-2.5 shadow-none focus-visible:ring-0 disabled:bg-transparent dark:bg-transparent dark:disabled:bg-transparent"
+          :placeholder="placeholder ?? 'Write a message'"
+          :disabled="disabled"
+          rows="1"
+          :aria-expanded="activeMenu !== null"
+          @keydown="onKeydown"
+          @focus="onFocus"
+          @input="track"
+          @click="track"
+          @keyup="track"
+          @paste="onPaste"
+        />
+        <Button type="submit" size="icon-lg" class="send rounded-pill" :class="{ 'is-launched': launched }" :disabled="!canSend" aria-label="Send">
+          <Spinner v-if="busy" />
+          <ArrowUp v-else class="send-arrow" />
+        </Button>
+      </div>
     </div>
     <p v-if="remaining < 2000" class="px-3 text-xs text-muted-foreground" :class="{ 'text-destructive': remaining < 0 }">
       {{ remaining < 0 ? `${-remaining} characters over the limit` : `${remaining} characters left` }}

@@ -99,4 +99,35 @@ public static class PromptHistory
             list.AddRange(turn);
         }
     }
+
+    /// <summary>
+    /// Selects the newest attachments from <paramref name="arranged"/> to include inline as <c>DataContent</c>,
+    /// bounded by both <paramref name="maxAttachments"/> and <paramref name="maxTotalBytes"/> so older or oversized
+    /// attachments degrade cleanly to text placeholders.
+    /// </summary>
+    public static HashSet<string> SelectInlineAttachments(IReadOnlyList<MessageRecord> arranged, int maxAttachments, long maxTotalBytes)
+    {
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        if (maxAttachments <= 0 || maxTotalBytes <= 0 || arranged.Count == 0)
+            return selected;
+
+        long usedBytes = 0;
+        for (var i = arranged.Count - 1; i >= 0; i--)
+        {
+            var attachments = arranged[i].Attachments;
+            if (attachments is not { Count: > 0 }) continue;
+
+            for (var j = attachments.Count - 1; j >= 0; j--)
+            {
+                var att = attachments[j];
+                if (selected.Contains(att.AttachmentId)) continue;
+                if (att.Size <= 0 || usedBytes + att.Size > maxTotalBytes) continue;
+                selected.Add(att.AttachmentId);
+                usedBytes += att.Size;
+                if (selected.Count >= maxAttachments)
+                    return selected;
+            }
+        }
+        return selected;
+    }
 }

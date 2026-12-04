@@ -37,7 +37,8 @@ public sealed record MessagePosted(
     bool OffRecord = false,
     string? Fallback = null,
     ProcessPost? Process = null,
-    SubagentPost? Subagent = null);
+    SubagentPost? Subagent = null,
+    List<MessageAttachment>? Attachments = null);
 
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);

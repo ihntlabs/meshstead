@@ -128,10 +128,11 @@ public class ThreadEndpointDecisionTests
         var archived = SharedRoom(owner, owner.Id);
         archived.ArchivedAt = Now;
 
+        var artifacts = new Meshstead.Artifacts.ArtifactSettings();
         // Whatever the text (empty, missing, too long, or fine), an archived room answers 409 and says nothing of the text.
         foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1), "Fine" })
         {
-            var refused = PostMessageEndpoint.Validate(new PostMessage(text), archived);
+            var refused = PostMessageEndpoint.Validate(new PostMessage(text), archived, artifacts);
             refused.Status.ShouldBe(409);
             refused.Title.ShouldBe(RoomAccess.ArchivedTitle);
         }
@@ -139,7 +140,7 @@ public class ThreadEndpointDecisionTests
         // In a live room it is the text that is refused, with the 400.
         foreach (var text in new string?[] { "", null, new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1) })
         {
-            var refused = PostMessageEndpoint.Validate(new PostMessage(text), live);
+            var refused = PostMessageEndpoint.Validate(new PostMessage(text), live, artifacts);
             refused.Status.ShouldBe(400);
             refused.Title.ShouldBe(PostMessageEndpoint.TextTitle);
         }
@@ -150,15 +151,16 @@ public class ThreadEndpointDecisionTests
     [InlineData(" ")] // blank is still text: only empty is refused
     [InlineData("hello there")]
     public void a_short_or_blank_message_continues(string text) =>
-        PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner())).ShouldBeSameAs(WolverineContinue.NoProblems);
+        PostMessageEndpoint.Validate(new PostMessage(text), SharedRoom(Owner()), new Meshstead.Artifacts.ArtifactSettings()).ShouldBeSameAs(WolverineContinue.NoProblems);
 
     [Fact]
     public void a_message_of_exactly_the_longest_length_continues_and_one_more_is_a_400()
     {
         var room = SharedRoom(Owner());
+        var artifacts = new Meshstead.Artifacts.ArtifactSettings();
 
-        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room).ShouldBeSameAs(WolverineContinue.NoProblems);
-        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room).Status.ShouldBe(400);
+        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength)), room, artifacts).ShouldBeSameAs(WolverineContinue.NoProblems);
+        PostMessageEndpoint.Validate(new PostMessage(new string('m', Meshstead.Web.Chat.Messages.MaxLength + 1)), room, artifacts).Status.ShouldBe(400);
     }
 
     /// <summary>A minute past the erase's retry budget, as the clock reads now.</summary>

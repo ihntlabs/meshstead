@@ -737,8 +737,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                     break;
 
                 case DataContent data:
-                    if (TryBuildImageBlock(data) is { } img)
-                        blocks.Add(img);
+                    blocks.AddRange(BuildDataBlocks(data, isTrailingSystem));
                     break;
 
                 case FunctionCallContent call:
@@ -767,18 +766,44 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
         return blocks;
     }
 
-    private static PreparedBlock? TryBuildImageBlock(DataContent data)
+    private static IEnumerable<PreparedBlock> BuildDataBlocks(DataContent data, bool isTrailingSystem)
     {
-        if (data.MediaType is { Length: > 0 } media && media.StartsWith("image/", StringComparison.OrdinalIgnoreCase))
+        var media = Meshstead.Artifacts.ChatAttachmentPolicy.NormalizeDeclaredMime(data.MediaType);
+        var base64 = !data.Data.IsEmpty
+            ? Convert.ToBase64String(data.Data.Span)
+            : !data.Base64Data.IsEmpty
+                ? new string(data.Base64Data.Span)
+                : null;
+
+        if (media is not null && Meshstead.Artifacts.ChatAttachmentPolicy.IsImage(media))
         {
-            if (!data.Data.IsEmpty)
-                return new ImageBase64Block(media, Convert.ToBase64String(data.Data.Span));
-            if (!data.Base64Data.IsEmpty)
-                return new ImageBase64Block(media, new string(data.Base64Data.Span));
+            if (!string.IsNullOrEmpty(base64))
+                yield return new ImageBase64Block(media, base64);
+            else if (data.Uri is { Length: > 0 } uri && (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+                yield return new ImageUrlBlock(uri);
+            yield break;
         }
-        if (data.Uri is { Length: > 0 } uri && (uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
-            return new ImageUrlBlock(uri);
-        return null;
+
+        if (media == "application/pdf" && !string.IsNullOrEmpty(base64))
+        {
+            yield return new DocumentBase64Block("application/pdf", base64);
+            yield break;
+        }
+
+        if (media is not null && (media.StartsWith("text/", StringComparison.Ordinal) || media is "application/json" or "application/xml") && !data.Data.IsEmpty)
+        {
+            var decoded = Meshstead.Turns.PromptAttachmentLoader.DecodeText(data.Data);
+            yield return new TextBlock($"[Attachment: {data.Name ?? "file"} ({media})]\n{decoded}", isTrailingSystem);
+            yield break;
+        }
+
+        if (data.Uri is { Length: > 0 } fallbackUri && (fallbackUri.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || fallbackUri.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) && media is null)
+        {
+            yield return new ImageUrlBlock(fallbackUri);
+            yield break;
+        }
+
+        yield return new TextBlock($"[Attachment: {data.Name ?? "file"} ({media ?? "unknown"}) — not supported by this model]", isTrailingSystem);
     }
 
     private static List<AIFunctionDeclaration> ExtractTools(ChatOptions? options) =>
@@ -909,6 +934,15 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
                 writer.WriteEndObject();
                 break;
 
+            case DocumentBase64Block doc:
+                writer.WriteString("type", "document");
+                writer.WriteStartObject("source");
+                writer.WriteString("type", "base64");
+                writer.WriteString("media_type", doc.MediaType);
+                writer.WriteString("data", doc.Base64);
+                writer.WriteEndObject();
+                break;
+
             case ToolUseBlock tu:
                 writer.WriteString("type", "tool_use");
                 writer.WriteString("id", tu.Id);
@@ -948,6 +982,7 @@ public sealed class AnthropicChatClient(string model, string apiKey, string? bas
     private sealed record RedactedThinkingBlock(string Data) : PreparedBlock(false);
     private sealed record ImageBase64Block(string MediaType, string Base64) : PreparedBlock(true);
     private sealed record ImageUrlBlock(string Url) : PreparedBlock(true);
+    private sealed record DocumentBase64Block(string MediaType, string Base64) : PreparedBlock(true);
     private sealed record ToolUseBlock(string Id, string Name, string InputJson) : PreparedBlock(true);
     private sealed record ToolResultBlock(string ToolUseId, string Content, bool IsError) : PreparedBlock(true);
 

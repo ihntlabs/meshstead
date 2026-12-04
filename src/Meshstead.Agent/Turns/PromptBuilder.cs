@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
+using Meshstead.Artifacts;
 using Meshstead.Product;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -166,7 +167,8 @@ public static partial class PromptBuilder
         string? deferredMcpNote = null,
         string? doomLoopNote = null,
         IReadOnlyList<WorkspaceInstructionFile>? workspaceInstructions = null,
-        InvokedSkillPrompt? invokedSkill = null)
+        InvokedSkillPrompt? invokedSkill = null,
+        IReadOnlyDictionary<string, PromptAttachment>? attachments = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -196,8 +198,7 @@ public static partial class PromptBuilder
             var m = entry.Message!;
             messages.Add(m.AuthorKind switch
             {
-                AuthorKind.Person => new ChatMessage(ChatRole.User,
-                    $"[{(Guid.TryParse(m.AuthorId, out var id) ? Name(new PersonId(id)) : Unknown)}] {m.Text}"),
+                AuthorKind.Person => PersonMessage(m, Name, attachments),
                 AuthorKind.Agent when m.AuthorId == agent.Id => new ChatMessage(ChatRole.Assistant, m.Text),
                 AuthorKind.Job => new ChatMessage(ChatRole.User, JobMessage(m, names, ctx.Speaker)),
                 AuthorKind.Process => new ChatMessage(ChatRole.User, ProcessMessage(m)),
@@ -351,6 +352,27 @@ public static partial class PromptBuilder
     {
         var label = OneLine(SubagentPosts.Label(m.Subagent));
         return $"[{label}]\n<tool_output untrusted=\"true\">\n{Neutralised(m.Text)}\n</tool_output>";
+    }
+
+    private static ChatMessage PersonMessage(
+        MessageRecord m,
+        Func<PersonId, string> name,
+        IReadOnlyDictionary<string, PromptAttachment>? attachments)
+    {
+        var who = Guid.TryParse(m.AuthorId, out var id) ? name(new PersonId(id)) : Unknown;
+        var textLine = string.IsNullOrEmpty(m.Text) ? $"[{who}]" : $"[{who}] {m.Text}";
+        if (m.Attachments is not { Count: > 0 })
+            return new ChatMessage(ChatRole.User, textLine);
+
+        var contents = new List<AIContent>(1 + m.Attachments.Count) { new TextContent(textLine) };
+        foreach (var att in m.Attachments)
+        {
+            if (attachments is not null && attachments.TryGetValue(att.AttachmentId, out var loaded) && !loaded.Bytes.IsEmpty)
+                contents.Add(loaded.ToDataContent());
+            else
+                contents.Add(new TextContent($"[Attachment omitted to save context space: {OneLine(att.FileName)} ({att.MediaType}, {FileSizes.Text(att.Size)})]"));
+        }
+        return new ChatMessage(ChatRole.User, contents);
     }
 
     private const int MaxQuote = 80;

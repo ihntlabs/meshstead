@@ -218,4 +218,10 @@ public class StoredEnumTests
     [InlineData(AssigneeKind.Agent, 0)]
     [InlineData(AssigneeKind.Person, 1)]
     public void assignee_kind_numbers_never_change(AssigneeKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(AttachmentKind.Image, 0)] // ChatAttachment, MessagePosted, MessageRecord
+    [InlineData(AttachmentKind.Audio, 1)]
+    [InlineData(AttachmentKind.File, 2)]
+    public void attachment_kind_numbers_never_change(AttachmentKind value, int stored) => ((int)value).ShouldBe(stored);
 }

@@ -1,5 +1,5 @@
-import { api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import { ApiError, api } from '@/shared/api/client'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -16,7 +16,37 @@ export const stopTurn = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/turns/${turnId}/stop`, { method: 'POST' })
 export const sendAway = (threadId: string, agentId: string) =>
   api(`/api/threads/${threadId}/agents/${encodeURIComponent(agentId)}/send-away`, { method: 'POST' })
-export const postMessage = (threadId: string, text: string) => api<{ messageId: string }>(`/api/threads/${threadId}/messages`, { method: 'POST', body: { text } })
+export const postMessage = (threadId: string, text: string, attachmentIds?: string[]) =>
+  api<{ messageId: string }>(`/api/threads/${threadId}/messages`, {
+    method: 'POST',
+    body: attachmentIds?.length ? { text, attachmentIds } : { text },
+  })
+export const attachmentUrl = (threadId: string, attachmentId: string) =>
+  `/api/threads/${threadId}/attachments/${encodeURIComponent(attachmentId)}`
+export async function uploadAttachment(threadId: string, file: File): Promise<UploadedAttachment> {
+  const form = new FormData()
+  form.append('file', file, file.name)
+  const response = await fetch(`/api/threads/${threadId}/attachments`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  if (!response.ok) {
+    let message = response.statusText || `Request failed (${response.status})`
+    let title: string | undefined
+    try {
+      const problem = (await response.json()) as { title?: string; detail?: string }
+      title = problem.title
+      message = problem.detail || problem.title || message
+    } catch {
+      // non-JSON response
+    }
+    throw new ApiError(response.status, message, title)
+  }
+  return (await response.json()) as UploadedAttachment
+}
+export const deleteAttachment = (threadId: string, attachmentId: string) =>
+  api(`/api/threads/${threadId}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' })
 export const listFiles = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/files`)
 export const listThreadPreviews = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/previews`)
 export const artifactUrl = (threadId: string, artifactId: string) => `/api/threads/${threadId}/artifacts/${artifactId}`
