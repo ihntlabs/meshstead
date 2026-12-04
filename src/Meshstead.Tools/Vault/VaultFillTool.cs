@@ -106,7 +106,8 @@ public sealed class VaultFillTool : ITool
                 plan.Request.AllowedOrigins,
                 fields,
                 plan.SubmitSelector,
-                plan.Url),
+                plan.Url,
+                Workspaces.For(ctx).Key),
             ct);
 
         var cleanDetail = KeyShapes.Mask(scrubber.Scrub(execResult.Content), out _);

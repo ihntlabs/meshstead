@@ -252,6 +252,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/workspaces/{reference}/files"] = Audience.Member,
         ["GET /api/threads/{threadId}/workspaces/{reference}/ports"] = Audience.Member,
         ["POST /api/threads/{threadId}/preview"] = Audience.Member,
+        ["POST /api/threads/{threadId}/screen"] = Audience.Member,
+        ["DELETE /api/threads/{threadId}/screen"] = Audience.Member,
         ["POST /api/threads/{threadId}/messages"] = Audience.Member,
         ["POST /api/threads/{threadId}/share/preview"] = Audience.Member,
         ["POST /api/threads/{threadId}/share"] = Audience.Member,

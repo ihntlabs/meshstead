@@ -16,7 +16,8 @@ public sealed record VaultFillExecutionRequest(
     IReadOnlyList<string> AllowedOrigins,
     IReadOnlyList<VaultFillField> Fields,
     string? SubmitSelector,
-    string? ExpectedUrl);
+    string? ExpectedUrl,
+    string? WorkspaceKey = null);
 
 public sealed record VaultFillExecutionResult(bool Succeeded, string Content);
 
@@ -61,11 +62,20 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
             : request.McpServerSlug.Trim().ToLowerInvariant();
 
         var server = await mcpServers.FindBySlugAsync(request.Org, slug, ct);
+        string? workspaceOverride = null;
         if (server is null || !server.Enabled || server.Transport != McpTransportKind.Stdio)
         {
-            return new VaultFillExecutionResult(
-                false,
-                $"No enabled Playwright stdio MCP server (slug \"{slug}\") is configured for this organization.");
+            if (string.IsNullOrWhiteSpace(request.McpServerSlug) || string.Equals(slug, DefaultServerSlug, StringComparison.Ordinal))
+            {
+                server = BrowserTool.BuiltInServer(request.Org);
+                workspaceOverride = request.WorkspaceKey;
+            }
+            else
+            {
+                return new VaultFillExecutionResult(
+                    false,
+                    $"No enabled Playwright stdio MCP server (slug \"{slug}\") is configured for this organization.");
+            }
         }
 
         var remoteTool = SelectRemoteTool(server);
@@ -99,7 +109,8 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
                 remoteTool,
                 argsJson,
                 ct,
-                server.PlainEnv);
+                server.PlainEnv,
+                workspaceOverride);
 
             var scrubbed = KeyShapes.Mask(fullScrubber.Scrub(result.Content), out _);
             var (ok, cleanedSummary) = ExtractResultSummary(scrubbed, result.IsError);
