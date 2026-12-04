@@ -61,6 +61,7 @@ If a security or isolation feature makes the personal/small-team happy path mate
 - **Parked on Hermes for now:** **Jibo** (voice/TTS/STT + OpenAI-compatible `/v1/*` device endpoint) and **Teams / Atlas** (Microsoft Teams adapter + strict per-channel tool scoping).
 - **Company / Team Adoption Wedge:** OIDC/SSO sign-in (standard ASP.NET Core `AddOpenIdConnect` for Entra ID / Okta / Google Workspace), Slack & Microsoft Teams channel adapters, MCP OAuth 2.1 + per-person SaaS tokens (Notion, Linear, Atlassian, Figma), pluggable remote sandbox backend (Daytona/Modal/E2B for Kubernetes/cloud without KVM).
 - **Power-User Ecosystem Wedge:** OpenAI-compatible `/v1/chat/completions` + `/v1/responses` API endpoint (IDEs/devices), Discord adapter, voice/TTS/STT, pluggable external memory provider interface (e.g., Hindsight/Honcho), `agentskills.io` pack import/export.
+- **Inline Vault / Secure Form Credential UX:** Grokbot-style inline chat credential cards (`Vault · Secure form`) that save user logins directly into `core` Sealed Secrets (LLM-blind) and perform origin-bound blind form-filling in browser automation — see [Inline Vault & Blind-Fill UX Note](research/2026-12-03-inline-vault-secure-form.md).
 
 ## Completed History
 
