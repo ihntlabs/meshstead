@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Meshstead.Artifacts;
 using Meshstead.Mcp;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
@@ -81,6 +82,71 @@ public class BrowserToolTests
         file.Title.ShouldBe("screenshot.png");
         file.FileExtension.ShouldBe(".png");
         files.Stored[file.ArtifactId].ShouldBe(png);
+    }
+
+    [Fact]
+    public async Task share_screen_ensures_desktop_and_emits_live_screen_preview_output()
+    {
+        string? ranWorkspace = null;
+        string? ranCommand = null;
+        var sandbox = new StubSandbox((ws, req) =>
+        {
+            ranWorkspace = ws;
+            ranCommand = req.Command;
+            return new RunResult(0, """{"running":true,"display":":99","port":6080}""", "", RunEnd.Exited, false);
+        });
+        var services = new ServiceCollection()
+            .AddSingleton<ISandboxClient>(sandbox)
+            .BuildServiceProvider();
+
+        var person = new PersonId(Guid.NewGuid());
+        var ctx = new TurnContext(
+            new OrgId(Guid.NewGuid()),
+            new RoomId(Guid.NewGuid()),
+            new ThreadId(Guid.NewGuid()),
+            person,
+            new HashSet<PersonId>(),
+            new AgentId("bill"),
+            null,
+            [],
+            new TurnId(Guid.NewGuid()));
+
+        var tool = new BrowserTool();
+        var res = await tool.InvokeAsync(
+            new ToolCall("c1", BrowserTool.Name, """{"action":"share_screen"}"""),
+            ctx,
+            services,
+            CancellationToken.None);
+
+        res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        ranWorkspace.ShouldBe(Workspaces.For(ctx).Key);
+        ranCommand.ShouldBe("/usr/local/bin/meshstead-screen ensure");
+
+        var preview = res.Outputs.ShouldHaveSingleItem().ShouldBeOfType<PreviewOutput>();
+        preview.Port.ShouldBe(6080);
+        preview.Path.ShouldBe("/vnc.html?autoconnect=1&resize=scale&view_only=1");
+        preview.Title.ShouldBe("Live Desktop Screen");
+        preview.Agent.ShouldBe("bill");
+    }
+
+    private sealed class StubSandbox(Func<string, RunRequest, RunResult> onRun) : ISandboxClient
+    {
+        public Task<RunResult> RunAsync(string workspace, RunRequest request, CancellationToken ct) =>
+            Task.FromResult(onRun(workspace, request));
+        public Task<FileContent?> ReadFileAsync(string workspace, string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WriteFileResult> WriteFileAsync(string workspace, string path, WriteFileRequest request, CancellationToken ct) => throw new NotSupportedException();
+        public Task<FileListing?> ListAsync(string workspace, string path, CancellationToken ct) => throw new NotSupportedException();
+        public Task<bool> RestoreAsync(string workspace, string checkpoint, bool replaceCopy, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SandboxStatus> StatusAsync(CancellationToken ct) => throw new NotSupportedException();
+        public Task<SandboxExport?> ExportAsync(string workspace, string path, long maxBytes, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WorkspaceManifest?> ManifestAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WorkspaceUsage> UsageAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task<SandboxZip> ZipAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task<ListeningPorts> ListPortsAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task<Stream> OpenTcpAsync(string workspace, int port, CancellationToken ct) => throw new NotSupportedException();
+        public Task StopAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteWorkspaceAsync(string workspace, CancellationToken ct) => throw new NotSupportedException();
+        public Task DeleteCheckpointsAsync(string workspace, IReadOnlyList<string> checkpoints, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class StubStdioClient(McpCallResult reply) : IMcpStdioClient

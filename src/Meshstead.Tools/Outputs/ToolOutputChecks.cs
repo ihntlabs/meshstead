@@ -68,7 +68,7 @@ public static class ToolOutputChecks
                 if (await SkillChangePartAsync(change, services, ct) is { } notice) parts.Add(notice);
                 continue;
             }
-            if (output is PreviewOutput preview && tool.Name == WorkspacePreviewTool.Name)
+            if (output is PreviewOutput preview && tool.Name is WorkspacePreviewTool.Name or BrowserTool.Name)
             {
                 if (PreviewPart(preview) is { } pv) parts.Add(pv);
                 continue;

@@ -99,6 +99,8 @@ export const useChat = defineStore('chat', () => {
   const failures = ref<Failure[]>([])
   /** The parts a turn has drawn (files and the like), per turn id; deduplicated by part and in the thread's order. */
   const parts = ref<Record<string, TurnPart[]>>({})
+  /** Most recent live agent-shared desktop screen pushed over SignalR on the active thread. */
+  const latestLiveScreen = ref<{ partId: string; threadId: string; agent: string; viewOnly: boolean } | null>(null)
   // Tool events can arrive out of order: started and finished call ids per turn, so a late start can't stick a line.
   const startedCalls = new Map<string, Set<string>>()
   const finishedCalls = new Map<string, Set<string>>()
@@ -272,6 +274,18 @@ export const useChat = defineStore('chat', () => {
     if (!list.some((p) => p.part.partId === e.part.partId)) list.push(e)
     list.sort((a, b) => a.seq - b.seq)
     parts.value = { ...parts.value, [e.turnId]: list }
+
+    if (e.part.kind === 'preview' && typeof e.part.data === 'object' && e.part.data !== null) {
+      const data = e.part.data as { agent?: unknown; port?: unknown; path?: unknown }
+      if (data.port === 6080 && typeof data.path === 'string' && data.path.startsWith('/vnc.html')) {
+        latestLiveScreen.value = {
+          partId: e.part.partId,
+          threadId: e.threadId,
+          agent: typeof data.agent === 'string' ? data.agent : '',
+          viewOnly: !data.path.includes('view_only=0'),
+        }
+      }
+    }
   }
 
   function onTurnReset(e: TurnResetEvent) {
@@ -965,7 +979,7 @@ export const useChat = defineStore('chat', () => {
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
-    parts, onTurnPart,
+    parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,

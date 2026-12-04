@@ -42,6 +42,8 @@ const previewOpen = ref(false)
 const previewTarget = ref<PreviewTarget | null>(null)
 /** Live agent virtual desktop (noVNC) panel state. */
 const screenOpen = ref(false)
+const screenPreferredAgent = ref<string | null>(null)
+const screenPreferredViewOnly = ref(true)
 /** Bumped when the conversation says the thread's checkpoints were re-read: the panel refreshes badges, keeping the open path. */
 const filesRefreshKey = ref(0)
 
@@ -54,7 +56,7 @@ const roomAgents = computed(() => {
   }))
 })
 
-const defaultScreenAgent = computed(() => roomAgents.value[0]?.id ?? null)
+const defaultScreenAgent = computed(() => screenPreferredAgent.value ?? roomAgents.value[0]?.id ?? null)
 
 function toggleFilesPanel() {
   filesOpen.value = !filesOpen.value
@@ -96,6 +98,14 @@ async function openPreviewInNewTab(target: PreviewTarget) {
 }
 
 function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
+  if (!newTab && target.port === 6080 && target.path.startsWith('/vnc.html')) {
+    screenPreferredAgent.value = target.agent ?? defaultScreenAgent.value
+    screenPreferredViewOnly.value = !target.path.includes('view_only=0')
+    screenOpen.value = true
+    filesOpen.value = false
+    previewOpen.value = false
+    return
+  }
   if (newTab) {
     void openPreviewInNewTab(target)
     return
@@ -106,10 +116,24 @@ function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
   screenOpen.value = false
 }
 
+watch(
+  () => chat.latestLiveScreen,
+  (ev) => {
+    if (!ev || ev.threadId !== threadId.value) return
+    screenPreferredAgent.value = ev.agent || defaultScreenAgent.value
+    screenPreferredViewOnly.value = ev.viewOnly
+    filesOpen.value = false
+    previewOpen.value = false
+    screenOpen.value = true
+  },
+)
+
 watch(threadId, () => {
   previewOpen.value = false
   previewTarget.value = null
   screenOpen.value = false
+  screenPreferredAgent.value = null
+  screenPreferredViewOnly.value = true
 })
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. */
 const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
@@ -357,6 +381,7 @@ const subtitle = computed(() => {
         :wide="wide"
         :agents="roomAgents"
         :default-agent="defaultScreenAgent"
+        :preferred-view-only="screenPreferredViewOnly"
       />
     </div>
     <YoloConfirmDialog

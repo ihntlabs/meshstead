@@ -37,6 +37,7 @@ const props = defineProps<{
   wide: boolean
   agents: { id: string; displayName: string }[]
   defaultAgent: string | null
+  preferredViewOnly?: boolean
 }>()
 const open = defineModel<boolean>('open', { required: true })
 
@@ -114,11 +115,20 @@ let generation = 0
 watch(
   () => [props.defaultAgent, props.agents] as const,
   ([def, list]) => {
-    if (!selectedAgent.value || !list.some((a) => a.id === selectedAgent.value)) {
+    if (def && list.some((a) => a.id === def)) {
+      selectedAgent.value = def
+    } else if (!selectedAgent.value || !list.some((a) => a.id === selectedAgent.value)) {
       selectedAgent.value = def ?? list[0]?.id ?? ''
     }
   },
   { immediate: true },
+)
+
+watch(
+  () => props.preferredViewOnly,
+  (val) => {
+    if (typeof val === 'boolean') viewOnly.value = val
+  },
 )
 
 async function loadScreen() {

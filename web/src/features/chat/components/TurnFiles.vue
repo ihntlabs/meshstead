@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ExternalLink, Globe } from '@lucide/vue'
+import { ExternalLink, Globe, Monitor } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { artifactUrl } from '../api'
 import type { FilePartData, PreviewPartData, PreviewTarget, TurnPart } from '../types'
@@ -135,14 +135,25 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
         class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3 py-2.5 text-card-foreground"
       >
         <div class="flex min-w-0 items-center gap-2">
-          <Globe class="size-4 shrink-0 text-primary" />
+          <Monitor v-if="item.data.port === 6080 && item.data.path.startsWith('/vnc.html')" class="size-4 shrink-0 text-primary" />
+          <Globe v-else class="size-4 shrink-0 text-primary" />
           <div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <span class="truncate text-sm font-medium">{{ item.data.title }}</span>
-            <span class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">:{{ item.data.port }}{{ item.data.path !== '/' ? item.data.path : '' }}</span>
+            <span v-if="item.data.port === 6080 && item.data.path.startsWith('/vnc.html')" class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Live desktop</span>
+            <span v-else class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">:{{ item.data.port }}{{ item.data.path !== '/' ? item.data.path : '' }}</span>
           </div>
         </div>
         <div class="flex shrink-0 items-center gap-1">
-          <Button v-if="previewEnabled" variant="outline" size="sm" data-open-preview @click="openPreviewCard(item.data, false)">Preview</Button>
+          <Button
+            v-if="previewEnabled && item.data.port === 6080 && item.data.path.startsWith('/vnc.html')"
+            variant="outline"
+            size="sm"
+            data-open-screen-card
+            @click="openPreviewCard(item.data, false)"
+          >
+            Open screen
+          </Button>
+          <Button v-else-if="previewEnabled" variant="outline" size="sm" data-open-preview @click="openPreviewCard(item.data, false)">Preview</Button>
           <Button
             v-if="previewEnabled"
             variant="ghost"
