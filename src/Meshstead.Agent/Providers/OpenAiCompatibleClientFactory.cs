@@ -260,7 +260,9 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
             ProviderKinds.OpenAiCompatible => Chat(agent, p),
             ProviderKinds.Anthropic => AnthropicChat(agent, p),
             ProviderKinds.ChatGptAccount when IsChatGpt(p) => new ScrubbingChatClient(new StreamingOnlyChatClient(
-                new ChatGptChatClient(agent.Model, (failed, token) => accounts!.CredentialAsync(p.Name, failed, token), http)), null),
+                new MultimodalContentChatClient(
+                    new ChatGptChatClient(agent.Model, (failed, token) => accounts!.CredentialAsync(p.Name, failed, token), http),
+                    supportsAudio: false)), null),
             _ => throw Unusable($"Provider '{agent.Provider}' has unsupported kind '{p.Kind}'."),
         };
     }
@@ -285,7 +287,12 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         try
         {
             var (credential, options) = Connection(p);
-            return new ScrubbingChatClient(new ReasoningReplayChatClient(new OpenAI.Chat.ChatClient(agent.Model, credential, options).AsIChatClient()), p.ApiKey);
+            return new ScrubbingChatClient(
+                new ReasoningReplayChatClient(
+                    new MultimodalContentChatClient(
+                        new OpenAI.Chat.ChatClient(agent.Model, credential, options).AsIChatClient(),
+                        supportsAudio: true)),
+                p.ApiKey);
         }
         catch (Exception e) when (e is not ProviderException)
         {

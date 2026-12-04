@@ -28,6 +28,18 @@ public sealed class ArtifactSettings
     /// <summary>The most all of one chat's files may add up to, in bytes (default 500 MB).</summary>
     public long MaxThreadBytes { get; set; } = 524_288_000;
 
+    /// <summary>The most one user-uploaded chat attachment may be, in bytes (default 10 MiB).</summary>
+    public long MaxUploadBytes { get; set; } = 10_485_760;
+
+    /// <summary>The most attachments one chat message may carry (default 5).</summary>
+    public int MaxAttachmentsPerMessage { get; set; } = 5;
+
+    /// <summary>The most total inline attachment bytes sent to a model in one prompt (default 10 MiB).</summary>
+    public long MaxPromptAttachmentBytes { get; set; } = 10_485_760;
+
+    /// <summary>The most recent attachments kept inline as binary content in one prompt before older ones are omitted (default 6).</summary>
+    public int MaxPromptAttachments { get; set; } = 6;
+
     /// <summary>Throws <see cref="InvalidOperationException"/>, naming the setting, when a limit is not a positive number or the file limit passes the export cap.</summary>
     public void Validate()
     {
@@ -50,6 +62,26 @@ public sealed class ArtifactSettings
         if (MaxThreadBytes <= 0)
         {
             throw new InvalidOperationException($"{Section}:{nameof(MaxThreadBytes)} must be greater than zero.");
+        }
+
+        if (MaxUploadBytes <= 0 || MaxUploadBytes > MaxFileBytes)
+        {
+            throw new InvalidOperationException($"{Section}:{nameof(MaxUploadBytes)} must be between 1 and {nameof(MaxFileBytes)}.");
+        }
+
+        if (MaxAttachmentsPerMessage <= 0)
+        {
+            throw new InvalidOperationException($"{Section}:{nameof(MaxAttachmentsPerMessage)} must be greater than zero.");
+        }
+
+        if (MaxPromptAttachmentBytes <= 0)
+        {
+            throw new InvalidOperationException($"{Section}:{nameof(MaxPromptAttachmentBytes)} must be greater than zero.");
+        }
+
+        if (MaxPromptAttachments <= 0)
+        {
+            throw new InvalidOperationException($"{Section}:{nameof(MaxPromptAttachments)} must be greater than zero.");
         }
     }
 }

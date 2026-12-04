@@ -108,6 +108,38 @@ public sealed class SecretScrubbingChatClient(IChatClient inner, IEnumerable<IKn
                 removed++;
                 return new FunctionCallContent(call.CallId, call.Name,
                     JsonSerializer.Deserialize<Dictionary<string, object?>>(scrubbedJson, AIJsonUtilities.DefaultOptions));
+            case DataContent data:
+                var media = Meshstead.Artifacts.ChatAttachmentPolicy.NormalizeDeclaredMime(data.MediaType);
+                if (media is not null && (media.StartsWith("text/", StringComparison.Ordinal) || media is "application/json" or "application/xml") && !data.Data.IsEmpty)
+                {
+                    var decoded = System.Text.Encoding.UTF8.GetString(data.Data.Span);
+                    var scrubbedDataText = SecretForms.ScrubContent(decoded, held, out n);
+                    if (n == 0 && (string.IsNullOrEmpty(data.Name) || SecretForms.ScrubContent(data.Name, held, out _) == data.Name))
+                        return content;
+                    if (n > 0) removed += n;
+                    var nameRemoved = 0;
+                    var scrubbedName = data.Name is null ? null : SecretForms.ScrubContent(data.Name, held, out nameRemoved);
+                    removed += nameRemoved;
+                    return new DataContent(System.Text.Encoding.UTF8.GetBytes(scrubbedDataText), data.MediaType)
+                    {
+                        Name = scrubbedName,
+                        AdditionalProperties = data.AdditionalProperties,
+                    };
+                }
+                if (!string.IsNullOrEmpty(data.Name))
+                {
+                    var scrubbedName = SecretForms.ScrubContent(data.Name, held, out n);
+                    if (n > 0)
+                    {
+                        removed += n;
+                        return new DataContent(data.Data, data.MediaType)
+                        {
+                            Name = scrubbedName,
+                            AdditionalProperties = data.AdditionalProperties,
+                        };
+                    }
+                }
+                return content;
             default:
                 // The prompt builder makes none other today; one that appears is passed on as it is, and said.
                 logger.LogDebug("A prompt part of type {Type} was sent unchecked", content.GetType().Name);

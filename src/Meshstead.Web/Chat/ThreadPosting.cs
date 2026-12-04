@@ -7,6 +7,10 @@ using Wolverine;
 
 namespace Meshstead.Web.Chat;
 
+public enum ThreadPostStatus { Posted, ThreadNotFound, InvalidAttachments }
+
+public sealed record ThreadPostResult(ThreadPostStatus Status, Guid? MessageId, OutgoingMessages Cascade, int QueuedTurns);
+
 /// <summary>
 /// Authoritative shared message-posting helper used by both the Web API (<see cref="PostMessageEndpoint"/>)
 /// and inbound channel adapters (e.g. Telegram) so addressing, engagement, and outbox cascades stay identical.
@@ -23,16 +27,57 @@ public static class ThreadPosting
         EngagementSettings engagement,
         CancellationToken ct)
     {
+        var result = await PostWithAttachmentsAsync(session, room, threadId, caller, text, attachmentIds: null, snapshots: null, clock, engagement, ct);
+        return (result.MessageId, result.Cascade, result.QueuedTurns);
+    }
+
+    public static async Task<ThreadPostResult> PostWithAttachmentsAsync(
+        IDocumentSession session,
+        Room room,
+        Guid threadId,
+        Person caller,
+        string text,
+        IReadOnlyList<string>? attachmentIds,
+        IOrgSnapshotSource? snapshots,
+        TimeProvider clock,
+        EngagementSettings engagement,
+        CancellationToken ct)
+    {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(threadId, ct);
         if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
-            return (null, [], 0);
+            return new ThreadPostResult(ThreadPostStatus.ThreadNotFound, null, [], 0);
+
+        var messageId = Guid.NewGuid();
+        List<MessageAttachment>? messageAttachments = null;
+        if (attachmentIds is { Count: > 0 })
+        {
+            if (snapshots is null)
+                return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
+
+            var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
+            var loaded = (await session.LoadManyAsync<ChatAttachment>(ct, attachmentIds)).ToDictionary(a => a.Id, StringComparer.Ordinal);
+            var actor = new PersonId(caller.Id);
+            messageAttachments = new List<MessageAttachment>(attachmentIds.Count);
+            foreach (var attachmentId in attachmentIds)
+            {
+                if (!loaded.TryGetValue(attachmentId, out var attachment)
+                    || !AttachmentAuthority.CanAttach(actor, attachment, thread, room, org))
+                {
+                    return new ThreadPostResult(ThreadPostStatus.InvalidAttachments, null, [], 0);
+                }
+                attachment.MessageId = messageId;
+                session.Store(attachment);
+                messageAttachments.Add(attachment.ToMessageAttachment());
+            }
+        }
 
         var now = clock.GetUtcNow();
         var posted = new MessagePosted(
-            Guid.NewGuid(), threadId, room.Id, room.OrgId,
+            messageId, threadId, room.Id, room.OrgId,
             AuthorKind.Person, caller.Id.ToString(), text,
             Scope.Room(new RoomId(room.Id)).ToString(),
-            now, null, OffRecord: thread.OffRecord);
+            now, null, OffRecord: thread.OffRecord,
+            Attachments: messageAttachments);
         stream.AppendOne(posted);
 
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
@@ -58,6 +103,6 @@ public static class ThreadPosting
         if (decision.Ended.Count > 0 || decision.Engage.Count > 0)
             cascade.Add(new EngagementChanged(threadId));
 
-        return (posted.MessageId, cascade, decision.Turns.Count);
+        return new ThreadPostResult(ThreadPostStatus.Posted, posted.MessageId, cascade, decision.Turns.Count);
     }
 }

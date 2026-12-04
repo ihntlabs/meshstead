@@ -102,6 +102,10 @@ artifactSettings.Root = artifactSection.GetValue<string?>("Root") is { Length: >
 artifactSettings.MaxFileBytes = artifactSection.GetValue("MaxFileBytes", artifactSettings.MaxFileBytes);
 artifactSettings.MaxFilesPerTurn = artifactSection.GetValue("MaxFilesPerTurn", artifactSettings.MaxFilesPerTurn);
 artifactSettings.MaxThreadBytes = artifactSection.GetValue("MaxThreadBytes", artifactSettings.MaxThreadBytes);
+artifactSettings.MaxUploadBytes = artifactSection.GetValue("MaxUploadBytes", artifactSettings.MaxUploadBytes);
+artifactSettings.MaxAttachmentsPerMessage = artifactSection.GetValue("MaxAttachmentsPerMessage", artifactSettings.MaxAttachmentsPerMessage);
+artifactSettings.MaxPromptAttachmentBytes = artifactSection.GetValue("MaxPromptAttachmentBytes", artifactSettings.MaxPromptAttachmentBytes);
+artifactSettings.MaxPromptAttachments = artifactSection.GetValue("MaxPromptAttachments", artifactSettings.MaxPromptAttachments);
 artifactSettings.Validate();
 builder.Services.AddSingleton(artifactSettings);
 builder.Services.AddSingleton<IArtifactFileStore, FileSystemArtifactFileStore>();
@@ -310,6 +314,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<ToolRun>();
         // A file shared into a chat: loaded by id, listed by thread, counted by turn. Read only through ChatArtifactStore.
         opts.Schema.For<ChatArtifact>().Index(a => a.ThreadId).Index(a => a.TurnId);
+        // User-uploaded multimodal chat attachments: indexed by thread and message, version-checked so claims cannot race.
+        opts.Schema.For<ChatAttachment>().Index(a => a.ThreadId).Index(a => a.MessageId).UseOptimisticConcurrency(true);
         // A tool result too long for the prompt, kept whole. Loaded by id only, through ArtifactStore.
         opts.Schema.For<Artifact>();
         // A turn's checkpoint record: listed by thread, undone by workspace. A changing call recording its undo point and

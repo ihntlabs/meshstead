@@ -35,6 +35,7 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<TurnStepRecord>(s => s.ThreadId == threadId);
         session.DeleteWhere<ThreadSummaryRecord>(s => s.ThreadId == threadId);
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
+        session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId);
         session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);
         // The checkpoints and their baselines go as one statement: the ids are read from the rows the delete removes.
         checkpoints.DeleteCheckpointsOfThread(session, threadId);

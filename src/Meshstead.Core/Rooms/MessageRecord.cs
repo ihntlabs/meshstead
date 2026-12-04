@@ -29,6 +29,9 @@ public sealed class MessageRecord
     /// <summary>For an agent's reply that a backup answered: the line that says so (<see cref="MessagePosted.Fallback"/>); null otherwise.</summary>
     public string? Fallback { get; set; }
 
+    /// <summary>Multimodal attachments uploaded with this message; null when none.</summary>
+    public List<MessageAttachment>? Attachments { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);
 }

@@ -287,6 +287,10 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         artifacts.MaxFileBytes = artifactDefaults.MaxFileBytes;
         artifacts.MaxFilesPerTurn = artifactDefaults.MaxFilesPerTurn;
         artifacts.MaxThreadBytes = artifactDefaults.MaxThreadBytes;
+        artifacts.MaxUploadBytes = artifactDefaults.MaxUploadBytes;
+        artifacts.MaxAttachmentsPerMessage = artifactDefaults.MaxAttachmentsPerMessage;
+        artifacts.MaxPromptAttachmentBytes = artifactDefaults.MaxPromptAttachmentBytes;
+        artifacts.MaxPromptAttachments = artifactDefaults.MaxPromptAttachments;
         var turns = Host.Services.GetRequiredService<TurnSettings>();
         turns.Timeout = TurnSettings.DefaultTimeout;
         turns.CommitDelays = CommitRetry.ProductionDelays;

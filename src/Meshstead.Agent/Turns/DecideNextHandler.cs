@@ -4,6 +4,7 @@ using System.Text.Json;
 using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using Meshstead.Artifacts;
 using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Orgs;
@@ -95,7 +96,9 @@ public static class DecideNextHandler
         ISandboxShape? shape = null,
         ProviderSkips? skips = null,
         IPluginCatalog? plugins = null,
-        IWorkspaceInstructionReader? workspaceInstructions = null)
+        IWorkspaceInstructionReader? workspaceInstructions = null,
+        IArtifactFileStore? artifactFiles = null,
+        ArtifactSettings? artifactSettings = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -414,6 +417,9 @@ public static class DecideNextHandler
                         .ToArray();
                 }
             }
+            var promptAttachments = await PromptAttachmentLoader.LoadAsync(
+                history, cmd.ThreadId, artifactFiles, artifactSettings ?? new ArtifactSettings(), timeout.Token);
+
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
@@ -428,7 +434,7 @@ public static class DecideNextHandler
                     skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
                     learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
                     scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge,
-                    workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill);
+                    workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
@@ -493,6 +499,21 @@ public static class DecideNextHandler
                                 unprunedPromptTokens, lastStepAddedTokens, window, compaction);
                         }
                     }
+                }
+                var effectiveAttachmentSettings = artifactSettings ?? new ArtifactSettings();
+                var triggerAttachmentCount = trigger.Attachments?.Count ?? 0;
+                var prunedAttachments = ToolOutputPruner.PruneAttachments(
+                    prompt,
+                    keepRecentAttachments: Math.Max(triggerAttachmentCount, Math.Min(2, effectiveAttachmentSettings.MaxPromptAttachments)),
+                    maxAttachmentBytes: effectiveAttachmentSettings.MaxPromptAttachmentBytes);
+                if (prunedAttachments.PrunedAttachments > 0)
+                {
+                    var beforeAttachmentTokens = promptTokens;
+                    prompt = prunedAttachments.Messages;
+                    promptTokens = CompactionInput.Tokens(prompt);
+                    var savedTokens = Math.Max(0, beforeAttachmentTokens - promptTokens);
+                    if (effectiveLastInput is { } prevAfterTools)
+                        effectiveLastInput = Math.Max(0, prevAfterTools - savedTokens);
                 }
             }
 

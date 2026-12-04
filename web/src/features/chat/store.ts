@@ -17,8 +17,10 @@ import type {
   ChatMessage,
   Checkpoint,
   CheckpointsChangedEvent,
+  ComposerAttachment,
   Listening,
   ListeningChangedEvent,
+  MessageAttachment,
   PersonSummary,
   PreviewConfig,
   Room,
@@ -732,12 +734,40 @@ export const useChat = defineStore('chat', () => {
   }
 
   /** Sends as the signed-in person. With no thread open, starts one titled from the message. Returns the thread id. */
-  async function send(text: string): Promise<string> {
+  async function send(text: string, pendingAttachments?: ComposerAttachment[]): Promise<string> {
     sending.value = true
     try {
-      const threadId = currentThreadId.value ?? (await startThread(titleFrom(text)))
+      const fallbackTitle = pendingAttachments?.[0]?.fileName || 'New conversation'
+      const threadId = currentThreadId.value ?? (await startThread(text.trim() ? titleFrom(text) : fallbackTitle))
       if (threadId !== currentThreadId.value) await openThread(threadId)
-      const { messageId } = await chatApi.postMessage(threadId, text)
+
+      const messageAttachments: MessageAttachment[] = []
+      const attachmentIds: string[] = []
+      for (const item of pendingAttachments ?? []) {
+        if (item.attachmentId) {
+          attachmentIds.push(item.attachmentId)
+          messageAttachments.push({
+            attachmentId: item.attachmentId,
+            fileName: item.fileName,
+            mediaType: item.mediaType,
+            kind: item.kind,
+            size: item.size,
+          })
+        } else {
+          const uploaded = await chatApi.uploadAttachment(threadId, item.file)
+          attachmentIds.push(uploaded.attachmentId)
+          messageAttachments.push({
+            attachmentId: uploaded.attachmentId,
+            fileName: uploaded.fileName,
+            mediaType: uploaded.mediaType,
+            kind: uploaded.kind,
+            size: uploaded.size,
+            fileExtension: uploaded.fileExtension,
+          })
+        }
+      }
+
+      const { messageId } = await chatApi.postMessage(threadId, text, attachmentIds.length ? attachmentIds : undefined)
       const me = useSession().me
       addMessage({
         messageId,
@@ -748,6 +778,7 @@ export const useChat = defineStore('chat', () => {
         text,
         at: new Date().toISOString(),
         turnId: null,
+        attachments: messageAttachments.length ? messageAttachments : undefined,
       })
       return threadId
     } finally {

@@ -1,9 +1,13 @@
 using Meshstead.Rooms;
+using Microsoft.Extensions.AI;
 
 namespace Meshstead.Turns;
 
 /// <summary>Result of zero-LLM old-tool-output pruning on a sequence of woven steps.</summary>
 public sealed record ToolPruneResult(IReadOnlyList<TurnStepRecord> Steps, int PrunedCalls, int SavedChars);
+
+/// <summary>Result of bounding old <see cref="DataContent"/> attachments in a built prompt.</summary>
+public sealed record AttachmentPruneResult(IList<ChatMessage> Messages, int PrunedAttachments, long SavedBytes);
 
 /// <summary>
 /// Zero-LLM context pruning: replaces stale tool outputs in older steps with a compact placeholder while leaving
@@ -160,4 +164,101 @@ public static class ToolOutputPruner
         call is { State: StepCallState.Done, Withheld: false, Content: { } content }
         && content.Length >= minChars
         && !string.Equals(content, ClearedOutput, StringComparison.Ordinal);
+
+    public const string ClearedAttachmentPrefix = "[Older attachment cleared to save context space:";
+
+    /// <summary>
+    /// Zero-LLM attachment bounding: walks <paramref name="messages"/> from newest to oldest, keeping at most
+    /// <paramref name="keepRecentAttachments"/> newest <see cref="DataContent"/> items whose total byte size fits within
+    /// <paramref name="maxAttachmentBytes"/>, and replaces older or excess <see cref="DataContent"/> parts with compact
+    /// <see cref="TextContent"/> placeholders without mutating the caller's messages.
+    /// </summary>
+    public static AttachmentPruneResult PruneAttachments(
+        IList<ChatMessage> messages,
+        int keepRecentAttachments = 2,
+        long maxAttachmentBytes = 5_242_880)
+    {
+        if (messages.Count == 0) return new AttachmentPruneResult(messages, 0, 0);
+
+        var keep = Math.Max(0, keepRecentAttachments);
+        var budget = Math.Max(0L, maxAttachmentBytes);
+        var keepCoords = new HashSet<(int MessageIndex, int ContentIndex)>();
+        var keptCount = 0;
+        long keptBytes = 0;
+
+        for (var m = messages.Count - 1; m >= 0; m--)
+        {
+            var contents = messages[m].Contents;
+            for (var c = contents.Count - 1; c >= 0; c--)
+            {
+                if (contents[c] is not DataContent data) continue;
+                var len = DataLength(data);
+                if (keptCount < keep && keptBytes + len <= budget)
+                {
+                    keepCoords.Add((m, c));
+                    keptCount++;
+                    keptBytes += len;
+                }
+            }
+        }
+
+        var totalData = 0;
+        for (var m = 0; m < messages.Count; m++)
+            totalData += messages[m].Contents.Count(c => c is DataContent);
+
+        if (totalData <= keepCoords.Count)
+            return new AttachmentPruneResult(messages, 0, 0);
+
+        var result = new List<ChatMessage>(messages.Count);
+        var pruned = 0;
+        long savedBytes = 0;
+
+        for (var m = 0; m < messages.Count; m++)
+        {
+            var orig = messages[m];
+            var hasPrunedHere = false;
+            for (var c = 0; c < orig.Contents.Count; c++)
+            {
+                if (orig.Contents[c] is DataContent && !keepCoords.Contains((m, c)))
+                {
+                    hasPrunedHere = true;
+                    break;
+                }
+            }
+
+            if (!hasPrunedHere)
+            {
+                result.Add(orig);
+                continue;
+            }
+
+            var clonedContents = new List<AIContent>(orig.Contents.Count);
+            for (var c = 0; c < orig.Contents.Count; c++)
+            {
+                if (orig.Contents[c] is DataContent data && !keepCoords.Contains((m, c)))
+                {
+                    pruned++;
+                    savedBytes += DataLength(data);
+                    var label = string.IsNullOrWhiteSpace(data.Name) ? "attachment" : data.Name;
+                    var media = string.IsNullOrWhiteSpace(data.MediaType) ? "application/octet-stream" : data.MediaType;
+                    clonedContents.Add(new TextContent($"{ClearedAttachmentPrefix} {label} ({media})]"));
+                }
+                else
+                {
+                    clonedContents.Add(orig.Contents[c]);
+                }
+            }
+
+            var clone = orig.Clone();
+            clone.Contents = clonedContents;
+            result.Add(clone);
+        }
+
+        return new AttachmentPruneResult(result, pruned, savedBytes);
+    }
+
+    private static long DataLength(DataContent data) =>
+        !data.Data.IsEmpty ? data.Data.Length
+        : !data.Base64Data.IsEmpty ? (data.Base64Data.Length * 3L) / 4L
+        : 0L;
 }

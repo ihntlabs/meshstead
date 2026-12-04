@@ -23,9 +23,9 @@ import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-import type { PreviewTarget } from '../types'
+import type { ComposerAttachment, PreviewTarget } from '../types'
 
-const emit = defineEmits<{ send: [text: string]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
 const scroller = ref<HTMLElement | null>(null)
@@ -280,12 +280,13 @@ watch(
         <Composer
           ref="composerEl"
           v-model="draft"
+          :thread-id="chat.currentThreadId"
           :agents="mentionable"
           :commands="slashCommands"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
-          @send="(text) => emit('send', text)"
+          @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"
         />
       </div>
     </div>
