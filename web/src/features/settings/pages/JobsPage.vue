@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { CalendarClock } from '@lucide/vue'
+import { CalendarClock, Mail } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, nextTick, ref, useTemplateRef } from 'vue'
+import { computed, nextTick, ref, shallowRef, useTemplateRef } from 'vue'
 import { useRouter } from 'vue-router'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import { listAgents } from '@/features/admin/api'
@@ -13,8 +13,24 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Skeleton } from '@/shared/ui/skeleton'
+import JobArrivalDialog from '../components/JobArrivalDialog.vue'
 import JobCard from '../components/JobCard.vue'
-import { deleteJob, type Job, listJobs, pauseJob, resumeJob, runJobNow, setJobDenyAndCarryOn, setJobNotify, setJobSecrets, setJobYolo } from '../jobsApi'
+import {
+  createArrivalJob,
+  deleteJob,
+  type Job,
+  listJobs,
+  pauseJob,
+  resumeJob,
+  runJobNow,
+  setJobArrival,
+  setJobDenyAndCarryOn,
+  setJobNotify,
+  setJobSecrets,
+  setJobYolo,
+} from '../jobsApi'
+import { listMailCalAccounts } from '../mailCalApi'
+import type { CreateArrivalJobInput, JobArrivalInput } from '../mailCalTypes'
 import { listSecrets } from '../secretsApi'
 
 const queryClient = useQueryClient()
@@ -26,8 +42,11 @@ const chat = useChat()
 const jobsQuery = useQuery({ queryKey: keys.jobs.mine(), queryFn: listJobs, refetchInterval: 30_000 })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
+const mailCalQuery = useQuery({ queryKey: keys.mailCal.mine(), queryFn: listMailCalAccounts, retry: false })
 const data = computed(() => jobsQuery.data.value)
+const agents = computed(() => agentsQuery.data.value ?? [])
 const savedSecrets = computed(() => secretsQuery.data.value?.secrets ?? [])
+const mailCalAccounts = computed(() => mailCalQuery.data.value ?? [])
 
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 
@@ -85,6 +104,51 @@ function confirmJobSecrets() {
   doing(job.id, () => setJobSecrets(job.id, [...selectedSecrets.value]))
 }
 
+const arrivalDialogOpen = shallowRef(false)
+const arrivalDialogMode = shallowRef<'create' | 'edit'>('create')
+const arrivalEditingJob = ref<Job | null>(null)
+
+const saveArrival = useMutation({
+  mutationFn: (run: () => Promise<unknown>) => run(),
+  onSuccess: async () => {
+    const focusId = arrivalDialogMode.value === 'edit' ? (arrivalEditingJob.value?.id ?? null) : null
+    arrivalDialogOpen.value = false
+    arrivalEditingJob.value = null
+    await queryClient.invalidateQueries({ queryKey: keys.jobs.root() })
+    await nextTick()
+    const card = focusId ? cards.get(focusId) : undefined
+    if (card) card.focus()
+    else region.value?.focus()
+  },
+})
+
+function openCreateArrival() {
+  saveArrival.reset()
+  arrivalDialogMode.value = 'create'
+  arrivalEditingJob.value = null
+  arrivalDialogOpen.value = true
+}
+
+function openEditArrival(job: Job) {
+  if (job.targetRoomId) return
+  saveArrival.reset()
+  arrivalDialogMode.value = 'edit'
+  arrivalEditingJob.value = job
+  arrivalDialogOpen.value = true
+}
+
+function handleCreateArrival(input: CreateArrivalJobInput) {
+  saveArrival.mutate(() => createArrivalJob(input))
+}
+
+function handleUpdateArrival(payload: { jobId: string; arrival: JobArrivalInput }) {
+  saveArrival.mutate(() => setJobArrival(payload.jobId, payload.arrival))
+}
+
+const arrivalError = computed(() =>
+  saveArrival.error.value ? message(saveArrival.error.value, 'Could not save the arrival trigger.') : null,
+)
+
 /** Opens a new chat in the person's private room with the agent, with the start of the sentence already typed. */
 const edit = useMutation({
   mutationFn: async (job: Job) => {
@@ -94,7 +158,7 @@ const edit = useMutation({
   },
 })
 
-const busy = computed(() => act.isPending.value || edit.isPending.value)
+const busy = computed(() => act.isPending.value || edit.isPending.value || saveArrival.isPending.value)
 
 /**
  * What a failure says. The server's refusals for a person ("It's already running.") are shown as they are. A lost version check (the
@@ -123,6 +187,13 @@ const error = computed(() => {
       <span class="font-semibold">Jobs are paused for everyone.</span> Nothing runs until an admin turns them back on.
     </p>
 
+    <div class="flex flex-wrap items-center justify-end gap-2">
+      <Button type="button" variant="outline" size="sm" data-new-arrival-job :disabled="busy" @click="openCreateArrival">
+        <Mail class="size-3.5" />
+        <span>New arrival job</span>
+      </Button>
+    </div>
+
     <div ref="region" data-jobs-region tabindex="-1" class="flex flex-col gap-4 outline-none">
     <div v-if="jobsQuery.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading your jobs">
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
@@ -144,6 +215,7 @@ const error = computed(() => {
           :daily-tokens="data.dailyTokens"
           :busy="busy"
           :has-saved-secrets="savedSecrets.length > 0"
+          :has-mail-cal-accounts="mailCalAccounts.length > 0"
           @pause="doing(job.id, () => pauseJob(job.id))"
           @resume="doing(job.id, () => resumeJob(job.id))"
           @run="doing(job.id, () => runJobNow(job.id))"
@@ -151,6 +223,7 @@ const error = computed(() => {
           @toggle-yolo="onToggleYolo(job)"
           @toggle-deny-and-carry-on="doing(job.id, () => setJobDenyAndCarryOn(job.id, !job.denyAndCarryOn))"
           @configure-secrets="openSecretsDialog(job)"
+          @configure-arrival="openEditArrival(job)"
           @edit="edit.mutate(job)"
           @delete="deleting = job"
         />
@@ -221,5 +294,18 @@ const error = computed(() => {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <JobArrivalDialog
+      :open="arrivalDialogOpen"
+      :mode="arrivalDialogMode"
+      :job="arrivalEditingJob"
+      :agents="agents"
+      :accounts="mailCalAccounts"
+      :busy="saveArrival.isPending.value"
+      :error="arrivalError"
+      @update:open="(val) => { arrivalDialogOpen = val; if (!val) arrivalEditingJob = null }"
+      @create="handleCreateArrival"
+      @update="handleUpdateArrival"
+    />
   </AdminPage>
 </template>

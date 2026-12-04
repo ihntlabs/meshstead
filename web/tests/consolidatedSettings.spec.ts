@@ -93,22 +93,31 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/connections': { status: 200, body: [] },
       'GET /api/me/git/connections': { status: 200, body: [] },
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
+      'GET /api/me/mail-calendar': { status: 200, body: [] },
     })
-    expect(member.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets'])
+    expect(member.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar'])
 
     const admin = await mountScreen(IntegrationsCredentialsPage, '/settings/integrations?tab=plugins', 'Admin', {
       'GET /api/me/connections': { status: 200, body: [] },
       'GET /api/me/git/connections': { status: 200, body: [] },
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
+      'GET /api/me/mail-calendar': { status: 200, body: [] },
       'GET /api/admin/plugins': { status: 200, body: [] },
       'GET /api/admin/mcp': { status: 200, body: [] },
     })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Plugins & MCP'])
+    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Connections', 'Secrets', 'Mail & Calendar', 'Plugins & MCP'])
     expect(admin.wrapper.text()).toContain('Built-in plugins')
 
     await admin.wrapper.get('[data-tab="secrets"]').trigger('click')
     await flush()
     expect(admin.wrapper.text()).toContain('No saved secrets yet.')
+
+    await admin.wrapper.get('[data-tab="mail-cal"]').trigger('click')
+    await flush()
+    expect(admin.router.currentRoute.value.query.tab).toBe('mail-cal')
+    expect(admin.wrapper.text()).toContain('No mail or calendar accounts connected yet.')
+    expect(admin.wrapper.findAll('[data-app-shell]')).toHaveLength(1)
+    expect(admin.wrapper.findAll('h1')).toHaveLength(1)
   })
 
   it('safety_and_approvals_folds_personal_and_admin_standing_rules', async () => {
