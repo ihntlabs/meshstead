@@ -225,12 +225,16 @@ public static class AdminPutMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/mcp/{slug}")]
-    public static (McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
+    public static async Task<(McpServerView, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>)> Put(
         McpServerInput input,
         [NotBody] Plan plan,
-        IDocumentSession session)
+        IDocumentSession session,
+        IMcpStdioClient stdioClient,
+        CancellationToken ct)
     {
         plan.Prepared.Execute(session);
+        if (plan.Prepared.Server.Transport == McpTransportKind.Stdio)
+            await stdioClient.EvictAsync(new OrgId(plan.Prepared.Server.OrgId), plan.Prepared.Server.Slug, ct);
         return (
             McpServerView.Of(plan.Prepared.Server),
             plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
@@ -471,8 +475,15 @@ public static class AdminSyncMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePost("/api/admin/mcp/{slug}/sync")]
-    public static (McpServerView, Store<McpServer>) Post([NotBody] McpServer server) =>
-        (McpServerView.Of(server), Storage.Store(server));
+    public static async Task<(McpServerView, Store<McpServer>)> Post(
+        [NotBody] McpServer server,
+        IMcpStdioClient stdioClient,
+        CancellationToken ct)
+    {
+        if (server.Transport == McpTransportKind.Stdio)
+            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
+        return (McpServerView.Of(server), Storage.Store(server));
+    }
 }
 
 public static class AdminToggleMcpEndpoint
@@ -492,13 +503,17 @@ public static class AdminToggleMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/mcp/{slug}/enabled")]
-    public static (McpServerView, Store<McpServer>) Put(
+    public static async Task<(McpServerView, Store<McpServer>)> Put(
         McpEnabledInput input,
         [NotBody] McpServer server,
-        TimeProvider clock)
+        IMcpStdioClient stdioClient,
+        TimeProvider clock,
+        CancellationToken ct)
     {
         server.Enabled = input.Enabled!.Value;
         server.UpdatedAt = clock.GetUtcNow();
+        if (server.Transport == McpTransportKind.Stdio)
+            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
         return (McpServerView.Of(server), Storage.Store(server));
     }
 }
@@ -517,13 +532,19 @@ public static class AdminDeleteMcpEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/mcp/{slug}"), EmptyResponse]
-    public static async Task Delete([NotBody] McpServer server, IDocumentSession session, ISandboxClient sandbox, CancellationToken ct)
+    public static async Task Delete(
+        [NotBody] McpServer server,
+        IDocumentSession session,
+        IMcpStdioClient stdioClient,
+        ISandboxClient sandbox,
+        CancellationToken ct)
     {
         session.Delete(server);
         if (server.SecretBlobId is { } blobId)
             session.Delete<SecretBlob>(blobId);
         if (server.Transport == McpTransportKind.Stdio)
         {
+            await stdioClient.EvictAsync(new OrgId(server.OrgId), server.Slug, ct);
             try
             {
                 await sandbox.DeleteWorkspaceAsync(WorkspaceKey.ForMcp(server.OrgId, server.Slug), ct);

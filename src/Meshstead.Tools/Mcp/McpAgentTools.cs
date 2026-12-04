@@ -516,6 +516,7 @@ public sealed class McpRegisterServerTool : ITool
         await using var session = db.LightweightSession();
         prepared.Execute(session);
         await session.SaveChangesAsync(ct);
+        await stdioClient.EvictAsync(ctx.Org, plan.Slug, ct);
 
         return ToolResult.Ok(FormatRegisteredSummary(prepared.Server), vis);
     }
