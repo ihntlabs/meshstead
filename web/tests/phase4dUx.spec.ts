@@ -365,6 +365,15 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     modeSelect.dispatchEvent(new Event('change'))
     await flushPromises()
 
+    const lookaheadInput = editDialog.querySelector<HTMLInputElement>('[data-arrival-lookahead]')!
+    lookaheadInput.value = '48'
+    lookaheadInput.dispatchEvent(new Event('input'))
+
+    const pollInput = editDialog.querySelector<HTMLInputElement>('[data-arrival-poll-minutes]')!
+    pollInput.value = '15'
+    pollInput.dispatchEvent(new Event('input'))
+    await flushPromises()
+
     editDialog.querySelector<HTMLButtonElement>('[data-arrival-save]')!.click()
     for (let i = 0; i < 6; i++) await flush()
 
@@ -374,6 +383,8 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
       source: 'MailAndCalendar',
       mode: 'Always',
       accountId: null,
+      lookaheadHours: 48,
+      pollIntervalMinutes: 15,
     })
   })
 })

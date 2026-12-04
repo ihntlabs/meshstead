@@ -82,6 +82,9 @@ const remove = useMutation({
     toast.success(`Removed '${removedLabel}'.`)
     await queryClient.invalidateQueries({ queryKey: keys.mailCal.root() })
   },
+  onError: () => {
+    deleting.value = null
+  },
 })
 
 const busy = computed(() => save.isPending.value || remove.isPending.value)
@@ -99,8 +102,20 @@ const formError = computed(() => {
 })
 
 function handleSave(payload: { label: string; input: MailCalAccountInput }) {
+  remove.reset()
   pendingSave = payload
   save.mutate()
+}
+
+function startEdit(acct: MailCalAccountView) {
+  save.reset()
+  remove.reset()
+  editing.value = acct
+}
+
+function startDelete(acct: MailCalAccountView) {
+  remove.reset()
+  deleting.value = acct
 }
 
 function handleCancelEdit() {
@@ -160,9 +175,9 @@ function handleCancelEdit() {
         :checking="checkingId === acct.id"
         :check-result="checkResults[acct.id] ?? null"
         :check-error="checkErrors[acct.id] ?? null"
-        @edit="editing = acct"
+        @edit="startEdit(acct)"
         @check="check.mutate(acct.id)"
-        @remove="deleting = acct"
+        @remove="startDelete(acct)"
       />
     </ul>
 

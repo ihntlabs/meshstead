@@ -42,8 +42,8 @@ const folder = shallowRef('')
 const fromFilter = shallowRef('')
 const subjectFilter = shallowRef('')
 const unreadOnly = shallowRef(true)
-const lookaheadHours = shallowRef(24)
-const pollIntervalMinutes = shallowRef(5)
+const lookaheadHours = shallowRef<number | string>(24)
+const pollIntervalMinutes = shallowRef<number | string>(5)
 const validationError = shallowRef<string | null>(null)
 
 function syncFromProps() {
@@ -98,9 +98,12 @@ const displayError = computed(() => validationError.value ?? props.error)
 const showsMail = computed(() => source.value === 'Mail' || source.value === 'MailAndCalendar')
 const showsCalendar = computed(() => source.value === 'Calendar' || source.value === 'MailAndCalendar')
 
-function clampInt(raw: number, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(raw)) return fallback
-  return Math.min(max, Math.max(min, Math.round(raw)))
+function clampInt(raw: number | string, min: number, max: number, fallback: number): number {
+  const str = String(raw).trim()
+  if (!str) return fallback
+  const n = Number(str)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, Math.round(n)))
 }
 
 function buildArrivalInput(): JobArrivalInput {
@@ -333,7 +336,7 @@ function onSubmit() {
             <Label for="arrival-lookahead">Calendar lookahead (hours)</Label>
             <Input
               id="arrival-lookahead"
-              v-model.number="lookaheadHours"
+              v-model="lookaheadHours"
               type="number"
               min="1"
               max="168"
@@ -345,7 +348,7 @@ function onSubmit() {
             <Label for="arrival-poll-minutes">Poll interval (minutes)</Label>
             <Input
               id="arrival-poll-minutes"
-              v-model.number="pollIntervalMinutes"
+              v-model="pollIntervalMinutes"
               type="number"
               min="5"
               max="1440"

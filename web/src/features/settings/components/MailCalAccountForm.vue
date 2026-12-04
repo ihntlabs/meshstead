@@ -112,6 +112,7 @@ const endpointLabel = computed(() => (kind.value === 'imap' ? 'IMAP server (host
 function selectKind(next: MailCalAccountKind) {
   kind.value = next
   validationError.value = null
+  clearSecrets()
 }
 
 function onSubmit() {
@@ -136,29 +137,37 @@ function onSubmit() {
     return
   }
 
+  const activeKind = kind.value
   const hasCred =
-    password.value.length > 0 ||
-    bearerToken.value.length > 0 ||
-    refreshToken.value.length > 0
+    activeKind === 'jmap'
+      ? bearerToken.value.length > 0
+      : activeKind === 'google'
+        ? refreshToken.value.length > 0 || bearerToken.value.length > 0
+        : password.value.length > 0
   if (!hasCred) {
-    validationError.value = 'Provide a password, bearer token, or OAuth refresh token.'
+    validationError.value =
+      activeKind === 'jmap'
+        ? 'Provide a bearer token.'
+        : activeKind === 'google'
+          ? 'Provide an OAuth refresh token or bearer token.'
+          : 'Provide a password.'
     return
   }
 
   const input: MailCalAccountInput = {
-    kind: kind.value,
+    kind: activeKind,
     accountAddress: trimmedAddress,
     endpoint: needsEndpoint.value ? trimmedEndpoint : null,
     useTls: useTls.value,
-    username: username.value.trim() || null,
-    password: password.value || null,
-    bearerToken: bearerToken.value || null,
-    refreshToken: refreshToken.value || null,
-    clientId: clientId.value.trim() || null,
-    clientSecret: clientSecret.value || null,
-    smtpEndpoint: isImap.value ? smtpEndpoint.value.trim() || null : null,
+    username: activeKind === 'imap' || activeKind === 'caldav' ? username.value.trim() || null : null,
+    password: activeKind === 'imap' || activeKind === 'caldav' ? password.value || null : null,
+    bearerToken: activeKind === 'jmap' || activeKind === 'google' ? bearerToken.value || null : null,
+    refreshToken: activeKind === 'google' ? refreshToken.value || null : null,
+    clientId: activeKind === 'google' ? clientId.value.trim() || null : null,
+    clientSecret: activeKind === 'google' ? clientSecret.value || null : null,
+    smtpEndpoint: activeKind === 'imap' ? smtpEndpoint.value.trim() || null : null,
     smtpUseTls: smtpUseTls.value,
-    defaultCalendarId: isCalDav.value || isGoogle.value ? defaultCalendarId.value.trim() || null : null,
+    defaultCalendarId: activeKind === 'caldav' || activeKind === 'google' ? defaultCalendarId.value.trim() || null : null,
   }
 
   emit('save', { label: normalizedLabel, input })
@@ -224,12 +233,12 @@ function onSubmit() {
             />
           </div>
           <div class="flex flex-col gap-1.5">
-            <Label for="mail-cal-address">Account email / address</Label>
+            <Label for="mail-cal-address">Account email / username</Label>
             <Input
               id="mail-cal-address"
               v-model="accountAddress"
               data-mail-cal-address
-              type="email"
+              type="text"
               placeholder="alice@example.com"
               autocomplete="off"
               :disabled="busy"

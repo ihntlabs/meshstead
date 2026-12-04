@@ -298,4 +298,59 @@ describe('MailCalPage', () => {
 
     expect(wrapper.get('[data-mail-cal-error]').text()).toBe('Could not verify the mail/calendar credentials.')
   })
+
+  it('clears_hidden_secrets_on_protocol_switch_allows_plain_username_and_resets_errors_cleanly', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const existing = jmapAccount()
+    const { wrapper, calls, fetchMock } = await mountMailCal([existing], {
+      'PUT /api/me/mail-calendar/cal': { status: 200, body: jmapAccount({ id: 'mc-cal', label: 'cal', kind: 'caldav', accountAddress: 'jeff', supportsMail: false, supportsCalendar: true }) },
+      'DELETE /api/me/mail-calendar/mc-1': { status: 500, body: { title: 'Delete failed.' } },
+    })
+
+    // Address field accepts plain usernames (type="text").
+    expect(wrapper.get('[data-mail-cal-address]').attributes('type')).toBe('text')
+
+    // Typing a JMAP bearer token then switching to IMAP clears the hidden token and requires an IMAP password.
+    await wrapper.get('[data-mail-cal-label]').setValue('work')
+    await wrapper.get('[data-mail-cal-address]').setValue('jeff')
+    await wrapper.get('[data-mail-cal-endpoint]').setValue('imap.example.com:993')
+    await wrapper.get('[data-mail-cal-bearer-token]').setValue(TOKEN)
+    await wrapper.get('[data-mail-cal-kind="imap"]').trigger('click')
+    await wrapper.get('form').trigger('submit')
+    await flush()
+
+    expect(wrapper.get('[data-mail-cal-error]').text()).toBe('Provide a password.')
+    expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
+
+    // CalDAV with plain username sends only CalDAV fields (no stale bearerToken).
+    await wrapper.get('[data-mail-cal-kind="caldav"]').trigger('click')
+    await wrapper.get('[data-mail-cal-label]').setValue('cal')
+    await wrapper.get('[data-mail-cal-address]').setValue('jeff')
+    await wrapper.get('[data-mail-cal-endpoint]').setValue('https://cal.example.com')
+    await wrapper.get('[data-mail-cal-password]').setValue(PASSWORD)
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const calPut = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/mail-calendar/cal'))
+    expect(calPut).toBeDefined()
+    expect(JSON.parse(calPut![1]!.body as string)).toMatchObject({
+      kind: 'caldav',
+      accountAddress: 'jeff',
+      password: PASSWORD,
+      bearerToken: null,
+    })
+
+    // Failed delete closes confirmation dialog and surfaces error, and clicking Edit clears it.
+    await wrapper.get('[data-mail-cal-delete="mc-1"]').trigger('click')
+    await flushPromises()
+    dialogButton('Delete account').click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(dialog()).toBeNull()
+    expect(wrapper.get('[data-mail-cal-error]').text()).toBe('Delete failed.')
+
+    await wrapper.get('[data-mail-cal-edit="mc-1"]').trigger('click')
+    await flush()
+    expect(wrapper.find('[data-mail-cal-error]').exists()).toBe(false)
+  })
 })
