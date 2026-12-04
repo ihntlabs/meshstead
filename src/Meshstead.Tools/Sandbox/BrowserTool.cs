@@ -1,6 +1,8 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Meshstead.Artifacts;
 using Meshstead.Mcp;
+using Meshstead.Sandbox.Protocol;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -35,14 +37,14 @@ public sealed class BrowserTool : ITool
         Name,
         "Controls the built-in Chromium browser inside your workspace desktop (DISPLAY=:99). Use `navigate` to open a URL, " +
         "`snapshot` to inspect interactive element refs, `click`/`type`/`fill_form`/`press_key`/`select_option` to interact, " +
-        "and `screenshot` to capture and automatically attach a PNG in chat. The user can also watch or take control live.",
+        "`screenshot` to capture and automatically attach a PNG in chat, and `share_screen` to open and share your live desktop screen in chat so the user can watch or take control.",
         """
         {
           "type": "object",
           "properties": {
             "action": {
               "type": "string",
-              "enum": ["navigate", "snapshot", "screenshot", "click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "tabs", "navigate_back", "evaluate", "run_code", "close"],
+              "enum": ["navigate", "snapshot", "screenshot", "share_screen", "click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "tabs", "navigate_back", "evaluate", "run_code", "close"],
               "description": "Browser action to perform."
             },
             "url": { "type": "string", "description": "URL for navigate." },
@@ -60,6 +62,8 @@ public sealed class BrowserTool : ITool
             "function": { "type": "string", "description": "JS function for evaluate." },
             "tab_action": { "type": "string", "enum": ["list", "new", "close", "select"], "description": "Action for tabs." },
             "index": { "type": "integer", "description": "Zero-based tab index for tabs." },
+            "title": { "type": "string", "description": "Short label for share_screen (e.g. 'Live Desktop Screen')." },
+            "interactive": { "type": "boolean", "description": "For share_screen: set true when asking the user to take control (login/CAPTCHA)." },
             "args": { "type": "object", "description": "Optional raw Playwright MCP arguments object." }
           },
           "required": ["action"]
@@ -78,6 +82,13 @@ public sealed class BrowserTool : ITool
         var visibility = Visibility.Of(workspace.Scope);
         if (!CommandRun.TryParse(call.ArgumentsJson, out var root))
             return ToolResult.Fail("The arguments were not a JSON object.", visibility);
+
+        if (root.TryGetProperty("action", out var actEl)
+            && actEl.ValueKind == JsonValueKind.String
+            && string.Equals(actEl.GetString()?.Trim(), "share_screen", StringComparison.Ordinal))
+        {
+            return await ShareScreenAsync(root, ctx, workspace, services, visibility, ct);
+        }
 
         if (!TryMapAction(root, out var remoteTool, out var mappedArgsJson, out var error))
             return ToolResult.Fail(error!, visibility);
@@ -101,6 +112,45 @@ public sealed class BrowserTool : ITool
         {
             return ToolResult.Fail(ex.Message, visibility);
         }
+    }
+
+    private static async Task<ToolResult> ShareScreenAsync(
+        JsonElement root,
+        TurnContext ctx,
+        Workspace workspace,
+        IServiceProvider services,
+        Visibility visibility,
+        CancellationToken ct)
+    {
+        var interactive = root.TryGetProperty("interactive", out var intEl) && intEl.ValueKind == JsonValueKind.True;
+        var rawTitle = root.TryGetProperty("title", out var titleEl) && titleEl.ValueKind == JsonValueKind.String
+            ? titleEl.GetString()?.Trim()
+            : null;
+        var title = string.IsNullOrWhiteSpace(rawTitle) ? "Live Desktop Screen" : PreviewPartData.CleanTitle(rawTitle, 6080);
+
+        var sandbox = services.GetRequiredService<ISandboxClient>();
+        try
+        {
+            var run = await sandbox.RunAsync(
+                workspace.Key,
+                new RunRequest("/usr/local/bin/meshstead-screen ensure", null, 15, CommandSeconds: 15),
+                ct);
+            if (run.ExitCode != 0)
+            {
+                var detail = string.IsNullOrWhiteSpace(run.Stderr) ? $"exit {run.ExitCode}" : run.Stderr.Trim();
+                return ToolResult.Fail($"Could not start the live desktop screen ({detail}).", visibility);
+            }
+        }
+        catch (SandboxUnavailableException ex)
+        {
+            return ToolResult.Fail(ex.Message, visibility);
+        }
+
+        var path = $"/vnc.html?autoconnect=1&resize=scale&view_only={(interactive ? "0" : "1")}";
+        return ToolResult.Ok(
+                "Live desktop screen shared in chat — the user's Screen drawer opens automatically with a View / Take control card.",
+                visibility)
+            with { Outputs = [new PreviewOutput(6080, path, title, ctx.Agent.Value)] };
     }
 
     internal static bool TryMapAction(JsonElement root, out string? remoteTool, out string? argsJson, out string? error)

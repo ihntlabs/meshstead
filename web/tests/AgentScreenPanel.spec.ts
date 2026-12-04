@@ -1,6 +1,8 @@
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import AgentScreenPanel from '@/features/chat/components/AgentScreenPanel.vue'
+import TurnFiles from '@/features/chat/components/TurnFiles.vue'
+import type { TurnPart } from '@/features/chat/types'
 import { flush, stubApi } from './helpers'
 
 describe('AgentScreenPanel', () => {
@@ -74,5 +76,39 @@ describe('AgentScreenPanel', () => {
     await wrapper.get('[data-screen-stop]').trigger('click')
     await flush()
     expect(requests[2]?.key).toBe('DELETE /api/threads/t1/screen?agent=bill')
+  })
+
+  it('renders agent-shared live desktop card in TurnFiles and emits openPreview', async () => {
+    const part: TurnPart = {
+      threadId: 't1',
+      turnId: 'turn1',
+      seq: 1,
+      at: '2026-12-04T10:00:00Z',
+      part: {
+        partId: 'pv-1',
+        kind: 'preview',
+        kindVersion: 1,
+        callId: 'c1',
+        summary: 'Live Desktop Screen',
+        data: { agent: 'bill', port: 6080, path: '/vnc.html?autoconnect=1&resize=scale&view_only=1', title: 'Live Desktop Screen' },
+      },
+    }
+
+    const wrapper = mount(TurnFiles, {
+      props: { threadId: 't1', parts: [part], previewEnabled: true },
+    })
+
+    expect(wrapper.text()).toContain('Live Desktop Screen')
+    expect(wrapper.text()).toContain('Live desktop')
+    const btn = wrapper.get('[data-open-screen-card]')
+    expect(btn.text()).toContain('Open screen')
+    await btn.trigger('click')
+
+    const emitted = wrapper.emitted('openPreview')
+    expect(emitted).toBeTruthy()
+    expect(emitted![0]).toEqual([
+      { agent: 'bill', port: 6080, path: '/vnc.html?autoconnect=1&resize=scale&view_only=1', title: 'Live Desktop Screen' },
+      false,
+    ])
   })
 })
