@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 63 (`be62f8b0`, PR #282 — Built-in workspace `browser` tool backed by Playwright MCP, automatic `vault_fill` fallback, Xvfb + Openbox + x11vnc + noVNC live desktop in container & microVM `root.img`, `POST/DELETE /api/threads/{threadId}/screen`, and collapsible live Agent Screen drawer with View-only / Take control toggle; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-143d3320.dump`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#282 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
+- **Live on APPSVR2:** Deploy 64 (`95712655`, PR #283 — Fix `McpStdioClient.ExecuteDriverAsync` to honor `workspaceKeyOverride` so built-in `browser` runs on the agent's workspace `DISPLAY=:99` VM + hold an `EgressWindow` during live noVNC Screen WebSocket sessions; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-be62f8b0.dump`). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#283 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen).
 
 ## Product Direction & Architectural Principles
 
