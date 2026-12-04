@@ -74,7 +74,9 @@ RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
 COPY --from=build /app .
 # The base image's /etc/localtime is a symlink naming UTC: compose's bind of the host's file would land on the file it points to, and .NET
 # takes the zone from the symlink's name, so the nightly backups would run at their hour in UTC. Without it the bind lands here instead.
-RUN rm -f /etc/localtime
+RUN rm -f /etc/localtime \
+    && mkdir -p /data/sandbox \
+    && chown -R app:app /data
 # Compose runs it as the host user that owns the data folder; `app` is only the default.
 USER app
 ENV ASPNETCORE_ENVIRONMENT=Production \
