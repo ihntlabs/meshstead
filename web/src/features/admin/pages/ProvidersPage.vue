@@ -75,6 +75,7 @@ const kindLabel = computed(() => {
   const p = selectedProvider.value
   if (!p) return null
   if (p.kind === 'chatgpt-account') return 'ChatGPT account'
+  if (p.kind === 'anthropic') return 'Anthropic'
   if (p.kind !== 'openai-compatible') return p.kind
   return presetFor(p.baseUrl)?.label ?? 'OpenAI-compatible endpoint'
 })
@@ -190,8 +191,8 @@ watch(
 // Saving or removing changes the list and what the agent form's provider choice offers, so the whole group
 // is refetched, and the form follows the fresh list to the saved provider.
 const save = useMutation({
-  mutationFn: (input: { name: string; baseUrl: string | null; key: string; create: boolean }) =>
-    saveProvider(input.name, { kind: 'openai-compatible', baseUrl: input.baseUrl, apiKey: input.key || null, ...(input.create ? { create: true } : {}) }),
+  mutationFn: (input: { name: string; kind: string; baseUrl: string | null; key: string; create: boolean }) =>
+    saveProvider(input.name, { kind: input.kind, baseUrl: input.baseUrl, apiKey: input.key || null, ...(input.create ? { create: true } : {}) }),
   onSuccess: async (_result, input) => {
     toast.success(`${input.name} saved.`)
     await queryClient.refetchQueries({ queryKey: keys.providers.root() })
@@ -224,7 +225,8 @@ function submit() {
   }
   if (isNew.value && (nameTaken.value || !listed.value)) return
   const name = form.value.name.trim()
-  save.mutate({ name, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
+  const kind = isNew.value ? (chosen.value.kind ?? 'openai-compatible') : (selectedProvider.value?.kind ?? 'openai-compatible')
+  save.mutate({ name, kind, baseUrl: form.value.baseUrl.trim() || null, key: form.value.key, create: isNew.value })
 }
 
 function drop() {

@@ -13,6 +13,7 @@ async function mountPage(providers: unknown[]) {
     'GET /api/admin/provider-settings': { status: 200, body: providers },
     'PUT /api/admin/providers/deepseek': { status: 204 },
     'PUT /api/admin/providers/openrouter': { status: 204 },
+    'PUT /api/admin/providers/anthropic': { status: 204 },
     'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
@@ -324,5 +325,41 @@ describe('ProvidersPage', () => {
     expect(wrapper.text()).toContain('Signed out. Sign in again to keep using it.')
     expect(wrapper.findAll('button').some((b) => b.text() === 'Sign in again')).toBe(true)
     expect(wrapper.find('input#provider-key').exists()).toBe(false)
+  })
+
+  it('anthropic_preset_fills_and_submits_anthropic_kind', async () => {
+    const { wrapper, fetchMock } = await mountPage([])
+    await pickKind(wrapper, 'Anthropic')
+    expect(value(wrapper, 'provider-name')).toBe('anthropic')
+    expect(value(wrapper, 'provider-base-url')).toBe('https://api.anthropic.com')
+
+    await wrapper.get('input#provider-key').setValue('sk-ant-1234567890')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(String(put![0])).toContain('/api/admin/providers/anthropic')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: 'sk-ant-1234567890',
+      create: true,
+    })
+  })
+
+  it('editing_an_anthropic_provider_keeps_its_kind_and_label', async () => {
+    const anthropic = { name: 'anthropic', kind: 'anthropic', baseUrl: 'https://api.anthropic.com', source: 'stored', keySet: true, keyLast4: '7890', keyUnreadable: false }
+    const { wrapper, fetchMock } = await mountPage([anthropic])
+
+    expect(wrapper.get('[data-provider-kind]').text()).toBe('Anthropic')
+    await wrapper.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string)).toEqual({
+      kind: 'anthropic',
+      baseUrl: 'https://api.anthropic.com',
+      apiKey: null,
+    })
   })
 })

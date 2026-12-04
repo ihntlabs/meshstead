@@ -1,11 +1,14 @@
 /**
- * The common providers a new provider can start from. Each fills in a name and an address; every one but the ChatGPT account saves as an
- * ordinary OpenAI-compatible provider, so this list lives only in the page. The id is also the name it suggests.
+ * The common providers a new provider can start from. Each fills in a name and an address; most save as an
+ * OpenAI-compatible provider, while Anthropic saves as `anthropic` and ChatGPT signs in as `chatgpt-account`.
+ * The id is also the name it suggests.
  */
-export type ProviderPreset = { id: string; label: string; baseUrl: string | null; group: 'hosted' | 'local' | 'account' | 'other' }
+export type ProviderKind = 'openai-compatible' | 'anthropic' | 'chatgpt-account'
+export type ProviderPreset = { id: string; label: string; baseUrl: string | null; group: 'hosted' | 'local' | 'account' | 'other'; kind?: ProviderKind }
 
 export const providerPresets: ProviderPreset[] = [
   { id: 'openai', label: 'OpenAI', baseUrl: 'https://api.openai.com/v1', group: 'hosted' },
+  { id: 'anthropic', label: 'Anthropic', baseUrl: 'https://api.anthropic.com', group: 'hosted', kind: 'anthropic' },
   { id: 'openrouter', label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', group: 'hosted' },
   { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', group: 'hosted' },
   { id: 'groq', label: 'Groq', baseUrl: 'https://api.groq.com/openai/v1', group: 'hosted' },
@@ -14,7 +17,7 @@ export const providerPresets: ProviderPreset[] = [
   { id: 'xai', label: 'xAI', baseUrl: 'https://api.x.ai/v1', group: 'hosted' },
   { id: 'ollama', label: 'Ollama', baseUrl: 'http://localhost:11434/v1', group: 'local' },
   { id: 'lmstudio', label: 'LM Studio', baseUrl: 'http://localhost:1234/v1', group: 'local' },
-  { id: 'chatgpt', label: 'ChatGPT account (sign in)', baseUrl: null, group: 'account' },
+  { id: 'chatgpt', label: 'ChatGPT account (sign in)', baseUrl: null, group: 'account', kind: 'chatgpt-account' },
   { id: 'other', label: 'Other OpenAI-compatible endpoint', baseUrl: null, group: 'other' },
 ]
 

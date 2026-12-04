@@ -5,6 +5,7 @@ using System.Net.Http.Headers;
 using Microsoft.Extensions.AI;
 using OpenAI;
 using Meshstead.Agents;
+using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
 
 namespace Meshstead.Providers;
@@ -50,6 +51,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
     {
         var p = await directory.FindAsync(provider, ct);
         if (IsChatGpt(p)) return (await ChatGptModelsAsync(p!, ct)).FirstOrDefault(m => m.Slug == model).Window;
+        if (p is { Kind: ProviderKinds.Anthropic }) return await AnthropicWindowAsync(p, model, ct);
         // Echo takes any name and has no window; unknown providers are refused elsewhere.
         if (p is not { Kind: ProviderKinds.OpenAiCompatible, KeyUnreadable: false, BaseUrl: { } baseUrl, ApiKey: { } key }) return null;
 
@@ -75,6 +77,29 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         }
     }
 
+    private async Task<int?> AnthropicWindowAsync(ResolvedProvider p, string model, CancellationToken ct)
+    {
+        if (p.KeyUnreadable || string.IsNullOrWhiteSpace(p.ApiKey)) return null;
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            using var request = AnthropicEndpoint.ModelsRequest(p.BaseUrl, p.ApiKey);
+            using var response = await (http ?? SharedHttp).SendAsync(request, timeout.Token);
+            if (!response.IsSuccessStatusCode) return AnthropicEndpoint.DefaultWindowFor(model);
+            return AnthropicEndpoint.ReadWindow(await response.Content.ReadAsStringAsync(timeout.Token), model);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return AnthropicEndpoint.DefaultWindowFor(model);
+        }
+    }
+
     public async Task<ProviderModels> ListModelsAsync(string provider, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
@@ -89,6 +114,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
                 return new ProviderModels(null, e.Message); // fixed copy (sign-in lost, or the listing failed), never a token
             }
         }
+        if (p is { Kind: ProviderKinds.Anthropic }) return await AnthropicModelsAsync(p, ct);
         if (p is not { Kind: ProviderKinds.OpenAiCompatible })
             return new ProviderModels(null); // echo takes any name; unknown providers are refused elsewhere
         if (p.KeyUnreadable) return new ProviderModels(null, ProviderDirectory.UnreadableKey(provider));
@@ -112,6 +138,57 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         }
     }
 
+    private async Task<ProviderModels> AnthropicModelsAsync(ResolvedProvider p, CancellationToken ct)
+    {
+        if (p.KeyUnreadable) return new ProviderModels(null, ProviderDirectory.UnreadableKey(p.Name));
+        if (string.IsNullOrWhiteSpace(p.ApiKey)) return new ProviderModels(null, $"Provider '{p.Name}' has no ApiKey.");
+
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(ListTimeout);
+        try
+        {
+            using var request = AnthropicEndpoint.ModelsRequest(p.BaseUrl, p.ApiKey);
+            using var response = await (http ?? SharedHttp).SendAsync(request, timeout.Token);
+            var body = await response.Content.ReadAsStringAsync(timeout.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                var detail = $"HTTP {(int)response.StatusCode}: {AnthropicErrorMessage(body) ?? response.ReasonPhrase ?? "Model listing failed."}";
+                return new ProviderModels(null, ProviderErrors.Scrub(detail, p.ApiKey));
+            }
+            return new ProviderModels(AnthropicEndpoint.ReadModels(body));
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new ProviderModels(null, $"The provider didn't answer within {ListTimeout.TotalSeconds:0} seconds.");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new ProviderModels(null, ProviderErrors.Scrub(ProviderErrors.Describe(e), p.ApiKey));
+        }
+    }
+
+    private static string? AnthropicErrorMessage(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body)) return null;
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            if (doc.RootElement.TryGetProperty("error", out var err)
+                && err.ValueKind == System.Text.Json.JsonValueKind.Object
+                && err.TryGetProperty("message", out var msg)
+                && msg.ValueKind == System.Text.Json.JsonValueKind.String)
+                return msg.GetString();
+            return doc.RootElement.TryGetProperty("message", out var top) && top.ValueKind == System.Text.Json.JsonValueKind.String
+                ? top.GetString()
+                : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
+    }
+
     private (ApiKeyCredential, OpenAIClientOptions) Connection(ResolvedProvider p)
     {
         var options = new OpenAIClientOptions
@@ -128,7 +205,7 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
     public async Task<bool> HasProviderAsync(string provider, CancellationToken ct)
     {
         var p = await directory.FindAsync(provider, ct);
-        return p is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo } || IsChatGpt(p);
+        return p is { Kind: ProviderKinds.OpenAiCompatible or ProviderKinds.Echo or ProviderKinds.Anthropic } || IsChatGpt(p);
     }
 
     /// <summary>A ChatGPT account is only ever one an admin linked in the app: a configured entry of that kind is unsupported.</summary>
@@ -181,10 +258,25 @@ public sealed class OpenAiCompatibleClientFactory(ProviderDirectory directory, H
         {
             ProviderKinds.Echo => new ScrubbingChatClient(new EchoChatClient(), null),
             ProviderKinds.OpenAiCompatible => Chat(agent, p),
+            ProviderKinds.Anthropic => AnthropicChat(agent, p),
             ProviderKinds.ChatGptAccount when IsChatGpt(p) => new ScrubbingChatClient(new StreamingOnlyChatClient(
                 new ChatGptChatClient(agent.Model, (failed, token) => accounts!.CredentialAsync(p.Name, failed, token), http)), null),
             _ => throw Unusable($"Provider '{agent.Provider}' has unsupported kind '{p.Kind}'."),
         };
+    }
+
+    private IChatClient AnthropicChat(AgentDefinition agent, ResolvedProvider p)
+    {
+        if (p.KeyUnreadable) throw Unusable(ProviderDirectory.UnreadableKey(p.Name));
+        if (string.IsNullOrWhiteSpace(p.ApiKey)) throw Unusable($"Provider '{p.Name}' has no ApiKey.");
+        try
+        {
+            return new ScrubbingChatClient(new AnthropicChatClient(agent.Model, p.ApiKey, p.BaseUrl, http), p.ApiKey);
+        }
+        catch (Exception e) when (e is not ProviderException)
+        {
+            throw Unusable(ProviderErrors.Scrub(ProviderErrors.Describe(e), p.ApiKey));
+        }
     }
 
     private IChatClient Chat(AgentDefinition agent, ResolvedProvider p)

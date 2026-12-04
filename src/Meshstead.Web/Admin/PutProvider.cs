@@ -1,5 +1,6 @@
 using Marten;
 using Microsoft.AspNetCore.Http;
+using Meshstead.Providers.Anthropic;
 using Meshstead.Providers.ChatGpt;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -31,9 +32,9 @@ public static class PutProviderEndpoint
         if (!ProviderRules.ValidName(name))
             return new ProblemDetails { Status = 400, Title = "A provider name is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
         if (ProviderRules.NotConfigured(name, directory) is { } configured) return configured;
-        if (cmd.Kind != ProviderKinds.OpenAiCompatible)
-            return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}'." };
-        if (!ProviderRules.ValidBaseUrl(cmd.BaseUrl))
+        if (cmd.Kind is not (ProviderKinds.OpenAiCompatible or ProviderKinds.Anthropic))
+            return new ProblemDetails { Status = 400, Title = $"A provider's kind is '{ProviderKinds.OpenAiCompatible}' or '{ProviderKinds.Anthropic}'." };
+        if (!ValidBaseUrl(cmd))
             return new ProblemDetails { Status = 400, Title = "A provider's address is an absolute http or https URL." };
         if (Key(cmd) is null && existing is null)
             return new ProblemDetails { Status = 400, Title = "A new provider needs an API key." };
@@ -58,14 +59,16 @@ public static class PutProviderEndpoint
         var existing = await session.LoadAsync<StoredProvider>(name, ct);
         if (cmd.Create && existing is not null)
             return Results.Problem(statusCode: 409, title: $"A provider named {name} already exists.");
-        if (existing is { Kind: not ProviderKinds.OpenAiCompatible })
+        if (existing is not null && existing.Kind != cmd.Kind)
             return Results.Problem(statusCode: 400, title: $"'{name}' is a different kind of provider.");
         if (Key(cmd) is null && existing is null)
             return Results.Problem(statusCode: 400, title: "A new provider needs an API key.");
         var provider = existing ?? new StoredProvider { Id = name };
         provider.OrgId = caller.OrgId;
         provider.Kind = cmd.Kind;
-        provider.BaseUrl = cmd.BaseUrl!.Trim();
+        provider.BaseUrl = string.IsNullOrWhiteSpace(cmd.BaseUrl) && cmd.Kind == ProviderKinds.Anthropic
+            ? AnthropicEndpoint.DefaultBaseUrl
+            : cmd.BaseUrl!.Trim();
         if (Key(cmd) is { } key)
         {
             provider.ProtectedKey = protector.Protect(key);
@@ -76,6 +79,10 @@ public static class PutProviderEndpoint
         session.Store(provider);
         return Results.NoContent();
     }
+
+    private static bool ValidBaseUrl(PutProvider cmd) =>
+        (cmd.Kind == ProviderKinds.Anthropic && string.IsNullOrWhiteSpace(cmd.BaseUrl))
+        || ProviderRules.ValidBaseUrl(cmd.BaseUrl);
 
     /// <summary>The key to save, or null to keep the current one.</summary>
     private static string? Key(PutProvider cmd) => string.IsNullOrWhiteSpace(cmd.ApiKey) ? null : cmd.ApiKey.Trim();
