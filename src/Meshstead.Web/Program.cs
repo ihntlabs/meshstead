@@ -288,6 +288,10 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Connections.ConnectionStore.UniqueIndex, c => c.OrgId, c => c.Owner, c => c.Kind);
         opts.Schema.For<Meshstead.Secrets.UserSecret>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
+        opts.Schema.For<Meshstead.Vault.VaultRequest>()
+            .Index(v => v.ThreadId)
+            .Index(v => v.OrgId)
+            .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug);
         opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()

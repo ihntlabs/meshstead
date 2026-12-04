@@ -7,6 +7,7 @@ using Meshstead.Rooms;
 using Meshstead.Skills;
 using Meshstead.Subagents;
 using Meshstead.Tools;
+using Meshstead.Vault;
 
 namespace Meshstead.Core.Tests;
 
@@ -224,4 +225,10 @@ public class StoredEnumTests
     [InlineData(AttachmentKind.Audio, 1)]
     [InlineData(AttachmentKind.File, 2)]
     public void attachment_kind_numbers_never_change(AttachmentKind value, int stored) => ((int)value).ShouldBe(stored);
+
+    [Theory]
+    [InlineData(VaultRequestStatus.Pending, 0)] // VaultRequest
+    [InlineData(VaultRequestStatus.Submitted, 1)]
+    [InlineData(VaultRequestStatus.Cancelled, 2)]
+    public void vault_request_status_numbers_never_change(VaultRequestStatus value, int stored) => ((int)value).ShouldBe(stored);
 }

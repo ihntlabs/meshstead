@@ -43,6 +43,8 @@ import type {
   TurnPart,
   TurnResetEvent,
   TurnStartedEvent,
+  VaultRequest,
+  VaultSubmitPayload,
 } from './types'
 
 /**
@@ -84,6 +86,9 @@ export const useChat = defineStore('chat', () => {
   const messages = ref<ChatMessage[]>([])
   const typing = ref<Typing[]>([])
   const approvals = ref<Approval[]>([])
+  const vaultRequests = ref<VaultRequest[]>([])
+  const pendingVaultRequests = ref(new Set<string>())
+  const vaultErrors = ref<Record<string, string>>({})
   const checkpoints = ref<Checkpoint[]>([])
   const subagentRuns = ref<SubagentRunActivity[]>([])
   const backgroundProcesses = ref<BackgroundProcessActivity[]>([])
@@ -164,6 +169,15 @@ export const useChat = defineStore('chat', () => {
       const newer = items.findIndex((item) =>
         item.kind === 'message' ? Date.parse(item.message.at) > t : item.kind === 'typing' || item.kind === 'approval' || item.kind === 'failed')
       items.splice(newer >= 0 ? newer : items.length, 0, { kind: 'files', key: `files:${turnId}`, turnId, parts: list })
+    }
+    // Vault cards sit chronologically in the thread by createdAt (after messages/files of the turn that created them,
+    // before any later user/agent replies, and updated in place upon submission or cancellation).
+    for (const vr of [...vaultRequests.value].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))) {
+      const created = Date.parse(vr.createdAt)
+      const at = items.findIndex((item) =>
+        item.kind === 'message' ? Date.parse(item.message.at) > created
+        : item.kind === 'typing' || item.kind === 'approval' || item.kind === 'failed')
+      items.splice(at >= 0 ? at : items.length, 0, { kind: 'vault', key: `vault:${vr.id}`, vaultRequest: vr })
     }
     return items
   })
@@ -294,6 +308,21 @@ export const useChat = defineStore('chat', () => {
     toast.info(`${e.byName} ${e.granted ? 'approved' : 'declined'} ${e.tool} for you.`)
   }
 
+  function onVaultRequest(vr: VaultRequest) {
+    if (vr.threadId !== currentThreadId.value) return
+    const idx = vaultRequests.value.findIndex((x) => x.id === vr.id)
+    if (idx >= 0) {
+      const next = [...vaultRequests.value]
+      next[idx] = vr
+      vaultRequests.value = next
+    } else {
+      vaultRequests.value = [...vaultRequests.value, vr]
+    }
+  }
+
+  const isVaultPending = (id: string) => pendingVaultRequests.value.has(id)
+  const vaultError = (id: string) => vaultErrors.value[id] ?? null
+
   /** The card's buttons are quiet while its decision is in flight. */
   const isPending = (a: Approval) => pendingApprovals.value.has(`${a.turnId}:${a.callId}`)
 
@@ -414,6 +443,42 @@ export const useChat = defineStore('chat', () => {
       await reloadApprovals(threadId)
     } finally {
       pendingApprovals.value.delete(`${a.turnId}:${a.callId}`)
+    }
+  }
+
+  async function submitVaultRequest(id: string, payload: VaultSubmitPayload) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    pendingVaultRequests.value.add(id)
+    const { [id]: _, ...restErrors } = vaultErrors.value
+    vaultErrors.value = restErrors
+    try {
+      const updated = await chatApi.submitVaultRequest(id, payload)
+      onVaultRequest(updated)
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Credentials could not be saved.'
+      vaultErrors.value = { ...vaultErrors.value, [id]: message }
+      toast.error(message)
+    } finally {
+      pendingVaultRequests.value.delete(id)
+    }
+  }
+
+  async function cancelVaultRequest(id: string) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    pendingVaultRequests.value.add(id)
+    const { [id]: _, ...restErrors } = vaultErrors.value
+    vaultErrors.value = restErrors
+    try {
+      const updated = await chatApi.cancelVaultRequest(id)
+      onVaultRequest(updated)
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : 'Vault request could not be cancelled.'
+      vaultErrors.value = { ...vaultErrors.value, [id]: message }
+      toast.error(message)
+    } finally {
+      pendingVaultRequests.value.delete(id)
     }
   }
 
@@ -583,6 +648,8 @@ export const useChat = defineStore('chat', () => {
         approvalRequested: onApprovalRequested as (p: never) => void,
         approvalResolved: onApprovalResolved as (p: never) => void,
         approvalDecidedForYou: onApprovalDecidedForYou as (p: never) => void,
+        vaultRequested: onVaultRequest as (p: never) => void,
+        vaultRequestUpdated: onVaultRequest as (p: never) => void,
         turnReset: onTurnReset as (p: never) => void,
         turnPart: onTurnPart as (p: never) => void,
         threadDeleted: onThreadDeleted as (p: never) => void,
@@ -662,6 +729,9 @@ export const useChat = defineStore('chat', () => {
     if (!reload) {
       typing.value = []
       approvals.value = []
+      vaultRequests.value = []
+      pendingVaultRequests.value.clear()
+      vaultErrors.value = {}
       checkpoints.value = []
       subagentRuns.value = []
       backgroundProcesses.value = []
@@ -691,6 +761,8 @@ export const useChat = defineStore('chat', () => {
       // A failed load keeps what we already show: the next push or reload corrects it.
       const pending = await chatApi.listApprovals(threadId).catch(() => null)
       if (pending && currentThreadId.value === threadId) approvals.value = pending
+      const vaults = await chatApi.listVaultRequests(threadId).catch(() => null)
+      if (vaults && currentThreadId.value === threadId) vaultRequests.value = vaults
       // What is running now, so a reload or a reconnect shows the status line of a turn it missed the start of, and drops one it
       // missed the end of. Asked after the approvals (a parked turn says what it waits for through them); a failed read changes nothing.
       // Only the newest ask is answered: a slow list from an earlier visit or reconnect names turns that may have ended since.
@@ -841,6 +913,9 @@ export const useChat = defineStore('chat', () => {
     parts.value = {}
     typing.value = []
     approvals.value = []
+    vaultRequests.value = []
+    pendingVaultRequests.value.clear()
+    vaultErrors.value = {}
     checkpoints.value = []
     subagentRuns.value = []
     backgroundProcesses.value = []
@@ -892,6 +967,7 @@ export const useChat = defineStore('chat', () => {
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
+    vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
     loadDirectory, loadPreviewConfig, previewConfig, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
