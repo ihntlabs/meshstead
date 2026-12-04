@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -119,3 +119,5 @@ export const shareExcerpt = (
   threadId: string,
   body: { targetRoomId: string; targetThreadId?: string | null; title?: string; excerpt?: string },
 ) => api<ShareExcerptResult>(`/api/threads/${threadId}/share`, { method: 'POST', body })
+
+export const getThreadActivity = (threadId: string) => api<ThreadActivity>(`/api/threads/${threadId}/activity`)

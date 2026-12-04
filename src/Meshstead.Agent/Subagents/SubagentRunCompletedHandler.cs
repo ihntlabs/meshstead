@@ -126,6 +126,7 @@ public static class SubagentRunCompletedHandler
             parent.Status = SubagentStatus.Running;
             outgoing.Add(new RunSubagentStep(parent.Id, parent.Step + 1));
         }
+        outgoing.Add(new ThreadActivityChangedNotice(child.ParentThreadId, child.RoomId));
         session.Store(parent);
         logger.LogInformation("Injected child subagent {ChildId} completion into parent subagent {ParentId}.", child.Id, parent.Id);
         return outgoing;
@@ -184,6 +185,7 @@ public static class SubagentRunCompletedHandler
             new BroadcastMessage(messageId, run.ParentThreadId),
             new RunTurn(run.ParentThreadId, messageId, run.ParentAgentId, TurnMode.Required, NamedPlainly: false),
             new SettleCheckpoint(run.ParentThreadId, run.Id),
+            new ThreadActivityChangedNotice(run.ParentThreadId, room.Id),
         ];
     }
 

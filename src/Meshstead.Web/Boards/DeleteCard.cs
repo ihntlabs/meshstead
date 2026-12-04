@@ -22,5 +22,6 @@ public static class DeleteCardEndpoint
     }
 
     [WolverineDelete("/api/boards/{boardId:guid}/cards/{cardId:guid}"), EmptyResponse]
-    public static Delete<WorkCard> Delete([NotBody] Person caller, [NotBody] WorkCard card) => Storage.Delete(card);
+    public static (Delete<WorkCard>, BoardChangedNotice) Delete([NotBody] Person caller, [NotBody] WorkCard card) =>
+        (Storage.Delete(card), new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardDeleted, card.Id));
 }

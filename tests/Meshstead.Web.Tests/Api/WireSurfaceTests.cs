@@ -55,7 +55,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
     {
         PutName, PutAgents, PutOwner, PutPeople, PutOpenToOrg, PostArchive, PostRestore, DeleteRoom,
         PostLeave, PostThreads, PostMessages, PostSendAway, PostStopTurn, PutHidden, DeleteHidden, DeleteThread,
-        PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns,
+        PostArchiveWithARoomBody, PostThreadsToAnArchivedRoom, PostMessagesToAnArchivedRoom, GetRunningTurns, GetThreadActivity,
     }
 
     public enum Caller { Member, Outsider, OwnerOnPrivateRoom }
@@ -80,8 +80,9 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
         rows.Add(Route.PostLeave, Caller.OwnerOnPrivateRoom, 404);
         rows.Add(Route.DeleteThread, Caller.Member, 403);
         rows.Add(Route.PostArchiveWithARoomBody, Caller.Outsider, 404);
-        // A read, in the same table: a 404 for someone in the org but not in the room, never the list of running turns.
+        // A read, in the same table: a 404 for someone in the org but not in the room, never the list of running turns or activity.
         rows.Add(Route.GetRunningTurns, Caller.Outsider, 404);
+        rows.Add(Route.GetThreadActivity, Caller.Outsider, 404);
         return rows;
     }
 
@@ -116,6 +117,7 @@ public class WireSurfaceTests(MeshsteadFixture f) : IAsyncLifetime
             case Route.PostSendAway: s.Post.Url($"/api/threads/{thread}/agents/jules/send-away"); break;
             case Route.PostStopTurn: s.Post.Url($"/api/threads/{thread}/turns/{Guid.NewGuid()}/stop"); break;
             case Route.GetRunningTurns: s.Get.Url($"/api/threads/{thread}/turns/running"); break;
+            case Route.GetThreadActivity: s.Get.Url($"/api/threads/{thread}/activity"); break;
             case Route.PutHidden: s.Put.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteHidden: s.Delete.Url($"/api/threads/{thread}/hidden"); break;
             case Route.DeleteThread: s.Delete.Url($"/api/threads/{thread}"); break;

@@ -179,6 +179,8 @@ public sealed partial class ProcessTool : ITool
                 var bus = services.GetRequiredService<IMessageBus>();
                 await bus.ScheduleAsync(new CheckBackgroundProcess(watchId), TimeSpan.FromSeconds(3));
             }
+            if (services.GetService<IThreadActivityNotifier>() is { } notifier)
+                await notifier.ActivityChangedAsync(ctx.Thread.Value, ctx.Room.Value, ct);
         }
 
         var sb = new StringBuilder();
@@ -292,6 +294,9 @@ public sealed partial class ProcessTool : ITool
             return ToolResult.Fail($"There is no background process with id {ask.Id}.", visibility);
 
         // Cancel any pending watch so an explicitly killed process does not later wake the agent.
+        var cancelledWatch = false;
+        Guid? watchThreadId = null;
+        Guid? watchRoomId = null;
         if (services.GetService<IDocumentStore>() is { } store)
         {
             var watchId = BackgroundProcessWatch.IdFor(workspace.Key, ask.Id!);
@@ -307,6 +312,9 @@ public sealed partial class ProcessTool : ITool
                 try
                 {
                     await session.SaveChangesAsync(ct);
+                    cancelledWatch = true;
+                    watchThreadId = watch.ThreadId;
+                    watchRoomId = watch.RoomId;
                     break;
                 }
                 catch (ConcurrencyException) when (attempt < 2)
@@ -318,6 +326,11 @@ public sealed partial class ProcessTool : ITool
                         "Could not cancel background process watch {WatchId} due to concurrent update after 3 attempts.", watchId);
                 }
             }
+        }
+        if (cancelledWatch && watchThreadId is { } tid && watchRoomId is { } rid
+            && services.GetService<IThreadActivityNotifier>() is { } notifier)
+        {
+            await notifier.ActivityChangedAsync(tid, rid, ct);
         }
 
         var exitNote = info.ExitCode is { } exit ? $" (exit {exit.ToString(CultureInfo.InvariantCulture)})" : "";

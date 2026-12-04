@@ -9,6 +9,8 @@ import { keys } from './keys'
 export const invalidatedBy: Record<string, () => QueryKey> = {
   /** An admin took one of the signed-in person's standing rules back, so their settings page must show it gone. */
   standingApprovalTakenBack: () => keys.standingApprovals.mine(),
+  /** A Kanban board or card changed in the signed-in person's org. */
+  boardChanged: () => keys.boards.root(),
 }
 
 /**

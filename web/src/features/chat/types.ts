@@ -148,3 +148,65 @@ export type ShareExcerptPreview = {
   targetRooms: ShareTargetRoom[]
 }
 export type ShareExcerptResult = { roomId: string; threadId: string; messageId: string }
+
+export type SubagentStatus = 'Queued' | 'Running' | 'WaitingOnChild' | 'Completed' | 'Failed' | 'Cancelled'
+export type SubagentCallSummary = {
+  callId: string
+  tool: string
+  outcome: 'Succeeded' | 'Failed' | 'Refused' | 'Denied'
+  withheld: boolean
+  spawnedChildRunId: string | null
+}
+export type SubagentStepSummary = {
+  step: number
+  at: string
+  calls: SubagentCallSummary[]
+}
+export type SubagentRunActivity = {
+  id: string
+  parentTurnId: string
+  parentSubagentRunId: string | null
+  parentAgentId: string
+  parentAgentName: string
+  targetAgentId: string
+  targetAgentName: string
+  status: SubagentStatus
+  depth: number
+  maxDepth: number
+  step: number
+  maxSteps: number
+  taskSummary: string
+  allowedTools: string[]
+  resultSummary: string | null
+  failureReason: string | null
+  inputTokens: number
+  outputTokens: number
+  cachedInputTokens: number
+  createdAt: string
+  startedAt: string | null
+  completedAt: string | null
+  steps: SubagentStepSummary[]
+}
+
+export type BackgroundProcessStatus = 'watching' | 'completed' | 'cancelled'
+export type BackgroundProcessActivity = {
+  processId: string
+  name: string | null
+  commandSummary: string
+  agentId: string
+  agentName: string
+  status: BackgroundProcessStatus
+  exitCode: number | null
+  pollCount: number
+  startedAt: string
+  completedAt: string | null
+}
+
+export type ThreadActivity = {
+  threadId: string
+  subagentRuns: SubagentRunActivity[]
+  processes: BackgroundProcessActivity[]
+}
+
+export type ThreadActivityChangedEvent = { threadId: string }
+export type BoardChangedEvent = { boardId: string; cardId?: string | null; kind: string }

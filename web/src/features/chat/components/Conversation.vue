@@ -13,6 +13,7 @@ import { takePendingDraft } from '../lib/pendingDraft'
 import { starterPrompts } from '../lib/starters'
 import { useChat } from '../store'
 import ApprovalCard from './ApprovalCard.vue'
+import BackgroundProcessPill from './BackgroundProcessPill.vue'
 import Composer from './Composer.vue'
 import EmptyConversation from './EmptyConversation.vue'
 import FailedTurn from './FailedTurn.vue'
@@ -20,6 +21,7 @@ import ListeningChips from './ListeningChips.vue'
 import MessageView from './MessageView.vue'
 import type { SlashCommand } from './SlashCommandMenu.vue'
 import ShareExcerptDialog from './ShareExcerptDialog.vue'
+import SubagentRunCard from './SubagentRunCard.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
@@ -242,6 +244,27 @@ watch(
               />
             </div>
           </template>
+          <section
+            v-if="chat.backgroundProcesses.length || chat.subagentRuns.length"
+            data-thread-activity
+            aria-label="Delegated tasks and background processes"
+            class="mt-4 flex flex-col gap-2"
+          >
+            <div v-if="chat.backgroundProcesses.length" class="flex flex-wrap items-start gap-2">
+              <BackgroundProcessPill
+                v-for="proc in chat.backgroundProcesses"
+                :key="proc.processId"
+                :process="proc"
+              />
+            </div>
+            <div v-if="chat.subagentRuns.length" class="flex flex-col gap-2">
+              <SubagentRunCard
+                v-for="run in chat.subagentRuns"
+                :key="run.id"
+                :run="run"
+              />
+            </div>
+          </section>
         </template>
         <slot name="end" />
       </div>

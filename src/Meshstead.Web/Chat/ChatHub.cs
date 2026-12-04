@@ -12,6 +12,7 @@ namespace Meshstead.Web.Chat;
 public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, SignInManager<MeshsteadUser> signIn) : Hub
 {
     public static string Group(Guid thread) => $"thread:{thread}";
+    public static string OrgGroup(Guid org) => $"org:{org}";
 
     /// <summary>
     /// Registers the connection, then checks an application cookie's security stamp against the stored one (Identity's own check), and
@@ -34,6 +35,10 @@ public sealed class ChatHub(ConnectionRegistry registry, IQuerySession session, 
             registry.Remove(Context.ConnectionId);
             Context.Abort();
             return;
+        }
+        if (await TryLoadCallerAsync() is { } caller)
+        {
+            await Groups.AddToGroupAsync(Context.ConnectionId, OrgGroup(caller.OrgId), Context.ConnectionAborted);
         }
         await base.OnConnectedAsync();
     }
