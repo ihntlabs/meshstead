@@ -80,7 +80,7 @@ internal static class VaultRequestLoading
         if (!ApprovalAuthority.CanSeeVaultRequest(viewer, request, roomId, org))
             return (Refusals.NotFound(), null);
 
-        var (canSubmit, canCancel) = ApprovalAuthority.ForVaultRequest(viewer, request, roomId, org);
+        var (canSubmit, canCancel) = ApprovalAuthority.ForVaultRequestRole(viewer, request, roomId, org);
         var targetName = (await session.LoadAsync<Person>(request.TargetPersonId, ct))?.DisplayName ?? "Someone";
         return (WolverineContinue.NoProblems, new VaultActionScene(
             request,

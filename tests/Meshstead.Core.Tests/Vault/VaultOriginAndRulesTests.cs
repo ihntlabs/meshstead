@@ -74,6 +74,12 @@ public class VaultOriginAndRulesTests
         VaultRequestRules.TryNormalizeFields(["username", "token"], out _, out var mixErr).ShouldBeFalse();
         mixErr.ShouldNotBeNullOrWhiteSpace();
 
+        VaultRequestRules.TryNormalizeFields(["username"], out _, out var userOnlyErr).ShouldBeFalse();
+        userOnlyErr.ShouldNotBeNullOrWhiteSpace();
+
+        VaultRequestRules.TryNormalizeFields(["password"], out var pwOnly, out _).ShouldBeTrue();
+        pwOnly.ShouldBe(["password"]);
+
         VaultRequestRules.TryResolveSecretName(null, "DirectAdmin Panel", out var derived, out _).ShouldBeTrue();
         derived.ShouldBe("DIRECTADMIN_PANEL");
 
@@ -128,6 +134,12 @@ public class VaultOriginAndRulesTests
         ApprovalAuthority.ForVaultRequest(peer, req, roomId, org).ShouldBe((false, false));
         ApprovalAuthority.CanSeeVaultRequest(outsider, req, roomId, org).ShouldBeFalse();
         ApprovalAuthority.ForVaultRequest(outsider, req, roomId, org).ShouldBe((false, false));
+
+        req.Status = VaultRequestStatus.Submitted;
+        ApprovalAuthority.ForVaultRequest(target, req, roomId, org).ShouldBe((false, false));
+        ApprovalAuthority.ForVaultRequest(admin, req, roomId, org).ShouldBe((false, false));
+        req.Status = VaultRequestStatus.Cancelled;
+        ApprovalAuthority.ForVaultRequest(target, req, roomId, org).ShouldBe((false, false));
     }
 
     [Fact]
@@ -160,7 +172,7 @@ public class VaultOriginAndRulesTests
     }
 
     [Fact]
-    public void mcp_vault_fill_bridge_selects_run_code_or_evaluate_and_builds_origin_checked_script()
+    public void mcp_vault_fill_bridge_requires_run_code_and_builds_origin_checked_script()
     {
         var serverWithRunCode = new Meshstead.Mcp.McpServer
         {
@@ -181,10 +193,9 @@ public class VaultOriginAndRulesTests
                 new Meshstead.Mcp.McpToolSpec("browser_evaluate", "mcp_playwright_browser_evaluate", "", "{}", Meshstead.Tools.ToolEffect.Write, false, false),
             ],
         };
-        McpVaultFillBridge.SelectRemoteTool(serverWithEvalOnly).ShouldBe("browser_evaluate");
+        McpVaultFillBridge.SelectRemoteTool(serverWithEvalOnly).ShouldBeNull();
 
         var args = McpVaultFillBridge.BuildArgumentsJson(
-            "browser_run_code",
             new VaultFillExecutionRequest(
                 new OrgId(Guid.NewGuid()),
                 new RoomId(Guid.NewGuid()),

@@ -47,6 +47,6 @@ public static class CancelVaultRequestEndpoint
         VaultRequestStore.StageUpdate(session, req);
 
         var cascade = new OutgoingMessages { new VaultRequestUpdated(req.Id, req.ThreadId) };
-        return (VaultRequestView.Of(req, scene.TargetPersonName, scene.CanSubmit, scene.CanCancel), cascade);
+        return (VaultRequestView.Of(req, scene.TargetPersonName, canSubmit: false, canCancel: false), cascade);
     }
 }

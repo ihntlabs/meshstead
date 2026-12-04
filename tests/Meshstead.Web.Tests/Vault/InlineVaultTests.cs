@@ -124,6 +124,10 @@ public class InlineVaultTests(MeshsteadFixture f) : IAsyncLifetime
         submitBody.ShouldNotContain(secretPassword);
         var submitJson = JsonDocument.Parse(submitBody).RootElement;
         submitJson.GetProperty("status").GetString().ShouldBe("submitted");
+        submitJson.GetProperty("canSubmit").GetBoolean().ShouldBeFalse();
+        submitJson.GetProperty("canCancel").GetBoolean().ShouldBeFalse();
+
+        new Meshstead.Web.Vault.SubmitVaultRequest("da_admin", secretPassword, "tok-123").ToString().ShouldBe(nameof(Meshstead.Web.Vault.SubmitVaultRequest));
 
         // Re-submitting returns 409 Conflict
         await f.Host.Scenario(s =>
@@ -296,7 +300,29 @@ public class InlineVaultTests(MeshsteadFixture f) : IAsyncLifetime
             s.Post.Url($"/api/vault-requests/{vrId}/cancel");
             s.StatusCodeShouldBe(200);
         });
-        JsonDocument.Parse(await cancelRes.ReadAsTextAsync()).RootElement.GetProperty("status").GetString().ShouldBe("cancelled");
+        var cancelJson = JsonDocument.Parse(await cancelRes.ReadAsTextAsync()).RootElement;
+        cancelJson.GetProperty("status").GetString().ShouldBe("cancelled");
+        cancelJson.GetProperty("canSubmit").GetBoolean().ShouldBeFalse();
+        cancelJson.GetProperty("canCancel").GetBoolean().ShouldBeFalse();
+
+        // Stale Marten Version throws ConcurrencyException (optimistic concurrency)
+        await using (var s1 = f.Host.Services.CreateAsyncScope())
+        await using (var s2 = f.Host.Services.CreateAsyncScope())
+        {
+            var q1 = s1.ServiceProvider.GetRequiredService<Marten.IDocumentSession>();
+            var q2 = s2.ServiceProvider.GetRequiredService<Marten.IDocumentSession>();
+            var r1 = await q1.LoadAsync<VaultRequest>(vrId);
+            var r2 = await q2.LoadAsync<VaultRequest>(vrId);
+            r1.ShouldNotBeNull();
+            r2.ShouldNotBeNull();
+            r1.DecidedBy = fam.Jeff;
+            q1.Update(r1);
+            await q1.SaveChangesAsync();
+
+            r2.DecidedBy = fam.Amanda;
+            q2.Update(r2);
+            await Should.ThrowAsync<JasperFx.ConcurrencyException>(() => q2.SaveChangesAsync());
+        }
 
         // Amanda cannot submit after cancellation (409)
         await f.Host.Scenario(s =>

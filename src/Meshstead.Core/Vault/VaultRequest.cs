@@ -1,5 +1,6 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Text;
+using Marten.Schema;
 using Meshstead.Secrets;
 
 namespace Meshstead.Vault;
@@ -37,6 +38,10 @@ public sealed class VaultRequest
     public DateTimeOffset? SubmittedAt { get; set; }
     public DateTimeOffset? CancelledAt { get; set; }
     public Guid? DecidedBy { get; set; }
+
+    /// <summary>Marten optimistic concurrency version so concurrent submit and cancel calls cannot both win.</summary>
+    [Version]
+    public Guid Version { get; set; }
 }
 
 /// <summary>Validation and normalization rules for <see cref="VaultRequest"/> creation and submission.</summary>
@@ -109,6 +114,13 @@ public static class VaultRequestRules
         if (fields.Contains(FieldToken) && (fields.Contains(FieldUsername) || fields.Contains(FieldPassword)))
         {
             error = "Cannot combine \"token\" with \"username\" or \"password\" in one vault request.";
+            fields = [];
+            return false;
+        }
+
+        if (!fields.Contains(FieldPassword) && !fields.Contains(FieldToken))
+        {
+            error = "Vault requests must include at least \"password\" or \"token\" (cannot request \"username\" alone).";
             fields = [];
             return false;
         }

@@ -35,7 +35,6 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
 {
     public const string DefaultServerSlug = "playwright";
     private const string RunCodeTool = "browser_run_code";
-    private const string EvaluateTool = "browser_evaluate";
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -73,7 +72,7 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
         {
             return new VaultFillExecutionResult(
                 false,
-                $"MCP server \"{server.Name}\" does not expose {RunCodeTool} or {EvaluateTool} for blind fill.");
+                $"MCP server \"{server.Name}\" does not expose {RunCodeTool} for blind fill.");
         }
 
         IReadOnlyDictionary<string, string> env;
@@ -87,7 +86,7 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
         }
 
         var fullScrubber = new McpSecretScrubber(env, rawSecrets);
-        var argsJson = BuildArgumentsJson(remoteTool, request);
+        var argsJson = BuildArgumentsJson(request);
 
         try
         {
@@ -115,62 +114,16 @@ public sealed class McpVaultFillBridge(McpServerStore mcpServers, IMcpStdioClien
     {
         if (server.Tools.Count == 0) return RunCodeTool;
         if (server.Tools.Any(t => string.Equals(t.RemoteName, RunCodeTool, StringComparison.Ordinal))) return RunCodeTool;
-        if (server.Tools.Any(t => string.Equals(t.RemoteName, EvaluateTool, StringComparison.Ordinal))) return EvaluateTool;
         return null;
     }
 
-    internal static string BuildArgumentsJson(string remoteTool, VaultFillExecutionRequest request)
+    internal static string BuildArgumentsJson(VaultFillExecutionRequest request)
     {
         var originsJson = JsonSerializer.Serialize(request.AllowedOrigins, JsonOptions);
         var entriesJson = JsonSerializer.Serialize(
             request.Fields.Select(f => new { field = f.FieldName, selector = f.Selector, value = f.Value }),
             JsonOptions);
         var submitJson = JsonSerializer.Serialize(request.SubmitSelector, JsonOptions);
-
-        if (string.Equals(remoteTool, EvaluateTool, StringComparison.Ordinal))
-        {
-            var fn = $$"""
-                () => {
-                  const rawUrl = window.location.href;
-                  let parsed;
-                  try { parsed = new URL(rawUrl); } catch { return { ok: false, error: 'Current page URL is not valid.' }; }
-                  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-                    return { ok: false, error: 'Blind fill only supports http and https pages.' };
-                  }
-                  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80');
-                  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
-                  const bracketed = host.includes(':') ? `[${host}]` : host;
-                  const actualOrigin = `${parsed.protocol}//${bracketed}:${port}`;
-                  const allowed = {{originsJson}};
-                  if (!allowed.includes(actualOrigin)) {
-                    return { ok: false, error: `Origin mismatch: active page origin ${actualOrigin} is not in allowed origins.` };
-                  }
-                  const entries = {{entriesJson}};
-                  const filled = [];
-                  for (const entry of entries) {
-                    const el = document.querySelector(entry.selector);
-                    if (!el) return { ok: false, error: `Element not found for field "${entry.field}".` };
-                    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-                    const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
-                    if (setter) setter.call(el, entry.value);
-                    else el.value = entry.value;
-                    el.dispatchEvent(new Event('input', { bubbles: true }));
-                    el.dispatchEvent(new Event('change', { bubbles: true }));
-                    filled.push(entry.field);
-                  }
-                  const submitSel = {{submitJson}};
-                  let submitted = false;
-                  if (submitSel) {
-                    const btn = document.querySelector(submitSel);
-                    if (!btn) return { ok: false, error: 'Submit element not found.' };
-                    btn.click();
-                    submitted = true;
-                  }
-                  return { ok: true, origin: actualOrigin, filled, submitted };
-                }
-                """;
-            return JsonSerializer.Serialize(new { function = fn }, JsonOptions);
-        }
 
         var code = $$"""
             async (page) => {

@@ -16,7 +16,10 @@ namespace Meshstead.Web.Vault;
 public sealed record SubmitVaultRequest(
     string? Username = null,
     string? Password = null,
-    string? Token = null);
+    string? Token = null)
+{
+    public override string ToString() => nameof(SubmitVaultRequest);
+}
 
 public static class SubmitVaultRequestEndpoint
 {
@@ -145,6 +148,6 @@ public static class SubmitVaultRequestEndpoint
         cascade.AddRange(postCascade);
         cascade.Add(new VaultRequestUpdated(req.Id, req.ThreadId));
 
-        return (TypedResults.Ok(VaultRequestView.Of(req, scene.TargetPersonName, scene.CanSubmit, scene.CanCancel)), cascade);
+        return (TypedResults.Ok(VaultRequestView.Of(req, scene.TargetPersonName, canSubmit: false, canCancel: false)), cascade);
     }
 }

@@ -122,8 +122,16 @@ public static class ApprovalAuthority
     /// <summary>
     /// What <paramref name="viewer"/> may do with an inline vault request card: only the target person may submit
     /// credentials into their own vault (<see cref="ScopeKind.Person"/>); the target person or an org admin in the room may cancel.
+    /// Resolved requests (<c>Pending</c> != status) always return <c>(false, false)</c>.
     /// </summary>
     public static (bool Submit, bool Cancel) ForVaultRequest(PersonId viewer, VaultRequest request, RoomId threadRoom, OrgSnapshot org)
+    {
+        if (request.Status != VaultRequestStatus.Pending) return (false, false);
+        return ForVaultRequestRole(viewer, request, threadRoom, org);
+    }
+
+    /// <summary>Role-based submit/cancel authority ignoring current status, so action endpoints distinguish 403 from 409.</summary>
+    public static (bool Submit, bool Cancel) ForVaultRequestRole(PersonId viewer, VaultRequest request, RoomId threadRoom, OrgSnapshot org)
     {
         if (!CanSeeVaultRequest(viewer, request, threadRoom, org)) return (false, false);
         var target = Scope.Person(new PersonId(request.TargetPersonId));
