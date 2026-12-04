@@ -1,0 +1,212 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Meshstead.Mcp;
+using Meshstead.Tools.Mcp;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Meshstead.Tools;
+
+/// <summary>
+/// <c>browser</c>: built-in Chromium browser tool backed by Playwright MCP running inside the conversation's
+/// sandbox workspace on its live virtual desktop (<c>DISPLAY=:99</c>). Every screenshot returned by the browser
+/// is attached automatically to the chat, and users can watch or take control of the browser live via the Screen drawer.
+/// </summary>
+public sealed class BrowserTool : ITool
+{
+    public const string Name = "browser";
+    public const string BuiltInSlug = "builtin_browser";
+    public const string WrapperCommand = "/usr/local/bin/meshstead-browser-mcp";
+
+    private static readonly IReadOnlyDictionary<string, string> EmptyEnv = new Dictionary<string, string>(StringComparer.Ordinal);
+
+    public static McpServer BuiltInServer(OrgId org) => new()
+    {
+        Id = Guid.Empty,
+        OrgId = org.Value,
+        Slug = BuiltInSlug,
+        Name = "Built-in Browser",
+        Transport = McpTransportKind.Stdio,
+        Command = WrapperCommand,
+        Args = [],
+        Enabled = true,
+    };
+
+    public ToolDefinition Definition { get; } = new(
+        Name,
+        "Controls the built-in Chromium browser inside your workspace desktop (DISPLAY=:99). Use `navigate` to open a URL, " +
+        "`snapshot` to inspect interactive element refs, `click`/`type`/`fill_form`/`press_key`/`select_option` to interact, " +
+        "and `screenshot` to capture and automatically attach a PNG in chat. The user can also watch or take control live.",
+        """
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "enum": ["navigate", "snapshot", "screenshot", "click", "type", "fill_form", "press_key", "select_option", "hover", "wait_for", "tabs", "navigate_back", "evaluate", "run_code", "close"],
+              "description": "Browser action to perform."
+            },
+            "url": { "type": "string", "description": "URL for navigate." },
+            "ref": { "type": "string", "description": "Target element ref from snapshot." },
+            "element": { "type": "string", "description": "Human-readable element description for click/type/hover/select_option." },
+            "text": { "type": "string", "description": "Text to type or wait_for." },
+            "submit": { "type": "boolean", "description": "Whether to press Enter after typing." },
+            "fields": { "type": "array", "description": "Form fields array for fill_form." },
+            "key": { "type": "string", "description": "Key name for press_key (e.g. Enter, Tab, Escape)." },
+            "values": { "type": "array", "items": { "type": "string" }, "description": "Option values for select_option." },
+            "time": { "type": "number", "description": "Seconds to wait for wait_for." },
+            "text_gone": { "type": "string", "description": "Text to wait until gone for wait_for." },
+            "full_page": { "type": "boolean", "description": "Capture full scrollable page for screenshot." },
+            "code": { "type": "string", "description": "Playwright JS async function for run_code." },
+            "function": { "type": "string", "description": "JS function for evaluate." },
+            "tab_action": { "type": "string", "enum": ["list", "new", "close", "select"], "description": "Action for tabs." },
+            "index": { "type": "integer", "description": "Zero-based tab index for tabs." },
+            "args": { "type": "object", "description": "Optional raw Playwright MCP arguments object." }
+          },
+          "required": ["action"]
+        }
+        """,
+        ToolEffect.Write,
+        ToolLimits.Ordinary,
+        Group: ToolGroups.Workspace);
+
+    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
+        Task.FromResult<ApprovalNeed?>(null);
+
+    public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var workspace = Workspaces.For(ctx);
+        var visibility = Visibility.Of(workspace.Scope);
+        if (!CommandRun.TryParse(call.ArgumentsJson, out var root))
+            return ToolResult.Fail("The arguments were not a JSON object.", visibility);
+
+        if (!TryMapAction(root, out var remoteTool, out var mappedArgsJson, out var error))
+            return ToolResult.Fail(error!, visibility);
+
+        var stdio = services.GetRequiredService<IMcpStdioClient>();
+        try
+        {
+            var result = await stdio.CallToolAsync(
+                ctx.Org,
+                ctx.Room,
+                BuiltInServer(ctx.Org),
+                EmptyEnv,
+                remoteTool!,
+                mappedArgsJson!,
+                ct,
+                plainEnv: null,
+                workspaceKeyOverride: workspace.Key);
+            return await McpImageAttacher.ToToolResultAsync(result, remoteTool!, ctx, services, visibility, ct);
+        }
+        catch (McpClientException ex)
+        {
+            return ToolResult.Fail(ex.Message, visibility);
+        }
+    }
+
+    internal static bool TryMapAction(JsonElement root, out string? remoteTool, out string? argsJson, out string? error)
+    {
+        remoteTool = null;
+        argsJson = null;
+        error = null;
+
+        if (!root.TryGetProperty("action", out var actEl) || actEl.ValueKind != JsonValueKind.String)
+        {
+            error = "Missing required string parameter \"action\".";
+            return false;
+        }
+
+        var action = actEl.GetString()!.Trim();
+        var mapped = new JsonObject();
+        if (root.TryGetProperty("args", out var rawArgs) && rawArgs.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var prop in rawArgs.EnumerateObject())
+                mapped[prop.Name] = JsonNode.Parse(prop.Value.GetRawText());
+        }
+
+        void Copy(string from, string? to = null)
+        {
+            if (root.TryGetProperty(from, out var val) && val.ValueKind != JsonValueKind.Null && !mapped.ContainsKey(to ?? from))
+                mapped[to ?? from] = JsonNode.Parse(val.GetRawText());
+        }
+
+        switch (action)
+        {
+            case "navigate":
+                remoteTool = "browser_navigate";
+                Copy("url");
+                break;
+            case "snapshot":
+                remoteTool = "browser_snapshot";
+                break;
+            case "screenshot":
+                remoteTool = "browser_take_screenshot";
+                if (!mapped.ContainsKey("type")) mapped["type"] = "png";
+                Copy("full_page", "fullPage");
+                break;
+            case "click":
+                remoteTool = "browser_click";
+                Copy("ref");
+                Copy("element");
+                break;
+            case "type":
+                remoteTool = "browser_type";
+                Copy("ref");
+                Copy("element");
+                Copy("text");
+                Copy("submit");
+                break;
+            case "fill_form":
+                remoteTool = "browser_fill_form";
+                Copy("fields");
+                break;
+            case "press_key":
+                remoteTool = "browser_press_key";
+                Copy("key");
+                break;
+            case "select_option":
+                remoteTool = "browser_select_option";
+                Copy("ref");
+                Copy("element");
+                Copy("values");
+                break;
+            case "hover":
+                remoteTool = "browser_hover";
+                Copy("ref");
+                Copy("element");
+                break;
+            case "wait_for":
+                remoteTool = "browser_wait_for";
+                Copy("time");
+                Copy("text");
+                Copy("text_gone", "textGone");
+                break;
+            case "tabs":
+                remoteTool = "browser_tabs";
+                Copy("tab_action", "action");
+                Copy("index");
+                break;
+            case "navigate_back":
+                remoteTool = "browser_navigate_back";
+                break;
+            case "evaluate":
+                remoteTool = "browser_evaluate";
+                Copy("function");
+                Copy("ref");
+                Copy("element");
+                break;
+            case "run_code":
+                remoteTool = "browser_run_code";
+                Copy("code");
+                break;
+            case "close":
+                remoteTool = "browser_close";
+                break;
+            default:
+                error = $"Unknown browser action \"{action}\".";
+                return false;
+        }
+
+        argsJson = mapped.ToJsonString();
+        return true;
+    }
+}

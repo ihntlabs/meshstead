@@ -93,6 +93,8 @@ export type PreviewConfig = { enabled: boolean; wildcard: boolean }
 export type WorkspacePorts = { ports: number[]; running: boolean }
 export type OpenPreviewRequest = { reference?: string; agent?: string; port: number; path?: string }
 export type OpenPreviewResponse = { url: string; port: number; path: string }
+export type OpenScreenRequest = { agent?: string; viewOnly?: boolean }
+export type OpenScreenResponse = { url: string; port: number; viewOnly: boolean; agent: string }
 export type PreviewTarget = { reference?: string; agent?: string; port: number; path: string; title: string }
 /** A part of a turn as the chat draws it: its place in the thread and its content (see `FilePartData` for kind `file`). */
 export type TurnPart = { threadId: string; turnId: string; seq: number; at: string; part: { partId: string; kind: string; kindVersion: number; callId: string | null; summary: string; data: unknown } }

@@ -24,7 +24,7 @@ public class PlatformPromptToolNamesTests(MeshsteadFixture f)
     public void the_tools_own_names_are_the_prompts_workspace_tools()
     {
         PlatformPrompt.WorkspaceTools.OrderBy(n => n).ShouldBe(
-            new[] { TerminalTool.Name, ExecuteCodeTool.Name, ReadFileTool.Name, WriteFileTool.Name, EditFileTool.Name, ListFilesTool.Name, SearchFilesTool.Name, ProcessTool.Name }.OrderBy(n => n));
+            new[] { TerminalTool.Name, ExecuteCodeTool.Name, ReadFileTool.Name, WriteFileTool.Name, EditFileTool.Name, ListFilesTool.Name, SearchFilesTool.Name, ProcessTool.Name, BrowserTool.Name }.OrderBy(n => n));
     }
 
     [Fact]

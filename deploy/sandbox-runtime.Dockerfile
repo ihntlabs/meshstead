@@ -119,8 +119,11 @@ RUN apt-get update \
 # Any setuid helper added by its dependencies (e.g. dbus-daemon-launch-helper) is stripped by the final setuid check below.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends chromium fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+      xvfb openbox x11vnc novnc websockify \
  && /usr/bin/chromium --headless --no-sandbox --version \
- && rm -rf /var/lib/apt/lists/*
+ && NPM_CONFIG_PREFIX=/usr/local npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp \
+ && which playwright-mcp \
+ && rm -rf /var/lib/apt/lists/* /tmp/* /tmp/.[!.]* /root/.npm
 
 # The sandbox user. A new named volume mounted at /workspace takes this folder's ownership the first time.
 RUN groupadd --gid 10001 agent \
@@ -149,8 +152,10 @@ COPY workspace/pip.conf /etc/pip.conf
 COPY workspace/gh /usr/local/bin/gh
 COPY workspace/ssh /usr/local/bin/ssh
 COPY workspace/scp /usr/local/bin/scp
+COPY workspace/meshstead-screen /usr/local/bin/meshstead-screen
+COPY workspace/meshstead-browser-mcp /usr/local/bin/meshstead-browser-mcp
 COPY workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
-RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /etc/ssh/ssh_config.d/meshstead.conf \
+RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp /etc/ssh/ssh_config.d/meshstead.conf \
       /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
       /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \
@@ -158,6 +163,7 @@ RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /etc
       /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/record-packages \
       /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
+      /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp \
  && visudo -c
 
 # `pip install` as typed, as the agent, in a person's own workspace. Every workspace runs with PYTHONNOUSERSITE=1 (nothing the

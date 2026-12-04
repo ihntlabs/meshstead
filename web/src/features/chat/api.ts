@@ -1,5 +1,5 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -53,6 +53,13 @@ export const artifactUrl = (threadId: string, artifactId: string) => `/api/threa
 export const getPreviewConfig = () => api<PreviewConfig>('/api/preview/config')
 export const openPreview = (threadId: string, body: OpenPreviewRequest) =>
   api<OpenPreviewResponse>(`/api/threads/${threadId}/preview`, { method: 'POST', body })
+export const openScreen = (threadId: string, body: OpenScreenRequest) =>
+  api<OpenScreenResponse>(`/api/threads/${threadId}/screen`, { method: 'POST', body })
+export const stopScreen = (threadId: string, agent?: string) =>
+  api<{ stopped: boolean; agent: string }>(
+    `/api/threads/${threadId}/screen${agent ? `?agent=${encodeURIComponent(agent)}` : ''}`,
+    { method: 'DELETE' },
+  )
 export const listWorkspacePorts = (threadId: string, reference: string) =>
   api<WorkspacePorts>(`/api/threads/${threadId}/workspaces/${encodeURIComponent(reference)}/ports`)
 export const listRunningTurns = (threadId: string) => api<RunningTurn[]>(`/api/threads/${threadId}/turns/running`)

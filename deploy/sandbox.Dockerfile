@@ -48,6 +48,7 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 RUN apt-get update \
     && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-noto-color-emoji \
+        xvfb openbox x11vnc novnc websockify \
     && npm install -g --no-fund --no-audit --no-update-notifier @playwright/mcp \
     && npx --yes playwright-core install --with-deps chromium \
     && CHROME_BIN="$(find /opt/playwright-browsers -type f -path '*/chrome-linux*/chrome' | head -n1)" \
@@ -81,8 +82,10 @@ RUN set -eu; \
 COPY deploy/workspace/gh /usr/local/bin/gh
 COPY deploy/workspace/ssh /usr/local/bin/ssh
 COPY deploy/workspace/scp /usr/local/bin/scp
+COPY deploy/workspace/meshstead-screen /usr/local/bin/meshstead-screen
+COPY deploy/workspace/meshstead-browser-mcp /usr/local/bin/meshstead-browser-mcp
 COPY deploy/workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
-RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp \
     && chmod 0644 /etc/ssh/ssh_config.d/meshstead.conf
 
 COPY --from=build /app .

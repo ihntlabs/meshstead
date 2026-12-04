@@ -219,5 +219,9 @@ public class VaultOriginAndRulesTests
         args.ShouldContain("page.url()");
         args.ShouldContain("#pass");
         args.ShouldContain("#submit");
+
+        var builtIn = Meshstead.Tools.BrowserTool.BuiltInServer(new OrgId(Guid.NewGuid()));
+        builtIn.Command.ShouldBe(Meshstead.Tools.BrowserTool.WrapperCommand);
+        McpVaultFillBridge.SelectRemoteTool(builtIn).ShouldBe("browser_run_code");
     }
 }

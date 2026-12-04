@@ -32,7 +32,8 @@ public interface IMcpStdioClient
         string remoteToolName,
         string argumentsJson,
         CancellationToken ct,
-        IReadOnlyDictionary<string, string>? plainEnv = null);
+        IReadOnlyDictionary<string, string>? plainEnv = null,
+        string? workspaceKeyOverride = null);
 
     /// <summary>Evicts and cleanly shuts down any pooled persistent sessions for the given org and server slug.</summary>
     Task EvictAsync(OrgId org, string slug, CancellationToken ct = default) => Task.CompletedTask;
@@ -841,7 +842,8 @@ if __name__ == "__main__":
         string remoteToolName,
         string argumentsJson,
         CancellationToken ct,
-        IReadOnlyDictionary<string, string>? plainEnv = null)
+        IReadOnlyDictionary<string, string>? plainEnv = null,
+        string? workspaceKeyOverride = null)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (string.IsNullOrWhiteSpace(server.Command))
@@ -855,9 +857,11 @@ if __name__ == "__main__":
         var args = server.Args ?? [];
         var configFingerprint = ComputeConfigFingerprint(server.Command, args, effectivePlain, env);
 
-        var sessionKey = new SessionKey(org.Value, room?.Value, server.Slug);
+        var hasWsOverride = !string.IsNullOrWhiteSpace(workspaceKeyOverride);
+        var sessionSlug = hasWsOverride ? $"{server.Slug}@{workspaceKeyOverride}" : server.Slug;
+        var sessionKey = new SessionKey(org.Value, room?.Value, sessionSlug);
         var breakerKey = BreakerKey(sessionKey);
-        var wsKey = WorkspaceKey.ForMcp(org.Value, server.Slug);
+        var wsKey = hasWsOverride ? workspaceKeyOverride! : WorkspaceKey.ForMcp(org.Value, server.Slug);
 
         SessionSlot slot;
         while (true)

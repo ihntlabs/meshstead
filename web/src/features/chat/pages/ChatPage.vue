@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, Users } from '@lucide/vue'
+import { ArrowLeft, FolderOpen, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -19,6 +19,7 @@ import RoomMenu from '../components/RoomMenu.vue'
 import RememberedLines from '../components/RememberedLines.vue'
 import RoomNotices from '../components/RoomNotices.vue'
 import ThreadList from '../components/ThreadList.vue'
+import AgentScreenPanel from '../components/AgentScreenPanel.vue'
 import WorkspaceFilesPanel from '../components/WorkspaceFilesPanel.vue'
 import WorkspacePreviewPanel from '../components/WorkspacePreviewPanel.vue'
 import YoloConfirmDialog from '../components/YoloConfirmDialog.vue'
@@ -36,15 +37,39 @@ const threadId = computed(() => (route.params.threadId as string | undefined) ??
 const composingNew = computed(() => route.name === 'new-thread')
 /** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
 const filesOpen = ref(false)
-/** Live workspace preview panel state (mutually exclusive with Files panel). */
+/** Live workspace preview panel state (mutually exclusive with Files & Screen panels). */
 const previewOpen = ref(false)
 const previewTarget = ref<PreviewTarget | null>(null)
+/** Live agent virtual desktop (noVNC) panel state. */
+const screenOpen = ref(false)
 /** Bumped when the conversation says the thread's checkpoints were re-read: the panel refreshes badges, keeping the open path. */
 const filesRefreshKey = ref(0)
 
+const roomAgents = computed(() => {
+  const room = chat.currentRoom
+  if (!room) return []
+  return room.agents.map((id) => ({
+    id,
+    displayName: chat.agents.find((a) => a.id === id)?.displayName ?? id,
+  }))
+})
+
+const defaultScreenAgent = computed(() => roomAgents.value[0]?.id ?? null)
+
 function toggleFilesPanel() {
   filesOpen.value = !filesOpen.value
-  if (filesOpen.value) previewOpen.value = false
+  if (filesOpen.value) {
+    previewOpen.value = false
+    screenOpen.value = false
+  }
+}
+
+function toggleScreenPanel() {
+  screenOpen.value = !screenOpen.value
+  if (screenOpen.value) {
+    filesOpen.value = false
+    previewOpen.value = false
+  }
 }
 
 async function openPreviewInNewTab(target: PreviewTarget) {
@@ -78,11 +103,13 @@ function handleOpenPreview(target: PreviewTarget, newTab: boolean) {
   previewTarget.value = target
   previewOpen.value = true
   filesOpen.value = false
+  screenOpen.value = false
 }
 
 watch(threadId, () => {
   previewOpen.value = false
   previewTarget.value = null
+  screenOpen.value = false
 })
 /** Phone layout shows one level at a time: rooms → conversations → one conversation. */
 const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
@@ -273,6 +300,18 @@ const subtitle = computed(() => {
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
           <Button
+            v-if="threadId && roomAgents.length"
+            variant="ghost"
+            size="icon"
+            class="rounded-pill"
+            aria-label="Agent screen"
+            data-open-screen
+            :aria-expanded="screenOpen"
+            @click="toggleScreenPanel"
+          >
+            <Monitor />
+          </Button>
+          <Button
             v-if="threadId"
             variant="ghost"
             size="icon"
@@ -310,6 +349,14 @@ const subtitle = computed(() => {
         :wide="wide"
         :target="previewTarget"
         @open-tab="openPreviewInNewTab"
+      />
+      <AgentScreenPanel
+        v-if="threadId"
+        v-model:open="screenOpen"
+        :thread-id="threadId"
+        :wide="wide"
+        :agents="roomAgents"
+        :default-agent="defaultScreenAgent"
       />
     </div>
     <YoloConfirmDialog

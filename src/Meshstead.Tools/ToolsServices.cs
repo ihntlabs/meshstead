@@ -249,6 +249,7 @@ public static class ToolsServices
             // Shares a file or live web preview from the workspace into the chat; never registered without a sandbox.
             services.AddSingleton<ITool, ShareFileTool>();
             services.AddSingleton<ITool, WorkspacePreviewTool>();
+            services.AddSingleton<ITool, BrowserTool>();
         }
         else
         {

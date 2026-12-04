@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Launches @playwright/mcp inside the workspace, headed on DISPLAY=:99 when the virtual screen is available,
+# falling back to headless Chromium otherwise.
+set -euo pipefail
+
+/usr/local/bin/meshstead-screen ensure >/dev/null 2>&1 || true
+
+if [ -S /tmp/.X11-unix/X99 ]; then
+  export DISPLAY=:99
+  exec playwright-mcp --browser chromium --executable-path /usr/bin/chromium --no-sandbox --isolated --viewport-size 1280x800 "$@"
+fi
+
+exec playwright-mcp --headless --browser chromium --executable-path /usr/bin/chromium --no-sandbox --isolated --viewport-size 1280x800 "$@"

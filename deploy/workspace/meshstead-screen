@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Manages an on-demand per-workspace virtual X11 desktop (:99) + Openbox + x11vnc (5900) + noVNC/websockify (6080).
+# Usage: meshstead-screen {ensure|status|stop}
+set -euo pipefail
+
+STATE_DIR="/tmp/meshstead-screen"
+DISPLAY_NUM=":99"
+XSOCK="/tmp/.X11-unix/X99"
+VNC_PORT=5900
+NOVNC_PORT=6080
+
+port_open() {
+  python3 - "$1" <<'PY'
+import socket, sys
+port = int(sys.argv[1])
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.settimeout(0.25)
+try:
+    s.connect(("127.0.0.1", port))
+    sys.exit(0)
+except OSError:
+    sys.exit(1)
+finally:
+    s.close()
+PY
+}
+
+pid_alive() {
+  local pf="$STATE_DIR/$1.pid"
+  [ -s "$pf" ] || return 1
+  local pid
+  pid="$(cat "$pf" 2>/dev/null || true)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+start_bg() {
+  local name="$1"; shift
+  mkdir -p "$STATE_DIR"
+  nohup "$@" </dev/null >"$STATE_DIR/$name.log" 2>&1 &
+  echo $! >"$STATE_DIR/$name.pid"
+}
+
+cmd_ensure() {
+  mkdir -p "$STATE_DIR"
+
+  if [ ! -S "$XSOCK" ] || ! pid_alive xvfb; then
+    start_bg xvfb Xvfb "$DISPLAY_NUM" -screen 0 1280x800x24 -nolisten tcp -ac
+    for _ in $(seq 1 50); do
+      [ -S "$XSOCK" ] && break
+      sleep 0.1
+    done
+  fi
+
+  if ! pid_alive openbox; then
+    DISPLAY="$DISPLAY_NUM" start_bg openbox openbox
+    sleep 0.2
+  fi
+
+  if ! port_open "$VNC_PORT"; then
+    start_bg x11vnc x11vnc -display "$DISPLAY_NUM" -localhost -rfbport "$VNC_PORT" -forever -shared -nopw -noxdamage -quiet
+    for _ in $(seq 1 30); do
+      port_open "$VNC_PORT" && break
+      sleep 0.1
+    done
+  fi
+
+  if ! port_open "$NOVNC_PORT"; then
+    start_bg websockify websockify --web=/usr/share/novnc "127.0.0.1:$NOVNC_PORT" "127.0.0.1:$VNC_PORT"
+    for _ in $(seq 1 30); do
+      port_open "$NOVNC_PORT" && break
+      sleep 0.1
+    done
+  fi
+
+  if port_open "$NOVNC_PORT"; then
+    printf '{"running":true,"display":"%s","port":%d}\n' "$DISPLAY_NUM" "$NOVNC_PORT"
+    return 0
+  fi
+
+  printf '{"running":false,"display":"%s","port":%d,"error":"novnc_failed_to_start"}\n' "$DISPLAY_NUM" "$NOVNC_PORT" >&2
+  return 1
+}
+
+cmd_status() {
+  if port_open "$NOVNC_PORT"; then
+    printf '{"running":true,"display":"%s","port":%d}\n' "$DISPLAY_NUM" "$NOVNC_PORT"
+  else
+    printf '{"running":false,"display":"%s","port":%d}\n' "$DISPLAY_NUM" "$NOVNC_PORT"
+  fi
+}
+
+cmd_stop() {
+  for name in websockify x11vnc openbox xvfb; do
+    if [ -s "$STATE_DIR/$name.pid" ]; then
+      pid="$(cat "$STATE_DIR/$name.pid" 2>/dev/null || true)"
+      [ -n "$pid" ] && kill "$pid" 2>/dev/null || true
+    fi
+  done
+  pkill -f "websockify.*$NOVNC_PORT" 2>/dev/null || true
+  pkill -f "x11vnc.*$DISPLAY_NUM" 2>/dev/null || true
+  pkill -f "Xvfb $DISPLAY_NUM" 2>/dev/null || true
+  rm -rf "$STATE_DIR"
+  printf '{"running":false,"display":"%s","port":%d}\n' "$DISPLAY_NUM" "$NOVNC_PORT"
+}
+
+case "${1:-status}" in
+  ensure) cmd_ensure ;;
+  status) cmd_status ;;
+  stop) cmd_stop ;;
+  *) echo "usage: meshstead-screen {ensure|status|stop}" >&2; exit 2 ;;
+esac

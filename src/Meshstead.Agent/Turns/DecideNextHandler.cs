@@ -176,7 +176,10 @@ public static class DecideNextHandler
         // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is. web_search is offered only once the org has set
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
-        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
+        var autoWorkspaceTools = agent.Tools.Any(PlatformPrompt.WorkspaceTools.Contains)
+            ? new[] { "browser" }
+            : Array.Empty<string>();
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name) && (loaded.SearchReady || t.Name != SearchSetting.ToolName))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
