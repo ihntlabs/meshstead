@@ -1,12 +1,16 @@
+<script lang="ts">
+import type { InjectionKey } from 'vue'
+
+const EMBEDDED_PAGE_KEY: InjectionKey<boolean> = Symbol('embedded-admin-page')
+</script>
+
 <script setup lang="ts">
 import { ArrowLeft } from '@lucide/vue'
-import { inject, provide, type InjectionKey } from 'vue'
+import { inject, provide } from 'vue'
 import { useRouter } from 'vue-router'
 import AppShell from '@/app/AppShell.vue'
 import NavButton from '@/app/NavButton.vue'
 import { Button } from '@/shared/ui/button'
-
-const EMBEDDED_PAGE_KEY: InjectionKey<boolean> = Symbol('embedded-admin-page')
 
 const props = withDefaults(defineProps<{ title: string; description: string; back?: 'settings' | 'chats'; wide?: boolean }>(), { back: 'settings', wide: false })
 const router = useRouter()

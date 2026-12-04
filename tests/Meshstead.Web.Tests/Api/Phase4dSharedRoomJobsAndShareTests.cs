@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Marten;
 using Meshstead.Jobs;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Tools;
@@ -69,6 +70,24 @@ public class Phase4dSharedRoomJobsAndShareTests(MeshsteadFixture f) : IAsyncLife
             s.Put.Json(new { secrets = new[] { "MY_KEY" } }).ToUrl($"/api/jobs/{job.Id}/secrets");
             s.StatusCodeShouldBe(400);
         });
+
+        // Personal mail/calendar arrival triggers cannot be set on a shared-room job (tool or endpoint).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Put.Json(new { source = JobArrivalSource.Mail, mode = JobArrivalMode.OnArrival }).ToUrl($"/api/jobs/{job.Id}/arrival");
+            s.StatusCodeShouldBe(400);
+        });
+
+        var arrivalCreate = await f.ExecuteListAsync(f.JobCall(w, JobTools.Manage, new
+        {
+            action = "create",
+            name = "Leak check",
+            target_room = "Shared",
+            arrival = new { source = "mail", mode = "on_arrival" },
+            instruction = "Check inbox.",
+        }, w.PrivateA, w.MemberA));
+        arrivalCreate.ShouldBeOfType<ToolExecuted>().Outcome.ShouldBe(ToolOutcome.Failed);
     }
 
     [Fact]
@@ -222,6 +241,14 @@ public class Phase4dSharedRoomJobsAndShareTests(MeshsteadFixture f) : IAsyncLife
         });
         var shared = JsonDocument.Parse(await shareResp.ReadAsTextAsync()).RootElement;
         var sharedThreadId = shared.GetProperty("threadId").GetGuid();
+
+        // Empty/missing targetRoomId on share returns 400 (not 500/NullReferenceException).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(w.MemberA);
+            s.Post.Json(new { }).ToUrl($"/api/threads/{privThread}/share");
+            s.StatusCodeShouldBe(400);
+        });
 
         // Shared-room threads cannot be previewed for sharing via private-to-shared endpoint (400).
         await f.Host.Scenario(s =>

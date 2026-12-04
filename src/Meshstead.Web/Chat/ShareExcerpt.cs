@@ -28,36 +28,34 @@ public sealed record ShareExcerptRequest(
 
 public sealed record ShareExcerptResponse(Guid RoomId, Guid ThreadId, Guid MessageId);
 
+public sealed record SharePreviewScene(
+    ConversationThread SourceThread,
+    Room SourceRoom,
+    IReadOnlyList<MessageRecord> SelectedMessages,
+    IReadOnlyList<ShareTargetRoomView> TargetRooms,
+    AuthorNames Names);
+
 public static class PreviewShareExcerptEndpoint
 {
     public const int MaxPreviewExcerptChars = 4_000;
     public const string PrivateOnlyTitle = "Only private chat messages can be shared as excerpts to a shared room.";
     public const string NoMessagesTitle = "Select at least one visible message to preview.";
 
-    public static Task<(ProblemDetails, ConversationThread?, Room?)> LoadAsync(
-        Guid threadId,
-        [NotBody] Person caller,
-        IQuerySession session,
-        CancellationToken ct) =>
-        session.MemberOfThreadAsync(threadId, caller, ct);
-
-    public static ProblemDetails Validate([NotBody] Room room) =>
-        room.Kind != RoomKind.Private
-            ? Refusals.BadRequest(PrivateOnlyTitle)
-            : WolverineContinue.NoProblems;
-
-    [WolverinePost("/api/threads/{threadId}/share/preview")]
-    public static async Task<IResult> Post(
+    public static async Task<(ProblemDetails, SharePreviewScene?)> LoadAsync(
         Guid threadId,
         PreviewShareExcerptRequest? cmd,
-        [NotBody] ConversationThread thread,
-        [NotBody] Room room,
         [NotBody] Person caller,
         IQuerySession session,
         IConversationReader reader,
         IOrgSnapshotSource snapshots,
         CancellationToken ct)
     {
+        var (problem, thread, room) = await session.MemberOfThreadAsync(threadId, caller, ct);
+        if (thread is null || room is null) return (problem, null);
+
+        if (room.Kind != RoomKind.Private)
+            return (Refusals.BadRequest(PrivateOnlyTitle), null);
+
         var org = await snapshots.GetAsync(new OrgId(caller.OrgId), ct);
         var records = await reader.ReadAsync(new ThreadId(threadId), new HashSet<PersonId> { new(caller.Id) }, org, 200, ct);
         var byId = records.ToDictionary(r => r.Id);
@@ -69,7 +67,7 @@ public static class PreviewShareExcerptEndpoint
             foreach (var id in ids.Distinct())
             {
                 if (!byId.TryGetValue(id, out var msg))
-                    return TypedResults.Problem(Refusals.NotFound());
+                    return (Refusals.NotFound(), null);
                 selected.Add(msg);
             }
             selected = [.. selected.OrderBy(m => m.At).ThenBy(m => m.Version)];
@@ -80,7 +78,7 @@ public static class PreviewShareExcerptEndpoint
         }
 
         if (selected.Count == 0)
-            return TypedResults.Problem(Refusals.BadRequest(NoMessagesTitle));
+            return (Refusals.BadRequest(NoMessagesTitle), null);
 
         var targetRooms = (await session.Query<Room>()
                 .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.ArchivedAt == null && r.People.Contains(caller.Id))
@@ -90,10 +88,18 @@ public static class PreviewShareExcerptEndpoint
             .ToList();
 
         var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
-        var blocks = new List<string>(selected.Count);
-        foreach (var msg in selected)
+        return (WolverineContinue.NoProblems, new SharePreviewScene(thread, room, selected, targetRooms, names));
+    }
+
+    [WolverinePost("/api/threads/{threadId}/share/preview")]
+    public static ShareExcerptPreviewResponse Post(
+        PreviewShareExcerptRequest? _,
+        [NotBody] SharePreviewScene scene)
+    {
+        var blocks = new List<string>(scene.SelectedMessages.Count);
+        foreach (var msg in scene.SelectedMessages)
         {
-            var author = names.For(msg);
+            var author = scene.Names.For(msg);
             var quotedLines = (msg.Text ?? string.Empty)
                 .Replace("\r\n", "\n", StringComparison.Ordinal)
                 .Split('\n')
@@ -105,19 +111,19 @@ public static class PreviewShareExcerptEndpoint
         var truncated = full.Length > MaxPreviewExcerptChars;
         var excerpt = truncated ? full[..(MaxPreviewExcerptChars - 1)].TrimEnd() + "…" : full;
 
-        var rawTitle = string.IsNullOrWhiteSpace(thread.Title) || thread.Title == StartThreadEndpoint.DefaultTitle
-            ? $"Excerpt from {room.Name}"
-            : $"Excerpt: {thread.Title.Trim()}";
+        var rawTitle = string.IsNullOrWhiteSpace(scene.SourceThread.Title) || scene.SourceThread.Title == StartThreadEndpoint.DefaultTitle
+            ? $"Excerpt from {scene.SourceRoom.Name}"
+            : $"Excerpt: {scene.SourceThread.Title.Trim()}";
         var suggestedTitle = rawTitle.Length > Messages.MaxTitleLength
             ? rawTitle[..Messages.MaxTitleLength].TrimEnd()
             : rawTitle;
 
-        return TypedResults.Ok(new ShareExcerptPreviewResponse(
+        return new ShareExcerptPreviewResponse(
             suggestedTitle,
             excerpt,
-            selected.Count,
+            scene.SelectedMessages.Count,
             truncated,
-            targetRooms));
+            scene.TargetRooms);
     }
 }
 
@@ -135,13 +141,15 @@ public static class ShareExcerptEndpoint
 
     public static async Task<(ProblemDetails, ShareCommitScene)> LoadAsync(
         Guid threadId,
-        ShareExcerptRequest cmd,
+        ShareExcerptRequest? cmd,
         [NotBody] Person caller,
         IQuerySession session,
         CancellationToken ct)
     {
         var (srcProblem, srcThread, srcRoom) = await session.MemberOfThreadAsync(threadId, caller, ct);
         if (srcThread is null || srcRoom is null) return (srcProblem, ShareCommitScene.Empty);
+        if (cmd is null || cmd.TargetRoomId == Guid.Empty)
+            return (Refusals.BadRequest(SharedTargetOnlyTitle), ShareCommitScene.Empty);
 
         var (dstProblem, dstRoom) = await session.MemberAsync(cmd.TargetRoomId, caller, ct);
         if (dstRoom is null) return (dstProblem, ShareCommitScene.Empty);

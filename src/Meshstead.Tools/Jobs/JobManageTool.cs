@@ -58,6 +58,8 @@ public sealed partial class JobManageTool : ITool
     internal const string OnceUnreadable = "\"once\" is a date and time on the person's own clock, such as 2026-11-24T07:00.";
     internal const string ActionRule = "\"action\" is one of create, update, pause, resume, delete.";
     internal const string PausedWhy = "Paused from the chat.";
+    internal const string SharedRoomArrivalRefusal =
+        "Shared-room jobs can't use personal mail or calendar arrival triggers; use a cron or one-time schedule instead.";
     // A check (Task 8b): refused before any card on the same rules as a name and an instruction, and on web_fetch's own address checks.
     internal const string CheckRule = "\"check\" is an object: \"fetch\", a list of 1 to 3 web addresses, and an optional \"script\".";
     internal const string CheckUrls = "A check fetches 1 to 3 web addresses.";
@@ -298,6 +300,7 @@ public sealed partial class JobManageTool : ITool
             {
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
+                if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
                 var created = new Job
                 {
                     Id = default, OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d!.Name,
@@ -324,6 +327,7 @@ public sealed partial class JobManageTool : ITool
                 if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
+                if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
                 if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check) && JobCard.SameArrival(d.Arrival, job.Arrival) && targetRoomId == job.TargetRoomId)
                     return JobPlan.Refused(NothingChanged);
 

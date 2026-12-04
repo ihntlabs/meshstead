@@ -51,11 +51,13 @@ async function mountScreen(component: unknown, url: string, role: 'Member' | 'Ad
   const wrapper = mount(component as never, {
     global: {
       plugins: [pinia, router, queryPlugin(testQueryClient())],
-      stubs: { AppShell: { template: '<div><slot /></div>' } },
+      stubs: { AppShell: { template: '<div data-app-shell><slot /></div>' } },
     },
   })
   await flush()
   await flush()
+  expect(wrapper.findAll('[data-app-shell]')).toHaveLength(1)
+  expect(wrapper.findAll('h1')).toHaveLength(1)
   return { wrapper, router }
 }
 
