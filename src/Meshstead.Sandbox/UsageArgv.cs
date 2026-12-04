@@ -36,7 +36,7 @@ static partial class UsageArgv
         files = size = seen = 0
         cut = 0
         try:
-            root = os.open("/workspace", flags)
+            root = os.open(".", flags)
             stack = [(root, os.scandir(root))]
         except OSError:
             stack = []

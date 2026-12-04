@@ -36,7 +36,8 @@ const backupsLine = (b: BackupSummaryView) =>
   b.night && b.finishedAt
     ? `Workspace backups: ${b.finishedAt.slice(0, 10)} ${b.finishedAt.slice(11, 16)}, ${b.copied} copied, ${b.unchanged} unchanged, ${b.skipped} skipped, ${b.failed} failed.`
     : `Workspace backups: none yet (nightly at ${String(b.hour).padStart(2, '0')}:30).`
-const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) => (isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: containers (shared kernel)')
+const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) =>
+  isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: container (shared kernel — personal / trusted team)'
 const machinesLine = (n: number, reservedMb: number) => `Running now: ${n} ${n === 1 ? 'machine' : 'machines'}, ${reservedMb} MB reserved`
 
 /** How the status reads at a glance: ready, needs attention, or not there at all. Presentation only. */

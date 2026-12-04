@@ -47,7 +47,7 @@ static partial class ManifestArgv
                 + format(stat.S_IMODE(st.st_mode), "o") + "\0" + path + "\0" + target + "\0").encode())
 
         try:
-            root = os.open("/workspace", flags)
+            root = os.open(".", flags)
             stack = [(root, "", os.scandir(root))]
             while stack and not cut:
                 fd, prefix, it = stack[-1]

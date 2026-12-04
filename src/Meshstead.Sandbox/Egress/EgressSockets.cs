@@ -102,6 +102,8 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
 
     /// <summary>The microVMs' folder in the egress folder by default (<see cref="SandboxSettings.VmDirectory"/>): not a stray entry.</summary>
     internal const string VmFolderName = "vm";
+    /// <summary>The container runner's workspace storage folder in the egress folder by default (<see cref="SandboxSettings.WorkspacesDirectory"/>): not a stray entry.</summary>
+    internal const string WorkspacesFolderName = "workspaces";
 
     /// <summary>The key, when it is a workspace key: its folder's name, so no other name (<c>..</c>, a slash) can reach another path.</summary>
     private static string Checked(string key) =>
@@ -205,7 +207,7 @@ internal sealed class EgressSockets : IHostedService, IAsyncDisposable
             {
                 if (!WorkspaceKey.IsValid(entry.Name))
                 {
-                    if (entry.Name != VmFolderName) others++;
+                    if (entry.Name != VmFolderName && entry.Name != WorkspacesFolderName) others++;
                     continue;
                 }
                 // A link to a folder is a DirectoryInfo, and deleting it deletes the link, never what it points at.

@@ -1357,25 +1357,44 @@ public class SandboxApiTests
     }
 
     /// <summary>
-    /// The service as built on a host that does not give it <c>/dev/kvm</c> (<c>auto</c>): its status says why there are no workspace tools,
+    /// The service built with <c>Sandbox:Backend=none</c>: its status says why workspace tools are off,
     /// with no image, and a run is answered 503 with the same sentence.
     /// </summary>
     [Fact]
     public async Task with_no_backend_status_says_why_and_a_run_is_refused()
     {
-        const string NoKvm = "No KVM here (/dev/kvm is not given to the sandbox), so workspace tools are off. Meshstead runs everything else.";
-        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=auto", "--Sandbox:KvmDevice=/nowhere/kvm"],
-            (_, _) => Task.FromResult<string?>("The sandbox can't use /dev/kvm. Run deploy/setup.sh, which gives the sandbox service /dev/kvm and the kvm group."));
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=none"]);
         builder.Logging.ClearProviders();
         await using var host = await AlbaHost.For(builder, SandboxHost.Configure);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Warnings.ShouldContain(NoKvm);
+        status!.Warnings.ShouldContain(BackendSelection.DisabledExplicit);
         (status.ImagePresent, status.Isolation, status.Protocol).ShouldBe((false, null, SandboxProtocol.Current));
 
         using var run = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10));
         run.StatusCode.ShouldBe(HttpStatusCode.ServiceUnavailable);
-        (await run.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().ShouldBe(NoKvm);
+        (await run.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString().ShouldBe(BackendSelection.DisabledExplicit);
+    }
+
+    /// <summary>
+    /// The service built under <c>auto</c> without <c>/dev/kvm</c>: selects the in-sandbox container runner,
+    /// reports <see cref="SandboxIsolation.Containers"/>, and runs workspace commands end-to-end.
+    /// </summary>
+    [Fact]
+    public async Task auto_without_kvm_runs_commands_in_container_backend()
+    {
+        var builder = SandboxHost.CreateBuilder([$"--Sandbox:Token={Token}", .. SandboxEgressArgs.For(), "--Sandbox:Backend=auto", "--Sandbox:KvmDevice=/nowhere/kvm"],
+            (_, _) => Task.FromResult<string?>("The sandbox can't use /dev/kvm."));
+        builder.Logging.ClearProviders();
+        await using var host = await AlbaHost.For(builder, SandboxHost.Configure);
+
+        var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
+        (status!.ImagePresent, status.Isolation, status.IsolationReason).ShouldBe((true, SandboxIsolation.Containers, BackendSelection.ContainerChosen));
+
+        using var run = await Client(host).PostAsJsonAsync($"/v1/workspaces/{Key}/runs", new RunRequest("echo hi", null, 10));
+        run.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = await run.Content.ReadFromJsonAsync<RunResult>();
+        (result!.ExitCode, result.Stdout.Trim(), result.End).ShouldBe((0, "hi", RunEnd.Exited));
     }
 
     [Fact]

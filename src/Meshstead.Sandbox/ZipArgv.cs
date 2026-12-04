@@ -96,7 +96,7 @@ static class ZipArgv
                         os._exit(48)
                     w.write(chunk)
         def walk(zf):
-            root = os.open("/workspace", DIR)
+            root = os.open(".", DIR)
             stack = [(root, "", names(root))]
             while stack:
                 fd, prefix, it = stack[-1]

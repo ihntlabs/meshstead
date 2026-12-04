@@ -66,12 +66,10 @@ public sealed class UsageArgvTests : IDisposable
 
     private async Task<string> RunScriptAsync(string script)
     {
-        // The script's root is /workspace; here it is the test's own folder.
-        const string root = "\"/workspace\"";
-        script.ShouldContain(root);
         using var python = Process.Start(new ProcessStartInfo("python3")
         {
-            ArgumentList = { "-I", "-S", "-c", script.Replace(root, $"\"{_root}\""), "1000" },
+            ArgumentList = { "-I", "-S", "-c", script, "1000" },
+            WorkingDirectory = _root,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         })!;
