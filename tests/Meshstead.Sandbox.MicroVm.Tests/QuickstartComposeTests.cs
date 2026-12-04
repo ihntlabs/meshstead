@@ -53,6 +53,10 @@ public sealed class QuickstartComposeTests
             .ShouldBeLessThanOrEqualTo(107);
         Sequence(sandbox, "volumes").ShouldBe(["sandbox-data:/data/sandbox"]);
 
+        var sandboxDockerfile = File.ReadAllText(Path.Combine(Deploy, "sandbox.Dockerfile"));
+        sandboxDockerfile.ShouldContain("mkdir -p /data/sandbox");
+        sandboxDockerfile.ShouldContain("chmod 0700 /data/sandbox");
+
         var volumes = (YamlMappingNode)_root.Children["volumes"];
         volumes.Children.Keys.Select(k => ((YamlScalarNode)k).Value)
             .ShouldBe(["core-data", "pg-data", "sandbox-data"], ignoreOrder: true);

@@ -76,7 +76,8 @@ COPY --from=build /app .
 # takes the zone from the symlink's name, so the nightly backups would run at their hour in UTC. Without it the bind lands here instead.
 RUN rm -f /etc/localtime \
     && mkdir -p /data/sandbox \
-    && chown -R app:app /data
+    && chown -R app:app /data \
+    && chmod 0700 /data/sandbox
 # Compose runs it as the host user that owns the data folder; `app` is only the default.
 USER app
 ENV ASPNETCORE_ENVIRONMENT=Production \
