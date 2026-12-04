@@ -1,5 +1,6 @@
 using Meshstead.Agents;
 using Meshstead.Connections;
+using Meshstead.MailCalendar;
 using Meshstead.Plugins;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.Configuration;
@@ -180,6 +181,22 @@ public static class ToolsServices
         services.AddSingleton<ITool, JobManageTool>();
         // job_check (Task 8b): offered only to a turn a job's check woke (JobTools.OfferedTo), which reads that check's output.
         services.AddSingleton<ITool, JobCheckTool>();
+
+        // Standards-first Mail & Calendar (Phase 4a): sealed credentials, guarded HTTP/TCP-TLS transport, providers, and scoped tools.
+        services.AddScoped<MailCalAccountStore>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, MailCalKnownSecrets>();
+        services.TryAddSingleton<IMailCalTransport>(sp => new GuardedMailCalTransport(
+            sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<GuardFloor>()));
+        services.AddScoped<MailCalProviderFactory>();
+        services.AddScoped<MailCalAccess>();
+        services.AddSingleton<ITool, MailListAccountsTool>();
+        services.AddSingleton<ITool, MailSearchTool>();
+        services.AddSingleton<ITool, MailReadTool>();
+        services.AddSingleton<ITool, MailDraftTool>();
+        services.AddSingleton<ITool, MailSendTool>();
+        services.AddSingleton<ITool, CalendarListEventsTool>();
+        services.AddSingleton<ITool, CalendarCreateEventTool>();
+        services.AddSingleton<ITool, CalendarUpdateEventTool>();
 
         services.Configure<SandboxOptions>(config.GetSection(SandboxOptions.Section));
         services.TryAddSingleton<IMachineFlags, NoMachineFlags>();

@@ -35,7 +35,7 @@ public static class JobRowView
         new(jobsPaused, dailyTokens, [.. jobs.Select(j => Of(j, jobsPaused, now, waiting is not null && waiting.TryGetValue(j.Id, out var w) ? w : null))]);
 
     public static JobRow Of(Job job, bool jobsPaused, DateTimeOffset now, WaitingJobApproval? waiting = null) => new(
-        job.Id, job.Name, job.Agent, JobTimes.Describe(job.Schedule, job.TimeZone), job.TimeZone,
+        job.Id, job.Name, job.Agent, JobTimes.Describe(job), job.TimeZone,
         job.State.ToString().ToLower(CultureInfo.InvariantCulture), job.State == JobState.Paused ? job.PausedWhy : null,
         Running: job.Run is not null, job.NextRunAt,
         job.Last is { } last ? new JobLastView(last.Outcome, last.RanAt, Late(last), last.Error) : null,

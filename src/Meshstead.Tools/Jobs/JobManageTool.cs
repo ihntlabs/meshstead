@@ -104,7 +104,7 @@ public sealed partial class JobManageTool : ITool
         + "with no instruction, its output is posted as it is.";
 
     private const string Schema =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]}},"required":["action"]}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]},"arrival":{"type":"object","description":"Optional: mail and/or calendar arrival trigger (for reactive triage or scheduled morning brief). When set, cron/once are optional.","properties":{"source":{"type":"string","enum":["mail","calendar","mail_and_calendar"]},"mode":{"type":"string","enum":["on_arrival","always"],"description":"on_arrival wakes only on new items; always builds fresh brief context every run."},"account_id":{"type":"string","description":"Optional MailCalAccount UUID."},"folder":{"type":"string"},"from":{"type":"string"},"subject":{"type":"string"},"unread_only":{"type":"boolean"},"lookahead_hours":{"type":"integer","minimum":1,"maximum":168},"poll_interval_minutes":{"type":"integer","minimum":5,"maximum":1440}},"required":["source"]}},"required":["action"]}""";
 
     public ToolDefinition Definition { get; } = new(JobTools.Manage, Description, Schema, ToolEffect.Write, TimeSpan.FromSeconds(10), Group: ToolGroups.Jobs);
 
@@ -247,19 +247,22 @@ public sealed partial class JobManageTool : ITool
             {
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
-                var next = JobTimes.Next(d!.Schedule, zone, now);
-                // The clean gate again (PlanAsync gives NoCardId only to a clean create): defence in depth (review 2, N4).
-                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null;
                 var created = new Job
                 {
-                    Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid(), OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d.Name,
-                    Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, Check = d.Check, State = JobState.On, NextRunAt = next,
+                    Id = default, OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d!.Name,
+                    Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, Check = d.Check, Arrival = d.Arrival, State = JobState.On,
                 };
+                var next = JobTimes.Next(created, now);
+                created.NextRunAt = next;
+                // The clean gate again (PlanAsync gives NoCardId only to a clean create): defence in depth (review 2, N4).
+                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null && d.Arrival is null;
+                created.Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid();
+                var nextTimes = d.Schedule.Cron is null && d.Schedule.Once is null && next is { } n ? (IReadOnlyList<DateTimeOffset>)[n] : JobTimes.NextThree(d.Schedule, zone, now);
                 var done = $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.";
                 return noCard
                     ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone, d.Instruction))
                     : new JobPlan(null, "create", created, default,
-                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check), done);
+                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, nextTimes, daily, d.Check, d.Arrival), done);
             }
             case "update":
             {
@@ -268,22 +271,28 @@ public sealed partial class JobManageTool : ITool
                 if (job.State == JobState.Done) return JobPlan.Refused(AlreadyRan);
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
-                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check))
+                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check) && JobCard.SameArrival(d.Arrival, job.Arrival))
                     return JobPlan.Refused(NothingChanged);
 
-                // Plain before and after: adding a check is the one way an update widens what a job can do, and it is carded.
-                var behaviorChanged = d.Instruction != job.Instruction || !JobCard.SameCheck(d.Check, job.Check);
+                // Plain before and after: adding a check or arrival trigger is carded.
+                var behaviorChanged = d.Instruction != job.Instruction || !JobCard.SameCheck(d.Check, job.Check) || !JobCard.SameArrival(d.Arrival, job.Arrival);
                 var yoloReset = behaviorChanged && job.Yolo;
                 var secretsReset = behaviorChanged && job.Secrets.Count > 0;
-                var plain = facts.Clean && job.Check is null && d.Check is null;
-                var card = plain ? null : JobCard.Update(job, d.Name, d.Schedule, d.Instruction, JobTimes.NextThree(d.Schedule, zone, now), daily, d.Check);
-                var next = JobTimes.Next(d.Schedule, zone, now);
+                var plain = facts.Clean && job.Check is null && d.Check is null && job.Arrival is null && d.Arrival is null;
                 // Its run, if one is under way, is left to end as it would (review 1, I2.3: a cleared run would let the next tick start a second turn
                 // and a second card); a paused job stays paused.
+                var next = d.Schedule.Cron is not null || d.Schedule.Once is not null
+                    ? JobTimes.Next(d.Schedule, zone, now)
+                    : d.Arrival is { } nextArrival
+                        ? now.ToUniversalTime().AddMinutes(Math.Max((int)JobLimits.Floor.TotalMinutes, nextArrival.PollIntervalMinutes))
+                        : null;
+                var nextTimes = d.Schedule.Cron is null && d.Schedule.Once is null && next is { } n ? (IReadOnlyList<DateTimeOffset>)[n] : JobTimes.NextThree(d.Schedule, zone, now);
+                var card = plain ? null : JobCard.Update(job, d.Name, d.Schedule, d.Instruction, nextTimes, daily, d.Check, d.Arrival);
                 job.Name = d.Name;
                 job.Schedule = d.Schedule;
                 job.Instruction = d.Instruction;
                 job.Check = d.Check;
+                job.Arrival = d.Arrival;
                 job.NextRunAt = next;
                 if (yoloReset) job.Yolo = false;
                 if (secretsReset) job.Secrets.Clear();
@@ -310,9 +319,12 @@ public sealed partial class JobManageTool : ITool
                 var (resumed, refusal) = JobChanges.Resume(job, now);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 var done = $"The job {job.Name} is on again. Its next run is {NextRun(job.NextRunAt, zone)}.";
-                return facts.Clean && job.Check is null
+                var nextTimes = job.Schedule.Cron is null && job.Schedule.Once is null && job.NextRunAt is { } n
+                    ? (IReadOnlyList<DateTimeOffset>)[n]
+                    : JobTimes.NextThree(job.Schedule, zone, now);
+                return facts.Clean && job.Check is null && job.Arrival is null
                     ? new JobPlan(null, "resume", resumed, version, null, done + Notice($"Turned {job.Name} back on", job.Schedule, zone, job.Instruction))
-                    : new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, JobTimes.NextThree(job.Schedule, zone, now), daily), done);
+                    : new JobPlan(null, "resume", resumed, version, JobCard.Resume(job, nextTimes, daily), done);
             }
             default:
                 if (Bound(args, job) is { } gone) return JobPlan.Refused(gone);
@@ -362,8 +374,8 @@ public sealed partial class JobManageTool : ITool
 
     private static string NextRun(DateTimeOffset? next, string zone) => next is { } at ? $"{JobCard.When(at, zone)} ({zone})" : "none: no time is left";
 
-    /// <summary>A job's definition as a create or an update gives it, checked. With a check, the instruction may be left out.</summary>
-    private sealed record JobDefinition(string Name, JobSchedule Schedule, string? Instruction, JobCheck? Check);
+    /// <summary>A job's definition as a create or an update gives it, checked. With a check or arrival trigger, the instruction may be left out.</summary>
+    private sealed record JobDefinition(string Name, JobSchedule Schedule, string? Instruction, JobCheck? Check, JobArrivalTrigger? Arrival = null);
 
     /// <summary>
     /// The name, the instruction and the schedule of a create or an update, each checked: a name of 1 to 80 characters on one line, an
@@ -381,23 +393,79 @@ public sealed partial class JobManageTool : ITool
         var (check, badCheck) = CheckOf(args.Check, known, scripts);
         if (badCheck is not null) return (null, badCheck);
 
+        var (arrival, badArrival) = ArrivalOf(args.Arrival);
+        if (badArrival is not null) return (null, badArrival);
+        if (check is not null && arrival is not null)
+            return (null, "A job cannot combine a web check and a mail/calendar arrival trigger.");
+
         var instruction = args.Instruction?.Trim() ?? "";
-        // With a check, a job may have no instruction: it then posts the check's output as it is (spec §2).
-        if (instruction.Length == 0 && check is null) return (null, NoInstruction);
+        // With a check or arrival trigger, a job may have no instruction: it then posts the check's output as it is (spec §2).
+        if (instruction.Length == 0 && check is null && arrival is null) return (null, NoInstruction);
         if (instruction.EnumerateRunes().Count() > MaxInstructionChars) return (null, InstructionTooLong);
         if (Hidden(instruction, lineBreaks: true)) return (null, InstructionHidden);
         if (SpaceRun().IsMatch(instruction) || BlankLines().IsMatch(instruction)) return (null, InstructionPadded);
 
-        DateTimeOffset? once = null;
-        if (!string.IsNullOrWhiteSpace(args.Once))
+        JobSchedule? schedule;
+        string? refusal;
+        if (arrival is not null && string.IsNullOrWhiteSpace(args.Cron) && string.IsNullOrWhiteSpace(args.Once))
         {
-            if (ClockReading(args.Once) is not { } reading) return (null, OnceUnreadable);
-            // The reading is on the owner's clock and now is UTC: a day either way does not matter at ten years.
-            if (reading.DateTime > now.UtcDateTime.AddYears(MaxYearsAhead)) return (null, OnceTooFar);
-            once = reading;
+            if (string.IsNullOrWhiteSpace(zone) || !TimeZoneInfo.TryFindSystemTimeZoneById(zone, out _))
+                return (null, $"Unknown time zone '{zone}'.");
+            schedule = new JobSchedule(null, null);
+            refusal = null;
         }
-        var (schedule, refusal) = JobTimes.Parse(args.Cron, once, zone, now);
-        return refusal is not null ? (null, refusal) : (new JobDefinition(name, schedule!, instruction.Length == 0 ? null : instruction, check), null);
+        else
+        {
+            DateTimeOffset? once = null;
+            if (!string.IsNullOrWhiteSpace(args.Once))
+            {
+                if (ClockReading(args.Once) is not { } reading) return (null, OnceUnreadable);
+                // The reading is on the owner's clock and now is UTC: a day either way does not matter at ten years.
+                if (reading.DateTime > now.UtcDateTime.AddYears(MaxYearsAhead)) return (null, OnceTooFar);
+                once = reading;
+            }
+            (schedule, refusal) = JobTimes.Parse(args.Cron, once, zone, now);
+        }
+        return refusal is not null ? (null, refusal) : (new JobDefinition(name, schedule!, instruction.Length == 0 ? null : instruction, check, arrival), null);
+    }
+
+    private static (JobArrivalTrigger? Arrival, string? Refusal) ArrivalOf(ArrivalArgs? args)
+    {
+        if (args is null) return (null, null);
+        JobArrivalSource source;
+        switch (args.Source?.Trim().ToLowerInvariant())
+        {
+            case "mail": source = JobArrivalSource.Mail; break;
+            case "calendar": source = JobArrivalSource.Calendar; break;
+            case "mail_and_calendar": source = JobArrivalSource.MailAndCalendar; break;
+            default: return (null, "\"arrival.source\" must be mail, calendar, or mail_and_calendar.");
+        }
+        var mode = args.Mode?.Trim().ToLowerInvariant() switch
+        {
+            null or "" or "on_arrival" => JobArrivalMode.OnArrival,
+            "always" => JobArrivalMode.Always,
+            _ => (JobArrivalMode)(-1),
+        };
+        if ((int)mode < 0) return (null, "\"arrival.mode\" must be on_arrival or always.");
+        Guid? accountId = null;
+        if (!string.IsNullOrWhiteSpace(args.AccountId))
+        {
+            if (!Guid.TryParse(args.AccountId.Trim(), out var parsed))
+                return (null, "\"arrival.account_id\" must be a valid account UUID.");
+            accountId = parsed;
+        }
+        var lookahead = Math.Clamp(args.LookaheadHours ?? 24, 1, 168);
+        var poll = Math.Clamp(args.PollIntervalMinutes ?? 5, (int)JobLimits.Floor.TotalMinutes, 1440);
+        return (new JobArrivalTrigger(
+            source,
+            mode,
+            accountId,
+            string.IsNullOrWhiteSpace(args.Folder) ? null : args.Folder.Trim(),
+            string.IsNullOrWhiteSpace(args.From) ? null : args.From.Trim(),
+            string.IsNullOrWhiteSpace(args.Subject) ? null : args.Subject.Trim(),
+            args.UnreadOnly ?? true,
+            lookahead,
+            poll), null);
     }
 
     /// <summary>
@@ -530,9 +598,20 @@ public sealed partial class JobManageTool : ITool
     /// <summary>A check as the call gives it: its addresses as text, in order, and its script, unchecked.</summary>
     private sealed record CheckArgs(List<string> Fetch, string? Script);
 
+    private sealed record ArrivalArgs(
+        string? Source,
+        string? Mode,
+        string? AccountId,
+        string? Folder,
+        string? From,
+        string? Subject,
+        bool? UnreadOnly,
+        int? LookaheadHours,
+        int? PollIntervalMinutes);
+
     /// <summary>The call's arguments, every one text or absent (a check, an object or absent); any other property is ignored.</summary>
     private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction,
-        CheckArgs? Check = null)
+        CheckArgs? Check = null, ArrivalArgs? Arrival = null)
     {
         private static readonly string[] Actions = ["create", "update", "pause", "resume", "delete"];
 
@@ -551,9 +630,32 @@ public sealed partial class JobManageTool : ITool
 
             var action = Text("action");
             var args = new JobArgs(action ?? "", Text("id"), Text("version"), Text("name"), Text("cron"), Text("once"), Text("instruction"),
-                CheckIn(root, ref bad));
+                CheckIn(root, ref bad), ArrivalIn(root, ref bad));
             if (bad is not null) return (null, bad);
             return Actions.Contains(args.Action, StringComparer.Ordinal) ? (args, null) : (null, ActionRule);
+        }
+
+        private static ArrivalArgs? ArrivalIn(JsonElement root, ref string? bad)
+        {
+            if (!root.TryGetProperty("arrival", out var arr) || arr.ValueKind == JsonValueKind.Null) return null;
+            if (arr.ValueKind != JsonValueKind.Object)
+            {
+                bad ??= "\"arrival\" must be a JSON object.";
+                return null;
+            }
+            string? OptStr(string k) => arr.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+            bool? OptBool(string k) => arr.TryGetProperty(k, out var el) && el.ValueKind is JsonValueKind.True or JsonValueKind.False ? el.GetBoolean() : null;
+            int? OptInt(string k) => arr.TryGetProperty(k, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var v) ? v : null;
+            return new ArrivalArgs(
+                OptStr("source"),
+                OptStr("mode"),
+                OptStr("account_id"),
+                OptStr("folder"),
+                OptStr("from"),
+                OptStr("subject"),
+                OptBool("unread_only"),
+                OptInt("lookahead_hours"),
+                OptInt("poll_interval_minutes"));
         }
 
         /// <summary>The <c>check</c> object: absent or null is no check; <c>fetch</c> a list of text, <c>script</c> text or absent.</summary>

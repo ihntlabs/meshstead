@@ -72,10 +72,24 @@ public static partial class JobTimes
     public static DateTimeOffset? Next(JobSchedule schedule, string timeZone, DateTimeOffset after)
     {
         if (schedule.Once is { } at) return at > after ? at.ToUniversalTime() : null;
+        if (string.IsNullOrWhiteSpace(schedule.Cron)) return null;
 
         var zone = FindZone(timeZone) ?? throw new ArgumentException($"Unknown time zone '{timeZone}'.", nameof(timeZone));
-        var expression = CronExpression.Parse(schedule.Cron ?? "", CronFormat.Standard);
+        var expression = CronExpression.Parse(schedule.Cron, CronFormat.Standard);
         return expression.GetNextOccurrence(after, zone)?.ToUniversalTime();
+    }
+
+    /// <summary>Next run for a <see cref="Job"/>, supporting both scheduled jobs and pure arrival-triggered jobs.</summary>
+    public static DateTimeOffset? Next(Job job, DateTimeOffset after)
+    {
+        if (job.Schedule.Cron is not null || job.Schedule.Once is not null)
+            return Next(job.Schedule, job.TimeZone, after);
+        if (job.Arrival is { } arrival)
+        {
+            var minutes = Math.Max((int)JobLimits.Floor.TotalMinutes, arrival.PollIntervalMinutes);
+            return after.ToUniversalTime().AddMinutes(minutes);
+        }
+        return null;
     }
 
     /// <summary>The next three runs after <paramref name="after"/> (fewer for a one-shot), for the card.</summary>
@@ -96,6 +110,29 @@ public static partial class JobTimes
     {
         var words = schedule.Once is { } at ? DescribeOnce(at, timeZone) : DescribeCron(schedule.Cron ?? "");
         return $"{words} · {timeZone}";
+    }
+
+    /// <summary>Describes a job's schedule or arrival trigger in words.</summary>
+    public static string Describe(Job job)
+    {
+        if (job.Schedule.Cron is null && job.Schedule.Once is null && job.Arrival is { } arrival)
+            return $"{DescribeArrival(arrival)} · {job.TimeZone}";
+        return Describe(job.Schedule, job.TimeZone);
+    }
+
+    /// <summary>Human-readable summary of a <see cref="JobArrivalTrigger"/>.</summary>
+    public static string DescribeArrival(JobArrivalTrigger arrival)
+    {
+        var src = arrival.Source switch
+        {
+            JobArrivalSource.Mail => "mail arrival",
+            JobArrivalSource.Calendar => "calendar update",
+            _ => "mail or calendar arrival",
+        };
+        var minutes = Math.Max((int)JobLimits.Floor.TotalMinutes, arrival.PollIntervalMinutes);
+        return arrival.Mode == JobArrivalMode.Always
+            ? $"Every {minutes} minutes ({src} brief)"
+            : $"On {src} (checked every {minutes} minutes)";
     }
 
     private static string DescribeOnce(DateTimeOffset at, string timeZone)

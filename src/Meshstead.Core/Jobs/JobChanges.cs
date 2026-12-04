@@ -35,7 +35,7 @@ public static class JobChanges
     public static (Job? Job, string? Refusal) Resume(Job job, DateTimeOffset now)
     {
         if (job.State != JobState.Paused) return (null, "The job isn't paused.");
-        if (JobTimes.Next(job.Schedule, job.TimeZone, now) is not { } next)
+        if (JobTimes.Next(job, now) is not { } next)
             return (null, TimePassed);
 
         job.State = JobState.On;
@@ -89,7 +89,7 @@ public static class JobChanges
         var next = job.NextRunAt ?? throw new InvalidOperationException("The job has no run to take.");
         var dueAt = job.Attempt > 0 && job.Schedule.Once is { } once ? once : next;
         job.Run = new JobRun(JobIds.RunId(job, dueAt, job.Attempt), dueAt, ClaimedAt: now, TurnId: null, SeenDigest: null, ClaimedFirstAt: now);
-        job.NextRunAt = JobTimes.Next(job.Schedule, job.TimeZone, now);
+        job.NextRunAt = JobTimes.Next(job, now);
         return job.Run;
     }
 }

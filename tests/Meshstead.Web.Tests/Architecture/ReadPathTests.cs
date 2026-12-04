@@ -1,5 +1,6 @@
 using Meshstead.Artifacts;
 using Meshstead.Connections;
+using Meshstead.MailCalendar;
 using Meshstead.Rooms;
 using Meshstead.Jobs;
 using Meshstead.Skills;
@@ -52,9 +53,11 @@ public class ReadPathTests
             "Learned memories are read only through LearnedStore, which checks that every source message may still be read."),
         new(typeof(Connection), typeof(ConnectionStore), StoreReads.AnyRead,
             "Connections are read only through ConnectionStore, which finds one by org, owner and kind, and opens its secret only for the record it was sealed for."),
+        new(typeof(MailCalAccount), typeof(MailCalAccountStore), StoreReads.AnyRead,
+            "Mail and calendar accounts are read only through MailCalAccountStore, which applies org and owner scoping and opens secrets only for their bound record."),
         new(typeof(SecretBlob), typeof(ConnectionStore), StoreReads.AnyRead,
-            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore), each of which opens a blob only for its own bound record.",
-            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore)]),
+            "Sealed secret blobs are read only through the secret-bearing stores (ConnectionStore, UserSecretStore, McpServerStore, MailCalAccountStore), each of which opens a blob only for its own bound record.",
+            [typeof(Meshstead.Secrets.UserSecretStore), typeof(Meshstead.Tools.Mcp.McpServerStore), typeof(MailCalAccountStore)]),
     ];
 
     public static TheoryData<string> RuleNames() => new(Rules.Select(r => r.Name));
@@ -74,7 +77,7 @@ public class ReadPathTests
     }
 
     public static TheoryData<string> DeclarativelyGuarded() =>
-        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name);
+        new(typeof(Skill).Name, typeof(SkillVersion).Name, typeof(Job).Name, typeof(Connection).Name, typeof(MailCalAccount).Name, typeof(SecretBlob).Name, typeof(NetworkUse).Name, typeof(Meshstead.Memories.LearnedMemory).Name);
 
     [Theory]
     [MemberData(nameof(DeclarativelyGuarded))]

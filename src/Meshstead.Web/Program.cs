@@ -272,6 +272,8 @@ builder.Services.AddMarten(sp =>
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Secrets.UserSecretStore.UniqueIndex, s => s.OrgId, s => s.Owner, s => s.Name);
         opts.Schema.For<Meshstead.Mcp.McpServer>()
             .UniqueIndex(UniqueIndexType.Computed, Meshstead.Tools.Mcp.McpServerStore.UniqueIndex, m => m.OrgId, m => m.Slug);
+        opts.Schema.For<Meshstead.MailCalendar.MailCalAccount>()
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.MailCalendar.MailCalAccountStore.UniqueIndex, a => a.OrgId, a => a.Owner, a => a.NormalizedLabel);
         opts.Schema.For<Meshstead.Connections.SecretBlob>();
         // Every writer of the org (the jobs switch, workspace network) loads it and stores the whole document. Without a
         // version check the last write wins: two identical switch requests each leave an audit row, and an unrelated save can put the
@@ -404,6 +406,7 @@ builder.Host.UseWolverine(opts =>
     // A job's check holds itself to its two minutes (RunCheckHandler's own token); this is the backstop above it, well inside the run's
     // 15-minute lease (skill wolverine-messaging-resiliency-policies; without it a local queue cancels a handler at 60 s).
     opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunCheck)));
+    opts.Policies.Add(new StepTimeoutPolicy((int)(JobLimits.CheckTimeout + TimeSpan.FromSeconds(30)).TotalSeconds, typeof(RunArrivalCheck)));
 
     // One node. Turns are safe on any number of nodes (each claims its thread under the stream lock),
     // but ordering and live updates are not: see the README, "Running more than one instance".
@@ -444,6 +447,7 @@ builder.Host.UseWolverine(opts =>
     opts.Policies.ForMessagesOfType<IJobMessage>().Audit(x => x.JobId);
     // A run's check is not an IJobMessage (that would route it to the jobs queue too), so its job id is audited by name.
     opts.Policies.ForMessagesOfType<RunCheck>().Audit(x => x.JobId);
+    opts.Policies.ForMessagesOfType<RunArrivalCheck>().Audit(x => x.JobId);
     // A failed attempt's span says the exception's type, not its message, which can hold a tool's result or a model's words.
     opts.Tracking.RecordExceptionsOnSpans = false;
     opts.MessagePartitioning
@@ -496,6 +500,8 @@ builder.Host.UseWolverine(opts =>
     // survives a restart. Its answer (CheckDone, an IJobMessage) goes to "jobs" by the rule above. Checked on the live runtime by
     // JobCheckTests.a_check_runs_on_its_own_queue_and_its_answer_on_the_jobs_queue.
     opts.PublishMessage<RunCheck>().ToLocalQueue(JobChecks.Queue);
+    opts.PublishMessage<RunArrivalCheck>().ToLocalQueue(JobChecks.Queue);
+    opts.PublishMessage<MailCalAccountActivity>().ToLocalQueue(JobRuns.Queue);
     opts.LocalQueue(JobChecks.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // Turning workspace network off cuts every open relay of the org (E1-8): the message is sent in the commit that stores the switch, and
     // runs on its own durable queue, so a cut waits behind no tool call on "tools" and no command on the long queue. Checked on the live

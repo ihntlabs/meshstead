@@ -19,26 +19,28 @@ public static class JobCard
     /// <c>{name}: {schedule}. Next: {three runs}. Posts in Briefs &amp; alerts. Up to {budget} tokens a day.</c>, then the instruction.
     /// </summary>
     public static string Create(string name, JobSchedule schedule, string zone, string? instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens, JobCheck? check = null) =>
-        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens), Checks(check), Does(instruction), Script(check));
+        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null) =>
+        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens, arrival), Checks(check), ArrivalLine(arrival), Does(instruction), Script(check));
 
     /// <summary>
     /// An update: the job as it will be, then each field that changes as it was and as it will be, the instruction last. A paused job's
     /// card says it won't run until it is resumed (an update leaves it paused).
     /// </summary>
     public static string Update(Job before, string name, JobSchedule schedule, string? instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens, JobCheck? check = null)
+        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null)
     {
         var lines = new List<string>
         {
             $"Change the job {before.Name}.",
-            Summary(name, schedule, before.TimeZone, next, before.State == JobState.Paused, dailyTokens),
+            Summary(name, schedule, before.TimeZone, next, before.State == JobState.Paused, dailyTokens, arrival),
         };
         if (name != before.Name) lines.Add($"Name was {before.Name}, now {name}.");
         if (schedule != before.Schedule)
             lines.Add($"Schedule was {JobTimes.Describe(before.Schedule, before.TimeZone)}, now {JobTimes.Describe(schedule, before.TimeZone)}.");
         if (!SameCheck(check, before.Check)) lines.Add($"Check was: {Fetches(before.Check, below: false)}. Now: {Fetches(check)}.");
         else if (Checks(check) is { } checks) lines.Add(checks);
+        if (!SameArrival(arrival, before.Arrival)) lines.Add($"Trigger was: {DescribeArrivalOrNone(before.Arrival)}. Now: {DescribeArrivalOrNone(arrival)}.");
+        else if (ArrivalLine(arrival) is { } arrLine) lines.Add(arrLine);
         if (instruction != before.Instruction)
         {
             lines.Add($"What it does each time was: {before.Instruction ?? NoInstruction}");
@@ -53,13 +55,21 @@ public static class JobCard
     public static bool SameCheck(JobCheck? a, JobCheck? b) =>
         a is null || b is null ? a is null && b is null : a.Fetch.SequenceEqual(b.Fetch, StringComparer.Ordinal) && a.Script == b.Script;
 
+    public static bool SameArrival(JobArrivalTrigger? a, JobArrivalTrigger? b) =>
+        a is null || b is null
+            ? a is null && b is null
+            : a.Source == b.Source && a.Mode == b.Mode && a.AccountId == b.AccountId && a.Folder == b.Folder
+              && a.FromFilter == b.FromFilter && a.SubjectFilter == b.SubjectFilter
+              && a.UnreadOnly == b.UnreadOnly && a.LookaheadHours == b.LookaheadHours
+              && a.PollIntervalMinutes == b.PollIntervalMinutes;
+
     /// <summary>A resume: the job as it will run again, from now.</summary>
     public static string Resume(Job job, IReadOnlyList<DateTimeOffset> next, long dailyTokens) =>
-        Lines($"Turn the job {job.Name} back on.", Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens), Checks(job.Check),
-            Does(job.Instruction), Script(job.Check));
+        Lines($"Turn the job {job.Name} back on.", Summary(job.Name, job.Schedule, job.TimeZone, next, paused: false, dailyTokens, job.Arrival), Checks(job.Check),
+            ArrivalLine(job.Arrival), Does(job.Instruction), Script(job.Check));
 
     public static string Delete(Job job) =>
-        $"Delete the job {job.Name} ({JobTimes.Describe(job.Schedule, job.TimeZone)}). It won't run again, and this can't be undone.";
+        $"Delete the job {job.Name} ({JobTimes.Describe(job)}). It won't run again, and this can't be undone.";
 
     /// <summary>A time as the card and the tools' answers show it, on the clock of <paramref name="zone"/>: <c>25 Nov 2030 at 8:00</c>.</summary>
     public static string When(DateTimeOffset at, string zone)
@@ -93,12 +103,21 @@ public static class JobCard
     /// <summary>The script, in full, as it is stored and run: the last thing on the card. Null for a check with none, or no check.</summary>
     private static string? Script(JobCheck? check) => check?.Script is { } script ? $"The check's script, in full:\n{script}" : null;
 
-    private static string Summary(string name, JobSchedule schedule, string zone, IReadOnlyList<DateTimeOffset> next, bool paused, long dailyTokens)
+    private static string? ArrivalLine(JobArrivalTrigger? arrival) => arrival is null ? null
+        : $"Before each run it checks {DescribeArrivalOrNone(arrival)}.";
+
+    private static string DescribeArrivalOrNone(JobArrivalTrigger? arrival) => arrival is null ? "no mail/calendar trigger"
+        : $"{JobTimes.DescribeArrival(arrival)}";
+
+    private static string Summary(string name, JobSchedule schedule, string zone, IReadOnlyList<DateTimeOffset> next, bool paused, long dailyTokens, JobArrivalTrigger? arrival = null)
     {
         var when = paused ? "Paused: it runs again only once it's resumed."
             : next.Count == 0 ? "No run is left."
             : $"Next: {string.Join(", ", next.Select(n => When(n, zone)))}.";
         var budget = dailyTokens.ToString("N0", CultureInfo.InvariantCulture);
-        return $"{name}: {JobTimes.Describe(schedule, zone)}. {when} Posts in Briefs & alerts. Up to {budget} tokens a day.";
+        var schedDesc = schedule.Cron is null && schedule.Once is null && arrival is not null
+            ? $"{JobTimes.DescribeArrival(arrival)} · {zone}"
+            : JobTimes.Describe(schedule, zone);
+        return $"{name}: {schedDesc}. {when} Posts in Briefs & alerts. Up to {budget} tokens a day.";
     }
 }

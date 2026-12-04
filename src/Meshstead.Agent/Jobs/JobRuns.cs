@@ -207,6 +207,13 @@ public static class JobRuns
         if (job.Check is { } check && run.SeenDigest is null)
             return ([], [new RunCheck(job.Id, run.RunId, job.OrgId, JobChecks.OutputScope(job).ToString(), job.Instruction is null ? null : turn, job.Digest, [.. check.Fetch],
                 check.Script)]);
+        if (job.Arrival is { } arrival && run.SeenDigest is null)
+            return ([], [new RunArrivalCheck(
+                job.Id, run.RunId, job.OrgId, job.Owner, JobChecks.OutputScope(job).ToString(),
+                job.Instruction is null ? null : turn, job.Digest,
+                (int)arrival.Source, (int)arrival.Mode, arrival.AccountId, arrival.Folder,
+                arrival.FromFilter, arrival.SubjectFilter, arrival.UnreadOnly, arrival.LookaheadHours,
+                arrival.LastCheckedAt, arrival.LastCursor, arrival.SeenKeys is null ? null : [.. arrival.SeenKeys])]);
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
         // Only a job whose check has run gets here with a check (one not yet run returned above): its trigger is gated, and its turn's
@@ -379,6 +386,48 @@ public static class JobRuns
         var (answered, notices) = JobFailures.SitesAnswered(job, run.RunId, scene, now);
         notices.Add(new RunJob(job.Id, run.RunId));
         return ([MartenOps.Update(job), .. answered], notices);
+    }
+
+    /// <summary>
+    /// Handles completion of a mail/calendar arrival trigger check: updates the job's arrival cursor and seen keys, then
+    /// wakes or silently closes the run using the same gate rules as <see cref="Checked"/> (honoring <see cref="ArrivalCheckDone.ForceWake"/>
+    /// for scheduled morning briefs).
+    /// </summary>
+    public static (IEnumerable<IMartenOp>, OutgoingMessages) ArrivalChecked(Job job, ArrivalCheckDone done, JobScene scene, DateTimeOffset now)
+    {
+        if (job.Arrival is not null && done.Fault is null)
+        {
+            job.Arrival = job.Arrival with
+            {
+                LastCheckedAt = done.CheckedAt ?? job.Arrival.LastCheckedAt,
+                LastCursor = done.UpdatedCursor ?? job.Arrival.LastCursor,
+                SeenKeys = done.UpdatedSeenKeys ?? job.Arrival.SeenKeys,
+            };
+        }
+
+        if (done.ForceWake && done.Fault is null && done.Output is { } outText && !JobTools.IsSilent(outText))
+        {
+            if (job.State != JobState.On || scene.Org is null)
+            {
+                job.Run = null;
+                return ([MartenOps.Update(job)], []);
+            }
+            if (Halted(job, scene.Org.JobsPaused, scene.Owner, scene.Agent, scene.Room) is { } halted) return halted;
+
+            var run = job.Run!;
+            job.Run = run with { SeenDigest = JobChecks.Digest(outText) };
+            if (job.Instruction is null)
+            {
+                var post = JobIds.OutputId(run.RunId);
+                var (ended, told) = End(job, JobEndings.Completed, turn: null, messageId: post, scene, now, output: (post, outText));
+                return ([MartenOps.Update(job), .. ended], told);
+            }
+            var (answered, notices) = JobFailures.SitesAnswered(job, run.RunId, scene, now);
+            notices.Add(new RunJob(job.Id, run.RunId));
+            return ([MartenOps.Update(job), .. answered], notices);
+        }
+
+        return Checked(job, new CheckDone(done.JobId, done.RunId, done.Output, done.Fault, done.Error, done.Source), scene, now);
     }
 
     /// <summary>
