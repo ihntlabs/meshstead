@@ -473,13 +473,15 @@ describe('IntegrationsPage', () => {
 
     await wrapper.get('[data-mcp-catalog-toggle]').trigger('click')
     await flush()
+    expect(wrapper.get('[data-mcp-catalog-scope-note]').text()).toContain('Remote HTTP')
+    expect(wrapper.get('[data-mcp-catalog-compat-note]').text()).toContain('Remote HTTP')
     expect(wrapper.get('[data-mcp-catalog-readiness]').text()).toBe('API key')
     expect(wrapper.get('[data-mcp-catalog-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
 
     await wrapper.get('[data-mcp-catalog-item="sqlite"] [data-mcp-catalog-install]').trigger('click')
     expect(wrapper.find('[data-mcp-catalog-context]').exists()).toBe(true)
     expect(wrapper.get('[data-mcp-context-docs]').attributes('href')).toBe('https://sqlite-mcp.example.com')
-    expect(wrapper.find('[data-mcp-stdio-hint]').exists()).toBe(true)
+    expect(wrapper.get('[data-mcp-stdio-hint]').text()).toContain('Remote HTTP')
 
     // Metadata labels & default value populated cleanly; typing args on one line splits cleanly and previews!
     expect(wrapper.findAll('[data-mcp-env-meta]')[0].text()).toContain('Required')
