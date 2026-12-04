@@ -94,7 +94,8 @@ public static class DecideNextHandler
         ChatGptAccounts? accounts = null,
         ISandboxShape? shape = null,
         ProviderSkips? skips = null,
-        IPluginCatalog? plugins = null)
+        IPluginCatalog? plugins = null,
+        IWorkspaceInstructionReader? workspaceInstructions = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -291,11 +292,33 @@ public static class DecideNextHandler
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             SkillIndex? skills = null;
+            InvokedSkillPrompt? invokedSkill = null;
             if (agent.Tools.Contains(SkillTools.View))
             {
                 await using var q = store.QuerySession();
-                skills = await SkillStore.IndexAsync(q, bundled, SkillUse.Of(ctx), org, timeout.Token);
+                var skillUse = SkillUse.Of(ctx);
+                skills = await SkillStore.IndexAsync(q, bundled, skillUse, org, timeout.Token);
+
+                if (trigger.AuthorKind == AuthorKind.Person)
+                {
+                    var parsedSlash = SkillSlashCommand.Parse(trigger.Text);
+                    if (parsedSlash.Kind == SkillSlashKind.SkillList)
+                    {
+                        invokedSkill = new InvokedSkillPrompt(SkillSlashKind.SkillList, null, null, skills.Lines, parsedSlash.Arguments);
+                    }
+                    else if (parsedSlash.Kind is SkillSlashKind.ExplicitSkill or SkillSlashKind.Shorthand && parsedSlash.SkillName is { } reqName)
+                    {
+                        var foundSkill = await SkillStore.ViewAsync(q, bundled, skillUse, org, reqName, timeout.Token);
+                        if (foundSkill is not null || parsedSlash.Kind == SkillSlashKind.ExplicitSkill)
+                            invokedSkill = new InvokedSkillPrompt(parsedSlash.Kind, reqName, foundSkill, skills.Lines, parsedSlash.Arguments);
+                    }
+                }
             }
+
+            IReadOnlyList<WorkspaceInstructionFile> discoveredInstructions = [];
+            var hasWorkspaceTools = offered.Any(t => PlatformPrompt.WorkspaceTools.Contains(t.Name));
+            if (hasWorkspaceTools && workspaceInstructions is not null)
+                discoveredInstructions = await workspaceInstructions.ReadAsync(ctx, timeout.Token);
             // What was remembered for this conversation's one scope, read at every step like the skills.
             IReadOnlyList<Memory> memories = [];
             IReadOnlyList<string> learnedLines = [];
@@ -364,7 +387,8 @@ public static class DecideNextHandler
                 // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                 mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
                 skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
-                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines);
+                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
+                workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill);
             if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
             var declarations = offered.Select(Declaration).ToList();
 

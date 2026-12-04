@@ -48,6 +48,10 @@ public static class TurnContextBuilder
                 if (room.Id != Room.PrivateRoomId(new PersonId(speakerId), agent))
                     throw new InvalidOperationException(NotTheOwnersPrivateRoom);
                 break;
+            case { AuthorKind: AuthorKind.Process, Process: { } proc }:
+                speakerId = proc.ActsFor;
+                author = Initiators.Process(proc.ProcessId);
+                break;
             default:
                 throw new InvalidOperationException(NotATrigger);
         }

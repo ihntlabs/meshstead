@@ -18,6 +18,8 @@ public sealed class MessageRecord
     public Guid? InReplyTo { get; set; }
     /// <summary>For a job's message (<see cref="AuthorKind.Job"/>): which of its messages it is, and whom the job acts for.</summary>
     public JobPost? Job { get; set; }
+    /// <summary>For a background process completion (<see cref="AuthorKind.Process"/>): its metadata and whom it acts for.</summary>
+    public ProcessPost? Process { get; set; }
     /// <summary>Position in the thread stream; the authoritative order.</summary>
     public long Version { get; set; }
 

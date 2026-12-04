@@ -158,10 +158,11 @@ public sealed record MachineInfo(int MemoryMb, int TotalMemoryMb, long DiskWarnB
 /// signed hosts and commit identity (<see cref="GitTransport.SignedHosts"/>), and the framing of a path with its one Host on the egress
 /// socket: a core of 7 refuses a sandbox below 7 a run carrying descriptors, as above, so they deploy together again.
 /// 9 added <see cref="RunRequest.SecretEnvironment"/> for per-command ephemeral secret injection.
+/// 10 added targeted file edit (<c>/files/edit</c>), workspace search (<c>/search</c>), and persistent background processes (<c>/processes</c>).
 /// </summary>
 public static class SandboxProtocol
 {
-    public const int Current = 9;
+    public const int Current = 10;
 }
 
 /// <summary>The listening loopback TCP ports in a running workspace machine (excluding the egress forwarder on 3128).</summary>
@@ -278,3 +279,72 @@ public static class ExportProblems
     public const string Changed = "The file changed while it was being shared. Try again.";
     public static readonly string BadMax = $"The most to share must be between 1 and {SandboxLimits.MaxExportBytes} bytes.";
 }
+
+/// <summary>Outcome of a targeted <see cref="EditFileRequest"/> patch.</summary>
+public enum EditFileOutcome { Applied, NotFound, MultipleMatches, Identical, Binary, TooLarge }
+
+public sealed record EditFileRequest(string OldText, string NewText, bool ReplaceAll = false, string? Checkpoint = null);
+
+public sealed record EditFileResult(
+    EditFileOutcome Outcome,
+    int Replacements,
+    CheckpointState Checkpoint = CheckpointState.None,
+    string? Error = null,
+    int? FirstLine = null,
+    int? LineDelta = null);
+
+public sealed record SearchFilesRequest(
+    string Path = ".",
+    string? Pattern = null,
+    string? Glob = null,
+    bool CaseSensitive = true,
+    bool Literal = false,
+    int MaxResults = 100);
+
+public sealed record SearchFilesMatch(string Path, int? Line, string? Text);
+
+public sealed record SearchFilesResult(IReadOnlyList<SearchFilesMatch> Matches, bool Truncated, string Engine);
+
+public static class BackgroundProcessStatuses
+{
+    public const string Running = "running";
+    public const string Exited = "exited";
+    public const string Killed = "killed";
+    public const string Lost = "lost";
+}
+
+public sealed record BackgroundProcessInfo(
+    string Id,
+    string? Name,
+    string Command,
+    int? Pid,
+    string Status,
+    int? ExitCode,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? FinishedAt);
+
+public sealed record StartProcessRequest(
+    string Command,
+    string? Name = null,
+    string? Checkpoint = null,
+    IReadOnlyList<GitTransport>? GitTransports = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? SecretEnvironment = null)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Command = ").Append(Command);
+        if (Name is not null) builder.Append(", Name = ").Append(Name);
+        if (Checkpoint is not null) builder.Append(", Checkpoint = ").Append(Checkpoint);
+        if (GitTransports is not null) builder.Append(", GitTransportsCount = ").Append(GitTransports.Count);
+        if (SecretEnvironment is not null) builder.Append(", SecretCount = ").Append(SecretEnvironment.Count);
+        return true;
+    }
+}
+
+public sealed record StartProcessResult(BackgroundProcessInfo Process, CheckpointState Checkpoint = CheckpointState.None);
+
+public sealed record ProcessLogsResult(BackgroundProcessInfo Process, string Stdout, string Stderr, bool Truncated);
+
+public sealed record ProcessInputRequest(string Input);
+
+public sealed record ProcessListResult(IReadOnlyList<BackgroundProcessInfo> Processes);

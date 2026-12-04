@@ -10,6 +10,8 @@ public static class Initiators
 
     public static Initiator Job(Guid job) => new(InitiatorKind.Job, job.ToString());
 
+    public static Initiator Process(string processId) => new(InitiatorKind.Process, processId);
+
     /// <summary>The job a turn acts for, or null when no job started it.</summary>
     public static Guid? JobOf(IReadOnlyList<Initiator>? initiatedBy)
     {

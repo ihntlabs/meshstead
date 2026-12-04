@@ -31,7 +31,7 @@ public static class PromptHistory
         {
             if (m.Id == trigger.Id && !includeLater) continue;
             if (m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q)) continue; // placed after its question
-            if ((m.AuthorKind is AuthorKind.Person or AuthorKind.Job) && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
+            if ((m.AuthorKind is AuthorKind.Person or AuthorKind.Job or AuthorKind.Process) && m.Version > trigger.Version && (!includeLater || m.AuthorId != trigger.AuthorId))
                 continue; // a later turn's message: anyone's for a named turn, another person's (or a job's) for a listening one
             arranged.Add(m);
             arranged.AddRange(repliesTo[m.Id]);

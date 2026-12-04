@@ -148,6 +148,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             AuthorKind.Agent => (await q.LoadAsync<AgentDefinition>(record.AuthorId))?.DisplayName,
             // From the name the job's message was posted with, never by loading the job.
             AuthorKind.Job => JobPosts.Label(record.Job),
+            AuthorKind.Process => ProcessPosts.Label(record.Process),
             _ => Guid.TryParse(record.AuthorId, out var pid) ? (await q.LoadAsync<Person>(pid))?.DisplayName : null,
         };
 

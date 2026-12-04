@@ -1327,13 +1327,13 @@ public class SandboxApiTests
     // ---- protocol 2: usage, stop, delete a workspace, delete checkpoints ---------------------------------------
 
     [Fact]
-    public async Task status_reports_protocol_9()
+    public async Task status_reports_protocol_10()
     {
         var runner = new FakeRunner();
         await using var host = await Start(runner);
 
         var status = await Client(host).GetFromJsonAsync<SandboxStatus>("/v1/status");
-        status!.Protocol.ShouldBe(9);
+        status!.Protocol.ShouldBe(10);
         status.Protocol.ShouldBe(SandboxProtocol.Current);
     }
 
