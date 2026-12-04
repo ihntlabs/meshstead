@@ -290,7 +290,12 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         turns.CommitDelays = CommitRetry.ProductionDelays;
         // One attempt per provider call unless a test asks for retries, so failure tests see one failure.
         turns.RetryDelays = [];
-        turns.MaxSteps = new TurnSettings().MaxSteps;
+        var turnDefaults = new TurnSettings();
+        turns.MaxSteps = turnDefaults.MaxSteps;
+        turns.MaxTurnDuration = turnDefaults.MaxTurnDuration;
+        turns.MaxTurnTokens = turnDefaults.MaxTurnTokens;
+        turns.DoomLoopNudgeThreshold = turnDefaults.DoomLoopNudgeThreshold;
+        turns.DoomLoopBreakThreshold = turnDefaults.DoomLoopBreakThreshold;
         turns.ToolStartWindow = TurnSettings.DefaultToolStartWindow;
         turns.ApprovalLifetime = TurnSettings.DefaultApprovalLifetime;
         var engagement = Host.Services.GetRequiredService<Meshstead.Addressing.EngagementSettings>();
@@ -306,6 +311,13 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         compaction.MaxInputChars = defaults.MaxInputChars;
         compaction.Provider = defaults.Provider;
         compaction.Model = defaults.Model;
+        compaction.PruneOldToolOutputs = defaults.PruneOldToolOutputs;
+        compaction.PruneThreshold = defaults.PruneThreshold;
+        compaction.PruneKeepRecentSteps = defaults.PruneKeepRecentSteps;
+        compaction.PruneMinOutputChars = defaults.PruneMinOutputChars;
+        compaction.EnableMcpToolFolding = defaults.EnableMcpToolFolding;
+        compaction.McpFoldMinTools = defaults.McpFoldMinTools;
+        compaction.McpFoldContextShare = defaults.McpFoldContextShare;
         // What an overflow taught about a model's window lasts until restart; one test's lesson must not reach the next.
         Host.Services.GetRequiredService<ContextWindows>().Clear();
         // A backstop, not the isolation: SettleHeldWorkAsync waits for the work a test left running. Anything it cannot

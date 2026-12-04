@@ -28,6 +28,27 @@ public sealed class CompactionSettings
 
     /// <summary>The model that writes summaries; null means the agent's own.</summary>
     public string? Model { get; set; }
+
+    /// <summary>Whether to prune old tool outputs without an LLM call before triggering full conversation compaction.</summary>
+    public bool PruneOldToolOutputs { get; set; } = true;
+
+    /// <summary>The share of the context window a prompt may fill before stale old tool outputs are pruned without an LLM call.</summary>
+    public double PruneThreshold { get; set; } = 0.50;
+
+    /// <summary>The number of most recent tool-call steps whose tool outputs are kept intact when pruning.</summary>
+    public int PruneKeepRecentSteps { get; set; } = 4;
+
+    /// <summary>Minimum character length a tool output must reach before zero-LLM pruning replaces it.</summary>
+    public int PruneMinOutputChars { get; set; } = 400;
+
+    /// <summary>Whether to fold large MCP tool catalogs behind the <c>tool_search</c> discovery tool.</summary>
+    public bool EnableMcpToolFolding { get; set; } = true;
+
+    /// <summary>Minimum number of ticked MCP tools that triggers <c>tool_search</c> folding.</summary>
+    public int McpFoldMinTools { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultMinToolsToFold;
+
+    /// <summary>Share of the context window (in estimated chars) above which MCP tool schemas fold behind <c>tool_search</c>.</summary>
+    public double McpFoldContextShare { get; set; } = Meshstead.Mcp.McpToolSearch.DefaultContextShareThreshold;
 }
 
 /// <summary>The arithmetic of when to compact.</summary>
@@ -42,6 +63,19 @@ public static class CompactionPolicy
     /// </summary>
     public static bool ShouldCompact(long? lastInputTokens, int addedTokens, int window, double threshold) =>
         (lastInputTokens ?? 0) + addedTokens >= window * threshold;
+
+    /// <summary>
+    /// True when zero-LLM old-tool-output pruning should run before deciding whether full LLM compaction is needed.
+    /// </summary>
+    public static bool ShouldPrune(long? lastInputTokens, int addedTokens, int promptTokens, int window, CompactionSettings settings)
+    {
+        if (!settings.PruneOldToolOutputs) return false;
+        var trigger = settings.PruneThreshold > 0 && settings.PruneThreshold < settings.Threshold
+            ? settings.PruneThreshold
+            : settings.Threshold;
+        return ShouldCompact(null, promptTokens, window, trigger)
+            || (lastInputTokens is { } last && ShouldCompact(last, addedTokens, window, trigger));
+    }
 
     /// <summary>
     /// What a summary call may use within the summarizer's <paramref name="window"/>. The summary gets

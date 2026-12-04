@@ -60,7 +60,7 @@ namespace Meshstead.Turns;
 public static class DecideNextHandler
 {
     /// <summary>The note that ends the prompt of the one step past the limit.</summary>
-    public const string StepLimitNote = "You have used all your tool steps for this message. Answer now with what you have.";
+    public const string StepLimitNote = TurnGuards.StepLimitNote;
 
     public const string UsedCallId = "That call id was already used.";
     public const string CutOffArguments = "The arguments were cut off or were not valid JSON. Send the call again.";
@@ -135,9 +135,9 @@ public static class DecideNextHandler
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
 
-        // What the model may call this step. The step past the limit is offered nothing, so it must answer. A listening turn is
-        // an invited agent's turn: it is offered what a named one is.
-        var atLimit = cmd.Step > settings.MaxSteps;
+        // What the model may call this step. Any tripped guard (steps, wall-clock duration, token budget) offers nothing, so it must answer.
+        var guardHit = TurnGuards.Check(record, cmd.Step, settings, clock.GetUtcNow(), agent.DisplayName);
+        var atLimit = guardHit is not null;
         // What people are told when this step fails the turn, when it is not the plain "couldn't answer" (the step limit says so).
         string? failureMessage = null;
         Organization? orgDoc;
@@ -172,13 +172,13 @@ public static class DecideNextHandler
         // (gated, Task 8b) is offered job_check, ticked or not, and no other turn is. web_search is offered only once the org has set
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
-        var agentTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name) && (loaded.SearchReady || t.Name != SearchSetting.ToolName))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
             .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
-            .Concat(mcpTicked)
             .ToList();
+        var agentTools = baseTools.Concat(mcpTicked).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
         if (gated && cmd.Step == 1)
@@ -238,6 +238,7 @@ public static class DecideNextHandler
         var cutOff = false;
         // Set when the model was called; null when the check below handed the step to compaction instead.
         TokenUsage? usage = null;
+        DoomLoopVerdict? doomBreak = null;
         // The provider is looked up before the call. A provider that can't be used (gone, or its stored key
         // can't be read) is passed over for a while, and the step moves to the next entry; with none, it fails the turn with the
         // factory's own sentence. Any other failure here propagates, as a failed load does.
@@ -288,6 +289,42 @@ public static class DecideNextHandler
             var history = PromptHistory.Arrange(context.Messages, trigger, includeLater: optional);
             var woven = PromptHistory.Weave(history, [.. context.Steps.Where(s => s.Agent == agent.Id)]);
             var steps = woven.Select(e => e.Step).OfType<TurnStepRecord>().ToList();
+            var currentTurnSteps = steps.Where(s => s.TurnId == ctx.Turn.Value).ToList();
+
+            // Doom-loop detection: inject a clean nudge at the warning threshold, or trip a circuit breaker on the final step.
+            string? doomNudge = null;
+            if (!atLimit)
+            {
+                var doom = DoomLoopDetector.Detect(currentTurnSteps, settings.DoomLoopNudgeThreshold, settings.DoomLoopBreakThreshold);
+                if (doom.Action == DoomLoopAction.CircuitBreak)
+                {
+                    doomBreak = doom;
+                    atLimit = true;
+                    offered = [];
+                }
+                else if (doom.Action == DoomLoopAction.Nudge)
+                {
+                    doomNudge = doom.Message;
+                }
+            }
+
+            // Deferred MCP tool-search folding: keep large MCP catalogs behind `tool_search` until discovered/used.
+            string? deferredMcpNote = null;
+            if (!atLimit && mcpTicked.Count > 0)
+            {
+                var fold = McpToolFolding.Fold(mcpServers, mcpTicked, steps, window, compaction);
+                if (fold.Folded)
+                {
+                    var foldedTools = new List<ToolDefinition>(baseTools);
+                    if (!foldedTools.Any(t => t.Name == McpToolSearch.ToolName))
+                        foldedTools.AddRange(catalog.For([McpToolSearch.ToolName]).Where(t => ToolAllowed(t.Name)));
+                    foldedTools.AddRange(fold.OfferedMcpTools);
+                    offered = foldedTools;
+                    deferredMcpNote = fold.TailNote;
+                }
+            }
+
+            var scratchpadNotes = TurnScratchpad.FromSteps(currentTurnSteps);
             // The skills this conversation may use, read at every step (Ruling 8), so a skill saved at one step is in the next
             // step's head. Like the context read above, an index that can't be read fails the step: never an empty index.
             SkillIndex? skills = null;
@@ -354,18 +391,29 @@ public static class DecideNextHandler
                         .ToArray();
                 }
             }
-            var prompt = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                steps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
-                ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
-                // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
-                others: new OtherAgents(agent.Role,
-                    RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
-                    trigger.Id, loaded.OnTrigger),
-                // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
-                mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
-                skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
-                learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines);
-            if (atLimit) prompt.Add(new ChatMessage(ChatRole.System, StepLimitNote));
+            IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
+            {
+                var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
+                    promptSteps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
+                    ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
+                    // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
+                    others: new OtherAgents(agent.Role,
+                        RoomMates.From(agent, loaded.RoomAgents, catalog.All.Select(t => t.Name).ToList(), catalog.AlwaysOffered),
+                        trigger.Id, loaded.OnTrigger),
+                    // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
+                    mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
+                    skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
+                    learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
+                    scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge);
+                if (atLimit)
+                {
+                    var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
+                    built.Add(new ChatMessage(ChatRole.System, limitNote));
+                }
+                return built;
+            }
+
+            var prompt = BuildPromptFor(steps);
             var declarations = offered.Select(Declaration).ToList();
 
             // A person pressed Stop: no model call, and no summary either. Read here, once the prompt is ready, so a Stop pressed while it
@@ -379,14 +427,38 @@ public static class DecideNextHandler
                 return;
             }
 
-            // Too close to the window: summarise first. Two estimates, and either one is enough. The last call's count
-            // plus what was added since is exact about tokens, but only for the prompt that call sent: when the audience
-            // changes and its summary stops applying, far more goes out than was counted. The size of what will be sent
-            // now is always about this prompt. Taking whichever is larger errs towards compacting.
+            // Too close to the window: prune stale old tool outputs first without an LLM call, then check whether full
+            // LLM conversation compaction is still needed.
+            var promptTokens = CompactionInput.Tokens(prompt);
             var added = lastInput is null ? null : CompactionInput.AddedSince(woven, agent.Id);
+            var effectiveLastInput = lastInput;
+            if (CompactionPolicy.ShouldPrune(lastInput, added ?? 0, promptTokens, window, compaction))
+            {
+                var pruned = ToolOutputPruner.Prune(steps, compaction.PruneKeepRecentSteps, compaction.PruneMinOutputChars);
+                if (pruned.PrunedCalls > 0)
+                {
+                    prompt = BuildPromptFor(pruned.Steps);
+                    promptTokens = CompactionInput.Tokens(prompt);
+                    if (added is not null)
+                    {
+                        var stepMap = new Dictionary<TurnStepRecord, TurnStepRecord>(ReferenceEqualityComparer.Instance);
+                        for (var i = 0; i < steps.Count; i++)
+                            stepMap[steps[i]] = pruned.Steps[i];
+                        var prunedWoven = woven.Select(e => e.Step is { } s && stepMap.TryGetValue(s, out var ps) ? new PromptEntry(null, ps) : e).ToList();
+                        var prunedAdded = CompactionInput.AddedSince(prunedWoven, agent.Id) ?? 0;
+                        var savedInAdded = Math.Max(0, added.Value - prunedAdded);
+                        var savedTotal = pruned.SavedChars / 4;
+                        var savedBeforeAnchor = Math.Max(0, savedTotal - savedInAdded);
+                        added = prunedAdded;
+                        if (effectiveLastInput is { } prevInput)
+                            effectiveLastInput = Math.Max(0, prevInput - savedBeforeAnchor);
+                    }
+                }
+            }
+
             var compactFirst = !cmd.Compacted && (
-                CompactionPolicy.ShouldCompact(null, CompactionInput.Tokens(prompt), window, compaction.Threshold)
-                || (added is { } since && CompactionPolicy.ShouldCompact(lastInput, since, window, compaction.Threshold)));
+                CompactionPolicy.ShouldCompact(null, promptTokens, window, compaction.Threshold)
+                || (added is { } since && CompactionPolicy.ShouldCompact(effectiveLastInput, since, window, compaction.Threshold)));
             if (!compactFirst)
             {
                 UsageDetails? reported;
@@ -541,10 +613,11 @@ public static class DecideNextHandler
 
         if (atLimit && reply is null)
         {
-            // A hard stop: the step past the limit gave no answer, and there is never another step. A listening turn here has used
-            // tools, so it fails as a named one does rather than passing in silence.
-            var reason = $"step limit: no answer after {settings.MaxSteps} tool steps";
-            failureMessage = TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
+            // A hard stop: the step past the limit (or doom-loop circuit breaker) gave no answer, and there is never another step.
+            var reason = doomBreak?.FailureReason ?? guardHit?.FailureReason ?? $"step limit: no answer after {settings.MaxSteps} tool steps";
+            failureMessage = doomBreak is not null
+                ? TurnNotices.FailureMessage(agent.DisplayName)
+                : guardHit?.UserMessage ?? TurnNotices.StepLimitMessage(agent.DisplayName, settings.MaxSteps);
             logger.LogWarning("Turn {TurnId} failed: {Reason}", ctx.Turn, reason);
             await FailAsync(reason, new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, null, [], usage, now,
                 UnpostedText: unposted));

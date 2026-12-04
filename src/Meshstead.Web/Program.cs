@@ -132,6 +132,13 @@ builder.Services.AddSingleton(_ =>
         MaxInputChars = s.GetValue("MaxInputChars", defaults.MaxInputChars),
         Provider = s.GetValue<string?>("Provider"),
         Model = s.GetValue<string?>("Model"),
+        PruneOldToolOutputs = s.GetValue("PruneOldToolOutputs", defaults.PruneOldToolOutputs),
+        PruneThreshold = s.GetValue("PruneThreshold", defaults.PruneThreshold),
+        PruneKeepRecentSteps = s.GetValue("PruneKeepRecentSteps", defaults.PruneKeepRecentSteps),
+        PruneMinOutputChars = s.GetValue("PruneMinOutputChars", defaults.PruneMinOutputChars),
+        EnableMcpToolFolding = s.GetValue("EnableMcpToolFolding", defaults.EnableMcpToolFolding),
+        McpFoldMinTools = s.GetValue("McpFoldMinTools", defaults.McpFoldMinTools),
+        McpFoldContextShare = s.GetValue("McpFoldContextShare", defaults.McpFoldContextShare),
     };
 });
 // What overflow errors taught about models' windows; kept until restart.
