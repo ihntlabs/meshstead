@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Artifacts;
+using Meshstead.Boards;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Sandbox.Protocol;
@@ -102,18 +103,46 @@ public static class OpenPreviewEndpoint
         }
 
         var agent = request.Agent?.Trim();
-        if (string.IsNullOrWhiteSpace(agent) || !room!.Agents.Contains(agent, StringComparer.Ordinal))
+        if (string.IsNullOrWhiteSpace(agent))
             return (Refusals.NotFound(), null);
 
-        var workspace = room.Kind == RoomKind.Private
-            ? Workspaces.TryOfPrivateRoom(room.People, [agent])
-            : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+        Workspace? workspace;
+        if (room!.Agents.Contains(agent, StringComparer.Ordinal))
+        {
+            workspace = room.Kind == RoomKind.Private
+                ? Workspaces.TryOfPrivateRoom(room.People, [agent])
+                : new Workspace(WorkspaceKey.ForRoom(room.Id, agent), Scope.Room(new RoomId(room.Id)));
+        }
+        else
+        {
+            workspace = await TryResolveCardWorkspaceAsync(threadId, agent, caller.OrgId, session, ct);
+        }
         if (workspace is null) return (Refusals.NotFound(), null);
 
         var org = await snapshots.GetAsync(new OrgId(thread!.OrgId), ct);
         return Workspaces.ViewerMayRead(workspace, new PersonId(caller.Id), org)
             ? (WolverineContinue.NoProblems, new ResolvedPreview(room.Id, workspace))
             : (Refusals.NotFound(), null);
+    }
+
+    internal static async Task<Workspace?> TryResolveCardWorkspaceAsync(
+        Guid threadId,
+        string agent,
+        Guid orgId,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        var card = await session.Query<WorkCard>()
+            .FirstOrDefaultAsync(c => c.LinkedThreadId == threadId && c.OrgId == orgId, ct);
+        if (card is null || !WorkspaceKey.IsValid(card.WorkspaceKey))
+            return null;
+        if (!string.Equals(WorkspaceKey.AgentOf(card.WorkspaceKey), agent, StringComparison.Ordinal))
+            return null;
+        if (WorkspaceKey.RoomOf(card.WorkspaceKey) is { } roomId)
+            return new Workspace(card.WorkspaceKey!, Scope.Room(new RoomId(roomId)));
+        if (WorkspaceKey.PersonOf(card.WorkspaceKey) is { } personId)
+            return new Workspace(card.WorkspaceKey!, Scope.Person(new PersonId(personId)));
+        return null;
     }
 
     [WolverinePost("/api/threads/{threadId}/preview")]

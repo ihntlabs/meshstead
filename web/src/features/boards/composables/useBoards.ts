@@ -168,8 +168,8 @@ export function useBoards(routeBoardId?: Ref<string | undefined>) {
   })
 
   const commentCardMutation = useMutation({
-    mutationFn: ({ boardId, cardId, body }: { boardId: string; cardId: string; body: string }) =>
-      commentCard(boardId, cardId, body),
+    mutationFn: ({ boardId, cardId, body, notifyAssignee = true }: { boardId: string; cardId: string; body: string; notifyAssignee?: boolean }) =>
+      commentCard(boardId, cardId, body, notifyAssignee),
     onSuccess: refreshAll,
   })
 

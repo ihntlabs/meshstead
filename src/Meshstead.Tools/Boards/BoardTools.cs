@@ -5,6 +5,7 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Messages;
+using Meshstead.Subagents;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine;
 
@@ -56,7 +57,7 @@ internal static class BoardToolSupport
         if (!board.AutoDispatch)
             return;
 
-        if ((card.Column == CardColumn.Ready && card.Assignee?.Kind == AssigneeKind.Agent)
+        if ((card.Column == CardColumn.Ready && (card.Assignee?.Kind == AssigneeKind.Agent || !string.IsNullOrWhiteSpace(board.CoordinatorAgentId)))
             || (card.Column == CardColumn.InReview && !string.IsNullOrWhiteSpace(board.ReviewerAgentId)))
         {
             await bus.PublishAsync(new DispatchCard(card.Id, board.Id, ctx.Speaker.Value, Manual: false));
@@ -550,6 +551,21 @@ public sealed class CardMoveTool : ITool
         var session = services.GetRequiredService<IDocumentSession>();
         var board = (await session.LoadAsync<WorkBoard>(cardRes.Value!.BoardId, ct))!;
         var vis = BoardToolSupport.VisibilityFor(board);
+
+        if (column is CardColumn.InReview or CardColumn.Done)
+        {
+            var activeSubagents = await session.Query<SubagentRun>()
+                .CountAsync(r => r.BoardCardId == cardRes.Value.Id
+                    && (r.Status == SubagentStatus.Queued
+                        || r.Status == SubagentStatus.Running
+                        || r.Status == SubagentStatus.WaitingOnChild), ct);
+            if (activeSubagents > 0)
+            {
+                return ToolResult.Fail(
+                    $"Cannot move card #{cardRes.Value.Number} to {column} while {activeSubagents} delegated subagent task(s) are still running for this card. Wait for their completion results to arrive in this thread first.",
+                    vis);
+            }
+        }
 
         var actor = await BoardToolSupport.ActorAsync(ctx, services, ct);
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();

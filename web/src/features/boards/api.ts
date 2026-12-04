@@ -37,8 +37,8 @@ export const moveCard = (boardId: string, cardId: string, input: MoveCardInput) 
 export const assignCard = (boardId: string, cardId: string, input: AssignCardInput) =>
   api<WorkCard>(`${cardUrl(boardId, cardId)}/assignee`, { method: 'PUT', body: input })
 
-export const commentCard = (boardId: string, cardId: string, body: string) =>
-  api<WorkCard>(`${cardUrl(boardId, cardId)}/comments`, { method: 'POST', body: { body } })
+export const commentCard = (boardId: string, cardId: string, body: string, notifyAssignee = true) =>
+  api<WorkCard>(`${cardUrl(boardId, cardId)}/comments`, { method: 'POST', body: { body, notifyAssignee } })
 
 export const deleteCard = (boardId: string, cardId: string) => api(cardUrl(boardId, cardId), { method: 'DELETE' })
 

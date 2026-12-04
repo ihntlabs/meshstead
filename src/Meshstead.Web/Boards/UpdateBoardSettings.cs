@@ -3,6 +3,7 @@ using Meshstead.Agents;
 using Meshstead.Boards;
 using Meshstead.Messages;
 using Meshstead.Orgs;
+using Meshstead.Rooms;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
@@ -15,7 +16,8 @@ public sealed record UpdateBoardSettings(
     string? CoordinatorAgentId = null,
     int MaxConcurrentDispatches = 2,
     int MaxHandoffsPerCard = 6,
-    bool DenyAndCarryOn = false);
+    bool DenyAndCarryOn = false,
+    Guid? WorkflowRoomId = null);
 
 public static class UpdateBoardSettingsEndpoint
 {
@@ -30,6 +32,7 @@ public static class UpdateBoardSettingsEndpoint
     public static async Task<ProblemDetails> ValidateAsync(
         UpdateBoardSettings? cmd,
         [NotBody] WorkBoard board,
+        [NotBody] Person caller,
         IQuerySession session,
         TimeProvider clock,
         CancellationToken ct)
@@ -51,6 +54,16 @@ public static class UpdateBoardSettingsEndpoint
                 return Refusals.BadRequest("Selected coordinator agent was not found.");
         }
 
+        if (cmd.WorkflowRoomId is { } wfRoomId)
+        {
+            var wfRoom = await session.LoadAsync<Room>(wfRoomId, ct);
+            if (wfRoom is null || wfRoom.OrgId != board.OrgId || wfRoom.Kind != RoomKind.Shared
+                || wfRoom.Gone || wfRoom.Archived || !wfRoom.People.Contains(caller.Id))
+            {
+                return Refusals.BadRequest("Selected workflow room was not found.");
+            }
+        }
+
         var err = BoardStore.ApplySettings(
             board,
             cmd.AutoDispatch,
@@ -59,7 +72,8 @@ public static class UpdateBoardSettingsEndpoint
             cmd.MaxConcurrentDispatches,
             cmd.MaxHandoffsPerCard,
             cmd.DenyAndCarryOn,
-            clock.GetUtcNow());
+            clock.GetUtcNow(),
+            cmd.WorkflowRoomId);
         return err is null ? WolverineContinue.NoProblems : Refusals.BadRequest(err);
     }
 

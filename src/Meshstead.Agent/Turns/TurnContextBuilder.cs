@@ -33,18 +33,18 @@ public static class TurnContextBuilder
         IReadOnlyList<Initiator>? initiatedBy = null)
     {
         Guid speakerId;
-        Initiator author;
+        IReadOnlyList<Initiator> defaultInitiators;
         var privateJobOnly = false;
         switch (trigger)
         {
             case { AuthorKind: AuthorKind.Person } when Guid.TryParse(trigger.AuthorId, out speakerId):
-                author = trigger.BoardCardId is { } boardCardId
-                    ? Initiators.BoardCard(boardCardId)
-                    : Initiators.Person(new PersonId(speakerId));
+                defaultInitiators = trigger.BoardCardId is { } boardCardId
+                    ? [Initiators.BoardCard(boardCardId)]
+                    : [Initiators.Person(new PersonId(speakerId))];
                 break;
             case { AuthorKind: AuthorKind.Job, Job: { Part: JobPart.Trigger } job } when Guid.TryParse(trigger.AuthorId, out var jobId):
                 speakerId = job.ActsFor;
-                author = Initiators.Job(jobId);
+                defaultInitiators = [Initiators.Job(jobId)];
                 if (job.SharedRoom)
                 {
                     if (room.Kind != RoomKind.Shared)
@@ -59,11 +59,13 @@ public static class TurnContextBuilder
                 break;
             case { AuthorKind: AuthorKind.Process, Process: { } proc }:
                 speakerId = proc.ActsFor;
-                author = Initiators.Process(proc.ProcessId);
+                defaultInitiators = [Initiators.Process(proc.ProcessId)];
                 break;
             case { AuthorKind: AuthorKind.Subagent, Subagent: { } sub }:
                 speakerId = sub.ActsFor;
-                author = Initiators.Subagent(sub.RunId);
+                defaultInitiators = trigger.BoardCardId is { } subCardId
+                    ? [Initiators.Subagent(sub.RunId), Initiators.BoardCard(subCardId)]
+                    : [Initiators.Subagent(sub.RunId)];
                 break;
             default:
                 throw new InvalidOperationException(NotATrigger);
@@ -86,7 +88,7 @@ public static class TurnContextBuilder
             room.People.Where(p => Pins(pinned, p)).Where(p => !privateJobOnly || p == speakerId).Select(p => new PersonId(p)).ToHashSet(),
             agent,
             ActingAgent: null,
-            InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : [author],
+            InitiatedBy: initiatedBy is { Count: > 0 } stored ? stored : defaultInitiators,
             TurnIds.ForTrigger(trigger.Id, agent.Value));
     }
 }

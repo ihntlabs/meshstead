@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { ExternalLink, Play, Plus, Trash2 } from '@lucide/vue'
+import { ExternalLink, Globe, Monitor, Play, Plus, Trash2 } from '@lucide/vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { RouterLink } from 'vue-router'
+import { listThreadPreviews, openPreview } from '@/features/chat/api'
+import type { PreviewPartData } from '@/features/chat/types'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -32,7 +34,7 @@ interface Emits {
   update: [cardId: string, payload: UpdateCardInput]
   move: [cardId: string, payload: MoveCardInput]
   assign: [cardId: string, payload: AssignCardInput]
-  comment: [cardId: string, body: string]
+  comment: [cardId: string, body: string, notifyAssignee: boolean]
   dispatch: [cardId: string]
   delete: [cardId: string]
 }
@@ -43,13 +45,17 @@ const emit = defineEmits<Emits>()
 const canDispatch = computed(() => {
   const c = props.card
   if (!c) return false
-  return c.column !== 'Done' && c.assignee?.kind === 'Agent' && !(c.dispatchStatus === 'Running' && c.activeDispatchTurnId)
+  return c.column !== 'Done'
+    && c.assignee?.kind === 'Agent'
+    && c.dispatchStatus !== 'WaitingSubagents'
+    && !(c.dispatchStatus === 'Running' && c.activeDispatchTurnId)
 })
 
 const dispatchStatusLabel: Record<string, string> = {
   Queued: 'Queued',
   Running: 'Running',
   WaitingApproval: 'Waiting approval',
+  WaitingSubagents: 'Waiting on subagents',
   Failed: 'Failed',
 }
 
@@ -63,12 +69,25 @@ const selectedAssignee = shallowRef('')
 const criteria = ref<AcceptanceCriterionInput[]>([])
 const newCriterionText = shallowRef('')
 const commentBody = shallowRef('')
+const notifyAssignee = shallowRef(true)
 const activeTab = shallowRef<'comments' | 'audit'>('comments')
+const threadPreviews = ref<PreviewPartData[]>([])
+const openingPreviewKey = shallowRef<string | null>(null)
+
+const pinnedWorkspaceAgent = computed(() => {
+  const key = props.card?.workspaceKey
+  if (!key) return null
+  const idx = key.lastIndexOf('-')
+  return idx >= 0 && idx < key.length - 1 ? key.slice(idx + 1) : key
+})
 
 watch(
   () => props.card,
   (card) => {
-    if (!card) return
+    if (!card) {
+      threadPreviews.value = []
+      return
+    }
     title.value = card.title
     description.value = card.description
     priority.value = card.priority
@@ -79,9 +98,54 @@ watch(
     criteria.value = card.acceptanceCriteria.map((c) => ({ id: c.id, text: c.text, checked: c.checked }))
     newCriterionText.value = ''
     commentBody.value = ''
+    notifyAssignee.value = card.column !== 'Done' && card.assignee?.kind === 'Agent'
+    if (card.linkedThreadId) {
+      void loadCardPreviews(card.linkedThreadId)
+    } else {
+      threadPreviews.value = []
+    }
   },
   { immediate: true },
 )
+
+async function loadCardPreviews(threadId: string) {
+  try {
+    const parts = await listThreadPreviews(threadId)
+    if (props.card?.linkedThreadId !== threadId) return
+    const deduped = new Map<string, PreviewPartData>()
+    for (const item of parts) {
+      const data = item.part?.data as Partial<PreviewPartData> | undefined
+      if (!data || typeof data.port !== 'number' || typeof data.path !== 'string' || typeof data.agent !== 'string') continue
+      deduped.set(`${data.port}:${data.path}`, {
+        agent: data.agent,
+        port: data.port,
+        path: data.path,
+        title: typeof data.title === 'string' && data.title ? data.title : `Port ${data.port}`,
+      })
+    }
+    threadPreviews.value = [...deduped.values()]
+  } catch {
+    threadPreviews.value = []
+  }
+}
+
+async function launchPreview(preview: PreviewPartData) {
+  if (!props.card?.linkedThreadId) return
+  const key = `${preview.port}:${preview.path}`
+  openingPreviewKey.value = key
+  try {
+    const res = await openPreview(props.card.linkedThreadId, {
+      agent: preview.agent,
+      port: preview.port,
+      path: preview.path,
+    })
+    window.open(res.url, '_blank', 'noopener')
+  } catch {
+    // Preview server may be stopped; ignore gracefully
+  } finally {
+    openingPreviewKey.value = null
+  }
+}
 
 function saveDetails() {
   if (!props.card || !title.value.trim()) return
@@ -141,7 +205,7 @@ function onAssigneeChange() {
 
 function submitComment() {
   if (!props.card || !commentBody.value.trim()) return
-  emit('comment', props.card.id, commentBody.value.trim())
+  emit('comment', props.card.id, commentBody.value.trim(), notifyAssignee.value)
   commentBody.value = ''
 }
 </script>
@@ -172,9 +236,27 @@ function submitComment() {
             >
               {{ dispatchStatusLabel[card.dispatchStatus] ?? card.dispatchStatus }}
             </Badge>
+            <Badge v-if="pinnedWorkspaceAgent" variant="outline" class="font-mono text-[0.6875rem]">
+              Workspace: {{ pinnedWorkspaceAgent }}
+            </Badge>
             <span v-if="card.lastDispatchSummary" class="text-muted-foreground">{{ card.lastDispatchSummary }}</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              v-for="preview in threadPreviews"
+              :key="`${preview.port}:${preview.path}`"
+              type="button"
+              size="sm"
+              variant="outline"
+              class="h-7 px-2.5 text-xs"
+              data-card-preview-button
+              :disabled="openingPreviewKey === `${preview.port}:${preview.path}`"
+              @click="launchPreview(preview)"
+            >
+              <Monitor v-if="preview.port === 6080" class="mr-1 size-3.5" />
+              <Globe v-else class="mr-1 size-3.5" />
+              {{ preview.port === 6080 ? 'Desktop Screen' : `${preview.title} :${preview.port}` }}
+            </Button>
             <RouterLink
               v-if="card.linkedRoomId && card.linkedThreadId"
               :to="`/rooms/${card.linkedRoomId}/threads/${card.linkedThreadId}`"
@@ -303,7 +385,20 @@ function submitComment() {
 
             <form class="flex flex-col gap-2" @submit.prevent="submitComment">
               <Textarea v-model="commentBody" data-comment-input rows="2" placeholder="Add a comment, review note, or QA result..." />
-              <div class="flex justify-end">
+              <div class="flex items-center justify-between gap-2">
+                <label
+                  v-if="card.column !== 'Done' && card.assignee?.kind === 'Agent'"
+                  class="flex items-center gap-2 text-xs text-muted-foreground"
+                >
+                  <input
+                    v-model="notifyAssignee"
+                    type="checkbox"
+                    data-comment-notify
+                    class="size-3.5 rounded border-input accent-primary"
+                  />
+                  Notify assignee ({{ card.assignee.displayName }})
+                </label>
+                <span v-else />
                 <Button type="submit" size="sm" data-comment-submit :disabled="busy || !commentBody.trim()">Post comment</Button>
               </div>
             </form>

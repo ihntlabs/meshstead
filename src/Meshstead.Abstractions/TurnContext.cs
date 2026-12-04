@@ -17,4 +17,5 @@ public sealed record TurnContext(
     AgentId Agent,
     AgentId? ActingAgent,
     IReadOnlyList<Initiator> InitiatedBy,
-    TurnId Turn);
+    TurnId Turn,
+    string? WorkspaceKeyOverride = null);

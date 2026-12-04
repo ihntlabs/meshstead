@@ -4,7 +4,7 @@ export type CardPriority = 'Low' | 'Medium' | 'High' | 'Urgent'
 
 export type AssigneeKind = 'Agent' | 'Person'
 
-export type CardDispatchStatus = 'Idle' | 'Queued' | 'Running' | 'WaitingApproval' | 'Failed'
+export type CardDispatchStatus = 'Idle' | 'Queued' | 'Running' | 'WaitingApproval' | 'Failed' | 'WaitingSubagents'
 
 export type BoardWorkflowSettings = {
   autoDispatch: boolean
@@ -13,6 +13,7 @@ export type BoardWorkflowSettings = {
   maxConcurrentDispatches: number
   maxHandoffsPerCard: number
   denyAndCarryOn: boolean
+  workflowRoomId: string | null
 }
 
 export type UpdateBoardSettingsInput = BoardWorkflowSettings
@@ -74,6 +75,7 @@ export type WorkCard = {
   blockedReason: string | null
   linkedRoomId: string | null
   linkedThreadId: string | null
+  workspaceKey?: string | null
   dispatchStatus: CardDispatchStatus
   activeDispatchTurnId: string | null
   lastDispatchSummary: string | null

@@ -30,7 +30,7 @@ public static class DispatchCardEndpoint
         var card = loaded.Card;
         if (card.Column == CardColumn.Done)
             return Refusals.Conflict("Cannot dispatch a card that is already Done.");
-        if (card.Assignee is not { Kind: AssigneeKind.Agent })
+        if (card.Assignee is not { Kind: AssigneeKind.Agent } && string.IsNullOrWhiteSpace(loaded.Board.CoordinatorAgentId))
             return Refusals.BadRequest("Assign the card to an agent before dispatching.");
         if (card.DispatchStatus == CardDispatchStatus.Running && card.ActiveDispatchTurnId is not null)
             return Refusals.Conflict("This card is already running.");
@@ -46,8 +46,9 @@ public static class DispatchCardEndpoint
         TimeProvider clock)
     {
         var card = loaded.Card;
+        var targetName = card.Assignee?.DisplayName ?? loaded.Board.CoordinatorAgentId ?? "agent";
         card.DispatchStatus = CardDispatchStatus.Queued;
-        card.LastDispatchSummary = $"Queued for {card.Assignee!.DisplayName}";
+        card.LastDispatchSummary = $"Queued for {targetName}";
         card.UpdatedAt = clock.GetUtcNow();
 
         var cascade = new OutgoingMessages

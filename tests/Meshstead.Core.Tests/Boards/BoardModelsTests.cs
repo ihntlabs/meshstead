@@ -111,4 +111,46 @@ public class BoardModelsTests
         board.DenyAndCarryOn.ShouldBeTrue();
         board.UpdatedAt.ShouldBe(now);
     }
+
+    [Fact]
+    public void workspace_override_respects_room_and_single_person_boundaries()
+    {
+        var org = new OrgId(Guid.NewGuid());
+        var room = new RoomId(Guid.NewGuid());
+        var otherRoom = new RoomId(Guid.NewGuid());
+        var thread = new ThreadId(Guid.NewGuid());
+        var jeff = new PersonId(Guid.NewGuid());
+        var amanda = new PersonId(Guid.NewGuid());
+        var turn = new TurnId(Guid.NewGuid());
+
+        var billRoomKey = Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value, "bill");
+        var otherRoomKey = Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(otherRoom.Value, "bill");
+        var jeffPersonKey = Meshstead.Sandbox.Protocol.WorkspaceKey.ForPerson(jeff.Value, "bill");
+        var amandaPersonKey = Meshstead.Sandbox.Protocol.WorkspaceKey.ForPerson(amanda.Value, "bill");
+
+        Meshstead.Sandbox.Protocol.WorkspaceKey.PersonOf(jeffPersonKey).ShouldBe(jeff.Value);
+        Meshstead.Sandbox.Protocol.WorkspaceKey.PersonOf(billRoomKey).ShouldBeNull();
+
+        // Shared room override allowed when room matches
+        var sharedCtx = new TurnContext(org, room, thread, jeff, new HashSet<PersonId> { jeff, amanda },
+            new AgentId("scout"), null, [Initiators.Person(jeff)], turn, billRoomKey);
+        Meshstead.Tools.Workspaces.For(sharedCtx).Key.ShouldBe(billRoomKey);
+
+        // Cross-room override rejected -> falls back to scout's room workspace
+        var crossRoomCtx = sharedCtx with { WorkspaceKeyOverride = otherRoomKey };
+        Meshstead.Tools.Workspaces.For(crossRoomCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value, "scout"));
+
+        // Single-person private override allowed when speaker matches
+        var privateCtx = new TurnContext(org, room, thread, jeff, new HashSet<PersonId> { jeff },
+            new AgentId("scout"), null, [Initiators.Person(jeff)], turn, jeffPersonKey);
+        Meshstead.Tools.Workspaces.For(privateCtx).Key.ShouldBe(jeffPersonKey);
+
+        // Another person's private workspace rejected
+        var otherPersonCtx = privateCtx with { WorkspaceKeyOverride = amandaPersonKey };
+        Meshstead.Tools.Workspaces.For(otherPersonCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForPerson(jeff.Value, "scout"));
+
+        // Multi-person audience cannot mount a personal workspace override
+        var multiAudienceCtx = sharedCtx with { WorkspaceKeyOverride = jeffPersonKey };
+        Meshstead.Tools.Workspaces.For(multiAudienceCtx).Key.ShouldBe(Meshstead.Sandbox.Protocol.WorkspaceKey.ForRoom(room.Value, "scout"));
+    }
 }

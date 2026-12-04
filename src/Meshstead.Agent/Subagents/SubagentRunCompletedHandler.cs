@@ -156,6 +156,7 @@ public static class SubagentRunCompletedHandler
             run.SpeakerId);
 
         var text = FormatSubagentBody(run);
+        var boardCardId = run.BoardCardId ?? Initiators.BoardCardOf(run.InitiatedBy);
 
         stream.AppendOne(new MessagePosted(
             messageId,
@@ -169,7 +170,8 @@ public static class SubagentRunCompletedHandler
             now,
             TurnId: null,
             OffRecord: thread.OffRecord,
-            Subagent: post));
+            Subagent: post,
+            BoardCardId: boardCardId));
 
         var turnId = TurnIds.ForTrigger(messageId, run.ParentAgentId).Value;
         stream.AppendOne(new TurnQueued(turnId, run.ParentAgentId, messageId, TurnMode.Required));
@@ -180,13 +182,16 @@ public static class SubagentRunCompletedHandler
         logger.LogInformation("Subagent run {RunId} ({Status}, {Steps} steps) injected completion into thread {ThreadId}.",
             run.Id, run.Status, run.Step, run.ParentThreadId);
 
-        return
-        [
+        var outgoing = new OutgoingMessages
+        {
             new BroadcastMessage(messageId, run.ParentThreadId),
             new RunTurn(run.ParentThreadId, messageId, run.ParentAgentId, TurnMode.Required, NamedPlainly: false),
             new SettleCheckpoint(run.ParentThreadId, run.Id),
             new ThreadActivityChangedNotice(run.ParentThreadId, room.Id),
-        ];
+        };
+        if (boardCardId is { } cid)
+            outgoing.Add(new CardSubagentCompleted(cid, run.Id, turnId));
+        return outgoing;
     }
 
     public static string FormatSubagentBody(SubagentRun run)

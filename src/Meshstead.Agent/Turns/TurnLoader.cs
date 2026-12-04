@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Boards;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -83,6 +84,12 @@ public static class TurnLoader
         }
         if (ctx.Turn.Value != turnId)
             throw new TurnCannotRunException("The turn does not belong to its trigger.");
+        if (Initiators.BoardCardOf(ctx.InitiatedBy) is { } cardId)
+        {
+            var card = await q.LoadAsync<WorkCard>(cardId, ct);
+            if (!string.IsNullOrWhiteSpace(card?.WorkspaceKey))
+                ctx = ctx with { WorkspaceKeyOverride = card.WorkspaceKey };
+        }
         // The org's switch stops a job's turn at its next step, as an archived room stops any turn. Asked of every job initiator
         // (Initiators.ByJob), a malformed one included, so no initiator a job wrote can carry its turn past the switch.
         var organization = await q.LoadAsync<Organization>(room.OrgId, ct);

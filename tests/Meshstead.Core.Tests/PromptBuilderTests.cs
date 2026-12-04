@@ -2031,4 +2031,40 @@ public class PromptBuilderTests
         Tail(PromptBuilder.Build(JobTurn("not-a-job-id"), Jules, OwnerNames, [trigger], now: Noon)).ShouldEndWith("\n\n" + ScheduledNote, Case.Sensitive);
         Tail(PromptBuilder.Build(JobTurn(WeeklyJob.ToString()), Jules, OwnerNames, [trigger], now: Noon)).ShouldEndWith("\n\n" + ScheduledNote, Case.Sensitive);
     }
+
+    [Fact]
+    public void background_memories_precede_conversation_history_and_board_card_adds_tail_focus()
+    {
+        var cardId = Guid.NewGuid();
+        var cardCtx = new TurnContext(
+            new OrgId(Guid.NewGuid()), G, T, Jeff, new HashSet<PersonId> { Jeff }, new AgentId("jules"), null,
+            [Initiators.BoardCard(cardId)], new TurnId(Guid.NewGuid()));
+        var history = new List<MessageRecord> { Msg(AuthorKind.Person, Jeff.Value.ToString(), "Kanban Card Dispatched — #2") };
+
+        var prompt = PromptBuilder.Build(
+            cardCtx,
+            Jules,
+            Names,
+            history,
+            memories: ["Pinned memory"],
+            learned: ["Jeff wanted a Vite app earlier"],
+            cards: [("Jeff", ["Lives in US"])],
+            now: Noon);
+
+        var regularPrompt = PromptBuilder.Build(Ctx(Jeff, Jeff), Jules, Names, history, now: Noon);
+        prompt[0].Text.ShouldBe(regularPrompt[0].Text);
+
+        var memIdx = prompt.ToList().FindIndex(m => m.Text.Contains("Pinned memory"));
+        var learnedIdx = prompt.ToList().FindIndex(m => m.Text.Contains("Jeff wanted a Vite app earlier"));
+        var cardsIdx = prompt.ToList().FindIndex(m => m.Text.Contains("About the people here"));
+        var msgIdx = prompt.ToList().FindIndex(m => m.Text.Contains("Kanban Card Dispatched"));
+
+        memIdx.ShouldBeGreaterThan(0);
+        learnedIdx.ShouldBeGreaterThan(memIdx);
+        cardsIdx.ShouldBeGreaterThan(learnedIdx);
+        msgIdx.ShouldBeGreaterThan(cardsIdx);
+
+        Tail(prompt).ShouldContain("## Kanban card turn");
+        Tail(regularPrompt).ShouldNotContain("## Kanban card turn");
+    }
 }

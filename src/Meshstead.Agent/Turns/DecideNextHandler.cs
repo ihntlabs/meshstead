@@ -179,7 +179,10 @@ public static class DecideNextHandler
         var autoWorkspaceTools = agent.Tools.Any(PlatformPrompt.WorkspaceTools.Contains)
             ? new[] { "browser" }
             : Array.Empty<string>();
-        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. gated ? new[] { JobTools.Check } : []]),
+        var autoBoardTools = Initiators.BoardCardOf(ctx.InitiatedBy) is not null
+            ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign" }
+            : Array.Empty<string>();
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name) && (loaded.SearchReady || t.Name != SearchSetting.ToolName))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
@@ -426,7 +429,7 @@ public static class DecideNextHandler
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                    promptSteps, toolsOffered: ticked.Count > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
+                    promptSteps, toolsOffered: ticked.Count > 0 || autoBoardTools.Length > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                     ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
                     // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
                     others: new OtherAgents(agent.Role,

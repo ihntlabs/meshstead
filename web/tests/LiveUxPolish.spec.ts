@@ -263,6 +263,7 @@ describe('Wave 4 Live UX Polish', () => {
               autoDispatch: true,
               reviewerAgentId: null,
               coordinatorAgentId: null,
+              workflowRoomId: null,
               maxConcurrentDispatches: 2,
               maxHandoffsPerCard: 6,
               denyAndCarryOn: false,
