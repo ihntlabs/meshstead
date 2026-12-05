@@ -44,7 +44,14 @@ public static class SendChannelDeliveryHandler
 
         var delivery = await deliveryTask;
         var account = await accountTask;
-        if (delivery is null || account is null || !account.DeliveryEnabled
+        var now = clock.GetUtcNow();
+        var isActiveInbound = account is not null
+            && delivery is not null
+            && account.LastInboundThreadId == delivery.ThreadId
+            && account.LastInboundAt is { } lastInbound
+            && now - lastInbound <= ChannelAccount.ActiveConversationWindow;
+
+        if (delivery is null || account is null || (!account.DeliveryEnabled && !isActiveInbound)
             || account.PersonId != delivery.PersonId || account.OrgId != delivery.OrgId)
             return;
 
@@ -65,7 +72,6 @@ public static class SendChannelDeliveryHandler
         if (thread is null || thread.Closed || thread.RoomId != room.Id)
             return;
 
-        var now = clock.GetUtcNow();
         var orgSnapshot = await new MartenOrgSnapshotSource(session).GetAsync(new OrgId(delivery.OrgId), ct);
 
         MessageRecord? message = messageTask is not null ? await messageTask : null;

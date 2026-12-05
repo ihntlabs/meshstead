@@ -2,8 +2,8 @@
 
 ## State
 
-- **Live on APPSVR2:** Deploy 66 (`282a0a9c`, PR #285 — Kanban board workflow overhaul: workspace pinning, live subagent/comment coordination, coordinator triage, and board UI; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-dd29057e.dump`). Deploy 67 pending for Discord channel adapter (`Meshstead.Channels.Discord`). Test data on APPSVR2 is disposable.
-- **Merged on `dev`, live on APPSVR2:** PRs #247–#285 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul).
+- **Live on APPSVR2:** Deploy 67 (`82c286e2`, PR #286 — First-class Discord channel adapter `Meshstead.Channels.Discord` + Gateway worker + Admin/Settings UI; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-282a0a9c.dump`). Deploy 68 pending for active-channel delivery routing (suppressing duplicate Web Push & cross-channel pings during active channel chats). Test data on APPSVR2 is disposable.
+- **Merged on `dev`, live on APPSVR2:** PRs #247–#286 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul, Discord Channel).
 
 ## Product Direction & Architectural Principles
 
