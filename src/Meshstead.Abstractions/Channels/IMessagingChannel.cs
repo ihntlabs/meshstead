@@ -17,4 +17,7 @@ public interface IMessagingChannel : IDeliveryChannel
     Task SendDraftAsync(string secret, string externalSpaceId, int draftId, string text, string? externalThreadId, CancellationToken ct);
     Task<string?> CreateTopicAsync(string secret, string externalSpaceId, string title, CancellationToken ct);
     Task SetCommandsAsync(string secret, IReadOnlyList<ChannelCommand> commands, CancellationToken ct);
+
+    Task<Stream?> DownloadAttachmentAsync(string secret, ChannelInboundAttachment attachment, long maxBytes, CancellationToken ct) =>
+        Task.FromResult<Stream?>(null);
 }

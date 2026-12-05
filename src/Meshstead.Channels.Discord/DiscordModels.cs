@@ -13,6 +13,13 @@ public sealed record DiscordUser(
     [property: JsonPropertyName("discriminator")] string? Discriminator = null,
     [property: JsonPropertyName("bot")] bool Bot = false);
 
+public sealed record DiscordAttachment(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("filename")] string? Filename = null,
+    [property: JsonPropertyName("content_type")] string? ContentType = null,
+    [property: JsonPropertyName("size")] long? Size = null,
+    [property: JsonPropertyName("url")] string? Url = null);
+
 public sealed record DiscordMessage(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("channel_id")] string ChannelId,
@@ -20,7 +27,8 @@ public sealed record DiscordMessage(
     [property: JsonPropertyName("content")] string? Content = null,
     [property: JsonPropertyName("timestamp")] string? Timestamp = null,
     [property: JsonPropertyName("author")] DiscordUser? Author = null,
-    [property: JsonPropertyName("message_reference")] DiscordMessageReference? MessageReference = null);
+    [property: JsonPropertyName("message_reference")] DiscordMessageReference? MessageReference = null,
+    [property: JsonPropertyName("attachments")] IReadOnlyList<DiscordAttachment>? Attachments = null);
 
 public sealed record DiscordMessageReference(
     [property: JsonPropertyName("message_id")] string? MessageId = null);

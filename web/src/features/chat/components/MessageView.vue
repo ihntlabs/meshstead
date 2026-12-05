@@ -1,11 +1,15 @@
 <script setup lang="ts">
-import { FileText, Music, Share2 } from '@lucide/vue'
-import { computed, ref } from 'vue'
+import { FileText, Music, Share2, Square, Volume2 } from '@lucide/vue'
+import { computed, onBeforeUnmount, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { synthesizeSpeech } from '@/features/voice/voiceApi'
+import { ApiError } from '@/shared/api/client'
 import { renderMarkdown } from '@/shared/lib/markdown'
 import { clockTime } from '@/shared/lib/time'
 import { cn } from '@/shared/lib/utils'
 import AgentTag from '@/shared/ui/AgentTag.vue'
 import { Button } from '@/shared/ui/button'
+import { Spinner } from '@/shared/ui/spinner'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { attachmentUrl } from '../api'
 import type { ChatMessage, MessageAttachment } from '../types'
@@ -16,7 +20,7 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean }>()
 const emit = defineEmits<{ share: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
@@ -64,6 +68,70 @@ const isJob = computed(() => props.message.authorKind === 'Job')
 const isSystemPost = computed(() => props.message.authorKind === 'Job' || props.message.authorKind === 'Process' || props.message.authorKind === 'Subagent')
 /** The time alone: the day is on the line above the run (see groupTimeline). */
 const when = computed(() => clockTime(props.message.at))
+
+const canListen = computed(() => isAgent.value && hasText.value && !!props.ttsEnabled)
+const ttsLoading = ref(false)
+const ttsPlaying = ref(false)
+let activeAudio: HTMLAudioElement | null = null
+let activeAudioUrl: string | null = null
+let ttsAbort: AbortController | null = null
+let unmounted = false
+
+function stopPlayback() {
+  if (ttsAbort) {
+    ttsAbort.abort()
+    ttsAbort = null
+  }
+  if (activeAudio) {
+    activeAudio.pause()
+    activeAudio.src = ''
+    activeAudio = null
+  }
+  if (activeAudioUrl && typeof URL.revokeObjectURL === 'function') {
+    URL.revokeObjectURL(activeAudioUrl)
+    activeAudioUrl = null
+  }
+  ttsPlaying.value = false
+}
+
+async function toggleListen() {
+  if (ttsLoading.value) return
+  if (ttsPlaying.value) {
+    stopPlayback()
+    return
+  }
+
+  ttsLoading.value = true
+  const abort = new AbortController()
+  ttsAbort = abort
+  try {
+    const blob = await synthesizeSpeech(props.message.text, abort.signal)
+    if (unmounted || abort.signal.aborted) return
+    const url = URL.createObjectURL(blob)
+    activeAudioUrl = url
+    const audio = new Audio(url)
+    activeAudio = audio
+    audio.onended = () => stopPlayback()
+    audio.onerror = () => {
+      stopPlayback()
+      toast.error('Could not play synthesized audio.')
+    }
+    ttsPlaying.value = true
+    await audio.play()
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return
+    stopPlayback()
+    toast.error(err instanceof ApiError ? err.message : 'Could not synthesize speech.')
+  } finally {
+    if (ttsAbort === abort) ttsAbort = null
+    ttsLoading.value = false
+  }
+}
+
+onBeforeUnmount(() => {
+  unmounted = true
+  stopPlayback()
+})
 </script>
 
 <template>
@@ -143,8 +211,14 @@ const when = computed(() => clockTime(props.message.at))
         v-html="html"
       />
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <div v-if="canShare" class="px-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
-        <Button type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground" @click="emit('share', message.messageId)">
+      <div v-if="canShare || canListen" :class="cn('flex items-center gap-1 px-1 transition-opacity', (ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
+        <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="toggleListen">
+          <Spinner v-if="ttsLoading" class="size-3" />
+          <Square v-else-if="ttsPlaying" class="size-3 fill-current" />
+          <Volume2 v-else class="size-3" />
+          {{ ttsPlaying ? 'Stop' : 'Listen' }}
+        </Button>
+        <Button v-if="canShare" type="button" variant="ghost" size="sm" data-share-message class="h-6 px-2 text-xs text-muted-foreground" @click="emit('share', message.messageId)">
           <Share2 class="size-3" />
           Share to room
         </Button>

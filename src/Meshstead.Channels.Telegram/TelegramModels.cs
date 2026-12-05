@@ -19,6 +19,17 @@ public sealed record TelegramChat(
 public sealed record TelegramReplyMessage(
     [property: JsonPropertyName("message_id")] long MessageId);
 
+public sealed record TelegramVoice(
+    [property: JsonPropertyName("file_id")] string FileId,
+    [property: JsonPropertyName("mime_type")] string? MimeType = null,
+    [property: JsonPropertyName("file_size")] long? FileSize = null);
+
+public sealed record TelegramAudio(
+    [property: JsonPropertyName("file_id")] string FileId,
+    [property: JsonPropertyName("file_name")] string? FileName = null,
+    [property: JsonPropertyName("mime_type")] string? MimeType = null,
+    [property: JsonPropertyName("file_size")] long? FileSize = null);
+
 public sealed record TelegramMessage(
     [property: JsonPropertyName("message_id")] long MessageId,
     [property: JsonPropertyName("date")] long Date,
@@ -27,7 +38,9 @@ public sealed record TelegramMessage(
     [property: JsonPropertyName("text")] string? Text = null,
     [property: JsonPropertyName("caption")] string? Caption = null,
     [property: JsonPropertyName("reply_to_message")] TelegramReplyMessage? ReplyToMessage = null,
-    [property: JsonPropertyName("message_thread_id")] long? MessageThreadId = null);
+    [property: JsonPropertyName("message_thread_id")] long? MessageThreadId = null,
+    [property: JsonPropertyName("voice")] TelegramVoice? Voice = null,
+    [property: JsonPropertyName("audio")] TelegramAudio? Audio = null);
 
 public sealed record TelegramCallbackQuery(
     [property: JsonPropertyName("id")] string Id,

@@ -326,6 +326,77 @@ public sealed partial class TelegramBotApiClient(Func<HttpClient> clientFactory)
 
     private sealed record TelegramForumTopic([property: JsonPropertyName("message_thread_id")] long MessageThreadId);
 
+    private sealed record TelegramFileInfo([property: JsonPropertyName("file_path")] string? FilePath);
+
+    public async Task<Stream?> DownloadFileAsync(string token, string fileId, long maxBytes, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(fileId) || maxBytes <= 0)
+            return null;
+
+        try
+        {
+            using var client = CreateClient(TimeSpan.FromSeconds(30));
+            using var infoResp = await client.GetAsync(MethodUri(token, $"getFile?file_id={Uri.EscapeDataString(fileId)}"), ct);
+            if (!infoResp.IsSuccessStatusCode)
+                return null;
+
+            var envelope = await TryReadEnvelope<TelegramFileInfo>(infoResp, ct);
+            var filePath = envelope?.Result?.FilePath;
+            if (envelope is not { Ok: true }
+                || string.IsNullOrWhiteSpace(filePath)
+                || filePath.Contains("..", StringComparison.Ordinal)
+                || filePath.IndexOfAny(['\\', '?', '#']) >= 0
+                || filePath.Any(char.IsControl))
+            {
+                return null;
+            }
+
+            var normalizedPath = filePath.TrimStart('/');
+            var downloadUri = $"https://api.telegram.org/file/bot{token}/{normalizedPath}";
+            if (!Uri.TryCreate(downloadUri, UriKind.Absolute, out var parsedUri)
+                || parsedUri.Scheme != Uri.UriSchemeHttps
+                || !parsedUri.Host.Equals("api.telegram.org", StringComparison.OrdinalIgnoreCase)
+                || !parsedUri.AbsolutePath.StartsWith($"/file/bot{token}/", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            using var fileResp = await client.GetAsync(parsedUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!fileResp.IsSuccessStatusCode)
+                return null;
+
+            if (fileResp.Content.Headers.ContentLength is { } len && len > maxBytes)
+                return null;
+
+            await using var netStream = await fileResp.Content.ReadAsStreamAsync(ct);
+            var ms = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            long total = 0;
+            int read;
+            while ((read = await netStream.ReadAsync(buffer, ct)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                {
+                    await ms.DisposeAsync();
+                    return null;
+                }
+                ms.Write(buffer, 0, read);
+            }
+
+            ms.Position = 0;
+            return ms;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     private sealed record SendMessagePayload(
         [property: JsonPropertyName("chat_id")] string ChatId,
         [property: JsonPropertyName("message_thread_id")] long? MessageThreadId,

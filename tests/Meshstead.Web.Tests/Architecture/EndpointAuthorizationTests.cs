@@ -100,8 +100,10 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/thread-deletions"] = Audience.AdminPolicy,
         ["GET /api/admin/tools"] = Audience.AdminPolicy,
         ["GET /api/admin/usage"] = Audience.AdminPolicy,
+        ["GET /api/admin/voice"] = Audience.AdminPolicy,
         ["PUT /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["PUT /api/admin/search"] = Audience.AdminPolicy,
+        ["PUT /api/admin/voice"] = Audience.AdminPolicy,
         ["PUT /api/admin/jobs-paused"] = Audience.AdminPolicy,
         ["PUT /api/admin/workspace-network"] = Audience.AdminPolicy,
         ["POST /api/admin/jobs/{jobId}/pause"] = Audience.AdminPolicy,
@@ -228,6 +230,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /v1/models"] = Audience.Member,
         ["POST /v1/chat/completions"] = Audience.Member,
         ["POST /v1/responses"] = Audience.Member,
+        ["POST /v1/audio/transcriptions"] = Audience.Member,
+        ["POST /v1/audio/speech"] = Audience.Member,
+        // Voice (STT & TTS) member endpoints.
+        ["GET /api/voice/status"] = Audience.Member,
+        ["POST /api/voice/transcribe"] = Audience.Member,
+        ["POST /api/voice/speak"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
         // ListNetworkActivityEndpoint: the fallback policy, and NetworkUseStore.ListAsync answers only the caller's own workspaces and the rooms the
         // caller is in; there is no admin arm, so an admin reads what a member would.

@@ -17,7 +17,8 @@ public static class DiscordEventParser
     {
         message = null;
         if (msg.Author is null || msg.Author.Bot) return false;
-        if (string.IsNullOrWhiteSpace(msg.Content)) return false;
+        var attachments = ExtractAudioAttachments(msg);
+        if (string.IsNullOrWhiteSpace(msg.Content) && attachments is null) return false;
 
         var receivedAt = DateTimeOffset.TryParse(
             msg.Timestamp,
@@ -35,10 +36,48 @@ public static class DiscordEventParser
             string.IsNullOrEmpty(msg.GuildId),
             msg.Id,
             msg.MessageReference?.MessageId,
-            msg.Content.Trim(),
+            msg.Content?.Trim() ?? "",
             receivedAt,
-            targetAgentId);
+            targetAgentId,
+            Attachments: attachments);
         return true;
+    }
+
+    private static List<ChannelInboundAttachment>? ExtractAudioAttachments(DiscordMessage msg)
+    {
+        if (msg.Attachments is not { Count: > 0 })
+            return null;
+
+        List<ChannelInboundAttachment>? list = null;
+        foreach (var att in msg.Attachments)
+        {
+            if (string.IsNullOrWhiteSpace(att.Url))
+                continue;
+
+            var isAudioMime = att.ContentType?.StartsWith("audio/", StringComparison.OrdinalIgnoreCase) == true;
+            var fileName = string.IsNullOrWhiteSpace(att.Filename) ? "audio.ogg" : att.Filename;
+            var ext = Path.GetExtension(fileName);
+            var isAudioExt = ext.Equals(".ogg", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".mp3", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".wav", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".m4a", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".webm", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".opus", StringComparison.OrdinalIgnoreCase)
+                || ext.Equals(".flac", StringComparison.OrdinalIgnoreCase);
+
+            if (!isAudioMime && !isAudioExt)
+                continue;
+
+            list ??= [];
+            list.Add(new ChannelInboundAttachment(
+                "audio",
+                att.Url,
+                fileName,
+                att.ContentType,
+                att.Size));
+        }
+
+        return list;
     }
 
     public static bool TryParseButtonAction(

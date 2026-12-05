@@ -161,6 +161,15 @@ public sealed class TestTelegramBotApi : ITelegramBotApi
         return Task.FromResult<string?>(id);
     }
 
+    public ConcurrentDictionary<string, byte[]> Files { get; } = new(StringComparer.Ordinal);
+
+    public Task<Stream?> DownloadFileAsync(string token, string fileId, long maxBytes, CancellationToken ct)
+    {
+        if (Files.TryGetValue(fileId, out var bytes) && bytes.Length <= maxBytes)
+            return Task.FromResult<Stream?>(new MemoryStream(bytes, writable: false));
+        return Task.FromResult<Stream?>(null);
+    }
+
     public Task SetMyCommandsAsync(string token, IReadOnlyList<ChannelCommand> commands, CancellationToken ct)
     {
         _commands.Enqueue((token, commands));
