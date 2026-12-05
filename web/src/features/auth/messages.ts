@@ -25,9 +25,13 @@ export function problemMessage(error: unknown): string {
 }
 
 /** How someone signs in, in the words the People and Settings pages use. */
-export function signInWays(passkey: boolean, password: boolean): string {
-  if (passkey && password) return 'passkey and password'
-  if (passkey) return 'passkey'
-  if (password) return 'password'
-  return 'not yet'
+export function signInWays(passkey: boolean, password: boolean, sso = false): string {
+  const ways: string[] = []
+  if (passkey) ways.push('passkey')
+  if (password) ways.push('password')
+  if (sso) ways.push('single sign-on')
+  if (ways.length === 0) return 'not yet'
+  if (ways.length === 1) return ways[0]!
+  if (ways.length === 2) return `${ways[0]} and ${ways[1]}`
+  return `${ways.slice(0, -1).join(', ')}, and ${ways[ways.length - 1]}`
 }

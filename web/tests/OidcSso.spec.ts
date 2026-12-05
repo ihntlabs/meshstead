@@ -1,0 +1,164 @@
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { createAppRouter } from '@/app/router'
+import SsoAdminTab from '@/features/admin/components/SsoAdminTab.vue'
+import SignInPage from '@/features/auth/pages/SignInPage.vue'
+import SignInSettingsPage from '@/features/settings/pages/SignInSettingsPage.vue'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+
+vi.mock('@simplewebauthn/browser', () => ({
+  startRegistration: vi.fn(async () => ({ id: 'cred' })),
+  startAuthentication: vi.fn(async () => ({ id: 'cred' })),
+  browserSupportsWebAuthn: () => true,
+}))
+
+vi.mock('vue-sonner', () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.fn() } }))
+
+const mounted: VueWrapper[] = []
+
+describe('OIDC SSO UI', () => {
+  afterEach(() => {
+    while (mounted.length) mounted.pop()!.unmount()
+    document.body.innerHTML = ''
+    vi.unstubAllGlobals()
+  })
+
+  it('shows SSO button on SignInPage when enabled and hides when disabled', async () => {
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 401 },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: true, displayName: 'Okta' } },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createAppRouter(createMemoryHistory())
+    await router.push('/signin')
+    const wrapper = mount(SignInPage, { global: { plugins: [pinia, router] } })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    const btn = wrapper.find('button[data-way="oidc"]')
+    expect(btn.exists()).toBe(true)
+    expect(btn.text()).toContain('Sign in with Okta')
+
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 401 },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: false, displayName: null } },
+    })
+    const pinia2 = createPinia()
+    setActivePinia(pinia2)
+    const router2 = createAppRouter(createMemoryHistory())
+    await router2.push('/signin')
+    const wrapper2 = mount(SignInPage, { global: { plugins: [pinia2, router2] } })
+    mounted.push(wrapper2)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper2.find('button[data-way="oidc"]').exists()).toBe(false)
+  })
+
+  it('shows link and unlink guard in SignInSettingsPage', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/me/sign-in': { status: 200, body: { name: null, passkey: false, password: false, suggested: 'alice' } },
+      'GET /api/me/oidc': {
+        status: 200,
+        body: {
+          providerEnabled: true,
+          providerDisplayName: 'Google',
+          linked: true,
+          email: 'alice@example.com',
+          displayName: 'Alice',
+          linkedAt: '2026-06-01T00:00:00Z',
+          canUnlink: false,
+        },
+      },
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [] },
+    })
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/sign-in')
+    const wrapper = mount(SignInSettingsPage, { global: { plugins: [pinia, router, queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.text()).toContain('You sign in with: single sign-on')
+    const card = wrapper.get('[data-card="oidc"]')
+    expect(card.text()).toContain('alice@example.com')
+    expect(card.text()).toContain('Add a password or passkey before unlinking')
+    const unlinkBtn = card.get('button[data-oidc-unlink]')
+    expect((unlinkBtn.element as HTMLButtonElement).disabled).toBe(true)
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes('/api/me/oidc'))).toBe(true)
+  })
+
+  it('supports presets, discovery test, and saving in SsoAdminTab', async () => {
+    const { fetchMock } = stubApi({
+      'GET /api/admin/oidc': {
+        status: 200,
+        body: {
+          configured: false,
+          enabled: false,
+          providerDisplay: 'Single sign-on',
+          issuerUrl: '',
+          clientId: '',
+          clientSecretSet: false,
+          clientSecretLast4: null,
+          scopes: ['openid', 'profile', 'email'],
+          allowedEmailDomains: [],
+          autoProvisionUsers: false,
+          callbackUrl: 'https://meshstead.example.org/api/auth/oidc/callback',
+          updatedAt: null,
+        },
+      },
+      'POST /api/admin/oidc/test': {
+        status: 200,
+        body: {
+          configured: true,
+          reachable: true,
+          statusCode: 200,
+          latencyMs: 42,
+          authorizationEndpoint: 'https://login.microsoftonline.com/tenant/oauth2/v2.0/authorize',
+          tokenEndpoint: 'https://login.microsoftonline.com/tenant/oauth2/v2.0/token',
+          jwkCount: 3,
+        },
+      },
+      'PUT /api/admin/oidc': { status: 204 },
+    })
+
+    const wrapper = mount(SsoAdminTab, { global: { plugins: [queryPlugin(testQueryClient())] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper.get('[data-callback-url]').text()).toBe('https://meshstead.example.org/api/auth/oidc/callback')
+
+    await wrapper.get('button[data-preset="entra"]').trigger('click')
+    expect((wrapper.get('#oidc-display-name').element as HTMLInputElement).value).toBe('Microsoft')
+
+    await wrapper.get('#oidc-enabled').setValue(true)
+    await wrapper.get('#oidc-issuer').setValue('https://login.microsoftonline.com/tenant/v2.0')
+    await wrapper.get('#oidc-client-id').setValue('client-123')
+    await wrapper.get('#oidc-domains').setValue('acme.com')
+
+    await wrapper.get('button[data-test-oidc]').trigger('click')
+    for (let i = 0; i < 3; i++) await flush()
+    expect(wrapper.get('[data-test-result]').text()).toContain('3 signing key(s) found')
+
+    await wrapper.get('form[data-form="oidc-admin"]').trigger('submit')
+    for (let i = 0; i < 3; i++) await flush()
+
+    const putCall = fetchMock.mock.calls.find(([u, init]) => String(u).includes('/api/admin/oidc') && init?.method === 'PUT')
+    expect(putCall).toBeTruthy()
+    const payload = JSON.parse(putCall![1]!.body as string)
+    expect(payload).toMatchObject({
+      enabled: true,
+      displayName: 'Microsoft',
+      issuerUrl: 'https://login.microsoftonline.com/tenant/v2.0',
+      clientId: 'client-123',
+      allowedEmailDomains: ['acme.com'],
+    })
+  })
+})

@@ -15,11 +15,16 @@ import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Spinner } from '@/shared/ui/spinner'
 import { addPassword, changePassword, getMySignIn, renameSignIn } from '../signInApi'
+import { getMyOidcStatus, startLinkOidc, unlinkOidc } from '@/features/auth/oidcApi'
 import { syncPushOnBoot } from '@/shared/push/pushClient'
 
 const queryClient = useQueryClient()
 const mine = useQuery({ queryKey: keys.signIn.mine(), queryFn: getMySignIn })
 const info = computed(() => mine.data.value)
+const oidcQuery = useQuery({ queryKey: keys.signIn.oidc(), queryFn: getMyOidcStatus, retry: false })
+const oidcInfo = computed(() => oidcQuery.data.value)
+const oidcBusy = ref(false)
+const oidcError = ref('')
 
 const loadError = computed(() => {
   const e = mine.error.value
@@ -107,6 +112,34 @@ const add = () =>
   send('add', () => addPassword(addName.value.trim(), addPasswordText.value), 'Password added. You are signed out everywhere else.', () => {
     addPasswordText.value = ''
   })
+
+async function linkOidc() {
+  if (oidcBusy.value) return
+  oidcBusy.value = true
+  oidcError.value = ''
+  try {
+    const { authorizeUrl } = await startLinkOidc('/settings/sign-in')
+    window.location.assign(authorizeUrl)
+  } catch (e) {
+    oidcError.value = problemMessage(e)
+    oidcBusy.value = false
+  }
+}
+
+async function doUnlinkOidc() {
+  if (oidcBusy.value) return
+  oidcBusy.value = true
+  oidcError.value = ''
+  try {
+    await unlinkOidc()
+    toast.success('Single sign-on unlinked.')
+    await queryClient.invalidateQueries({ queryKey: keys.signIn.root() })
+  } catch (e) {
+    oidcError.value = problemMessage(e)
+  } finally {
+    oidcBusy.value = false
+  }
+}
 </script>
 
 <template>
@@ -119,7 +152,7 @@ const add = () =>
 
     <template v-else-if="info">
       <div class="flex flex-col gap-1 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-        <p class="text-[0.9375rem]">You sign in with: {{ signInWays(info.passkey, info.password) }}</p>
+        <p class="text-[0.9375rem]">You sign in with: {{ signInWays(info.passkey, info.password, Boolean(oidcInfo?.linked)) }}</p>
         <p v-if="info.name" class="text-sm text-muted-foreground">Sign-in name: <span class="font-mono">{{ info.name }}</span></p>
       </div>
 
@@ -205,6 +238,48 @@ const add = () =>
             <p v-if="errors.add" data-error role="alert" class="text-sm font-semibold text-destructive">{{ errors.add }}</p>
             <Button type="submit" class="self-start" :disabled="busy !== null || verifying">Add a password</Button>
           </form>
+        </CardContent>
+      </Card>
+
+      <Card v-if="oidcInfo && (oidcInfo.providerEnabled || oidcInfo.linked)" data-card="oidc">
+        <CardHeader><CardTitle>{{ oidcInfo.providerDisplayName || 'Single sign-on' }}</CardTitle></CardHeader>
+        <CardContent class="flex flex-col gap-3">
+          <template v-if="oidcInfo.linked">
+            <p class="text-sm text-muted-foreground">
+              Linked account:
+              <span class="font-medium text-foreground">{{ oidcInfo.email || oidcInfo.displayName || 'Connected' }}</span>
+            </p>
+            <p v-if="!oidcInfo.canUnlink" class="text-xs text-muted-foreground">
+              Add a password or passkey before unlinking single sign-on.
+            </p>
+            <p v-if="oidcError" data-error role="alert" class="text-sm font-semibold text-destructive">{{ oidcError }}</p>
+            <Button
+              type="button"
+              variant="outline"
+              class="self-start"
+              data-oidc-unlink
+              :disabled="!oidcInfo.canUnlink || oidcBusy"
+              @click="doUnlinkOidc"
+            >
+              Unlink single sign-on
+            </Button>
+          </template>
+          <template v-else>
+            <p class="text-sm text-muted-foreground">
+              Link your {{ oidcInfo.providerDisplayName || 'SSO' }} account so you can sign in with it.
+            </p>
+            <p v-if="oidcError" data-error role="alert" class="text-sm font-semibold text-destructive">{{ oidcError }}</p>
+            <Button
+              type="button"
+              variant="outline"
+              class="self-start"
+              data-oidc-link
+              :disabled="oidcBusy"
+              @click="linkOidc"
+            >
+              Link {{ oidcInfo.providerDisplayName || 'Single sign-on' }}
+            </Button>
+          </template>
         </CardContent>
       </Card>
     </template>

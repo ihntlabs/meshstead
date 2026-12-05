@@ -19,6 +19,12 @@ export const keys = {
     root: () => ['sign-in'] as const,
     /** How the signed-in person signs in, for Settings → Sign-in. */
     mine: () => ['sign-in', 'mine'] as const,
+    /** The signed-in person's linked OIDC identity. */
+    oidc: () => ['sign-in', 'oidc'] as const,
+  },
+  oidcAdmin: {
+    root: () => ['oidc-admin'] as const,
+    config: () => ['oidc-admin', 'config'] as const,
   },
   notifications: {
     /** Every notification/device query. Invalidate when enabling, disabling, removing, or testing a device. */
