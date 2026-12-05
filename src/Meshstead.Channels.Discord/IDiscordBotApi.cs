@@ -17,4 +17,6 @@ public interface IDiscordBotApi
     Task DeleteOriginalInteractionResponseAsync(string applicationId, string interactionToken, CancellationToken ct);
     Task SendTypingAsync(string token, string channelId, CancellationToken ct);
     Task RegisterGlobalCommandsAsync(string token, string applicationId, IReadOnlyList<ChannelCommand> commands, CancellationToken ct);
+    Task<Stream?> DownloadAttachmentAsync(string url, long maxBytes, CancellationToken ct) =>
+        Task.FromResult<Stream?>(null);
 }

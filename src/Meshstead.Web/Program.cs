@@ -187,6 +187,16 @@ builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Web.Boards.HubBoardChangeNotifier>();
 builder.Services.AddSingleton<IThreadActivityNotifier, HubThreadActivityNotifier>();
 builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<Meshstead.Web.OpenAiApi.OpenAiTurnTap>());
+builder.Services.AddHttpClient("voice")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<Meshstead.Voice.IVoiceClient>(sp =>
+    new Meshstead.Voice.OpenAiVoiceClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("voice")));
+builder.Services.AddSingleton<Meshstead.Web.Voice.VoiceService>();
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();
 builder.Services.AddSingleton<IDeliveryChannel, WebPushChannel>();
@@ -379,6 +389,8 @@ builder.Services.AddMarten(sp =>
             .Index(k => k.PersonId);
         // The org's web search setting: one per org, loaded by the org's id. Its key is encrypted, as a stored provider's is.
         opts.Schema.For<SearchSetting>();
+        // The org's voice (STT & TTS) setting: one per org, loaded by org id.
+        opts.Schema.For<Meshstead.Voice.VoiceSettings>();
         // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the
         // conflict handler can tell this violation from any other. A version is found by skill, thread and reach.
         opts.Schema.For<Skill>()

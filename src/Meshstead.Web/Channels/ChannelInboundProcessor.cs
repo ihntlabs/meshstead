@@ -7,7 +7,9 @@ using Meshstead.Delivery;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
+using Meshstead.Voice;
 using Meshstead.Web.Chat;
+using Meshstead.Web.Voice;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -31,7 +33,8 @@ public sealed class ChannelInboundProcessor(
     TurnSettings turnSettings,
     EngagementSettings engagement,
     TimeProvider clock,
-    ILogger<ChannelInboundProcessor> logger) : IChannelInboundSink
+    ILogger<ChannelInboundProcessor> logger,
+    VoiceService? voiceService = null) : IChannelInboundSink
 {
     public async Task HandleMessageAsync(ChannelInboundMessage msg, CancellationToken ct)
     {
@@ -113,6 +116,15 @@ public sealed class ChannelInboundProcessor(
             return;
         }
 
+        // 3.5. Optional voice note transcription (Telegram voice/audio & Discord audio attachments).
+        var (resolvedText, audioHandledError) = await ResolveInboundTextAsync(msg, channel, active.Secret, account.OrgId, ct);
+        if (string.IsNullOrWhiteSpace(resolvedText))
+        {
+            if (audioHandledError is not null)
+                await SendReplyTextAsync(channel, active.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead", audioHandledError, msg.ExternalMessageId, ct);
+            return;
+        }
+
         // 4. Resolve target room + thread (+ optional topic binding).
         var target = await ResolveTargetConversationAsync(msg, channel, active.Config, active.Secret, account, person, ct);
         if (target is null)
@@ -159,7 +171,7 @@ public sealed class ChannelInboundProcessor(
             session.Store(trackedAccount);
 
             var (postedId, cascade, turns) = await ThreadPosting.PostAsync(
-                session, room, threadId, person, msg.Text, clock, engagement, ct);
+                session, room, threadId, person, resolvedText, clock, engagement, ct);
             if (postedId is null)
                 return false;
 
@@ -1516,6 +1528,78 @@ public sealed class ChannelInboundProcessor(
         {
             logger.LogWarning(ex, "Failed to send channel reply on {ChannelId}.", channel.ChannelId);
         }
+    }
+
+    private async Task<(string Text, string? FallbackNotice)> ResolveInboundTextAsync(
+        ChannelInboundMessage msg,
+        IMessagingChannel channel,
+        string secret,
+        Guid orgId,
+        CancellationToken ct)
+    {
+        var baseText = msg.Text?.Trim() ?? "";
+        var audioAttachments = msg.Attachments?.Where(a => string.Equals(a.Kind, "audio", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (audioAttachments is not { Count: > 0 })
+            return (baseText, null);
+
+        if (voiceService is null)
+            return (baseText, string.IsNullOrEmpty(baseText) ? "Voice transcription is not available." : null);
+
+        var settings = await voiceService.GetSettingsAsync(orgId, ct);
+        if (settings is not { SttEnabled: true })
+            return (baseText, string.IsNullOrEmpty(baseText) ? "Voice messages cannot be transcribed because speech-to-text is disabled." : null);
+
+        var maxBytes = settings.MaxAudioBytes > 0 ? settings.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes;
+        var transcripts = new List<string>(audioAttachments.Count);
+
+        foreach (var att in audioAttachments)
+        {
+            if (att.SizeBytes is { } sz && sz > maxBytes)
+            {
+                logger.LogWarning("Skipping inbound audio attachment {FileName} ({SizeBytes} bytes) exceeding limit {MaxBytes}", att.FileName, sz, maxBytes);
+                continue;
+            }
+
+            try
+            {
+                await using var audioStream = await channel.DownloadAttachmentAsync(secret, att, maxBytes, ct);
+                if (audioStream is null)
+                    continue;
+
+                var length = audioStream.CanSeek ? audioStream.Length : (long?)null;
+                var result = await voiceService.TranscribeAsync(
+                    orgId,
+                    audioStream,
+                    length,
+                    att.FileName,
+                    att.ContentType ?? "audio/ogg",
+                    modelOverride: null,
+                    language: null,
+                    prompt: null,
+                    responseFormat: "json",
+                    ct);
+
+                if (result.Succeeded && !string.IsNullOrWhiteSpace(result.Value!.Text))
+                    transcripts.Add(result.Value.Text.Trim());
+                else if (!result.Succeeded)
+                    logger.LogWarning("Inbound voice note transcription failed: {Error}", result.ErrorMessage);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Unexpected error transcribing inbound voice note {FileName}", att.FileName);
+            }
+        }
+
+        if (transcripts.Count == 0)
+            return (baseText, string.IsNullOrEmpty(baseText) ? "Sorry, I couldn't transcribe that voice message." : null);
+
+        var voiceText = string.Join("\n", transcripts.Select(t => $"[Voice note]: {t}"));
+        var combined = string.IsNullOrEmpty(baseText) ? voiceText : $"{baseText}\n\n{voiceText}";
+        return (combined, null);
     }
 
     private static (ChannelConfig Config, string Secret) PickBot(

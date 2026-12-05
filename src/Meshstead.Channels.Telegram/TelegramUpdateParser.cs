@@ -15,8 +15,9 @@ public static class TelegramUpdateParser
         var msg = update.Message;
         if (msg?.From is null || msg.From.IsBot) return false;
 
+        var attachments = ExtractAudioAttachments(msg);
         var text = msg.Text ?? msg.Caption;
-        if (string.IsNullOrWhiteSpace(text)) return false;
+        if (string.IsNullOrWhiteSpace(text) && attachments is null) return false;
 
         var receivedAt = msg.Date > 0 ? DateTimeOffset.FromUnixTimeSeconds(msg.Date) : now;
         var threadId = msg.MessageThreadId is { } tid and > 0
@@ -37,11 +38,40 @@ public static class TelegramUpdateParser
             string.Equals(msg.Chat.Type, "private", StringComparison.OrdinalIgnoreCase),
             msg.MessageId.ToString(CultureInfo.InvariantCulture),
             replyTo,
-            text.Trim(),
+            text?.Trim() ?? "",
             receivedAt,
             targetAgentId,
-            threadId);
+            threadId,
+            attachments);
         return true;
+    }
+
+    private static List<ChannelInboundAttachment>? ExtractAudioAttachments(TelegramMessage msg)
+    {
+        List<ChannelInboundAttachment>? list = null;
+        if (msg.Voice is { FileId.Length: > 0 } voice)
+        {
+            list ??= [];
+            list.Add(new ChannelInboundAttachment(
+                "audio",
+                voice.FileId,
+                "voice.ogg",
+                voice.MimeType ?? "audio/ogg",
+                voice.FileSize));
+        }
+
+        if (msg.Audio is { FileId.Length: > 0 } audio)
+        {
+            list ??= [];
+            list.Add(new ChannelInboundAttachment(
+                "audio",
+                audio.FileId,
+                string.IsNullOrWhiteSpace(audio.FileName) ? "audio.mp3" : audio.FileName,
+                audio.MimeType ?? "audio/mpeg",
+                audio.FileSize));
+        }
+
+        return list;
     }
 
     public static bool TryParseAction(

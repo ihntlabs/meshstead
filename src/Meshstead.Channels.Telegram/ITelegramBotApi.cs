@@ -20,4 +20,6 @@ public interface ITelegramBotApi
     Task SendMessageDraftAsync(string token, string chatId, int draftId, string text, string? messageThreadId, CancellationToken ct);
     Task<string?> CreateForumTopicAsync(string token, string chatId, string name, CancellationToken ct);
     Task SetMyCommandsAsync(string token, IReadOnlyList<ChannelCommand> commands, CancellationToken ct);
+    Task<Stream?> DownloadFileAsync(string token, string fileId, long maxBytes, CancellationToken ct) =>
+        Task.FromResult<Stream?>(null);
 }

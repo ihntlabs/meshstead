@@ -33,6 +33,14 @@ public sealed record ChannelMessageUpdate(
     string Text,
     bool ClearActions = true);
 
+/// <summary>Normalized inbound attachment metadata received from a channel adapter.</summary>
+public sealed record ChannelInboundAttachment(
+    string Kind,
+    string FileIdOrUrl,
+    string FileName,
+    string? ContentType = null,
+    long? SizeBytes = null);
+
 /// <summary>Normalized inbound message received from a channel adapter.</summary>
 public sealed record ChannelInboundMessage(
     string ChannelId,
@@ -45,7 +53,8 @@ public sealed record ChannelInboundMessage(
     string Text,
     DateTimeOffset ReceivedAt,
     string? TargetAgentId = null,
-    string? ExternalThreadId = null);
+    string? ExternalThreadId = null,
+    IReadOnlyList<ChannelInboundAttachment>? Attachments = null);
 
 /// <summary>Normalized inbound interactive action (button press) received from a channel adapter.</summary>
 public sealed record ChannelInboundAction(

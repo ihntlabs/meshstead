@@ -382,4 +382,48 @@ public sealed class DiscordBotApiClient(Func<HttpClient> clientFactory) : IDisco
     private sealed record InteractionCallbackPayload(
         [property: JsonPropertyName("type")] int Type,
         [property: JsonPropertyName("data")] InteractionCallbackData? Data);
+
+    public async Task<Stream?> DownloadAttachmentAsync(string url, long maxBytes, CancellationToken ct)
+    {
+        if (maxBytes <= 0 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+            return null;
+
+        try
+        {
+            using var client = CreateClient(TimeSpan.FromSeconds(30));
+            using var resp = await client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            if (resp.Content.Headers.ContentLength is { } len && len > maxBytes)
+                return null;
+
+            await using var netStream = await resp.Content.ReadAsStreamAsync(ct);
+            var ms = new MemoryStream();
+            var buffer = new byte[16 * 1024];
+            long total = 0;
+            int read;
+            while ((read = await netStream.ReadAsync(buffer, ct)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                {
+                    await ms.DisposeAsync();
+                    return null;
+                }
+                ms.Write(buffer, 0, read);
+            }
+
+            ms.Position = 0;
+            return ms;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

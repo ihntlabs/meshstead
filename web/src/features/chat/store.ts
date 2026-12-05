@@ -7,6 +7,7 @@ import { queryClient } from '@/shared/query/client'
 import { keys } from '@/shared/query/keys'
 import { createHub } from '@/shared/realtime/hub'
 import * as chatApi from './api'
+import { getVoiceStatus, type VoiceStatus } from '@/features/voice/voiceApi'
 import type {
   AgentSummary,
   Approval,
@@ -113,6 +114,8 @@ export const useChat = defineStore('chat', () => {
   const hub = shallowRef<ReturnType<typeof createHub> | null>(null)
   const previewConfig = ref<PreviewConfig>({ enabled: false, wildcard: false })
   let previewConfigLoaded = false
+  const voiceStatus = ref<VoiceStatus>({ sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 })
+  let voiceStatusLoaded = false
   const listeningByThread = ref<Record<string, Listening[]>>({})
   // Listening expires on the clock, not on an event; re-check twice a minute.
   const now = ref(Date.now())
@@ -703,6 +706,7 @@ export const useChat = defineStore('chat', () => {
       await depart(openAtStart, { own, removed: true })
     }
     void loadPreviewConfig()
+    void loadVoiceStatus()
   }
 
   async function loadPreviewConfig() {
@@ -710,6 +714,16 @@ export const useChat = defineStore('chat', () => {
     try {
       previewConfig.value = await chatApi.getPreviewConfig()
       previewConfigLoaded = true
+    } catch {
+      // Keep disabled until a fetch succeeds.
+    }
+  }
+
+  async function loadVoiceStatus() {
+    if (voiceStatusLoaded) return
+    try {
+      voiceStatus.value = await getVoiceStatus()
+      voiceStatusLoaded = true
     } catch {
       // Keep disabled until a fetch succeeds.
     }
@@ -943,6 +957,8 @@ export const useChat = defineStore('chat', () => {
     listeningByThread.value = {}
     previewConfig.value = { enabled: false, wildcard: false }
     previewConfigLoaded = false
+    voiceStatus.value = { sttEnabled: false, ttsEnabled: false, maxAudioBytes: 25 * 1024 * 1024 }
+    voiceStatusLoaded = false
   }
 
   // A shared device: when the signed-in person changes or signs out, nothing of theirs stays.
@@ -984,7 +1000,7 @@ export const useChat = defineStore('chat', () => {
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
   }
 })
 

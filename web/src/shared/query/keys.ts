@@ -76,6 +76,12 @@ export const keys = {
     /** Every external memory query. */
     root: () => ['external-memory'] as const,
   },
+  voice: {
+    /** Admin voice (STT & TTS) configuration. */
+    admin: () => ['voice', 'admin'] as const,
+    /** Member voice capability flags. */
+    status: () => ['voice', 'status'] as const,
+  },
   tools: {
     /** Every tool query. */
     root: () => ['tools'] as const,

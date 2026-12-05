@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ArrowUp, FileText, Music, Paperclip, X } from '@lucide/vue'
+import { ArrowUp, FileText, Mic, Music, Paperclip, Square, X } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { transcribeAudio } from '@/features/voice/voiceApi'
 import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
@@ -29,10 +30,12 @@ const props = withDefaults(
     commands?: SlashCommand[]
     maxAttachments?: number
     maxFileBytes?: number
+    sttEnabled?: boolean
   }>(),
   {
     maxAttachments: DEFAULT_MAX_ATTACHMENTS,
     maxFileBytes: DEFAULT_MAX_FILE_BYTES,
+    sttEnabled: false,
   },
 )
 
@@ -92,7 +95,85 @@ watch(
 
 onBeforeUnmount(() => {
   for (const item of attachments.value) revokePreview(item)
+  stopMediaStream()
 })
+
+const recording = ref(false)
+const transcribing = ref(false)
+let mediaRecorder: MediaRecorder | null = null
+let mediaStream: MediaStream | null = null
+let recordedChunks: BlobPart[] = []
+
+function stopMediaStream() {
+  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+    try {
+      mediaRecorder.stop()
+    } catch {
+      // already stopped
+    }
+  }
+  mediaRecorder = null
+  if (mediaStream) {
+    for (const track of mediaStream.getTracks()) track.stop()
+    mediaStream = null
+  }
+}
+
+async function toggleRecording() {
+  if (props.disabled || transcribing.value) return
+
+  if (recording.value) {
+    recording.value = false
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop()
+    }
+    return
+  }
+
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    toast.error('Voice recording is not supported in this browser.')
+    return
+  }
+
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    recordedChunks = []
+    mediaRecorder = new MediaRecorder(mediaStream)
+    mediaRecorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) recordedChunks.push(e.data)
+    }
+    mediaRecorder.onstop = async () => {
+      const mimeType = mediaRecorder?.mimeType || 'audio/webm'
+      const blob = new Blob(recordedChunks, { type: mimeType })
+      recordedChunks = []
+      if (mediaStream) {
+        for (const track of mediaStream.getTracks()) track.stop()
+        mediaStream = null
+      }
+      mediaRecorder = null
+      if (blob.size === 0) return
+
+      transcribing.value = true
+      try {
+        const res = await transcribeAudio(blob, 'recording.webm')
+        const spoken = res.text.trim()
+        if (spoken) {
+          text.value = text.value.trim() ? `${text.value.trimEnd()} ${spoken}` : spoken
+        }
+      } catch (err) {
+        toast.error(err instanceof ApiError ? err.message : 'Could not transcribe recording.')
+      } finally {
+        transcribing.value = false
+      }
+    }
+    mediaRecorder.start()
+    recording.value = true
+  } catch {
+    stopMediaStream()
+    recording.value = false
+    toast.error('Microphone access was denied or unavailable.')
+  }
+}
 
 async function addFiles(list: FileList | File[]) {
   if (props.disabled) return
@@ -420,6 +501,24 @@ function onKeydown(e: KeyboardEvent) {
           @click="openFilePicker"
         >
           <Paperclip class="size-4" />
+        </Button>
+        <Button
+          v-if="sttEnabled"
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          data-voice-mic
+          :class="[
+            'shrink-0 rounded-pill',
+            recording ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
+          ]"
+          :disabled="disabled || transcribing"
+          :aria-label="recording ? 'Stop recording' : 'Record voice message'"
+          @click="toggleRecording"
+        >
+          <Spinner v-if="transcribing" class="size-4" />
+          <Square v-else-if="recording" class="size-4 fill-current" />
+          <Mic v-else class="size-4" />
         </Button>
         <label for="composer" class="sr-only">Message</label>
         <Textarea

@@ -32,6 +32,7 @@ import type { ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../t
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
 const session = useSession()
+const voiceStatus = computed(() => chat.voiceStatus)
 const scroller = ref<HTMLElement | null>(null)
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 const draft = ref('')
@@ -223,6 +224,7 @@ watch(
                 :mine="row.item.message.authorKind === 'Person' && row.item.message.authorId === session.me?.personId"
                 :grouped="row.continues"
                 :can-share="canShareFromPrivate"
+                :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard
@@ -331,6 +333,7 @@ watch(
           :commands="slashCommands"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
+          :stt-enabled="voiceStatus?.sttEnabled ?? false"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
           @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"
         />

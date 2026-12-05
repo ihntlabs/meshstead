@@ -98,4 +98,7 @@ public sealed class DiscordChannel(IDiscordBotApi api) : IMessagingChannel
 
         await api.RegisterGlobalCommandsAsync(token, appId, commands, ct);
     }
+
+    public Task<Stream?> DownloadAttachmentAsync(string secret, ChannelInboundAttachment attachment, long maxBytes, CancellationToken ct) =>
+        api.DownloadAttachmentAsync(attachment.FileIdOrUrl, maxBytes, ct);
 }
