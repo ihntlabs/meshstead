@@ -30,7 +30,7 @@ const wide = computed(() => activeTab.value === 'channels' || activeTab.value ==
   <AdminPage
     :wide="wide"
     title="Account & Channels"
-    description="Manage how you sign in, browser push notifications, and messaging channels like Telegram."
+    description="Manage how you sign in, browser push notifications, and messaging channels like Telegram and Discord."
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="Account & Channels sections" />
     <NotificationsPage v-if="activeTab === 'notifications'" />

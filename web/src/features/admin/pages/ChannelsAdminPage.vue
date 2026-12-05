@@ -266,7 +266,7 @@ const loadError = computed(() => {
               </div>
             </div>
             <CardDescription>
-              Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Settings → Channels.
+              Create a bot with <span class="font-mono">@BotFather</span> on Telegram (<span class="font-mono">/newbot</span>), paste the bot token below, and people can link their own Telegram accounts under Account & Channels → Channels.
             </CardDescription>
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
@@ -420,7 +420,7 @@ const loadError = computed(() => {
               </Badge>
             </div>
             <CardDescription>
-              Create an application in the Discord Developer Portal → Bot → Reset Token, paste the token below, and invite the bot to a shared server so people can DM it and link under Settings → Channels.
+              Create an application in the Discord Developer Portal → Bot → Reset Token, paste the token below, and invite the bot to a shared server so people can DM it and link under Account & Channels → Channels.
             </CardDescription>
           </CardHeader>
           <CardContent class="flex flex-col gap-4">

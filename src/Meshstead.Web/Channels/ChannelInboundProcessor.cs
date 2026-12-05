@@ -78,7 +78,7 @@ public sealed class ChannelInboundProcessor(
         if (account is null)
         {
             await SendReplyTextAsync(channel, fallbackBot.Secret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                "This account is not linked to Meshstead. Open Settings -> Channels in Meshstead to get a link code, then send /link YOUR-CODE here.",
+                "This account is not linked to Meshstead. Open Account & Channels -> Channels in Meshstead to get a link code, then send /link YOUR-CODE here.",
                 msg.ExternalMessageId, ct);
             return;
         }
@@ -520,7 +520,7 @@ public sealed class ChannelInboundProcessor(
         if (linkCode is null || linkCode.ChannelId != msg.ChannelId || !linkCode.IsUsableAt(now))
         {
             await SendReplyTextAsync(channel, fallbackSecret, msg.ExternalSpaceId, msg.ExternalThreadId, "Meshstead",
-                "That link code is invalid or expired. Generate a fresh code in Settings -> Channels.",
+                "That link code is invalid or expired. Generate a fresh code in Account & Channels -> Channels.",
                 msg.ExternalMessageId, ct);
             return;
         }

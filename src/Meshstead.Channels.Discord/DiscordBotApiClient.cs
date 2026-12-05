@@ -314,7 +314,7 @@ public sealed class DiscordBotApiClient(Func<HttpClient> clientFactory) : IDisco
 
         object[]? options = name switch
         {
-            "link" => [new { type = 3, name = "code", description = "12-character link code from Settings -> Channels", required = true }],
+            "link" => [new { type = 3, name = "code", description = "12-character link code from Account & Channels -> Channels", required = true }],
             "use" => [new { type = 3, name = "agent", description = "Agent name or id", required = true }],
             "yolo" => [new { type = 3, name = "mode", description = "Optional: off", required = false }],
             _ => null,
