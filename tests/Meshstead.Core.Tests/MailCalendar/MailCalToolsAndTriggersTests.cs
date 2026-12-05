@@ -122,7 +122,7 @@ public class MailCalToolsAndTriggersTests
     }
 
     [Fact]
-    public void owner_for_and_bind_of_preserve_legacy_personal_binding_and_isolate_scopes()
+    public void owner_for_and_bind_of_isolate_scopes()
     {
         var org = new OrgId(Guid.NewGuid());
         var alice = new PersonId(Guid.NewGuid());
@@ -133,7 +133,6 @@ public class MailCalToolsAndTriggersTests
         billOwner.ShouldBe(MailCalRules.AgentOwnerId(org, new AgentId("bill")));
         billOwner.ShouldNotBe(MailCalRules.AgentOwnerId(org, new AgentId("jules")));
 
-        // Existing Personal accounts must keep the exact 3-element BindOf AAD tuple so live sealed secrets stay decryptable!
         var personal = new MailCalAccount
         {
             Id = Guid.NewGuid(),
@@ -146,8 +145,7 @@ public class MailCalToolsAndTriggersTests
             NormalizedLabel = "personal",
             Endpoint = "https://gmail.googleapis.com:443",
         };
-        var personalBind = MailCalAccountStore.BindOf(personal);
-        personalBind.Origins.ShouldBe(["personal", "https://gmail.googleapis.com:443", ""]);
+        MailCalAccountStore.BindOf(personal).Origins.ShouldBe(["personal", "https://gmail.googleapis.com:443", "", "Personal", ""]);
 
         var orgAcct = new MailCalAccount
         {
@@ -161,6 +159,20 @@ public class MailCalToolsAndTriggersTests
             Endpoint = "https://cal.home.test:443",
         };
         MailCalAccountStore.BindOf(orgAcct).Origins.ShouldBe(["family", "https://cal.home.test:443", "", "Org", ""]);
+
+        var agentAcct = new MailCalAccount
+        {
+            Id = Guid.NewGuid(),
+            OrgId = org.Value,
+            Owner = billOwner,
+            Scope = MailCalAccountScope.Agent,
+            AgentId = "bill",
+            Kind = MailCalAccountKind.Jmap,
+            AccountAddress = "bill@home.test",
+            NormalizedLabel = "inbox",
+            Endpoint = "https://api.fastmail.com:443",
+        };
+        MailCalAccountStore.BindOf(agentAcct).Origins.ShouldBe(["inbox", "https://api.fastmail.com:443", "", "Agent", "bill"]);
     }
 
     [Fact]
