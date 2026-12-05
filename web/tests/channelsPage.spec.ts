@@ -242,4 +242,71 @@ describe('ChannelsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(linkedPage.calls).toContain('DELETE /api/me/channels/discord')
   })
+
+  it('switches_to_slack_tab_links_toggles_delivery_tests_and_unlinks', async () => {
+    const slackChannel = {
+      channelId: 'slack',
+      displayName: 'Slack',
+      configured: true,
+      botHandle: 'meshstead_slack_bot',
+      threadedMode: false,
+      linked: false,
+      deliveryEnabled: false,
+      externalDisplay: null,
+      linkedAt: null,
+      lastDeliveredAt: null,
+      activeAgentId: null,
+      activeRoomName: null,
+      activeThreadTitle: null,
+      agentBots: [],
+    }
+
+    const { wrapper, calls } = await mountPage({
+      'GET /api/me/channels': { status: 200, body: [slackChannel] },
+      'POST /api/me/channels/slack/link-code': {
+        status: 200,
+        body: { code: 'WXYZ-1234-5678', deepLinkUrl: '', expiresAt: '2030-11-27T12:10:00Z' },
+      },
+    })
+
+    await wrapper.get('[data-slack-link-button]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('POST /api/me/channels/slack/link-code')
+    expect(wrapper.get('[data-slack-link-code]').text()).toContain('WXYZ-1234-5678')
+
+    const linkedPage = await mountPage({
+      'GET /api/agents': {
+        status: 200,
+        body: [{ id: 'bill', displayName: 'Bill', role: 'Assistant', provider: 'p', model: 'm', tools: [] }],
+      },
+      'GET /api/me/channels': {
+        status: 200,
+        body: [{
+          ...slackChannel,
+          linked: true,
+          deliveryEnabled: true,
+          externalDisplay: 'Amanda',
+          linkedAt: '2030-11-27T12:00:00Z',
+          activeAgentId: 'bill',
+          activeRoomName: 'Bill',
+        }],
+      },
+      'PUT /api/me/channels/slack/delivery': { status: 204 },
+      'POST /api/me/channels/slack/test': { status: 200, body: { sent: true, error: null } },
+      'DELETE /api/me/channels/slack': { status: 204 },
+    })
+
+    expect(linkedPage.wrapper.get('[data-slack-linked-info]').text()).toContain('Amanda')
+    await linkedPage.wrapper.get('[data-slack-delivery-toggle]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('PUT /api/me/channels/slack/delivery')
+
+    await linkedPage.wrapper.get('[data-slack-test]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('POST /api/me/channels/slack/test')
+
+    await linkedPage.wrapper.get('[data-slack-unlink]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(linkedPage.calls).toContain('DELETE /api/me/channels/slack')
+  })
 })

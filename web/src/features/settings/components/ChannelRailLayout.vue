@@ -9,7 +9,7 @@ export type ChannelRailItem = {
 </script>
 
 <script setup lang="ts">
-import { MessageCircle, MessageSquare, Search, Send } from '@lucide/vue'
+import { Hash, MessageCircle, MessageSquare, Search, Send } from '@lucide/vue'
 import { computed, ref } from 'vue'
 import { Input } from '@/shared/ui/input'
 
@@ -90,6 +90,7 @@ function dotClass(tone: ChannelRailItem['tone']) {
         >
           <Send v-if="item.id === 'telegram'" class="size-4 shrink-0" />
           <MessageCircle v-else-if="item.id === 'discord'" class="size-4 shrink-0" />
+          <Hash v-else-if="item.id === 'slack'" class="size-4 shrink-0" />
           <MessageSquare v-else class="size-4 shrink-0" />
           <div class="min-w-0 flex-1">
             <div class="truncate leading-tight">{{ item.label }}</div>

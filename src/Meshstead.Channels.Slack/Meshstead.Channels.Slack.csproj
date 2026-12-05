@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>Meshstead.Channels.Slack</RootNamespace>
+  </PropertyGroup>
+  <!-- A channel adapter references Meshstead.Abstractions and nothing else (ChannelBoundaryTests). -->
+  <ItemGroup>
+    <ProjectReference Include="..\Meshstead.Abstractions\Meshstead.Abstractions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Meshstead.Core.Tests" />
+    <InternalsVisibleTo Include="Meshstead.Web.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ExternalLink, MessageCircle, MessageSquare, Send } from '@lucide/vue'
+import { ExternalLink, Hash, MessageCircle, MessageSquare, Send } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -40,6 +40,7 @@ const channelsQuery = useQuery({
 
 const telegram = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'telegram') ?? null)
 const discord = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'discord') ?? null)
+const slack = computed(() => channelsQuery.data.value?.find((c) => c.channelId === 'slack') ?? null)
 
 const railItems = computed<ChannelRailItem[]>(() => {
   const list = channelsQuery.data.value ?? []
@@ -77,6 +78,7 @@ const activeAgentDisplayFor = (agentId: string | null | undefined) => {
 
 const activeAgentDisplay = computed(() => activeAgentDisplayFor(telegram.value?.activeAgentId))
 const discordActiveAgentDisplay = computed(() => activeAgentDisplayFor(discord.value?.activeAgentId))
+const slackActiveAgentDisplay = computed(() => activeAgentDisplayFor(slack.value?.activeAgentId))
 
 const loadError = computed(() => {
   const e = channelsQuery.error.value
@@ -501,6 +503,147 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                   @click="linkMutation.mutate('discord')"
                 >
                   {{ linkCodes.discord ? 'Generate new code' : 'Link Discord' }}
+                </Button>
+              </div>
+            </template>
+          </CardContent>
+        </Card>
+      </section>
+
+      <section v-else-if="selectedChannelId === 'slack'" class="flex flex-col gap-3" aria-label="Slack channel" data-channel-panel="slack">
+        <Card data-slack-card>
+          <CardHeader>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <CardTitle class="flex items-center gap-2">
+                <Hash class="size-4" />
+                <span>Slack</span>
+              </CardTitle>
+              <Badge v-if="slack?.linked" data-slack-linked-badge variant="secondary">Linked</Badge>
+            </div>
+            <CardDescription>
+              Chat with Meshstead agents and approve tool actions directly from Slack DMs.
+            </CardDescription>
+          </CardHeader>
+          <CardContent class="flex flex-col gap-4">
+            <p v-if="!slack || !slack.configured" data-slack-unconfigured class="text-sm text-muted-foreground">
+              Slack is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
+            </p>
+
+            <template v-else-if="slack.linked">
+              <div class="flex flex-col gap-1 text-sm" data-slack-linked-info>
+                <p class="font-medium">
+                  {{ slack.externalDisplay ?? 'Linked Slack account' }}
+                  <span v-if="slack.botHandle" class="text-muted-foreground"> · via @{{ slack.botHandle }}</span>
+                </p>
+                <p class="text-xs text-muted-foreground" data-slack-active-context>
+                  <template v-if="slack.activeRoomName">
+                    Active: {{ slack.activeRoomName }}<span v-if="slack.activeThreadTitle"> · {{ slack.activeThreadTitle }}</span>
+                  </template>
+                  <template v-else-if="slackActiveAgentDisplay">
+                    Talking to: {{ slackActiveAgentDisplay }}<span v-if="slack.activeThreadTitle"> · {{ slack.activeThreadTitle }}</span>
+                  </template>
+                  <template v-else>
+                    No default agent selected yet — choose one below or run /agents in Slack.
+                  </template>
+                </p>
+                <p class="text-xs text-muted-foreground">
+                  Linked {{ formatDate(slack.linkedAt) }} · Last notified {{ formatDate(slack.lastDeliveredAt) }}
+                </p>
+              </div>
+
+              <div v-if="agents.length > 0" class="flex flex-col gap-1.5">
+                <label for="slack-default-agent" class="text-sm font-medium">Default agent</label>
+                <select
+                  id="slack-default-agent"
+                  data-slack-default-agent
+                  class="h-9 rounded-md border bg-background px-3 text-sm"
+                  :value="slack.activeAgentId ?? ''"
+                  :disabled="channelBusy"
+                  @change="onDefaultAgentChange('slack', $event)"
+                >
+                  <option value="" disabled>Choose an agent…</option>
+                  <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }}</option>
+                </select>
+              </div>
+
+              <div v-if="slack.agentBots?.length" data-slack-agent-bots class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3">
+                <p class="text-xs font-medium text-muted-foreground">Direct agent bots</p>
+                <div
+                  v-for="bot in slack.agentBots"
+                  :key="bot.agentId"
+                  :data-slack-agent-bot="bot.agentId"
+                  class="flex flex-wrap items-center justify-between gap-2 text-sm"
+                >
+                  <div>
+                    <span class="font-medium">{{ bot.agentDisplayName }}</span>
+                    <span v-if="bot.botHandle" class="ml-1.5 font-mono text-xs text-muted-foreground">@{{ bot.botHandle }}</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <Badge v-if="bot.activated" variant="secondary" class="text-[11px]">Active</Badge>
+                    <span v-else class="text-xs text-muted-foreground">Send /start in its DM</span>
+                  </div>
+                </div>
+              </div>
+
+              <p class="text-xs text-muted-foreground">
+                Commands in Slack: <span class="font-mono">/agents</span>, <span class="font-mono">/rooms</span>, <span class="font-mono">/new</span>, <span class="font-mono">/status</span>, <span class="font-mono">/stop</span> — or start any DM with <span class="font-mono">@agent</span>.
+              </p>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <Button
+                  data-slack-delivery-toggle
+                  :variant="slack.deliveryEnabled ? 'default' : 'outline'"
+                  :disabled="channelBusy"
+                  @click="deliveryToggleMutation.mutate({ channelId: 'slack', enabled: !slack.deliveryEnabled })"
+                >
+                  {{ slack.deliveryEnabled ? 'Notifications in Slack: On' : 'Notifications in Slack: Off' }}
+                </Button>
+
+                <Button
+                  data-slack-test
+                  variant="outline"
+                  :disabled="channelBusy"
+                  @click="channelTestMutation.mutate('slack')"
+                >
+                  Send a test
+                </Button>
+
+                <Button
+                  data-slack-unlink
+                  variant="outline"
+                  :disabled="channelBusy"
+                  @click="unlinkMutation.mutate('slack')"
+                >
+                  Unlink
+                </Button>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                Direct messages here always reply in Slack without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+              </p>
+            </template>
+
+            <template v-else>
+              <p v-if="slack.botHandle" class="text-sm text-muted-foreground">
+                Link your Slack account to <span class="font-mono">@{{ slack.botHandle }}</span>.
+              </p>
+
+              <div v-if="linkCodes.slack" data-slack-link-code class="flex flex-col gap-2 rounded-xl border bg-muted/40 p-3.5 text-sm">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="font-mono text-base font-semibold tracking-wider">{{ linkCodes.slack.code }}</span>
+                  <span class="text-xs text-muted-foreground">Expires {{ formatDate(linkCodes.slack.expiresAt) }}</span>
+                </div>
+                <p class="text-xs text-muted-foreground">
+                  Send <span class="font-mono">{{ linkCodes.slack.code }}</span> or <span class="font-mono">/link {{ linkCodes.slack.code }}</span> in a DM to <span v-if="slack.botHandle" class="font-mono">@{{ slack.botHandle }}</span><span v-else>the bot</span> in Slack.
+                </p>
+              </div>
+
+              <div class="flex flex-wrap gap-2">
+                <Button
+                  data-slack-link-button
+                  :disabled="channelBusy"
+                  @click="linkMutation.mutate('slack')"
+                >
+                  {{ linkCodes.slack ? 'Generate new code' : 'Link Slack' }}
                 </Button>
               </div>
             </template>

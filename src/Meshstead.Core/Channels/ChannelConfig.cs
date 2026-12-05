@@ -11,6 +11,8 @@ public sealed class ChannelConfig
     public bool HasTopicsEnabled { get; set; }
     public string? ProtectedSecret { get; set; }
     public string? SecretLast4 { get; set; }
+    public string? ProtectedAppSecret { get; set; }
+    public string? AppSecretLast4 { get; set; }
     public string? BotHandle { get; set; }
     public string? BotId { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }

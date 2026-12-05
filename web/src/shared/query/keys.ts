@@ -41,6 +41,8 @@ export const keys = {
     adminTelegram: () => ['channels', 'admin', 'telegram'] as const,
     /** The org's Discord bot status, for Account & Channels → Org bots. */
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
+    /** The org's Slack bot status, for Account & Channels → Org bots. */
+    adminSlack: () => ['channels', 'admin', 'slack'] as const,
   },
   apiKeys: {
     /** Every personal API key query. */

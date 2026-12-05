@@ -40,6 +40,23 @@ async function mountAdminChannels(extra: Record<string, Route> = {}) {
         ],
       },
     },
+    'GET /api/admin/channels/slack': {
+      status: 200,
+      body: {
+        enabled: false,
+        botTokenSet: false,
+        botTokenLast4: null,
+        appTokenSet: false,
+        appTokenLast4: null,
+        botHandle: null,
+        botUserId: null,
+        running: false,
+        linkedCount: 0,
+        agentBots: [
+          { agentId: 'bill', enabled: false, botTokenSet: false, botTokenLast4: null, appTokenSet: false, appTokenLast4: null, botHandle: null, botUserId: null, running: false },
+        ],
+      },
+    },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
     'GET /api/agents': {
@@ -163,5 +180,46 @@ describe('ChannelsAdminPage', () => {
     await wrapper.get('[data-discord-agent-bot="bill"] form').trigger('submit')
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/admin/channels/discord/agents/bill')
+  })
+
+  it('switches_to_slack_tab_saves_tokens_pauses_and_configures_agent_bot', async () => {
+    const { wrapper, calls } = await mountAdminChannels({
+      'GET /api/admin/channels/slack': {
+        status: 200,
+        body: {
+          enabled: true,
+          botTokenSet: true,
+          botTokenLast4: '0001',
+          appTokenSet: true,
+          appTokenLast4: '0002',
+          botHandle: 'meshstead_slack_bot',
+          botUserId: 'U0123456789',
+          running: true,
+          linkedCount: 2,
+          agentBots: [
+            { agentId: 'bill', enabled: false, botTokenSet: false, botTokenLast4: null, appTokenSet: false, appTokenLast4: null, botHandle: null, botUserId: null, running: false },
+          ],
+        },
+      },
+      'PUT /api/admin/channels/slack': { status: 204 },
+      'PUT /api/admin/channels/slack/agents/bill': { status: 204 },
+    })
+
+    await wrapper.get('[data-channel-tab="slack"]').trigger('click')
+    for (let i = 0; i < 2; i++) await flush()
+
+    expect(wrapper.get('[data-channel-tab="slack"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.get('[data-slack-status]').text()).toContain('@meshstead_slack_bot')
+    expect(wrapper.get('[data-slack-linked-count]').text()).toContain('2')
+
+    await wrapper.get('[data-slack-pause]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/slack')
+
+    await wrapper.get('[data-slack-agent-bot-token="bill"]').setValue('xoxb-1234567890-1234567890123-AGENT_BOT_TOKEN_0001')
+    await wrapper.get('[data-slack-agent-app-token="bill"]').setValue('xapp-1-A0123456789-0123456789012-AGENT_APP_TOKEN_0002')
+    await wrapper.get('[data-slack-agent-bot="bill"] form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(calls).toContain('PUT /api/admin/channels/slack/agents/bill')
   })
 })
