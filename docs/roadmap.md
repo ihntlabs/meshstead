@@ -4,6 +4,7 @@
 
 - **Live on APPSVR2:** Deploy 68 (`c91048c2`, PR #287 — Active-channel exclusive delivery routing suppressing duplicate Web Push & cross-channel pings during active Discord/Telegram chats; pre-deploy backup `/srv/porchlight/backups/meshstead-pre-82c286e2.dump`). Test data on APPSVR2 is disposable.
 - **Merged on `dev`, live on APPSVR2:** PRs #247–#287 — Phases 1–4 + Wave 4 (Inline Vault, Mail/Cal UI, Live Kanban/Activity UX, Playwright Chromium, CardWorkflowSaga Dispatcher, MCP Screenshot Auto-Attach, Built-in Browser & Live Agent Screen, Kanban Workflow Overhaul, Discord Channel, Active-Channel Delivery).
+- **Merged on `dev` (pending APPSVR2 Deploy 69):** PRs #288–#294 — Product README & Docs, `agentskills.io` Skill Packs (PR #289), OpenAI `/v1/*` API & Personal API Keys (PR #290), Pluggable External Memory Provider (PR #291), Voice TTS/STT + `/v1/audio/*` + Channel Voice Notes (PR #292), OIDC/SSO Sign-In (PR #293), First-Class Slack Channel Adapter (PR #294).
 
 ## Product Direction & Architectural Principles
 
@@ -57,10 +58,17 @@ If a security or isolation feature makes the personal/small-team happy path mate
 - **4c. Settings/Admin UX Consolidation & Approval Hygiene:** *(Done)* Consolidate the 20 Settings/Admin nav pages into 8 coherent screens; simplify `DangerousCommands.cs` to catastrophic floors; keep private-workspace egress defaulting to open internet (SSRF floor only) with allow-lists strictly opt-in.
 - **4d. Shared-Room Jobs & Multi-Room UX:** *(Done)* Scheduled jobs targeting shared rooms; optional "deny and carry on" overnight job mode (alternative to parking on cards); open-to-org `"Everyone in org"` shared rooms; private-to-shared preview-before-share excerpts.
 
-### Phase 5 — Parked & Growth Wedges *(Deferred While Cutting Over Personal/Dev Workflows)*
-- **Parked on Hermes for now:** **Jibo** (voice/TTS/STT + OpenAI-compatible `/v1/*` device endpoint) and **Teams / Atlas** (Microsoft Teams adapter + strict per-channel tool scoping).
-- **Company / Team Adoption Wedge:** OIDC/SSO sign-in (standard ASP.NET Core `AddOpenIdConnect` for Entra ID / Okta / Google Workspace), Slack & Microsoft Teams channel adapters, MCP OAuth 2.1 + per-person SaaS tokens (Notion, Linear, Atlassian, Figma), pluggable remote sandbox backend (Daytona/Modal/E2B for Kubernetes/cloud without KVM).
-- **Power-User Ecosystem Wedge:** OpenAI-compatible `/v1/chat/completions` + `/v1/responses` API endpoint (IDEs/devices), voice/TTS/STT, pluggable external memory provider interface (e.g., Hindsight/Honcho), `agentskills.io` pack import/export.
+### Phase 5 — Ecosystem, Voice & Enterprise Wedges *(In Progress — PRs #289–#294 Merged)*
+- **Completed in Phase 5 (PRs #289–#294):**
+  - **`agentskills.io` pack import/export** (PR #289)
+  - **OpenAI-compatible `/v1/models`, `/v1/chat/completions`, `/v1/responses` + Personal API Keys** (PR #290)
+  - **Pluggable External Memory Provider (`IExternalMemoryProvider` + Hindsight/Honcho)** (PR #291)
+  - **Voice (TTS & STT) — Web UI, `/v1/audio/*`, Telegram/Discord Voice Notes** (PR #292)
+  - **OIDC / SSO Sign-In (Entra ID, Okta, Google, Authentik/Pocket ID)** (PR #293)
+  - **First-Class Slack Channel Adapter (`Meshstead.Channels.Slack`)** (PR #294)
+- **Remaining in Phase 5:**
+  - **Teams / Atlas:** Microsoft Teams adapter + strict per-channel tool scoping.
+  - **Enterprise & Remote Sandboxes:** MCP OAuth 2.1 + per-person SaaS tokens (Notion, Linear, Atlassian, Figma), pluggable remote sandbox backend (Daytona/Modal/E2B for Kubernetes/cloud without KVM).
 
 ## Completed History
 
