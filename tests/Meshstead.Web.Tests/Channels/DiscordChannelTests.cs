@@ -1,9 +1,12 @@
 using System.Text.Json;
 using Meshstead.Channels;
 using Meshstead.Channels.Discord;
+using Meshstead.Channels.Telegram;
+using Meshstead.Identity;
 using Meshstead.Web.Admin;
 using Meshstead.Web.Channels;
 using Meshstead.Web.Tests.Api;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
@@ -275,5 +278,89 @@ public class DiscordChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.Delete.Url("/api/admin/channels/discord/agents/ada");
             s.StatusCodeShouldBe(204);
         });
+    }
+
+    [Fact]
+    public async Task discord_active_dm_suppresses_web_push_and_other_channels_even_when_proactive_notifications_off()
+    {
+        var fam = await f.FamilyAsync(provider: "fake");
+        await ConfigureDiscordAsync(fam.Jeff);
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = true, botToken = "123456789:SECRET_TELEGRAM_TOKEN_ABC_0001" }).ToUrl("/api/admin/channels/telegram");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await LinkViaDiscordAsync(fam.Jeff, "888001", "dm-jeff-1", msgId: "d1", display: "@jeffcj");
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { agentId = "jules" }).ToUrl("/api/me/channels/discord/default-agent");
+            s.StatusCodeShouldBe(204);
+        });
+
+        var tgCode = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url("/api/me/channels/telegram/link-code");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<LinkCodeView>();
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "t1", null, $"/link {tgCode!.Code}", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>();
+            if (await users.FindByIdAsync(fam.Jeff.ToString()) is null)
+                await users.CreateAsync(new MeshsteadUser { Id = fam.Jeff, PersonId = fam.Jeff, UserName = "jeff" }, "correct horse battery");
+        }
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new
+            {
+                endpoint = "https://fcm.googleapis.com/fcm/send/jeff-phone-discord-test",
+                p256dh = "BEl62iUYgUivxIkv69yViEuiBIa-Ib9-SkvMeAtA3LFgDzkrxZJjSgSnfckjBJuBkr3qBUYIHBQFLXYp5Nksh8",
+                auth = "tBHItJI5svbpez7KI4CCXg",
+                label = "Jeff Phone",
+            }).ToUrl("/api/me/push/devices");
+            s.StatusCodeShouldBe(200);
+        });
+
+        f.Discord.Reset();
+        f.Telegram.Reset();
+        f.WebPush.Reset();
+
+        // 1. Active Discord DM replies ONLY in Discord — no Web Push, no Telegram cross-ping.
+        f.Model.Script(new FakeStep(Text: "Discord-only reply while notifications are on."));
+        await ReceiveDmAsync("888001", "dm-jeff-1", "d2", "Hey Jules, check this", display: "@jeffcj");
+
+        f.Discord.Sent.ShouldContain(m => m.ChannelId == "dm-jeff-1" && m.Content.Contains("Discord-only reply while notifications are on."));
+        f.WebPush.Sent.ShouldBeEmpty();
+        f.Telegram.Sent.ShouldBeEmpty();
+
+        // 2. Turn off proactive Discord notifications: active DM STILL replies in Discord,
+        //    while Web-initiated turns notify Web Push + Telegram without pinging Discord.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { enabled = false }).ToUrl("/api/me/channels/discord/delivery");
+            s.StatusCodeShouldBe(204);
+        });
+
+        f.Model.Script(new FakeStep(Text: "Discord DM still replies with proactive notifications off."));
+        await ReceiveDmAsync("888001", "dm-jeff-1", "d3", "Still here?", display: "@jeffcj");
+
+        f.Discord.Sent.ShouldContain(m => m.ChannelId == "dm-jeff-1" && m.Content.Contains("Discord DM still replies with proactive notifications off."));
+        f.WebPush.Sent.ShouldBeEmpty();
+        f.Telegram.Sent.ShouldBeEmpty();
+
+        var sentCountBeforeWeb = f.Discord.Sent.Count;
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Posted from Web UI");
+        f.WebPush.Sent.Count.ShouldBe(1);
+        f.Telegram.Sent.Count.ShouldBe(1);
+        f.Discord.Sent.Count.ShouldBe(sentCountBeforeWeb);
     }
 }

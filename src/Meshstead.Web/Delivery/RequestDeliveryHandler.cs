@@ -45,7 +45,7 @@ public static class RequestDeliveryHandler
             .Where(d => d.OrgId == cmd.OrgId && d.PersonId == cmd.PersonId)
             .ToList();
         var accountsTask = batch.Query<ChannelAccount>()
-            .Where(a => a.OrgId == cmd.OrgId && a.PersonId == cmd.PersonId && a.DeliveryEnabled)
+            .Where(a => a.OrgId == cmd.OrgId && a.PersonId == cmd.PersonId)
             .ToList();
         var configsTask = batch.Query<ChannelConfig>()
             .Where(c => c.OrgId == cmd.OrgId && c.Enabled)
@@ -58,19 +58,35 @@ public static class RequestDeliveryHandler
         var viewingInWeb = registry.IsViewingThread(new PersonId(cmd.PersonId), cmd.ThreadId);
 
         var devices = await devicesTask;
-        var webPushEligible = devices.Count > 0 && !viewingInWeb;
-
         var enabledChannels = (await configsTask)
             .Select(c => c.ChannelId)
             .ToHashSet(StringComparer.Ordinal);
-        var eligibleAccounts = (await accountsTask)
-            .Where(a => enabledChannels.Contains(a.ChannelId)
-                && channels.Has(a.ChannelId)
-                && (!viewingInWeb
-                    || (a.LastInboundThreadId == cmd.ThreadId
-                        && a.LastInboundAt is { } lastInbound
-                        && now - lastInbound <= ChannelAccount.ActiveConversationWindow)))
+        var configuredAccounts = (await accountsTask)
+            .Where(a => enabledChannels.Contains(a.ChannelId) && channels.Has(a.ChannelId))
             .ToList();
+
+        var activeInboundAccount = configuredAccounts
+            .Where(a => a.LastInboundThreadId == cmd.ThreadId
+                && a.LastInboundAt is { } lastInbound
+                && now - lastInbound <= ChannelAccount.ActiveConversationWindow)
+            .OrderByDescending(a => a.LastInboundAt)
+            .FirstOrDefault();
+
+        bool webPushEligible;
+        List<ChannelAccount> eligibleAccounts;
+        if (activeInboundAccount is not null)
+        {
+            // Reply exclusively in the channel driving this conversation — never buzz Web Push or other channels.
+            webPushEligible = false;
+            eligibleAccounts = [activeInboundAccount];
+        }
+        else
+        {
+            webPushEligible = devices.Count > 0 && !viewingInWeb;
+            eligibleAccounts = viewingInWeb
+                ? []
+                : configuredAccounts.Where(a => a.DeliveryEnabled).ToList();
+        }
 
         if (!webPushEligible && eligibleAccounts.Count == 0)
             return [];

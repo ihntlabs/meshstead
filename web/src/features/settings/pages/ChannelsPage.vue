@@ -314,6 +314,9 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                   Unlink
                 </Button>
               </div>
+              <p class="text-xs text-muted-foreground">
+                Direct messages here always reply in Telegram without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+              </p>
             </template>
 
             <template v-else>
@@ -461,6 +464,9 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                   Unlink
                 </Button>
               </div>
+              <p class="text-xs text-muted-foreground">
+                Direct messages here always reply in Discord without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+              </p>
             </template>
 
             <template v-else>

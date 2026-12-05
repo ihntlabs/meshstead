@@ -368,6 +368,19 @@ public sealed class ChannelInboundProcessor(
             ApprovalMode.Once);
 
         var statusCode = (result as IStatusCodeHttpResult)?.StatusCode ?? 500;
+        if (statusCode == StatusCodes.Status204NoContent)
+        {
+            await using var refreshSession = store.LightweightSession();
+            var tracked = await refreshSession.LoadAsync<ChannelAccount>(account.Id, ct);
+            if (tracked is not null)
+            {
+                tracked.LastInboundThreadId = approvalAction.ThreadId;
+                tracked.LastInboundAt = clock.GetUtcNow();
+                refreshSession.Store(tracked);
+                await refreshSession.SaveChangesAsync(ct);
+            }
+        }
+
         var toast = statusCode switch
         {
             StatusCodes.Status204NoContent => grant ? "Approved" : "Denied",
