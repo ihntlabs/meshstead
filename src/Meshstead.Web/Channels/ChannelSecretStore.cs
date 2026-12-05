@@ -14,14 +14,16 @@ public sealed class ChannelSecretStore(IDocumentStore store, ISecretProtector pr
     {
         await using var q = store.QuerySession();
         var configs = await q.Query<ChannelConfig>()
-            .Where(c => c.ProtectedSecret != null)
+            .Where(c => c.ProtectedSecret != null || c.ProtectedAppSecret != null)
             .ToListAsync(ct);
 
-        var secrets = new List<string>(configs.Count);
+        var secrets = new List<string>(configs.Count * 2);
         foreach (var cfg in configs)
         {
             if (cfg.ProtectedSecret is not null && protector.TryUnprotect(cfg.ProtectedSecret, out var secret) && !string.IsNullOrEmpty(secret))
                 secrets.Add(secret);
+            if (cfg.ProtectedAppSecret is not null && protector.TryUnprotect(cfg.ProtectedAppSecret, out var appSecret) && !string.IsNullOrEmpty(appSecret))
+                secrets.Add(appSecret);
         }
         return secrets;
     }
@@ -85,6 +87,30 @@ public sealed class ChannelSecretStore(IDocumentStore store, ISecretProtector pr
         {
             if (UnprotectIfEnabled(cfg) is { } hit)
                 result.Add(hit);
+        }
+        return result;
+    }
+
+    public async Task<IReadOnlyList<(ChannelConfig Config, string BotToken, string AppToken)>> ListActiveWithAppSecretAsync(
+        string channelId,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var configs = await q.Query<ChannelConfig>()
+            .Where(c => c.ChannelId == channelId && c.Enabled && c.ProtectedSecret != null && c.ProtectedAppSecret != null)
+            .OrderBy(c => c.AgentId)
+            .ToListAsync(ct);
+
+        var result = new List<(ChannelConfig, string, string)>(configs.Count);
+        foreach (var cfg in configs)
+        {
+            if (UnprotectIfEnabled(cfg) is { } hit
+                && cfg.ProtectedAppSecret is not null
+                && protector.TryUnprotect(cfg.ProtectedAppSecret, out var appSecret)
+                && !string.IsNullOrEmpty(appSecret))
+            {
+                result.Add((hit.Config, hit.Secret, appSecret));
+            }
         }
         return result;
     }

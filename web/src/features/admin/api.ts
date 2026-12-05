@@ -249,3 +249,39 @@ export const saveAdminAgentDiscordChannel = (agentId: string, input: { enabled: 
   api(`/api/admin/channels/discord/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
 export const deleteAdminAgentDiscordChannel = (agentId: string) =>
   api(`/api/admin/channels/discord/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })
+
+export type SlackBotSlotView = {
+  agentId: string
+  enabled: boolean
+  botTokenSet: boolean
+  botTokenLast4: string | null
+  appTokenSet: boolean
+  appTokenLast4: string | null
+  botHandle: string | null
+  botUserId: string | null
+  running: boolean
+}
+
+export type SlackAdminView = {
+  enabled: boolean
+  botTokenSet: boolean
+  botTokenLast4: string | null
+  appTokenSet: boolean
+  appTokenLast4: string | null
+  botHandle: string | null
+  botUserId: string | null
+  running: boolean
+  linkedCount: number
+  agentBots: SlackBotSlotView[]
+}
+
+export const getAdminSlackChannel = () => api<SlackAdminView>('/api/admin/channels/slack')
+export const saveAdminSlackChannel = (input: { enabled: boolean; botToken: string | null; appToken: string | null }) =>
+  api('/api/admin/channels/slack', { method: 'PUT', body: input })
+export const deleteAdminSlackChannel = () => api('/api/admin/channels/slack', { method: 'DELETE' })
+export const saveAdminAgentSlackChannel = (
+  agentId: string,
+  input: { enabled: boolean; botToken: string | null; appToken: string | null },
+) => api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'PUT', body: input })
+export const deleteAdminAgentSlackChannel = (agentId: string) =>
+  api(`/api/admin/channels/slack/agents/${encodeURIComponent(agentId)}`, { method: 'DELETE' })

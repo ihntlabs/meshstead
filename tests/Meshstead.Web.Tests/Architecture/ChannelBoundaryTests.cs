@@ -1,4 +1,5 @@
 using Meshstead.Channels.Discord;
+using Meshstead.Channels.Slack;
 using Meshstead.Channels.Telegram;
 
 namespace Meshstead.Web.Tests.Architecture;
@@ -10,10 +11,12 @@ public class ChannelBoundaryTests
 {
     private const string TelegramProject = "Meshstead.Channels.Telegram";
     private const string DiscordProject = "Meshstead.Channels.Discord";
+    private const string SlackProject = "Meshstead.Channels.Slack";
 
     [Theory]
     [InlineData(typeof(TelegramChannel), TelegramProject)]
     [InlineData(typeof(DiscordChannel), DiscordProject)]
+    [InlineData(typeof(SlackChannel), SlackProject)]
     public void channel_adapter_references_only_abstractions(Type channelType, string projectName)
     {
         var references = channelType.Assembly.GetReferencedAssemblies().Select(a => a.Name!).ToList();
@@ -31,6 +34,7 @@ public class ChannelBoundaryTests
     [Theory]
     [InlineData(TelegramProject)]
     [InlineData(DiscordProject)]
+    [InlineData(SlackProject)]
     public void only_the_composition_root_references_channel_adapters(string projectName)
     {
         var referencing = Directory.EnumerateFiles(Path.Combine(RepoRoot(), "src"), "*.csproj", SearchOption.AllDirectories)
