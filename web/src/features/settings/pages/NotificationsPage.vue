@@ -248,7 +248,7 @@ function formatDate(iso: string | null) {
       </section>
 
       <p class="text-xs text-muted-foreground">
-        Telegram and other messaging app updates are managed under <RouterLink to="/settings/channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Settings → Channels</RouterLink>.
+        Telegram, Discord, and other messaging app updates are managed under <RouterLink to="/settings/channels" data-channels-link class="underline underline-offset-4 hover:text-foreground">Account & Channels → Channels</RouterLink>.
       </p>
     </template>
   </AdminPage>

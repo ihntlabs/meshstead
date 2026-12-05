@@ -31,9 +31,9 @@ export const keys = {
     root: () => ['channels'] as const,
     /** The signed-in person's linked messaging channels. */
     mine: () => ['channels', 'mine'] as const,
-    /** The org's Telegram bot status, for Admin → Channels. */
+    /** The org's Telegram bot status, for Account & Channels → Org bots. */
     adminTelegram: () => ['channels', 'admin', 'telegram'] as const,
-    /** The org's Discord bot status, for Admin → Channels. */
+    /** The org's Discord bot status, for Account & Channels → Org bots. */
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
   },
   agents: {

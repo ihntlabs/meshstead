@@ -220,7 +220,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <p v-if="!telegram || !telegram.configured" data-telegram-unconfigured class="text-sm text-muted-foreground">
-              Telegram is not configured for this organization yet. An admin can connect a bot under Admin → Channels.
+              Telegram is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
             </p>
 
             <template v-else-if="telegram.linked">
@@ -370,7 +370,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <p v-if="!discord || !discord.configured" data-discord-unconfigured class="text-sm text-muted-foreground">
-              Discord is not configured for this organization yet. An admin can connect a bot under Admin → Channels.
+              Discord is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
             </p>
 
             <template v-else-if="discord.linked">
@@ -524,7 +524,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="text-sm text-muted-foreground">
             <p v-if="!selectedChannel.configured">
-              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Admin → Channels.
+              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Account & Channels → Org bots.
             </p>
             <p v-else-if="selectedChannel.linked">
               Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}.
