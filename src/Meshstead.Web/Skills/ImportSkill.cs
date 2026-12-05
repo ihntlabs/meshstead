@@ -45,6 +45,12 @@ public static class ImportSkillEndpoint
 
         var (scope, roomId, packResult, parseError) = await ReadRequestAsync(request, ct);
 
+        if (parseError == "roomId must be a valid GUID.")
+            return (Refusals.BadRequest(parseError), null, SkillActTarget.None, SkillActReads.None);
+
+        if (string.Equals(scope, "room", StringComparison.OrdinalIgnoreCase) && roomId is null)
+            return (Refusals.BadRequest("roomId is required when scope is 'room'."), null, SkillActTarget.None, SkillActReads.None);
+
         var agentId = new AgentId(agent.Id);
         var (gate, target) = await SkillStore.ImportTargetAsync(session, agentId, scope, roomId, caller, ct);
         if (gate != SkillGate.Allowed)
@@ -97,7 +103,7 @@ public static class ImportSkillEndpoint
             {
                 form = await request.ReadFormAsync(ct);
             }
-            catch (InvalidDataException)
+            catch (Exception ex) when (ex is InvalidDataException or BadHttpRequestException)
             {
                 return (null, null, null, "Invalid multipart form data.");
             }
@@ -133,12 +139,15 @@ public static class ImportSkillEndpoint
             return (scope, roomId, pack, null);
         }
 
+        if (!request.HasJsonContentType())
+            return (null, null, null, "Content-Type must be application/json or multipart/form-data.");
+
         ImportSkillRequest? json;
         try
         {
             json = await request.ReadFromJsonAsync<ImportSkillRequest>(ct);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or BadHttpRequestException)
         {
             return (null, null, null, "Invalid JSON request body.");
         }

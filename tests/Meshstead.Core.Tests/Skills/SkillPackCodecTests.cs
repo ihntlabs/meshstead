@@ -64,6 +64,15 @@ public class SkillPackCodecTests
         var tooLongBody = new string('a', SkillLimits.MaxBodyBytes + 1);
         var oversized = $"---\nname: valid-name\ndescription: Desc\n---\n\n{tooLongBody}";
         SkillPackCodec.ParseMarkdown(oversized).Ok.ShouldBeFalse();
+
+        // Oversized frontmatter on string overload must also be rejected before YAML parsing
+        var hugeFm = new string('a', SkillPackCodec.MaxMarkdownBytes + 1);
+        var oversizedFm = $"---\nname: valid-name\ndescription: {hugeFm}\n---\n\nBody";
+        SkillPackCodec.ParseMarkdown(oversizedFm).Ok.ShouldBeFalse();
+
+        // Duplicate YAML keys throw ArgumentException in YamlStream.Load; must fail cleanly
+        const string duplicateKeys = "---\nname: valid-name\nname: other-name\ndescription: Desc\n---\n\nBody";
+        SkillPackCodec.ParseMarkdown(duplicateKeys).Ok.ShouldBeFalse();
     }
 
     [Fact]
@@ -157,6 +166,20 @@ public class SkillPackCodecTests
         ms.Position = 0;
 
         SkillPackCodec.ParseZip(ms).Ok.ShouldBeFalse();
+    }
+
+    [Fact]
+    public void zip_rejects_corrupted_deflate_entry_without_throwing()
+    {
+        var validZip = SkillPackCodec.SerializeZip("zip-skill", "Desc", "Body", [new SkillFile("references/a.md", new string('a', 128))]);
+        // Corrupt a byte inside the compressed payload / CRC area near the end of the first/second entry
+        var corrupted = (byte[])validZip.Clone();
+        for (var i = 40; i < Math.Min(corrupted.Length, 90); i++)
+            corrupted[i] ^= 0xFF;
+
+        using var ms = new MemoryStream(corrupted);
+        var parsed = SkillPackCodec.ParseZip(ms);
+        parsed.Ok.ShouldBeFalse();
     }
 
     private static void WriteEntry(ZipArchive archive, string path, string text)

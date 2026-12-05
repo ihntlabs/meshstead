@@ -68,6 +68,9 @@ public static class SkillPackCodec
         if (markdown.Contains('\0'))
             return SkillPackResult<SkillPack>.Fail(SkillCopy.FileIsText);
 
+        if (StrictUtf8.GetByteCount(markdown) > MaxMarkdownBytes)
+            return SkillPackResult<SkillPack>.Fail(SkillCopy.BodyTooLong);
+
         if (markdown.StartsWith('\uFEFF'))
             markdown = markdown[1..];
 
@@ -184,8 +187,8 @@ public static class SkillPackCodec
                     return SkillPackResult<SkillPack>.Fail(SkillCopy.FilesTooLarge);
 
                 var maxForEntry = Math.Min(remaining, Math.Max(MaxMarkdownBytes, SkillLimits.MaxFilesBytes));
-                if (!TryReadBoundedBytes(entry, maxForEntry, out var bytes))
-                    return SkillPackResult<SkillPack>.Fail(SkillCopy.FilesTooLarge);
+                if (!TryReadBoundedBytes(entry, maxForEntry, out var bytes, out var readError))
+                    return SkillPackResult<SkillPack>.Fail(readError!);
 
                 totalRead += bytes.Length;
                 rawEntries.Add((entry.FullName, bytes));
@@ -319,27 +322,42 @@ public static class SkillPackCodec
         return true;
     }
 
-    private static bool TryReadBoundedBytes(ZipArchiveEntry entry, long maxBytes, out byte[] bytes)
+    private static bool TryReadBoundedBytes(ZipArchiveEntry entry, long maxBytes, out byte[] bytes, out string? error)
     {
         bytes = [];
+        error = null;
         if (entry.Length > maxBytes)
-            return false;
-
-        using var entryStream = entry.Open();
-        using var ms = new MemoryStream();
-        var buffer = new byte[8192];
-        long total = 0;
-        int read;
-        while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
         {
-            total += read;
-            if (total > maxBytes)
-                return false;
-            ms.Write(buffer, 0, read);
+            error = SkillCopy.FilesTooLarge;
+            return false;
         }
 
-        bytes = ms.ToArray();
-        return true;
+        try
+        {
+            using var entryStream = entry.Open();
+            using var ms = new MemoryStream();
+            var buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = entryStream.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                {
+                    error = SkillCopy.FilesTooLarge;
+                    return false;
+                }
+                ms.Write(buffer, 0, read);
+            }
+
+            bytes = ms.ToArray();
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+        {
+            error = "The uploaded zip archive contains corrupted or unsupported entries.";
+            return false;
+        }
     }
 
     private static bool TrySplitFrontmatter(string normalized, out string yamlText, out string body)
@@ -387,7 +405,7 @@ public static class SkillPackCodec
             using var reader = new StringReader(yamlText);
             stream.Load(reader);
         }
-        catch (YamlException)
+        catch (Exception ex) when (ex is YamlException or ArgumentException)
         {
             error = "SKILL.md frontmatter is not valid YAML.";
             return false;

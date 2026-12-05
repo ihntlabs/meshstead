@@ -210,4 +210,33 @@ public class SkillPackTests(MeshsteadFixture f) : IAsyncLifetime
         using var resp = await UploadAsync(org.Admin, org.Agent, ms.ToArray(), "bad.zip", "application/zip", scope: "agent");
         resp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
+
+    [Fact]
+    public async Task non_json_content_type_and_invalid_room_id_return_400()
+    {
+        var org = await SetupAsync();
+
+        // Non-JSON/non-form Content-Type returns 400 (never 500)
+        using var client = f.Host.Server.CreateClient();
+        using var plainReq = new HttpRequestMessage(HttpMethod.Post, $"/api/agents/{org.Agent}/skills/import")
+        {
+            Content = new StringContent("hello", Encoding.UTF8, "text/plain"),
+        };
+        plainReq.Headers.Add(TestAuthHandler.HeaderName, org.Admin.ToString());
+        using var plainResp = await client.SendAsync(plainReq);
+        plainResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        // Multipart scope=room with malformed roomId returns 400 with clear message
+        using var form = new MultipartFormDataContent();
+        var fileContent = new ByteArrayContent("---\nname: room-skill\ndescription: Desc\n---\n\nBody"u8.ToArray());
+        fileContent.Headers.ContentType = MediaTypeHeaderValue.Parse("text/markdown");
+        form.Add(fileContent, "file", "SKILL.md");
+        form.Add(new StringContent("room"), "scope");
+        form.Add(new StringContent("not-a-guid"), "roomId");
+        using var roomReq = new HttpRequestMessage(HttpMethod.Post, $"/api/agents/{org.Agent}/skills/import") { Content = form };
+        roomReq.Headers.Add(TestAuthHandler.HeaderName, org.Member.ToString());
+        using var roomResp = await client.SendAsync(roomReq);
+        roomResp.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        (await roomResp.Content.ReadAsStringAsync()).ShouldContain("roomId must be a valid GUID.");
+    }
 }
