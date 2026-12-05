@@ -115,13 +115,14 @@ const testConn = useMutation({
       timeoutSeconds: Number.parseInt(timeoutSeconds.value, 10) || 3,
     }),
   onMutate: () => {
-    testResult.value = null
+    clearFeedback()
   },
   onSuccess: (res) => {
     testResult.value = res
   },
   onError: (e) => {
-    toast.error(e.message)
+    if (e instanceof ApiError && e.status === 400) refusal.value = e.message
+    else toast.error(e.message)
   },
 })
 

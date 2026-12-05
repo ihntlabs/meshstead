@@ -313,6 +313,7 @@ public sealed class MemoryLearner(
         IReadOnlyList<LearnedMemory> shown, List<CandidateFact> facts, EmbeddingBatch? embeddings, bool hasMore, CancellationToken ct)
     {
         var committed = false;
+        var syncedRows = new List<LearnedMemory>();
         try
         {
             await CommitRetry.RunAsync(async () =>
@@ -402,7 +403,7 @@ public sealed class MemoryLearner(
                 var usableIds = usable.Select(m => m.Id).ToHashSet();
                 var shownMap = reloadedShown.ToDictionary(m => m.Id);
 
-                var keptCount = 0;
+                var keptRows = new List<LearnedMemory>();
                 foreach (var (row, replaces) in candidates)
                 {
                     if (!usableIds.Contains(row.Id)) continue;
@@ -412,39 +413,18 @@ public sealed class MemoryLearner(
                         oldRow.ReplacedBy = row.Id;
                         session.Update(oldRow);
                     }
-                    keptCount++;
+                    keptRows.Add(row);
                 }
 
                 if (upToVersion > held.UpToVersion) held.UpToVersion = upToVersion;
                 held.Outcome = MemoryLearning.Done;
-                held.Learned = keptCount;
+                held.Learned = keptRows.Count;
                 held.MaxBatchChars = null;
                 session.Update(held);
                 await session.SaveChangesAsync(ct);
                 committed = true;
 
-                if (keptCount > 0)
-                {
-                    await using var busScope = scopes.CreateAsyncScope();
-                    if (busScope.ServiceProvider.GetService<Wolverine.IMessageBus>() is { } bus)
-                    {
-                        foreach (var (row, _) in candidates)
-                        {
-                            if (!usableIds.Contains(row.Id)) continue;
-                            if (!Scope.TryParse(row.Home, out var memScope)) continue;
-                            var scopeKey = memScope.Kind == ScopeKind.Person
-                                ? ExternalMemoryScopeKey.ForPrivate(row.OrgId, memScope.Id)
-                                : ExternalMemoryScopeKey.ForRoom(row.OrgId, memScope.Id);
-                            await bus.PublishAsync(new SyncExternalMemory(
-                                row.OrgId,
-                                scopeKey,
-                                row.Text,
-                                found.Agent.Id,
-                                row.ThreadId,
-                                row.At));
-                        }
-                    }
-                }
+                syncedRows = keptRows;
             }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
@@ -452,6 +432,40 @@ public sealed class MemoryLearner(
             logger.LogWarning("Memory learning commit failed for thread {ThreadId}: {Error}", claim.ThreadId, e.GetType().Name);
             if (!committed) await FinishFailedAsync(claim.Id, claim.Attempt, MemoryLearning.Failed);
             return false;
+        }
+
+        if (syncedRows.Count > 0)
+        {
+            try
+            {
+                await using var busScope = scopes.CreateAsyncScope();
+                if (busScope.ServiceProvider.GetService<Wolverine.IMessageBus>() is { } bus)
+                {
+                    foreach (var row in syncedRows)
+                    {
+                        if (!Scope.TryParse(row.Home, out var memScope)) continue;
+                        var scopeKey = memScope.Kind switch
+                        {
+                            ScopeKind.Person => ExternalMemoryScopeKey.ForPrivate(row.OrgId, memScope.Id),
+                            ScopeKind.Room => ExternalMemoryScopeKey.ForRoom(row.OrgId, memScope.Id),
+                            ScopeKind.Agent => ExternalMemoryScopeKey.ForAgent(row.OrgId, memScope.Id),
+                            _ => null
+                        };
+                        if (scopeKey is null) continue;
+                        await bus.PublishAsync(new SyncExternalMemory(
+                            row.OrgId,
+                            scopeKey,
+                            row.Text,
+                            found.Agent.Id,
+                            row.ThreadId,
+                            row.At));
+                    }
+                }
+            }
+            catch (Exception e) when (e is not OperationCanceledException)
+            {
+                logger.LogWarning("External memory sync dispatch failed for thread {ThreadId}: {Error}", claim.ThreadId, e.GetType().Name);
+            }
         }
         return hasMore;
     }

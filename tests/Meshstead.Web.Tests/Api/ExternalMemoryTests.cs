@@ -284,5 +284,158 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
             res.Content.ShouldContain("User prefers dark roast coffee");
             res.Content.ShouldNotContain("External fact: likes espresso");
         }
+
+        // Held secret in query is NOT sent to external /recall
+        extServer.RecallStatus = 200;
+        var recallCountBeforeSecret = extServer.Requests.Count(r => r.Path == "/recall");
+        var secretSearchCall = new ToolCall("c3", MemoryTools.Search, $$"""{"query":"lookup {{SecretKey}}"}""");
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            await searchTool.InvokeAsync(secretSearchCall, ctx, scope.ServiceProvider, CancellationToken.None);
+        }
+        extServer.Requests.Count(r => r.Path == "/recall").ShouldBe(recallCountBeforeSecret);
+
+        // Off-record thread does NOT send query to external /recall
+        var offRecordThreadId = Guid.NewGuid();
+        var offRecordTurnId = Guid.NewGuid();
+        var offRecordMsgId = Guid.NewGuid();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Events.StartStream<ConversationThread>(offRecordThreadId,
+                new ThreadStarted(offRecordThreadId, roomId, orgId, "Off Record", admin));
+            session.Store(new MessageRecord
+            {
+                Id = offRecordMsgId, OrgId = orgId, RoomId = roomId, ThreadId = offRecordThreadId,
+                AuthorId = admin.ToString(), AuthorKind = AuthorKind.Person, Text = "Secret off record",
+                OffRecord = true
+            });
+            session.Store(new TurnRecord
+            {
+                Id = offRecordTurnId, ThreadId = offRecordThreadId,
+                Agent = agentId, TriggerMessageId = offRecordMsgId, Status = TurnStatus.Started
+            });
+            await session.SaveChangesAsync();
+        }
+        var offRecordCtx = ctx with { Thread = new ThreadId(offRecordThreadId), Turn = new TurnId(offRecordTurnId) };
+        var recallCountBeforeOffRecord = extServer.Requests.Count(r => r.Path == "/recall");
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            await searchTool.InvokeAsync(searchCall, offRecordCtx, scope.ServiceProvider, CancellationToken.None);
+        }
+        extServer.Requests.Count(r => r.Path == "/recall").ShouldBe(recallCountBeforeOffRecord);
+
+        // ReplaceRecall mode uses external memories, and falls back to Marten on 500
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                providerKind = "GenericHttp",
+                baseUrl = extServer.BaseUrl,
+                bankPrefix = "mesh",
+                mode = "ReplaceRecall",
+                timeoutSeconds = 3,
+            }).ToUrl(Route);
+            s.StatusCodeShouldBe(204);
+        });
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var res = await searchTool.InvokeAsync(searchCall, ctx, scope.ServiceProvider, CancellationToken.None);
+            res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            res.Content.ShouldContain("External fact: likes espresso");
+            res.Content.ShouldNotContain("User prefers dark roast coffee");
+        }
+        extServer.RecallStatus = 500;
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var res = await searchTool.InvokeAsync(searchCall, ctx, scope.ServiceProvider, CancellationToken.None);
+            res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            res.Content.ShouldContain("User prefers dark roast coffee");
+        }
+
+        // Cross-user private bank-key isolation: Person B gets distinct private:{personB} bankKey
+        extServer.RecallStatus = 200;
+        var member = (await f.AddPersonAsync(admin, "MemberB")).PersonId;
+        var memberRoomId = Room.PrivateRoomId(new PersonId(member), new AgentId(agentId));
+        var memberThreadId = Guid.NewGuid();
+        var memberTurnId = Guid.NewGuid();
+        var memberMsgId = Guid.NewGuid();
+        await using (var session = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            session.Events.StartStream<ConversationThread>(memberThreadId,
+                new ThreadStarted(memberThreadId, memberRoomId, orgId, "MemberB Private", member));
+            session.Store(new MessageRecord
+            {
+                Id = memberMsgId, OrgId = orgId, RoomId = memberRoomId, ThreadId = memberThreadId,
+                AuthorId = member.ToString(), AuthorKind = AuthorKind.Person, Text = "Hi"
+            });
+            session.Store(new TurnRecord
+            {
+                Id = memberTurnId, ThreadId = memberThreadId,
+                Agent = agentId, TriggerMessageId = memberMsgId, Status = TurnStatus.Started
+            });
+            await session.SaveChangesAsync();
+        }
+        var memberCtx = new TurnContext(
+            new OrgId(orgId), new RoomId(memberRoomId), new ThreadId(memberThreadId), new PersonId(member),
+            new HashSet<PersonId> { new(member) }, new AgentId(agentId), null,
+            [new Initiator(InitiatorKind.Person, member.ToString())], new TurnId(memberTurnId));
+
+        await f.Host.ExecuteAndWaitAsync(async () =>
+        {
+            await using var scope = f.Host.Services.CreateAsyncScope();
+            var r = await saveTool.InvokeAsync(
+                new ToolCall("c4", MemoryTools.Save, """{"text":"MemberB likes matcha"}"""),
+                memberCtx, scope.ServiceProvider, CancellationToken.None);
+            r.Outcome.ShouldBe(ToolOutcome.Succeeded);
+        });
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            await searchTool.InvokeAsync(new ToolCall("c5", MemoryTools.Search, """{"query":"matcha"}"""), memberCtx, scope.ServiceProvider, CancellationToken.None);
+        }
+        var adminBank = $"mesh:org:{orgId:N}:private:{admin:N}";
+        var memberBank = $"mesh:org:{orgId:N}:private:{member:N}";
+        extServer.Requests.Any(r => r.Path == "/retain" && r.Body.Contains(memberBank) && !r.Body.Contains(adminBank)).ShouldBeTrue();
+        extServer.Requests.Any(r => r.Path == "/recall" && r.Body.Contains(memberBank) && !r.Body.Contains(adminBank)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task test_endpoint_validates_bad_url_and_does_not_exfiltrate_key_to_different_origin()
+    {
+        await using var otherServer = await LocalExternalServer.StartAsync();
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new
+            {
+                providerKind = "GenericHttp",
+                baseUrl = "https://original.example.com",
+                apiKey = SecretKey,
+                mode = "Augment",
+                timeoutSeconds = 3,
+            }).ToUrl(Route);
+            s.StatusCodeShouldBe(204);
+        });
+
+        // Invalid BaseUrl returns 400
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { providerKind = "GenericHttp", baseUrl = "not-a-url" }).ToUrl($"{Route}/test");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Testing against a different origin MUST NOT send the stored API key
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { providerKind = "GenericHttp", baseUrl = otherServer.BaseUrl }).ToUrl($"{Route}/test");
+            s.StatusCodeShouldBeOk();
+        });
+        otherServer.Requests.Count.ShouldBe(1);
+        otherServer.Requests[0].Path.ShouldBe("/health");
+        otherServer.Requests[0].Auth.ShouldBeNull();
     }
 }

@@ -107,7 +107,7 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
                 config.TimeoutSeconds, request.OrgId, config.ProviderKind);
             return ExternalMemoryRecallResult.Failed(config.Mode);
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or UriFormatException or InvalidOperationException or FormatException)
         {
             _logger.LogWarning("External memory recall error ({ErrorType}) for org {OrgId} ({Provider})",
                 ex.GetType().Name, request.OrgId, config.ProviderKind);
@@ -171,7 +171,7 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
                 config.TimeoutSeconds, request.OrgId, config.ProviderKind);
             return false;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or UriFormatException or InvalidOperationException or FormatException)
         {
             _logger.LogWarning("External memory retain error ({ErrorType}) for org {OrgId} ({Provider})",
                 ex.GetType().Name, request.OrgId, config.ProviderKind);
@@ -202,7 +202,14 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
                 StatusCode: (int)response.StatusCode,
                 LatencyMs: sw.ElapsedMilliseconds);
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or TaskCanceledException)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            sw.Stop();
+            _logger.LogWarning("External memory health check timed out after {TimeoutSeconds}s for org {OrgId}",
+                config.TimeoutSeconds, config.OrgId);
+            return new ExternalMemoryHealthResult(Configured: true, Reachable: false, StatusCode: null, LatencyMs: sw.ElapsedMilliseconds);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or UriFormatException or InvalidOperationException or FormatException)
         {
             sw.Stop();
             _logger.LogWarning("External memory health check failed ({ErrorType}) for org {OrgId}", ex.GetType().Name, config.OrgId);

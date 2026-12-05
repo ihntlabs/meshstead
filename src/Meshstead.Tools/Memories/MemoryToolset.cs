@@ -63,13 +63,18 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
         {
             var bus = services.GetRequiredService<IMessageBus>();
             await bus.PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
-            await bus.PublishAsync(new SyncExternalMemory(
-                ctx.Org.Value,
-                ExternalMemoryScopeKey.ForTurn(ctx),
-                MemoryStore.Line(text),
-                ctx.Agent.Value,
-                ctx.Thread.Value,
-                now));
+            var line = MemoryStore.Line(text);
+            var scrubbed = await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct);
+            if (scrubbed is not null)
+            {
+                await bus.PublishAsync(new SyncExternalMemory(
+                    ctx.Org.Value,
+                    ExternalMemoryScopeKey.ForTurn(ctx),
+                    scrubbed,
+                    ctx.Agent.Value,
+                    ctx.Thread.Value,
+                    now));
+            }
         }
         return saved switch
         {
@@ -126,12 +131,18 @@ public sealed class MemorySearchTool : ITool
         var org = await snapshots.GetAsync(ctx.Org, ct);
 
         ExternalMemoryRecallResult? external = null;
-        if (!offRecord && !string.IsNullOrWhiteSpace(query)
+        if (!offRecord
+            && !string.IsNullOrWhiteSpace(query)
+            && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), org)
             && services.GetService<IExternalMemoryProvider>() is { } externalProvider)
         {
-            external = await externalProvider.RecallAsync(
-                new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), query),
-                ct);
+            var scrubbedQuery = await MemoryQueryScrubber.ScrubAsync(query, services.GetServices<IKnownSecrets>(), ct);
+            if (scrubbedQuery is not null)
+            {
+                external = await externalProvider.RecallAsync(
+                    new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), scrubbedQuery),
+                    ct);
+            }
         }
 
         var home = MemoryToolset.Home(ctx);
