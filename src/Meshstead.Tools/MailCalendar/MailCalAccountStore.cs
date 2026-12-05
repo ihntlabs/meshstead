@@ -14,22 +14,13 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
 {
     public const string UniqueIndex = "mail_cal_account_org_owner_label";
 
-    public static SecretBinding BindOf(MailCalAccount account) =>
-        account.Scope == MailCalAccountScope.Personal
-            ? new(
-                account.OrgId,
-                account.Owner,
-                account.Id,
-                $"mail-cal:{account.Kind}",
-                account.AccountAddress,
-                [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? ""])
-            : new(
-                account.OrgId,
-                account.Owner,
-                account.Id,
-                $"mail-cal:{account.Kind}",
-                account.AccountAddress,
-                [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? "", account.Scope.ToString(), account.AgentId ?? ""]);
+    public static SecretBinding BindOf(MailCalAccount account) => new(
+        account.OrgId,
+        account.Owner,
+        account.Id,
+        $"mail-cal:{account.Kind}",
+        account.AccountAddress,
+        [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? "", account.Scope.ToString(), account.AgentId ?? ""]);
 
     public async Task<IReadOnlyList<MailCalAccount>> ListAsync(OrgId org, PersonId owner, CancellationToken ct)
     {
@@ -50,15 +41,6 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
             && account.Scope == MailCalAccountScope.Personal
             ? account
             : null;
-    }
-
-    public async Task<MailCalAccount?> FindByLabelAsync(OrgId org, PersonId owner, string label, CancellationToken ct)
-    {
-        if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out _)) return null;
-        await using var q = store.QuerySession();
-        return await q.Query<MailCalAccount>()
-            .Where(a => a.OrgId == org.Value && a.Owner == owner.Value && a.Scope == MailCalAccountScope.Personal && a.NormalizedLabel == normalized)
-            .SingleOrDefaultAsync(ct);
     }
 
     public async Task<IReadOnlyList<MailCalAccount>> ListSharedInOrgAsync(OrgId org, CancellationToken ct)
@@ -232,57 +214,6 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
             _ => false,
         };
         return allowed ? account : null;
-    }
-
-    /// <summary>
-    /// Resolves an account by optional <paramref name="selector"/> (either its UUID or normalized label), or picks the sole
-    /// matching account supporting <paramref name="requireMail"/> / <paramref name="requireCalendar"/>.
-    /// </summary>
-    public async Task<(MailCalAccount? Account, string? Error)> ResolveAsync(
-        OrgId org,
-        PersonId owner,
-        string? selector,
-        bool requireMail,
-        bool requireCalendar,
-        CancellationToken ct)
-    {
-        var all = await ListAsync(org, owner, ct);
-        var capable = all.Where(a => (!requireMail || a.SupportsMail) && (!requireCalendar || a.SupportsCalendar)).ToList();
-
-        if (!string.IsNullOrWhiteSpace(selector))
-        {
-            var trimmed = selector.Trim();
-            MailCalAccount? match = Guid.TryParse(trimmed, out var id)
-                ? all.FirstOrDefault(a => a.Id == id)
-                : all.FirstOrDefault(a => string.Equals(a.NormalizedLabel, trimmed.ToLowerInvariant(), StringComparison.Ordinal));
-            if (match is null)
-                return (null, $"No connected mail/calendar account matched '{trimmed}'. Connect it in Settings > Mail & Calendar.");
-            if (requireMail && !match.SupportsMail)
-                return (null, $"Account '{match.Label}' does not support mail.");
-            if (requireCalendar && !match.SupportsCalendar)
-                return (null, $"Account '{match.Label}' does not support calendar.");
-            return (match, null);
-        }
-
-        if (capable.Count == 0)
-        {
-            var what = (requireMail, requireCalendar) switch
-            {
-                (true, true) => "mail and calendar",
-                (true, false) => "mail",
-                (false, true) => "calendar",
-                _ => "mail or calendar",
-            };
-            return (null, $"You haven't connected a {what} account. Connect one in Settings > Mail & Calendar.");
-        }
-
-        if (capable.Count > 1)
-        {
-            var labels = string.Join(", ", capable.Select(a => $"\"{a.Label}\""));
-            return (null, $"You have multiple accounts ({labels}). Specify which account to use.");
-        }
-
-        return (capable[0], null);
     }
 
     public sealed record PreparedUpsert(MailCalAccount Account, SecretBlob Blob, Guid? DeleteOldBlobId, MailCalAccount? Existing)

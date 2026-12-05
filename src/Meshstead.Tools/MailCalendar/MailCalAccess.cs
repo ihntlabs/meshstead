@@ -102,8 +102,6 @@ public sealed class MailCalAccess(
 
 internal static class MailCalToolSupport
 {
-    public static Visibility PersonVisibility(TurnContext ctx) => Visibility.Of(Scope.Person(ctx.Speaker));
-
     public static Visibility VisibilityFor(TurnContext ctx) =>
         MailCalAccess.IsOwnPrivateTurn(ctx)
             ? Visibility.Of(Scope.Person(ctx.Speaker))
