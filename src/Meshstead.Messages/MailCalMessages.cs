@@ -24,7 +24,9 @@ public sealed record RunArrivalCheck(
     int LookaheadHours,
     DateTimeOffset? LastCheckedAt,
     string? LastCursor,
-    List<string>? SeenKeys);
+    List<string>? SeenKeys,
+    string? Agent = null,
+    bool SharedRoom = false);
 
 /// <summary>
 /// Result of evaluating a job's mail/calendar arrival trigger, routed to the <c>jobs</c> queue (<see cref="IJobMessage"/>).
@@ -51,4 +53,5 @@ public sealed record MailCalAccountActivity(
     Guid OrgId,
     Guid Owner,
     Guid AccountId,
-    DateTimeOffset ObservedAt);
+    DateTimeOffset ObservedAt,
+    bool SharedAccount = false);

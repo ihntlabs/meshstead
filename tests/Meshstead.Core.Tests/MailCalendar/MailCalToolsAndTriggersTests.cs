@@ -9,6 +9,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
+using Meshstead.Turns;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -96,22 +97,127 @@ public class MailCalToolsAndTriggersTests
         var speaker = new PersonId(Guid.NewGuid());
         var other = new PersonId(Guid.NewGuid());
         var thread = new ThreadId(Guid.NewGuid());
-        var room = new RoomId(Guid.NewGuid());
+        var agent = new AgentId("jules");
+        var privateRoom = new RoomId(Room.PrivateRoomId(speaker, agent));
+        var onePersonSharedRoom = new RoomId(Guid.NewGuid());
         var turn = new TurnId(Guid.NewGuid());
 
         IReadOnlySet<PersonId> justSpeaker = new HashSet<PersonId> { speaker };
         IReadOnlySet<PersonId> sharedAudience = new HashSet<PersonId> { speaker, other };
 
-        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, room, thread, speaker, justSpeaker, new AgentId("jules"), null, [Initiators.Person(speaker)], turn))
+        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, privateRoom, thread, speaker, justSpeaker, agent, null, [Initiators.Person(speaker)], turn))
             .ShouldBeTrue();
-        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, room, thread, speaker, justSpeaker, new AgentId("jules"), null, [Initiators.Job(Guid.NewGuid())], turn))
+        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, privateRoom, thread, speaker, justSpeaker, agent, null, [Initiators.Job(Guid.NewGuid())], turn))
             .ShouldBeTrue();
 
+        // A 1-person shared room is NOT the private room and must return false!
+        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, onePersonSharedRoom, thread, speaker, justSpeaker, agent, null, [Initiators.Person(speaker)], turn))
+            .ShouldBeFalse();
+
         // Shared audience or different initiator refuses.
-        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, room, thread, speaker, sharedAudience, new AgentId("jules"), null, [Initiators.Person(speaker)], turn))
+        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, privateRoom, thread, speaker, sharedAudience, agent, null, [Initiators.Person(speaker)], turn))
             .ShouldBeFalse();
-        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, room, thread, speaker, justSpeaker, new AgentId("jules"), null, [Initiators.Person(other)], turn))
+        MailCalAccess.IsOwnPrivateTurn(new TurnContext(org, privateRoom, thread, speaker, justSpeaker, agent, null, [Initiators.Person(other)], turn))
             .ShouldBeFalse();
+    }
+
+    [Fact]
+    public void owner_for_and_bind_of_preserve_legacy_personal_binding_and_isolate_scopes()
+    {
+        var org = new OrgId(Guid.NewGuid());
+        var alice = new PersonId(Guid.NewGuid());
+
+        MailCalRules.OwnerFor(MailCalAccountScope.Personal, org, alice, null).ShouldBe(alice.Value);
+        MailCalRules.OwnerFor(MailCalAccountScope.Org, org, null, null).ShouldBe(Guid.Empty);
+        var billOwner = MailCalRules.OwnerFor(MailCalAccountScope.Agent, org, null, "Bill");
+        billOwner.ShouldBe(MailCalRules.AgentOwnerId(org, new AgentId("bill")));
+        billOwner.ShouldNotBe(MailCalRules.AgentOwnerId(org, new AgentId("jules")));
+
+        // Existing Personal accounts must keep the exact 3-element BindOf AAD tuple so live sealed secrets stay decryptable!
+        var personal = new MailCalAccount
+        {
+            Id = Guid.NewGuid(),
+            OrgId = org.Value,
+            Owner = alice.Value,
+            Scope = MailCalAccountScope.Personal,
+            AllowInSharedRoomsWithApproval = true,
+            Kind = MailCalAccountKind.Google,
+            AccountAddress = "alice@gmail.com",
+            NormalizedLabel = "personal",
+            Endpoint = "https://gmail.googleapis.com:443",
+        };
+        var personalBind = MailCalAccountStore.BindOf(personal);
+        personalBind.Origins.ShouldBe(["personal", "https://gmail.googleapis.com:443", ""]);
+
+        var orgAcct = new MailCalAccount
+        {
+            Id = Guid.NewGuid(),
+            OrgId = org.Value,
+            Owner = Guid.Empty,
+            Scope = MailCalAccountScope.Org,
+            Kind = MailCalAccountKind.CalDav,
+            AccountAddress = "family@home.test",
+            NormalizedLabel = "family",
+            Endpoint = "https://cal.home.test:443",
+        };
+        MailCalAccountStore.BindOf(orgAcct).Origins.ShouldBe(["family", "https://cal.home.test:443", "", "Org", ""]);
+    }
+
+    [Fact]
+    public void shared_room_personal_approval_is_owner_only_even_against_org_admins()
+    {
+        var orgId = new OrgId(Guid.NewGuid());
+        var alice = new PersonId(Guid.NewGuid());
+        var adminBob = new PersonId(Guid.NewGuid());
+        var sharedRoom = new RoomId(Guid.NewGuid());
+        var org = new OrgSnapshot(
+            orgId,
+            new Dictionary<PersonId, OrgRole> { [alice] = OrgRole.Member, [adminBob] = OrgRole.Admin },
+            new Dictionary<RoomId, IReadOnlySet<PersonId>> { [sharedRoom] = new HashSet<PersonId> { alice, adminBob } });
+
+        var card = new PendingApproval
+        {
+            TurnId = Guid.NewGuid(),
+            Step = 1,
+            CallId = "c1",
+            Agent = "bill",
+            Tool = MailSearchTool.Name,
+            ArgumentsJson = """{"account":"personal:work"}""",
+            Owner = alice.Value,
+            Target = Scope.Person(alice).ToString(),
+            Audience = [alice.Value, adminBob.Value],
+            Reason = "Search emails in your personal account 'work'",
+            RequestedAt = DateTimeOffset.UtcNow,
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(5),
+        };
+
+        // Only Alice can approve; adminBob can deny but NEVER approve.
+        ApprovalAuthority.For(alice, card, sharedRoom, org).ShouldBe((true, true));
+        ApprovalAuthority.For(adminBob, card, sharedRoom, org).ShouldBe((false, true));
+    }
+
+    [Fact]
+    public void prompt_builder_lists_eligible_mail_cal_accounts_in_tail_without_changing_head()
+    {
+        var orgId = new OrgId(Guid.NewGuid());
+        var alice = new PersonId(Guid.NewGuid());
+        var sharedRoom = new RoomId(Guid.NewGuid());
+        var thread = new ThreadId(Guid.NewGuid());
+        var agent = new AgentDefinition { Id = "bill", DisplayName = "Bill", Provider = "fake", Model = "m", Tools = [MailSearchTool.Name] };
+        var ctx = new TurnContext(orgId, sharedRoom, thread, alice, new HashSet<PersonId> { alice }, new AgentId("bill"), null, [Initiators.Person(alice)], new TurnId(Guid.NewGuid()));
+        var names = new Dictionary<PersonId, string> { [alice] = "Alice" };
+
+        var baseline = PromptBuilder.Build(ctx, agent, names, [], toolsOffered: true);
+        var withMail = PromptBuilder.Build(ctx, agent, names, [], toolsOffered: true, mailCalAccounts:
+        [
+            new MailCalAccountSummary("work", MailCalAccountScope.Personal, null, null, true, false, RequiresSharedRoomApproval: true),
+            new MailCalAccountSummary("family", MailCalAccountScope.Org, null, "family@home.test", false, true, RequiresSharedRoomApproval: false),
+        ]);
+
+        withMail[0].Text.ShouldBe(baseline[0].Text);
+        withMail[^1].Text.ShouldContain("## Mail & calendar accounts available here");
+        withMail[^1].Text.ShouldContain("`personal:work` (personal; mail) — Alice's personal account; every read or write here asks Alice for approval first");
+        withMail[^1].Text.ShouldContain("`org:family` (org; calendar; family@home.test)");
     }
 
     [Fact]

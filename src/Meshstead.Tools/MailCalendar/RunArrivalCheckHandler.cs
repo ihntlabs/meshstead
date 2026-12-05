@@ -120,10 +120,22 @@ public static class RunArrivalCheckHandler
     {
         var org = new OrgId(check.OrgId);
         var owner = new PersonId(check.Owner);
-        var allAccounts = await accounts.ListAsync(org, owner, ct);
-        var targets = check.AccountId is { } id
-            ? allAccounts.Where(a => a.Id == id).ToList()
-            : allAccounts.ToList();
+        List<MailCalAccount> targets;
+        if (check.AccountId is { } id)
+        {
+            var found = await accounts.FindForJobAsync(org, owner, check.Agent ?? "", check.SharedRoom, id, ct);
+            targets = found is not null ? [found] : [];
+        }
+        else if (check.SharedRoom)
+        {
+            return ArrivalCheckResult.Failed(
+                CheckFaults.Own,
+                "Shared-room arrival jobs must select an organization or agent mail/calendar account.");
+        }
+        else
+        {
+            targets = [.. await accounts.ListAsync(org, owner, ct)];
+        }
 
         if (targets.Count == 0)
         {

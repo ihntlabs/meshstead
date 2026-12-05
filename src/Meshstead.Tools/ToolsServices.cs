@@ -198,6 +198,7 @@ public static class ToolsServices
 
         // Standards-first Mail & Calendar (Phase 4a): sealed credentials, guarded HTTP/TCP-TLS transport, providers, and scoped tools.
         services.AddScoped<MailCalAccountStore>();
+        services.AddScoped<IMailCalCapabilityProbe, MailCalCapabilityProbe>();
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, MailCalKnownSecrets>();
         services.TryAddSingleton<IMailCalTransport>(sp => new GuardedMailCalTransport(
             sp.GetRequiredService<IHostResolver>(), sp.GetRequiredService<GuardFloor>()));

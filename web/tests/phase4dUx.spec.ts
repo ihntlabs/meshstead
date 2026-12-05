@@ -203,6 +203,9 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     const account: MailCalAccountView = {
       id: 'mc-1',
       label: 'fastmail',
+      scope: 'personal',
+      agentId: null,
+      allowInSharedRoomsWithApproval: false,
       kind: 'jmap',
       accountAddress: 'alice@fastmail.com',
       endpoint: 'https://api.fastmail.com:443',
@@ -278,6 +281,7 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
       'GET /api/agents': { status: 200, body: [{ id: 'a1', displayName: 'Jules' }] },
       'GET /api/me/secrets': { status: 200, body: { keyConfigured: true, secrets: [] } },
       'GET /api/me/mail-calendar': { status: 200, body: [account] },
+      'GET /api/mail-calendar/shared': { status: 200, body: [] },
       'POST /api/jobs/arrival': { status: 200, body: createdJob },
       'PUT /api/jobs/j-priv/arrival': { status: 204 },
     })

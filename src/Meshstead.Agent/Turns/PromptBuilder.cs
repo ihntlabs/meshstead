@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
+using Meshstead.MailCalendar;
 using Meshstead.Product;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -168,7 +169,8 @@ public static partial class PromptBuilder
         string? doomLoopNote = null,
         IReadOnlyList<WorkspaceInstructionFile>? workspaceInstructions = null,
         InvokedSkillPrompt? invokedSkill = null,
-        IReadOnlyDictionary<string, PromptAttachment>? attachments = null)
+        IReadOnlyDictionary<string, PromptAttachment>? attachments = null,
+        IReadOnlyList<MailCalAccountSummary>? mailCalAccounts = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -222,6 +224,7 @@ public static partial class PromptBuilder
         if (Initiators.ByJob(ctx.InitiatedBy)) tail += "\n\n" + ScheduledNote(PersonName(names, ctx.Speaker));
         if (Initiators.BoardCardOf(ctx.InitiatedBy) is not null) tail += "\n\n" + BoardCardNote();
         if (toolsOffered && secrets is { Count: > 0 }) tail += "\n\n" + SavedSecretsNote(secrets);
+        if (toolsOffered && mailCalAccounts is { Count: > 0 }) tail += "\n\n" + MailCalAccountsNote(mailCalAccounts, PersonName(names, ctx.Speaker));
         if (mode == TurnMode.Optional)
         {
             var followsOwnReply = history.Count >= 2 && !IsOwn(history[^1]) && IsOwn(history[^2]);
@@ -286,6 +289,39 @@ public static partial class PromptBuilder
                 sb.Append(" — ").Append(OneLine(s.Description));
             if (s.PreAuthorized)
                 sb.Append(" [pre-authorized for this job]");
+            sb.Append('\n');
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    internal static string MailCalAccountsNote(IReadOnlyList<MailCalAccountSummary> accounts, string speakerName)
+    {
+        var sb = new StringBuilder();
+        sb.Append("## Mail & calendar accounts available here\n");
+        sb.Append("Pass the qualified label (e.g. `personal:work`, `org:family`, `agent:inbox`) as `account` when choosing among multiple accounts:\n");
+        foreach (var a in accounts)
+        {
+            var caps = (a.SupportsMail, a.SupportsCalendar) switch
+            {
+                (true, true) => "mail, calendar",
+                (true, false) => "mail",
+                (false, true) => "calendar",
+                _ => "none",
+            };
+            var scope = a.Scope switch
+            {
+                MailCalAccountScope.Personal => "personal",
+                MailCalAccountScope.Org => "org",
+                MailCalAccountScope.Agent => $"agent:{OneLine(a.AgentId)}",
+                _ => "personal",
+            };
+            var qualified = $"{a.Scope.ToString().ToLowerInvariant()}:{OneLine(a.Label).ToLowerInvariant()}";
+            sb.Append("- `").Append(qualified).Append("` (").Append(scope).Append("; ").Append(caps);
+            if (!string.IsNullOrWhiteSpace(a.DisplayAddress))
+                sb.Append("; ").Append(OneLine(a.DisplayAddress));
+            sb.Append(')');
+            if (a.RequiresSharedRoomApproval)
+                sb.Append(" — ").Append(speakerName).Append("'s personal account; every read or write here asks ").Append(speakerName).Append(" for approval first");
             sb.Append('\n');
         }
         return sb.ToString().TrimEnd();

@@ -20,6 +20,9 @@ namespace Meshstead.Web.MailCalendar;
 public sealed record MailCalAccountView(
     Guid Id,
     string Label,
+    string Scope,
+    string? AgentId,
+    bool AllowInSharedRoomsWithApproval,
     string Kind,
     string AccountAddress,
     string Endpoint,
@@ -35,6 +38,9 @@ public sealed record MailCalAccountView(
     public static MailCalAccountView Of(MailCalAccount a) => new(
         a.Id,
         a.Label,
+        a.Scope.ToString().ToLowerInvariant(),
+        a.AgentId,
+        a.AllowInSharedRoomsWithApproval,
         a.Kind.ToString().ToLowerInvariant(),
         a.AccountAddress,
         a.Endpoint,
@@ -61,10 +67,13 @@ public sealed record MailCalAccountInput(
     string? ClientSecret = null,
     string? SmtpEndpoint = null,
     bool SmtpUseTls = true,
-    string? DefaultCalendarId = null)
+    string? DefaultCalendarId = null,
+    bool AllowInSharedRoomsWithApproval = false)
 {
     public override string ToString() => nameof(MailCalAccountInput);
 }
+
+public sealed record SetSharedRoomApprovalInput(bool AllowInSharedRoomsWithApproval);
 
 public sealed record MailCalCheckView(bool Ok, string? AccountDisplay, string? Error);
 
@@ -88,12 +97,94 @@ public static class ListMailCalAccountsEndpoint
         [.. accounts.Select(MailCalAccountView.Of)];
 }
 
+public static class ListSharedMailCalAccountsEndpoint
+{
+    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct) =>
+        store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+
+    [WolverineGet("/api/mail-calendar/shared")]
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
+        [.. accounts.Select(MailCalAccountView.Of)];
+}
+
+public static class SetMailCalSharedRoomsEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindAsync(new OrgId(caller.OrgId), new PersonId(caller.Id), id, ct);
+        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverinePut("/api/me/mail-calendar/{id}/shared-rooms")]
+    public static (MailCalAccountView, Update<MailCalAccount>) Put(
+        SetSharedRoomApprovalInput input,
+        [NotBody] MailCalAccount account,
+        TimeProvider clock)
+    {
+        account.AllowInSharedRoomsWithApproval = input.AllowInSharedRoomsWithApproval;
+        account.UpdatedAt = clock.GetUtcNow();
+        return (MailCalAccountView.Of(account), Storage.Update(account));
+    }
+}
+
 public static class PutMailCalAccountEndpoint
 {
-    public static async Task<(ProblemDetails, PutMailCalPlan?)> LoadAsync(
+    public static Task<(ProblemDetails, PutMailCalPlan?)> LoadAsync(
         string label,
-        MailCalAccountInput input,
+        MailCalAccountInput? input,
         [NotBody] Person caller,
+        MailCalAccountStore store,
+        SecretKey key,
+        InternalDestinations destinations,
+        IHostResolver resolver,
+        GuardFloor floor,
+        MailCalProviderFactory factory,
+        TimeProvider clock,
+        CancellationToken ct) =>
+        MailCalPutHelper.PrepareAsync(
+            label,
+            input,
+            MailCalAccountScope.Personal,
+            agentId: null,
+            input?.AllowInSharedRoomsWithApproval ?? false,
+            caller,
+            store,
+            key,
+            destinations,
+            resolver,
+            floor,
+            factory,
+            clock,
+            ct);
+
+    [WolverinePut("/api/me/mail-calendar/{label}")]
+    public static (MailCalAccountView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
+        MailCalAccountInput input,
+        [NotBody] PutMailCalPlan plan) =>
+        (
+            MailCalAccountView.Of(plan.Upsert.Account),
+            plan.Upsert.ToOp(),
+            plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
+        );
+}
+
+internal static class MailCalPutHelper
+{
+    public static async Task<(ProblemDetails, PutMailCalPlan?)> PrepareAsync(
+        string label,
+        MailCalAccountInput? input,
+        MailCalAccountScope scope,
+        string? agentId,
+        bool allowInSharedRoomsWithApproval,
+        Person caller,
         MailCalAccountStore store,
         SecretKey key,
         InternalDestinations destinations,
@@ -169,7 +260,13 @@ public static class PutMailCalAccountEndpoint
             if (reachProblem is not null) return (reachProblem, null);
         }
 
-        var earlier = await store.FindByLabelAsync(org, new PersonId(caller.Id), normalized, ct);
+        var earlier = await store.FindByScopeAndLabelAsync(
+            org,
+            scope,
+            scope == MailCalAccountScope.Personal ? new PersonId(caller.Id) : null,
+            agentId,
+            normalized,
+            ct);
         var candidate = store.PrepareUpsert(
             org,
             new PersonId(caller.Id),
@@ -183,7 +280,10 @@ public static class PutMailCalAccountEndpoint
             input.DefaultCalendarId,
             payload,
             earlier,
-            now);
+            now,
+            scope,
+            agentId,
+            allowInSharedRoomsWithApproval);
 
         using (var session = factory.CreateSession(candidate.Account, payload, approved))
         {
@@ -196,17 +296,6 @@ public static class PutMailCalAccountEndpoint
 
         return (WolverineContinue.NoProblems, new PutMailCalPlan(candidate, newDest, audit));
     }
-
-    [WolverinePut("/api/me/mail-calendar/{label}")]
-    public static (MailCalAccountView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
-        MailCalAccountInput input,
-        [NotBody] PutMailCalPlan plan) =>
-        (
-            MailCalAccountView.Of(plan.Upsert.Account),
-            plan.Upsert.ToOp(),
-            plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
-            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
-        );
 
     private static async Task<ProblemDetails?> ClassifyAndPinHostAsync(
         string host,

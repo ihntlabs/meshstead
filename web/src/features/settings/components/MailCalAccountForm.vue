@@ -4,17 +4,26 @@ import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
-import type { MailCalAccountInput, MailCalAccountKind, MailCalAccountView } from '../mailCalTypes'
+import type { AdminMailCalAccountInput, MailCalAccountInput, MailCalAccountKind, MailCalAccountView } from '../mailCalTypes'
 
-const props = defineProps<{
-  editing: MailCalAccountView | null
-  busy: boolean
-  error: string | null
-  resetSeq: number
-}>()
+const props = withDefaults(
+  defineProps<{
+    editing: MailCalAccountView | null
+    busy: boolean
+    error: string | null
+    resetSeq: number
+    mode?: 'personal' | 'admin'
+    agents?: { id: string; displayName: string }[]
+  }>(),
+  {
+    mode: 'personal',
+    agents: () => [],
+  },
+)
 
 const emit = defineEmits<{
   save: [payload: { label: string; input: MailCalAccountInput }]
+  saveAdmin: [payload: { label: string; input: AdminMailCalAccountInput }]
   cancel: []
 }>()
 
@@ -27,6 +36,9 @@ const kindOptions: { id: MailCalAccountKind; label: string }[] = [
 
 const labelPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/
 
+const scope = shallowRef<'org' | 'agent'>('org')
+const agentId = shallowRef('')
+const allowInSharedRoomsWithApproval = shallowRef(false)
 const label = shallowRef('')
 const kind = shallowRef<MailCalAccountKind>('jmap')
 const accountAddress = shallowRef('')
@@ -51,6 +63,9 @@ function clearSecrets() {
 }
 
 function resetAll() {
+  scope.value = 'org'
+  agentId.value = props.agents[0]?.id ?? ''
+  allowInSharedRoomsWithApproval.value = false
   label.value = ''
   kind.value = 'jmap'
   accountAddress.value = ''
@@ -74,6 +89,9 @@ watch(
       resetAll()
       return
     }
+    scope.value = acct.scope === 'agent' ? 'agent' : 'org'
+    agentId.value = acct.agentId ?? props.agents[0]?.id ?? ''
+    allowInSharedRoomsWithApproval.value = acct.allowInSharedRoomsWithApproval
     label.value = acct.label
     kind.value = acct.kind
     accountAddress.value = acct.accountAddress
@@ -86,6 +104,15 @@ watch(
     defaultCalendarId.value = acct.defaultCalendarId ?? ''
   },
   { immediate: true },
+)
+
+watch(
+  () => props.agents,
+  (list) => {
+    if (props.mode === 'admin' && !props.editing && !agentId.value && list.length > 0) {
+      agentId.value = list[0]!.id
+    }
+  },
 )
 
 watch(
@@ -154,6 +181,11 @@ function onSubmit() {
     return
   }
 
+  if (props.mode === 'admin' && scope.value === 'agent' && !agentId.value.trim()) {
+    validationError.value = 'Select an agent for this mailbox.'
+    return
+  }
+
   const input: MailCalAccountInput = {
     kind: activeKind,
     accountAddress: trimmedAddress,
@@ -168,6 +200,19 @@ function onSubmit() {
     smtpEndpoint: activeKind === 'imap' ? smtpEndpoint.value.trim() || null : null,
     smtpUseTls: smtpUseTls.value,
     defaultCalendarId: activeKind === 'caldav' || activeKind === 'google' ? defaultCalendarId.value.trim() || null : null,
+    ...(props.mode === 'personal' ? { allowInSharedRoomsWithApproval: allowInSharedRoomsWithApproval.value } : {}),
+  }
+
+  if (props.mode === 'admin') {
+    emit('saveAdmin', {
+      label: normalizedLabel,
+      input: {
+        ...input,
+        scope: scope.value,
+        agentId: scope.value === 'agent' ? agentId.value.trim() : null,
+      },
+    })
+    return
   }
 
   emit('save', { label: normalizedLabel, input })
@@ -177,9 +222,22 @@ function onSubmit() {
 <template>
   <Card data-mail-cal-form-card>
     <CardHeader>
-      <CardTitle class="text-base">{{ editing ? `Edit account '${editing.label}'` : 'Connect a mail or calendar account' }}</CardTitle>
+      <CardTitle class="text-base">
+        {{
+          editing
+            ? `Edit account '${editing.label}'`
+            : mode === 'admin'
+              ? 'Connect an organization or agent account'
+              : 'Connect a personal mail or calendar account'
+        }}
+      </CardTitle>
       <CardDescription>
-        Your credentials are sealed on this server, never returned by the API, and only usable in private chats and personal arrival jobs.
+        <template v-if="mode === 'admin'">
+          Organization accounts are usable by any member across chats. Agent mailboxes are usable exclusively by that agent.
+        </template>
+        <template v-else>
+          Your credentials are sealed on this server, never returned by the API, and usable in your private chats and personal arrival jobs (or shared rooms if you opt in with approval).
+        </template>
       </CardDescription>
     </CardHeader>
     <CardContent>
@@ -200,6 +258,48 @@ function onSubmit() {
         >
           Credentials are write-only and never shown again. Enter your password or token to verify and save changes.
         </p>
+
+        <div v-if="mode === 'admin'" class="flex flex-col gap-2">
+          <div class="flex flex-col gap-1.5">
+            <Label>Account scope</Label>
+            <div class="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                size="sm"
+                data-mail-cal-scope="org"
+                :variant="scope === 'org' ? 'default' : 'outline'"
+                :disabled="busy || editing !== null"
+                @click="scope = 'org'"
+              >
+                Organization / Family
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                data-mail-cal-scope="agent"
+                :variant="scope === 'agent' ? 'default' : 'outline'"
+                :disabled="busy || editing !== null"
+                @click="scope = 'agent'"
+              >
+                Agent mailbox
+              </Button>
+            </div>
+          </div>
+
+          <div v-if="scope === 'agent'" class="flex flex-col gap-1.5">
+            <Label for="mail-cal-agent-select">Owning agent</Label>
+            <select
+              id="mail-cal-agent-select"
+              v-model="agentId"
+              data-mail-cal-agent-select
+              :disabled="busy || editing !== null"
+              class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <option v-if="agents.length === 0" value="">No agents available</option>
+              <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }} ({{ a.id }})</option>
+            </select>
+          </div>
+        </div>
 
         <div class="flex flex-col gap-1.5">
           <Label>Protocol</Label>
@@ -442,6 +542,22 @@ function onSubmit() {
             />
           </div>
         </template>
+
+        <label v-if="mode === 'personal'" class="flex cursor-pointer items-start gap-2 rounded-xl border bg-muted/30 px-3 py-2.5 text-sm">
+          <input
+            v-model="allowInSharedRoomsWithApproval"
+            type="checkbox"
+            data-mail-cal-shared-rooms-approval
+            :disabled="busy"
+            class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
+          />
+          <span class="flex flex-col gap-0.5">
+            <span class="font-medium">Allow in shared rooms (with my approval)</span>
+            <span class="text-xs text-muted-foreground">
+              When enabled, agents can use this account when you ask in a shared room, and every read or write will pause for your personal approval card.
+            </span>
+          </span>
+        </label>
 
         <div class="flex flex-wrap gap-2 pt-1">
           <Button type="submit" data-mail-cal-save :disabled="busy">

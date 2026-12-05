@@ -1,13 +1,19 @@
 /** Supported mail/calendar account protocols, matching `MailCalAccountKind` on the server. */
 export type MailCalAccountKind = 'jmap' | 'imap' | 'caldav' | 'google'
 
+/** Who owns and may use a mail/calendar account, matching `MailCalAccountScope` on the server. */
+export type MailCalAccountScope = 'personal' | 'org' | 'agent'
+
 /**
- * One connected mail and/or calendar account as returned by `GET /api/me/mail-calendar` and `PUT /api/me/mail-calendar/{label}`.
- * Never carries credentials or secret material.
+ * One connected mail and/or calendar account as returned by `/api/me/mail-calendar`, `/api/mail-calendar/shared`,
+ * and `/api/admin/mail-calendar`. Never carries credentials or secret material.
  */
 export type MailCalAccountView = {
   id: string
   label: string
+  scope: MailCalAccountScope
+  agentId: string | null
+  allowInSharedRoomsWithApproval: boolean
   kind: MailCalAccountKind
   accountAddress: string
   endpoint: string
@@ -36,6 +42,13 @@ export type MailCalAccountInput = {
   smtpEndpoint?: string | null
   smtpUseTls?: boolean
   defaultCalendarId?: string | null
+  allowInSharedRoomsWithApproval?: boolean
+}
+
+/** Write-only payload for `PUT /api/admin/mail-calendar/{label}`. */
+export type AdminMailCalAccountInput = MailCalAccountInput & {
+  scope: 'org' | 'agent'
+  agentId?: string | null
 }
 
 /** Result of `POST /api/me/mail-calendar/{id}/check`. */
