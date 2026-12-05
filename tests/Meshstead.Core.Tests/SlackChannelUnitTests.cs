@@ -1,3 +1,8 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
 using Meshstead.Channels;
 using Meshstead.Channels.Slack;
 
@@ -137,6 +142,21 @@ public class SlackChannelUnitTests
         SlackEventParser.TryParseSlashCommand(slash, now, out var slashMsg).ShouldBeTrue();
         slashMsg!.IsDirectMessage.ShouldBeTrue();
         slashMsg.Text.ShouldBe("/link ABCD-EFGH-2345");
+
+        // Non-DM filtering
+        var publicEvt = dmEvt with { Channel = "C01234567", ChannelType = "channel" };
+        SlackEventParser.TryParseMessage(publicEvt, now, out var parsedPublic).ShouldBeTrue();
+        parsedPublic!.IsDirectMessage.ShouldBeFalse();
+
+        var publicInteraction = interaction with { Channel = new SlackInteractionChannel("C01234567") };
+        SlackEventParser.TryParseBlockAction(publicInteraction, now, out _).ShouldBeFalse();
+
+        var noChannelInteraction = interaction with { Channel = null, Container = null };
+        SlackEventParser.TryParseBlockAction(noChannelInteraction, now, out _).ShouldBeFalse();
+
+        var publicSlash = slash with { ChannelId = "C01234567" };
+        SlackEventParser.TryParseSlashCommand(publicSlash, now, out var parsedPublicSlash).ShouldBeTrue();
+        parsedPublicSlash!.IsDirectMessage.ShouldBeFalse();
     }
 
     [Fact]
@@ -169,8 +189,90 @@ public class SlackChannelUnitTests
         var badHost = new SlackApiClient(() => new HttpClient());
         (await badHost.DownloadAttachmentAsync(ValidBotToken, "https://evil.example/file.ogg", 1024, CancellationToken.None)).ShouldBeNull();
         (await badHost.DownloadAttachmentAsync(ValidBotToken, "http://files.slack.com/file.ogg", 1024, CancellationToken.None)).ShouldBeNull();
+        (await badHost.DownloadAttachmentAsync(ValidBotToken, "https://user:pass@files.slack.com/file.ogg", 1024, CancellationToken.None)).ShouldBeNull();
+        (await badHost.DownloadAttachmentAsync(ValidBotToken, "https://files.slack.com:8443/file.ogg", 1024, CancellationToken.None)).ShouldBeNull();
+        (await badHost.DownloadAttachmentAsync(ValidBotToken, "https://files.slack.com.evil.test/file.ogg", 1024, CancellationToken.None)).ShouldBeNull();
         SlackApiClient.IsAllowedSlackFileUrl("https://files.slack.com/files-pri/T1-F1/download/voice.ogg", out _).ShouldBeTrue();
         SlackApiClient.IsAllowedSlackFileUrl("https://files-origin.slack.com/files-pri/T1-F1/download/voice.ogg", out _).ShouldBeTrue();
+
+        SlackApiClient.IsAllowedResponseUrl("https://hooks.slack.com/actions/T1/1/x", out _).ShouldBeTrue();
+        SlackApiClient.IsAllowedResponseUrl("https://evil.example/actions/T1/1/x", out _).ShouldBeFalse();
+        SlackApiClient.IsAllowedResponseUrl("http://hooks.slack.com/actions/T1/1/x", out _).ShouldBeFalse();
+        SlackApiClient.IsAllowedResponseUrl("https://user@hooks.slack.com/actions/T1/1/x", out _).ShouldBeFalse();
+        SlackApiClient.IsAllowedResponseUrl("https://hooks.slack.com:8443/actions/T1/1/x", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task slack_socket_client_acks_envelopes_dispatches_events_and_handles_malformed_payloads()
+    {
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+
+        var acks = new List<string>();
+        var serverTask = Task.Run(async () =>
+        {
+            using var tcp = await listener.AcceptTcpClientAsync();
+            await using var stream = tcp.GetStream();
+            using var reader = new StreamReader(stream, Encoding.ASCII, leaveOpen: true);
+            string? key = null;
+            while (true)
+            {
+                var line = await reader.ReadLineAsync();
+                if (string.IsNullOrEmpty(line)) break;
+                if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase))
+                    key = line["Sec-WebSocket-Key:".Length..].Trim();
+            }
+
+            var accept = Convert.ToBase64String(SHA1.HashData(Encoding.ASCII.GetBytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")));
+            var handshake = $"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n";
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(handshake));
+
+            using var ws = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null, keepAliveInterval: TimeSpan.FromSeconds(30));
+
+            async Task SendAndReadAckAsync(string json)
+            {
+                await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
+                var buf = new byte[4096];
+                var res = await ws.ReceiveAsync(buf, CancellationToken.None);
+                acks.Add(Encoding.UTF8.GetString(buf, 0, res.Count));
+            }
+
+            await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"hello"}"""), WebSocketMessageType.Text, true, CancellationToken.None);
+            await SendAndReadAckAsync("""{"envelope_id":"env-1","type":"events_api","payload":{"event":{"type":"message","channel":"D1","channel_type":"im","user":"U1","text":"hi","ts":"1733335200.000100"}}}""");
+            await SendAndReadAckAsync("""{"envelope_id":"env-bad","type":"events_api","payload":"not-an-object"}""");
+            await SendAndReadAckAsync("""{"envelope_id":"env-2","type":"interactive","payload":{"type":"block_actions","user":{"id":"U1"},"channel":{"id":"D1"},"actions":[{"action_id":"ap:g:1","value":"ap:g:1"}]}}""");
+            await SendAndReadAckAsync("""{"envelope_id":"env-3","type":"slash_commands","payload":{"command":"/status","user_id":"U1","channel_id":"D1"}}""");
+            await ws.SendAsync(Encoding.UTF8.GetBytes("""{"type":"disconnect","reason":"refresh_requested"}"""), WebSocketMessageType.Text, true, CancellationToken.None);
+        });
+
+        var client = new SlackSocketClient();
+        var helloCount = 0;
+        var messages = new List<SlackMessageEvent>();
+        var interactions = new List<SlackInteractionPayload>();
+        var slashes = new List<SlackSlashCommandPayload>();
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await client.RunSessionAsync(
+            $"ws://127.0.0.1:{port}/",
+            () => { helloCount++; return Task.CompletedTask; },
+            m => { messages.Add(m); return Task.CompletedTask; },
+            i => { interactions.Add(i); return Task.CompletedTask; },
+            s => { slashes.Add(s); return Task.CompletedTask; },
+            cts.Token);
+
+        await serverTask;
+
+        helloCount.ShouldBe(1);
+        messages.Count.ShouldBe(1);
+        messages[0].Text.ShouldBe("hi");
+        interactions.Count.ShouldBe(1);
+        slashes.Count.ShouldBe(1);
+        acks.Count.ShouldBe(4);
+        acks[0].ShouldContain("\"envelope_id\":\"env-1\"");
+        acks[1].ShouldContain("\"envelope_id\":\"env-bad\"");
+        acks[2].ShouldContain("\"envelope_id\":\"env-2\"");
+        acks[3].ShouldContain("\"envelope_id\":\"env-3\"");
     }
 
     private sealed class FakeSlackApi : ISlackApi

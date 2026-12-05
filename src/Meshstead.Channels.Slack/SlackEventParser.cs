@@ -64,8 +64,9 @@ public static class SlackEventParser
         if (string.IsNullOrWhiteSpace(actionData)) return false;
 
         var spaceId = payload.Channel?.Id
-            ?? payload.Container?.ChannelId
-            ?? payload.User.Id;
+            ?? payload.Container?.ChannelId;
+        if (string.IsNullOrWhiteSpace(spaceId) || !spaceId.StartsWith("D", StringComparison.Ordinal))
+            return false;
         var messageTs = payload.Message?.Ts ?? payload.Container?.MessageTs;
         var threadTs = payload.Message?.ThreadTs ?? payload.Container?.ThreadTs;
         var interactionId = payload.ResponseUrl ?? "";

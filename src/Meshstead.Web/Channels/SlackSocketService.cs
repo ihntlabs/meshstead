@@ -7,6 +7,14 @@ using Microsoft.Extensions.Logging;
 
 namespace Meshstead.Web.Channels;
 
+/// <summary>Published after a Slack bot config is saved or deleted so the Socket Mode worker reloads post-commit.</summary>
+public sealed record SlackSocketConfigChanged;
+
+public static class SlackSocketConfigChangedHandler
+{
+    public static void Handle(SlackSocketConfigChanged _, SlackSocketSignal signal) => signal.NotifyChanged();
+}
+
 /// <summary>Signals the Slack Socket Mode worker immediately when an admin saves, enables, or deletes any Slack bot config.</summary>
 public sealed class SlackSocketSignal
 {
@@ -163,7 +171,8 @@ public sealed class SlackSocketService(
                             _userDisplayCache.TryGetValue(evt.User, out display);
 
                         if (SlackEventParser.TryParseMessage(evt, clock.GetUtcNow(), out var inboundMsg, cfg.AgentId, display)
-                            && inboundMsg is not null)
+                            && inboundMsg is not null
+                            && inboundMsg.IsDirectMessage)
                         {
                             DispatchMessage(inboundMsg, botToken, cfg.Id, cycleCt);
                         }
@@ -181,7 +190,8 @@ public sealed class SlackSocketService(
                     onSlashCommand: slash =>
                     {
                         if (SlackEventParser.TryParseSlashCommand(slash, clock.GetUtcNow(), out var slashMsg, cfg.AgentId)
-                            && slashMsg is not null)
+                            && slashMsg is not null
+                            && slashMsg.IsDirectMessage)
                         {
                             DispatchSlashCommand(slashMsg, cfg.Id, cycleCt);
                         }

@@ -7,6 +7,7 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -30,15 +31,10 @@ public static class DeleteAgentSlackChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineDelete("/api/admin/channels/slack/agents/{agentId}"), EmptyResponse]
-    public static IStorageAction<ChannelConfig> Delete(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Delete(
         string agentId,
-        [NotBody] ChannelConfig? existing,
-        SlackSocketSignal signal)
-    {
-        if (existing is null)
-            return Storage.Nothing<ChannelConfig>();
-
-        signal.NotifyChanged();
-        return Storage.Delete(existing);
-    }
+        [NotBody] ChannelConfig? existing) =>
+        existing is null
+            ? (Storage.Nothing<ChannelConfig>(), [])
+            : (Storage.Delete(existing), [new SlackSocketConfigChanged()]);
 }

@@ -90,27 +90,48 @@ public sealed class SlackSocketClient : ISlackSocketClient
                     case "events_api":
                         if (envelope.Payload is { } evtPayload)
                         {
-                            var cb = evtPayload.Deserialize<SlackEventCallbackPayload>(JsonOptions);
-                            if (cb?.Event is not null)
-                                await onMessage(cb.Event);
+                            try
+                            {
+                                var cb = evtPayload.Deserialize<SlackEventCallbackPayload>(JsonOptions);
+                                if (cb?.Event is not null)
+                                    await onMessage(cb.Event);
+                            }
+                            catch (JsonException)
+                            {
+                                // Ignore malformed inner event payload.
+                            }
                         }
                         break;
 
                     case "interactive":
                         if (envelope.Payload is { } interPayload)
                         {
-                            var interaction = interPayload.Deserialize<SlackInteractionPayload>(JsonOptions);
-                            if (interaction is not null)
-                                await onInteraction(interaction);
+                            try
+                            {
+                                var interaction = interPayload.Deserialize<SlackInteractionPayload>(JsonOptions);
+                                if (interaction is not null)
+                                    await onInteraction(interaction);
+                            }
+                            catch (JsonException)
+                            {
+                                // Ignore malformed inner interaction payload.
+                            }
                         }
                         break;
 
                     case "slash_commands":
                         if (envelope.Payload is { } slashPayload)
                         {
-                            var slash = slashPayload.Deserialize<SlackSlashCommandPayload>(JsonOptions);
-                            if (slash is not null)
-                                await onSlashCommand(slash);
+                            try
+                            {
+                                var slash = slashPayload.Deserialize<SlackSlashCommandPayload>(JsonOptions);
+                                if (slash is not null)
+                                    await onSlashCommand(slash);
+                            }
+                            catch (JsonException)
+                            {
+                                // Ignore malformed inner slash command payload.
+                            }
                         }
                         break;
                 }

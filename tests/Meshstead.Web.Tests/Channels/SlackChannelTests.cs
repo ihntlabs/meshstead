@@ -206,13 +206,31 @@ public class SlackChannelTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     [Fact]
-    public async Task slack_link_and_dm_turn_dispatches_reply_via_slack_api()
+    public async Task slack_link_unlinked_refusal_non_dm_filtering_and_dm_turn_reply()
     {
         var setup = await f.SetupOrgAsync("Jeff");
         var jeff = setup.PersonId;
+        await f.CreateAgentAsync(jeff, id: "ada", displayName: "Ada", provider: "fake");
         await ConfigureSlackAsync(jeff);
 
+        // Stranger gets an unlinked notice without leaking org/agent details
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(SlackChannel.Id, "U_STRANGER", "stranger", "D_STRANGER", IsDirectMessage: true, "1733335190.000100", null, "hi", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Slack.Sent.Count.ShouldBe(1);
+        f.Slack.Sent[0].ChannelId.ShouldBe("D_STRANGER");
+        f.Slack.Sent[0].Text.ShouldContain("not linked");
+        f.Slack.Sent[0].Text.ShouldNotContain("Ada");
+
+        // Non-DM message produces zero outbound Slack replies
+        var countBeforeNonDm = f.Slack.Sent.Count;
+        await Sink.HandleMessageAsync(
+            new ChannelInboundMessage(SlackChannel.Id, "U_STRANGER", "stranger", "C_PUBLIC", IsDirectMessage: false, "1733335195.000100", null, "hi channel", f.Clock.GetUtcNow()),
+            CancellationToken.None);
+        f.Slack.Sent.Count.ShouldBe(countBeforeNonDm);
+
         await LinkViaSlackAsync(jeff, "U_JEFF_1", "D_JEFF_1");
+        f.Slack.Reset();
 
         var myChannels = await (await f.Host.Scenario(s =>
         {
@@ -225,6 +243,7 @@ public class SlackChannelTests(MeshsteadFixture f) : IAsyncLifetime
         slackView.Configured.ShouldBeTrue();
         slackView.Linked.ShouldBeTrue();
 
+        f.Model.Script(new FakeStep(Text: "Hello Jeff from Ada on Slack!"));
         var inbound = new ChannelInboundMessage(
             SlackChannel.Id,
             "U_JEFF_1",
@@ -239,6 +258,111 @@ public class SlackChannelTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
             (Func<Wolverine.IMessageContext, Task>)(async _ => await Sink.HandleMessageAsync(inbound, CancellationToken.None)));
 
-        f.Slack.Sent.ShouldContain(m => m.ChannelId == "D_JEFF_1");
+        f.Slack.Sent.ShouldContain(m => m.ChannelId == "D_JEFF_1" && m.BotToken == BotToken && m.Text.Contains("Hello Jeff from Ada on Slack!"));
+    }
+
+    [Fact]
+    public async Task slack_approval_buttons_approve_pending_tool_call_and_update_message()
+    {
+        var setup = await f.SetupOrgAsync("Jeff");
+        var amanda = (await f.AddPersonAsync(setup.PersonId, "Amanda")).PersonId;
+        await f.CreateAgentAsync(setup.PersonId, provider: "fake", tools: ["danger_tool"]);
+        await ConfigureSlackAsync(setup.PersonId);
+        await LinkViaSlackAsync(amanda, "U_AMANDA_2", "D_AMANDA_2");
+        f.Slack.Reset();
+
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("c-sl-1", "danger_tool", "{}")]));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleMessageAsync(
+                    new ChannelInboundMessage(
+                        SlackChannel.Id,
+                        "U_AMANDA_2",
+                        "Amanda",
+                        "D_AMANDA_2",
+                        IsDirectMessage: true,
+                        "1733335210.000100",
+                        null,
+                        "Please run danger_tool",
+                        f.Clock.GetUtcNow()),
+                    CancellationToken.None)));
+
+        var approvalMsg = f.Slack.Sent.First(m => m.Blocks is { Length: > 0 });
+        var blocksJson = JsonSerializer.Serialize(approvalMsg.Blocks);
+        using var doc = JsonDocument.Parse(blocksJson);
+        var actionsBlock = doc.RootElement.EnumerateArray().First(b => b.GetProperty("type").GetString() == "actions");
+        var approveValue = actionsBlock.GetProperty("elements").EnumerateArray()
+            .Select(e => e.GetProperty("value").GetString()!)
+            .First(v => v.StartsWith("ap:g:", StringComparison.Ordinal));
+
+        const string responseUrl = "https://hooks.slack.com/actions/T0123456789/12345/abc";
+        f.Model.Script(new FakeStep(Text: "Danger tool finished cleanly on Slack."));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleActionAsync(
+                    new ChannelInboundAction(
+                        SlackChannel.Id,
+                        responseUrl,
+                        "U_AMANDA_2",
+                        "D_AMANDA_2",
+                        approvalMsg.Ts,
+                        approveValue,
+                        f.Clock.GetUtcNow()),
+                    CancellationToken.None)));
+
+        f.Slack.Responses.ShouldContain(r => r.ResponseUrl == responseUrl && r.Text == "Approved" && r.Ephemeral);
+        f.Slack.Updated.ShouldContain(u => u.Ts == approvalMsg.Ts && u.Blocks != null && u.Blocks.Length == 0 && u.Text.Contains("Approved from Slack"));
+        f.Slack.Sent.ShouldContain(m => m.ChannelId == "D_AMANDA_2" && m.Text.Contains("Danger tool finished cleanly on Slack."));
+    }
+
+    [Fact]
+    public async Task dedicated_agent_slack_bot_routing_and_my_channels_view()
+    {
+        var setup = await f.SetupOrgAsync("Jeff");
+        var jeff = setup.PersonId;
+        await f.CreateAgentAsync(jeff, id: "ada", displayName: "Ada", provider: "fake");
+        await ConfigureSlackAsync(jeff);
+
+        f.Slack.ScriptAuthTest(SecondBotToken, ok: true, new SlackBotInfo("U9999999999", "ada_slack_bot", "Ada"));
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(jeff);
+            s.Put.Json(new { enabled = true, botToken = SecondBotToken, appToken = SecondAppToken }).ToUrl("/api/admin/channels/slack/agents/ada");
+            s.StatusCodeShouldBe(204);
+        });
+
+        await LinkViaSlackAsync(jeff, "U_JEFF_BOT", "D_JEFF_ORG");
+        f.Slack.Reset();
+
+        var myChannels = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(jeff);
+            s.Get.Url("/api/me/channels");
+            s.StatusCodeShouldBe(200);
+        })).ReadAsJsonAsync<List<MyChannelView>>();
+
+        var sl = myChannels!.Single(c => c.ChannelId == SlackChannel.Id);
+        sl.AgentBots.Count.ShouldBe(1);
+        sl.AgentBots[0].AgentId.ShouldBe("ada");
+        sl.AgentBots[0].BotHandle.ShouldBe("ada_slack_bot");
+
+        f.Model.Script(new FakeStep(Text: "Dedicated Ada bot reply on Slack!"));
+        await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).ExecuteAndWaitAsync(
+            (Func<Wolverine.IMessageContext, Task>)(async _ =>
+                await Sink.HandleMessageAsync(
+                    new ChannelInboundMessage(
+                        SlackChannel.Id,
+                        "U_JEFF_BOT",
+                        "Jeff",
+                        "D_JEFF_ADA",
+                        IsDirectMessage: true,
+                        "1733335220.000100",
+                        null,
+                        "hello dedicated ada",
+                        f.Clock.GetUtcNow(),
+                        TargetAgentId: "ada"),
+                    CancellationToken.None)));
+
+        f.Slack.Sent.ShouldContain(m => m.ChannelId == "D_JEFF_ADA" && m.BotToken == SecondBotToken && m.Text.Contains("Dedicated Ada bot reply on Slack!"));
     }
 }

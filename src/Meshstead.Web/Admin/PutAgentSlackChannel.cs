@@ -8,6 +8,7 @@ using Meshstead.Web.Auth;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -57,7 +58,7 @@ public static class PutAgentSlackChannelEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverinePut("/api/admin/channels/slack/agents/{agentId}"), EmptyResponse]
-    public static IStorageAction<ChannelConfig> Put(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) Put(
         string agentId,
         PutSlackChannel cmd,
         [NotBody] AgentDefinition agent,
@@ -65,7 +66,6 @@ public static class PutAgentSlackChannelEndpoint
         [NotBody] SlackBotInfo? bot,
         [NotBody] Person caller,
         ISecretProtector protector,
-        SlackSocketSignal signal,
         TimeProvider clock) =>
         SlackBotConfigHelper.BuildStoreAction(
             cmd,
@@ -75,6 +75,5 @@ public static class PutAgentSlackChannelEndpoint
             bot,
             caller,
             protector,
-            signal,
             clock);
 }

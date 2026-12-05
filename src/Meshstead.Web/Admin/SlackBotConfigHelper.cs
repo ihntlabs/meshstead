@@ -6,6 +6,7 @@ using Meshstead.Providers;
 using Meshstead.Secrets;
 using Meshstead.Web.Channels;
 using Microsoft.AspNetCore.Mvc;
+using Wolverine;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
@@ -82,7 +83,7 @@ internal static class SlackBotConfigHelper
         return (WolverineContinue.NoProblems, bot);
     }
 
-    public static IStorageAction<ChannelConfig> BuildStoreAction(
+    public static (IStorageAction<ChannelConfig>, OutgoingMessages) BuildStoreAction(
         PutSlackChannel cmd,
         Guid targetConfigId,
         string? agentId,
@@ -90,7 +91,6 @@ internal static class SlackBotConfigHelper
         SlackBotInfo? bot,
         Person caller,
         ISecretProtector protector,
-        SlackSocketSignal signal,
         TimeProvider clock)
     {
         var cfg = existing ?? new ChannelConfig
@@ -126,7 +126,6 @@ internal static class SlackBotConfigHelper
         cfg.UpdatedAt = clock.GetUtcNow();
         cfg.UpdatedBy = caller.Id;
 
-        signal.NotifyChanged();
-        return Storage.Store(cfg);
+        return (Storage.Store(cfg), [new SlackSocketConfigChanged()]);
     }
 }
