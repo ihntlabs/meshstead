@@ -186,4 +186,37 @@ describe('the skills page', () => {
     await click('[data-delete]')
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Chats with their own copy keep it')
   })
+
+  it('offers export .md and .zip links for an open skill', async () => {
+    await mountPage()
+    await click('[data-skill] button')
+    expect(document.querySelector('[data-export-md]')!.getAttribute('href')).toBe('/api/skills/s1/export?format=md')
+    expect(document.querySelector('[data-export-zip]')!.getAttribute('href')).toBe('/api/skills/s1/export?format=zip')
+  })
+
+  it('previews and imports a skill pack file', async () => {
+    const { wrapper, stub } = await mountPage({
+      'POST /api/agents/jules/skills/import': { status: 200, body: { skillId: 's9', name: 'packed-skill', version: 1, dropped: [] } },
+    })
+    await wrapper.get('[data-import-open]').trigger('click')
+    await flush()
+
+    const file = new File(['---\nname: packed-skill\ndescription: Imported from pack\n---\n\nDo the thing.\n'], 'SKILL.md', { type: 'text/markdown' })
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve('---\nname: packed-skill\ndescription: Imported from pack\n---\n\nDo the thing.\n') })
+    const input = document.querySelector<HTMLInputElement>('[data-import-file]')!
+    Object.defineProperty(input, 'files', { value: [file], configurable: true })
+    input.dispatchEvent(new Event('change'))
+    await flush()
+    await flush()
+
+    const preview = document.querySelector('[data-import-preview]')!
+    expect(preview.textContent).toContain('packed-skill')
+    expect(preview.textContent).toContain('Imported from pack')
+    expect(preview.textContent).toContain('Do the thing.')
+
+    document.querySelector<HTMLButtonElement>('[data-import-submit]')!.click()
+    await flush()
+    await flush()
+    expect(stub.calls).toContain('POST /api/agents/jules/skills/import')
+  })
 })
