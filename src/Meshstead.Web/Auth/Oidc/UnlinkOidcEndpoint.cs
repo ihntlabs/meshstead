@@ -15,7 +15,7 @@ public static class UnlinkOidcEndpoint
     public const string LastLoginMethodTitle = "Add a password or passkey before unlinking single sign-on.";
 
     public static Task<ExternalLoginLink?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.Query<ExternalLoginLink>().FirstOrDefaultAsync(l => l.PersonId == caller.Id, ct);
+        session.Query<ExternalLoginLink>().FirstOrDefaultAsync(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id, ct);
 
     public static async Task<ProblemDetails> ValidateAsync(
         [NotBody] Person caller,

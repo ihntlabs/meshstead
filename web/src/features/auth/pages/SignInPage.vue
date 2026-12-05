@@ -31,7 +31,10 @@ onMounted(() => {
 })
 
 function safeNext(): string {
-  return typeof route.query.next === 'string' && route.query.next.startsWith('/') ? route.query.next : '/'
+  const raw = route.query.next
+  if (typeof raw !== 'string' || !raw.startsWith('/')) return '/'
+  if (raw.startsWith('//') || raw.startsWith('/\\') || raw.includes('\\')) return '/'
+  return raw
 }
 
 function withOidc() {

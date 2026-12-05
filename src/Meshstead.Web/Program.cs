@@ -270,7 +270,13 @@ builder.Services.AddSingleton(sp => new Meshstead.Providers.ChatGpt.ChatGptAccou
     sp.GetRequiredService<ISecretProtector>(), sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAuth>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>());
 builder.Services.AddSingleton<Meshstead.Web.Admin.ChatGptSignIns>();
-builder.Services.AddHttpClient(Meshstead.Auth.OidcClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15));
+builder.Services.AddHttpClient(Meshstead.Auth.OidcClient.HttpClientName, client => client.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
 builder.Services.AddSingleton(sp => new Meshstead.Auth.OidcClient(
     () => sp.GetRequiredService<IHttpClientFactory>().CreateClient(Meshstead.Auth.OidcClient.HttpClientName),
     sp.GetRequiredService<TimeProvider>()));
@@ -309,7 +315,9 @@ builder.Services.AddMarten(sp =>
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
         opts.Schema.For<Meshstead.Auth.OidcProviderConfig>().Identity(c => c.OrgId);
-        opts.Schema.For<Meshstead.Auth.ExternalLoginLink>().Index(l => l.PersonId).UniqueIndex(l => l.OrgId, l => l.Issuer, l => l.Subject);
+        opts.Schema.For<Meshstead.Auth.ExternalLoginLink>()
+            .Index(l => l.PersonId)
+            .UniqueIndex(UniqueIndexType.Computed, Meshstead.Auth.ExternalLoginLink.UniqueIndex, l => l.OrgId, l => l.Issuer, l => l.Subject);
         opts.Schema.For<Meshstead.Auth.OidcFlowState>().Index(s => s.ExpiresAt);
         // Two registrations with one invite can race; the claim is version-checked, so the loser is refused, never a second login.
         opts.Schema.For<Invite>().Index(i => i.PersonId).UseOptimisticConcurrency(true);
@@ -731,6 +739,14 @@ app.Use(async (context, next) =>
             context.Request.Method, context.Request.Path);
         context.Response.Clear();
         await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "A board with this name was created at the same moment.")
+            .ExecuteAsync(context);
+    }
+    catch (Exception e) when (!context.Response.HasStarted && Meshstead.StoreRaces.IsUniqueViolationOn(e, Meshstead.Auth.ExternalLoginLink.UniqueIndex))
+    {
+        app.Logger.LogInformation("Two writes raced for an external OIDC login link; the later one is answered 409 ({Method} {Path})",
+            context.Request.Method, context.Request.Path);
+        context.Response.Clear();
+        await Results.Problem(statusCode: StatusCodes.Status409Conflict, title: Meshstead.Web.Auth.Oidc.OidcCallbackEndpoint.AlreadyLinkedElsewhereTitle)
             .ExecuteAsync(context);
     }
 });

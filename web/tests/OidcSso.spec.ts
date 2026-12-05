@@ -42,6 +42,21 @@ describe('OIDC SSO UI', () => {
     const btn = wrapper.find('button[data-way="oidc"]')
     expect(btn.exists()).toBe(true)
     expect(btn.text()).toContain('Sign in with Okta')
+
+    stubApi({
+      'GET /api/setup/status': { status: 200, body: { needsSetup: false } },
+      'GET /api/me': { status: 401 },
+      'GET /api/auth/oidc/status': { status: 200, body: { enabled: false, displayName: null } },
+    })
+    const pinia2 = createPinia()
+    setActivePinia(pinia2)
+    const router2 = createAppRouter(createMemoryHistory())
+    await router2.push('/signin')
+    const wrapper2 = mount(SignInPage, { global: { plugins: [pinia2, router2] } })
+    mounted.push(wrapper2)
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(wrapper2.find('button[data-way="oidc"]').exists()).toBe(false)
   })
 
   it('shows link and unlink guard in SignInSettingsPage', async () => {
@@ -71,6 +86,7 @@ describe('OIDC SSO UI', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
+    expect(wrapper.text()).toContain('You sign in with: single sign-on')
     const card = wrapper.get('[data-card="oidc"]')
     expect(card.text()).toContain('alice@example.com')
     expect(card.text()).toContain('Add a password or passkey before unlinking')

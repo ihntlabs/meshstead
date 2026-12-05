@@ -152,7 +152,7 @@ async function doUnlinkOidc() {
 
     <template v-else-if="info">
       <div class="flex flex-col gap-1 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-        <p class="text-[0.9375rem]">You sign in with: {{ signInWays(info.passkey, info.password) }}</p>
+        <p class="text-[0.9375rem]">You sign in with: {{ signInWays(info.passkey, info.password, Boolean(oidcInfo?.linked)) }}</p>
         <p v-if="info.name" class="text-sm text-muted-foreground">Sign-in name: <span class="font-mono">{{ info.name }}</span></p>
       </div>
 

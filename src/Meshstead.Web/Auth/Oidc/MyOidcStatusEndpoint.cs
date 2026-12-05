@@ -32,7 +32,7 @@ public static class MyOidcStatusEndpoint
             : null;
 
         var link = await session.Query<ExternalLoginLink>()
-            .FirstOrDefaultAsync(l => l.PersonId == caller.Id, ct);
+            .FirstOrDefaultAsync(l => l.OrgId == caller.OrgId && l.PersonId == caller.Id, ct);
 
         if (link is null)
             return new MyOidcStatus(enabled, providerName, false, null, null, null, false);

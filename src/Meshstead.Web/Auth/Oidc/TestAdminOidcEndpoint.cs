@@ -30,7 +30,7 @@ public static class TestAdminOidcEndpoint
         if (string.IsNullOrWhiteSpace(issuer))
             return WolverineContinue.NoProblems;
 
-        if (!OidcClient.IsValidEndpointUrl(issuer, out _))
+        if (!OidcClient.IsValidIssuerUrl(issuer, out _))
             return Refusals.BadRequest(PutAdminOidcEndpoint.InvalidIssuerUrl);
 
         return WolverineContinue.NoProblems;

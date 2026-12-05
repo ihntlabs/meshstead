@@ -45,7 +45,7 @@ public static class PutAdminOidcEndpoint
 
         if (cmd.Enabled || !string.IsNullOrWhiteSpace(cmd.IssuerUrl))
         {
-            if (!OidcClient.IsValidEndpointUrl(cmd.IssuerUrl, out _))
+            if (!OidcClient.IsValidIssuerUrl(cmd.IssuerUrl, out _))
                 return Refusals.BadRequest(InvalidIssuerUrl);
         }
 
@@ -74,17 +74,17 @@ public static class PutAdminOidcEndpoint
         var normalizedIssuer = string.IsNullOrWhiteSpace(cmd.IssuerUrl)
             ? ""
             : OidcClient.NormalizeIssuer(cmd.IssuerUrl);
+        var normalizedClientId = cmd.ClientId?.Trim() ?? "";
 
-        var sameOrigin = existing is not null
-            && Uri.TryCreate(existing.IssuerUrl, UriKind.Absolute, out var prevUri)
-            && Uri.TryCreate(normalizedIssuer, UriKind.Absolute, out var nextUri)
-            && string.Equals(prevUri.GetLeftPart(UriPartial.Authority), nextUri.GetLeftPart(UriPartial.Authority), StringComparison.OrdinalIgnoreCase);
+        var sameIssuerAndClient = existing is not null
+            && string.Equals(existing.IssuerUrl, normalizedIssuer, StringComparison.Ordinal)
+            && string.Equals(existing.ClientId, normalizedClientId, StringComparison.Ordinal);
 
         var config = existing ?? new OidcProviderConfig { OrgId = caller.OrgId };
         config.Enabled = cmd.Enabled;
         config.DisplayName = string.IsNullOrWhiteSpace(cmd.DisplayName) ? "Single sign-on" : cmd.DisplayName.Trim();
         config.IssuerUrl = normalizedIssuer;
-        config.ClientId = cmd.ClientId?.Trim() ?? "";
+        config.ClientId = normalizedClientId;
 
         var scopes = (cmd.Scopes ?? [])
             .Select(s => s.Trim())
@@ -111,7 +111,7 @@ public static class PutAdminOidcEndpoint
             config.EncryptedClientSecret = protector.Protect(secret);
             config.ClientSecretLast4 = ProviderDirectory.Last4(secret);
         }
-        else if (!sameOrigin)
+        else if (!sameIssuerAndClient)
         {
             config.EncryptedClientSecret = null;
             config.ClientSecretLast4 = null;

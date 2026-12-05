@@ -9,6 +9,7 @@ public sealed class OidcFlowState
     public Guid OrgId { get; set; }
     public string Nonce { get; set; } = "";
     public string CodeVerifier { get; set; } = "";
+    public string CorrelationToken { get; set; } = "";
     public string ReturnUrl { get; set; } = "/";
     public Guid? LinkPersonId { get; set; }
     public DateTimeOffset ExpiresAt { get; set; }

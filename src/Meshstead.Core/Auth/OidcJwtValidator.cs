@@ -21,12 +21,15 @@ public sealed record OidcIdTokenClaims(
     string Subject,
     string Issuer,
     string? Email,
-    bool EmailVerified,
+    bool? EmailVerified,
     string? Name,
     string? PreferredUsername);
 
 /// <summary>Exception thrown when an OIDC ID token fails cryptographic or claim validation.</summary>
-public sealed class OidcTokenValidationException(string message) : Exception(message);
+public class OidcTokenValidationException(string message) : Exception(message);
+
+/// <summary>Exception thrown specifically when signature verification or JWK lookup fails (eligible for JWKS refresh retry).</summary>
+public sealed class OidcSignatureValidationException(string message) : OidcTokenValidationException(message);
 
 /// <summary>
 /// Pure .NET cryptographic JWT ID-token validator supporting RS256/RS384/RS512 and ES256/ES384/ES512
@@ -115,7 +118,14 @@ public static class OidcJwtValidator
             throw new OidcTokenValidationException("ID token is missing 'sub' claim.");
 
         var email = GetOptionalString(payload, "email");
-        var emailVerified = payload.TryGetProperty("email_verified", out var ev) && ev.ValueKind == JsonValueKind.True;
+        bool? emailVerified = payload.TryGetProperty("email_verified", out var ev)
+            ? ev.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            }
+            : null;
         var name = GetOptionalString(payload, "name");
         var preferredUsername = GetOptionalString(payload, "preferred_username");
 
@@ -137,11 +147,12 @@ public static class OidcJwtValidator
         var candidates = jwks
             .Where(k => string.Equals(k.Kty, expectedKty, StringComparison.Ordinal))
             .Where(k => k.Use is null || string.Equals(k.Use, "sig", StringComparison.Ordinal))
+            .Where(k => k.Alg is null || string.Equals(k.Alg, alg, StringComparison.Ordinal))
             .Where(k => kid is null || string.Equals(k.Kid, kid, StringComparison.Ordinal))
             .ToList();
 
         if (candidates.Count == 0)
-            throw new OidcTokenValidationException($"No matching {expectedKty} signing key found in JWKS.");
+            throw new OidcSignatureValidationException($"No matching {expectedKty} signing key found in JWKS.");
 
         foreach (var jwk in candidates)
         {
@@ -149,7 +160,7 @@ public static class OidcJwtValidator
                 return;
         }
 
-        throw new OidcTokenValidationException("ID token signature verification failed.");
+        throw new OidcSignatureValidationException("ID token signature verification failed.");
     }
 
     private static bool TryVerifyWithKey(string alg, byte[] signingInput, byte[] signature, OidcJwk jwk)
@@ -161,9 +172,9 @@ public static class OidcJwtValidator
                 "RS256" => VerifyRsa(signingInput, signature, jwk, HashAlgorithmName.SHA256),
                 "RS384" => VerifyRsa(signingInput, signature, jwk, HashAlgorithmName.SHA384),
                 "RS512" => VerifyRsa(signingInput, signature, jwk, HashAlgorithmName.SHA512),
-                "ES256" => VerifyEcdsa(signingInput, signature, jwk, ECCurve.NamedCurves.nistP256, HashAlgorithmName.SHA256),
-                "ES384" => VerifyEcdsa(signingInput, signature, jwk, ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384),
-                "ES512" => VerifyEcdsa(signingInput, signature, jwk, ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512),
+                "ES256" => VerifyEcdsa(signingInput, signature, jwk, "P-256", ECCurve.NamedCurves.nistP256, HashAlgorithmName.SHA256),
+                "ES384" => VerifyEcdsa(signingInput, signature, jwk, "P-384", ECCurve.NamedCurves.nistP384, HashAlgorithmName.SHA384),
+                "ES512" => VerifyEcdsa(signingInput, signature, jwk, "P-521", ECCurve.NamedCurves.nistP521, HashAlgorithmName.SHA512),
                 _ => false,
             };
         }
@@ -187,9 +198,11 @@ public static class OidcJwtValidator
         return rsa.VerifyData(signingInput, signature, hash, RSASignaturePadding.Pkcs1);
     }
 
-    private static bool VerifyEcdsa(byte[] signingInput, byte[] signature, OidcJwk jwk, ECCurve curve, HashAlgorithmName hash)
+    private static bool VerifyEcdsa(byte[] signingInput, byte[] signature, OidcJwk jwk, string expectedCrv, ECCurve curve, HashAlgorithmName hash)
     {
-        if (string.IsNullOrEmpty(jwk.X) || string.IsNullOrEmpty(jwk.Y))
+        if (!string.Equals(jwk.Crv, expectedCrv, StringComparison.Ordinal)
+            || string.IsNullOrEmpty(jwk.X)
+            || string.IsNullOrEmpty(jwk.Y))
             return false;
 
         using var ecdsa = ECDsa.Create();
@@ -210,34 +223,37 @@ public static class OidcJwtValidator
         if (!payload.TryGetProperty("aud", out var aud))
             return false;
 
+        bool matched;
         if (aud.ValueKind == JsonValueKind.String)
-            return string.Equals(aud.GetString(), expectedAudience, StringComparison.Ordinal);
-
-        if (aud.ValueKind == JsonValueKind.Array)
         {
-            var matched = false;
-            var count = 0;
+            matched = string.Equals(aud.GetString(), expectedAudience, StringComparison.Ordinal);
+        }
+        else if (aud.ValueKind == JsonValueKind.Array)
+        {
+            matched = false;
             foreach (var item in aud.EnumerateArray())
             {
-                if (item.ValueKind == JsonValueKind.String)
+                if (item.ValueKind == JsonValueKind.String
+                    && string.Equals(item.GetString(), expectedAudience, StringComparison.Ordinal))
                 {
-                    count++;
-                    if (string.Equals(item.GetString(), expectedAudience, StringComparison.Ordinal))
-                        matched = true;
+                    matched = true;
+                    break;
                 }
             }
-
-            if (!matched)
-                return false;
-
-            // OIDC Core 3.1.3.7: if multiple audiences, azp (if present) should match client_id.
-            if (count > 1 && GetOptionalString(payload, "azp") is { } azp)
-                return string.Equals(azp, expectedAudience, StringComparison.Ordinal);
-
-            return true;
+        }
+        else
+        {
+            return false;
         }
 
-        return false;
+        if (!matched)
+            return false;
+
+        // OIDC Core 3.1.3.7: whenever azp is present, it must equal client_id.
+        if (GetOptionalString(payload, "azp") is { } azp)
+            return string.Equals(azp, expectedAudience, StringComparison.Ordinal);
+
+        return true;
     }
 
     private static JsonDocument ParseJson(byte[] utf8Bytes, string partName)

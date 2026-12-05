@@ -34,6 +34,7 @@ public static class LinkOidcEndpoint
         [NotBody] OidcProviderConfig? config,
         OidcClient oidcClient,
         PublicUrl publicUrl,
+        HttpContext httpContext,
         TimeProvider clock,
         CancellationToken ct)
     {
@@ -41,6 +42,8 @@ public static class LinkOidcEndpoint
         var state = PkceHelper.GenerateToken();
         var nonce = PkceHelper.GenerateToken();
         var codeVerifier = PkceHelper.GenerateCodeVerifier();
+        var correlationToken = PkceHelper.GenerateToken();
+        var expiresAt = clock.GetUtcNow() + OidcHelpers.FlowStateTtl;
 
         var discovery = await oidcClient.DiscoverAsync(config!.IssuerUrl, forceRefresh: false, ct);
         var authorizeUrl = OidcClient.BuildAuthorizationUrl(
@@ -52,15 +55,18 @@ public static class LinkOidcEndpoint
             nonce,
             codeVerifier);
 
+        OidcHelpers.SetCorrelationCookie(httpContext, correlationToken, expiresAt);
+
         var flow = new OidcFlowState
         {
             Id = state,
             OrgId = caller.OrgId,
             Nonce = nonce,
             CodeVerifier = codeVerifier,
+            CorrelationToken = correlationToken,
             ReturnUrl = safeReturn,
             LinkPersonId = caller.Id,
-            ExpiresAt = clock.GetUtcNow() + OidcHelpers.FlowStateTtl,
+            ExpiresAt = expiresAt,
         };
 
         return (new LinkOidcResponse(authorizeUrl), Storage.Insert(flow));

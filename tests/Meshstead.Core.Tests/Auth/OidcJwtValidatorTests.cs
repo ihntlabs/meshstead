@@ -35,7 +35,7 @@ public class OidcJwtValidatorTests
         claims.Subject.ShouldBe("user-42");
         claims.Issuer.ShouldBe(Issuer);
         claims.Email.ShouldBe("alice@example.com");
-        claims.EmailVerified.ShouldBeTrue();
+        claims.EmailVerified.ShouldBe(true);
         claims.Name.ShouldBe("Alice");
     }
 
@@ -193,6 +193,93 @@ public class OidcJwtValidatorTests
     public void endpoint_url_enforces_https_except_loopback(string url, bool expected)
     {
         OidcClient.IsValidEndpointUrl(url, out _).ShouldBe(expected);
+    }
+
+    [Theory]
+    [InlineData("https://idp.example.com", true)]
+    [InlineData("https://login.microsoftonline.com/tenant/v2.0", true)]
+    [InlineData("https://idp.example.com?foo=bar", false)]
+    [InlineData("http://127.0.0.1:9000", true)]
+    public void issuer_url_rejects_query_strings(string url, bool expected)
+    {
+        OidcClient.IsValidIssuerUrl(url, out _).ShouldBe(expected);
+    }
+
+    [Fact]
+    public void rejects_jwk_alg_mismatch_and_ec_crv_mismatch()
+    {
+        using var rsa = RSA.Create(2048);
+        var rsaJwkWrongAlg = ExportRsaJwk(rsa, "rsa-1", "RS384");
+        var rsaToken = SignRsaJwt(rsa, "rsa-1", "RS256", DefaultClaims());
+
+        Should.Throw<OidcSignatureValidationException>(() =>
+            OidcJwtValidator.ValidateIdToken(rsaToken, [rsaJwkWrongAlg], Issuer, ClientId, Nonce, Clock));
+
+        using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var ecJwkWrongCrv = ExportEcJwk(ecdsa, "ec-1", "ES256") with { Crv = "P-384" };
+        var ecToken = SignEcJwt(ecdsa, "ec-1", "ES256", DefaultClaims());
+
+        Should.Throw<OidcSignatureValidationException>(() =>
+            OidcJwtValidator.ValidateIdToken(ecToken, [ecJwkWrongCrv], Issuer, ClientId, Nonce, Clock));
+    }
+
+    [Fact]
+    public void rejects_single_audience_with_mismatched_azp()
+    {
+        using var rsa = RSA.Create(2048);
+        var jwk = ExportRsaJwk(rsa, "rsa-1", "RS256");
+        var claims = DefaultClaims();
+        claims["azp"] = "other-client";
+        var token = SignRsaJwt(rsa, "rsa-1", "RS256", claims);
+
+        Should.Throw<OidcTokenValidationException>(() =>
+            OidcJwtValidator.ValidateIdToken(token, [jwk], Issuer, ClientId, Nonce, Clock))
+            .Message.ShouldContain("audience");
+    }
+
+    [Fact]
+    public void tracks_explicit_false_vs_missing_email_verified()
+    {
+        using var rsa = RSA.Create(2048);
+        var jwk = ExportRsaJwk(rsa, "rsa-1", "RS256");
+
+        var falseClaims = DefaultClaims();
+        falseClaims["email_verified"] = false;
+        var falseToken = SignRsaJwt(rsa, "rsa-1", "RS256", falseClaims);
+        OidcJwtValidator.ValidateIdToken(falseToken, [jwk], Issuer, ClientId, Nonce, Clock)
+            .EmailVerified.ShouldBe(false);
+
+        var omittedClaims = DefaultClaims();
+        omittedClaims.Remove("email_verified");
+        var omittedToken = SignRsaJwt(rsa, "rsa-1", "RS256", omittedClaims);
+        OidcJwtValidator.ValidateIdToken(omittedToken, [jwk], Issuer, ClientId, Nonce, Clock)
+            .EmailVerified.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task discover_async_rejects_mismatched_issuer_in_discovery_document()
+    {
+        var handler = new StubDiscoveryHandler("""
+            {
+              "issuer": "https://evil.example.com",
+              "authorization_endpoint": "https://idp.example.com/authorize",
+              "token_endpoint": "https://idp.example.com/token",
+              "jwks_uri": "https://idp.example.com/jwks"
+            }
+            """);
+        var client = new OidcClient(() => new HttpClient(handler), Clock);
+
+        await Should.ThrowAsync<InvalidOperationException>(() =>
+            client.DiscoverAsync("https://idp.example.com", forceRefresh: true));
+    }
+
+    private sealed class StubDiscoveryHandler(string json) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json"),
+            });
     }
 
     private static Dictionary<string, object> DefaultClaims() => new()

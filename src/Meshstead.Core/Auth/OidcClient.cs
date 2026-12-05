@@ -28,6 +28,7 @@ public sealed record OidcDiscoveryTestResult(
 public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? clock = null)
 {
     public const string HttpClientName = "oidc";
+    private const int MaxJsonBytes = 1024 * 1024;
     private static readonly TimeSpan CacheTtl = TimeSpan.FromMinutes(15);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -61,6 +62,23 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
         return false;
     }
 
+    /// <summary>
+    /// Validates that <paramref name="url"/> is an absolute HTTPS issuer URL (or HTTP for loopback) with no query or fragment.
+    /// </summary>
+    public static bool IsValidIssuerUrl(string? url, out Uri? uri)
+    {
+        if (!IsValidEndpointUrl(url, out uri) || uri is null)
+            return false;
+
+        if (!string.IsNullOrEmpty(uri.Query))
+        {
+            uri = null;
+            return false;
+        }
+
+        return true;
+    }
+
     public static bool IsLoopbackHost(string host) =>
         host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
         || host.Equals("127.0.0.1", StringComparison.Ordinal)
@@ -71,8 +89,8 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
 
     public async Task<OidcDiscoveryDocument> DiscoverAsync(string issuerUrl, bool forceRefresh = false, CancellationToken ct = default)
     {
-        if (!IsValidEndpointUrl(issuerUrl, out _))
-            throw new InvalidOperationException("OIDC issuer URL must use https (only localhost / 127.0.0.1 may use http).");
+        if (!IsValidIssuerUrl(issuerUrl, out _))
+            throw new InvalidOperationException("OIDC issuer URL must use https (only localhost / 127.0.0.1 may use http) with no query or fragment.");
 
         var normalized = NormalizeIssuer(issuerUrl);
         var now = _clock.GetUtcNow();
@@ -81,10 +99,10 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
 
         var discoveryUrl = $"{normalized}/.well-known/openid-configuration";
         using var client = createClient();
-        using var resp = await client.GetAsync(discoveryUrl, ct);
+        using var resp = await client.GetAsync(discoveryUrl, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
 
-        using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        using var doc = await ReadBoundedJsonAsync(resp.Content, ct);
         var root = doc.RootElement;
 
         var issuer = root.TryGetProperty("issuer", out var issEl) && issEl.ValueKind == JsonValueKind.String
@@ -101,11 +119,12 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
             : null;
 
         if (string.IsNullOrWhiteSpace(issuer)
+            || !string.Equals(NormalizeIssuer(issuer), normalized, StringComparison.Ordinal)
             || !IsValidEndpointUrl(authz, out _)
             || !IsValidEndpointUrl(token, out _)
             || !IsValidEndpointUrl(jwks, out _))
         {
-            throw new InvalidOperationException("OIDC discovery document is missing required endpoints or uses non-HTTPS URLs.");
+            throw new InvalidOperationException("OIDC discovery document issuer mismatch, missing endpoints, or non-HTTPS URLs.");
         }
 
         var result = new OidcDiscoveryDocument(issuer!, authz!, token!, jwks!);
@@ -123,10 +142,10 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
             return cached.Keys;
 
         using var client = createClient();
-        using var resp = await client.GetAsync(jwksUri, ct);
+        using var resp = await client.GetAsync(jwksUri, HttpCompletionOption.ResponseHeadersRead, ct);
         resp.EnsureSuccessStatusCode();
 
-        using var doc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        using var doc = await ReadBoundedJsonAsync(resp.Content, ct);
         var keys = ParseJwks(doc.RootElement);
         _jwksCache[jwksUri] = (keys, now + CacheTtl);
         return keys;
@@ -211,7 +230,7 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
         if (!resp.IsSuccessStatusCode)
             throw new OidcTokenValidationException($"Token endpoint returned HTTP {(int)resp.StatusCode}.");
 
-        using var tokenDoc = await JsonDocument.ParseAsync(await resp.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        using var tokenDoc = await ReadBoundedJsonAsync(resp.Content, ct);
         var idToken = GetStr(tokenDoc.RootElement, "id_token")
             ?? throw new OidcTokenValidationException("Token response did not include an id_token.");
 
@@ -220,7 +239,7 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
         {
             return OidcJwtValidator.ValidateIdToken(idToken, jwks, discovery.Issuer, clientId, expectedNonce, _clock);
         }
-        catch (OidcTokenValidationException)
+        catch (OidcSignatureValidationException)
         {
             // Key rotation: refresh JWKS once and retry before failing.
             jwks = await GetJwksAsync(discovery.JwksUri, forceRefresh: true, ct);
@@ -238,6 +257,10 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
             sw.Stop();
             return new OidcDiscoveryTestResult(true, 200, sw.ElapsedMilliseconds, discovery.AuthorizationEndpoint, discovery.TokenEndpoint, jwks.Count);
         }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
         catch (HttpRequestException ex)
         {
             sw.Stop();
@@ -248,6 +271,25 @@ public sealed class OidcClient(Func<HttpClient> createClient, TimeProvider? cloc
             sw.Stop();
             return new OidcDiscoveryTestResult(false, null, sw.ElapsedMilliseconds, null, null, 0);
         }
+    }
+
+    private static async Task<JsonDocument> ReadBoundedJsonAsync(HttpContent content, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > MaxJsonBytes)
+            throw new InvalidOperationException("OIDC JSON response exceeds maximum allowed size.");
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, ct)) > 0)
+        {
+            if (buffer.Length + read > MaxJsonBytes)
+                throw new InvalidOperationException("OIDC JSON response exceeds maximum allowed size.");
+            buffer.Write(chunk, 0, read);
+        }
+        buffer.Position = 0;
+        return await JsonDocument.ParseAsync(buffer, cancellationToken: ct);
     }
 
     private static string? GetStr(JsonElement obj, string prop) =>

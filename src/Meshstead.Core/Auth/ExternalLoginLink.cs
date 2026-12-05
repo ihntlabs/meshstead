@@ -6,6 +6,8 @@ namespace Meshstead.Auth;
 /// </summary>
 public sealed class ExternalLoginLink
 {
+    public const string UniqueIndex = "idx_external_login_link_unique";
+
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
     public Guid PersonId { get; set; }

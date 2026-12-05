@@ -1,20 +1,77 @@
 using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 using Marten;
 using Meshstead.Auth;
 using Meshstead.Identity;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
+using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
 using Microsoft.AspNetCore.Identity;
+using Npgsql;
+using Wolverine;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.Auth.Oidc;
 
 internal static class OidcHelpers
 {
+    public const string CorrelationCookieName = "meshstead.oidc.flow";
+    public const string CallbackPath = "/api/auth/oidc/callback";
     public static readonly TimeSpan FlowStateTtl = TimeSpan.FromMinutes(10);
 
     public static string CallbackUrl(PublicUrl publicUrl) =>
-        new Uri(publicUrl.Value, "/api/auth/oidc/callback").ToString();
+        new Uri(publicUrl.Value, CallbackPath).ToString();
+
+    public static void SetCorrelationCookie(HttpContext httpContext, string correlationToken, DateTimeOffset expiresAt)
+    {
+        httpContext.Response.Cookies.Append(CorrelationCookieName, correlationToken, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = httpContext.Request.IsHttps,
+            Path = CallbackPath,
+            Expires = expiresAt,
+            IsEssential = true,
+        });
+    }
+
+    public static bool VerifyAndClearCorrelationCookie(HttpContext httpContext, string expectedToken)
+    {
+        var hasCookie = httpContext.Request.Cookies.TryGetValue(CorrelationCookieName, out var actual);
+        httpContext.Response.Cookies.Delete(CorrelationCookieName, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Secure = httpContext.Request.IsHttps,
+            Path = CallbackPath,
+        });
+
+        if (!hasCookie || string.IsNullOrEmpty(actual) || string.IsNullOrEmpty(expectedToken))
+            return false;
+
+        return CryptographicOperations.FixedTimeEquals(
+            Encoding.UTF8.GetBytes(actual),
+            Encoding.UTF8.GetBytes(expectedToken));
+    }
+
+    public static async Task<bool> ConsumeFlowStateAsync(
+        IDocumentStore store,
+        string stateId,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        await using var session = store.LightweightSession();
+        var cmd = new NpgsqlCommand($$"""
+            delete from {{store.Options.DatabaseSchemaName}}.mt_doc_oidcflowstate
+            where id = @id and (data->>'ExpiresAt')::timestamptz > @now
+            """);
+        cmd.Parameters.AddWithValue("id", stateId);
+        cmd.Parameters.AddWithValue("now", now.ToUniversalTime());
+        return await session.ExecuteAsync(cmd, ct) == 1;
+    }
 
     /// <summary>
     /// Validates that <paramref name="returnUrl"/> is a safe local relative path starting with '/'
@@ -120,8 +177,8 @@ internal static class OidcHelpers
         return "Member";
     }
 
-    public static async Task<(Person Person, MeshsteadUser User, ExternalLoginLink Link)> ProvisionUserAsync(
-        IDocumentStore store,
+    public static async Task<(MeshsteadUser User, List<IMartenOp> Ops, OutgoingMessages Cascade)> PrepareProvisionUserAsync(
+        IQuerySession querySession,
         UserManager<MeshsteadUser> users,
         Guid orgId,
         string issuer,
@@ -139,13 +196,14 @@ internal static class OidcHelpers
             CreatedAt = now,
         };
 
+        // Match PasskeyRegister's placeholder UserName convention so SignInRules.HasChosenName returns false.
         var user = new MeshsteadUser
         {
             Id = person.Id,
             PersonId = person.Id,
-            UserName = $"oidc_{person.Id:N}",
+            UserName = person.Id.ToString("N"),
             Email = claims.Email,
-            EmailConfirmed = claims.EmailVerified,
+            EmailConfirmed = claims.EmailVerified == true,
             SecurityStamp = Guid.NewGuid().ToString("N"),
             LockoutEnabled = true,
         };
@@ -166,18 +224,18 @@ internal static class OidcHelpers
             LinkedAt = now,
         };
 
-        await using var session = store.LightweightSession();
-        session.Insert(person);
-        session.Insert(link);
+        List<IMartenOp> ops = [MartenOps.Insert(person), MartenOps.Insert(link)];
+        var cascade = new OutgoingMessages();
 
-        var openRooms = await session.Query<Room>()
+        var openRooms = await querySession.Query<Room>()
             .Where(r => r.OrgId == orgId && r.Kind == RoomKind.Shared && r.OpenToOrg && r.DeletingAt == null)
             .ToListAsync(ct);
         foreach (var room in openRooms)
         {
+            List<Guid> before = [.. room.People];
             RoomOwnership.Join(room, person.Id, now);
-            session.Update(room);
-            session.Insert(new RoomAudit
+            ops.Add(MartenOps.Update(room));
+            ops.Add(MartenOps.Insert(new RoomAudit
             {
                 Id = Guid.NewGuid(),
                 RoomId = room.Id,
@@ -186,10 +244,10 @@ internal static class OidcHelpers
                 Actor = person.Id,
                 Subject = person.Id,
                 At = now,
-            });
+            }));
+            cascade.Add(LifecycleNotice.RoomChanged(room, before));
         }
 
-        await session.SaveChangesAsync(ct);
-        return (person, user, link);
+        return (user, ops, cascade);
     }
 }
