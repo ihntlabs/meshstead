@@ -36,6 +36,12 @@ export const keys = {
     /** The org's Discord bot status, for Account & Channels → Org bots. */
     adminDiscord: () => ['channels', 'admin', 'discord'] as const,
   },
+  apiKeys: {
+    /** Every personal API key query. */
+    root: () => ['api-keys'] as const,
+    /** The signed-in person's active personal API keys. */
+    mine: () => ['api-keys', 'mine'] as const,
+  },
   agents: {
     /** Every agent query. Invalidate this when an agent is created, changed or removed. */
     root: () => ['agents'] as const,

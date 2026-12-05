@@ -1,0 +1,232 @@
+<script setup lang="ts">
+import { Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { computed, ref } from 'vue'
+import { toast } from 'vue-sonner'
+import { api, ApiError } from '@/shared/api/client'
+import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
+import { Button } from '@/shared/ui/button'
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
+import { Skeleton } from '@/shared/ui/skeleton'
+import { createApiKey, listApiKeys, revokeApiKey, type ApiKeyCreated } from '../apiKeysApi'
+
+type AgentOption = { id: string; displayName: string }
+
+const queryClient = useQueryClient()
+
+const keysQuery = useQuery({
+  queryKey: keys.apiKeys.mine(),
+  queryFn: listApiKeys,
+})
+
+const agentsQuery = useQuery({
+  queryKey: keys.agents.all(),
+  queryFn: () => api<AgentOption[]>('/api/agents'),
+})
+
+const apiKeys = computed(() => keysQuery.data.value ?? [])
+const agents = computed(() => agentsQuery.data.value ?? [])
+
+const name = ref('')
+const defaultAgentId = ref('')
+const createdKey = ref<ApiKeyCreated | null>(null)
+const copied = ref(false)
+const formError = ref<string | null>(null)
+
+const create = useMutation({
+  mutationFn: () =>
+    createApiKey({
+      name: name.value,
+      defaultAgentId: defaultAgentId.value || null,
+    }),
+  onSuccess: async (created) => {
+    formError.value = null
+    createdKey.value = created
+    copied.value = false
+    name.value = ''
+    defaultAgentId.value = ''
+    toast.success(`Created API key "${created.name}".`)
+    await queryClient.invalidateQueries({ queryKey: keys.apiKeys.root() })
+  },
+  onError: (err) => {
+    formError.value = err instanceof ApiError ? err.message : 'Could not create API key.'
+  },
+})
+
+const revoke = useMutation({
+  mutationFn: (id: string) => revokeApiKey(id),
+  onSuccess: async (_res, id) => {
+    if (createdKey.value?.id === id) createdKey.value = null
+    toast.success('API key revoked.')
+    await queryClient.invalidateQueries({ queryKey: keys.apiKeys.root() })
+  },
+  onError: (err) => {
+    toast.error(err instanceof ApiError ? err.message : 'Could not revoke API key.')
+  },
+})
+
+function submit() {
+  if (!name.value.trim()) {
+    formError.value = 'Enter a name for this API key.'
+    return
+  }
+  formError.value = null
+  create.mutate()
+}
+
+async function copyCreatedKey() {
+  if (!createdKey.value) return
+  try {
+    await navigator.clipboard.writeText(createdKey.value.key)
+    copied.value = true
+    toast.success('Copied API key to clipboard.')
+  } catch {
+    toast.error('Could not copy to clipboard.')
+  }
+}
+
+function formatDate(iso: string | null) {
+  if (!iso) return 'Never'
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+}
+</script>
+
+<template>
+  <div class="space-y-6">
+    <Card>
+      <CardHeader>
+        <CardTitle>Personal API keys</CardTitle>
+        <CardDescription>
+          Use personal bearer keys (<code class="font-mono text-xs">msk_...</code>) with the OpenAI-compatible
+          <code class="font-mono text-xs">/v1/models</code>, <code class="font-mono text-xs">/v1/chat/completions</code>,
+          and <code class="font-mono text-xs">/v1/responses</code> endpoints.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <form class="flex flex-col gap-3 sm:flex-row sm:items-end" @submit.prevent="submit">
+          <div class="flex-1 space-y-1.5">
+            <Label for="api-key-name">Key name</Label>
+            <Input
+              id="api-key-name"
+              v-model="name"
+              placeholder="e.g. Local script, CLI tool"
+              maxlength="100"
+              :disabled="create.isPending.value"
+            />
+          </div>
+          <div class="w-full space-y-1.5 sm:w-52">
+            <Label for="api-key-agent">Default agent (optional)</Label>
+            <select
+              id="api-key-agent"
+              v-model="defaultAgentId"
+              class="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              :disabled="create.isPending.value"
+            >
+              <option value="">None</option>
+              <option v-for="a in agents" :key="a.id" :value="a.id">
+                {{ a.displayName }} ({{ a.id }})
+              </option>
+            </select>
+          </div>
+          <Button type="submit" :disabled="create.isPending.value">
+            <Plus class="mr-1.5 size-4" />
+            Create API key
+          </Button>
+        </form>
+        <p v-if="formError" class="mt-2 text-sm text-destructive">
+          {{ formError }}
+        </p>
+      </CardContent>
+    </Card>
+
+    <Card v-if="createdKey" class="border-primary/40 bg-primary/5">
+      <CardHeader>
+        <CardTitle class="text-base">Copy your new API key</CardTitle>
+        <CardDescription>
+          This is the only time the full key for <strong>{{ createdKey.name }}</strong> will be shown. Store it somewhere safe.
+        </CardDescription>
+      </CardHeader>
+      <CardContent class="flex flex-col gap-3 sm:flex-row sm:items-center">
+        <code
+          data-testid="created-api-key-value"
+          class="flex-1 overflow-x-auto rounded-md border bg-background px-3 py-2 font-mono text-xs select-all"
+        >
+          {{ createdKey.key }}
+        </code>
+        <div class="flex items-center gap-2">
+          <Button type="button" variant="secondary" size="sm" @click="copyCreatedKey">
+            <Check v-if="copied" class="mr-1.5 size-4" />
+            <Copy v-else class="mr-1.5 size-4" />
+            {{ copied ? 'Copied' : 'Copy' }}
+          </Button>
+          <Button type="button" variant="ghost" size="sm" @click="createdKey = null">
+            Dismiss
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+
+    <Card>
+      <CardHeader>
+        <CardTitle>Active keys</CardTitle>
+        <CardDescription>Revoking a key immediately blocks any client using it.</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <div v-if="keysQuery.isLoading.value" class="space-y-3">
+          <Skeleton class="h-12 w-full" />
+          <Skeleton class="h-12 w-full" />
+        </div>
+
+        <Empty v-else-if="apiKeys.length === 0">
+          <EmptyHeader>
+            <EmptyMedia variant="icon">
+              <KeyRound />
+            </EmptyMedia>
+            <EmptyTitle>No API keys yet</EmptyTitle>
+            <EmptyDescription>Create a personal API key above to call Meshstead from external tools.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+
+        <ul v-else class="divide-y">
+          <li
+            v-for="k in apiKeys"
+            :key="k.id"
+            class="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div class="space-y-1">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="font-medium">{{ k.name }}</span>
+                <Badge variant="secondary" class="font-mono text-xs">{{ k.keyPrefix }}…</Badge>
+                <Badge v-if="k.defaultAgentId" variant="outline" class="text-xs">
+                  Agent: {{ k.defaultAgentId }}
+                </Badge>
+              </div>
+              <p class="text-xs text-muted-foreground">
+                Created {{ formatDate(k.createdAt) }} · Last used: {{ formatDate(k.lastUsedAt) }}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="text-destructive hover:text-destructive"
+              :disabled="revoke.isPending.value"
+              @click="revoke.mutate(k.id)"
+            >
+              <Trash2 class="mr-1.5 size-4" />
+              Revoke
+            </Button>
+          </li>
+        </ul>
+      </CardContent>
+    </Card>
+  </div>
+</template>

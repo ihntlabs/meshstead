@@ -182,10 +182,11 @@ builder.Services.AddSingleton<ConnectionRegistry>();
 builder.Services.AddSingleton(sp => RoomMembershipCache.For(sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<HubTurnNotifier>();
 builder.Services.AddSingleton<ChannelTurnNotifier>();
+builder.Services.AddSingleton<Meshstead.Web.OpenAiApi.OpenAiTurnTap>();
 builder.Services.AddSingleton<HubRoomNotifier>();
 builder.Services.AddSingleton<Meshstead.Boards.IBoardChangeNotifier, Meshstead.Web.Boards.HubBoardChangeNotifier>();
 builder.Services.AddSingleton<IThreadActivityNotifier, HubThreadActivityNotifier>();
-builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<ChannelTurnNotifier>());
+builder.Services.AddSingleton<ITurnNotifier>(sp => sp.GetRequiredService<Meshstead.Web.OpenAiApi.OpenAiTurnTap>());
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();
 builder.Services.AddSingleton<IDeliveryChannel, WebPushChannel>();
@@ -358,6 +359,10 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<StoredProvider>();
         // A linked ChatGPT account's tokens, encrypted; one per org.
         opts.Schema.For<Meshstead.Providers.ChatGpt.ChatGptAccountTokens>().UniqueIndex(t => t.OrgId);
+        // Personal API keys: looked up by SHA-256 hash on Bearer auth, listed by person.
+        opts.Schema.For<Meshstead.ApiKeys.PersonalApiKey>()
+            .UniqueIndex(k => k.KeyHash)
+            .Index(k => k.PersonId);
         // The org's web search setting: one per org, loaded by the org's id. Its key is encrypted, as a stored provider's is.
         opts.Schema.For<SearchSetting>();
         // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the
@@ -733,9 +738,9 @@ app.MapWolverineEndpoints(opts =>
 });
 app.MapHub<ChatHub>("/hubs/chat");
 
-// Client-side routes get index.html. Never /api or /hubs (those 404 or 401), and never a missing
+// Client-side routes get index.html. Never /api, /hubs, or /v1 (those 404 or 401), and never a missing
 // file (nonfile excludes paths with an extension, so a missing asset stays a 404).
-app.MapFallbackToFile("{*path:regex(^(?!(api|hubs)(/|$)).*$):nonfile}", "index.html").AllowAnonymous();
+app.MapFallbackToFile("{*path:regex(^(?!(api|hubs|v1)(/|$)).*$):nonfile}", "index.html").AllowAnonymous();
 
 return await app.RunJasperFxCommands(args);
 

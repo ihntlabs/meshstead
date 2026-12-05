@@ -29,6 +29,9 @@ public sealed class TestAuthHandler(
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync()
     {
+        if (Request.Headers.Authorization.ToString().StartsWith("Bearer msk_", StringComparison.OrdinalIgnoreCase))
+            return Context.AuthenticateAsync(ApiKeyAuthenticationHandler.SchemeName);
+
         if (Request.Headers.ContainsKey(UseCookieHeader))
             return Context.AuthenticateAsync(IdentityConstants.ApplicationScheme);
 

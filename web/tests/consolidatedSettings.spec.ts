@@ -146,7 +146,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/sign-in': { status: 200, body: { passkey: true, password: false, name: 'alex', suggested: 'alex', recentSignIn: true } },
       'GET /api/me/push': { status: 200, body: { vapidPublicKey: 'k', devices: [] } },
     })
-    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sign-in', 'Notifications', 'Channels'])
+    expect(acct.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Sign-in', 'Notifications', 'Channels', 'API keys'])
     expect(acct.wrapper.text()).toContain('Devices receiving notifications')
 
     const people = await mountScreen(PeopleRoomsPage, '/admin/people?tab=rooms', 'Admin', {

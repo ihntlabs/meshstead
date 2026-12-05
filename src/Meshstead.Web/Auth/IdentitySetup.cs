@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Identity;
 using Meshstead.Identity;
 
@@ -5,11 +6,31 @@ namespace Meshstead.Web.Auth;
 
 public static class IdentitySetup
 {
+    private const string PolicySchemeName = "MeshsteadAuth";
+
     public static IServiceCollection AddMeshsteadIdentity(this IServiceCollection services, IConfiguration config)
     {
         services.AddMeshsteadIdentityDb();
 
-        services.AddAuthentication(IdentityConstants.ApplicationScheme).AddIdentityCookies();
+        services.AddAuthentication(o =>
+            {
+                o.DefaultScheme = PolicySchemeName;
+                o.DefaultAuthenticateScheme = PolicySchemeName;
+                o.DefaultChallengeScheme = PolicySchemeName;
+                o.DefaultForbidScheme = PolicySchemeName;
+            })
+            .AddPolicyScheme(PolicySchemeName, "Cookies or Personal API Key", o =>
+            {
+                o.ForwardDefaultSelector = ctx =>
+                {
+                    var auth = ctx.Request.Headers.Authorization.ToString();
+                    return auth.StartsWith("Bearer msk_", StringComparison.OrdinalIgnoreCase)
+                        ? ApiKeyAuthenticationHandler.SchemeName
+                        : IdentityConstants.ApplicationScheme;
+                };
+            })
+            .AddScheme<AuthenticationSchemeOptions, ApiKeyAuthenticationHandler>(ApiKeyAuthenticationHandler.SchemeName, _ => { })
+            .AddIdentityCookies();
 
         services.AddIdentityCore<MeshsteadUser>(o =>
             {

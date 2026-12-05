@@ -39,7 +39,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
     }
 
     /// <summary>The pattern <c>Program</c> maps the client-side routes with (<c>MapFallbackToFile</c>).</summary>
-    private const string SpaFallback = "{*path:regex(^(?!(api|hubs)(/|$)).*$):nonfile}";
+    private const string SpaFallback = "{*path:regex(^(?!(api|hubs|v1)(/|$)).*$):nonfile}";
 
     /// <summary>Every route the app maps, as "VERB pattern" ("*" for an endpoint that answers every verb), and who may call it.</summary>
     private static readonly Dictionary<string, Audience> Audiences = new(StringComparer.Ordinal)
@@ -216,6 +216,14 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/me/secrets/{name}"] = Audience.Member,
         ["POST /api/me/secrets/{name}/generate-ssh-key"] = Audience.Member,
         ["DELETE /api/me/secrets/{name}"] = Audience.Member,
+        // Personal API keys (owner-scoped).
+        ["GET /api/me/api-keys"] = Audience.Member,
+        ["POST /api/me/api-keys"] = Audience.Member,
+        ["DELETE /api/me/api-keys/{id}"] = Audience.InlineGate,
+        // OpenAI-compatible v1 API (member-scoped, private rooms).
+        ["GET /v1/models"] = Audience.Member,
+        ["POST /v1/chat/completions"] = Audience.Member,
+        ["POST /v1/responses"] = Audience.Member,
         ["GET /api/me/standing-approvals"] = Audience.Member,
         // ListNetworkActivityEndpoint: the fallback policy, and NetworkUseStore.ListAsync answers only the caller's own workspaces and the rooms the
         // caller is in; there is no admin arm, so an admin reads what a member would.
