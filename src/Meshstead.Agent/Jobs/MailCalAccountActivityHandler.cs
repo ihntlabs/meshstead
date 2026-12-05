@@ -22,6 +22,19 @@ public static class MailCalAccountActivityHandler
         IDocumentSession session,
         CancellationToken ct)
     {
+        if (activity.SharedAccount)
+        {
+            var inOrg = await JobStore.InOrgAsync(session, activity.OrgId, ct);
+            return
+            [
+                .. inOrg.Where(j =>
+                    j.State == JobState.On
+                    && j.Run is null
+                    && j.Arrival is { } arr
+                    && arr.AccountId == activity.AccountId),
+            ];
+        }
+
         var mine = await JobStore.MineAsync(session, activity.Owner, activity.OrgId, ct);
         return
         [

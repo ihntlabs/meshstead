@@ -5,6 +5,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
+using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Orgs;
@@ -99,7 +100,8 @@ public static class DecideNextHandler
         IWorkspaceInstructionReader? workspaceInstructions = null,
         IArtifactFileStore? artifactFiles = null,
         ArtifactSettings? artifactSettings = null,
-        IExternalMemoryProvider? externalMemory = null)
+        IExternalMemoryProvider? externalMemory = null,
+        IMailCalCapabilityProbe? mailCalProbe = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -189,6 +191,18 @@ public static class DecideNextHandler
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
             .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
             .ToList();
+        var mailCal = MailCalAvailability.None;
+        if (mailCalProbe is not null && baseTools.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar))
+        {
+            mailCal = await mailCalProbe.ForTurnAsync(ctx, ct);
+            baseTools = baseTools
+                .Where(t => t.Name == "mail_list_accounts"
+                    ? mailCal.HasMail || mailCal.HasCalendar
+                    : t.Group == ToolGroups.Mail ? mailCal.HasMail
+                    : t.Group == ToolGroups.Calendar ? mailCal.HasCalendar
+                    : true)
+                .ToList();
+        }
         var agentTools = baseTools.Concat(mcpTicked).ToList();
         IReadOnlyList<ToolDefinition> offered = atLimit ? [] : agentTools;
 
@@ -485,7 +499,8 @@ public static class DecideNextHandler
                     skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
                     learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
                     scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge,
-                    workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments);
+                    workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments,
+                    mailCalAccounts: offered.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar) ? mailCal.Accounts : null);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;

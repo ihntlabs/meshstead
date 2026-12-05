@@ -97,6 +97,15 @@ watch(
 const displayError = computed(() => validationError.value ?? props.error)
 const showsMail = computed(() => source.value === 'Mail' || source.value === 'MailAndCalendar')
 const showsCalendar = computed(() => source.value === 'Calendar' || source.value === 'MailAndCalendar')
+const isSharedRoomEdit = computed(() => props.mode === 'edit' && Boolean(props.job?.targetRoomId))
+const activeAgent = computed(() => (props.mode === 'edit' ? props.job?.agent ?? '' : agent.value))
+const eligibleAccounts = computed(() =>
+  props.accounts.filter((a) => {
+    if (isSharedRoomEdit.value && a.scope === 'personal') return false
+    if (a.scope === 'agent') return a.agentId === activeAgent.value
+    return true
+  }),
+)
 
 function clampInt(raw: number | string, min: number, max: number, fallback: number): number {
   const str = String(raw).trim()
@@ -126,8 +135,8 @@ function onSubmit() {
 
   if (props.mode === 'edit') {
     if (!props.job) return
-    if (props.job.targetRoomId) {
-      validationError.value = 'Personal mail and calendar arrival triggers cannot be used on a job targeting a shared room.'
+    if (isSharedRoomEdit.value && !accountId.value) {
+      validationError.value = 'Shared-room arrival jobs must select an organization or agent mail/calendar account.'
       return
     }
     emit('update', { jobId: props.job.id, arrival: buildArrivalInput() })
@@ -177,11 +186,11 @@ function onSubmit() {
         </p>
 
         <p
-          v-if="accounts.length === 0"
+          v-if="eligibleAccounts.length === 0"
           data-arrival-no-accounts
           class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground"
         >
-          No mail or calendar accounts connected yet. Connect one in
+          No eligible mail or calendar accounts connected yet. Connect one in
           <RouterLink to="/settings/integrations?tab=mail-cal" class="font-medium text-foreground underline underline-offset-2">
             Integrations &amp; Credentials → Mail &amp; Calendar
           </RouterLink>.
@@ -279,9 +288,10 @@ function onSubmit() {
             :disabled="busy"
             class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
           >
-            <option value="">Any connected account</option>
-            <option v-for="acc in accounts" :key="acc.id" :value="acc.id">
-              {{ acc.label }} ({{ acc.accountAddress }})
+            <option v-if="!isSharedRoomEdit" value="">Any connected personal account</option>
+            <option v-else value="">Select an organization or agent account…</option>
+            <option v-for="acc in eligibleAccounts" :key="acc.id" :value="acc.id">
+              {{ acc.label }} ({{ acc.scope }}{{ acc.agentId ? `:${acc.agentId}` : '' }} · {{ acc.accountAddress }})
             </option>
           </select>
         </div>

@@ -11,12 +11,16 @@ const props = defineProps<{
   checking: boolean
   checkResult: MailCalCheckView | null
   checkError: string | null
+  agentName?: string | null
+  readonly?: boolean
+  togglingShared?: boolean
 }>()
 
 const emit = defineEmits<{
   edit: []
   check: []
   remove: []
+  toggleSharedRooms: [allow: boolean]
 }>()
 
 const kindLabels: Record<MailCalAccountKind, string> = {
@@ -29,6 +33,11 @@ const kindLabels: Record<MailCalAccountKind, string> = {
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const connectedDate = computed(() => day.format(new Date(props.account.connectedAt)))
 const protocolLabel = computed(() => kindLabels[props.account.kind] ?? props.account.kind.toUpperCase())
+const scopeLabel = computed(() => {
+  if (props.account.scope === 'org') return 'Org / Family'
+  if (props.account.scope === 'agent') return `Agent: ${props.agentName || props.account.agentId || 'agent'}`
+  return 'Personal'
+})
 </script>
 
 <template>
@@ -42,6 +51,9 @@ const protocolLabel = computed(() => kindLabels[props.account.kind] ?? props.acc
           <Mail class="size-4 text-muted-foreground" />
           <span class="font-mono text-sm font-semibold text-card-foreground">{{ account.label }}</span>
           <Badge variant="outline">{{ protocolLabel }}</Badge>
+          <Badge :variant="account.scope === 'personal' ? 'outline' : 'default'" data-mail-cal-scope-badge>
+            {{ scopeLabel }}
+          </Badge>
           <Badge v-if="account.supportsMail" variant="secondary">Mail</Badge>
           <Badge v-if="account.supportsCalendar" variant="secondary">Calendar</Badge>
         </div>
@@ -60,9 +72,24 @@ const protocolLabel = computed(() => kindLabels[props.account.kind] ?? props.acc
           Default calendar: <span class="font-mono">{{ account.defaultCalendarId }}</span>
         </p>
         <p class="text-xs text-muted-foreground">Connected {{ connectedDate }}</p>
+
+        <label
+          v-if="account.scope === 'personal' && !readonly"
+          class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground"
+        >
+          <input
+            type="checkbox"
+            :checked="account.allowInSharedRoomsWithApproval"
+            :data-mail-cal-toggle-shared="account.id"
+            :disabled="busy || togglingShared"
+            class="size-3.5 shrink-0 rounded border-input accent-primary"
+            @change="emit('toggleSharedRooms', ($event.target as HTMLInputElement).checked)"
+          />
+          <span>Allow in shared rooms (with my approval)</span>
+        </label>
       </div>
 
-      <div class="flex shrink-0 flex-wrap gap-2">
+      <div v-if="!readonly" class="flex shrink-0 flex-wrap gap-2">
         <Button
           type="button"
           variant="outline"

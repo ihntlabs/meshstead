@@ -217,7 +217,8 @@ public static class JobRuns
                 job.Instruction is null ? null : turn, job.Digest,
                 (int)arrival.Source, (int)arrival.Mode, arrival.AccountId, arrival.Folder,
                 arrival.FromFilter, arrival.SubjectFilter, arrival.UnreadOnly, arrival.LookaheadHours,
-                arrival.LastCheckedAt, arrival.LastCursor, arrival.SeenKeys is null ? null : [.. arrival.SeenKeys])]);
+                arrival.LastCheckedAt, arrival.LastCursor, arrival.SeenKeys is null ? null : [.. arrival.SeenKeys],
+                Agent: job.Agent, SharedRoom: job.TargetRoomId is not null)]);
         var open = chat is { Aggregate: { Closed: false } } ? chat : null;
         var threadId = open?.Id ?? JobIds.BriefsThreadId(run.RunId);
         // Only a job whose check has run gets here with a check (one not yet run returned above): its trigger is gated, and its turn's

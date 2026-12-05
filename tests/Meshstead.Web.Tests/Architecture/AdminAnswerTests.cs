@@ -180,6 +180,10 @@ public class AdminAnswerTests
             "The public catalog description of an environment variable advertised by an MCP Registry package, configuration metadata only."),
         new("McpRegistrySearchResult", "Warning", ["GET /api/admin/mcp/registry"],
             "A fixed operational notice when the live public MCP Registry could not be reached and curated entries are shown instead."),
+        new("MailCalAccountView", "Label", ["GET /api/admin/mail-calendar", "PUT /api/admin/mail-calendar/{label}"],
+            "The admin-configured slug label for an organization or agent mailbox (never a person's personal account)."),
+        new("MailCalCheckView", "Error", ["POST /api/admin/mail-calendar/{id}/check"],
+            "The operational connection or authentication error returned when an admin tests an organization or agent mailbox, never a person's chat or job content."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);

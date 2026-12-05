@@ -29,7 +29,7 @@ import {
   setJobSecrets,
   setJobYolo,
 } from '../jobsApi'
-import { listMailCalAccounts } from '../mailCalApi'
+import { listMailCalAccounts, listSharedMailCalAccounts } from '../mailCalApi'
 import type { CreateArrivalJobInput, JobArrivalInput } from '../mailCalTypes'
 import { listSecrets } from '../secretsApi'
 
@@ -43,10 +43,11 @@ const jobsQuery = useQuery({ queryKey: keys.jobs.mine(), queryFn: listJobs, refe
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
 const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
 const mailCalQuery = useQuery({ queryKey: keys.mailCal.mine(), queryFn: listMailCalAccounts, retry: false })
+const sharedMailCalQuery = useQuery({ queryKey: keys.mailCal.shared(), queryFn: listSharedMailCalAccounts, retry: false })
 const data = computed(() => jobsQuery.data.value)
 const agents = computed(() => agentsQuery.data.value ?? [])
 const savedSecrets = computed(() => secretsQuery.data.value?.secrets ?? [])
-const mailCalAccounts = computed(() => mailCalQuery.data.value ?? [])
+const mailCalAccounts = computed(() => [...(mailCalQuery.data.value ?? []), ...(sharedMailCalQuery.data.value ?? [])])
 
 const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === id)?.displayName ?? id
 

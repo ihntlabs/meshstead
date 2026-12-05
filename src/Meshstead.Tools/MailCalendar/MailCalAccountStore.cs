@@ -14,19 +14,28 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
 {
     public const string UniqueIndex = "mail_cal_account_org_owner_label";
 
-    public static SecretBinding BindOf(MailCalAccount account) => new(
-        account.OrgId,
-        account.Owner,
-        account.Id,
-        $"mail-cal:{account.Kind}",
-        account.AccountAddress,
-        [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? ""]);
+    public static SecretBinding BindOf(MailCalAccount account) =>
+        account.Scope == MailCalAccountScope.Personal
+            ? new(
+                account.OrgId,
+                account.Owner,
+                account.Id,
+                $"mail-cal:{account.Kind}",
+                account.AccountAddress,
+                [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? ""])
+            : new(
+                account.OrgId,
+                account.Owner,
+                account.Id,
+                $"mail-cal:{account.Kind}",
+                account.AccountAddress,
+                [account.NormalizedLabel, account.Endpoint, account.SmtpEndpoint ?? "", account.Scope.ToString(), account.AgentId ?? ""]);
 
     public async Task<IReadOnlyList<MailCalAccount>> ListAsync(OrgId org, PersonId owner, CancellationToken ct)
     {
         await using var q = store.QuerySession();
         var list = await q.Query<MailCalAccount>()
-            .Where(a => a.OrgId == org.Value && a.Owner == owner.Value)
+            .Where(a => a.OrgId == org.Value && a.Owner == owner.Value && a.Scope == MailCalAccountScope.Personal)
             .ToListAsync(ct);
         return [.. list.OrderBy(a => a.NormalizedLabel, StringComparer.Ordinal)];
     }
@@ -35,7 +44,12 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
     {
         await using var q = store.QuerySession();
         var account = await q.LoadAsync<MailCalAccount>(accountId, ct);
-        return account is not null && account.OrgId == org.Value && account.Owner == owner.Value ? account : null;
+        return account is not null
+            && account.OrgId == org.Value
+            && account.Owner == owner.Value
+            && account.Scope == MailCalAccountScope.Personal
+            ? account
+            : null;
     }
 
     public async Task<MailCalAccount?> FindByLabelAsync(OrgId org, PersonId owner, string label, CancellationToken ct)
@@ -43,8 +57,181 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
         if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out _)) return null;
         await using var q = store.QuerySession();
         return await q.Query<MailCalAccount>()
-            .Where(a => a.OrgId == org.Value && a.Owner == owner.Value && a.NormalizedLabel == normalized)
+            .Where(a => a.OrgId == org.Value && a.Owner == owner.Value && a.Scope == MailCalAccountScope.Personal && a.NormalizedLabel == normalized)
             .SingleOrDefaultAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<MailCalAccount>> ListSharedInOrgAsync(OrgId org, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var list = await q.Query<MailCalAccount>()
+            .Where(a => a.OrgId == org.Value && a.Scope != MailCalAccountScope.Personal)
+            .ToListAsync(ct);
+        return [.. list
+            .OrderBy(a => a.Scope)
+            .ThenBy(a => a.AgentId ?? "", StringComparer.Ordinal)
+            .ThenBy(a => a.NormalizedLabel, StringComparer.Ordinal)];
+    }
+
+    public async Task<MailCalAccount?> FindSharedAsync(OrgId org, Guid accountId, CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var account = await q.LoadAsync<MailCalAccount>(accountId, ct);
+        return account is not null
+            && account.OrgId == org.Value
+            && account.Scope is MailCalAccountScope.Org or MailCalAccountScope.Agent
+            ? account
+            : null;
+    }
+
+    public async Task<MailCalAccount?> FindByScopeAndLabelAsync(
+        OrgId org,
+        MailCalAccountScope scope,
+        PersonId? person,
+        string? agentId,
+        string label,
+        CancellationToken ct)
+    {
+        if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out _)) return null;
+        var owner = MailCalRules.OwnerFor(scope, org, person, agentId);
+        await using var q = store.QuerySession();
+        return await q.Query<MailCalAccount>()
+            .Where(a => a.OrgId == org.Value && a.Owner == owner && a.NormalizedLabel == normalized)
+            .SingleOrDefaultAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<MailCalAccount>> ListEligibleAsync(
+        OrgId org,
+        PersonId speaker,
+        AgentId agent,
+        bool isPrivateRoom,
+        bool speakerIsDirectPerson,
+        CancellationToken ct)
+    {
+        var orgVal = org.Value;
+        var speakerOwner = speaker.Value;
+        var orgOwner = MailCalRules.OrgOwner;
+        var agentOwner = MailCalRules.AgentOwnerId(org, agent);
+
+        await using var q = store.QuerySession();
+        var candidates = await q.Query<MailCalAccount>()
+            .Where(a => a.OrgId == orgVal && (a.Owner == speakerOwner || a.Owner == orgOwner || a.Owner == agentOwner))
+            .ToListAsync(ct);
+
+        return [.. candidates
+            .Where(a => a.Scope switch
+            {
+                MailCalAccountScope.Personal => a.Owner == speakerOwner
+                    && (isPrivateRoom || (speakerIsDirectPerson && a.AllowInSharedRoomsWithApproval)),
+                MailCalAccountScope.Org => a.Owner == orgOwner,
+                MailCalAccountScope.Agent => a.Owner == agentOwner
+                    && string.Equals(a.AgentId, agent.Value, StringComparison.OrdinalIgnoreCase),
+                _ => false,
+            })
+            .OrderBy(a => a.Scope)
+            .ThenBy(a => a.NormalizedLabel, StringComparer.Ordinal)];
+    }
+
+    public async Task<(MailCalAccount? Account, string? Error)> ResolveEligibleAsync(
+        OrgId org,
+        PersonId speaker,
+        AgentId agent,
+        bool isPrivateRoom,
+        bool speakerIsDirectPerson,
+        string? selector,
+        bool requireMail,
+        bool requireCalendar,
+        CancellationToken ct)
+    {
+        var all = await ListEligibleAsync(org, speaker, agent, isPrivateRoom, speakerIsDirectPerson, ct);
+        var capable = all.Where(a => (!requireMail || a.SupportsMail) && (!requireCalendar || a.SupportsCalendar)).ToList();
+
+        if (!string.IsNullOrWhiteSpace(selector))
+        {
+            var trimmed = selector.Trim();
+            MailCalAccount? match = null;
+            if (Guid.TryParse(trimmed, out var id))
+            {
+                match = all.FirstOrDefault(a => a.Id == id);
+            }
+            else
+            {
+                var lower = trimmed.ToLowerInvariant();
+                var qualified = all.Where(a => string.Equals(MailCalRules.QualifiedLabel(a), lower, StringComparison.Ordinal)).ToList();
+                if (qualified.Count == 1)
+                {
+                    match = qualified[0];
+                }
+                else
+                {
+                    var byLabel = all.Where(a => string.Equals(a.NormalizedLabel, lower, StringComparison.Ordinal)).ToList();
+                    if (byLabel.Count == 1)
+                    {
+                        match = byLabel[0];
+                    }
+                    else if (byLabel.Count > 1)
+                    {
+                        var options = string.Join(", ", byLabel.Select(a => $"\"{MailCalRules.QualifiedLabel(a)}\""));
+                        return (null, $"Multiple accounts match '{trimmed}' ({options}). Specify one of those qualified labels.");
+                    }
+                }
+            }
+
+            if (match is null)
+            {
+                return (null, isPrivateRoom
+                    ? $"No connected mail/calendar account matched '{trimmed}'. Connect it in Settings > Mail & Calendar."
+                    : $"No mail/calendar account usable in this room matched '{trimmed}'.");
+            }
+            if (requireMail && !match.SupportsMail)
+                return (null, $"Account '{match.Label}' does not support mail.");
+            if (requireCalendar && !match.SupportsCalendar)
+                return (null, $"Account '{match.Label}' does not support calendar.");
+            return (match, null);
+        }
+
+        if (capable.Count == 0)
+        {
+            var what = (requireMail, requireCalendar) switch
+            {
+                (true, true) => "mail and calendar",
+                (true, false) => "mail",
+                (false, true) => "calendar",
+                _ => "mail or calendar",
+            };
+            return (null, isPrivateRoom
+                ? $"You haven't connected a {what} account. Connect one in Settings > Mail & Calendar."
+                : $"No {what} account is available in this shared room. Your personal accounts can only be accessed in a private chat unless you enable shared-room access (with approval) in Settings > Mail & Calendar.");
+        }
+
+        if (capable.Count > 1)
+        {
+            var labels = string.Join(", ", capable.Select(a => $"\"{MailCalRules.QualifiedLabel(a)}\""));
+            return (null, $"Multiple accounts are available ({labels}). Specify which account to use.");
+        }
+
+        return (capable[0], null);
+    }
+
+    public async Task<MailCalAccount?> FindForJobAsync(
+        OrgId org,
+        PersonId owner,
+        string agentId,
+        bool isSharedRoom,
+        Guid accountId,
+        CancellationToken ct)
+    {
+        await using var q = store.QuerySession();
+        var account = await q.LoadAsync<MailCalAccount>(accountId, ct);
+        if (account is null || account.OrgId != org.Value) return null;
+        var allowed = account.Scope switch
+        {
+            MailCalAccountScope.Personal => !isSharedRoom && account.Owner == owner.Value,
+            MailCalAccountScope.Org => true,
+            MailCalAccountScope.Agent => string.Equals(account.AgentId, agentId, StringComparison.OrdinalIgnoreCase),
+            _ => false,
+        };
+        return allowed ? account : null;
     }
 
     /// <summary>
@@ -140,7 +327,10 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
         string? defaultCalendarId,
         MailCalSecretPayload payload,
         MailCalAccount? existing,
-        DateTimeOffset now)
+        DateTimeOffset now,
+        MailCalAccountScope scope = MailCalAccountScope.Personal,
+        string? agentId = null,
+        bool allowInSharedRoomsWithApproval = false)
     {
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no mail/calendar account can be stored.");
         if (!MailCalRules.TryNormalizeLabel(label, out var normalized, out var labelErr))
@@ -151,12 +341,20 @@ public sealed class MailCalAccountStore(IDocumentStore store, SecretKey key)
         if (!payload.HasAnyCredential())
             throw new ArgumentException("At least one credential (password, bearer token, or refresh token) is required.", nameof(payload));
 
+        var normalizedAgent = scope == MailCalAccountScope.Agent
+            ? (string.IsNullOrWhiteSpace(agentId) ? throw new ArgumentException("An agent id is required for agent-scoped accounts.", nameof(agentId)) : agentId.Trim().ToLowerInvariant())
+            : null;
+        var resolvedOwner = MailCalRules.OwnerFor(scope, org, scope == MailCalAccountScope.Personal ? owner : null, normalizedAgent);
+
         var (supportsMail, supportsCal) = MailCalRules.CapabilitiesFor(kind);
         var account = new MailCalAccount
         {
             Id = existing?.Id ?? Guid.NewGuid(),
             OrgId = org.Value,
-            Owner = owner.Value,
+            Owner = resolvedOwner,
+            Scope = scope,
+            AgentId = normalizedAgent,
+            AllowInSharedRoomsWithApproval = scope == MailCalAccountScope.Personal && allowInSharedRoomsWithApproval,
             Label = label.Trim(),
             NormalizedLabel = normalized,
             Kind = kind,
@@ -303,5 +501,37 @@ public sealed class MailCalKnownSecrets(IServiceScopeFactory scopes) : IKnownSec
     {
         await using var scope = scopes.CreateAsyncScope();
         return await scope.ServiceProvider.GetRequiredService<MailCalAccountStore>().AllSecretStringsAsync(ct);
+    }
+}
+
+/// <summary>Reports which mail and calendar accounts are eligible for the current turn.</summary>
+public sealed class MailCalCapabilityProbe(MailCalAccountStore store) : IMailCalCapabilityProbe
+{
+    public async Task<MailCalAvailability> ForTurnAsync(TurnContext ctx, CancellationToken ct)
+    {
+        var isPrivate = MailCalAccess.IsOwnPrivateTurn(ctx);
+        var isDirectPerson = MailCalAccess.IsDirectPersonTurn(ctx);
+        var eligible = await store.ListEligibleAsync(ctx.Org, ctx.Speaker, ctx.Agent, isPrivate, isDirectPerson, ct);
+        if (eligible.Count == 0) return MailCalAvailability.None;
+
+        var summaries = eligible
+            .Select(a =>
+            {
+                var needsApproval = !isPrivate && a.Scope == MailCalAccountScope.Personal;
+                return new MailCalAccountSummary(
+                    a.Label,
+                    a.Scope,
+                    a.AgentId,
+                    needsApproval ? null : a.AccountAddress,
+                    a.SupportsMail,
+                    a.SupportsCalendar,
+                    needsApproval);
+            })
+            .ToList();
+
+        return new MailCalAvailability(
+            eligible.Any(a => a.SupportsMail),
+            eligible.Any(a => a.SupportsCalendar),
+            summaries);
     }
 }

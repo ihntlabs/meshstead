@@ -12,71 +12,52 @@ public sealed class CalendarListEventsTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "List calendars or upcoming/matching calendar events from your connected CalDAV or Google Calendar account.",
-        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path (defaults to primary/default calendar)."},"start":{"type":"string","description":"Optional ISO-8601 start date/time (defaults to start of today UTC)."},"end":{"type":"string","description":"Optional ISO-8601 end date/time (defaults to 7 days after start)."},"query":{"type":"string","description":"Optional search text matched against summary, location, or description."},"list_calendars":{"type":"boolean","description":"When true, lists available calendars instead of events."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum events to return (1-100, default 40)."}},"additionalProperties":false}""",
+        "List calendars or upcoming/matching calendar events from an eligible CalDAV or Google Calendar account.",
+        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label (e.g. 'family' or 'personal:work') or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path (defaults to primary/default calendar)."},"start":{"type":"string","description":"Optional ISO-8601 start date/time (defaults to start of today UTC)."},"end":{"type":"string","description":"Optional ISO-8601 end date/time (defaults to 7 days after start)."},"query":{"type":"string","description":"Optional search text matched against summary, location, or description."},"list_calendars":{"type":"boolean","description":"When true, lists available calendars instead of events."},"limit":{"type":"integer","minimum":1,"maximum":100,"description":"Maximum events to return (1-100, default 40)."}},"additionalProperties":false}""",
         ToolEffect.Read,
         TimeSpan.FromSeconds(45),
         Group: ToolGroups.Calendar);
 
-    public Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct) =>
-        Task.FromResult<ApprovalNeed?>(null);
+    public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
+    {
+        var clock = services.GetRequiredService<TimeProvider>();
+        if (!TryParseList(call.ArgumentsJson, clock, out var req, out var err))
+            return ApprovalNeed.Fails(err!);
+
+        var access = services.GetRequiredService<MailCalAccess>();
+        var (account, refusal) = await access.ResolveAccountForSpeakerAsync(req.AccountSel, needMail: false, needCalendar: true, ct);
+        if (account is null) return ApprovalNeed.Fails(refusal!);
+
+        if (!MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, account))
+            return null;
+
+        var desc = req.ListCalendars
+            ? $"List calendars on {MailCalToolSupport.AccountDescriptor(ctx, account)}"
+            : $"List calendar events on {MailCalToolSupport.AccountDescriptor(ctx, account)} ({req.Start:yyyy-MM-dd} to {req.End:yyyy-MM-dd}"
+                + (!string.IsNullOrWhiteSpace(req.Query) ? $", query \"{req.Query}\"" : "") + ")";
+        return new ApprovalNeed($"{desc} for this shared room", Scope.Person(ctx.Speaker));
+    }
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = MailCalToolSupport.PersonVisibility(ctx);
-        if (!MailCalToolSupport.TryParseObject(call.ArgumentsJson, out var root))
-            return ToolResult.Fail("Arguments must be a JSON object.", vis);
-
-        var accountSel = MailCalToolSupport.OptionalString(root, "account", out var badAcc);
-        var calId = MailCalToolSupport.OptionalString(root, "calendar_id", out var badCal);
-        var startRaw = MailCalToolSupport.OptionalString(root, "start", out var badStart);
-        var endRaw = MailCalToolSupport.OptionalString(root, "end", out var badEnd);
-        var query = MailCalToolSupport.OptionalString(root, "query", out var badQ);
-        if (badAcc || badCal || badStart || badEnd || badQ)
-            return ToolResult.Fail("String parameters must be text.", vis);
-
-        var listCalendars = false;
-        if (root.TryGetProperty("list_calendars", out var lcEl) && lcEl.ValueKind != JsonValueKind.Null)
-        {
-            if (lcEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
-                return ToolResult.Fail("\"list_calendars\" must be a boolean.", vis);
-            listCalendars = lcEl.GetBoolean();
-        }
-
-        var limit = 40;
-        if (root.TryGetProperty("limit", out var limEl) && limEl.ValueKind != JsonValueKind.Null)
-        {
-            if (!limEl.TryGetInt32(out limit) || limit is < 1 or > 100)
-                return ToolResult.Fail("\"limit\" must be an integer between 1 and 100.", vis);
-        }
-
+        var vis = MailCalToolSupport.VisibilityFor(ctx);
         var clock = services.GetRequiredService<TimeProvider>();
-        var now = clock.GetUtcNow();
-        var start = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
-        if (startRaw is not null)
-        {
-            if (!DateTimeOffset.TryParse(startRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out start))
-                return ToolResult.Fail("\"start\" must be a valid ISO-8601 date/time.", vis);
-        }
-        var end = start.AddDays(7);
-        if (endRaw is not null)
-        {
-            if (!DateTimeOffset.TryParse(endRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out end))
-                return ToolResult.Fail("\"end\" must be a valid ISO-8601 date/time.", vis);
-        }
-        if (end <= start)
-            return ToolResult.Fail("\"end\" must be after \"start\".", vis);
+        if (!TryParseList(call.ArgumentsJson, clock, out var req, out var err))
+            return ToolResult.Fail(err!, vis);
 
         var access = services.GetRequiredService<MailCalAccess>();
-        var (opened, refusal) = await access.OpenForSpeakerAsync(accountSel, needMail: false, needCalendar: true, ct);
+        var (opened, refusal) = await access.OpenForSpeakerAsync(req.AccountSel, needMail: false, needCalendar: true, ct);
         if (opened is null) return ToolResult.Fail(refusal!, vis);
 
         using (opened)
         {
+            if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
+                return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
+
             return await MailCalToolSupport.RunSafeAsync(async () =>
             {
                 var cal = opened.Session.Calendar!;
-                if (listCalendars)
+                if (req.ListCalendars)
                 {
                     var cals = await cal.ListCalendarsAsync(ct);
                     if (cals.Count == 0) return $"No calendars found on '{opened.Account.Label}'.";
@@ -87,9 +68,9 @@ public sealed class CalendarListEventsTool : ITool
                     return csb.ToString().TrimEnd();
                 }
 
-                var events = await cal.ListEventsAsync(calId, start, end, query, limit, ct);
+                var events = await cal.ListEventsAsync(req.CalendarId, req.Start, req.End, req.Query, req.Limit, ct);
                 if (events.Count == 0)
-                    return $"No events found in '{opened.Account.Label}' between {start:yyyy-MM-dd} and {end:yyyy-MM-dd}.";
+                    return $"No events found in '{opened.Account.Label}' between {req.Start:yyyy-MM-dd} and {req.End:yyyy-MM-dd}.";
 
                 var sb = new StringBuilder();
                 sb.AppendLine($"Events in {opened.Account.Label} ({events.Count}):");
@@ -105,6 +86,86 @@ public sealed class CalendarListEventsTool : ITool
             }, access, vis, ct);
         }
     }
+
+    private sealed record ParsedList(
+        string? AccountSel,
+        string? CalendarId,
+        DateTimeOffset Start,
+        DateTimeOffset End,
+        string? Query,
+        bool ListCalendars,
+        int Limit);
+
+    private static bool TryParseList(string json, TimeProvider clock, out ParsedList parsed, out string? error)
+    {
+        parsed = null!;
+        error = null;
+        if (!MailCalToolSupport.TryParseObject(json, out var root))
+        {
+            error = "Arguments must be a JSON object.";
+            return false;
+        }
+
+        var accountSel = MailCalToolSupport.OptionalString(root, "account", out var badAcc);
+        var calId = MailCalToolSupport.OptionalString(root, "calendar_id", out var badCal);
+        var startRaw = MailCalToolSupport.OptionalString(root, "start", out var badStart);
+        var endRaw = MailCalToolSupport.OptionalString(root, "end", out var badEnd);
+        var query = MailCalToolSupport.OptionalString(root, "query", out var badQ);
+        if (badAcc || badCal || badStart || badEnd || badQ)
+        {
+            error = "String parameters must be text.";
+            return false;
+        }
+
+        var listCalendars = false;
+        if (root.TryGetProperty("list_calendars", out var lcEl) && lcEl.ValueKind != JsonValueKind.Null)
+        {
+            if (lcEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            {
+                error = "\"list_calendars\" must be a boolean.";
+                return false;
+            }
+            listCalendars = lcEl.GetBoolean();
+        }
+
+        var limit = 40;
+        if (root.TryGetProperty("limit", out var limEl) && limEl.ValueKind != JsonValueKind.Null)
+        {
+            if (!limEl.TryGetInt32(out limit) || limit is < 1 or > 100)
+            {
+                error = "\"limit\" must be an integer between 1 and 100.";
+                return false;
+            }
+        }
+
+        var now = clock.GetUtcNow();
+        var start = new DateTimeOffset(now.UtcDateTime.Date, TimeSpan.Zero);
+        if (startRaw is not null)
+        {
+            if (!DateTimeOffset.TryParse(startRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out start))
+            {
+                error = "\"start\" must be a valid ISO-8601 date/time.";
+                return false;
+            }
+        }
+        var end = start.AddDays(7);
+        if (endRaw is not null)
+        {
+            if (!DateTimeOffset.TryParse(endRaw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out end))
+            {
+                error = "\"end\" must be a valid ISO-8601 date/time.";
+                return false;
+            }
+        }
+        if (end <= start)
+        {
+            error = "\"end\" must be after \"start\".";
+            return false;
+        }
+
+        parsed = new ParsedList(accountSel, calId, start, end, query, listCalendars, limit);
+        return true;
+    }
 }
 
 public sealed class CalendarCreateEventTool : ITool
@@ -113,8 +174,8 @@ public sealed class CalendarCreateEventTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Create a new calendar event on your connected CalDAV or Google Calendar account.",
-        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"summary":{"type":"string","maxLength":500,"description":"Event title/summary."},"start":{"type":"string","description":"ISO-8601 start date/time."},"end":{"type":"string","description":"ISO-8601 end date/time (defaults to +1h, or +1d for all-day)."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"Optional location."},"description":{"type":"string","description":"Optional description."},"attendees":{"type":"array","items":{"type":"string"},"description":"Optional attendee email addresses."}},"required":["summary","start"],"additionalProperties":false}""",
+        "Create a new calendar event on an eligible CalDAV or Google Calendar account.",
+        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label (e.g. 'family' or 'personal:work') or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"summary":{"type":"string","maxLength":500,"description":"Event title/summary."},"start":{"type":"string","description":"ISO-8601 start date/time."},"end":{"type":"string","description":"ISO-8601 end date/time (defaults to +1h, or +1d for all-day)."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"Optional location."},"description":{"type":"string","description":"Optional description."},"attendees":{"type":"array","items":{"type":"string"},"description":"Optional attendee email addresses."}},"required":["summary","start"],"additionalProperties":false}""",
         ToolEffect.Write,
         TimeSpan.FromSeconds(45),
         Group: ToolGroups.Calendar);
@@ -129,14 +190,15 @@ public sealed class CalendarCreateEventTool : ITool
         if (account is null) return ApprovalNeed.Fails(refusal!);
 
         var hasAttendees = create.Attendees is { Count: > 0 };
-        var reason = $"Create calendar event \"{create.Summary}\" on '{account.Label}' at {create.Start:yyyy-MM-dd HH:mm}"
+        var reason = $"Create calendar event \"{create.Summary}\" on {MailCalToolSupport.AccountDescriptor(ctx, account)} at {create.Start:yyyy-MM-dd HH:mm}"
             + (hasAttendees ? $" (inviting {string.Join(", ", create.Attendees!)})" : "");
+        var target = MailCalToolSupport.WriteApprovalScope(ctx, account);
 
         // External attendee invitations send email invites; keep those explicitly approved per call.
-        if (hasAttendees)
-            return new ApprovalNeed(reason, Scope.Person(ctx.Speaker));
+        if (hasAttendees || !MailCalToolSupport.AllowsWidening(ctx, account))
+            return new ApprovalNeed(reason, target);
 
-        return new ApprovalNeed(reason, Scope.Person(ctx.Speaker))
+        return new ApprovalNeed(reason, target)
         {
             TurnKey = $"{account.Id:N}:calendar_create",
             TurnLabel = $"Create events on '{account.Label}' for this reply",
@@ -147,7 +209,7 @@ public sealed class CalendarCreateEventTool : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = MailCalToolSupport.PersonVisibility(ctx);
+        var vis = MailCalToolSupport.VisibilityFor(ctx);
         if (!TryParseCreate(call.ArgumentsJson, out var create, out var accountSel, out var err))
             return ToolResult.Fail(err!, vis);
 
@@ -157,6 +219,9 @@ public sealed class CalendarCreateEventTool : ITool
 
         using (opened)
         {
+            if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
+                return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
+
             return await MailCalToolSupport.RunSafeAsync(async () =>
             {
                 var created = await opened.Session.Calendar!.CreateEventAsync(create, ct);
@@ -238,8 +303,8 @@ public sealed class CalendarUpdateEventTool : ITool
 
     public ToolDefinition Definition { get; } = new(
         Name,
-        "Update an existing calendar event by uid on your connected CalDAV or Google Calendar account.",
-        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"uid":{"type":"string","description":"Event uid/id from calendar_list_events."},"summary":{"type":"string","maxLength":500,"description":"New title/summary."},"start":{"type":"string","description":"New ISO-8601 start date/time."},"end":{"type":"string","description":"New ISO-8601 end date/time."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"New location."},"description":{"type":"string","description":"New description."}},"required":["uid"],"additionalProperties":false}""",
+        "Update an existing calendar event by uid on an eligible CalDAV or Google Calendar account.",
+        """{"type":"object","properties":{"account":{"type":"string","description":"Optional account label (e.g. 'family' or 'personal:work') or id."},"calendar_id":{"type":"string","description":"Optional calendar id/path."},"uid":{"type":"string","description":"Event uid/id from calendar_list_events."},"summary":{"type":"string","maxLength":500,"description":"New title/summary."},"start":{"type":"string","description":"New ISO-8601 start date/time."},"end":{"type":"string","description":"New ISO-8601 end date/time."},"all_day":{"type":"boolean","description":"Whether this is an all-day event."},"location":{"type":"string","description":"New location."},"description":{"type":"string","description":"New description."}},"required":["uid"],"additionalProperties":false}""",
         ToolEffect.Write,
         TimeSpan.FromSeconds(45),
         Group: ToolGroups.Calendar);
@@ -253,9 +318,12 @@ public sealed class CalendarUpdateEventTool : ITool
         var (account, refusal) = await access.ResolveAccountForSpeakerAsync(accountSel, needMail: false, needCalendar: true, ct);
         if (account is null) return ApprovalNeed.Fails(refusal!);
 
-        return new ApprovalNeed(
-            $"Update calendar event [{update.Uid}] on '{account.Label}'",
-            Scope.Person(ctx.Speaker))
+        var reason = $"Update calendar event [{update.Uid}] on {MailCalToolSupport.AccountDescriptor(ctx, account)}";
+        var target = MailCalToolSupport.WriteApprovalScope(ctx, account);
+        if (!MailCalToolSupport.AllowsWidening(ctx, account))
+            return new ApprovalNeed(reason, target);
+
+        return new ApprovalNeed(reason, target)
         {
             TurnKey = $"{account.Id:N}:calendar_update",
             TurnLabel = $"Update events on '{account.Label}' for this reply",
@@ -266,7 +334,7 @@ public sealed class CalendarUpdateEventTool : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var vis = MailCalToolSupport.PersonVisibility(ctx);
+        var vis = MailCalToolSupport.VisibilityFor(ctx);
         if (!TryParseUpdate(call.ArgumentsJson, out var update, out var accountSel, out var err))
             return ToolResult.Fail(err!, vis);
 
@@ -276,6 +344,9 @@ public sealed class CalendarUpdateEventTool : ITool
 
         using (opened)
         {
+            if (MailCalToolSupport.NeedsSharedRoomPersonalApproval(ctx, opened.Account) && !access.IsApproved)
+                return ToolResult.Fail("Accessing your personal account in a shared room requires your explicit approval.", vis);
+
             return await MailCalToolSupport.RunSafeAsync(async () =>
             {
                 var updated = await opened.Session.Calendar!.UpdateEventAsync(update, ct);

@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace Meshstead.MailCalendar;
@@ -13,15 +15,36 @@ public enum MailCalAccountKind
     Google = 3,
 }
 
+/// <summary>Who owns and may use a connected mail/calendar account.</summary>
+public enum MailCalAccountScope
+{
+    Personal = 0,
+    Org = 1,
+    Agent = 2,
+}
+
 /// <summary>
-/// One person's connected mail and/or calendar account in an org. Holds no secret: credentials are sealed in the linked
-/// <see cref="SecretBlobId"/> (<c>SecretBlob</c>) and bound to this record's org, owner, id, kind, address, and endpoints.
+/// A connected mail and/or calendar account in an org (personal, org-wide/family, or agent-owned). Holds no secret:
+/// credentials are sealed in the linked <see cref="SecretBlobId"/> (<c>SecretBlob</c>) and bound to this record's
+/// org, owner, id, kind, address, and endpoints.
 /// </summary>
 public sealed class MailCalAccount
 {
     public Guid Id { get; set; }
     public Guid OrgId { get; set; }
     public Guid Owner { get; set; }
+
+    /// <summary>Who owns and may use this account (default <see cref="MailCalAccountScope.Personal"/>).</summary>
+    public MailCalAccountScope Scope { get; set; } = MailCalAccountScope.Personal;
+
+    /// <summary>When <see cref="Scope"/> is <see cref="MailCalAccountScope.Agent"/>, the lowercase slug of the owning agent.</summary>
+    public string? AgentId { get; set; }
+
+    /// <summary>
+    /// When <see cref="Scope"/> is <see cref="MailCalAccountScope.Personal"/>, allows the owner to use this account in shared
+    /// rooms with explicit per-call owner approval. Ignored for other scopes.
+    /// </summary>
+    public bool AllowInSharedRoomsWithApproval { get; set; }
 
     /// <summary>Human-friendly label (e.g. "Personal", "Work").</summary>
     public string Label { get; set; } = "";
@@ -206,4 +229,59 @@ public static partial class MailCalRules
         MailCalAccountKind.Google => (true, true),
         _ => (false, false),
     };
+
+    /// <summary>Synthetic owner id stored on organization-scoped mail/calendar accounts.</summary>
+    public static readonly Guid OrgOwner = Guid.Empty;
+
+    /// <summary>Deterministic synthetic owner id for an agent-scoped mail/calendar account in <paramref name="org"/>.</summary>
+    public static Guid AgentOwnerId(OrgId org, AgentId agent) => AgentOwnerId(org, agent.Value);
+
+    /// <summary>Deterministic synthetic owner id for an agent-scoped mail/calendar account in <paramref name="org"/>.</summary>
+    public static Guid AgentOwnerId(OrgId org, string agentId)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(agentId);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:mail-cal:agent:{org.Value:N}:{agentId.Trim().ToLowerInvariant()}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
+        return new Guid(bytes);
+    }
+
+    public static Guid OwnerFor(MailCalAccountScope scope, OrgId org, PersonId? person, string? agentId) => scope switch
+    {
+        MailCalAccountScope.Personal => person?.Value ?? throw new ArgumentException("A personal account requires an owner.", nameof(person)),
+        MailCalAccountScope.Org => OrgOwner,
+        MailCalAccountScope.Agent => AgentOwnerId(org, agentId ?? throw new ArgumentException("An agent account requires an agent id.", nameof(agentId))),
+        _ => throw new ArgumentOutOfRangeException(nameof(scope)),
+    };
+
+    public static string ScopeTag(MailCalAccount account) => account.Scope switch
+    {
+        MailCalAccountScope.Personal => "personal",
+        MailCalAccountScope.Org => "org",
+        MailCalAccountScope.Agent => $"agent:{account.AgentId}",
+        _ => "personal",
+    };
+
+    public static string QualifiedLabel(MailCalAccount account) =>
+        $"{account.Scope.ToString().ToLowerInvariant()}:{account.NormalizedLabel}";
+
+    public static bool TryParseScope(string? raw, out MailCalAccountScope scope)
+    {
+        scope = MailCalAccountScope.Personal;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "personal" => Set(MailCalAccountScope.Personal, out scope),
+            "org" => Set(MailCalAccountScope.Org, out scope),
+            "agent" => Set(MailCalAccountScope.Agent, out scope),
+            _ => false,
+        };
+
+        static bool Set(MailCalAccountScope value, out MailCalAccountScope target)
+        {
+            target = value;
+            return true;
+        }
+    }
 }

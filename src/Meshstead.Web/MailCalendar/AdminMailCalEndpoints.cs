@@ -1,0 +1,202 @@
+using Marten;
+using Meshstead.Agents;
+using Meshstead.Connections;
+using Meshstead.Jobs;
+using Meshstead.MailCalendar;
+using Meshstead.Orgs;
+using Meshstead.Tools;
+using Meshstead.Web.Auth;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine;
+using Wolverine.Http;
+using Wolverine.Marten;
+using Wolverine.Persistence;
+
+namespace Meshstead.Web.MailCalendar;
+
+public sealed record AdminMailCalAccountInput(
+    string Scope,
+    string Kind,
+    string AccountAddress,
+    string? AgentId = null,
+    string? Endpoint = null,
+    bool UseTls = true,
+    string? Username = null,
+    string? Password = null,
+    string? BearerToken = null,
+    string? RefreshToken = null,
+    string? ClientId = null,
+    string? ClientSecret = null,
+    string? SmtpEndpoint = null,
+    bool SmtpUseTls = true,
+    string? DefaultCalendarId = null)
+{
+    public override string ToString() => nameof(AdminMailCalAccountInput);
+}
+
+public sealed record AdminMailCalNotifyAccepted(Guid AccountId) : AcceptResponse("/api/admin/mail-calendar");
+
+[Authorize(Policy = Policies.Admin)]
+public static class ListAdminMailCalAccountsEndpoint
+{
+    public static Task<IReadOnlyList<MailCalAccount>> LoadAsync(
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct) =>
+        store.ListSharedInOrgAsync(new OrgId(caller.OrgId), ct);
+
+    [WolverineGet("/api/admin/mail-calendar")]
+    public static IReadOnlyList<MailCalAccountView> Get([NotBody] IReadOnlyList<MailCalAccount> accounts) =>
+        [.. accounts.Select(MailCalAccountView.Of)];
+}
+
+[Authorize(Policy = Policies.Admin)]
+public static class PutAdminMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, PutMailCalPlan?)> LoadAsync(
+        string label,
+        AdminMailCalAccountInput? input,
+        [NotBody] Person caller,
+        IQuerySession session,
+        MailCalAccountStore store,
+        SecretKey key,
+        InternalDestinations destinations,
+        IHostResolver resolver,
+        GuardFloor floor,
+        MailCalProviderFactory factory,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        if (input is null)
+            return (Refusals.BadRequest("Account settings are required."), null);
+
+        if (!MailCalRules.TryParseScope(input.Scope, out var scope) || scope == MailCalAccountScope.Personal)
+            return (Refusals.BadRequest("Admin-managed account scope must be 'org' or 'agent'."), null);
+
+        string? resolvedAgentId = null;
+        if (scope == MailCalAccountScope.Agent)
+        {
+            if (string.IsNullOrWhiteSpace(input.AgentId))
+                return (Refusals.BadRequest("Select an agent for an agent-scoped mailbox."), null);
+            var candidateId = input.AgentId.Trim().ToLowerInvariant();
+            var agent = await session.LoadAsync<AgentDefinition>(candidateId, ct);
+            if (agent is null || agent.OrgId != caller.OrgId)
+                return (Refusals.BadRequest("That agent was not found in your organization."), null);
+            resolvedAgentId = agent.Id;
+        }
+
+        var sharedInput = new MailCalAccountInput(
+            input.Kind,
+            input.AccountAddress,
+            input.Endpoint,
+            input.UseTls,
+            input.Username,
+            input.Password,
+            input.BearerToken,
+            input.RefreshToken,
+            input.ClientId,
+            input.ClientSecret,
+            input.SmtpEndpoint,
+            input.SmtpUseTls,
+            input.DefaultCalendarId);
+
+        return await MailCalPutHelper.PrepareAsync(
+            label,
+            sharedInput,
+            scope,
+            resolvedAgentId,
+            allowInSharedRoomsWithApproval: false,
+            caller,
+            store,
+            key,
+            destinations,
+            resolver,
+            floor,
+            factory,
+            clock,
+            ct);
+    }
+
+    [WolverinePut("/api/admin/mail-calendar/{label}")]
+    public static (MailCalAccountView, IMartenOp, IStorageAction<InternalDestination>, IStorageAction<DestinationAudit>) Put(
+        AdminMailCalAccountInput input,
+        [NotBody] PutMailCalPlan plan) =>
+        (
+            MailCalAccountView.Of(plan.Upsert.Account),
+            plan.Upsert.ToOp(),
+            plan.NewDestination is not null ? Storage.Insert(plan.NewDestination) : Storage.Nothing<InternalDestination>(),
+            plan.DestinationAudit is not null ? Storage.Insert(plan.DestinationAudit) : Storage.Nothing<DestinationAudit>()
+        );
+}
+
+[Authorize(Policy = Policies.Admin)]
+public static class DeleteAdminMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
+        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverineDelete("/api/admin/mail-calendar/{id}"), EmptyResponse]
+    public static IMartenOp Delete([NotBody] MailCalAccount account) => MailCalAccountStore.DeleteOp(account);
+}
+
+[Authorize(Policy = Policies.Admin)]
+public static class CheckAdminMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?, MailCalSecretPayload?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
+        if (account is null) return (Refusals.NotFound(), null, null);
+        var secret = await store.OpenSecretAsync(account, ct);
+        if (secret is null) return (Refusals.BadRequest("Credentials could not be opened."), null, null);
+        return (WolverineContinue.NoProblems, account, secret);
+    }
+
+    [WolverinePost("/api/admin/mail-calendar/{id}/check")]
+    public static async Task<MailCalCheckView> PostAsync(
+        [NotBody] MailCalAccount account,
+        [NotBody] MailCalSecretPayload secret,
+        MailCalProviderFactory factory,
+        CancellationToken ct)
+    {
+        using var session = await factory.OpenAsync(account, secret, ct);
+        var result = session.Mail is not null
+            ? await session.Mail.VerifyAsync(ct)
+            : await session.Calendar!.VerifyAsync(ct);
+        return new MailCalCheckView(result.Ok, result.AccountDisplay, result.Error);
+    }
+}
+
+[Authorize(Policy = Policies.Admin)]
+public static class NotifyAdminMailCalAccountEndpoint
+{
+    public static async Task<(ProblemDetails, MailCalAccount?)> LoadAsync(
+        Guid id,
+        [NotBody] Person caller,
+        MailCalAccountStore store,
+        CancellationToken ct)
+    {
+        var account = await store.FindSharedAsync(new OrgId(caller.OrgId), id, ct);
+        return account is null ? (Refusals.NotFound(), null) : (WolverineContinue.NoProblems, account);
+    }
+
+    [WolverinePost("/api/admin/mail-calendar/{id}/notify")]
+    public static (AdminMailCalNotifyAccepted, OutgoingMessages) Post(
+        [NotBody] MailCalAccount account,
+        TimeProvider clock) =>
+        (
+            new AdminMailCalNotifyAccepted(account.Id),
+            [new MailCalAccountActivity(account.OrgId, account.Owner, account.Id, clock.GetUtcNow(), SharedAccount: true)]
+        );
+}

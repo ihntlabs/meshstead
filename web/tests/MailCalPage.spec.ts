@@ -3,9 +3,19 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
 import type { MailCalAccountView } from '@/features/settings/mailCalTypes'
 import MailCalPage from '@/features/settings/pages/MailCalPage.vue'
 import { flush, queryPlugin, type Route, stubApi, testQueryClient } from './helpers'
+
+vi.mock('@/shared/realtime/hub', () => ({
+  createHub: vi.fn(() => ({
+    start: vi.fn(async () => {}),
+    stop: vi.fn(async () => {}),
+    join: vi.fn(async () => {}),
+    leave: vi.fn(async () => {}),
+  })),
+}))
 
 const mounted: VueWrapper[] = []
 
@@ -17,6 +27,9 @@ const CLIENT_SECRET = 'ztk-mailcal-csec-2Yz9Kl5'
 const jmapAccount = (over: Partial<MailCalAccountView> = {}): MailCalAccountView => ({
   id: 'mc-1',
   label: 'fastmail',
+  scope: 'personal',
+  agentId: null,
+  allowInSharedRoomsWithApproval: false,
   kind: 'jmap',
   accountAddress: 'alice@fastmail.com',
   endpoint: 'https://api.fastmail.com:443',
@@ -34,9 +47,11 @@ const jmapAccount = (over: Partial<MailCalAccountView> = {}): MailCalAccountView
 async function mountMailCal(accounts: MailCalAccountView[], extra: Record<string, Route> = {}) {
   const stub = stubApi({
     'GET /api/me/mail-calendar': { status: 200, body: accounts },
+    'GET /api/mail-calendar/shared': { status: 200, body: [] },
+    'GET /api/admin/mail-calendar': { status: 200, body: [] },
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
-    'GET /api/agents': { status: 200, body: [] },
+    'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
     ...extra,
   } satisfies Record<string, Route>)
   const pinia = createPinia()
@@ -352,5 +367,154 @@ describe('MailCalPage', () => {
     await wrapper.get('[data-mail-cal-edit="mc-1"]').trigger('click')
     await flush()
     expect(wrapper.find('[data-mail-cal-error]').exists()).toBe(false)
+  })
+
+  it('toggles_shared_room_approval_on_personal_account_without_credentials', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const initial = jmapAccount({ allowInSharedRoomsWithApproval: false })
+    const updated = jmapAccount({ allowInSharedRoomsWithApproval: true })
+    const listRoute: Route = { status: 200, body: [initial] }
+    const { wrapper, fetchMock } = await mountMailCal([initial], {
+      'GET /api/me/mail-calendar': listRoute,
+      'PUT /api/me/mail-calendar/mc-1/shared-rooms': { status: 200, body: updated },
+    })
+
+    listRoute.body = [updated]
+    const toggle = wrapper.get('[data-mail-cal-toggle-shared="mc-1"]')
+    expect((toggle.element as HTMLInputElement).checked).toBe(false)
+    await toggle.setValue(true)
+    for (let i = 0; i < 4; i++) await flush()
+
+    const put = fetchMock.mock.calls.find(([input, init]) =>
+      (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/me/mail-calendar/mc-1/shared-rooms'))
+    expect(put).toBeDefined()
+    expect(JSON.parse(put![1]!.body as string)).toEqual({ allowInSharedRoomsWithApproval: true })
+    expect((wrapper.get('[data-mail-cal-toggle-shared="mc-1"]').element as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('shows_readonly_shared_org_and_agent_accounts_for_non_admins', async () => {
+    const family = jmapAccount({
+      id: 'mc-org',
+      label: 'family',
+      scope: 'org',
+      kind: 'caldav',
+      accountAddress: 'family@home.test',
+      supportsMail: false,
+      supportsCalendar: true,
+    })
+    const { wrapper } = await mountMailCal([], {
+      'GET /api/mail-calendar/shared': { status: 200, body: [family] },
+    })
+
+    const sharedSection = wrapper.get('[data-mail-cal-shared-section]')
+    expect(sharedSection.text()).toContain('family')
+    expect(sharedSection.text()).toContain('Org / Family')
+    expect(sharedSection.find('[data-mail-cal-scope="org"]').exists()).toBe(false)
+    expect(sharedSection.find('[data-mail-cal-delete="mc-org"]').exists()).toBe(false)
+  })
+
+  it('admin_creates_tests_and_deletes_org_and_agent_accounts_keeping_secrets_out_of_caches', async () => {
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    const orgSaved = jmapAccount({
+      id: 'mc-org',
+      label: 'family',
+      scope: 'org',
+      accountAddress: 'family@fastmail.com',
+    })
+    const agentSaved = jmapAccount({
+      id: 'mc-agent',
+      label: 'inbox',
+      scope: 'agent',
+      agentId: 'bill',
+      accountAddress: 'bill@fastmail.com',
+    })
+    const adminListRoute: Route = { status: 200, body: [] }
+
+    const pinia = createPinia()
+    setActivePinia(pinia)
+    const session = useSession()
+    session.me = { personId: 'p-1', orgId: 'o-1', displayName: 'Jeff', role: 'Admin', timeZone: 'UTC' } as never
+
+    const stub = stubApi({
+      'GET /api/me/mail-calendar': { status: 200, body: [] },
+      'GET /api/admin/mail-calendar': adminListRoute,
+      'GET /api/rooms': { status: 200, body: [] },
+      'GET /api/people': { status: 200, body: [] },
+      'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
+      'PUT /api/admin/mail-calendar/family': { status: 200, body: orgSaved },
+      'PUT /api/admin/mail-calendar/inbox': { status: 200, body: agentSaved },
+      'POST /api/admin/mail-calendar/mc-org/check': { status: 200, body: { ok: true, accountDisplay: 'family@fastmail.com', error: null } },
+      'DELETE /api/admin/mail-calendar/mc-org': { status: 204 },
+    })
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }] })
+    await router.push('/settings/integrations?tab=mail-cal')
+    const client = testQueryClient()
+    const wrapper = mount(MailCalPage, { global: { plugins: [pinia, router, queryPlugin(client)] }, attachTo: document.body })
+    mounted.push(wrapper)
+    for (let i = 0; i < 4; i++) await flush()
+
+    const adminSection = wrapper.get('[data-mail-cal-shared-section]')
+    adminListRoute.body = [orgSaved]
+
+    // 1. Admin creates Org account
+    await adminSection.get('[data-mail-cal-label]').setValue('family')
+    await adminSection.get('[data-mail-cal-address]').setValue('family@fastmail.com')
+    await adminSection.get('[data-mail-cal-endpoint]').setValue('https://api.fastmail.com')
+    await adminSection.get('[data-mail-cal-bearer-token]').setValue(TOKEN)
+    await adminSection.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const orgPut = stub.fetchMock.mock.calls.find(([input, init]) =>
+      (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/admin/mail-calendar/family'))
+    expect(orgPut).toBeDefined()
+    expect(JSON.parse(orgPut![1]!.body as string)).toMatchObject({
+      scope: 'org',
+      kind: 'jmap',
+      accountAddress: 'family@fastmail.com',
+      bearerToken: TOKEN,
+    })
+
+    // 2. Admin creates Agent account for 'bill'
+    adminListRoute.body = [orgSaved, agentSaved]
+    await adminSection.get('[data-mail-cal-scope="agent"]').trigger('click')
+    await adminSection.get('[data-mail-cal-agent-select]').setValue('bill')
+    await adminSection.get('[data-mail-cal-label]').setValue('inbox')
+    await adminSection.get('[data-mail-cal-address]').setValue('bill@fastmail.com')
+    await adminSection.get('[data-mail-cal-endpoint]').setValue('https://api.fastmail.com')
+    await adminSection.get('[data-mail-cal-bearer-token]').setValue(TOKEN)
+    await adminSection.get('form').trigger('submit')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const agentPut = stub.fetchMock.mock.calls.find(([input, init]) =>
+      (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/admin/mail-calendar/inbox'))
+    expect(agentPut).toBeDefined()
+    expect(JSON.parse(agentPut![1]!.body as string)).toMatchObject({
+      scope: 'agent',
+      agentId: 'bill',
+      kind: 'jmap',
+      accountAddress: 'bill@fastmail.com',
+      bearerToken: TOKEN,
+    })
+
+    // 3. Test & delete org account
+    await adminSection.get('[data-mail-cal-test="mc-org"]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+    expect(stub.calls).toContain('POST /api/admin/mail-calendar/mc-org/check')
+
+    adminListRoute.body = [agentSaved]
+    await adminSection.get('[data-mail-cal-delete="mc-org"]').trigger('click')
+    await flushPromises()
+    dialogButton('Delete account').click()
+    for (let i = 0; i < 4; i++) await flush()
+    expect(stub.calls).toContain('DELETE /api/admin/mail-calendar/mc-org')
+
+    // 4. Token never enters caches or DOM
+    const cached = [
+      ...client.getQueryCache().getAll().map((q) => JSON.stringify(q.state.data)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.variables)),
+      ...client.getMutationCache().getAll().map((m) => JSON.stringify(m.state.data)),
+    ].join('\n')
+    expect(cached).not.toContain(TOKEN)
+    expect(wrapper.html()).not.toContain(TOKEN)
   })
 })

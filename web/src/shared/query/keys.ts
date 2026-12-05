@@ -149,6 +149,10 @@ export const keys = {
     root: () => ['mail-cal'] as const,
     /** The signed-in person's connected mail and calendar accounts. */
     mine: () => ['mail-cal', 'mine'] as const,
+    /** Org-wide and agent-owned mail and calendar accounts visible to org members. */
+    shared: () => ['mail-cal', 'shared'] as const,
+    /** Org-wide and agent-owned mail and calendar accounts managed by org admins. */
+    admin: () => ['mail-cal', 'admin'] as const,
   },
   memories: {
     /** Every memory query. Invalidate this when one is edited or forgotten. */

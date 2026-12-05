@@ -383,4 +383,203 @@ public class MailCalIntegrationSpecs(MeshsteadFixture f) : IAsyncLifetime
         updatedJob.Last.ShouldNotBeNull();
         updatedJob.Last!.Outcome.ShouldBe(JobOutcomes.Posted);
     }
+
+    [Fact]
+    public async Task three_scope_mail_cal_enforces_shared_room_personal_approval_org_shared_and_agent_isolation()
+    {
+        var fam = await f.FamilyAsync(tools:
+        [
+            MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
+            CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
+        ]);
+        await f.CreateAgentAsync(fam.Jeff, id: "bill", displayName: "Bill", tools:
+        [
+            MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
+            CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
+        ]);
+        ScriptJmap();
+        ScriptCalDav();
+
+        // 1. Jeff connects personal JMAP (initially private-only).
+        var personalPut = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "jmap", accountAddress = "jeff@fastmail.test", endpoint = JmapOrigin, bearerToken = JmapSecret })
+                .ToUrl("/api/me/mail-calendar/work");
+            s.StatusCodeShouldBe(200);
+        });
+        var personalView = JsonSerializer.Deserialize<MailCalAccountView>(personalPut.ReadAsText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        personalView.Scope.ShouldBe("personal");
+        personalView.AllowInSharedRoomsWithApproval.ShouldBeFalse();
+
+        // Non-owner cannot toggle Jeff's personal account (404).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Put.Json(new { allowInSharedRoomsWithApproval = true })
+                .ToUrl($"/api/me/mail-calendar/{personalView.Id}/shared-rooms");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // Jeff enables shared-room approval without re-entering credentials.
+        var toggleRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { allowInSharedRoomsWithApproval = true })
+                .ToUrl($"/api/me/mail-calendar/{personalView.Id}/shared-rooms");
+            s.StatusCodeShouldBe(200);
+        });
+        var toggled = JsonSerializer.Deserialize<MailCalAccountView>(toggleRes.ReadAsText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        toggled.AllowInSharedRoomsWithApproval.ShouldBeTrue();
+
+        await using var q = f.Query();
+        var sharedThread = (await q.LoadAsync<ConversationThread>(fam.GThread))!;
+
+        // 2. Shared room: Jeff's personal read triggers owner-only approval card (no TurnKey/StandingKey); Amanda cannot see/use Jeff's personal account!
+        {
+            var turn = Guid.NewGuid();
+            var wire = new TurnContextWire(sharedThread.OrgId, sharedThread.RoomId, fam.GThread, fam.Jeff, [fam.Jeff, fam.Amanda], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]);
+            var unapproved = new ExecuteTool(fam.GThread, turn, 1, new ToolCall("c-sr-1", MailSearchTool.Name, """{"account":"personal:work","query":"invoice"}"""), wire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var t1 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(unapproved);
+            var need = t1.Sent.AllMessages().Concat(t1.NoRoutes.AllMessages()).OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
+            need.Target.ShouldBe(Scope.Person(new PersonId(fam.Jeff)).ToString());
+            need.TurnKey.ShouldBeNull();
+            need.StandingKey.ShouldBeNull();
+            need.Reason.ShouldContain("your personal account 'work'");
+
+            var approved = unapproved with { Approved = true, ApprovedTarget = need.Target };
+            var t2 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(approved);
+            var exec = t2.Sent.AllMessages().Concat(t2.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            exec.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            exec.Scope.ShouldBe(Scope.Room(new RoomId(sharedThread.RoomId)).ToString());
+            exec.Content.ShouldContain("Urgent Invoice");
+
+            // Amanda asking for Jeff's personal account in the same shared room is refused!
+            var amandaTurn = Guid.NewGuid();
+            var amandaWire = new TurnContextWire(sharedThread.OrgId, sharedThread.RoomId, fam.GThread, fam.Amanda, [fam.Jeff, fam.Amanda], "jules", amandaTurn, [Initiators.Person(new PersonId(fam.Amanda))]);
+            var amandaCmd = new ExecuteTool(fam.GThread, amandaTurn, 1, new ToolCall("c-sr-2", MailSearchTool.Name, """{"account":"personal:work"}"""), amandaWire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var t3 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(amandaCmd);
+            var amandaExec = t3.Sent.AllMessages().Concat(t3.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            amandaExec.Outcome.ShouldBe(ToolOutcome.Failed);
+        }
+
+        // 3. Admin CRUD: non-admin Amanda gets 403; Jeff creates org CalDAV ("family") and agent JMAP ("inbox" for bill).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Get.Url("/api/admin/mail-calendar");
+            s.StatusCodeShouldBe(403);
+        });
+
+        var orgPut = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { scope = "org", kind = "caldav", accountAddress = "family@home.test", username = "jeff", endpoint = CalDavOrigin, password = CalDavSecret })
+                .ToUrl("/api/admin/mail-calendar/family");
+            s.StatusCodeShouldBe(200);
+        });
+        var orgView = JsonSerializer.Deserialize<MailCalAccountView>(orgPut.ReadAsText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        orgView.Scope.ShouldBe("org");
+
+        var agentPut = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { scope = "agent", agentId = "bill", kind = "jmap", accountAddress = "bill@home.test", endpoint = JmapOrigin, bearerToken = JmapSecret })
+                .ToUrl("/api/admin/mail-calendar/inbox");
+            s.StatusCodeShouldBe(200);
+        });
+        var agentView = JsonSerializer.Deserialize<MailCalAccountView>(agentPut.ReadAsText(), new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        agentView.Scope.ShouldBe("agent");
+        agentView.AgentId.ShouldBe("bill");
+
+        // Admin endpoint never exposes/touches a person's personal account (404).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Delete.Url($"/api/admin/mail-calendar/{personalView.Id}");
+            s.StatusCodeShouldBe(404);
+        });
+
+        // 4. Org calendar is readable by Amanda without approval and returns Room visibility.
+        {
+            var turn = Guid.NewGuid();
+            var wire = new TurnContextWire(sharedThread.OrgId, sharedThread.RoomId, fam.GThread, fam.Amanda, [fam.Jeff, fam.Amanda], "jules", turn, [Initiators.Person(new PersonId(fam.Amanda))]);
+            var cmd = new ExecuteTool(fam.GThread, turn, 1, new ToolCall("c-org-1", CalendarListEventsTool.Name, """{"account":"org:family","start":"2026-12-04T00:00:00Z","end":"2026-12-05T00:00:00Z"}"""), wire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var tracked = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(cmd);
+            var exec = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            exec.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            exec.Scope.ShouldBe(Scope.Room(new RoomId(sharedThread.RoomId)).ToString());
+            exec.Content.ShouldContain("Standup");
+        }
+
+        // 5. Agent mailbox ("agent:inbox" for bill) is readable ONLY by bill, never by jules; drafts on agent mailbox use Room scope!
+        {
+            var julesTurn = Guid.NewGuid();
+            var julesWire = new TurnContextWire(sharedThread.OrgId, sharedThread.RoomId, fam.GThread, fam.Amanda, [fam.Jeff, fam.Amanda], "jules", julesTurn, [Initiators.Person(new PersonId(fam.Amanda))]);
+            var julesCmd = new ExecuteTool(fam.GThread, julesTurn, 1, new ToolCall("c-ag-1", MailSearchTool.Name, """{"account":"agent:inbox"}"""), julesWire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var t1 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(julesCmd);
+            t1.Sent.AllMessages().Concat(t1.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem().Outcome.ShouldBe(ToolOutcome.Failed);
+
+            var billTurn = Guid.NewGuid();
+            var billWire = new TurnContextWire(sharedThread.OrgId, sharedThread.RoomId, fam.GThread, fam.Amanda, [fam.Jeff, fam.Amanda], "bill", billTurn, [Initiators.Person(new PersonId(fam.Amanda))]);
+            var billRead = new ExecuteTool(fam.GThread, billTurn, 1, new ToolCall("c-ag-2", MailSearchTool.Name, """{"account":"agent:inbox"}"""), billWire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var t2 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(billRead);
+            var exec = t2.Sent.AllMessages().Concat(t2.NoRoutes.AllMessages()).OfType<ToolExecuted>().ShouldHaveSingleItem();
+            exec.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            exec.Scope.ShouldBe(Scope.Room(new RoomId(sharedThread.RoomId)).ToString());
+
+            var billDraft = new ExecuteTool(fam.GThread, billTurn, 1, new ToolCall("c-ag-3", MailDraftTool.Name, """{"account":"agent:inbox","to":["bob@vendor.test"],"subject":"Hi","body":"From bill"}"""), billWire, DateTimeOffset.UtcNow.AddMinutes(1));
+            var t3 = await f.Host.TrackActivity().Timeout(TurnTestData.TrackingTimeout).InvokeMessageAndWaitAsync(billDraft);
+            var draftNeed = t3.Sent.AllMessages().Concat(t3.NoRoutes.AllMessages()).OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
+            draftNeed.Target.ShouldBe(Scope.Room(new RoomId(sharedThread.RoomId)).ToString());
+        }
+    }
+
+    [Fact]
+    public async Task decide_next_omits_mail_and_calendar_tools_when_no_accounts_are_eligible_in_room()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools:
+        [
+            MailListAccountsTool.Name, MailSearchTool.Name, MailReadTool.Name, MailDraftTool.Name, MailSendTool.Name,
+            CalendarListEventsTool.Name, CalendarCreateEventTool.Name, CalendarUpdateEventTool.Name,
+        ]);
+        ScriptJmap();
+
+        // Connect personal JMAP for Jeff (shared rooms OFF).
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { kind = "jmap", accountAddress = "jeff@fastmail.test", endpoint = JmapOrigin, bearerToken = JmapSecret })
+                .ToUrl("/api/me/mail-calendar/work");
+            s.StatusCodeShouldBe(200);
+        });
+
+        // 1. In shared room with no eligible mail/calendar accounts, none of the mail_* or calendar_* tools are offered!
+        f.Model.Script(new FakeStep("No mail or calendar accounts are available here."));
+        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules check my email");
+
+        var sharedToolsOffered = f.Model.OfferedTools[^1].Select(t => t.Name).ToList();
+        sharedToolsOffered.ShouldNotContain(MailListAccountsTool.Name);
+        sharedToolsOffered.ShouldNotContain(MailSearchTool.Name);
+        sharedToolsOffered.ShouldNotContain(CalendarListEventsTool.Name);
+
+        // 2. Once an org-wide JMAP account is added, mail_* tools ARE offered (while calendar_* stay omitted since JMAP has no calendar)!
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { scope = "org", kind = "jmap", accountAddress = "family@fastmail.test", endpoint = JmapOrigin, bearerToken = JmapSecret })
+                .ToUrl("/api/admin/mail-calendar/familymail");
+            s.StatusCodeShouldBe(200);
+        });
+
+        f.Model.Script(new FakeStep("Checking familymail."));
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@jules check family mail");
+
+        var orgToolsOffered = f.Model.OfferedTools[^1].Select(t => t.Name).ToList();
+        var tailText = f.Model.Calls[^1][^1].Text;
+        orgToolsOffered.ShouldContain(MailListAccountsTool.Name);
+        orgToolsOffered.ShouldContain(MailSearchTool.Name);
+        orgToolsOffered.ShouldNotContain(CalendarListEventsTool.Name);
+        tailText.ShouldContain("`org:familymail`");
+    }
 }
