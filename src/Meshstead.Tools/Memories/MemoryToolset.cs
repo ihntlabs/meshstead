@@ -55,10 +55,27 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
         var home = MemoryToolset.Home(ctx);
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, MemoryToolset.Text(call, "text")!, clock.GetUtcNow(), ct);
+        var text = MemoryToolset.Text(call, "text")!;
+        var now = clock.GetUtcNow();
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, text, now, ct);
         // The chat's line for it: after the save has committed, so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
-            await services.GetRequiredService<IMessageBus>().PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
+        {
+            var bus = services.GetRequiredService<IMessageBus>();
+            await bus.PublishAsync(new MemoryAdded(ctx.Room.Value, ctx.Thread.Value));
+            var line = MemoryStore.Line(text);
+            var scrubbed = await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct);
+            if (scrubbed is not null)
+            {
+                await bus.PublishAsync(new SyncExternalMemory(
+                    ctx.Org.Value,
+                    ExternalMemoryScopeKey.ForTurn(ctx),
+                    scrubbed,
+                    ctx.Agent.Value,
+                    ctx.Thread.Value,
+                    now));
+            }
+        }
         return saved switch
         {
             MemorySave.Saved => ToolResult.Ok("Remembered.", home),
@@ -94,11 +111,12 @@ public sealed class MemorySearchTool : ITool
 
         float[]? qVector = null;
         string? qKey = null;
+        var offRecord = false;
         if (!string.IsNullOrWhiteSpace(query))
         {
             await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
             var thread = await q.LoadAsync<ConversationThread>(ctx.Thread.Value, ct);
-            var offRecord = thread?.OffRecord == true
+            offRecord = thread?.OffRecord == true
                 || (await q.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
                     && await q.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true });
             if (!offRecord)
@@ -111,16 +129,46 @@ public sealed class MemorySearchTool : ITool
         // Read org membership after awaiting the embedder so room changes during the wait take effect immediately.
         var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
         var org = await snapshots.GetAsync(ctx.Org, ct);
+
+        ExternalMemoryRecallResult? external = null;
+        if (!offRecord
+            && !string.IsNullOrWhiteSpace(query)
+            && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), org)
+            && services.GetService<IExternalMemoryProvider>() is { } externalProvider)
+        {
+            var scrubbedQuery = await MemoryQueryScrubber.ScrubAsync(query, services.GetServices<IKnownSecrets>(), ct);
+            if (scrubbedQuery is not null)
+            {
+                external = await externalProvider.RecallAsync(
+                    new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), scrubbedQuery),
+                    ct);
+            }
+        }
+
+        var home = MemoryToolset.Home(ctx);
+        if (external is { Configured: true, Succeeded: true, Mode: ExternalMemoryMode.ReplaceRecall })
+        {
+            if (external.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
+            var extLines = external.Memories.Select(m =>
+                $"{m.ExternalId ?? "ext"}  {(m.At ?? DateTimeOffset.UtcNow):yyyy-MM-dd}  {m.Text}");
+            return ToolResult.Ok(string.Join("\n", extLines), home);
+        }
+
         var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false);
         // Notes after the wait too, as recall reads them, so both follow the same membership.
         var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct);
 
-        var home = MemoryToolset.Home(ctx);
-        if (notes.Count == 0 && learned.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
-
         var lines = notes.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}")
             .Concat(learned.Memories.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}"));
-        return ToolResult.Ok(string.Join("\n", lines), home);
+        if (external is { Configured: true, Succeeded: true, Memories.Count: > 0 })
+        {
+            lines = lines.Concat(external.Memories.Select(m =>
+                $"{m.ExternalId ?? "ext"}  {(m.At ?? DateTimeOffset.UtcNow):yyyy-MM-dd}  {m.Text}"));
+        }
+
+        var materialized = lines.ToList();
+        if (materialized.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
+        return ToolResult.Ok(string.Join("\n", materialized), home);
     }
 }
 

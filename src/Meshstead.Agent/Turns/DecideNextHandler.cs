@@ -98,7 +98,8 @@ public static class DecideNextHandler
         IPluginCatalog? plugins = null,
         IWorkspaceInstructionReader? workspaceInstructions = null,
         IArtifactFileStore? artifactFiles = null,
-        ArtifactSettings? artifactSettings = null)
+        ArtifactSettings? artifactSettings = null,
+        IExternalMemoryProvider? externalMemory = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -388,6 +389,50 @@ public static class DecideNextHandler
                 (learnedLines, _) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
                 (cardEntries, _) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
+
+                if (externalMemory is not null
+                    && !string.IsNullOrWhiteSpace(recallQuery)
+                    && !trigger.OffRecord
+                    && !chatOffRecord
+                    && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), recallOrg))
+                {
+                    var scrubbedQuery = await MemoryQueryScrubber.ScrubAsync(recallQuery, secrets, timeout.Token);
+                    if (scrubbedQuery is not null)
+                    {
+                        var ext = await externalMemory.RecallAsync(
+                            new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), scrubbedQuery),
+                            timeout.Token);
+                        if (ext is { Configured: true, Succeeded: true })
+                        {
+                            var seenBodies = ext.Mode == ExternalMemoryMode.ReplaceRecall
+                                ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                                : recalled.Memories.Select(m => PromptBuilder.OneLine(m.Text))
+                                    .Where(t => t.Length > 0)
+                                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                            var combined = ext.Mode == ExternalMemoryMode.ReplaceRecall
+                                ? new List<string>()
+                                : new List<string>(learnedLines);
+                            var chars = combined.Count == 0
+                                ? 0
+                                : combined.Sum(l => l.Length) + (combined.Count - 1);
+
+                            foreach (var m in ext.Memories)
+                            {
+                                var body = PromptBuilder.OneLine(m.Text);
+                                if (body.Length == 0 || !seenBodies.Add(body)) continue;
+                                var stamp = (m.At ?? clock.GetUtcNow()).UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                                var line = $"- [{stamp}] {body}";
+                                var addedChars = (combined.Count > 0 ? 1 : 0) + line.Length;
+                                if (chars + addedChars > LearnedStore.MaxLearnedChars) break;
+                                chars += addedChars;
+                                combined.Add(line);
+                            }
+
+                            learnedLines = combined;
+                        }
+                    }
+                }
             }
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked

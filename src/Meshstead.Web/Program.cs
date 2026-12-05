@@ -196,6 +196,20 @@ builder.Services.AddHttpClient("web-push").ConfigurePrimaryHttpMessageHandler(()
     PooledConnectionLifetime = TimeSpan.FromMinutes(2),
 });
 builder.Services.AddSingleton<IWebPushTransport, WebPushTransport>();
+builder.Services.AddHttpClient("external-memory")
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton<Meshstead.Memories.IExternalMemoryProvider>(sp =>
+    new Meshstead.Memories.HttpExternalMemoryProvider(
+        sp.GetRequiredService<IDocumentStore>(),
+        sp.GetRequiredService<Meshstead.Secrets.ISecretProtector>(),
+        () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("external-memory"),
+        sp.GetRequiredService<TimeProvider>(),
+        sp.GetRequiredService<ILogger<Meshstead.Memories.HttpExternalMemoryProvider>>()));
 // Messaging channels: shared channel contract, Telegram Bot API adapter, secret scrubbing, inbound processor, and polling worker.
 builder.Services.AddHttpClient("telegram")
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -392,6 +406,7 @@ builder.Services.AddMarten(sp =>
             .UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Memories.ForgottenSource>().Index(f => f.ThreadId);
         opts.Schema.For<Meshstead.Memories.MemoryLearning>().Index(l => l.ThreadId).UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Memories.ExternalMemoryConfig>().Identity(c => c.OrgId);
 
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
@@ -530,6 +545,7 @@ builder.Host.UseWolverine(opts =>
     opts.LocalQueue(SkillReviewSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     // Quiet-chat memory learning runs on its own durable queue, two at a time.
     opts.PublishMessage<Meshstead.Memories.LearnFromChat>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
+    opts.PublishMessage<Meshstead.Memories.SyncExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
