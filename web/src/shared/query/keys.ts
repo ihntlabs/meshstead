@@ -70,6 +70,12 @@ export const keys = {
     /** Every search query. */
     root: () => ['search'] as const,
   },
+  externalMemory: {
+    /** The org's external memory provider setting. */
+    setting: () => ['external-memory', 'setting'] as const,
+    /** Every external memory query. */
+    root: () => ['external-memory'] as const,
+  },
   tools: {
     /** Every tool query. */
     root: () => ['tools'] as const,

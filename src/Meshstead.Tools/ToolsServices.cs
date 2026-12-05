@@ -85,6 +85,7 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SandboxTokenSecret>();
         // The orgs' search keys: the agent scrubs them from every call's arguments too, as it does every held secret.
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, SearchKeySecret>();
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, ExternalMemoryKeySecret>();
         services.AddSingleton<ITool, CurrentTimeTool>();
         services.AddSingleton<ITool, ScratchpadTool>();
         services.AddSingleton<ITool, WebFetchTool>();

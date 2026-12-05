@@ -145,6 +145,42 @@ export const getSearch = () => api<SearchView>('/api/admin/search')
 /** Saves the setting (204). An empty `apiKey` (null) keeps the stored key; `off` removes the setting. A 400 carries one plain sentence. */
 export const saveSearch = (input: { kind: SearchKind; url: string | null; apiKey: string | null }) => api('/api/admin/search', { method: 'PUT', body: input })
 
+export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Honcho' | 'GenericHttp'
+export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
+export type ExternalMemoryProviderView = {
+  providerKind: ExternalMemoryProviderKind
+  baseUrl: string | null
+  bankPrefix: string | null
+  apiKeySet: boolean
+  apiKeyLast4: string | null
+  mode: ExternalMemoryMode
+  timeoutSeconds: number
+  updatedAt: string | null
+}
+export type ExternalMemoryTestView = {
+  configured: boolean
+  reachable: boolean
+  statusCode: number | null
+  latencyMs: number
+}
+export const getExternalMemoryProvider = () => api<ExternalMemoryProviderView>('/api/admin/memory-provider')
+export const saveExternalMemoryProvider = (input: {
+  providerKind: ExternalMemoryProviderKind
+  baseUrl: string | null
+  bankPrefix: string | null
+  apiKey: string | null
+  mode: ExternalMemoryMode
+  timeoutSeconds: number
+}) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
+export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
+export const testExternalMemoryProvider = (input?: {
+  providerKind?: ExternalMemoryProviderKind
+  baseUrl?: string | null
+  bankPrefix?: string | null
+  apiKey?: string | null
+  timeoutSeconds?: number
+}) => api<ExternalMemoryTestView>('/api/admin/memory-provider/test', { method: 'POST', body: input ?? {} })
+
 export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
 /** A chat as the admin list shows it. The server sends no title: an admin picks a chat to delete without reading it. */
 export type AdminThreadRow = { id: string; startedAt: string }

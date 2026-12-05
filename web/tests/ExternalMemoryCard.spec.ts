@@ -1,0 +1,215 @@
+import { mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { toast } from 'vue-sonner'
+import ExternalMemoryCard from '@/features/admin/components/ExternalMemoryCard.vue'
+import { useSession } from '@/features/auth/store'
+import MemorySkillsPage from '@/features/settings/pages/MemorySkillsPage.vue'
+import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
+
+const GET = 'GET /api/admin/memory-provider'
+const PUT = 'PUT /api/admin/memory-provider'
+const DELETE = 'DELETE /api/admin/memory-provider'
+const TEST = 'POST /api/admin/memory-provider/test'
+
+const noneView = {
+  providerKind: 'None',
+  baseUrl: null,
+  bankPrefix: null,
+  apiKeySet: false,
+  apiKeyLast4: null,
+  mode: 'Augment',
+  timeoutSeconds: 3,
+  updatedAt: null,
+}
+
+const hindsightView = {
+  providerKind: 'Hindsight',
+  baseUrl: 'https://hindsight.example.com',
+  bankPrefix: 'acme',
+  apiKeySet: true,
+  apiKeyLast4: '7890',
+  mode: 'ReplaceRecall',
+  timeoutSeconds: 5,
+  updatedAt: '2026-12-05T00:00:00Z',
+}
+
+async function settle() {
+  for (let i = 0; i < 4; i++) await flush()
+}
+
+function pointerEvent(type: string, at = 0): Event {
+  const e = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: at, clientY: at })
+  Object.defineProperty(e, 'pointerType', { value: 'mouse' })
+  return e
+}
+
+async function choose(wrapper: ReturnType<typeof mount>, triggerSelector: string, label: string) {
+  const trigger = wrapper.get(triggerSelector).element
+  trigger.dispatchEvent(pointerEvent('pointerdown'))
+  await settle()
+  const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((o) => o.textContent?.trim() === label)
+  if (!option) throw new Error(`no option "${label}"`)
+  document.dispatchEvent(pointerEvent('pointermove', 50))
+  option.dispatchEvent(pointerEvent('pointerdown', 50))
+  option.dispatchEvent(pointerEvent('pointerup', 50))
+  await settle()
+}
+
+async function mountCard(view: unknown, routes: Parameters<typeof stubApi>[0] = {}) {
+  const stub = stubApi({
+    [GET]: { status: 200, body: view },
+    [PUT]: { status: 204 },
+    [DELETE]: { status: 204 },
+    [TEST]: { status: 200, body: { configured: true, reachable: true, statusCode: 200, latencyMs: 42 } },
+    ...routes,
+  })
+  const client = testQueryClient()
+  const wrapper = mount(ExternalMemoryCard, {
+    global: { plugins: [queryPlugin(client)] },
+    attachTo: document.body,
+  })
+  await settle()
+  return { wrapper, client, ...stub }
+}
+
+const button = (wrapper: ReturnType<typeof mount>, label: string) =>
+  wrapper.findAll('button').find((b) => b.text() === label)
+
+describe('ExternalMemoryCard', () => {
+  beforeEach(() => {
+    Element.prototype.hasPointerCapture ??= () => false
+    Element.prototype.scrollIntoView ??= () => {}
+    vi.spyOn(toast, 'success').mockImplementation(() => '')
+    vi.spyOn(toast, 'error').mockImplementation(() => '')
+  })
+
+  afterEach(() => {
+    document.body.innerHTML = ''
+    vi.restoreAllMocks()
+  })
+
+  it('loads existing config with masked key placeholder and never populates the input value', async () => {
+    const { wrapper } = await mountCard(hindsightView)
+    expect((wrapper.get('#ext-memory-url').element as HTMLInputElement).value).toBe('https://hindsight.example.com')
+    expect((wrapper.get('#ext-memory-prefix').element as HTMLInputElement).value).toBe('acme')
+    const keyEl = wrapper.get('#ext-memory-key').element as HTMLInputElement
+    expect(keyEl.value).toBe('')
+    expect(keyEl.placeholder).toBe('•••• 7890')
+    expect((wrapper.get('#ext-memory-timeout').element as HTMLInputElement).value).toBe('5')
+    wrapper.unmount()
+  })
+
+  it('saves Hindsight configuration with URL, bank prefix, key, mode, and timeout', async () => {
+    const { wrapper, fetchMock } = await mountCard(noneView)
+    await choose(wrapper, '#ext-memory-provider', 'Hindsight')
+    await wrapper.get('#ext-memory-url').setValue('https://hindsight.local:8888')
+    await wrapper.get('#ext-memory-prefix').setValue('team-a')
+    await wrapper.get('#ext-memory-key').setValue('secret-ext-key-123456')
+    await choose(wrapper, '#ext-memory-mode', 'Replace recall (fallback on error)')
+    await wrapper.get('#ext-memory-timeout').setValue('7')
+
+    await wrapper.get('form').trigger('submit')
+    await settle()
+
+    const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
+    expect(puts.length).toBe(1)
+    expect(JSON.parse(puts[0]![1]!.body as string)).toEqual({
+      providerKind: 'Hindsight',
+      baseUrl: 'https://hindsight.local:8888',
+      bankPrefix: 'team-a',
+      apiKey: 'secret-ext-key-123456',
+      mode: 'ReplaceRecall',
+      timeoutSeconds: 7,
+    })
+    expect(toast.success).toHaveBeenCalledWith('External memory provider saved.')
+    wrapper.unmount()
+  })
+
+  it('shows 400 validation refusal inline', async () => {
+    const { wrapper } = await mountCard(noneView, {
+      [PUT]: { status: 400, body: { detail: 'Base URL must be a full http or https address.' } },
+    })
+    await choose(wrapper, '#ext-memory-provider', 'Honcho')
+    await wrapper.get('#ext-memory-url').setValue('not-a-url')
+    await wrapper.get('form').trigger('submit')
+    await settle()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Base URL must be a full http or https address.')
+    wrapper.unmount()
+  })
+
+  it('tests connection and displays reachable status and latency', async () => {
+    const { wrapper, fetchMock } = await mountCard(hindsightView)
+    await button(wrapper, 'Test connection')!.trigger('click')
+    await settle()
+
+    const posts = fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/test') && init?.method === 'POST')
+    expect(posts.length).toBe(1)
+    const result = wrapper.get('[data-testid="ext-memory-test-result"]').text()
+    expect(result).toContain('Reachable')
+    expect(result).toContain('HTTP 200')
+    expect(result).toContain('42 ms')
+    wrapper.unmount()
+  })
+
+  it('deletes configuration when Remove is clicked', async () => {
+    const { wrapper, fetchMock } = await mountCard(hindsightView)
+    await button(wrapper, 'Remove')!.trigger('click')
+    await settle()
+
+    const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')
+    expect(deletes.length).toBe(1)
+    expect(toast.success).toHaveBeenCalledWith('External memory provider removed.')
+    wrapper.unmount()
+  })
+})
+
+describe('MemorySkillsPage admin-only External memory tab', () => {
+  it('shows External memory tab for Admin and hides it for Member', async () => {
+    setActivePinia(createPinia())
+    const session = useSession()
+    session.me = { personId: 'p1', name: 'Admin', role: 'Admin', orgId: 'o1', orgName: 'Org', hasPassword: true, hasPasskey: false } as never
+
+    stubApi({
+      'GET /api/memories': { status: 200, body: [] },
+      'GET /api/memories/learned': { status: 200, body: [] },
+      'GET /api/skills': { status: 200, body: [] },
+      [GET]: { status: 200, body: noneView },
+    })
+
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:all(.*)*', component: { template: '<div />' } }] })
+    await router.push('/settings/memory')
+    await router.isReady()
+
+    const adminWrapper = mount(MemorySkillsPage, {
+      global: {
+        plugins: [queryPlugin(testQueryClient()), router],
+        stubs: {
+          AdminPage: { template: '<div><slot /></div>' },
+          MemoriesPage: { template: '<div />' },
+          SkillsPage: { template: '<div />' },
+        },
+      },
+    })
+    await settle()
+    expect(adminWrapper.text()).toContain('External memory')
+    adminWrapper.unmount()
+
+    session.me = { personId: 'p2', name: 'Member', role: 'Member', orgId: 'o1', orgName: 'Org', hasPassword: true, hasPasskey: false } as never
+    const memberWrapper = mount(MemorySkillsPage, {
+      global: {
+        plugins: [queryPlugin(testQueryClient()), router],
+        stubs: {
+          AdminPage: { template: '<div><slot /></div>' },
+          MemoriesPage: { template: '<div />' },
+          SkillsPage: { template: '<div />' },
+        },
+      },
+    })
+    await settle()
+    expect(memberWrapper.text()).not.toContain('External memory')
+    memberWrapper.unmount()
+  })
+})

@@ -98,7 +98,8 @@ public static class DecideNextHandler
         IPluginCatalog? plugins = null,
         IWorkspaceInstructionReader? workspaceInstructions = null,
         IArtifactFileStore? artifactFiles = null,
-        ArtifactSettings? artifactSettings = null)
+        ArtifactSettings? artifactSettings = null,
+        IExternalMemoryProvider? externalMemory = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -388,6 +389,24 @@ public static class DecideNextHandler
                 (learnedLines, _) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
                 (cardEntries, _) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
+
+                if (externalMemory is not null && !string.IsNullOrWhiteSpace(recallQuery) && !trigger.OffRecord && !chatOffRecord)
+                {
+                    var ext = await externalMemory.RecallAsync(
+                        new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), recallQuery),
+                        timeout.Token);
+                    if (ext is { Configured: true, Succeeded: true })
+                    {
+                        var extLines = ext.Memories
+                            .Select(m => PromptBuilder.OneLine(m.Text))
+                            .Where(l => l.Length > 0)
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        learnedLines = ext.Mode == ExternalMemoryMode.ReplaceRecall
+                            ? extLines
+                            : [.. learnedLines, .. extLines.Where(l => !learnedLines.Contains(l, StringComparer.OrdinalIgnoreCase))];
+                    }
+                }
             }
             // The head depends on the agent's tools and on whether the prompt holds tool steps, so it stays byte-identical
             // from step to step (the provider's cache stays warm) except when that holding changes: an agent with no ticked

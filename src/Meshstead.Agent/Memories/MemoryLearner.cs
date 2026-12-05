@@ -422,6 +422,29 @@ public sealed class MemoryLearner(
                 session.Update(held);
                 await session.SaveChangesAsync(ct);
                 committed = true;
+
+                if (keptCount > 0)
+                {
+                    await using var busScope = scopes.CreateAsyncScope();
+                    if (busScope.ServiceProvider.GetService<Wolverine.IMessageBus>() is { } bus)
+                    {
+                        foreach (var (row, _) in candidates)
+                        {
+                            if (!usableIds.Contains(row.Id)) continue;
+                            if (!Scope.TryParse(row.Home, out var memScope)) continue;
+                            var scopeKey = memScope.Kind == ScopeKind.Person
+                                ? ExternalMemoryScopeKey.ForPrivate(row.OrgId, memScope.Id)
+                                : ExternalMemoryScopeKey.ForRoom(row.OrgId, memScope.Id);
+                            await bus.PublishAsync(new SyncExternalMemory(
+                                row.OrgId,
+                                scopeKey,
+                                row.Text,
+                                found.Agent.Id,
+                                row.ThreadId,
+                                row.At));
+                        }
+                    }
+                }
             }, settings.CommitDelays, clock, ct);
         }
         catch (Exception e) when (e is not OperationCanceledException)
