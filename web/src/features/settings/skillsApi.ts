@@ -1,4 +1,4 @@
-import { api } from '@/shared/api/client'
+import { api, ApiError } from '@/shared/api/client'
 
 /** One skill as a list row. `reach` is `room` (one conversation) or `agent` (every chat of the agent). */
 export type SkillRow = {
@@ -52,7 +52,41 @@ export type SkillVersion = { number: number; name: string; description: string; 
 /** What a person changed; what is absent stays as it is. `version` is the one they opened. */
 export type SkillEdit = { version: number; description?: string; body?: string; files?: { path: string; text: string }[] }
 
+export type SkillImported = { skillId: string; name: string; version: number; dropped: string[] }
+
 const skill = (id: string) => `/api/skills/${encodeURIComponent(id)}`
+
+export const exportSkillUrl = (id: string, format: 'md' | 'zip' = 'md') => `${skill(id)}/export?format=${format}`
+
+export async function importSkill(
+  agent: string,
+  file: File,
+  options: { scope?: 'agent' | 'room'; roomId?: string } = {},
+): Promise<SkillImported> {
+  const form = new FormData()
+  form.append('file', file)
+  if (options.scope) form.append('scope', options.scope)
+  if (options.roomId) form.append('roomId', options.roomId)
+
+  const response = await fetch(`/api/agents/${encodeURIComponent(agent)}/skills/import`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  if (!response.ok) {
+    let message = response.statusText || `Request failed (${response.status})`
+    let title: string | undefined
+    try {
+      const problem = (await response.json()) as { title?: string; detail?: string }
+      title = problem.title
+      message = problem.detail || problem.title || message
+    } catch {
+      // no JSON body
+    }
+    throw new ApiError(response.status, message, title)
+  }
+  return (await response.json()) as SkillImported
+}
 
 export const listSkills = (agent: string) => api<SkillList>(`/api/agents/${encodeURIComponent(agent)}/skills`)
 /** Thirty days, which is what the unread count covers. */

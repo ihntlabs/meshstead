@@ -201,7 +201,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // The caller's own mark, for an agent of their org.
         ["POST /api/agents/{agentId}/skills/seen"] = Audience.Member,
         ["GET /api/skills/{skillId}"] = Audience.Member,
+        ["GET /api/skills/{skillId}/export"] = Audience.Member,
         ["GET /api/skills/{skillId}/versions/{number}"] = Audience.Member,
+        ["POST /api/agents/{agentId}/skills/import"] = Audience.Member,
         ["GET /api/threads/{threadId}/skill-changes"] = Audience.Member,
 
         // CreateSharedRoomEndpoint: any person of the org; the people and agents named must be the caller's org's.

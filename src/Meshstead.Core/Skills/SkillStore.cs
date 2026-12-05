@@ -620,6 +620,166 @@ public sealed class SkillStore(IDocumentSession session, IOrgSnapshotSource snap
     }
 
     /// <summary>
+    /// Current content of a live skill <paramref name="viewer"/> may see, for export as an <c>agentskills.io</c> pack,
+    /// or null when it is not visible or its current version is missing.
+    /// </summary>
+    public static async Task<SkillPack?> ExportForViewerAsync(IQuerySession q, Guid skillId, Person viewer, CancellationToken ct)
+    {
+        var skill = await q.LoadAsync<Skill>(skillId, ct);
+        if (skill is null || skill.OrgId != viewer.OrgId) return null;
+        var org = await OrgOfAsync(q, viewer, ct);
+        if (!SkillReach.Visible(skill, new PersonId(viewer.Id), org)) return null;
+
+        if (await CurrentOfAsync(q, skill, ct) is not { } current) return null;
+        return new SkillPack(skill.Name, skill.Description, current.Body, current.Files, skill.Dropped);
+    }
+
+    /// <summary>
+    /// The gate for importing a skill pack to <paramref name="agent"/>:
+    /// for <c>scope == "room"</c> (or when <paramref name="roomId"/> is given), the room must belong to the org, not be gone,
+    /// include <paramref name="agent"/>, and contain <paramref name="caller"/> (else 404).
+    /// For <c>scope == "agent"</c> (default), <paramref name="caller"/> must be an org admin (else 403).
+    /// </summary>
+    public static async Task<(SkillGate Gate, SkillActTarget Target)> ImportTargetAsync(
+        IQuerySession q,
+        AgentId agent,
+        string? scope,
+        Guid? roomId,
+        Person caller,
+        CancellationToken ct)
+    {
+        var isRoomScope = string.Equals(scope, "room", StringComparison.OrdinalIgnoreCase) || (scope is null && roomId is not null);
+        if (isRoomScope)
+        {
+            if (roomId is not { } rid) return (SkillGate.NotFound, SkillActTarget.None);
+            var room = await q.LoadAsync<Room>(rid, ct);
+            if (room is null || room.Gone || room.OrgId != caller.OrgId || !room.Agents.Contains(agent.Value) || !room.People.Contains(caller.Id))
+                return (SkillGate.NotFound, SkillActTarget.None);
+
+            var org = await OrgOfAsync(q, caller, ct);
+            return (SkillGate.Allowed, new SkillActTarget(null, null, room, org));
+        }
+
+        if (caller.Role != OrgRole.Admin)
+            return (SkillGate.Forbidden, SkillActTarget.None);
+
+        return (SkillGate.Allowed, new SkillActTarget(null, null, null, await OrgOfAsync(q, caller, ct)));
+    }
+
+    /// <summary>
+    /// Reads what an allowed Import needs: any existing live skill holding <paramref name="name"/> in <paramref name="reach"/>
+    /// (and its current version), or the count of live skills in that reach.
+    /// </summary>
+    public static async Task<SkillActReads> ImportReadsAsync(
+        IQuerySession q,
+        Guid orgId,
+        AgentId agent,
+        SkillReach reach,
+        string name,
+        CancellationToken ct)
+    {
+        var agentId = agent.Value;
+        var reachText = reach.ToString();
+        var key = $"{reachText}|{name}";
+        var holder = await q.Query<Skill>()
+            .FirstOrDefaultAsync(s => s.OrgId == orgId && s.Agent == agentId && s.LiveKey == key, ct);
+        if (holder is not null)
+            return new SkillActReads(null, null, holder, await CurrentOfAsync(q, holder, ct), 0);
+
+        var count = await q.Query<Skill>()
+            .CountAsync(s => s.OrgId == orgId && s.Agent == agentId && s.Reach == reachText && s.DeletedAt == null, ct);
+        return new SkillActReads(null, null, null, null, count);
+    }
+
+    /// <summary>
+    /// Pure decision for importing <paramref name="pack"/> into <paramref name="target"/>:
+    /// creates a new skill (<see cref="SkillChangeKind.Imported"/>, <see cref="SkillAuthor.Import"/>) or adds a new version
+    /// to an existing live skill of the same name in that reach (preserving history and Undo).
+    /// </summary>
+    public static (SkillActAnswer Answer, SkillChange? Write) Import(
+        AgentId agent,
+        SkillActTarget target,
+        SkillActReads reads,
+        SkillPack pack,
+        Person by,
+        DateTimeOffset now)
+    {
+        var reach = target.Room is { } room ? SkillReach.InRoom(new RoomId(room.Id)) : SkillReach.Agent;
+        var reachText = reach.ToString();
+
+        if (reads.Holder is { } held)
+        {
+            if (!SkillReach.Visible(held, new PersonId(by.Id), target.Org!))
+                return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Agent ? SkillCopy.SharedNameHidden : SkillCopy.NameUnusable(pack.Name)), null);
+
+            if (reads.HolderCurrent is { } heldNow && heldNow.SkillId == held.Id
+                && heldNow.Name == pack.Name
+                && heldNow.Description == pack.Description
+                && heldNow.Body == pack.Body
+                && heldNow.Files.SequenceEqual(pack.Files))
+            {
+                return (SkillActAnswer.Done, new SkillChange { Head = held });
+            }
+
+            var updated = new SkillVersion
+            {
+                Id = Guid.NewGuid(),
+                SkillId = held.Id,
+                OrgId = held.OrgId,
+                Agent = held.Agent,
+                Reach = held.Reach,
+                Number = held.Version + 1,
+                Kind = SkillChangeKind.Imported,
+                By = SkillAuthor.Import,
+                Person = by.Id,
+                At = now,
+                Name = pack.Name,
+                Description = pack.Description,
+                Body = pack.Body,
+                Files = [.. pack.Files],
+            };
+            held.Imported = true;
+            held.Dropped = [.. pack.Dropped];
+            Stamp(held, updated, removed: false, now);
+            return (SkillActAnswer.Done, new SkillChange { Head = held, Version = updated, PruneThrough = Oldest(updated) });
+        }
+
+        if (reads.Count >= SkillLimits.MaxSkills)
+            return (SkillActAnswer.Conflict(reach.Kind == SkillReachKind.Agent ? SkillCopy.TooManyShared : SkillCopy.TooManySkills), null);
+
+        var head = new Skill
+        {
+            Id = Guid.NewGuid(),
+            OrgId = by.OrgId,
+            Agent = agent.Value,
+            Reach = reachText,
+            PrivateTo = target.Room?.Kind == RoomKind.Private ? target.Room.People.FirstOrDefault() : null,
+            Imported = true,
+            Dropped = [.. pack.Dropped],
+            CreatedAt = now,
+        };
+        var version = new SkillVersion
+        {
+            Id = Guid.NewGuid(),
+            SkillId = head.Id,
+            OrgId = head.OrgId,
+            Agent = head.Agent,
+            Reach = head.Reach,
+            Number = 1,
+            Kind = SkillChangeKind.Imported,
+            By = SkillAuthor.Import,
+            Person = by.Id,
+            At = now,
+            Name = pack.Name,
+            Description = pack.Description,
+            Body = pack.Body,
+            Files = [.. pack.Files],
+        };
+        Stamp(head, version, removed: false, now);
+        return (SkillActAnswer.Done, new SkillChange { Head = head, IsNew = true, Version = version });
+    }
+
+    /// <summary>
     /// What <paramref name="viewer"/> may read of <paramref name="agent"/>'s recent skill changes as of <paramref name="now"/>: every change
     /// of the last <see cref="DigestDays"/> days to a skill they would see (<see cref="SkillReach.VisibleIfLive"/>, so a removal stays listed,
     /// with its Undo, to whoever may undo it), newest first, at most <see cref="DigestChanges"/>; and the reviewed live skills of a room

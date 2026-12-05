@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { BookOpen } from '@lucide/vue'
+import { BookOpen, Download, Upload } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { listAgents } from '@/features/admin/api'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
+import { listRooms } from '@/features/chat/api'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -12,7 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
-import { deleteSkill, editSkill, getSkill, getSkillVersion, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillRow, type SkillVersion, undoSkillChange } from '../skillsApi'
+import { deleteSkill, editSkill, exportSkillUrl, getSkill, getSkillVersion, importSkill, listSkillChanges, listSkills, markSkillsSeen, type RecentSkillChange, shareSkill, type SkillChange, type SkillRow, type SkillVersion, undoSkillChange } from '../skillsApi'
 
 const queryClient = useQueryClient()
 const agents = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
@@ -136,16 +137,87 @@ const who = (c: SkillChange) => c.personName ?? (c.by === 'Person' ? 'Someone' :
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 const message = (e: unknown) => (e instanceof ApiError ? e.message : 'Something went wrong. Try again.')
 const error = computed(() => (list.error.value ? message(list.error.value) : null))
+
+// Import skill pack (.md or .zip)
+const importOpen = ref(false)
+const importFile = ref<File | null>(null)
+const importScope = ref<'agent' | 'room'>('agent')
+const importRoomId = ref('')
+const importPreview = ref<{ kind: 'md' | 'zip'; name?: string; description?: string; body?: string; fileName: string; bytes: number } | null>(null)
+const rooms = useQuery({ queryKey: keys.rooms.all(), queryFn: listRooms, enabled: computed(() => importOpen.value) })
+const agentRooms = computed(() => (rooms.data.value ?? []).filter((r) => !r.archivedAt && r.agents.includes(agent.value)))
+
+function openImport() {
+  importer.reset()
+  importFile.value = null
+  importPreview.value = null
+  importScope.value = 'agent'
+  importRoomId.value = ''
+  importOpen.value = true
+}
+
+function closeImport() {
+  importOpen.value = false
+  importFile.value = null
+  importPreview.value = null
+}
+
+function parseMarkdownPreview(text: string) {
+  const normalized = text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+  if (!normalized.startsWith('---\n')) return {}
+  const end = normalized.indexOf('\n---\n', 4)
+  if (end < 0) return {}
+  const fm = normalized.slice(4, end)
+  const name = fm.match(/^name:\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, '')
+  const description = fm.match(/^description:\s*(.+)$/m)?.[1]?.trim().replace(/^['"]|['"]$/g, '')
+  const body = normalized.slice(end + 5).trim()
+  return { name, description, body }
+}
+
+async function onImportFileChange(e: Event) {
+  const input = e.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  importFile.value = file
+  importer.reset()
+  if (!file) {
+    importPreview.value = null
+    return
+  }
+  if (file.name.toLowerCase().endsWith('.zip')) {
+    importPreview.value = { kind: 'zip', fileName: file.name, bytes: file.size }
+    return
+  }
+  const text = await file.text()
+  const parsed = parseMarkdownPreview(text)
+  importPreview.value = { kind: 'md', fileName: file.name, bytes: file.size, ...parsed }
+}
+
+const importer = useMutation({
+  mutationFn: () => importSkill(agent.value, importFile.value!, {
+    scope: importScope.value,
+    ...(importScope.value === 'room' && importRoomId.value ? { roomId: importRoomId.value } : {}),
+  }),
+  onSuccess: () => {
+    closeImport()
+    void queryClient.invalidateQueries({ queryKey: keys.skills.root() })
+  },
+})
 </script>
 
 <template>
   <AdminPage title="Skills" description="What each agent has learned to do. You see the skills used in your conversations.">
-    <label class="flex w-full max-w-xs flex-col gap-1.5 text-sm font-semibold">
-      Agent
-      <select v-model="agent" data-agent class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" @change="close">
-        <option v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</option>
-      </select>
-    </label>
+    <div class="flex flex-wrap items-end justify-between gap-3">
+      <label class="flex w-full max-w-xs flex-col gap-1.5 text-sm font-semibold">
+        Agent
+        <select v-model="agent" data-agent class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" @change="close">
+          <option v-for="a in agents.data.value ?? []" :key="a.id" :value="a.id">{{ a.displayName }}</option>
+        </select>
+      </label>
+      <Button variant="outline" size="sm" data-import-open :disabled="!agent" @click="openImport">
+        <Upload class="mr-1.5 size-4" />
+        Import skill
+      </Button>
+    </div>
 
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
@@ -219,7 +291,15 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
               <Button v-if="undoable(c, shown.history)" variant="outline" size="sm" data-undo :disabled="act.isPending.value" @click="act.mutate({ run: () => undoSkillChange(c.changeId) })">Undo</Button>
             </li>
           </ul>
-          <DialogFooter>
+          <DialogFooter class="flex-wrap gap-2">
+            <Button as="a" :href="exportSkillUrl(shown.row.id, 'md')" download variant="outline" data-export-md>
+              <Download class="mr-1.5 size-4" />
+              Export .md
+            </Button>
+            <Button as="a" :href="exportSkillUrl(shown.row.id, 'zip')" download variant="outline" data-export-zip>
+              <Download class="mr-1.5 size-4" />
+              Export .zip
+            </Button>
             <Button v-if="shown.row.canDelete" variant="outline" data-delete :disabled="act.isPending.value" @click="step = 'delete'">{{ isCopy ? 'Delete the shared copy' : 'Delete' }}</Button>
             <Button v-if="shown.row.canEdit" variant="outline" data-edit :disabled="act.isPending.value || opening.isPending.value" @click="act.reset(); opening.mutate({ id: shown.row.id, version: shown.row.version })">Edit</Button>
             <Button v-if="shown.row.canShare" data-share :disabled="act.isPending.value" @click="step = 'share'">Use in {{ allChats }}</Button>
@@ -265,6 +345,46 @@ const error = computed(() => (list.error.value ? message(list.error.value) : nul
           <Button variant="outline" @click="step = 'read'">Keep it</Button>
           <Button variant="destructive" data-delete-confirm :disabled="act.isPending.value" @click="act.mutate({ run: () => deleteSkill(openId!), closes: true })">Delete</Button>
         </DialogFooter>
+      </DialogContent>
+    </Dialog>
+
+    <Dialog :open="importOpen" @update:open="(value) => { if (!value) closeImport() }">
+      <DialogContent class="max-h-[85dvh] overflow-y-auto sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Import skill pack</DialogTitle>
+          <DialogDescription>Upload an agentskills.io SKILL.md file or .zip skill pack for {{ agentName }}.</DialogDescription>
+        </DialogHeader>
+        <form class="flex flex-col gap-4" @submit.prevent="importer.mutate()">
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">
+            Skill file (.md or .zip)
+            <input type="file" accept=".md,.zip,text/markdown,application/zip" data-import-file class="text-sm font-normal" @change="onImportFileChange" />
+          </label>
+          <div v-if="importPreview" data-import-preview class="rounded-xl border bg-secondary/40 p-3 text-sm">
+            <p class="font-semibold">{{ importPreview.name ?? importPreview.fileName }}</p>
+            <p v-if="importPreview.description" class="text-muted-foreground">{{ importPreview.description }}</p>
+            <p class="text-xs text-muted-foreground">{{ importPreview.kind.toUpperCase() }} · {{ importPreview.bytes }} bytes</p>
+            <pre v-if="importPreview.body" class="mt-2 max-h-32 overflow-y-auto text-xs break-words whitespace-pre-wrap">{{ importPreview.body }}</pre>
+          </div>
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">
+            Scope
+            <select v-model="importScope" data-import-scope class="h-10 rounded-xl border bg-card px-3 text-sm font-normal">
+              <option value="agent">All of {{ agentName }}'s chats (admin only)</option>
+              <option value="room">A specific conversation</option>
+            </select>
+          </label>
+          <label v-if="importScope === 'room'" class="flex flex-col gap-1.5 text-sm font-semibold">
+            Conversation
+            <select v-model="importRoomId" data-import-room class="h-10 rounded-xl border bg-card px-3 text-sm font-normal" required>
+              <option value="" disabled>Select a conversation</option>
+              <option v-for="r in agentRooms" :key="r.id" :value="r.id">{{ r.name || 'Private chat' }}</option>
+            </select>
+          </label>
+          <p v-if="importer.error.value" data-import-error role="alert" class="text-sm font-semibold text-destructive">{{ message(importer.error.value) }}</p>
+          <DialogFooter>
+            <Button type="button" variant="outline" @click="closeImport">Cancel</Button>
+            <Button type="submit" data-import-submit :disabled="!importFile || (importScope === 'room' && !importRoomId) || importer.isPending.value">Import</Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </Dialog>
   </AdminPage>
