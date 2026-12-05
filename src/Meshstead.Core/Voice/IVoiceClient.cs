@@ -26,7 +26,8 @@ public sealed record VoiceSpeechRequest(
     string Model,
     string Voice,
     string ResponseFormat = "mp3",
-    double? Speed = null);
+    double? Speed = null,
+    long MaxAudioBytes = VoiceSettings.DefaultMaxAudioBytes);
 
 public sealed record VoiceSpeechResult(byte[] Audio, string ContentType);
 

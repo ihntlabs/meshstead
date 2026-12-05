@@ -7,6 +7,7 @@ using Alba;
 using Marten;
 using Meshstead.Channels;
 using Meshstead.Channels.Telegram;
+using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Admin;
 using Meshstead.Web.ApiKeys;
@@ -251,6 +252,187 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         var memberId = member.ToString();
         var messages = await q.Query<MessageRecord>().Where(m => m.AuthorId == memberId).ToListAsync();
         messages.ShouldContain(m => m.Text.Contains("[Voice note]: transcribed hello", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task oversized_upload_returns_413_and_invalid_api_key_returns_401()
+    {
+        await using var upstream = await LoopbackVoiceServer.StartAsync();
+
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin, id: "jules", displayName: "Jules", provider: "fake");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutProvider("openai-compatible", upstream.BaseUrl, "sk-voice-test-1234567890"))
+                .ToUrl("/api/admin/providers/voice-size");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutVoice(true, "voice-size", "whisper-1", true, "voice-size", "tts-1", "alloy", 1024))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        var bigBytes = new byte[2048];
+        using var form1 = new MultipartFormDataContent();
+        var file1 = new ByteArrayContent(bigBytes);
+        file1.Headers.ContentType = MediaTypeHeaderValue.Parse("audio/webm");
+        form1.Add(file1, "file", "big.webm");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.MultipartFormData(form1).ToUrl("/api/voice/transcribe");
+            s.StatusCodeShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        });
+
+        var keyRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new CreateApiKey("Voice Key", "jules")).ToUrl("/api/me/api-keys");
+            s.StatusCodeShouldBe(HttpStatusCode.Created);
+        });
+        var apiKey = (await keyRes.ReadAsJsonAsync<ApiKeyCreated>())!.Key;
+
+        using var form2 = new MultipartFormDataContent();
+        var file2 = new ByteArrayContent(bigBytes);
+        file2.Headers.ContentType = MediaTypeHeaderValue.Parse("audio/ogg");
+        form2.Add(file2, "file", "big.ogg");
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {apiKey}");
+            s.Post.MultipartFormData(form2).ToUrl("/v1/audio/transcriptions");
+            s.StatusCodeShouldBe(HttpStatusCode.RequestEntityTooLarge);
+        });
+
+        // Invalid API key returns 401 on /v1/audio/*
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", "Bearer msk_invalid_key_0000");
+            s.Post.Json(new { model = "tts-1", input = "hello" }).ToUrl("/v1/audio/speech");
+            s.StatusCodeShouldBe(HttpStatusCode.Unauthorized);
+        });
+    }
+
+    [Fact]
+    public async Task voice_settings_are_isolated_per_org_and_channel_falls_back_gracefully()
+    {
+        var admin1 = (await f.SetupOrgAsync("Admin1")).PersonId;
+
+        var org2Id = Guid.NewGuid();
+        var admin2 = Guid.NewGuid();
+        await using (var storeSession = f.Host.Services.GetRequiredService<IDocumentStore>().LightweightSession())
+        {
+            storeSession.Store(new Organization { Id = org2Id, Name = "Org2" });
+            storeSession.Store(new Person { Id = admin2, OrgId = org2Id, DisplayName = "Admin2", Role = OrgRole.Admin, CreatedAt = DateTimeOffset.UtcNow });
+            await storeSession.SaveChangesAsync();
+        }
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin1);
+            s.Put.Json(new PutProvider("openai-compatible", "http://127.0.0.1:9999/v1", "sk-voice-test-1234567890"))
+                .ToUrl("/api/admin/providers/voice-org1");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin1);
+            s.Put.Json(new PutVoice(true, "voice-org1", "whisper-1", true, "voice-org1", "tts-1", "alloy", null))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        // Org2 remains disabled
+        var org2Status = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin2);
+            s.Get.Url("/api/voice/status");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceStatusView>();
+        org2Status!.SttEnabled.ShouldBeFalse();
+        org2Status.TtsEnabled.ShouldBeFalse();
+
+        // Channel inbound voice note when STT is disabled on Org1: voice+caption posts caption; voice-only replies gracefully
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin1);
+            s.Put.Json(new PutVoice(false, null, null, false, null, null, null, null))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        var member1 = (await f.AddPersonAsync(admin1, "Member1")).PersonId;
+        await f.CreateAgentAsync(admin1, id: "jules1", displayName: "Jules1", provider: "fake");
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin1);
+            s.Put.Json(new { enabled = true, botToken = "123456789:SECRET_TELEGRAM_TOKEN_ORG2_0001" })
+                .ToUrl("/api/admin/channels/telegram");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        var codeResp = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member1);
+            s.Post.Url("/api/me/channels/telegram/link-code");
+            s.StatusCodeShouldBeOk();
+        });
+        var linkCode = (await codeResp.ReadAsJsonAsync<LinkCodeView>())!.Code;
+
+        var sink = f.Host.Services.GetRequiredService<IChannelInboundSink>();
+        await sink.HandleMessageAsync(new ChannelInboundMessage(
+            TelegramChannel.Id,
+            "tg-user-org2",
+            "@org2user",
+            "tg-chat-org2",
+            true,
+            "200",
+            null,
+            $"/link {linkCode}",
+            DateTimeOffset.UtcNow), CancellationToken.None);
+
+        // Voice-only message with STT disabled: does not crash, sends polite fallback reply
+        await sink.HandleMessageAsync(new ChannelInboundMessage(
+            TelegramChannel.Id,
+            "tg-user-org2",
+            "@org2user",
+            "tg-chat-org2",
+            true,
+            "201",
+            null,
+            "",
+            DateTimeOffset.UtcNow,
+            Attachments: [new ChannelInboundAttachment("audio", "missing-file", "voice.ogg", "audio/ogg", 10)]),
+            CancellationToken.None);
+
+        // Voice + caption with STT disabled: still posts the caption
+        await sink.HandleMessageAsync(new ChannelInboundMessage(
+            TelegramChannel.Id,
+            "tg-user-org2",
+            "@org2user",
+            "tg-chat-org2",
+            true,
+            "202",
+            null,
+            "caption fallback text",
+            DateTimeOffset.UtcNow,
+            Attachments: [new ChannelInboundAttachment("audio", "missing-file", "voice.ogg", "audio/ogg", 10)]),
+            CancellationToken.None);
+
+        await using var q = f.Query();
+        var member1Id = member1.ToString();
+        var messages = await q.Query<MessageRecord>().Where(m => m.AuthorId == member1Id).ToListAsync();
+        messages.ShouldContain(m => m.Text == "caption fallback text");
     }
 
     private static async Task<byte[]> ReadBytesAsync(IScenarioResult result)

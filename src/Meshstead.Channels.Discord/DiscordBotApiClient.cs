@@ -385,8 +385,16 @@ public sealed class DiscordBotApiClient(Func<HttpClient> clientFactory) : IDisco
 
     public async Task<Stream?> DownloadAttachmentAsync(string url, long maxBytes, CancellationToken ct)
     {
-        if (maxBytes <= 0 || !Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
+        if (maxBytes <= 0
+            || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || uri.Scheme != Uri.UriSchemeHttps
+            || !uri.IsDefaultPort
+            || !string.IsNullOrEmpty(uri.UserInfo)
+            || (!uri.Host.Equals("cdn.discordapp.com", StringComparison.OrdinalIgnoreCase)
+                && !uri.Host.Equals("media.discordapp.net", StringComparison.OrdinalIgnoreCase)))
+        {
             return null;
+        }
 
         try
         {

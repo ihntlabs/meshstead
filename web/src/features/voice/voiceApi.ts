@@ -67,12 +67,13 @@ export async function transcribeAudio(audio: Blob, fileName = 'recording.webm'):
   return (await response.json()) as { text: string }
 }
 
-export async function synthesizeSpeech(text: string): Promise<Blob> {
+export async function synthesizeSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
   const response = await fetch('/api/voice/speak', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text }),
+    signal,
   })
   if (!response.ok) return throwResponseError(response)
   return await response.blob()

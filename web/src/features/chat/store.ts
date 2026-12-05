@@ -719,8 +719,8 @@ export const useChat = defineStore('chat', () => {
     }
   }
 
-  async function loadVoiceStatus() {
-    if (voiceStatusLoaded) return
+  async function loadVoiceStatus(force = false) {
+    if (voiceStatusLoaded && !force) return
     try {
       voiceStatus.value = await getVoiceStatus()
       voiceStatusLoaded = true

@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -14,10 +14,8 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
     public async Task<VoiceTranscriptionResult> TranscribeAsync(VoiceTranscriptionRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.Target.BaseUrl))
-            throw new VoiceClientException("Voice provider base URL is not configured.");
-
-        var endpoint = request.Target.BaseUrl.TrimEnd('/') + "/audio/transcriptions";
+        var baseUrl = ValidateBaseUrl(request.Target.BaseUrl);
+        var endpoint = baseUrl + "/audio/transcriptions";
 
         using var form = new MultipartFormDataContent();
         using var fileContent = new StreamContent(request.AudioStream);
@@ -25,7 +23,7 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
             ? parsedMediaType
             : new MediaTypeHeaderValue("application/octet-stream");
 
-        var fileName = string.IsNullOrWhiteSpace(request.FileName) ? "audio.webm" : Path.GetFileName(request.FileName);
+        var fileName = SanitizeFileName(request.FileName);
         form.Add(fileContent, "file", fileName);
         form.Add(new StringContent(request.Model), "model");
 
@@ -40,7 +38,8 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         ApplyAuth(message, request.Target.ApiKey);
 
         using var response = await SendAsync(message, "Transcription", ct);
-        var rawBody = await response.Content.ReadAsStringAsync(ct);
+        var rawBytes = await ReadBoundedBytesAsync(response.Content, VoiceSettings.MaxTranscriptionResponseBytes, "Transcription", ct);
+        var rawBody = Encoding.UTF8.GetString(rawBytes);
         var responseContentType = response.Content.Headers.ContentType?.ToString();
 
         var isPlainFormat = request.ResponseFormat is "text" or "srt" or "vtt";
@@ -54,11 +53,14 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
     public async Task<VoiceSpeechResult> SpeakAsync(VoiceSpeechRequest request, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (string.IsNullOrWhiteSpace(request.Target.BaseUrl))
-            throw new VoiceClientException("Voice provider base URL is not configured.");
+        var baseUrl = ValidateBaseUrl(request.Target.BaseUrl);
+        var endpoint = baseUrl + "/audio/speech";
 
-        var endpoint = request.Target.BaseUrl.TrimEnd('/') + "/audio/speech";
         var format = string.IsNullOrWhiteSpace(request.ResponseFormat) ? "mp3" : request.ResponseFormat.Trim().ToLowerInvariant();
+        if (!VoiceSettings.SupportedSpeechFormats.Contains(format))
+            throw new VoiceClientException($"Unsupported speech response format '{format}'.");
+
+        var maxBytes = request.MaxAudioBytes > 0 ? request.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes;
 
         var payload = new SpeechPayload(
             request.Model,
@@ -74,8 +76,8 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         ApplyAuth(message, request.Target.ApiKey);
 
         using var response = await SendAsync(message, "Speech synthesis", ct);
-        var bytes = await response.Content.ReadAsByteArrayAsync(ct);
-        var contentType = MapAudioContentType(format, response.Content.Headers.ContentType?.MediaType);
+        var bytes = await ReadBoundedBytesAsync(response.Content, maxBytes, "Speech synthesis", ct);
+        var contentType = MapAudioContentType(format);
         return new VoiceSpeechResult(bytes, contentType);
     }
 
@@ -90,9 +92,14 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         {
             throw;
         }
-        catch (Exception ex)
+        catch (OperationCanceledException)
         {
-            throw new VoiceClientException($"{operation} request failed: {ex.Message}", null, ex);
+            throw new VoiceClientException($"{operation} request timed out.");
+        }
+        catch (Exception)
+        {
+            // Never include raw exception details or request URIs/keys in member-facing errors.
+            throw new VoiceClientException($"{operation} request could not reach the provider.");
         }
 
         if (!response.IsSuccessStatusCode)
@@ -103,6 +110,51 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         }
 
         return response;
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, long maxBytes, string operation, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength is { } len && len > maxBytes)
+            throw new VoiceClientException($"{operation} response exceeded maximum allowed size of {maxBytes} bytes.");
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var ms = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        long total = 0;
+        int read;
+        while ((read = await stream.ReadAsync(buffer, ct)) > 0)
+        {
+            total += read;
+            if (total > maxBytes)
+                throw new VoiceClientException($"{operation} response exceeded maximum allowed size of {maxBytes} bytes.");
+            ms.Write(buffer, 0, read);
+        }
+
+        return ms.ToArray();
+    }
+
+    private static string ValidateBaseUrl(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl))
+            throw new VoiceClientException("Voice provider base URL is not configured.");
+
+        var trimmed = baseUrl.Trim();
+        if (trimmed.IndexOfAny(['@', '?', '#']) >= 0
+            || !Uri.TryCreate(trimmed, UriKind.Absolute, out var uri)
+            || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            throw new VoiceClientException("Voice provider base URL is invalid.");
+        }
+
+        return trimmed.TrimEnd('/');
+    }
+
+    private static string SanitizeFileName(string? rawName)
+    {
+        var name = string.IsNullOrWhiteSpace(rawName) ? "audio.webm" : Path.GetFileName(rawName);
+        var clean = new string(name.Where(c => c >= ' ' && c != '"' && c != '\\').ToArray()).Trim();
+        return string.IsNullOrEmpty(clean) ? "audio.webm" : clean;
     }
 
     private static void ApplyAuth(HttpRequestMessage message, string? apiKey)
@@ -134,7 +186,7 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         return rawBody.Trim();
     }
 
-    private static string MapAudioContentType(string format, string? responseMediaType) => format switch
+    private static string MapAudioContentType(string format) => format switch
     {
         "mp3" => "audio/mpeg",
         "opus" => "audio/opus",
@@ -142,7 +194,7 @@ public sealed class OpenAiVoiceClient(HttpClient http) : IVoiceClient
         "flac" => "audio/flac",
         "wav" => "audio/wav",
         "pcm" => "audio/pcm",
-        _ => string.IsNullOrWhiteSpace(responseMediaType) ? "application/octet-stream" : responseMediaType
+        _ => "audio/mpeg"
     };
 
     private sealed record SpeechPayload(

@@ -41,7 +41,7 @@ describe('Voice UI', () => {
           updatedAt: null,
         },
       },
-      'GET /api/admin/providers': {
+      'GET /api/admin/provider-settings': {
         status: 200,
         body: [
           { name: 'openai', kind: 'openai-compatible', baseUrl: 'https://api.openai.com/v1', source: 'stored', keySet: true, keyLast4: '1234', keyUnreadable: false },

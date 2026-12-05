@@ -99,20 +99,34 @@ onBeforeUnmount(() => {
 })
 
 const recording = ref(false)
+const startingRecording = ref(false)
 const transcribing = ref(false)
 let mediaRecorder: MediaRecorder | null = null
 let mediaStream: MediaStream | null = null
 let recordedChunks: BlobPart[] = []
 
+function extensionForMime(mimeType: string): string {
+  const lower = mimeType.toLowerCase()
+  if (lower.includes('mp4') || lower.includes('m4a')) return 'm4a'
+  if (lower.includes('ogg')) return 'ogg'
+  if (lower.includes('wav')) return 'wav'
+  return 'webm'
+}
+
 function stopMediaStream() {
-  if (mediaRecorder && mediaRecorder.state !== 'inactive') {
-    try {
-      mediaRecorder.stop()
-    } catch {
-      // already stopped
+  if (mediaRecorder) {
+    mediaRecorder.ondataavailable = null
+    mediaRecorder.onstop = null
+    if (mediaRecorder.state !== 'inactive') {
+      try {
+        mediaRecorder.stop()
+      } catch {
+        // already stopped
+      }
     }
   }
   mediaRecorder = null
+  recordedChunks = []
   if (mediaStream) {
     for (const track of mediaStream.getTracks()) track.stop()
     mediaStream = null
@@ -120,7 +134,7 @@ function stopMediaStream() {
 }
 
 async function toggleRecording() {
-  if (props.disabled || transcribing.value) return
+  if (props.disabled || transcribing.value || startingRecording.value) return
 
   if (recording.value) {
     recording.value = false
@@ -135,6 +149,7 @@ async function toggleRecording() {
     return
   }
 
+  startingRecording.value = true
   try {
     mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true })
     recordedChunks = []
@@ -155,7 +170,8 @@ async function toggleRecording() {
 
       transcribing.value = true
       try {
-        const res = await transcribeAudio(blob, 'recording.webm')
+        const ext = extensionForMime(mimeType)
+        const res = await transcribeAudio(blob, `recording.${ext}`)
         const spoken = res.text.trim()
         if (spoken) {
           text.value = text.value.trim() ? `${text.value.trimEnd()} ${spoken}` : spoken
@@ -172,6 +188,8 @@ async function toggleRecording() {
     stopMediaStream()
     recording.value = false
     toast.error('Microphone access was denied or unavailable.')
+  } finally {
+    startingRecording.value = false
   }
 }
 

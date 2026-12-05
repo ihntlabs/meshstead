@@ -116,6 +116,64 @@ public class OpenAiVoiceClientTests
         ex.Message.ShouldNotContain(secretKey);
     }
 
+    [Fact]
+    public async Task SpeakAsync_rejects_oversized_response_exceeding_MaxAudioBytes()
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new ByteArrayContent(new byte[2048]),
+        }));
+
+        using var http = new HttpClient(handler);
+        var client = new OpenAiVoiceClient(http);
+
+        var ex = await Should.ThrowAsync<VoiceClientException>(() =>
+            client.SpeakAsync(
+                new VoiceSpeechRequest(
+                    new VoiceProviderTarget("https://api.example.test/v1", "sk-test"),
+                    "hi",
+                    "tts-1",
+                    "alloy",
+                    MaxAudioBytes: 1024),
+                CancellationToken.None));
+
+        ex.Message.ShouldContain("exceeded maximum allowed size");
+    }
+
+    [Theory]
+    [InlineData("ftp://api.example.test/v1")]
+    [InlineData("https://user:pass@api.example.test/v1")]
+    [InlineData("https://api.example.test/v1?foo=bar")]
+    public async Task Invalid_BaseUrl_is_rejected_with_VoiceClientException(string badUrl)
+    {
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
+        using var http = new HttpClient(handler);
+        var client = new OpenAiVoiceClient(http);
+
+        await Should.ThrowAsync<VoiceClientException>(() =>
+            client.SpeakAsync(
+                new VoiceSpeechRequest(new VoiceProviderTarget(badUrl, "sk-test"), "hi", "tts-1", "alloy"),
+                CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Network_exception_does_not_leak_raw_exception_details_or_api_key()
+    {
+        const string secretKey = "sk-network-secret-key-9999";
+        var handler = new StubHandler((_, _) => throw new HttpRequestException($"Internal host 10.99.88.77 failed with {secretKey}"));
+
+        using var http = new HttpClient(handler);
+        var client = new OpenAiVoiceClient(http);
+
+        var ex = await Should.ThrowAsync<VoiceClientException>(() =>
+            client.SpeakAsync(
+                new VoiceSpeechRequest(new VoiceProviderTarget("https://api.example.test/v1", secretKey), "hi", "tts-1", "alloy"),
+                CancellationToken.None));
+
+        ex.Message.ShouldNotContain("10.99.88.77");
+        ex.Message.ShouldNotContain(secretKey);
+    }
+
     private sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> fn) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>

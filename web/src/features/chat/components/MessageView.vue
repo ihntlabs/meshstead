@@ -74,8 +74,14 @@ const ttsLoading = ref(false)
 const ttsPlaying = ref(false)
 let activeAudio: HTMLAudioElement | null = null
 let activeAudioUrl: string | null = null
+let ttsAbort: AbortController | null = null
+let unmounted = false
 
 function stopPlayback() {
+  if (ttsAbort) {
+    ttsAbort.abort()
+    ttsAbort = null
+  }
   if (activeAudio) {
     activeAudio.pause()
     activeAudio.src = ''
@@ -96,8 +102,11 @@ async function toggleListen() {
   }
 
   ttsLoading.value = true
+  const abort = new AbortController()
+  ttsAbort = abort
   try {
-    const blob = await synthesizeSpeech(props.message.text)
+    const blob = await synthesizeSpeech(props.message.text, abort.signal)
+    if (unmounted || abort.signal.aborted) return
     const url = URL.createObjectURL(blob)
     activeAudioUrl = url
     const audio = new Audio(url)
@@ -110,14 +119,17 @@ async function toggleListen() {
     ttsPlaying.value = true
     await audio.play()
   } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return
     stopPlayback()
     toast.error(err instanceof ApiError ? err.message : 'Could not synthesize speech.')
   } finally {
+    if (ttsAbort === abort) ttsAbort = null
     ttsLoading.value = false
   }
 }
 
 onBeforeUnmount(() => {
+  unmounted = true
   stopPlayback()
 })
 </script>
@@ -199,7 +211,7 @@ onBeforeUnmount(() => {
         v-html="html"
       />
       <p v-if="message.fallback" data-fallback class="px-1 text-xs text-muted-foreground">{{ message.fallback }}</p>
-      <div v-if="canShare || canListen" class="flex items-center gap-1 px-1 opacity-0 transition-opacity group-hover/message:opacity-100 focus-within:opacity-100">
+      <div v-if="canShare || canListen" :class="cn('flex items-center gap-1 px-1 transition-opacity', (ttsPlaying || ttsLoading) ? 'opacity-100' : 'opacity-0 group-hover/message:opacity-100 focus-within:opacity-100')">
         <Button v-if="canListen" type="button" variant="ghost" size="sm" data-listen-message class="h-6 px-2 text-xs text-muted-foreground" :disabled="ttsLoading" @click="toggleListen">
           <Spinner v-if="ttsLoading" class="size-3" />
           <Square v-else-if="ttsPlaying" class="size-3 fill-current" />

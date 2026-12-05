@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
+import { useChat } from '@/features/chat/store'
 import { getAdminVoice, saveAdminVoice, type PutVoicePayload } from '@/features/voice/voiceApi'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -56,6 +57,11 @@ const save = useMutation({
       queryClient.invalidateQueries({ queryKey: keys.voice.admin() }),
       queryClient.invalidateQueries({ queryKey: keys.voice.status() }),
     ])
+    try {
+      void useChat().loadVoiceStatus(true)
+    } catch {
+      // Pinia may not be installed in isolated component tests.
+    }
     toast.success('Voice settings saved')
   },
   onError: (err) => {

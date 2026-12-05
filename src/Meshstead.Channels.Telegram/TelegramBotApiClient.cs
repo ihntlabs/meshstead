@@ -342,11 +342,26 @@ public sealed partial class TelegramBotApiClient(Func<HttpClient> clientFactory)
 
             var envelope = await TryReadEnvelope<TelegramFileInfo>(infoResp, ct);
             var filePath = envelope?.Result?.FilePath;
-            if (envelope is not { Ok: true } || string.IsNullOrWhiteSpace(filePath))
+            if (envelope is not { Ok: true }
+                || string.IsNullOrWhiteSpace(filePath)
+                || filePath.Contains("..", StringComparison.Ordinal)
+                || filePath.IndexOfAny(['\\', '?', '#']) >= 0
+                || filePath.Any(char.IsControl))
+            {
                 return null;
+            }
 
-            var downloadUri = $"https://api.telegram.org/file/bot{token}/{filePath.TrimStart('/')}";
-            using var fileResp = await client.GetAsync(downloadUri, HttpCompletionOption.ResponseHeadersRead, ct);
+            var normalizedPath = filePath.TrimStart('/');
+            var downloadUri = $"https://api.telegram.org/file/bot{token}/{normalizedPath}";
+            if (!Uri.TryCreate(downloadUri, UriKind.Absolute, out var parsedUri)
+                || parsedUri.Scheme != Uri.UriSchemeHttps
+                || !parsedUri.Host.Equals("api.telegram.org", StringComparison.OrdinalIgnoreCase)
+                || !parsedUri.AbsolutePath.StartsWith($"/file/bot{token}/", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
+            using var fileResp = await client.GetAsync(parsedUri, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!fileResp.IsSuccessStatusCode)
                 return null;
 
