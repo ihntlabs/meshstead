@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { KeyRound } from '@lucide/vue'
-import { ref } from 'vue'
+import { KeyRound, ShieldCheck } from '@lucide/vue'
+import { onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Alert, AlertDescription } from '@/shared/ui/alert'
 import AuthLayout from '@/shared/ui/AuthLayout.vue'
@@ -9,16 +9,36 @@ import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Spinner } from '@/shared/ui/spinner'
 import { signInWithPasskey, signInWithPassword } from '../api'
+import { getOidcStatus, type OidcPublicStatus } from '../oidcApi'
 import { passkeyErrorMessage, problemMessage } from '../messages'
 import { useSession } from '../store'
 
 const route = useRoute()
 const router = useRouter()
 const session = useSession()
-const busy = ref<'passkey' | 'password' | null>(null)
+const busy = ref<'passkey' | 'password' | 'oidc' | null>(null)
 const error = ref('')
 const name = ref('')
 const password = ref('')
+const oidcStatus = ref<OidcPublicStatus | null>(null)
+
+onMounted(() => {
+  void getOidcStatus()
+    .then((s) => {
+      oidcStatus.value = s
+    })
+    .catch(() => {})
+})
+
+function safeNext(): string {
+  return typeof route.query.next === 'string' && route.query.next.startsWith('/') ? route.query.next : '/'
+}
+
+function withOidc() {
+  busy.value = 'oidc'
+  const next = safeNext()
+  window.location.assign(`/api/auth/oidc/start?returnUrl=${encodeURIComponent(next)}`)
+}
 
 async function run(way: 'passkey' | 'password', step: () => Promise<void>, message: (e: unknown) => string) {
   busy.value = way
@@ -54,6 +74,13 @@ async function withPassword() {
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <!-- One entry per way in; a later single sign-on button joins this list. -->
       <ul class="flex flex-col gap-6" aria-label="Ways to sign in">
+        <li v-if="oidcStatus?.enabled" class="flex flex-col">
+          <Button type="button" size="lg" variant="secondary" data-way="oidc" :disabled="busy !== null" @click="withOidc">
+            <Spinner v-if="busy === 'oidc'" data-icon="inline-start" />
+            <ShieldCheck v-else data-icon="inline-start" />
+            Sign in with {{ oidcStatus.displayName || 'Single sign-on' }}
+          </Button>
+        </li>
         <li class="flex flex-col">
           <Button type="button" size="lg" :disabled="busy !== null" @click="withPasskey">
             <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />

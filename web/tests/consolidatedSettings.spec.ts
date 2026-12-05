@@ -153,7 +153,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/people': { status: 200, body: [] },
       'GET /api/admin/rooms': { status: 200, body: [] },
     })
-    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['People', 'Shared rooms'])
+    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['People', 'Shared rooms', 'Single sign-on'])
     expect(people.wrapper.text()).toContain('New shared room')
 
     const agents = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=usage', 'Admin', {

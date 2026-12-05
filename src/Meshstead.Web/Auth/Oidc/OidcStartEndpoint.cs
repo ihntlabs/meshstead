@@ -1,0 +1,69 @@
+using Marten;
+using Meshstead.Auth;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine.Http;
+using Wolverine.Persistence;
+
+namespace Meshstead.Web.Auth.Oidc;
+
+public static class OidcStartEndpoint
+{
+    public const string InvalidReturnUrlTitle = "Return URL must be a local relative path.";
+    public const string NotConfiguredTitle = "Single sign-on is not enabled for this organization.";
+
+    public static async Task<OidcProviderConfig?> LoadAsync(IQuerySession session, CancellationToken ct)
+    {
+        var (_, config) = await OidcHelpers.LoadOrgConfigAsync(session, ct);
+        return config;
+    }
+
+    public static ProblemDetails Validate(string? returnUrl, [NotBody] OidcProviderConfig? config)
+    {
+        if (!string.IsNullOrEmpty(returnUrl) && !OidcHelpers.IsSafeLocalReturnUrl(returnUrl))
+            return Refusals.BadRequest(InvalidReturnUrlTitle);
+
+        if (config is null || !config.Enabled || string.IsNullOrWhiteSpace(config.IssuerUrl) || string.IsNullOrWhiteSpace(config.ClientId))
+            return new ProblemDetails { Status = StatusCodes.Status404NotFound, Title = NotConfiguredTitle };
+
+        return WolverineContinue.NoProblems;
+    }
+
+    [AllowAnonymous]
+    [WolverineGet("/api/auth/oidc/start")]
+    public static async Task<(IResult, Insert<OidcFlowState>)> Get(
+        string? returnUrl,
+        [NotBody] OidcProviderConfig? config,
+        OidcClient oidcClient,
+        PublicUrl publicUrl,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var safeReturn = string.IsNullOrEmpty(returnUrl) ? "/" : returnUrl;
+        var state = PkceHelper.GenerateToken();
+        var nonce = PkceHelper.GenerateToken();
+        var codeVerifier = PkceHelper.GenerateCodeVerifier();
+
+        var discovery = await oidcClient.DiscoverAsync(config!.IssuerUrl, forceRefresh: false, ct);
+        var authorizeUrl = OidcClient.BuildAuthorizationUrl(
+            discovery,
+            config.ClientId,
+            OidcHelpers.CallbackUrl(publicUrl),
+            config.Scopes,
+            state,
+            nonce,
+            codeVerifier);
+
+        var flow = new OidcFlowState
+        {
+            Id = state,
+            OrgId = config.OrgId,
+            Nonce = nonce,
+            CodeVerifier = codeVerifier,
+            ReturnUrl = safeReturn,
+            ExpiresAt = clock.GetUtcNow() + OidcHelpers.FlowStateTtl,
+        };
+
+        return (Results.Redirect(authorizeUrl), Storage.Insert(flow));
+    }
+}

@@ -3,12 +3,14 @@ import { nouns } from '@/shared/nouns'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
 import AdminPage from '../components/AdminPage.vue'
+import SsoAdminTab from '../components/SsoAdminTab.vue'
 import PeoplePage from './PeoplePage.vue'
 import RoomsAdminPage from './RoomsAdminPage.vue'
 
 const tabs: PageTab[] = [
   { id: 'people', label: 'People' },
   { id: 'rooms', label: 'Shared rooms' },
+  { id: 'sso', label: 'Single sign-on' },
 ]
 
 const activeTab = useQueryTab(tabs)
@@ -21,6 +23,7 @@ const activeTab = useQueryTab(tabs)
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="People & Rooms sections" />
     <RoomsAdminPage v-if="activeTab === 'rooms'" />
+    <SsoAdminTab v-else-if="activeTab === 'sso'" />
     <PeoplePage v-else />
   </AdminPage>
 </template>
