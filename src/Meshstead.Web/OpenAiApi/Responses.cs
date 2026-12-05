@@ -4,10 +4,8 @@ using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Addressing;
 using Meshstead.Orgs;
-using Meshstead.Rooms;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Http;
-using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.OpenAiApi;
@@ -58,11 +56,29 @@ public sealed record ResponseCompletedEvent(
 
 public static class ResponsesEndpoint
 {
-    private const string ResponseIdPrefix = "resp_";
+    public static Task<(IResult, OpenAiTurnTarget?)> LoadAsync(
+        ResponsesRequest req,
+        [NotBody] Person caller,
+        HttpContext httpContext,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
+        return OpenAiTurnBridge.LoadTargetAsync(
+            session, caller, req.Model, defaultAgent, sessionKey: null, previousResponseId: req.PreviousResponseId, ct);
+    }
+
+    public static (IResult, ValidatedPrompt?) Validate(ResponsesRequest req, [NotBody] OpenAiTurnTarget target)
+    {
+        var prompt = OpenAiInputFormat.BuildResponsesPrompt(req.Input, req.Instructions, target.IsNewThread);
+        return OpenAiTurnBridge.ValidatePrompt(prompt, "input must not be empty.");
+    }
 
     [WolverinePost("/v1/responses")]
     public static async Task<IResult> Post(
         ResponsesRequest req,
+        [NotBody] OpenAiTurnTarget target,
+        [NotBody] ValidatedPrompt prompt,
         [NotBody] Person caller,
         HttpContext httpContext,
         IDocumentStore store,
@@ -73,42 +89,14 @@ public static class ResponsesEndpoint
         EngagementSettings engagement,
         CancellationToken ct)
     {
-        var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
-        await using var session = store.LightweightSession();
-
-        var agent = await OpenAiTurnBridge.ResolveAgentAsync(session, caller, req.Model, defaultAgent, ct);
-        if (agent is null)
-            return OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Model '{req.Model}' not found.", code: "model_not_found");
-
-        Guid? existingThreadId = null;
-        if (!string.IsNullOrWhiteSpace(req.PreviousResponseId))
-        {
-            if (!TryParseResponseTurnId(req.PreviousResponseId, out var prevTurnId))
-                return OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{req.PreviousResponseId}' not found.");
-
-            var prevTurn = await session.LoadAsync<TurnRecord>(prevTurnId, ct);
-            if (prevTurn is null)
-                return OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{req.PreviousResponseId}' not found.");
-
-            existingThreadId = prevTurn.ThreadId;
-        }
-
-        var room = await OpenAiTurnBridge.EnsurePrivateRoomAsync(session, caller, agent, ct);
-        var (threadId, isNewThread, notFound) = await OpenAiTurnBridge.ResolveOrCreateThreadAsync(
-            session, caller, room, sessionKey: null, existingThreadId: existingThreadId, title: null, ct);
-
-        if (notFound)
-            return OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{req.PreviousResponseId}' not found.");
-
-        var prompt = OpenAiInputFormat.BuildResponsesPrompt(req.Input, req.Instructions, isNewThread);
-        if (string.IsNullOrWhiteSpace(prompt))
-            return OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, "input must not be empty.");
-
         var (turnId, sub) = await OpenAiTurnBridge.DispatchTurnAsync(
-            session, scopes, tap, room, threadId, caller, agent, prompt, snapshots, clock, engagement, ct);
+            store, scopes, tap, target, caller, prompt.Text, snapshots, clock, engagement, ct);
+
+        if (sub is null)
+            return OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, "No turn was queued for this message.", "server_error");
 
         using var _ = sub;
-        var responseId = $"{ResponseIdPrefix}{turnId:N}";
+        var responseId = $"resp_{turnId:N}";
         var itemId = $"msg_{turnId:N}";
         var createdAt = clock.GetUtcNow().ToUnixTimeSeconds();
 
@@ -123,7 +111,7 @@ public static class ResponsesEndpoint
                 "response.created",
                 new ResponseCreatedEvent(
                     "response.created",
-                    new ResponseObject(responseId, "response", createdAt, "in_progress", agent.Id, [], "", req.PreviousResponseId)),
+                    new ResponseObject(responseId, "response", createdAt, "in_progress", target.Agent.Id, [], "", req.PreviousResponseId)),
                 ct);
 
             var sb = new System.Text.StringBuilder();
@@ -147,7 +135,7 @@ public static class ResponsesEndpoint
                         break;
 
                     case OpenAiStreamEvent.Completed c:
-                        var finalText = sb.Length > 0 ? sb.ToString() : (c.FinalText ?? "");
+                        var finalText = !string.IsNullOrEmpty(c.FinalText) ? c.FinalText : sb.ToString();
                         if (!streamedAnyDelta && !string.IsNullOrEmpty(finalText))
                         {
                             await OpenAiInputFormat.WriteSseEventAsync(
@@ -157,7 +145,7 @@ public static class ResponsesEndpoint
                                 ct);
                         }
 
-                        var completedObj = BuildCompletedResponse(responseId, itemId, createdAt, agent.Id, finalText, req.PreviousResponseId);
+                        var completedObj = BuildCompletedResponse(responseId, itemId, createdAt, target.Agent.Id, finalText, req.PreviousResponseId);
                         await OpenAiInputFormat.WriteSseEventAsync(
                             httpContext.Response,
                             "response.completed",
@@ -183,7 +171,7 @@ public static class ResponsesEndpoint
             return OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, errorMessage ?? "Agent turn failed.", "server_error");
 
         return TypedResults.Json(
-            BuildCompletedResponse(responseId, itemId, createdAt, agent.Id, text, req.PreviousResponseId),
+            BuildCompletedResponse(responseId, itemId, createdAt, target.Agent.Id, text, req.PreviousResponseId),
             OpenAiInputFormat.JsonOptions);
     }
 
@@ -210,14 +198,4 @@ public static class ResponsesEndpoint
             ],
             text,
             previousResponseId);
-
-    private static bool TryParseResponseTurnId(string raw, out Guid turnId)
-    {
-        turnId = Guid.Empty;
-        var trimmed = raw.Trim();
-        if (!trimmed.StartsWith(ResponseIdPrefix, StringComparison.Ordinal))
-            return false;
-
-        return Guid.TryParseExact(trimmed[ResponseIdPrefix.Length..], "N", out turnId);
-    }
 }

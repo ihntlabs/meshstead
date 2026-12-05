@@ -7,18 +7,195 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
 using Meshstead.Web.Chat;
-using Wolverine;
+using Microsoft.AspNetCore.Http;
+using Wolverine.Http;
+using Wolverine.Marten;
 
 namespace Meshstead.Web.OpenAiApi;
 
+public sealed record OpenAiTurnTarget(
+    AgentDefinition Agent,
+    Room? ExistingRoom,
+    Guid ThreadId,
+    bool IsNewThread);
+
+public sealed record ValidatedPrompt(string Text);
+
 /// <summary>
-/// Shared bridge for OpenAI-compatible endpoints: resolves the target agent, ensures the caller's
-/// private room and conversation thread exist, posts via <see cref="ThreadPosting.PostWithAttachmentsAsync"/>,
-/// dispatches the resulting cascade, and returns a live <see cref="OpenAiTurnTap.TurnSubscription"/>.
+/// Shared bridge for OpenAI-compatible endpoints: performs read-only target resolution in A-Frame
+/// <c>LoadAsync</c>, then commits room creation, thread start/post, and <see cref="IMartenOutbox"/>
+/// cascade in a single atomic Marten transaction.
 /// </summary>
 public static class OpenAiTurnBridge
 {
-    public static async Task<AgentDefinition?> ResolveAgentAsync(
+    private const string ResponseIdPrefix = "resp_";
+
+    public static async Task<(IResult, OpenAiTurnTarget?)> LoadTargetAsync(
+        IQuerySession session,
+        Person caller,
+        string? model,
+        string? defaultAgentId,
+        string? sessionKey,
+        string? previousResponseId,
+        CancellationToken ct)
+    {
+        var agent = await ResolveAgentAsync(session, caller, model, defaultAgentId, ct);
+        if (agent is null)
+            return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Model '{model}' not found.", code: "model_not_found"), null);
+
+        var privateRoomId = Room.PrivateRoomId(new PersonId(caller.Id), new AgentId(agent.Id));
+        var existingRoom = await session.LoadAsync<Room>(privateRoomId, ct);
+
+        if (!string.IsNullOrWhiteSpace(previousResponseId))
+        {
+            if (!TryParseResponseTurnId(previousResponseId, out var prevTurnId))
+                return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
+
+            var prevTurn = await session.LoadAsync<TurnRecord>(prevTurnId, ct);
+            if (prevTurn is null || existingRoom is null)
+                return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
+
+            var thread = await session.Events.AggregateStreamAsync<ConversationThread>(prevTurn.ThreadId, token: ct);
+            if (thread is null || thread.Closed || thread.RoomId != existingRoom.Id)
+                return (OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Previous response '{previousResponseId}' not found."), null);
+
+            return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, prevTurn.ThreadId, IsNewThread: false));
+        }
+
+        if (!string.IsNullOrWhiteSpace(sessionKey))
+        {
+            var derivedId = DeriveSessionThreadId(caller.Id, privateRoomId, sessionKey.Trim());
+            var thread = await session.Events.AggregateStreamAsync<ConversationThread>(derivedId, token: ct);
+            if (thread is { Closed: false })
+                return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, derivedId, IsNewThread: false));
+
+            var threadId = thread is null ? derivedId : Guid.NewGuid();
+            return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, threadId, IsNewThread: true));
+        }
+
+        return (WolverineContinue.Result(), new OpenAiTurnTarget(agent, existingRoom, Guid.NewGuid(), IsNewThread: true));
+    }
+
+    public static (IResult, ValidatedPrompt?) ValidatePrompt(string? prompt, string emptyMessage)
+    {
+        if (string.IsNullOrWhiteSpace(prompt))
+            return (OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, emptyMessage), null);
+
+        if (prompt.Length > Chat.Messages.MaxLength)
+            return (OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, Chat.PostMessageEndpoint.TextTitle), null);
+
+        return (WolverineContinue.Result(), new ValidatedPrompt(prompt));
+    }
+
+    public static async Task<(Guid TurnId, OpenAiTurnTap.TurnSubscription? Subscription)> DispatchTurnAsync(
+        IDocumentStore store,
+        IServiceScopeFactory scopes,
+        OpenAiTurnTap tap,
+        OpenAiTurnTarget target,
+        Person caller,
+        string promptText,
+        IOrgSnapshotSource snapshots,
+        TimeProvider clock,
+        EngagementSettings engagement,
+        CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var outbox = scope.ServiceProvider.GetRequiredService<IMartenOutbox>();
+        await using var session = store.LightweightSession();
+        outbox.Enroll(session);
+
+        var room = target.ExistingRoom;
+        if (room is null)
+        {
+            room = new Room
+            {
+                Id = Room.PrivateRoomId(new PersonId(caller.Id), new AgentId(target.Agent.Id)),
+                OrgId = caller.OrgId,
+                Kind = RoomKind.Private,
+                Name = target.Agent.DisplayName,
+                People = [caller.Id],
+                Agents = [target.Agent.Id],
+            };
+            session.Store(room);
+        }
+
+        OpenAiTurnTap.TurnSubscription? subscription = null;
+        try
+        {
+            Guid turnId;
+            if (target.IsNewThread)
+            {
+                var now = clock.GetUtcNow();
+                var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+                var started = new ThreadStarted(target.ThreadId, room.Id, room.OrgId, "API session", caller.Id);
+                var events = new List<object> { started };
+                var (messageId, cascade, queuedTurns) = ThreadPosting.AppendPost(
+                    events, thread: null, target.ThreadId, room, caller, promptText, names, now, engagement);
+
+                if (queuedTurns == 0)
+                    return (Guid.Empty, null);
+
+                turnId = TurnIds.ForTrigger(messageId, target.Agent.Id).Value;
+                subscription = tap.Subscribe(turnId);
+
+                session.Events.StartStream<ConversationThread>(target.ThreadId, events.ToArray());
+                foreach (var msg in cascade)
+                    await outbox.PublishAsync(msg);
+            }
+            else
+            {
+                var postResult = await ThreadPosting.PostWithAttachmentsAsync(
+                    session, room, target.ThreadId, caller, promptText,
+                    attachmentIds: null, snapshots, clock, engagement, ct);
+
+                if (postResult.Status != ThreadPostStatus.Posted || postResult.MessageId is null || postResult.QueuedTurns == 0)
+                    return (Guid.Empty, null);
+
+                turnId = TurnIds.ForTrigger(postResult.MessageId.Value, target.Agent.Id).Value;
+                subscription = tap.Subscribe(turnId);
+
+                foreach (var msg in postResult.Cascade)
+                    await outbox.PublishAsync(msg);
+            }
+
+            await session.SaveChangesAsync(ct);
+            return (turnId, subscription);
+        }
+        catch
+        {
+            subscription?.Dispose();
+            throw;
+        }
+    }
+
+    public static async Task<(bool Ok, string Text, string? ErrorMessage)> CollectTurnAsync(
+        OpenAiTurnTap.TurnSubscription subscription,
+        CancellationToken ct)
+    {
+        var sb = new StringBuilder();
+        await foreach (var evt in subscription.Reader.ReadAllAsync(ct))
+        {
+            switch (evt)
+            {
+                case OpenAiStreamEvent.Delta d:
+                    sb.Append(d.Text);
+                    break;
+                case OpenAiStreamEvent.Reset:
+                    sb.Clear();
+                    break;
+                case OpenAiStreamEvent.Completed c:
+                    var text = !string.IsNullOrEmpty(c.FinalText) ? c.FinalText : sb.ToString();
+                    return (true, text, null);
+                case OpenAiStreamEvent.Failed f:
+                    return (false, "", f.UserMessage);
+            }
+        }
+
+        var fallback = !string.IsNullOrEmpty(subscription.FinalText) ? subscription.FinalText : sb.ToString();
+        return (true, fallback, null);
+    }
+
+    private static async Task<AgentDefinition?> ResolveAgentAsync(
         IQuerySession session,
         Person caller,
         string? model,
@@ -41,147 +218,14 @@ public static class OpenAiTurnBridge
             .FirstOrDefaultAsync(ct);
     }
 
-    public static async Task<Room> EnsurePrivateRoomAsync(
-        IDocumentSession session,
-        Person caller,
-        AgentDefinition agent,
-        CancellationToken ct)
+    private static bool TryParseResponseTurnId(string raw, out Guid turnId)
     {
-        var roomId = Room.PrivateRoomId(new PersonId(caller.Id), new AgentId(agent.Id));
-        var existing = await session.LoadAsync<Room>(roomId, ct);
-        if (existing is not null)
-            return existing;
+        turnId = Guid.Empty;
+        var trimmed = raw.Trim();
+        if (!trimmed.StartsWith(ResponseIdPrefix, StringComparison.Ordinal))
+            return false;
 
-        var room = new Room
-        {
-            Id = roomId,
-            OrgId = caller.OrgId,
-            Kind = RoomKind.Private,
-            Name = agent.DisplayName,
-            People = [caller.Id],
-            Agents = [agent.Id],
-        };
-        session.Store(room);
-        await session.SaveChangesAsync(ct);
-        return room;
-    }
-
-    public static async Task<(Guid ThreadId, bool IsNew, bool NotFound)> ResolveOrCreateThreadAsync(
-        IDocumentSession session,
-        Person caller,
-        Room room,
-        string? sessionKey,
-        Guid? existingThreadId,
-        string? title,
-        CancellationToken ct)
-    {
-        if (existingThreadId is { } tid)
-        {
-            var stream = await session.Events.FetchForWriting<ConversationThread>(tid, ct);
-            if (stream.Aggregate is not { Closed: false } thread || thread.RoomId != room.Id)
-                return (Guid.Empty, false, true);
-
-            return (tid, false, false);
-        }
-
-        if (!string.IsNullOrWhiteSpace(sessionKey))
-        {
-            var derivedId = DeriveSessionThreadId(caller.Id, room.Id, sessionKey.Trim());
-            var stream = await session.Events.FetchForWriting<ConversationThread>(derivedId, ct);
-            if (stream.Aggregate is { Closed: false })
-                return (derivedId, false, false);
-
-            if (stream.Aggregate is null)
-            {
-                session.Events.StartStream<ConversationThread>(
-                    derivedId,
-                    new ThreadStarted(derivedId, room.Id, room.OrgId, NormalizeTitle(title), caller.Id));
-                await session.SaveChangesAsync(ct);
-                return (derivedId, true, false);
-            }
-        }
-
-        var freshId = Guid.NewGuid();
-        session.Events.StartStream<ConversationThread>(
-            freshId,
-            new ThreadStarted(freshId, room.Id, room.OrgId, NormalizeTitle(title), caller.Id));
-        await session.SaveChangesAsync(ct);
-        return (freshId, true, false);
-    }
-
-    public static async Task<(Guid TurnId, OpenAiTurnTap.TurnSubscription Subscription)> DispatchTurnAsync(
-        IDocumentSession session,
-        IServiceScopeFactory scopes,
-        OpenAiTurnTap tap,
-        Room room,
-        Guid threadId,
-        Person caller,
-        AgentDefinition agent,
-        string promptText,
-        IOrgSnapshotSource snapshots,
-        TimeProvider clock,
-        EngagementSettings engagement,
-        CancellationToken ct)
-    {
-        var result = await ThreadPosting.PostWithAttachmentsAsync(
-            session, room, threadId, caller, promptText,
-            attachmentIds: null, snapshots, clock, engagement, ct);
-
-        if (result.Status != ThreadPostStatus.Posted || result.MessageId is null)
-            throw new InvalidOperationException($"Failed to post message to thread {threadId}: {result.Status}");
-
-        var turnId = TurnIds.ForTrigger(result.MessageId.Value, agent.Id).Value;
-        var subscription = tap.Subscribe(turnId, threadId, agent.Id);
-
-        try
-        {
-            await session.SaveChangesAsync(ct);
-            await using var busScope = scopes.CreateAsyncScope();
-            var bus = busScope.ServiceProvider.GetRequiredService<IMessageBus>();
-            foreach (var msg in result.Cascade)
-                await bus.PublishAsync(msg);
-        }
-        catch
-        {
-            subscription.Dispose();
-            throw;
-        }
-
-        return (turnId, subscription);
-    }
-
-    public static async Task<(bool Ok, string Text, string? ErrorMessage)> CollectTurnAsync(
-        OpenAiTurnTap.TurnSubscription subscription,
-        CancellationToken ct)
-    {
-        var sb = new StringBuilder();
-        await foreach (var evt in subscription.Reader.ReadAllAsync(ct))
-        {
-            switch (evt)
-            {
-                case OpenAiStreamEvent.Delta d:
-                    sb.Append(d.Text);
-                    break;
-                case OpenAiStreamEvent.Reset:
-                    sb.Clear();
-                    break;
-                case OpenAiStreamEvent.Completed c:
-                    var text = sb.Length > 0 ? sb.ToString() : (c.FinalText ?? "");
-                    return (true, text, null);
-                case OpenAiStreamEvent.Failed f:
-                    return (false, "", f.UserMessage);
-            }
-        }
-
-        return (true, sb.Length > 0 ? sb.ToString() : (subscription.FinalText ?? ""), null);
-    }
-
-    private static string NormalizeTitle(string? title)
-    {
-        if (string.IsNullOrWhiteSpace(title))
-            return "API session";
-        var trimmed = title.Trim();
-        return trimmed.Length <= Chat.Messages.MaxTitleLength ? trimmed : trimmed[..Chat.Messages.MaxTitleLength];
+        return Guid.TryParseExact(trimmed[ResponseIdPrefix.Length..], "N", out turnId);
     }
 
     private static Guid DeriveSessionThreadId(Guid personId, Guid roomId, string sessionKey)

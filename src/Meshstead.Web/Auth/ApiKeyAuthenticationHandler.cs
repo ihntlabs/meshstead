@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
 using Marten;
+using Marten.Patching;
 using Meshstead.ApiKeys;
 using Meshstead.Orgs;
 using Microsoft.AspNetCore.Authentication;
@@ -55,13 +56,9 @@ public sealed class ApiKeyAuthenticationHandler(
             try
             {
                 await using var write = store.LightweightSession();
-                var tracked = await write.LoadAsync<PersonalApiKey>(key.Id, Context.RequestAborted);
-                if (tracked is not null && tracked.RevokedAt is null)
-                {
-                    tracked.LastUsedAt = now;
-                    write.Store(tracked);
-                    await write.SaveChangesAsync(Context.RequestAborted);
-                }
+                write.Patch<PersonalApiKey>(k => k.Id == key.Id && k.RevokedAt == null)
+                    .Set(k => k.LastUsedAt, now);
+                await write.SaveChangesAsync(Context.RequestAborted);
             }
             catch (Exception ex)
             {

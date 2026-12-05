@@ -1,6 +1,9 @@
 using System.Net;
 using System.Text.Json;
 using Alba;
+using Marten;
+using Meshstead.ApiKeys;
+using Meshstead.Rooms;
 using Meshstead.Web.ApiKeys;
 
 namespace Meshstead.Web.Tests.Api;
@@ -31,14 +34,17 @@ public class OpenAiApiTests(MeshsteadFixture f) : IAsyncLifetime
         created.Name.ShouldBe("My CLI");
         created.DefaultAgentId.ShouldBe("jules");
 
-        // List shows prefix, never raw key
+        // List shows prefix, never raw key or hash
         var listRes = await f.Host.Scenario(s =>
         {
             s.AsPerson(member);
             s.Get.Url("/api/me/api-keys");
             s.StatusCodeShouldBe(HttpStatusCode.OK);
         });
-        var list = await listRes.ReadAsJsonAsync<List<ApiKeySummary>>();
+        var rawListJson = await listRes.ReadAsTextAsync();
+        rawListJson.ShouldNotContain(created.Key);
+        rawListJson.ShouldNotContain(ApiKeyCrypto.Hash(created.Key));
+        var list = JsonSerializer.Deserialize<List<ApiKeySummary>>(rawListJson, new JsonSerializerOptions(JsonSerializerDefaults.Web));
         list.ShouldNotBeNull();
         var item = list.ShouldHaveSingleItem();
         item.Id.ShouldBe(created.Id);
@@ -129,14 +135,13 @@ public class OpenAiApiTests(MeshsteadFixture f) : IAsyncLifetime
 
         f.Model.Reply = _ => "Hello from Jules!";
 
-        // Sync chat completion
+        // Sync chat completion (omits model -> falls back to key DefaultAgentId "jules")
         var syncRes = await f.Host.Scenario(s =>
         {
             s.WithRequestHeader("Authorization", $"Bearer {created!.Key}");
             s.WithRequestHeader("X-Meshstead-Session", "sess-1");
             s.Post.Json(new
             {
-                model = "jules",
                 messages = new[] { new { role = "user", content = "Hi there" } },
                 stream = false,
             }).ToUrl("/v1/chat/completions");
@@ -144,6 +149,7 @@ public class OpenAiApiTests(MeshsteadFixture f) : IAsyncLifetime
         });
         using var syncJson = JsonDocument.Parse(await syncRes.ReadAsTextAsync());
         syncJson.RootElement.GetProperty("object").GetString().ShouldBe("chat.completion");
+        syncJson.RootElement.GetProperty("model").GetString().ShouldBe("jules");
         syncJson.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("content").GetString()
             .ShouldBe("Hello from Jules!");
 
@@ -174,6 +180,16 @@ public class OpenAiApiTests(MeshsteadFixture f) : IAsyncLifetime
                 return delta.TryGetProperty("content", out var c) ? c.GetString() ?? "" : "";
             }));
         assembled.ShouldBe("Streaming reply");
+
+        // Verify real thread continuity: both turns share one ThreadId and second model call saw prior context
+        f.Model.Calls.Count.ShouldBe(2);
+        var secondPrompt = f.Model.Calls[1].Everything().ToList();
+        secondPrompt.ShouldContain(t => t.Contains("Hi there"), string.Join("\n---\n", secondPrompt));
+        secondPrompt.ShouldContain(t => t.Contains("Hello from Jules!"), string.Join("\n---\n", secondPrompt));
+        await using var q = f.Query();
+        var turns = await q.Query<TurnRecord>().ToListAsync();
+        turns.Count.ShouldBe(2);
+        turns[0].ThreadId.ShouldBe(turns[1].ThreadId);
     }
 
     [Fact]
@@ -227,5 +243,110 @@ public class OpenAiApiTests(MeshsteadFixture f) : IAsyncLifetime
         sseBody.ShouldContain("event: response.output_text.delta");
         sseBody.ShouldContain("event: response.completed");
         sseBody.ShouldContain("Second answer");
+
+        // Verify real thread continuity
+        f.Model.Calls.Count.ShouldBe(2);
+        var secondPrompt = f.Model.Calls[1].Everything().ToList();
+        secondPrompt.ShouldContain(t => t.Contains("Hello"));
+        secondPrompt.ShouldContain(t => t.Contains("First answer"));
+        await using var q = f.Query();
+        var turns = await q.Query<TurnRecord>().ToListAsync();
+        turns.Count.ShouldBe(2);
+        turns[0].ThreadId.ShouldBe(turns[1].ThreadId);
+    }
+
+    [Fact]
+    public async Task v1_refusals_leave_no_orphan_rooms_or_threads()
+    {
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+        await f.CreateAgentAsync(admin, id: "jules", displayName: "Jules", provider: "fake");
+
+        var adminKey = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new CreateApiKey("Admin key")).ToUrl("/api/me/api-keys");
+            s.StatusCodeShouldBe(HttpStatusCode.Created);
+        })).ReadAsJsonAsync<ApiKeyCreated>();
+
+        var memberKey = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new CreateApiKey("Member key")).ToUrl("/api/me/api-keys");
+            s.StatusCodeShouldBe(HttpStatusCode.Created);
+        })).ReadAsJsonAsync<ApiKeyCreated>();
+
+        // 1. Invalid model -> 404
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {memberKey!.Key}");
+            s.Post.Json(new
+            {
+                model = "nonexistent-agent",
+                messages = new[] { new { role = "user", content = "Hi" } },
+            }).ToUrl("/v1/chat/completions");
+            s.StatusCodeShouldBe(HttpStatusCode.NotFound);
+        });
+
+        // 2. Empty prompt -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {memberKey!.Key}");
+            s.Post.Json(new
+            {
+                model = "jules",
+                messages = new[] { new { role = "user", content = "   " } },
+            }).ToUrl("/v1/chat/completions");
+            s.StatusCodeShouldBe(HttpStatusCode.BadRequest);
+        });
+
+        // 3. Oversized prompt (> 64,000 chars) -> 400
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {memberKey!.Key}");
+            s.Post.Json(new
+            {
+                model = "jules",
+                input = new string('x', 64_001),
+            }).ToUrl("/v1/responses");
+            s.StatusCodeShouldBe(HttpStatusCode.BadRequest);
+        });
+
+        // Member has zero rooms/threads created from refused requests
+        await using (var q = f.Query())
+        {
+            var rooms = await q.Query<Room>().Where(r => r.People.Contains(member)).ToListAsync();
+            rooms.ShouldBeEmpty();
+            var threads = await q.Query<ConversationThread>().ToListAsync();
+            threads.ShouldBeEmpty();
+        }
+
+        // 4. Cross-user previous_response_id -> 404 with zero rooms/threads for member
+        f.Model.Reply = _ => "Admin reply";
+        var adminResp = await (await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {adminKey!.Key}");
+            s.Post.Json(new { model = "jules", input = "Secret" }).ToUrl("/v1/responses");
+            s.StatusCodeShouldBe(HttpStatusCode.OK);
+        })).ReadAsJsonAsync<JsonDocument>();
+        var adminRespId = adminResp!.RootElement.GetProperty("id").GetString();
+
+        await f.Host.Scenario(s =>
+        {
+            s.WithRequestHeader("Authorization", $"Bearer {memberKey!.Key}");
+            s.Post.Json(new
+            {
+                model = "jules",
+                input = "Steal thread",
+                previous_response_id = adminRespId,
+            }).ToUrl("/v1/responses");
+            s.StatusCodeShouldBe(HttpStatusCode.NotFound);
+        });
+
+        await using (var q = f.Query())
+        {
+            var memberRooms = await q.Query<Room>().Where(r => r.People.Contains(member)).ToListAsync();
+            memberRooms.ShouldBeEmpty();
+        }
     }
 }

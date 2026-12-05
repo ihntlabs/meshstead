@@ -6,7 +6,6 @@ using Meshstead.Addressing;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Http;
-using Wolverine;
 using Wolverine.Http;
 
 namespace Meshstead.Web.OpenAiApi;
@@ -61,9 +60,33 @@ public sealed record ChatCompletionDelta(
 
 public static class ChatCompletionsEndpoint
 {
+    public static Task<(IResult, OpenAiTurnTarget?)> LoadAsync(
+        ChatCompletionRequest req,
+        [NotBody] Person caller,
+        HttpContext httpContext,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
+        var sessionKey = httpContext.Request.Headers["X-Meshstead-Session"].FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(sessionKey))
+            sessionKey = req.User;
+
+        return OpenAiTurnBridge.LoadTargetAsync(
+            session, caller, req.Model, defaultAgent, sessionKey, previousResponseId: null, ct);
+    }
+
+    public static (IResult, ValidatedPrompt?) Validate(ChatCompletionRequest req, [NotBody] OpenAiTurnTarget target)
+    {
+        var prompt = OpenAiInputFormat.BuildChatPrompt(req.Messages, target.IsNewThread);
+        return OpenAiTurnBridge.ValidatePrompt(prompt, "messages must contain at least one non-empty user message.");
+    }
+
     [WolverinePost("/v1/chat/completions")]
     public static async Task<IResult> Post(
         ChatCompletionRequest req,
+        [NotBody] OpenAiTurnTarget target,
+        [NotBody] ValidatedPrompt prompt,
         [NotBody] Person caller,
         HttpContext httpContext,
         IDocumentStore store,
@@ -74,27 +97,11 @@ public static class ChatCompletionsEndpoint
         EngagementSettings engagement,
         CancellationToken ct)
     {
-        var defaultAgent = httpContext.User.FindFirstValue(ApiKeyAuthenticationHandler.DefaultAgentClaim);
-        await using var session = store.LightweightSession();
-
-        var agent = await OpenAiTurnBridge.ResolveAgentAsync(session, caller, req.Model, defaultAgent, ct);
-        if (agent is null)
-            return OpenAiInputFormat.Error(StatusCodes.Status404NotFound, $"Model '{req.Model}' not found.", code: "model_not_found");
-
-        var sessionKey = httpContext.Request.Headers["X-Meshstead-Session"].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(sessionKey))
-            sessionKey = req.User;
-
-        var room = await OpenAiTurnBridge.EnsurePrivateRoomAsync(session, caller, agent, ct);
-        var (threadId, isNewThread, _) = await OpenAiTurnBridge.ResolveOrCreateThreadAsync(
-            session, caller, room, sessionKey, existingThreadId: null, title: null, ct);
-
-        var prompt = OpenAiInputFormat.BuildChatPrompt(req.Messages, isNewThread);
-        if (string.IsNullOrWhiteSpace(prompt))
-            return OpenAiInputFormat.Error(StatusCodes.Status400BadRequest, "messages must contain at least one non-empty user message.");
-
         var (turnId, sub) = await OpenAiTurnBridge.DispatchTurnAsync(
-            session, scopes, tap, room, threadId, caller, agent, prompt, snapshots, clock, engagement, ct);
+            store, scopes, tap, target, caller, prompt.Text, snapshots, clock, engagement, ct);
+
+        if (sub is null)
+            return OpenAiInputFormat.Error(StatusCodes.Status502BadGateway, "No turn was queued for this message.", "server_error");
 
         using var _ = sub;
         var completionId = $"chatcmpl-{turnId:N}";
@@ -109,7 +116,7 @@ public static class ChatCompletionsEndpoint
             await OpenAiInputFormat.WriteSseDataAsync(
                 httpContext.Response,
                 new ChatCompletionChunk(
-                    completionId, "chat.completion.chunk", created, agent.Id,
+                    completionId, "chat.completion.chunk", created, target.Agent.Id,
                     [new ChatCompletionChunkChoice(0, new ChatCompletionDelta(Role: "assistant"), null)]),
                 ct);
 
@@ -123,7 +130,7 @@ public static class ChatCompletionsEndpoint
                         await OpenAiInputFormat.WriteSseDataAsync(
                             httpContext.Response,
                             new ChatCompletionChunk(
-                                completionId, "chat.completion.chunk", created, agent.Id,
+                                completionId, "chat.completion.chunk", created, target.Agent.Id,
                                 [new ChatCompletionChunkChoice(0, new ChatCompletionDelta(Content: d.Text), null)]),
                             ct);
                         break;
@@ -134,7 +141,7 @@ public static class ChatCompletionsEndpoint
                             await OpenAiInputFormat.WriteSseDataAsync(
                                 httpContext.Response,
                                 new ChatCompletionChunk(
-                                    completionId, "chat.completion.chunk", created, agent.Id,
+                                    completionId, "chat.completion.chunk", created, target.Agent.Id,
                                     [new ChatCompletionChunkChoice(0, new ChatCompletionDelta(Content: c.FinalText), null)]),
                                 ct);
                         }
@@ -142,7 +149,7 @@ public static class ChatCompletionsEndpoint
                         await OpenAiInputFormat.WriteSseDataAsync(
                             httpContext.Response,
                             new ChatCompletionChunk(
-                                completionId, "chat.completion.chunk", created, agent.Id,
+                                completionId, "chat.completion.chunk", created, target.Agent.Id,
                                 [new ChatCompletionChunkChoice(0, new ChatCompletionDelta(), "stop")]),
                             ct);
                         await httpContext.Response.WriteAsync("data: [DONE]\n\n", ct);
@@ -172,7 +179,7 @@ public static class ChatCompletionsEndpoint
                 completionId,
                 "chat.completion",
                 created,
-                agent.Id,
+                target.Agent.Id,
                 [new ChatCompletionChoice(0, new ChatCompletionAssistantMessage("assistant", text), "stop")],
                 new ChatCompletionUsage(0, 0, 0)),
             OpenAiInputFormat.JsonOptions);

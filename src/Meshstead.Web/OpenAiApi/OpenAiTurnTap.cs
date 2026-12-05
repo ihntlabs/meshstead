@@ -22,21 +22,16 @@ public abstract record OpenAiStreamEvent
 public sealed class OpenAiTurnTap(ChannelTurnNotifier inner) : ITurnNotifier
 {
     private readonly ConcurrentDictionary<Guid, TurnSubscription> _byTurn = new();
-    private readonly ConcurrentDictionary<(Guid ThreadId, string AgentId), TurnSubscription> _byThreadAgent = new();
 
-    public TurnSubscription Subscribe(Guid turnId, Guid threadId, string agentId)
+    public TurnSubscription Subscribe(Guid turnId)
     {
-        var sub = new TurnSubscription(this, turnId, threadId, agentId);
+        var sub = new TurnSubscription(this, turnId);
         _byTurn[turnId] = sub;
-        _byThreadAgent[(threadId, agentId)] = sub;
         return sub;
     }
 
-    internal void Unsubscribe(TurnSubscription sub)
-    {
+    internal void Unsubscribe(TurnSubscription sub) =>
         _byTurn.TryRemove(sub.TurnId, out _);
-        _byThreadAgent.TryRemove((sub.ThreadId, sub.AgentId), out _);
-    }
 
     public Task TurnStarted(TurnContext ctx, bool listening = false) =>
         inner.TurnStarted(ctx, listening);
@@ -52,7 +47,8 @@ public sealed class OpenAiTurnTap(ChannelTurnNotifier inner) : ITurnNotifier
     public Task MessagePosted(MessageRecord record)
     {
         if (record.AuthorKind == AuthorKind.Agent
-            && _byThreadAgent.TryGetValue((record.ThreadId, record.AuthorId), out var sub))
+            && record.TurnId is { } turnId
+            && _byTurn.TryGetValue(turnId, out var sub))
         {
             sub.FinalText = record.Text;
         }
@@ -109,17 +105,13 @@ public sealed class OpenAiTurnTap(ChannelTurnNotifier inner) : ITurnNotifier
             new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
         private int _completed;
 
-        internal TurnSubscription(OpenAiTurnTap owner, Guid turnId, Guid threadId, string agentId)
+        internal TurnSubscription(OpenAiTurnTap owner, Guid turnId)
         {
             _owner = owner;
             TurnId = turnId;
-            ThreadId = threadId;
-            AgentId = agentId;
         }
 
         public Guid TurnId { get; }
-        public Guid ThreadId { get; }
-        public string AgentId { get; }
         public string? FinalText { get; internal set; }
         public ChannelReader<OpenAiStreamEvent> Reader => _channel.Reader;
 
