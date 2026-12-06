@@ -1,14 +1,16 @@
 import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import type { ChatMessage } from '@/features/chat/types'
+import { BrowserSpeechSession, isBrowserSpeechRecognitionSupported } from './browserStt'
 import { SentenceChunker } from './sentenceChunker'
 import { SpeechQueue } from './speechQueue'
 import { isEmptyOrNoiseTranscript, isVoiceStopPhrase } from './spokenText'
-import { transcribeAudio } from './voiceApi'
+import { transcribeAudio, type VoiceSttKind } from './voiceApi'
 
 export type VoiceCallPhase = 'off' | 'listening' | 'transcribing' | 'thinking' | 'speaking'
 
 export type TypingLike = {
   turnId: string
+  agent?: string
   text: string
 }
 
@@ -23,6 +25,7 @@ export type UseVoiceConversationOptions = {
   currentThreadId: Ref<string | null>
   currentRoomId: Ref<string | null>
   disabled: Ref<boolean>
+  sttKind?: Ref<VoiceSttKind | undefined>
   send: (text: string) => void | Promise<void>
   stopActiveTurns: () => void | Promise<void>
   vadSilenceMs?: number
@@ -81,6 +84,8 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
   let recordStartedAt = 0
   let speechStartedAt = 0
   let lastSpeechAt = 0
+  const browserSession = new BrowserSpeechSession()
+  const isBrowserStt = () => options.sttKind?.value === 'browser'
 
   const seenMessageIds = new Set<string>()
   const turnTrackers = new Map<string, TurnTracker>()
@@ -132,6 +137,11 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     discardNextRecording = discard
     manualRecording.value = false
     speechDetected.value = false
+    if (discard) {
+      browserSession.abort()
+    } else {
+      browserSession.stop()
+    }
     if (mediaRecorder) {
       if (discard) {
         mediaRecorder.ondataavailable = null
@@ -181,8 +191,73 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     phase.value = 'off'
   }
 
+  function startBrowserCapture() {
+    if (!active.value || muted.value || options.disabled.value) return
+    if (browserSession.active) return
+
+    const gen = sessionGeneration
+    speechDetected.value = false
+    manualRecording.value = !handsFree.value
+
+    const started = browserSession.start({
+      continuous: false,
+      interimResults: true,
+      onInterim: () => {
+        if (gen !== sessionGeneration || !active.value || phase.value !== 'listening') return
+        speechDetected.value = true
+        micLevel.value = 0.65
+      },
+      onFinal: async (spoken) => {
+        if (gen !== sessionGeneration || !active.value || phase.value !== 'listening') return
+        browserSession.abort()
+        manualRecording.value = false
+        speechDetected.value = false
+        micLevel.value = 0
+
+        if (!spoken || isEmptyOrNoiseTranscript(spoken)) {
+          if (handsFree.value && !muted.value) startBrowserCapture()
+          return
+        }
+        if (isVoiceStopPhrase(spoken)) {
+          stop()
+          return
+        }
+
+        phase.value = 'thinking'
+        scheduleThinkingFallback()
+        await options.send(spoken)
+      },
+      onEnd: () => {
+        if (gen !== sessionGeneration || !active.value) return
+        manualRecording.value = false
+        speechDetected.value = false
+        micLevel.value = 0
+        if (phase.value === 'listening' && handsFree.value && !muted.value) {
+          startBrowserCapture()
+        }
+      },
+      onError: (msg) => {
+        if (gen !== sessionGeneration || !active.value) return
+        lastError.value = msg
+        options.onError?.(msg)
+        if (msg.toLowerCase().includes('denied') || msg.toLowerCase().includes('no microphone')) {
+          stop()
+        }
+      },
+    })
+
+    if (!started) {
+      stop()
+    }
+  }
+
   function startRecorderCapture() {
-    if (!active.value || !mediaStream || muted.value || options.disabled.value) return
+    if (!active.value || muted.value || options.disabled.value) return
+    if (isBrowserStt()) {
+      startBrowserCapture()
+      return
+    }
+    if (!mediaStream) return
     if (mediaRecorder && mediaRecorder.state !== 'inactive') return
 
     const gen = sessionGeneration
@@ -324,6 +399,31 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     if (active.value) return
     if (options.disabled.value) return
 
+    if (isBrowserStt()) {
+      if (!isBrowserSpeechRecognitionSupported()) {
+        const msg = 'Browser speech recognition is not supported in this browser. Try Chrome, Edge, or Safari, or configure a server STT provider.'
+        lastError.value = msg
+        options.onError?.(msg)
+        return
+      }
+
+      speechQueue.unlock()
+      lastError.value = null
+      sessionGeneration += 1
+
+      seenMessageIds.clear()
+      for (const m of options.messages.value) {
+        seenMessageIds.add(m.messageId)
+      }
+      turnTrackers.clear()
+
+      phase.value = 'listening'
+      if (handsFree.value && !muted.value) {
+        startBrowserCapture()
+      }
+      return
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       const msg = 'Voice conversation is not supported in this browser.'
       lastError.value = msg
@@ -385,6 +485,10 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
 
   function sendNow() {
     if (!active.value || phase.value !== 'listening') return
+    if (isBrowserStt()) {
+      browserSession.stop()
+      return
+    }
     if (mediaRecorder && mediaRecorder.state === 'recording') {
       speechDetected.value = true
       if (speechStartedAt === 0) speechStartedAt = Date.now() - vadMinSpeechMs - 10
@@ -462,7 +566,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
           // Tool call or turn reset cleared live text; flush completed narration and reset cursor.
           for (const sentence of tracker.chunker.flush()) {
             tracker.streamedAny = true
-            speechQueue.enqueue(sentence)
+            speechQueue.enqueue(sentence, { agentId: bubble.agent })
           }
           tracker.seenLen = 0
         }
@@ -472,7 +576,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
           tracker.seenLen = bubble.text.length
           for (const sentence of tracker.chunker.feed(delta)) {
             tracker.streamedAny = true
-            speechQueue.enqueue(sentence)
+            speechQueue.enqueue(sentence, { agentId: bubble.agent })
           }
         }
       }
@@ -503,19 +607,19 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
           if (msg.text.length > tracker.seenLen) {
             const remainder = msg.text.slice(tracker.seenLen)
             for (const s of tracker.chunker.feed(remainder)) {
-              speechQueue.enqueue(s)
+              speechQueue.enqueue(s, { agentId: msg.authorId })
             }
           }
           for (const s of tracker.chunker.flush()) {
-            speechQueue.enqueue(s)
+            speechQueue.enqueue(s, { agentId: msg.authorId })
           }
         } else {
           const chunker = new SentenceChunker()
           for (const s of chunker.feed(msg.text)) {
-            speechQueue.enqueue(s)
+            speechQueue.enqueue(s, { agentId: msg.authorId })
           }
           for (const s of chunker.flush()) {
-            speechQueue.enqueue(s)
+            speechQueue.enqueue(s, { agentId: msg.authorId })
           }
         }
       }

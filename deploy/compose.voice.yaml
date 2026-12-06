@@ -1,0 +1,46 @@
+# Optional local/offline voice stack (Faster-Whisper STT + Kokoro TTS) with zero cloud API keys.
+# Enable by adding `deploy/compose.voice.yaml` to COMPOSE_FILE in deploy/.env:
+#   COMPOSE_FILE=compose.yaml:compose.voice.yaml
+services:
+  core:
+    networks:
+      - voice
+    environment:
+      Meshstead__Voice__SttEnabled: "${MESHSTEAD_VOICE_STT_ENABLED:-true}"
+      Meshstead__Voice__SttKind: "openai-custom"
+      Meshstead__Voice__SttBaseUrl: "http://voice-stt:8000/v1"
+      Meshstead__Voice__SttModel: "${MESHSTEAD_VOICE_STT_MODEL:-Systran/faster-whisper-small}"
+      Meshstead__Voice__TtsEnabled: "${MESHSTEAD_VOICE_TTS_ENABLED:-true}"
+      Meshstead__Voice__TtsKind: "openai-custom"
+      Meshstead__Voice__TtsBaseUrl: "http://voice-tts:8880/v1"
+      Meshstead__Voice__TtsModel: "${MESHSTEAD_VOICE_TTS_MODEL:-kokoro}"
+      Meshstead__Voice__TtsVoice: "${MESHSTEAD_VOICE_TTS_VOICE:-af_heart}"
+
+  voice-stt:
+    image: ghcr.io/speaches-ai/speaches:latest-cpu
+    restart: unless-stopped
+    networks: [voice]
+    volumes:
+      - voice-stt-cache:/home/ubuntu/.cache/huggingface
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  voice-tts:
+    image: ghcr.io/remsky/kokoro-fastapi-cpu:latest
+    restart: unless-stopped
+    networks: [voice]
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  voice:
+    internal: true
+
+volumes:
+  voice-stt-cache:

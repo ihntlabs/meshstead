@@ -107,7 +107,7 @@ async function toggleListen() {
   ttsAbort = abort
   try {
     const spokenText = prepareSpokenText(props.message.text) || props.message.text
-    const blob = await synthesizeSpeech(spokenText, abort.signal)
+    const blob = await synthesizeSpeech(spokenText, abort.signal, { agentId: props.message.authorId })
     if (unmounted || abort.signal.aborted) return
     const url = URL.createObjectURL(blob)
     activeAudioUrl = url

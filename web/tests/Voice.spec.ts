@@ -346,4 +346,109 @@ describe('Voice UI', () => {
     await bar.get('[data-voice-call-end]').trigger('click')
     expect(bar.emitted('end')).toHaveLength(1)
   })
+
+  it('Composer uses browser SpeechRecognition when sttKind is browser without calling server', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    let instance: MockSpeechRecognition | null = null
+    class MockSpeechRecognition {
+      continuous = false
+      interimResults = false
+      lang = 'en-US'
+      onresult: ((e: unknown) => void) | null = null
+      onerror: ((e: unknown) => void) | null = null
+      onend: (() => void) | null = null
+      constructor() {
+        instance = this
+      }
+      start = vi.fn()
+      stop = vi.fn(() => this.onend?.())
+      abort = vi.fn()
+    }
+    vi.stubGlobal('SpeechRecognition', MockSpeechRecognition)
+
+    const wrapper = mount(Composer, { props: { sttEnabled: true, sttKind: 'browser', modelValue: '' } })
+    await wrapper.get('[data-voice-mic]').trigger('click')
+    expect(instance).not.toBeNull()
+    expect(instance!.start).toHaveBeenCalled()
+
+    instance!.onresult?.({
+      resultIndex: 0,
+      results: [{ isFinal: true, 0: { transcript: 'dictated via browser' } }],
+    })
+    await settle()
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['dictated via browser'])
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('MessageView passes agentId to /api/voice/speak and VoiceCard defaults to browser + edge', async () => {
+    const playMock = vi.fn().mockResolvedValue(undefined)
+    class MockAudio {
+      src = ''
+      onended: (() => void) | null = null
+      onerror: (() => void) | null = null
+      play = playMock
+      pause = vi.fn()
+    }
+    vi.stubGlobal('Audio', MockAudio)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:agent-voice')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(new Blob(['mp3-bytes'], { type: 'audio/mpeg' }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const msg: ChatMessage = {
+      messageId: 'm2',
+      threadId: 't1',
+      authorId: 'bill',
+      authorKind: 'Agent',
+      authorName: 'Bill',
+      text: 'Hello Jeff',
+      at: '2026-12-06T00:00:00Z',
+      turnId: null,
+    }
+    const msgView = mount(MessageView, { props: { message: msg, ttsEnabled: true } })
+    await msgView.get('[data-listen-message]').trigger('click')
+    await settle()
+
+    const speakCall = fetchMock.mock.calls.find(([url]) => url === '/api/voice/speak')
+    expect(speakCall).toBeDefined()
+    expect(JSON.parse(speakCall![1].body as string)).toEqual({ text: 'Hello Jeff', agentId: 'bill' })
+
+    stubApi({
+      'GET /api/admin/voice': {
+        status: 200,
+        body: {
+          sttEnabled: true,
+          sttKind: 'browser',
+          sttProvider: null,
+          sttBaseUrl: null,
+          sttKeySet: false,
+          sttKeyLast4: null,
+          sttModel: '',
+          ttsEnabled: true,
+          ttsKind: 'edge',
+          ttsProvider: null,
+          ttsBaseUrl: null,
+          ttsKeySet: false,
+          ttsKeyLast4: null,
+          ttsModel: '',
+          ttsVoice: 'en-US-AriaNeural',
+          maxAudioBytes: 25 * 1024 * 1024,
+          usingEnvDefaults: false,
+          updatedAt: null,
+        },
+      },
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+    })
+
+    const client = testQueryClient()
+    const card = mount(VoiceCard, { global: { plugins: [queryPlugin(client)] } })
+    await settle()
+    expect((card.get('#voice-tts-voice').element as HTMLInputElement).value).toBe('en-US-AriaNeural')
+  })
 })

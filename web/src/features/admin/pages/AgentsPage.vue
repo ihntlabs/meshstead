@@ -42,7 +42,7 @@ const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.fil
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const blank = () => ({ id: '', displayName: '', role: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
+const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
 type Draft = ReturnType<typeof blank>
 const form = ref<Draft>(blank())
 // The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
@@ -154,6 +154,7 @@ function open(agent: AgentSummary) {
     id: agent.id,
     displayName: agent.displayName,
     role: agent.role ?? '',
+    ttsVoice: agent.ttsVoice ?? '',
     provider: agent.provider ?? '',
     model: agent.model ?? '',
     soul: agent.soul ?? '',
@@ -275,7 +276,7 @@ function save() {
   if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
   const draft = copy(form.value)
   const { id, ...rest } = draft
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
   if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
@@ -331,6 +332,11 @@ function save() {
                 <FieldLabel for="agent-role">Role (one line)</FieldLabel>
                 <Input id="agent-role" v-model="form.role" maxlength="160" />
                 <FieldDescription>What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.</FieldDescription>
+              </Field>
+              <Field class="sm:col-span-2">
+                <FieldLabel for="agent-tts-voice">Voice override (optional)</FieldLabel>
+                <Input id="agent-tts-voice" v-model="form.ttsVoice" maxlength="128" placeholder="en-US-AndrewNeural" />
+                <FieldDescription>Optional TTS voice ID for this agent (for example <code class="font-mono">en-US-AndrewNeural</code> or an ElevenLabs voice ID). Leave empty to use the organization default.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>

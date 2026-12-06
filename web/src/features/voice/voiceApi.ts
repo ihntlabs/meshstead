@@ -1,6 +1,6 @@
 import { ApiError, api } from '@/shared/api/client'
 
-export type VoiceSttKind = 'provider' | 'openai-custom' | 'elevenlabs'
+export type VoiceSttKind = 'browser' | 'provider' | 'openai-custom' | 'elevenlabs'
 export type VoiceProviderKind = VoiceSttKind | 'edge'
 
 export type VoiceAdminView = {
@@ -63,6 +63,7 @@ export type VoiceStatus = {
   sttEnabled: boolean
   ttsEnabled: boolean
   maxAudioBytes: number
+  sttKind?: VoiceSttKind
 }
 
 export function getAdminVoice(): Promise<VoiceAdminView> {
@@ -107,12 +108,20 @@ export async function transcribeAudio(audio: Blob, fileName = 'recording.webm'):
   return (await response.json()) as { text: string }
 }
 
-export async function synthesizeSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
+export async function synthesizeSpeech(
+  text: string,
+  signal?: AbortSignal,
+  options?: { agentId?: string | null; voice?: string | null },
+): Promise<Blob> {
   const response = await fetch('/api/voice/speak', {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text }),
+    body: JSON.stringify({
+      text,
+      ...(options?.agentId ? { agentId: options.agentId } : {}),
+      ...(options?.voice ? { voice: options.voice } : {}),
+    }),
     signal,
   })
   if (!response.ok) return throwResponseError(response)
