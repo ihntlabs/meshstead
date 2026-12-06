@@ -1,12 +1,14 @@
 using Alba;
 using Marten;
 using Meshstead.Delivery;
+using Meshstead.Identity;
 using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Web.Chat;
 using Meshstead.Web.Tests.Api;
 using Meshstead.Web.Tests.Delivery;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Wolverine.Tracking;
 
@@ -20,6 +22,15 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
 
     public async ValueTask InitializeAsync() => await f.ResetAsync();
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    private async Task EnsureLoginAsync(Guid personId, string userName)
+    {
+        await using var scope = f.Host.Services.CreateAsyncScope();
+        var users = scope.ServiceProvider.GetRequiredService<UserManager<MeshsteadUser>>();
+        if (await users.FindByIdAsync(personId.ToString()) is not null) return;
+        var user = new MeshsteadUser { Id = personId, PersonId = personId, UserName = userName };
+        (await users.CreateAsync(user, "correct horse battery")).Succeeded.ShouldBeTrue();
+    }
 
     private async Task RegisterDeviceAsync(Guid personId, string endpoint)
     {
@@ -72,7 +83,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         threadView.LastMessageAt.ShouldNotBeNull();
 
         // Non-member cannot mark thread read (404).
-        var outsider = (await f.SetupOrgAsync("Outsider")).PersonId;
+        var outsider = (await f.AddPersonAsync(fam.Jeff, "Outsider")).PersonId;
         await f.Host.Scenario(s =>
         {
             s.AsPerson(outsider);
@@ -96,6 +107,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
     public async Task mute_preferences_persist_validate_and_enforce_delivery_with_expiry()
     {
         var fam = await f.FamilyAsync(provider: "fake");
+        await EnsureLoginAsync(fam.Amanda, "amanda");
         await RegisterDeviceAsync(fam.Amanda, "https://fcm.googleapis.com/fcm/send/amanda-1");
 
         // Invalid mute payloads return 400.
@@ -107,7 +119,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         });
 
         // Non-member cannot mute room or thread (404).
-        var outsider = (await f.SetupOrgAsync("Outsider")).PersonId;
+        var outsider = (await f.AddPersonAsync(fam.Jeff, "Outsider")).PersonId;
         await f.Host.Scenario(s =>
         {
             s.AsPerson(outsider);
@@ -182,7 +194,12 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         });
 
         // Cross-org DM -> 404.
-        var outsider = (await f.SetupOrgAsync("Outsider")).PersonId;
+        var outsider = Guid.NewGuid();
+        await using (var s = f.Host.DocumentStore().LightweightSession())
+        {
+            s.Store(new Person { Id = outsider, OrgId = Guid.NewGuid(), DisplayName = "Outsider", Role = OrgRole.Member });
+            await s.SaveChangesAsync();
+        }
         await f.Host.Scenario(s =>
         {
             s.AsPerson(fam.Jeff);
@@ -237,6 +254,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
 
         // Start a thread in the direct room and post a message -> PersonMessage notification for Amanda.
         var dmThread = await f.StartThreadAsync(fam.Jeff, created1.RoomId, "DM chat");
+        await EnsureLoginAsync(fam.Amanda, "amanda");
         await RegisterDeviceAsync(fam.Amanda, "https://fcm.googleapis.com/fcm/send/amanda-dm");
         var pushTransport = f.Host.Services.GetRequiredService<TestWebPushTransport>();
         pushTransport.Reset();
