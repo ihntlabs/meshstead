@@ -264,13 +264,11 @@ const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
-  return room.kind === 'Private'
-    ? `Just you and ${room.name}`
-    : room.kind === 'Direct'
-      ? `Direct message with ${room.name}`
-      : room.openToOrg
-        ? `Everyone in org (${room.people.length})`
-        : room.people.map(chat.personName).join(', ')
+  if (room.kind === 'Private') return `Just you and ${room.name}`
+  if (room.kind === 'Direct') return `Direct message with ${room.name}`
+  const people = room.openToOrg ? `Everyone in org (${room.people.length})` : room.people.map(chat.personName).join(', ')
+  if (composingNew.value || chat.currentThread) return people ? `${room.name} · ${people}` : room.name
+  return people
 })
 </script>
 
