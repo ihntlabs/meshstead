@@ -57,10 +57,12 @@ public class EdgeTtsClientTests
         listener.Start();
 
         var receivedFrames = new List<string>();
+        string? capturedQuery = null;
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var serverTask = Task.Run(async () =>
         {
             var ctx = await listener.GetContextAsync();
+            capturedQuery = ctx.Request.Url?.Query;
             var wsContext = await ctx.AcceptWebSocketAsync(null);
             using var ws = wsContext.WebSocket;
             var buf = new byte[8192];
@@ -94,6 +96,9 @@ public class EdgeTtsClientTests
 
         result.Audio.ShouldBe(expectedAudio);
         result.ContentType.ShouldBe("audio/mpeg");
+        capturedQuery.ShouldNotBeNull();
+        capturedQuery.ShouldContain("Ocp-Apim-Subscription-Key=");
+        capturedQuery.ShouldContain("Sec-MS-GEC=");
         receivedFrames.Count.ShouldBe(2);
         receivedFrames[0].ShouldContain("Path:speech.config");
         receivedFrames[1].ShouldContain("Path:ssml");

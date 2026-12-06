@@ -12,7 +12,7 @@ namespace Meshstead.Voice;
 /// </summary>
 public sealed class EdgeTtsClient(TimeProvider? clock = null, Func<ClientWebSocket>? socketFactory = null) : IVoiceClient
 {
-    public const string DefaultEndpoint = "wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1";
+    public const string DefaultEndpoint = "wss://api.msedgeservices.com/tts/cognitiveservices/websocket/v1";
     public const string TrustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
     public const string ChromiumFullVersion = "143.0.3650.75";
     private const long WinEpochSeconds = 11_644_473_600L;
@@ -35,7 +35,7 @@ public sealed class EdgeTtsClient(TimeProvider? clock = null, Func<ClientWebSock
         var connectionId = Guid.NewGuid().ToString("N");
         var secMsGec = GenerateSecMsGec(_clock.GetUtcNow());
         var wsUri = new Uri(
-            $"{baseUrl}?TrustedClientToken={TrustedClientToken}&ConnectionId={connectionId}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version=1-{ChromiumFullVersion}");
+            $"{baseUrl}?Ocp-Apim-Subscription-Key={TrustedClientToken}&ConnectionId={connectionId}&Sec-MS-GEC={secMsGec}&Sec-MS-GEC-Version=1-{ChromiumFullVersion}");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(RequestTimeout);
