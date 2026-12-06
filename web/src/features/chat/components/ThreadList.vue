@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { BellOff, Plus } from '@lucide/vue'
+import { BellOff, Hash, Plus } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -18,8 +18,22 @@ import ChatMenu from './ChatMenu.vue'
 /** `loading`: this room's conversations are being fetched, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
 /** `leaveThread`: the open chat was hidden, so the page should come back to its room. */
-const emit = defineEmits<{ openThread: [threadId: string]; newThread: []; leaveThread: [threadId: string] }>()
+const emit = defineEmits<{ openThread: [threadId: string]; openMain: []; newThread: []; leaveThread: [threadId: string] }>()
 const chat = useChat()
+
+const isShared = computed(() => chat.currentRoom?.kind === 'Shared')
+const mainThread = computed(() => {
+  const room = chat.currentRoom
+  if (!room || room.kind !== 'Shared') return null
+  return chat.threads.find((t) => t.isMain || (room.mainThreadId != null && t.id === room.mainThreadId)) ?? null
+})
+const sideThreads = computed(() => {
+  const mainId = mainThread.value?.id ?? chat.currentRoom?.mainThreadId
+  return isShared.value && mainId ? chat.threads.filter((t) => t.id !== mainId) : chat.threads
+})
+const isMainActive = computed(() =>
+  isShared.value && (chat.currentThreadId === null || (mainThread.value != null && chat.currentThreadId === mainThread.value.id)),
+)
 
 /** Agents listening in a conversation right now: the open one from the live store, the rest from when the list was read. */
 function listeners(thread: Thread): string {
@@ -55,7 +69,7 @@ const unhide = useMutation({
   <div class="flex flex-col gap-3">
     <Button variant="outline" class="justify-start bg-card" @click="emit('newThread')">
       <Plus data-icon="inline-start" />
-      New conversation
+      {{ isShared ? 'New thread' : 'New conversation' }}
     </Button>
     <div class="flex gap-1" role="group" aria-label="Which conversations">
       <Button type="button" size="sm" :variant="showHidden ? 'ghost' : 'secondary'" :aria-pressed="!showHidden" @click="showHidden = false">Conversations</Button>
@@ -78,8 +92,23 @@ const unhide = useMutation({
       <p v-else-if="hiddenQuery.isSuccess.value && !hidden.length" class="px-3 text-sm text-muted-foreground">You have not hidden any conversations here.</p>
     </template>
     <template v-else>
+      <button
+        v-if="isShared && chat.currentRoom"
+        type="button"
+        data-main-channel-btn
+        :class="cn(
+          'flex min-h-12 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left transition-[background-color,box-shadow]',
+          isMainActive ? 'bg-card shadow-[inset_3px_0_0_var(--primary),var(--shadow-soft)]' : 'hover:bg-card/70',
+        )"
+        :aria-current="isMainActive ? 'page' : undefined"
+        @click="emit('openMain')"
+      >
+        <Hash class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span class="min-w-0 flex-1 truncate text-[0.95rem] font-semibold text-foreground">{{ chat.currentRoom.name }}</span>
+        <span v-if="mainThread?.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
+      </button>
       <ul class="flex flex-col gap-1" aria-label="Conversations">
-        <li v-for="thread in chat.threads" :key="thread.id" class="relative">
+        <li v-for="thread in sideThreads" :key="thread.id" class="relative">
           <button
             :class="cn(
               'flex min-h-12 w-full flex-col items-start gap-0.5 rounded-xl py-2.5 pr-12 pl-3 text-left transition-[background-color,box-shadow]',
@@ -102,7 +131,8 @@ const unhide = useMutation({
           <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" @hidden="(id) => { if (id === chat.currentThreadId) emit('leaveThread', id) }" /></div>
         </li>
       </ul>
-      <p v-if="!chat.threads.length" class="px-3 text-sm text-muted-foreground">No conversations here yet. Start one below or with the button above.</p>
+      <p v-if="!isShared && !chat.threads.length" class="px-3 text-sm text-muted-foreground">No conversations here yet. Start one below or with the button above.</p>
+      <p v-else-if="isShared && !sideThreads.length" class="px-3 text-xs text-muted-foreground">No side threads yet.</p>
     </template>
   </div>
 </template>

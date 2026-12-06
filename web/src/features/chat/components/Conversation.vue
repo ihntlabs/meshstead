@@ -251,6 +251,7 @@ watch(
             v-if="!chat.timeline.length && chat.currentRoom"
             :room-name="chat.currentRoom.name"
             :shared="chat.currentRoom.kind === 'Shared'"
+            :direct="chat.currentRoom.kind === 'Direct'"
             :agent-names="chat.currentRoom.agents.map(chat.agentName)"
             :starters="starters"
             @pick="useStarter"

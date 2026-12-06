@@ -5,7 +5,7 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import type { Starter } from '../lib/starters'
 
 /** An empty conversation is an invitation: who is here, and a few things worth asking. Picking one fills the composer; it doesn't send. */
-defineProps<{ roomName: string; shared?: boolean; agentNames: string[]; starters: Starter[] }>()
+defineProps<{ roomName: string; shared?: boolean; direct?: boolean; agentNames: string[]; starters: Starter[] }>()
 defineEmits<{ pick: [text: string] }>()
 </script>
 
@@ -14,6 +14,7 @@ defineEmits<{ pick: [text: string] }>()
     <EmptyHeader class="gap-2">
       <EmptyMedia>
         <span v-if="shared" class="grid size-14 place-items-center rounded-person bg-avatar-person text-avatar-person-foreground" aria-hidden="true"><Users class="size-6" /></span>
+        <SpeakerAvatar v-else-if="direct" :name="roomName" size="lg" />
         <SpeakerAvatar v-else :name="roomName" agent size="lg" />
       </EmptyMedia>
       <EmptyTitle class="font-serif text-2xl font-semibold tracking-[-0.01em] text-foreground">
@@ -22,6 +23,7 @@ defineEmits<{ pick: [text: string] }>()
       <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">
         <template v-if="shared && agentNames.length">Everyone in this room sees what's said here. Mention {{ agentNames.join(' or ') }} to bring them in.</template>
         <template v-else-if="shared">Everyone in this room sees what's said here.</template>
+        <template v-else-if="direct">A direct conversation between just the two of you.</template>
         <template v-else>Ask a question or hand over a chore. {{ roomName }} checks with you before doing anything that can't be undone.</template>
       </EmptyDescription>
     </EmptyHeader>

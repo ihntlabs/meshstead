@@ -272,6 +272,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/agents"] = Audience.Member,
         ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
         ["POST /api/people/{personId}/direct-room"] = Audience.Member,
+        ["POST /api/rooms/{roomId}/main-thread"] = Audience.Member,
         ["GET /api/rooms"] = Audience.Member,
         ["PUT /api/rooms/{roomId}/mute"] = Audience.Member,
         ["GET /api/rooms/{roomId}/download"] = Audience.Member,

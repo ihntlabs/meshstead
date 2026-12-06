@@ -9,11 +9,12 @@ namespace Meshstead.Web.Chat;
 /// </summary>
 public sealed record RoomView(Guid Id, RoomKind Kind, string Name, List<string> Agents, List<Guid> People, Guid? Owner = null,
     bool CanManage = false, DateTimeOffset? ArchivedAt = null, Guid? ArchivedBy = null, bool OpenToOrg = false,
-    int UnreadCount = 0, NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null)
+    int UnreadCount = 0, NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null,
+    Guid? MainThreadId = null)
 {
     public static RoomView For(Room room, Person caller, string? displayName = null, int unreadCount = 0,
         NotificationLevel notificationLevel = NotificationLevel.All, DateTimeOffset? mutedUntil = null) =>
         new(room.Id, room.Kind, displayName ?? room.Name, room.Agents, room.People, room.Owner,
             room.Kind == RoomKind.Shared && (room.Owner == caller.Id || caller.Role == OrgRole.Admin), room.ArchivedAt, room.ArchivedBy,
-            room.Kind == RoomKind.Shared && room.OpenToOrg, unreadCount, notificationLevel, mutedUntil);
+            room.Kind == RoomKind.Shared && room.OpenToOrg, unreadCount, notificationLevel, mutedUntil, room.MainThreadId);
 }

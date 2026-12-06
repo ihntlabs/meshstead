@@ -283,15 +283,15 @@ public class ThreadEndpointDecisionTests
         var mine = new Room { Id = Guid.NewGuid(), OrgId = owner.OrgId, Kind = RoomKind.Private, People = [owner.Id] };
 
         // A Validate, after the gate and before the method: the session and the clock are never in reach of this refusal.
-        var refused = DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, shared), clearWorkspace: true);
+        var refused = DeleteThreadEndpoint.Validate(Guid.NewGuid(), new ThreadDeleteAsk(null, shared), clearWorkspace: true);
         refused.ShouldNotBeSameAs(WolverineContinue.NoProblems);
         refused.Status.ShouldBe(400);
         refused.Title.ShouldBe(DeleteThreadEndpoint.WorkspaceGoesWithRoomTitle);
 
         // Controls: not asked, a private room (the one place a chat's delete clears the workspace), and a delete asked for again (answered
         // as it was, never refused here).
-        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, shared), clearWorkspace: false).ShouldBeSameAs(WolverineContinue.NoProblems);
-        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(null, mine), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
-        DeleteThreadEndpoint.Validate(new ThreadDeleteAsk(Deletion(owner, null), null), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
+        DeleteThreadEndpoint.Validate(Guid.NewGuid(), new ThreadDeleteAsk(null, shared), clearWorkspace: false).ShouldBeSameAs(WolverineContinue.NoProblems);
+        DeleteThreadEndpoint.Validate(Guid.NewGuid(), new ThreadDeleteAsk(null, mine), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
+        DeleteThreadEndpoint.Validate(Guid.NewGuid(), new ThreadDeleteAsk(Deletion(owner, null), null), clearWorkspace: true).ShouldBeSameAs(WolverineContinue.NoProblems);
     }
 }

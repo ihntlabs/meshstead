@@ -17,6 +17,11 @@ public static class HideThreadEndpoint
     public static Task<(ProblemDetails, ConversationThread?, Room?)> LoadAsync(Guid threadId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         session.MemberOfThreadAsync(threadId, caller, ct);
 
+    public static ProblemDetails Validate(Guid threadId, [NotBody] Room room) =>
+        room.MainThreadId == threadId
+            ? Refusals.BadRequest("A room's main channel cannot be hidden.")
+            : WolverineContinue.NoProblems;
+
     /// <summary>
     /// Hides a chat from the caller's own list (a preference: it deletes nothing and stops no turn). 404 for someone
     /// not in it; hiding it again is fine. 204.

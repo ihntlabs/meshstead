@@ -7,6 +7,7 @@ export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const openPrivateRoom = (agentId: string) => api<{ roomId: string }>(`/api/agents/${encodeURIComponent(agentId)}/private-room`, { method: 'POST' })
 export const openDirectRoom = (personId: string) => api<{ id: string }>(`/api/people/${encodeURIComponent(personId)}/direct-room`, { method: 'POST' })
 export const listThreads = (roomId: string) => api<Thread[]>(`/api/rooms/${roomId}/threads`)
+export const openMainThread = (roomId: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/main-thread`, { method: 'POST' })
 export const startThread = (roomId: string, title: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/threads`, { method: 'POST', body: { title } })
 export const readMessages = (threadId: string, last = 100) => api<ChatMessage[]>(`/api/threads/${threadId}/messages?last=${last}`)
 export const markThreadRead = (threadId: string, body: { lastReadAt?: string | null; lastReadMessageId?: string | null } = {}) =>
