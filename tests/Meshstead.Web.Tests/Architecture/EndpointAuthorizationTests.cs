@@ -271,7 +271,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/people"] = Audience.Member,
         ["GET /api/agents"] = Audience.Member,
         ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
+        ["POST /api/people/{personId}/direct-room"] = Audience.Member,
         ["GET /api/rooms"] = Audience.Member,
+        ["PUT /api/rooms/{roomId}/mute"] = Audience.Member,
         ["GET /api/rooms/{roomId}/download"] = Audience.Member,
         ["GET /api/rooms/{roomId}/loss"] = Audience.Member,
         ["GET /api/rooms/{roomId}/notices"] = Audience.Member,
@@ -313,6 +315,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/threads/{threadId}/turns/{turnId}/stop"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
         ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,
+        ["PUT /api/threads/{threadId}/read"] = Audience.Member,
+        ["PUT /api/threads/{threadId}/mute"] = Audience.Member,
         // Kanban boards & cards: the fallback policy + BoardAccess visibility checks in LoadAsync.
         ["GET /api/boards"] = Audience.Member,
         ["POST /api/boards"] = Audience.Member,

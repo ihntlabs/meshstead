@@ -63,6 +63,22 @@ public static partial class DeliveryText
 
     public static string JobNoticeTitle() => "Jobs";
 
+    public static string PersonMentionTitle(string? senderName, string? roomName, bool isSharedRoom)
+    {
+        var sender = string.IsNullOrWhiteSpace(senderName) ? "Someone" : senderName.Trim();
+        if (isSharedRoom && !string.IsNullOrWhiteSpace(roomName))
+            return $"{sender} mentioned you in {roomName.Trim()}";
+        return $"{sender} mentioned you";
+    }
+
+    public static string PersonMessageTitle(string? senderName, string? roomName, bool isSharedRoom)
+    {
+        var sender = string.IsNullOrWhiteSpace(senderName) ? "Someone" : senderName.Trim();
+        if (isSharedRoom && !string.IsNullOrWhiteSpace(roomName))
+            return $"{sender} in {roomName.Trim()}";
+        return sender;
+    }
+
     [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]+\)")]
     private static partial Regex MarkdownLinkRegex();
 

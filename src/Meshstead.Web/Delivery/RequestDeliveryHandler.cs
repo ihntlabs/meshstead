@@ -50,11 +50,17 @@ public static class RequestDeliveryHandler
         var configsTask = batch.Query<ChannelConfig>()
             .Where(c => c.OrgId == cmd.OrgId && c.Enabled)
             .ToList();
+        var threadPrefTask = batch.Load<ThreadNotificationPref>(ThreadNotificationPref.IdFor(cmd.PersonId, cmd.ThreadId));
+        var roomPrefTask = batch.Load<RoomNotificationPref>(RoomNotificationPref.IdFor(cmd.PersonId, cmd.RoomId));
         await batch.Execute(ct);
 
         if (await existing is not null) return [];
 
         var now = clock.GetUtcNow();
+        var effectiveLevel = ResolveNotificationLevel(await threadPrefTask, await roomPrefTask, now);
+        if (!ShouldDeliver(effectiveLevel, cmd.Kind))
+            return [];
+
         var viewingInWeb = registry.IsViewingThread(new PersonId(cmd.PersonId), cmd.ThreadId);
 
         var devices = await devicesTask;
@@ -136,7 +142,16 @@ public static class RequestDeliveryHandler
         var agent = !string.IsNullOrEmpty(agentId) ? await session.LoadAsync<AgentDefinition>(agentId, ct) : null;
         var agentName = agent?.DisplayName ?? agentId;
 
-        var (title, body) = FormatContent(cmd.Kind, agentName, job?.Name, room, message, pending);
+        string? senderName = null;
+        if (cmd.Kind is DeliveryKind.PersonMention or DeliveryKind.PersonMessage
+            && message?.AuthorKind == AuthorKind.Person
+            && Guid.TryParse(message.AuthorId, out var senderId))
+        {
+            var sender = await session.LoadAsync<Person>(senderId, ct);
+            senderName = sender?.DisplayName;
+        }
+
+        var (title, body) = FormatContent(cmd.Kind, agentName, senderName, job?.Name, room, message, pending);
 
         var delivery = new Meshstead.Delivery.Delivery
         {
@@ -177,9 +192,33 @@ public static class RequestDeliveryHandler
         return outgoing;
     }
 
+    private static NotificationLevel ResolveNotificationLevel(
+        ThreadNotificationPref? threadPref,
+        RoomNotificationPref? roomPref,
+        DateTimeOffset now)
+    {
+        if (threadPref is not null)
+        {
+            var expired = threadPref.Level != NotificationLevel.All
+                && threadPref.MutedUntil is { } until
+                && until <= now;
+            if (!expired)
+                return threadPref.Level;
+        }
+        return roomPref?.EffectiveAt(now).Level ?? NotificationLevel.All;
+    }
+
+    private static bool ShouldDeliver(NotificationLevel level, DeliveryKind kind) => level switch
+    {
+        NotificationLevel.Muted => false,
+        NotificationLevel.MentionsOnly => kind is DeliveryKind.PersonMention or DeliveryKind.ApprovalRequested,
+        _ => true,
+    };
+
     private static (string Title, string Body) FormatContent(
         DeliveryKind kind,
         string? agentName,
+        string? senderName,
         string? jobName,
         Room room,
         MessageRecord? message,
@@ -196,6 +235,12 @@ public static class RequestDeliveryHandler
             DeliveryText.PlainPreview(message?.Text)),
         DeliveryKind.JobNotice => (
             DeliveryText.JobNoticeTitle(),
+            DeliveryText.PlainPreview(message?.Text)),
+        DeliveryKind.PersonMention => (
+            DeliveryText.PersonMentionTitle(senderName, room.Name, room.Kind == RoomKind.Shared),
+            DeliveryText.PlainPreview(message?.Text)),
+        DeliveryKind.PersonMessage => (
+            DeliveryText.PersonMessageTitle(senderName, room.Name, room.Kind == RoomKind.Shared),
             DeliveryText.PlainPreview(message?.Text)),
         _ => ("Meshstead", DeliveryText.PlainPreview(message?.Text)),
     };

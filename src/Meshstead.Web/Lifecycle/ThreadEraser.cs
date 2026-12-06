@@ -38,6 +38,8 @@ public sealed class ThreadEraser(CheckpointStore checkpoints)
         session.DeleteWhere<ChatArtifact>(a => a.ThreadId == threadId);
         session.DeleteWhere<ChatAttachment>(a => a.ThreadId == threadId);
         session.DeleteWhere<HiddenThread>(h => h.ThreadId == threadId);
+        session.DeleteWhere<ThreadReadCursor>(c => c.ThreadId == threadId);
+        session.DeleteWhere<ThreadNotificationPref>(p => p.ThreadId == threadId);
         // The checkpoints and their baselines go as one statement: the ids are read from the rows the delete removes.
         checkpoints.DeleteCheckpointsOfThread(session, threadId);
         session.DeleteWhere<NetworkUse>(n => n.ThreadId == threadId);

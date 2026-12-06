@@ -9,12 +9,62 @@ public static class ListRoomsEndpoint
 {
     /// <summary>The rooms the caller is in, by name. The caller is the caller middleware's (<c>[NotBody] Person caller</c>).</summary>
     [WolverineGet("/api/rooms")]
-    public static async Task<IReadOnlyList<RoomView>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
+    public static async Task<IReadOnlyList<RoomView>> Get([NotBody] Person caller, IQuerySession session, TimeProvider clock, CancellationToken ct)
     {
-        var rooms = await session.Query<Room>()
+        var now = clock.GetUtcNow();
+        var batch = session.CreateBatchQuery();
+        var roomsRead = batch.Query<Room>()
             .Where(r => r.OrgId == caller.OrgId && r.People.Contains(caller.Id) && r.DeletingAt == null)
             .OrderBy(r => r.Name)
-            .ToListAsync(ct);
-        return rooms.Select(r => RoomView.For(r, caller)).ToList();
+            .ToList();
+        var threadsRead = batch.Query<ConversationThread>()
+            .Where(t => t.OrgId == caller.OrgId && t.ClosedAt == null)
+            .ToList();
+        var cursorsRead = batch.Query<ThreadReadCursor>()
+            .Where(c => c.PersonId == caller.Id)
+            .ToList();
+        var hiddenRead = batch.Query<HiddenThread>()
+            .Where(h => h.PersonId == caller.Id)
+            .Select(h => h.ThreadId)
+            .ToList();
+        var prefsRead = batch.Query<RoomNotificationPref>()
+            .Where(p => p.PersonId == caller.Id)
+            .ToList();
+        var peopleRead = batch.Query<Person>()
+            .Where(p => p.OrgId == caller.OrgId)
+            .ToList();
+        await batch.Execute(ct);
+
+        var rooms = await roomsRead;
+        var threads = await threadsRead;
+        var cursors = (await cursorsRead).ToDictionary(c => c.ThreadId);
+        var hidden = (await hiddenRead).ToHashSet();
+        var prefs = (await prefsRead).ToDictionary(p => p.RoomId);
+        var people = (await peopleRead).ToDictionary(p => p.Id, p => p.DisplayName);
+
+        var unreadByRoom = new Dictionary<Guid, int>();
+        foreach (var thread in threads)
+        {
+            if (hidden.Contains(thread.Id)) continue;
+            cursors.TryGetValue(thread.Id, out var cursor);
+            if (ThreadReadCursor.IsUnread(thread, cursor))
+                unreadByRoom[thread.RoomId] = unreadByRoom.GetValueOrDefault(thread.RoomId) + 1;
+        }
+
+        return rooms.Select(r =>
+        {
+            string? displayName = null;
+            if (r.Kind == RoomKind.Direct)
+            {
+                var otherId = r.People.FirstOrDefault(p => p != caller.Id);
+                if (otherId != Guid.Empty && people.TryGetValue(otherId, out var otherName))
+                    displayName = otherName;
+            }
+            var unreadCount = unreadByRoom.GetValueOrDefault(r.Id);
+            var (level, mutedUntil) = prefs.TryGetValue(r.Id, out var pref)
+                ? pref.EffectiveAt(now)
+                : (NotificationLevel.All, (DateTimeOffset?)null);
+            return RoomView.For(r, caller, displayName, unreadCount, level, mutedUntil);
+        }).ToList();
     }
 }
