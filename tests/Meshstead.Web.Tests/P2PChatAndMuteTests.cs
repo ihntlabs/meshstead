@@ -139,7 +139,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         roomView.NotificationLevel.ShouldBe(NotificationLevel.MentionsOnly);
         roomView.MutedUntil.ShouldBeNull();
 
-        var pushTransport = f.Host.Services.GetRequiredService<TestWebPushTransport>();
+        var pushTransport = f.WebPush;
         pushTransport.Reset();
 
         // Unmentioned message -> PersonMessage -> suppressed under MentionsOnly.
@@ -256,7 +256,7 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         var dmThread = await f.StartThreadAsync(fam.Jeff, created1.RoomId, "DM chat");
         await EnsureLoginAsync(fam.Amanda, "amanda");
         await RegisterDeviceAsync(fam.Amanda, "https://fcm.googleapis.com/fcm/send/amanda-dm");
-        var pushTransport = f.Host.Services.GetRequiredService<TestWebPushTransport>();
+        var pushTransport = f.WebPush;
         pushTransport.Reset();
 
         await f.PostAndWaitAsync(fam.Jeff, dmThread, "Hey in DM");
