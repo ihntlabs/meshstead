@@ -352,7 +352,7 @@ function onDrop(e: DragEvent) {
 }
 
 /** The "@que" being typed right before the caret, if any (not inside a word or an address). */
-const query = computed(() => /(?:^|[\s(])@([\w-]*)$/.exec(text.value.slice(0, caret.value))?.[1] ?? null)
+const query = computed(() => /(?:^|[\s(])@([\w-]+(?: [\w-]*)*|)$/.exec(text.value.slice(0, caret.value))?.[1] ?? null)
 const suggestions = computed(() => {
   const q = query.value?.toLowerCase()
   if (q === undefined || q === null || dismissed.value) return []
@@ -410,6 +410,7 @@ function pick(index: number, box?: HTMLTextAreaElement | null) {
   text.value = text.value.slice(0, start) + insert + text.value.slice(caret.value)
   caret.value = start + insert.length
   active.value = 0
+  dismissed.value = true
   if (box) {
     box.value = text.value
     box.setSelectionRange(caret.value, caret.value)

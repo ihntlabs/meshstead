@@ -75,6 +75,16 @@ const mentionablePeople = computed(() => {
   return chat.people.filter((p) => room.people.includes(p.id) && p.id !== session.me?.personId)
 })
 
+const mentionNames = computed(() => {
+  const names = new Set<string>()
+  for (const p of chat.people) if (p.displayName) names.add(p.displayName)
+  for (const a of chat.agents) {
+    if (a.id) names.add(a.id)
+    if (a.displayName) names.add(a.displayName)
+  }
+  return [...names]
+})
+
 const slashCommands = computed<SlashCommand[]>(() => {
   if (chat.currentRoom?.archivedAt) return []
   const cmds: SlashCommand[] = [
@@ -257,6 +267,7 @@ watch(
                 :grouped="row.continues"
                 :can-share="canShareFromPrivate"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
+                :mention-names="mentionNames"
                 @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard

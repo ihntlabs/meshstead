@@ -303,11 +303,14 @@ describe('P2P Chat & Notifications', () => {
     roomMenu.unmount()
   })
 
-  it('Composer supports @person alongside @agent autocomplete', async () => {
+  it('Composer supports @person alongside @agent autocomplete including multi-word names', async () => {
     const w = mount(Composer, {
       props: {
         agents: [{ id: 'carlos', displayName: 'Carlos' }],
-        people: [{ id: 'p2', displayName: 'Bob' }],
+        people: [
+          { id: 'p2', displayName: 'Bob' },
+          { id: 'p3', displayName: 'Test Tester' },
+        ],
       },
       attachTo: document.body,
     })
@@ -318,10 +321,17 @@ describe('P2P Chat & Notifications', () => {
 
     await box.trigger('keydown', { key: 'Enter' })
     expect((box.element as HTMLTextAreaElement).value).toBe('ping @Bob ')
+    expect(w.find('[role="listbox"]').exists()).toBe(false)
+
+    await box.setValue('ping @Test Te')
+    expect(w.text()).toContain('Test Tester')
+    await box.trigger('keydown', { key: 'Enter' })
+    expect((box.element as HTMLTextAreaElement).value).toBe('ping @Test Tester ')
+    expect(w.find('[role="listbox"]').exists()).toBe(false)
     w.unmount()
   })
 
-  it('MessageView highlights @mention tokens in prose while skipping code blocks', () => {
+  it('MessageView highlights @mention tokens in prose including multi-word names while skipping code blocks', () => {
     const w = mount(MessageView, {
       props: {
         message: {
@@ -338,5 +348,22 @@ describe('P2P Chat & Notifications', () => {
     })
     const mentions = w.findAll('.md-mention').map((el) => el.text())
     expect(mentions).toEqual(['@carlos', '@alice'])
+
+    const multi = mount(MessageView, {
+      props: {
+        mentionNames: ['Test Tester', 'Jeff', 'bill'],
+        message: {
+          messageId: 'm2',
+          threadId: 't1',
+          authorKind: 'Person',
+          authorId: 'p1',
+          authorName: 'Jeff',
+          text: '@Test Tester hey @bill, not @Test Testerino',
+          at: '2026-12-01T10:00:00Z',
+          turnId: null,
+        },
+      },
+    })
+    expect(multi.findAll('.md-mention').map((el) => el.text())).toEqual(['@Test Tester', '@bill', '@Test'])
   })
 })

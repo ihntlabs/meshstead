@@ -21,13 +21,13 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[] }>()
 const emit = defineEmits<{ share: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
 const hasText = computed(() => props.message.text.trim().length > 0)
 const attachments = computed(() => props.message.attachments ?? [])
-const html = computed(() => renderMarkdown(props.message.text, loadedImages.value))
+const html = computed(() => renderMarkdown(props.message.text, loadedImages.value, props.mentionNames))
 const viewing = ref<{ src: string; alt: string; title?: string; label?: string; downloadUrl?: string } | null>(null)
 const viewerOpen = ref(false)
 
