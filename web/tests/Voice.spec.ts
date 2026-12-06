@@ -4,7 +4,11 @@ import { toast } from 'vue-sonner'
 import VoiceCard from '@/features/admin/components/VoiceCard.vue'
 import Composer from '@/features/chat/components/Composer.vue'
 import MessageView from '@/features/chat/components/MessageView.vue'
+import VoiceCallBar from '@/features/chat/components/VoiceCallBar.vue'
 import type { ChatMessage } from '@/features/chat/types'
+import { SentenceChunker } from '@/features/voice/sentenceChunker'
+import { SpeechQueue } from '@/features/voice/speechQueue'
+import { isEmptyOrNoiseTranscript, isVoiceStopPhrase, prepareSpokenText } from '@/features/voice/spokenText'
 import { flush, queryPlugin, stubApi, testQueryClient } from './helpers'
 
 async function settle() {
@@ -247,5 +251,99 @@ describe('Voice UI', () => {
     )
     expect(playMock).toHaveBeenCalled()
     expect(listenBtn.text()).toContain('Stop')
+  })
+
+  it('prepareSpokenText strips markdown, code blocks, think tags, URLs, and emojis', () => {
+    const raw = '<think>internal reasoning</think>Here is **your** [schedule](https://example.com) and `code`:\n```ts\nconst x = 1\n```\nCheck https://foo.bar/baz 🚀'
+    const cleaned = prepareSpokenText(raw)
+    expect(cleaned).toBe('Here is your schedule and code: Check')
+    expect(isVoiceStopPhrase('End voice call!')).toBe(true)
+    expect(isVoiceStopPhrase('Tell me a joke')).toBe(false)
+    expect(isEmptyOrNoiseTranscript('[blank_audio]')).toBe(true)
+    expect(isEmptyOrNoiseTranscript('Hello Bill')).toBe(false)
+  })
+
+  it('SentenceChunker splits streamed deltas and strips split think blocks', () => {
+    const chunker = new SentenceChunker(15)
+    expect(chunker.feed('<think>hmm ')).toEqual([])
+    expect(chunker.feed('still thinking</think>Hi! ')).toEqual([])
+    expect(chunker.feed('This is the first complete sentence. And second')).toEqual([
+      'Hi! This is the first complete sentence.',
+    ])
+    expect(chunker.flush()).toEqual(['And second'])
+  })
+
+  it('SpeechQueue plays queued sentences sequentially and interrupts cleanly', async () => {
+    const synthesized: string[] = []
+    let abortedCount = 0
+    const playUrls: string[] = []
+
+    const fakeAudio = {
+      src: '',
+      onended: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      pause: vi.fn(),
+      play: vi.fn(() => {
+        playUrls.push(fakeAudio.src)
+        return Promise.resolve()
+      }),
+    } as unknown as HTMLAudioElement
+
+    let urlCounter = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:q-${++urlCounter}`)
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const queue = new SpeechQueue({
+      synthesize: (text, signal) => {
+        synthesized.push(text)
+        signal?.addEventListener('abort', () => {
+          abortedCount += 1
+        })
+        return new Promise((resolve, reject) => {
+          if (text === 'Second sentence.') {
+            signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))
+            return
+          }
+          resolve(new Blob(['audio']))
+        })
+      },
+      createAudio: () => fakeAudio,
+    })
+
+    queue.enqueue('First sentence.')
+    queue.enqueue('Second sentence.')
+    await settle()
+
+    expect(synthesized).toEqual(['First sentence.', 'Second sentence.'])
+    expect(playUrls).toEqual(['blob:q-1'])
+
+    queue.interrupt()
+    expect(abortedCount).toBe(1)
+    expect(queue.isActive).toBe(false)
+  })
+
+  it('Composer shows voice call toggle when enabled and VoiceCallBar renders controls', async () => {
+    const comp = mount(Composer, {
+      props: { sttEnabled: true, voiceCallEnabled: true, voiceCallActive: false },
+    })
+    const toggleBtn = comp.get('[data-voice-call-toggle]')
+    await toggleBtn.trigger('click')
+    expect(comp.emitted('toggleVoiceCall')).toHaveLength(1)
+
+    const bar = mount(VoiceCallBar, {
+      props: {
+        phase: 'speaking',
+        handsFree: true,
+        muted: false,
+        speechDetected: false,
+        manualRecording: false,
+        micLevel: 0.4,
+      },
+    })
+    expect(bar.get('[data-voice-call-bar]').text()).toContain('Speaking…')
+    await bar.get('[data-voice-interrupt]').trigger('click')
+    expect(bar.emitted('interrupt')).toHaveLength(1)
+    await bar.get('[data-voice-call-end]').trigger('click')
+    expect(bar.emitted('end')).toHaveLength(1)
   })
 })

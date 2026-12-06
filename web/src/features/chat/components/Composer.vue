@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowUp, FileText, Mic, Music, Paperclip, Square, X } from '@lucide/vue'
+import { ArrowUp, AudioLines, FileText, Mic, Music, Paperclip, PhoneOff, Square, X } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { transcribeAudio } from '@/features/voice/voiceApi'
@@ -31,15 +31,19 @@ const props = withDefaults(
     maxAttachments?: number
     maxFileBytes?: number
     sttEnabled?: boolean
+    voiceCallEnabled?: boolean
+    voiceCallActive?: boolean
   }>(),
   {
     maxAttachments: DEFAULT_MAX_ATTACHMENTS,
     maxFileBytes: DEFAULT_MAX_FILE_BYTES,
     sttEnabled: false,
+    voiceCallEnabled: false,
+    voiceCallActive: false,
   },
 )
 
-const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]] }>()
+const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; toggleVoiceCall: [] }>()
 /** The draft. A parent may bind it (a starter prompt fills it); unbound, the composer keeps its own. */
 const text = defineModel<string>({ default: '' })
 const form = useTemplateRef<HTMLFormElement>('formEl')
@@ -537,6 +541,24 @@ function onKeydown(e: KeyboardEvent) {
           <Spinner v-if="transcribing" class="size-4" />
           <Square v-else-if="recording" class="size-4 fill-current" />
           <Mic v-else class="size-4" />
+        </Button>
+        <Button
+          v-if="voiceCallEnabled"
+          type="button"
+          variant="ghost"
+          size="icon-lg"
+          data-voice-call-toggle
+          :class="[
+            'shrink-0 rounded-pill',
+            voiceCallActive ? 'text-destructive hover:text-destructive' : 'text-muted-foreground hover:text-foreground',
+          ]"
+          :disabled="disabled"
+          :aria-label="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
+          :title="voiceCallActive ? 'End voice conversation' : 'Start voice conversation'"
+          @click="emit('toggleVoiceCall')"
+        >
+          <PhoneOff v-if="voiceCallActive" class="size-4" />
+          <AudioLines v-else class="size-4" />
         </Button>
         <label for="composer" class="sr-only">Message</label>
         <Textarea
