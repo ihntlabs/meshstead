@@ -23,7 +23,7 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
-    List<ProviderChoice>? Fallbacks = null);
+    List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -84,6 +84,9 @@ public static class UpdateAgentEndpoint
         return await AgentRules.CheckAsync(cmd.DisplayName, cmd.Soul, cmd.Role, cmd.Provider, cmd.Model, providers, cmd.Tools, cmd.ContextWindow, cmd.CommandSeconds, catalog, ct, extraTools)
             ?? await AgentRules.CheckModelAsync(cmd.Provider, cmd.Model, providers, ct)
             ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
+            ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
+                ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
+                : null)
             ?? (cmd.Containers == true && !agent.MachineContainers ? await ContainersRefusalAsync(sandbox, ct) : null)
             ?? WolverineContinue.NoProblems;
     }
@@ -129,6 +132,7 @@ public static class UpdateAgentEndpoint
         agent.ContextWindow = cmd.ContextWindow;
         agent.CommandSeconds = cmd.CommandSeconds;
         agent.Role = cmd.Role?.Trim() ?? "";
+        if (cmd.TtsVoice is not null) agent.TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim();
         if (cmd.SkillReview is { } review) agent.SkillReviewOff = !review;
         if (cmd.Learns is { } learns) agent.MemoryLearningOff = !learns;
         var containers = cmd.Containers ?? agent.MachineContainers;

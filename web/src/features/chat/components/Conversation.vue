@@ -49,6 +49,7 @@ const voiceCall = useVoiceConversation({
   currentThreadId: computed(() => chat.currentThreadId),
   currentRoomId: computed(() => chat.currentRoomId),
   disabled: computed(() => chat.composerDisabled),
+  sttKind: computed(() => voiceStatus.value?.sttKind ?? 'provider'),
   send: (text) => emit('send', text),
   stopActiveTurns: async () => {
     for (const turn of activeTypingTurns.value) {
@@ -373,6 +374,7 @@ watch(
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :stt-enabled="voiceStatus?.sttEnabled ?? false"
+          :stt-kind="voiceStatus?.sttKind ?? 'provider'"
           :voice-call-enabled="voiceCallEnabled"
           :voice-call-active="voiceCall.active.value"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"

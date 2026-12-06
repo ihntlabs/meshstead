@@ -11,8 +11,13 @@ type QueueItem = {
   promise: Promise<Blob>
 }
 
+export type SpeechSynthesizeOptions = {
+  agentId?: string | null
+  voice?: string | null
+}
+
 export type SpeechQueueOptions = {
-  synthesize?: (text: string, signal?: AbortSignal) => Promise<Blob>
+  synthesize?: (text: string, signal?: AbortSignal, options?: SpeechSynthesizeOptions) => Promise<Blob>
   createAudio?: () => HTMLAudioElement
   onStateChange?: (speaking: boolean) => void
   onError?: (err: unknown) => void
@@ -23,7 +28,7 @@ export type SpeechQueueOptions = {
  * so streaming sentence chunks play smoothly without overlapping or browser autoplay blocks.
  */
 export class SpeechQueue {
-  private readonly synthesize: (text: string, signal?: AbortSignal) => Promise<Blob>
+  private readonly synthesize: (text: string, signal?: AbortSignal, options?: SpeechSynthesizeOptions) => Promise<Blob>
   private readonly createAudio: () => HTMLAudioElement
   private readonly onStateChange?: (speaking: boolean) => void
   private readonly onError?: (err: unknown) => void
@@ -63,13 +68,13 @@ export class SpeechQueue {
     }
   }
 
-  enqueue(rawText: string): void {
+  enqueue(rawText: string, options?: SpeechSynthesizeOptions): void {
     const cleaned = prepareSpokenText(rawText)
     if (!cleaned) return
 
     const abort = new AbortController()
     const generation = this.generation
-    const promise = this.synthesize(cleaned, abort.signal)
+    const promise = this.synthesize(cleaned, abort.signal, options)
     // Prevent unhandled rejection if interrupt() aborts this before drain() awaits it.
     promise.catch(() => {})
     this.queue.push({ generation, abort, promise })

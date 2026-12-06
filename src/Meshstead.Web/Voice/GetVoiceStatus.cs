@@ -5,7 +5,11 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Voice;
 
-public sealed record VoiceStatusView(bool SttEnabled, bool TtsEnabled, long MaxAudioBytes);
+public sealed record VoiceStatusView(
+    bool SttEnabled,
+    bool TtsEnabled,
+    long MaxAudioBytes,
+    string SttKind = VoiceProviderKinds.Provider);
 
 public static class GetVoiceStatusEndpoint
 {
@@ -19,6 +23,7 @@ public static class GetVoiceStatusEndpoint
         return new(
             effective?.SttEnabled ?? false,
             effective?.TtsEnabled ?? false,
-            effective is { MaxAudioBytes: > 0 } ? effective.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes);
+            effective is { MaxAudioBytes: > 0 } ? effective.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes,
+            effective is not null ? VoiceProviderKinds.Normalize(effective.SttKind) : VoiceProviderKinds.Browser);
     }
 }

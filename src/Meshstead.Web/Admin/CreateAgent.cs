@@ -14,7 +14,7 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -36,6 +36,8 @@ public static class CreateAgentEndpoint
             return wrongModel;
         if (await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks, providers, ct) is { } wrongBackup)
             return wrongBackup;
+        if (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
+            return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
         return WolverineContinue.NoProblems;
     }
 
@@ -58,6 +60,7 @@ public static class CreateAgentEndpoint
             ContextWindow = cmd.ContextWindow,
             CommandSeconds = cmd.CommandSeconds,
             Role = cmd.Role?.Trim() ?? "",
+            TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim(),
             Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks),
         }));
 }

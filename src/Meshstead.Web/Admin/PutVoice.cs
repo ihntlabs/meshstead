@@ -207,6 +207,7 @@ public static class PutVoiceEndpoint
                     return Refusals.BadRequest($"ElevenLabs requires an API key for {capability}.");
                 return null;
 
+            case VoiceProviderKinds.Browser:
             case VoiceProviderKinds.Edge:
                 return null;
 

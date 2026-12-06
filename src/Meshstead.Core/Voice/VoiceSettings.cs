@@ -2,6 +2,7 @@ namespace Meshstead.Voice;
 
 public static class VoiceProviderKinds
 {
+    public const string Browser = "browser";
     public const string Provider = "provider";
     public const string OpenAiCustom = "openai-custom";
     public const string ElevenLabs = "elevenlabs";
@@ -11,7 +12,7 @@ public static class VoiceProviderKinds
         string.IsNullOrWhiteSpace(kind) ? Provider : kind.Trim().ToLowerInvariant();
 
     public static bool IsValidStt(string kind) =>
-        kind is Provider or OpenAiCustom or ElevenLabs;
+        kind is Browser or Provider or OpenAiCustom or ElevenLabs;
 
     public static bool IsValidTts(string kind) =>
         kind is Provider or OpenAiCustom or ElevenLabs or Edge;
@@ -44,9 +45,12 @@ public sealed class VoiceSettings
     public static string IdFor(Guid orgId) => orgId.ToString("D");
 
     public static string DefaultSttModelFor(string kind) =>
-        VoiceProviderKinds.Normalize(kind) == VoiceProviderKinds.ElevenLabs
-            ? DefaultElevenLabsSttModel
-            : DefaultSttModel;
+        VoiceProviderKinds.Normalize(kind) switch
+        {
+            VoiceProviderKinds.Browser => "",
+            VoiceProviderKinds.ElevenLabs => DefaultElevenLabsSttModel,
+            _ => DefaultSttModel,
+        };
 
     public static string DefaultTtsModelFor(string kind) =>
         VoiceProviderKinds.Normalize(kind) switch

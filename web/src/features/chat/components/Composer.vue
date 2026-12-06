@@ -2,7 +2,8 @@
 import { ArrowUp, AudioLines, FileText, Mic, Music, Paperclip, PhoneOff, Square, X } from '@lucide/vue'
 import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
 import { toast } from 'vue-sonner'
-import { transcribeAudio } from '@/features/voice/voiceApi'
+import { BrowserSpeechSession, isBrowserSpeechRecognitionSupported } from '@/features/voice/browserStt'
+import { transcribeAudio, type VoiceSttKind } from '@/features/voice/voiceApi'
 import { ApiError } from '@/shared/api/client'
 import { Button } from '@/shared/ui/button'
 import { Spinner } from '@/shared/ui/spinner'
@@ -31,6 +32,7 @@ const props = withDefaults(
     maxAttachments?: number
     maxFileBytes?: number
     sttEnabled?: boolean
+    sttKind?: VoiceSttKind
     voiceCallEnabled?: boolean
     voiceCallActive?: boolean
   }>(),
@@ -38,6 +40,7 @@ const props = withDefaults(
     maxAttachments: DEFAULT_MAX_ATTACHMENTS,
     maxFileBytes: DEFAULT_MAX_FILE_BYTES,
     sttEnabled: false,
+    sttKind: 'provider',
     voiceCallEnabled: false,
     voiceCallActive: false,
   },
@@ -108,6 +111,7 @@ const transcribing = ref(false)
 let mediaRecorder: MediaRecorder | null = null
 let mediaStream: MediaStream | null = null
 let recordedChunks: BlobPart[] = []
+const browserSpeech = new BrowserSpeechSession()
 
 function extensionForMime(mimeType: string): string {
   const lower = mimeType.toLowerCase()
@@ -118,6 +122,7 @@ function extensionForMime(mimeType: string): string {
 }
 
 function stopMediaStream() {
+  browserSpeech.abort()
   if (mediaRecorder) {
     mediaRecorder.ondataavailable = null
     mediaRecorder.onstop = null
@@ -139,6 +144,35 @@ function stopMediaStream() {
 
 async function toggleRecording() {
   if (props.disabled || transcribing.value || startingRecording.value) return
+
+  if (props.sttKind === 'browser') {
+    if (recording.value) {
+      recording.value = false
+      browserSpeech.stop()
+      return
+    }
+    if (!isBrowserSpeechRecognitionSupported()) {
+      toast.error('Browser speech recognition is not supported in this browser. Try Chrome, Edge, or Safari, or configure a server STT provider.')
+      return
+    }
+    const started = browserSpeech.start({
+      continuous: true,
+      interimResults: false,
+      onFinal: (spoken) => {
+        if (!spoken) return
+        text.value = text.value.trim() ? `${text.value.trimEnd()} ${spoken}` : spoken
+      },
+      onEnd: () => {
+        recording.value = false
+      },
+      onError: (msg) => {
+        toast.error(msg)
+        recording.value = false
+      },
+    })
+    recording.value = started
+    return
+  }
 
   if (recording.value) {
     recording.value = false

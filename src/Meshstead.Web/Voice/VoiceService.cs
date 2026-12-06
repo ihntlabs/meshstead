@@ -93,20 +93,20 @@ public sealed class VoiceService(
         {
             return new VoiceAdminView(
                 false,
-                VoiceProviderKinds.Provider,
+                VoiceProviderKinds.Browser,
                 null,
                 null,
                 false,
                 null,
-                VoiceSettings.DefaultSttModel,
+                "",
                 false,
-                VoiceProviderKinds.Provider,
+                VoiceProviderKinds.Edge,
                 null,
                 null,
                 false,
                 null,
-                VoiceSettings.DefaultTtsModel,
-                VoiceSettings.DefaultTtsVoice,
+                "",
+                VoiceSettings.DefaultEdgeTtsVoice,
                 VoiceSettings.DefaultMaxAudioBytes,
                 false,
                 null);
@@ -323,6 +323,9 @@ public sealed class VoiceService(
         if (isTts ? !VoiceProviderKinds.IsValidTts(kind) : !VoiceProviderKinds.IsValidStt(kind))
             return new VoiceTestView(false, null, 0, null, $"Unsupported voice provider kind '{kind}'.");
 
+        if (!isTts && kind == VoiceProviderKinds.Browser)
+            return new VoiceTestView(true, 200, 0, null, null);
+
         string? protectedKey = null;
         string? suppliedKey = TrimOrNull(req.ApiKey);
         if (suppliedKey is null && existing is not null)
@@ -410,6 +413,8 @@ public sealed class VoiceService(
     {
         switch (kind)
         {
+            case VoiceProviderKinds.Browser:
+                return (null, "Speech-to-text is set to browser dictation; choose a server STT provider for API and channel voice notes.");
             case VoiceProviderKinds.Provider:
             {
                 var target = await ResolveDirectoryProviderAsync(providerName, ct);

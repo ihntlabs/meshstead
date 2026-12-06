@@ -579,6 +579,108 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         (await ReadBytesAsync(speakRes)).ShouldBe(LoopbackVoiceServer.SampleAudio);
     }
 
+    [Fact]
+    public async Task fresh_org_defaults_to_browser_and_edge_and_agent_voice_override_applies()
+    {
+        await using var upstream = await LoopbackVoiceServer.StartAsync();
+
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+
+        // Fresh org admin view defaults to free zero-key browser STT + edge TTS (disabled until opted in)
+        var initialAdmin = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/voice");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceAdminView>();
+        initialAdmin!.SttEnabled.ShouldBeFalse();
+        initialAdmin.SttKind.ShouldBe("browser");
+        initialAdmin.TtsEnabled.ShouldBeFalse();
+        initialAdmin.TtsKind.ShouldBe("edge");
+        initialAdmin.TtsVoice.ShouldBe(VoiceSettings.DefaultEdgeTtsVoice);
+
+        // Saving browser STT + edge TTS succeeds with zero keys/URLs
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutVoice(
+                true, null, "",
+                true, null, "", "en-US-AndrewNeural", null,
+                SttKind: "browser",
+                TtsKind: "edge"))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        var status = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Get.Url("/api/voice/status");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceStatusView>();
+        status!.SttEnabled.ShouldBeTrue();
+        status.SttKind.ShouldBe("browser");
+        status.TtsEnabled.ShouldBeTrue();
+
+        // Browser STT test returns Ok = true
+        var testBrowser = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new TestVoiceRequest("stt", "browser", null, null, null, null, null))
+                .ToUrl("/api/admin/voice/test");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceTestView>();
+        testBrowser!.Ok.ShouldBeTrue();
+
+        // Point TTS to loopback to verify per-agent TtsVoice override vs org default
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutVoice(
+                true, null, "",
+                true, null, "tts-1", "org-default-voice", null,
+                SttKind: "browser",
+                TtsKind: "openai-custom", TtsBaseUrl: upstream.BaseUrl))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new CreateAgent("bill", "Bill", "# Bill", "fake", "fake-1", TtsVoice: "en-US-AndrewNeural"))
+                .ToUrl("/api/agents");
+            s.StatusCodeShouldBe(HttpStatusCode.Created);
+        });
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new CreateAgent("jules", "Jules", "# Jules", "fake", "fake-1"))
+                .ToUrl("/api/agents");
+            s.StatusCodeShouldBe(HttpStatusCode.Created);
+        });
+
+        // Member speaking Bill's message uses Bill's TtsVoice override
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new { text = "hi from bill", agentId = "bill" }).ToUrl("/api/voice/speak");
+            s.StatusCodeShouldBeOk();
+        });
+        upstream.LastOpenAiTtsVoice.ShouldBe("en-US-AndrewNeural");
+
+        // Member speaking Jules's message (no override) uses org default
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new { text = "hi from jules", agentId = "jules" }).ToUrl("/api/voice/speak");
+            s.StatusCodeShouldBeOk();
+        });
+        upstream.LastOpenAiTtsVoice.ShouldBe("org-default-voice");
+    }
+
     private static async Task<byte[]> ReadBytesAsync(IScenarioResult result)
     {
         await using var ms = new MemoryStream();
@@ -593,6 +695,7 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         public string BaseUrl { get; }
         public string MissingBaseUrl { get; }
         public string? LastElevenLabsKey { get; private set; }
+        public string? LastOpenAiTtsVoice { get; private set; }
 
         private LoopbackVoiceServer(WebApplication app, string baseUrl, string missingBaseUrl)
         {
@@ -610,7 +713,13 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
             LoopbackVoiceServer? holder = null;
 
             app.MapPost("/v1/audio/transcriptions", () => Results.Json(new { text = "transcribed hello" }));
-            app.MapPost("/v1/audio/speech", () => Results.File(SampleAudio, "audio/mpeg"));
+            app.MapPost("/v1/audio/speech", async (HttpRequest req) =>
+            {
+                using var doc = await JsonDocument.ParseAsync(req.Body);
+                if (holder is not null && doc.RootElement.TryGetProperty("voice", out var v))
+                    holder.LastOpenAiTtsVoice = v.GetString();
+                return Results.File(SampleAudio, "audio/mpeg");
+            });
             app.MapPost("/v1/speech-to-text", (HttpRequest req) =>
             {
                 if (holder is not null && req.Headers.TryGetValue("xi-api-key", out var k))

@@ -1,4 +1,5 @@
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Voice;
 using Microsoft.AspNetCore.Http;
@@ -11,7 +12,8 @@ public sealed record SpeakVoiceRequest(
     string Text,
     string? Voice = null,
     string? ResponseFormat = null,
-    double? Speed = null);
+    double? Speed = null,
+    string? AgentId = null);
 
 public static class SpeakVoiceEndpoint
 {
@@ -47,14 +49,24 @@ public static class SpeakVoiceEndpoint
     public static async Task<IResult> Post(
         SpeakVoiceRequest req,
         [NotBody] VoiceResolution resolution,
+        [NotBody] Person caller,
+        IQuerySession session,
         VoiceService voice,
         CancellationToken ct)
     {
+        var voiceOverride = req.Voice;
+        if (string.IsNullOrWhiteSpace(voiceOverride) && !string.IsNullOrWhiteSpace(req.AgentId))
+        {
+            var agent = await session.LoadAsync<AgentDefinition>(req.AgentId.Trim(), ct);
+            if (agent is not null && agent.OrgId == caller.OrgId && !string.IsNullOrWhiteSpace(agent.TtsVoice))
+                voiceOverride = agent.TtsVoice;
+        }
+
         var result = await voice.SpeakAsync(
             resolution,
             req.Text.Trim(),
             modelOverride: null,
-            voiceOverride: req.Voice,
+            voiceOverride: voiceOverride,
             responseFormat: req.ResponseFormat,
             speed: req.Speed,
             ct);
