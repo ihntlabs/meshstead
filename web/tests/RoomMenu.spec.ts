@@ -142,7 +142,7 @@ describe('RoomMenu', () => {
     stubFetch({})
     const { w } = mountMenu(room(), 'p-member')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Leave'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Leave'])
   })
 
   it('the_owner_sees_every_item', async () => {
@@ -150,28 +150,28 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
     stubFetch({})
     const { w } = mountMenu(managed({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
   })
 
   it('an_admin_who_is_not_in_the_room_manages_it_but_has_no_leave', async () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
   })
 
   it('an_open_to_org_room_hides_people_and_leave_and_toggles_visibility', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Rename', 'Make invite-only', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Make invite-only', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])

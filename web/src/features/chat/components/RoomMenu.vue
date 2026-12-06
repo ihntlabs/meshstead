@@ -8,12 +8,12 @@ import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
+import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomMute, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
 import { useArchiveRestore } from '../lib/roomActions'
 import { useChat } from '../store'
-import type { Room } from '../types'
+import type { NotificationLevel, Room } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
 import HandOnDialog from './HandOnDialog.vue'
 import RoomNotices from './RoomNotices.vue'
@@ -203,11 +203,29 @@ const remove = useMutation({
 function archiveInstead() {
   archive.mutate(undefined, { onSuccess: close })
 }
+
+const notificationLabel = computed(() => {
+  if (chat.isMuted(props.room)) return 'Muted'
+  if (props.room.notificationLevel === 'MentionsOnly') return 'Mentions only'
+  return 'All'
+})
+
+const mute = useMutation({
+  mutationFn: (input: { level: NotificationLevel; durationMinutes?: number | null }) => setRoomMute(props.room.id, input),
+  onSuccess: (_, input) => {
+    const mutedUntil =
+      input.level === 'Muted' && input.durationMinutes
+        ? new Date(Date.now() + input.durationMinutes * 60_000).toISOString()
+        : null
+    chat.setRoomMuteState(props.room.id, input.level, mutedUntil)
+  },
+  onError: (e) => toast.error(message(e, 'Notification setting could not be updated.')),
+})
 </script>
 
 <template>
   <!-- A private room belongs to the pair and has nothing to look after. -->
-  <template v-if="room.kind === 'Shared'">
+  <template v-if="room.kind === 'Shared' || room.kind === 'Direct'">
     <DropdownMenu :modal="false">
       <DropdownMenuTrigger as-child>
         <Button type="button" variant="ghost" size="icon-sm" :aria-label="`Actions for ${room.name}`">
@@ -215,22 +233,36 @@ function archiveInstead() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" class="w-auto min-w-48 max-w-72">
-        <template v-if="room.canManage">
-          <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
-          <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">People</DropdownMenuItem>
-          <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
-            {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in org' }}
-          </DropdownMenuItem>
-          <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
-          <DropdownMenuItem @select="asking = 'reset'">Reset the room's computer</DropdownMenuItem>
-          <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
-          <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
-        </template>
-        <DropdownMenuItem v-if="isMember && !room.openToOrg" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
-        <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
-        <template v-if="isMember">
+        <DropdownMenuSub>
+          <DropdownMenuSubTrigger :disabled="mute.isPending.value">Notifications ({{ notificationLabel }})</DropdownMenuSubTrigger>
+          <DropdownMenuSubContent class="w-48">
+            <DropdownMenuItem @select="mute.mutate({ level: 'All', durationMinutes: null })">All messages</DropdownMenuItem>
+            <DropdownMenuItem @select="mute.mutate({ level: 'MentionsOnly', durationMinutes: null })">Mentions only</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: 60 })">Mute for 1 hour</DropdownMenuItem>
+            <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: 480 })">Mute for 8 hours</DropdownMenuItem>
+            <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: null })">Mute until unmuted</DropdownMenuItem>
+          </DropdownMenuSubContent>
+        </DropdownMenuSub>
+        <template v-if="room.kind === 'Shared'">
           <DropdownMenuSeparator />
-          <RoomNotices :room-id="room.id" mode="all" />
+          <template v-if="room.canManage">
+            <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
+            <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">People</DropdownMenuItem>
+            <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
+              {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in org' }}
+            </DropdownMenuItem>
+            <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
+            <DropdownMenuItem @select="asking = 'reset'">Reset the room's computer</DropdownMenuItem>
+            <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
+            <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
+          </template>
+          <DropdownMenuItem v-if="isMember && !room.openToOrg" :disabled="leave.isPending.value" @select="startLeaving">Leave</DropdownMenuItem>
+          <DropdownMenuItem v-if="room.canManage" variant="destructive" @select="asking = 'delete'">Delete</DropdownMenuItem>
+          <template v-if="isMember">
+            <DropdownMenuSeparator />
+            <RoomNotices :room-id="room.id" mode="all" />
+          </template>
         </template>
       </DropdownMenuContent>
     </DropdownMenu>

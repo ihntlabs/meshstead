@@ -68,6 +68,13 @@ const mentionable = computed(() => {
   return room?.kind === 'Shared' ? chat.agents.filter((a) => room.agents.includes(a.id)) : []
 })
 
+/** People that can be @mentioned here: other people in shared or direct rooms. */
+const mentionablePeople = computed(() => {
+  const room = chat.currentRoom
+  if (!room || (room.kind !== 'Shared' && room.kind !== 'Direct')) return []
+  return chat.people.filter((p) => room.people.includes(p.id) && p.id !== session.me?.personId)
+})
+
 const slashCommands = computed<SlashCommand[]>(() => {
   if (chat.currentRoom?.archivedAt) return []
   const cmds: SlashCommand[] = [
@@ -370,6 +377,7 @@ watch(
           v-model="draft"
           :thread-id="chat.currentThreadId"
           :agents="mentionable"
+          :people="mentionablePeople"
           :commands="slashCommands"
           :disabled="chat.composerDisabled"
           :busy="chat.sending"

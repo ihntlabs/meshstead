@@ -92,15 +92,15 @@ describe('ChatMenu', () => {
     stubFetch({})
     const starter = mountMenu(thread('t1', { canDelete: true }))
     await openMenu(starter.w, 'Chat t1')
-    // Hide first, recording toggle, yolo toggle, Delete after it as the destructive item.
-    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode', 'Delete this chat'])
+    // Hide first, recording toggle, yolo toggle, notifications submenu, Delete after it as the destructive item.
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode', 'Notifications (All)', 'Delete this chat'])
   })
 
   it('everyone_else_is_offered_only_hide', async () => {
     stubFetch({})
     const member = mountMenu(thread('t2', { canDelete: false }))
     await openMenu(member.w, 'Chat t2')
-    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode'])
+    expect(menuItems()).toEqual(['Hide for me', 'Go off the record', 'Turn on yolo mode', 'Notifications (All)'])
   })
 
   it('toggles_yolo_mode_with_confirm_dialog', async () => {
@@ -157,7 +157,7 @@ describe('ChatMenu', () => {
 
     chat.rooms[0]!.archivedAt = '2026-11-12T10:00:00Z'
     await openMenu(w, 'Chat t1')
-    expect(menuItems()).toEqual(['Hide for me'])
+    expect(menuItems()).toEqual(['Hide for me', 'Notifications (All)'])
   })
 
   it('hiding_a_chat_one_may_delete_hides_it_for_this_person_only', async () => {

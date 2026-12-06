@@ -224,6 +224,37 @@ DOMPurify.addHook('afterSanitizeAttributes', (node) => {
   }
 })
 
+/** Highlights `@mention` tokens in plain text nodes, skipping code blocks and links. */
+function highlightMentions(root: DocumentFragment) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+  const texts: Text[] = []
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text
+    if (node.parentElement?.closest('code, pre, a')) continue
+    texts.push(node)
+  }
+  const mentionRe = /(^|[\s(])(@[\w-]+)/g
+  for (const node of texts) {
+    const value = node.data
+    const parts: (string | HTMLElement)[] = []
+    let last = 0
+    for (const m of value.matchAll(mentionRe)) {
+      const lead = m[1] ?? ''
+      const token = m[2]!
+      const tokenStart = m.index! + lead.length
+      if (tokenStart > last) parts.push(value.slice(last, tokenStart))
+      const span = document.createElement('span')
+      span.className = 'md-mention'
+      span.textContent = token
+      parts.push(span)
+      last = tokenStart + token.length
+    }
+    if (!parts.length) continue
+    if (last < value.length) parts.push(value.slice(last))
+    node.replaceWith(...parts)
+  }
+}
+
 /** `loadedImages`: remote image addresses the reader tapped to load; every other remote image stays a card. */
 export function renderMarkdown(text: string, loadedImages: ReadonlySet<string> = new Set()): string {
   const env: RenderEnv = { loadedImages }
@@ -231,6 +262,7 @@ export function renderMarkdown(text: string, loadedImages: ReadonlySet<string> =
   try {
     const fragment = DOMPurify.sanitize(md.render(text, env), { USE_PROFILES: { html: true }, RETURN_DOM_FRAGMENT: true })
     exposeInvisible(fragment)
+    highlightMentions(fragment)
     const out = document.createElement('div')
     out.append(fragment)
     return out.innerHTML

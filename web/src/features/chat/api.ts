@@ -1,13 +1,20 @@
 import { ApiError, api } from '@/shared/api/client'
-import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
+import type { AgentSummary, Approval, ApprovalMode, ChatMessage, Checkpoint, Loss, NotificationLevel, OpenPreviewRequest, OpenPreviewResponse, OpenScreenRequest, OpenScreenResponse, PersonSummary, PreviewConfig, Room, RoomNotice, RunningTurn, ShareExcerptPreview, ShareExcerptResult, Thread, ThreadActivity, ThreadWorkspace, TurnPart, UploadedAttachment, VaultRequest, VaultSubmitPayload, WorkspaceFileContent, WorkspaceFolder, WorkspacePorts } from './types'
 
 export const listRooms = () => api<Room[]>('/api/rooms')
 export const listPeople = () => api<PersonSummary[]>('/api/people')
 export const listAgents = () => api<AgentSummary[]>('/api/agents')
 export const openPrivateRoom = (agentId: string) => api<{ roomId: string }>(`/api/agents/${encodeURIComponent(agentId)}/private-room`, { method: 'POST' })
+export const openDirectRoom = (personId: string) => api<{ id: string }>(`/api/people/${encodeURIComponent(personId)}/direct-room`, { method: 'POST' })
 export const listThreads = (roomId: string) => api<Thread[]>(`/api/rooms/${roomId}/threads`)
 export const startThread = (roomId: string, title: string) => api<{ threadId: string }>(`/api/rooms/${roomId}/threads`, { method: 'POST', body: { title } })
 export const readMessages = (threadId: string, last = 100) => api<ChatMessage[]>(`/api/threads/${threadId}/messages?last=${last}`)
+export const markThreadRead = (threadId: string, body: { lastReadAt?: string | null; lastReadMessageId?: string | null } = {}) =>
+  api(`/api/threads/${encodeURIComponent(threadId)}/read`, { method: 'PUT', body })
+export const setThreadMute = (threadId: string, body: { level: NotificationLevel; durationMinutes?: number | null }) =>
+  api(`/api/threads/${encodeURIComponent(threadId)}/mute`, { method: 'PUT', body })
+export const setRoomMute = (roomId: string, body: { level: NotificationLevel; durationMinutes?: number | null }) =>
+  api(`/api/rooms/${encodeURIComponent(roomId)}/mute`, { method: 'PUT', body })
 export const setRecording = (threadId: string, offRecord: boolean) =>
   api(`/api/threads/${threadId}/record`, { method: 'POST', body: { offRecord } })
 export const setThreadYolo = (threadId: string, yolo: boolean) =>

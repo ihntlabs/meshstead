@@ -672,6 +672,12 @@
     vertical-align: 0.08em;
   }
   /* Characters that would otherwise be invisible (tags, zero-width, bidi controls), made visible. */
+  .message-prose .md-mention {
+    border-radius: 0.35em;
+    padding: 0.05em 0.3em;
+    font-weight: 600;
+    background: color-mix(in oklab, currentColor 14%, transparent);
+  }
   .message-prose .md-invisible {
     display: inline-block;
     margin: 0 0.1em;
