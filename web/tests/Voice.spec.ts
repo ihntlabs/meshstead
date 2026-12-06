@@ -31,13 +31,22 @@ describe('Voice UI', () => {
         status: 200,
         body: {
           sttEnabled: true,
+          sttKind: 'provider',
           sttProvider: 'openai',
+          sttBaseUrl: null,
+          sttKeySet: false,
+          sttKeyLast4: null,
           sttModel: 'whisper-1',
           ttsEnabled: true,
+          ttsKind: 'provider',
           ttsProvider: 'openai',
+          ttsBaseUrl: null,
+          ttsKeySet: false,
+          ttsKeyLast4: null,
           ttsModel: 'tts-1',
           ttsVoice: 'alloy',
           maxAudioBytes: 25 * 1024 * 1024,
+          usingEnvDefaults: false,
           updatedAt: null,
         },
       },
@@ -67,6 +76,61 @@ describe('Voice UI', () => {
     expect(body.sttEnabled).toBe(true)
     expect(body.ttsVoice).toBe('nova')
     expect(body.maxAudioBytes).toBe(25 * 1024 * 1024)
+  })
+
+  it('VoiceCard supports ElevenLabs write-only keys and Test TTS/STT feedback', async () => {
+    const stub = stubApi({
+      'GET /api/admin/voice': {
+        status: 200,
+        body: {
+          sttEnabled: true,
+          sttKind: 'elevenlabs',
+          sttProvider: null,
+          sttBaseUrl: null,
+          sttKeySet: true,
+          sttKeyLast4: '9999',
+          sttModel: 'scribe_v1',
+          ttsEnabled: true,
+          ttsKind: 'elevenlabs',
+          ttsProvider: null,
+          ttsBaseUrl: null,
+          ttsKeySet: false,
+          ttsKeyLast4: null,
+          ttsModel: 'eleven_turbo_v2_5',
+          ttsVoice: 'BVA1oNX6xZt6o7QaUwxr',
+          maxAudioBytes: 25 * 1024 * 1024,
+          usingEnvDefaults: false,
+          updatedAt: null,
+        },
+      },
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+      'POST /api/admin/voice/test': {
+        status: 200,
+        body: { ok: true, statusCode: 200, latencyMs: 42, audioBytes: 1234, error: null },
+      },
+      'PUT /api/admin/voice': { status: 204 },
+    })
+
+    const client = testQueryClient()
+    const wrapper = mount(VoiceCard, { global: { plugins: [queryPlugin(client)] } })
+    await settle()
+
+    const ttsKeyInput = wrapper.get('#voice-tts-apikey')
+    await ttsKeyInput.setValue('sk_el_new_secret_key')
+    await wrapper.get('#voice-test-tts').trigger('click')
+    await settle()
+
+    expect(wrapper.get('[data-test-tts-result]').text()).toContain('1234 bytes')
+
+    await wrapper.get('form').trigger('submit')
+    await settle()
+
+    const putCall = stub.fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(putCall).toBeDefined()
+    const body = JSON.parse(putCall![1]!.body as string)
+    expect(body.ttsKind).toBe('elevenlabs')
+    expect(body.ttsApiKey).toBe('sk_el_new_secret_key')
+    expect((ttsKeyInput.element as HTMLInputElement).value).toBe('')
   })
 
   it('Composer hides mic when sttEnabled is false and transcribes recording when true', async () => {

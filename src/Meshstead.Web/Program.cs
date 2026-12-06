@@ -195,8 +195,14 @@ builder.Services.AddHttpClient("voice")
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
     })
     .RemoveAllLoggers();
-builder.Services.AddSingleton<Meshstead.Voice.IVoiceClient>(sp =>
+builder.Services.AddSingleton(_ => Meshstead.Voice.VoiceDefaults.Read(builder.Configuration));
+builder.Services.AddSingleton(sp =>
     new Meshstead.Voice.OpenAiVoiceClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("voice")));
+builder.Services.AddSingleton(sp =>
+    new Meshstead.Voice.ElevenLabsVoiceClient(sp.GetRequiredService<IHttpClientFactory>().CreateClient("voice")));
+builder.Services.AddSingleton<Meshstead.Voice.EdgeTtsClient>();
+builder.Services.AddSingleton<Meshstead.Voice.IVoiceClient, Meshstead.Voice.CompositeVoiceClient>();
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Voice.VoiceKeySecret>();
 builder.Services.AddSingleton<Meshstead.Web.Voice.VoiceService>();
 // Core delivery & Web Push: install-wide VAPID keys, strict allow-listed client (no redirects), and Web Push channel marker.
 builder.Services.AddSingleton<VapidKeyStore>();

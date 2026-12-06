@@ -13,9 +13,12 @@ public static class GetVoiceStatusEndpoint
         session.LoadAsync<VoiceSettings>(VoiceSettings.IdFor(caller.OrgId), ct);
 
     [WolverineGet("/api/voice/status")]
-    public static VoiceStatusView Get([NotBody] VoiceSettings? settings) =>
-        new(
-            settings?.SttEnabled ?? false,
-            settings?.TtsEnabled ?? false,
-            settings is { MaxAudioBytes: > 0 } ? settings.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes);
+    public static VoiceStatusView Get([NotBody] VoiceSettings? settings, VoiceService voice)
+    {
+        var effective = voice.GetEffectiveSettings(settings);
+        return new(
+            effective?.SttEnabled ?? false,
+            effective?.TtsEnabled ?? false,
+            effective is { MaxAudioBytes: > 0 } ? effective.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes);
+    }
 }
