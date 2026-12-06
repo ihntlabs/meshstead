@@ -61,6 +61,7 @@ async function mountChatPage(path: string) {
         AppShell: { template: '<div><slot /></div>' },
         Conversation: { template: '<div data-conversation />' },
         ThreadList: { emits: ['leaveThread'], template: `<button data-thread-list @click="$emit('leaveThread', 't1')" />` },
+        RoomMenu: { template: '<div />' },
         NavButton: { template: '<div />' },
         SpeakerAvatar: { template: '<div />' },
       },

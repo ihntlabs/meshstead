@@ -262,4 +262,84 @@ public class P2PChatAndMuteTests(MeshsteadFixture f) : IAsyncLifetime
         await f.PostAndWaitAsync(fam.Jeff, dmThread, "Hey in DM");
         pushTransport.Sent.Count.ShouldBe(1);
     }
+
+    [Fact]
+    public async Task main_thread_endpoint_opens_deterministic_channel_for_shared_and_direct_rooms_and_protects_it()
+    {
+        var fam = await f.FamilyAsync();
+        var shared = fam.G;
+
+        // Shared room: first call creates deterministic MainThreadId; second call is idempotent.
+        var s1 = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/rooms/{shared}/main-thread");
+            s.StatusCodeShouldBe(200);
+        });
+        var opened1 = (await s1.ReadAsJsonAsync<MainThreadOpened>())!;
+        opened1.ThreadId.ShouldBe(Room.MainThreadIdFor(shared));
+
+        var s2 = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Amanda);
+            s.Post.Url($"/api/rooms/{shared}/main-thread");
+            s.StatusCodeShouldBe(200);
+        });
+        var opened2 = (await s2.ReadAsJsonAsync<MainThreadOpened>())!;
+        opened2.ThreadId.ShouldBe(opened1.ThreadId);
+
+        // RoomView exposes MainThreadId and ThreadView marks IsMain=true, CanDelete=false.
+        var sharedView = (await ListRoomsAsync(fam.Jeff)).Single(r => r.Id == shared);
+        sharedView.MainThreadId.ShouldBe(opened1.ThreadId);
+
+        var threadsRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Get.Url($"/api/rooms/{shared}/threads");
+            s.StatusCodeShouldBe(200);
+        });
+        var threads = (await threadsRes.ReadAsJsonAsync<List<ThreadView>>())!;
+        var mainThread = threads.Single(t => t.Id == opened1.ThreadId);
+        mainThread.IsMain.ShouldBeTrue();
+        mainThread.CanDelete.ShouldBeFalse();
+
+        // Direct room: main thread works identically.
+        var dmRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/people/{fam.Amanda}/direct-room");
+            s.StatusCodeShouldBe(200);
+        });
+        var dmRoom = (await dmRes.ReadAsJsonAsync<RoomCreated>())!;
+        var dmMainRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/rooms/{dmRoom.RoomId}/main-thread");
+            s.StatusCodeShouldBe(200);
+        });
+        var dmMain = (await dmMainRes.ReadAsJsonAsync<MainThreadOpened>())!;
+        dmMain.ThreadId.ShouldBe(Room.MainThreadIdFor(dmRoom.RoomId));
+
+        // Main thread cannot be deleted or hidden individually.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Delete.Url($"/api/threads/{opened1.ThreadId}");
+            s.StatusCodeShouldBe(400);
+        });
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Url($"/api/threads/{opened1.ThreadId}/hidden");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // Private room refuses main-thread with 400.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Url($"/api/rooms/{fam.PJ}/main-thread");
+            s.StatusCodeShouldBe(400);
+        });
+    }
 }

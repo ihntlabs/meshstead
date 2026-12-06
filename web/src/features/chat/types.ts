@@ -64,6 +64,7 @@ export type Room = {
   unreadCount?: number
   notificationLevel?: NotificationLevel
   mutedUntil?: string | null
+  mainThreadId?: string | null
 }
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
@@ -81,6 +82,7 @@ export type Thread = {
   hasUnread?: boolean
   notificationLevel?: NotificationLevel
   mutedUntil?: string | null
+  isMain?: boolean
 }
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }

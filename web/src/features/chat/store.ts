@@ -901,6 +901,13 @@ export const useChat = defineStore('chat', () => {
     return id
   }
 
+  async function ensureMainThread(roomId: string) {
+    const { threadId } = await chatApi.openMainThread(roomId)
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, mainThreadId: threadId } : r))
+    void refreshListening()
+    return threadId
+  }
+
   async function startThread(title: string) {
     const roomId = currentRoomId.value
     if (!roomId) throw new Error('No room is open.')
@@ -914,12 +921,14 @@ export const useChat = defineStore('chat', () => {
     return threadId
   }
 
-  /** Sends as the signed-in person. With no thread open, starts one titled from the message. Returns the thread id. */
-  async function send(text: string, pendingAttachments?: ComposerAttachment[]): Promise<string> {
+  /** Sends as the signed-in person. With no thread open, opens the room's main stream for Direct/Shared rooms or starts a new thread. Returns the thread id. */
+  async function send(text: string, pendingAttachments?: ComposerAttachment[], options?: { asNewThread?: boolean }): Promise<string> {
     sending.value = true
     try {
       const fallbackTitle = pendingAttachments?.[0]?.fileName || 'New conversation'
-      const threadId = currentThreadId.value ?? (await startThread(text.trim() ? titleFrom(text) : fallbackTitle))
+      const useMainStream = !options?.asNewThread && (currentRoom.value?.kind === 'Direct' || currentRoom.value?.kind === 'Shared')
+      const threadId = currentThreadId.value
+        ?? (useMainStream ? await ensureMainThread(currentRoomId.value!) : await startThread(text.trim() ? titleFrom(text) : fallbackTitle))
       if (threadId !== currentThreadId.value) await openThread(threadId)
 
       const messageAttachments: MessageAttachment[] = []
@@ -1046,7 +1055,7 @@ export const useChat = defineStore('chat', () => {
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, startThread, send, sendAway, stopTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn,
   }
 })
 

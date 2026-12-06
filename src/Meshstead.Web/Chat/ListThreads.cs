@@ -65,9 +65,11 @@ public static class ListThreadsEndpoint
             var (level, mutedUntil) = prefs.TryGetValue(t.Id, out var pref)
                 ? pref.EffectiveAt(now)
                 : (NotificationLevel.All, (DateTimeOffset?)null);
+            var isMain = room.MainThreadId == t.Id;
+            var canDelete = !isMain && ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct));
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
-                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord, yolo,
-                t.LastMessageAt, hasUnread, level, mutedUntil));
+                canDelete, t.OffRecord, yolo,
+                t.LastMessageAt, hasUnread, level, mutedUntil, isMain));
         }
         return views;
     }

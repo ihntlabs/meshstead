@@ -11,4 +11,4 @@ public sealed record ActiveYolo(Guid PersonId, DateTimeOffset Until);
 /// </summary>
 public sealed record ThreadView(Guid Id, string Title, DateTimeOffset StartedAt, IReadOnlyList<Listening> Listening, bool CanDelete = false, bool OffRecord = false,
     IReadOnlyList<ActiveYolo>? Yolo = null, DateTimeOffset? LastMessageAt = null, bool HasUnread = false,
-    NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null);
+    NotificationLevel NotificationLevel = NotificationLevel.All, DateTimeOffset? MutedUntil = null, bool IsMain = false);

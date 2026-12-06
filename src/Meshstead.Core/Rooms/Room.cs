@@ -36,6 +36,12 @@ public sealed class Room
     public Guid? BriefsThreadId { get; set; }
 
     /// <summary>
+    /// Primary continuous channel stream for <see cref="RoomKind.Shared"/> and <see cref="RoomKind.Direct"/> rooms.
+    /// Always null for <see cref="RoomKind.Private"/> rooms.
+    /// </summary>
+    public Guid? MainThreadId { get; set; }
+
+    /// <summary>
     /// When true on a shared room, every active member of the organization belongs to the room automatically
     /// (including newly invited people).
     /// </summary>
@@ -70,6 +76,19 @@ public sealed class Room
         if (string.CompareOrdinal(first, second) > 0)
             (first, second) = (second, first);
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:direct-room:{first}:{second}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
+        return new Guid(bytes);
+    }
+
+    /// <summary>
+    /// A room's primary channel stream id is derived deterministically from its room id,
+    /// so concurrent opens for the same room converge on one stream.
+    /// </summary>
+    public static Guid MainThreadIdFor(Guid roomId)
+    {
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:main-thread:{roomId:N}"));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant

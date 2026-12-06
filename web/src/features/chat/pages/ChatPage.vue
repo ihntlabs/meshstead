@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowLeft, FolderOpen, Monitor, Users } from '@lucide/vue'
+import { ArrowLeft, FolderOpen, MessageSquareText, Monitor, Users } from '@lucide/vue'
 import { useMediaQuery } from '@vueuse/core'
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -9,8 +9,10 @@ import NavButton from '@/app/NavButton.vue'
 import { useSession } from '@/features/auth/store'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import BrandMark from '@/shared/ui/BrandMark.vue'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/shared/ui/sheet'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { openPreview, setThreadYolo } from '../api'
 import ArchivedBanner from '../components/ArchivedBanner.vue'
@@ -35,6 +37,16 @@ const wide = useMediaQuery('(min-width: 1024px)')
 const roomId = computed(() => (route.params.roomId as string | undefined) ?? null)
 const threadId = computed(() => (route.params.threadId as string | undefined) ?? null)
 const composingNew = computed(() => route.name === 'new-thread')
+const isDirectRoom = computed(() => chat.currentRoom?.kind === 'Direct')
+const isSharedRoom = computed(() => chat.currentRoom?.kind === 'Shared')
+const isMainStream = computed(() =>
+  (isDirectRoom.value || isSharedRoom.value)
+  && !composingNew.value
+  && (!threadId.value || threadId.value === chat.currentRoom?.mainThreadId),
+)
+const activeThreadId = computed(() => threadId.value ?? chat.currentThreadId)
+const sideThreads = computed(() => chat.threads.filter((t) => !t.isMain && t.id !== chat.currentRoom?.mainThreadId))
+const threadsSheetOpen = ref(false)
 /** The Files panel's open state lives with the page; the panel clears the workspace/folder/file selection on a thread change. */
 const filesOpen = ref(false)
 /** Live workspace preview panel state (mutually exclusive with Files & Screen panels). */
@@ -128,15 +140,20 @@ watch(
   },
 )
 
-watch(threadId, () => {
+watch([roomId, threadId, composingNew], () => {
   previewOpen.value = false
   previewTarget.value = null
   screenOpen.value = false
   screenPreferredAgent.value = null
   screenPreferredViewOnly.value = true
+  threadsSheetOpen.value = false
 })
-/** Phone layout shows one level at a time: rooms → conversations → one conversation. */
-const depth = computed(() => (threadId.value || composingNew.value ? 2 : roomId.value ? 1 : 0))
+/** Phone layout shows one level at a time: rooms → conversations → one conversation. Direct & Shared rooms open straight into their main stream. */
+const depth = computed(() => {
+  if (threadId.value || composingNew.value) return 2
+  if (roomId.value) return isDirectRoom.value || isSharedRoom.value ? 2 : 1
+  return 0
+})
 /** The room's conversations are on their way: the list shows its skeleton. */
 const loadingRoom = ref(false)
 
@@ -147,10 +164,17 @@ watch(
     try {
       await chat.openRoom(room)
       loadingRoom.value = false
-      await chat.openThread(thread)
-      // On a wide screen, opening a room continues its latest conversation.
-      if (room && !thread && !composingNew.value && wide.value && chat.threads.length)
-        await router.replace(`/rooms/${room}/threads/${chat.threads[0]!.id}`)
+      if (thread) {
+        await chat.openThread(thread)
+      } else if (!composingNew.value && (chat.currentRoom?.kind === 'Direct' || chat.currentRoom?.kind === 'Shared')) {
+        const mainId = chat.currentRoom.mainThreadId ?? chat.threads.find((t) => t.isMain)?.id ?? null
+        await chat.openThread(mainId)
+      } else {
+        await chat.openThread(null)
+        // On a wide screen, opening a Private room continues its latest conversation.
+        if (room && !thread && !composingNew.value && wide.value && chat.currentRoom?.kind === 'Private' && chat.threads.length)
+          await router.replace(`/rooms/${room}/threads/${chat.threads[0]!.id}`)
+      }
     } catch {
       toast.error("That room isn't available. It may have been removed, or you're no longer in it.")
       await router.replace('/')
@@ -187,11 +211,16 @@ async function applyComposerYolo(enabled: boolean, message: string) {
   if (!pid) return
   yoloBusy.value = true
   try {
-    let tid = threadId.value
+    let tid = activeThreadId.value
     if (!tid) {
       if (!enabled || !roomId.value) return
-      tid = await chat.startThread('New conversation')
-      await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
+      if (!composingNew.value && (isSharedRoom.value || isDirectRoom.value)) {
+        tid = await chat.ensureMainThread(roomId.value)
+        await chat.openThread(tid)
+      } else {
+        tid = await chat.startThread('New conversation')
+        await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
+      }
     }
     const res = await setThreadYolo(tid, enabled)
     chat.setThreadYoloState(tid, pid, res.active, res.until)
@@ -248,16 +277,20 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
   }
 
   try {
-    const id = await chat.send(text, attachments)
-    if (id !== threadId.value) await router.replace(`/rooms/${roomId.value}/threads/${id}`)
+    const id = await chat.send(text, attachments, { asNewThread: composingNew.value })
+    if (composingNew.value || (chat.currentRoom?.kind === 'Private' && id !== threadId.value)) {
+      await router.replace(`/rooms/${roomId.value}/threads/${id}`)
+    }
   } catch (e) {
     toast.error(`Your message wasn't sent: ${e instanceof Error ? e.message : 'unknown error'}.`)
   }
 }
 
-const title = computed(() =>
-  composingNew.value ? 'New conversation' : chat.currentThread ? plainTitle(chat.currentThread.title) : (chat.currentRoom?.name ?? ''),
-)
+const title = computed(() => {
+  if (isMainStream.value) return chat.currentRoom?.name ?? ''
+  if (composingNew.value) return isSharedRoom.value ? 'New thread' : 'New conversation'
+  return chat.currentThread ? plainTitle(chat.currentThread.title) : (chat.currentRoom?.name ?? '')
+})
 /** Who is here; while an agent answers, that takes its place. */
 const answeringNames = computed(() => [...new Set(chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.agentName] : [])))])
 const subtitle = computed(() => {
@@ -265,10 +298,10 @@ const subtitle = computed(() => {
   if (!room) return ''
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
   if (room.kind === 'Private') return `Just you and ${room.name}`
-  if (room.kind === 'Direct') return `Direct message with ${room.name}`
+  if (room.kind === 'Direct') return 'Direct message'
   const people = room.openToOrg ? `Everyone in org (${room.people.length})` : room.people.map(chat.personName).join(', ')
-  if (composingNew.value || chat.currentThread) return people ? `${room.name} · ${people}` : room.name
-  return people
+  if (isMainStream.value) return people
+  return people ? `${room.name} · ${people}` : room.name
 })
 </script>
 
@@ -287,7 +320,7 @@ const subtitle = computed(() => {
     <div v-else class="flex min-h-0 flex-1">
       <!-- Conversations in this room -->
       <section
-        v-if="wide || depth === 1"
+        v-if="(wide && !isDirectRoom) || depth === 1"
         class="page-in flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
         aria-label="Conversations"
       >
@@ -301,6 +334,7 @@ const subtitle = computed(() => {
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
           <ThreadList
             :loading="loadingRoom"
+            @open-main="router.push(`/rooms/${roomId}`)"
             @open-thread="(id) => router.push(`/rooms/${roomId}/threads/${id}`)"
             @new-thread="router.push(`/rooms/${roomId}/new`)"
             @leave-thread="router.replace(`/rooms/${roomId}`)"
@@ -311,7 +345,16 @@ const subtitle = computed(() => {
       <!-- The conversation -->
       <section v-if="wide || depth === 2" class="page-in flex min-w-0 flex-1 flex-col" aria-label="Conversation">
         <header class="flex min-h-16 items-center gap-2 border-b bg-background/90 px-2 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 backdrop-blur sm:px-6">
-          <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to conversations" @click="router.push(`/rooms/${roomId}`)"><ArrowLeft /></Button>
+          <Button
+            v-if="!wide"
+            variant="ghost"
+            size="icon"
+            class="rounded-pill"
+            :aria-label="isDirectRoom || isMainStream ? 'Back to rooms' : 'Back to conversations'"
+            @click="router.push(isDirectRoom || isMainStream ? '/' : `/rooms/${roomId}`)"
+          >
+            <ArrowLeft />
+          </Button>
           <template v-if="chat.currentRoom">
             <SpeakerAvatar v-if="chat.currentRoom.kind === 'Private'" :name="chat.currentRoom.name" agent :working="chat.answering" />
             <SpeakerAvatar v-else-if="chat.currentRoom.kind === 'Direct'" :name="chat.currentRoom.name" :working="chat.answering" />
@@ -325,7 +368,26 @@ const subtitle = computed(() => {
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
           <Button
-            v-if="threadId && roomAgents.length"
+            v-if="!wide && isSharedRoom"
+            variant="ghost"
+            size="icon"
+            class="relative rounded-pill"
+            aria-label="Threads"
+            data-open-threads
+            @click="threadsSheetOpen = true"
+          >
+            <MessageSquareText />
+            <Badge v-if="sideThreads.length" variant="secondary" class="absolute -top-0.5 -right-0.5 h-4 min-w-4 px-1 text-[0.65rem] tabular-nums">
+              {{ sideThreads.length }}
+            </Badge>
+          </Button>
+          <RoomMenu
+            v-if="chat.currentRoom && (isDirectRoom || (!wide && isSharedRoom))"
+            :key="`header-${chat.currentRoom.id}`"
+            :room="chat.currentRoom"
+          />
+          <Button
+            v-if="activeThreadId && roomAgents.length"
             variant="ghost"
             size="icon"
             class="rounded-pill"
@@ -337,7 +399,7 @@ const subtitle = computed(() => {
             <Monitor />
           </Button>
           <Button
-            v-if="threadId"
+            v-if="activeThreadId"
             variant="ghost"
             size="icon"
             class="rounded-pill"
@@ -352,33 +414,50 @@ const subtitle = computed(() => {
         <ArchivedBanner v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoom.archivedAt" :room="chat.currentRoom" />
         <Conversation @send="send" @checkpoints-changed="filesRefreshKey++" @open-preview="handleOpenPreview">
           <template #end>
-            <RememberedLines v-if="threadId" :key="threadId" :thread-id="threadId" />
+            <RememberedLines v-if="activeThreadId" :key="activeThreadId" :thread-id="activeThreadId" />
             <RoomNotices v-if="chat.currentRoom?.kind === 'Shared' && chat.currentRoomId" :room-id="chat.currentRoomId" mode="latest" />
           </template>
         </Conversation>
       </section>
 
+      <Sheet v-if="!wide && isSharedRoom" v-model:open="threadsSheetOpen">
+        <SheetContent side="right" class="flex w-80 max-w-[90vw] flex-col p-0">
+          <SheetHeader class="border-b px-4 py-3">
+            <SheetTitle>{{ chat.currentRoom?.name }} threads</SheetTitle>
+          </SheetHeader>
+          <div class="min-h-0 flex-1 overflow-y-auto p-3">
+            <ThreadList
+              :loading="loadingRoom"
+              @open-main="threadsSheetOpen = false; router.push(`/rooms/${roomId}`)"
+              @open-thread="(id) => { threadsSheetOpen = false; router.push(`/rooms/${roomId}/threads/${id}`) }"
+              @new-thread="threadsSheetOpen = false; router.push(`/rooms/${roomId}/new`)"
+              @leave-thread="threadsSheetOpen = false; router.replace(`/rooms/${roomId}`)"
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
+
       <!-- The chat's workspaces: a right-hand column on a wide screen, a sheet on a phone. Read-only. -->
       <WorkspaceFilesPanel
-        v-if="threadId"
+        v-if="activeThreadId"
         v-model:open="filesOpen"
-        :thread-id="threadId"
+        :thread-id="activeThreadId"
         :wide="wide"
         :refresh-key="filesRefreshKey"
         @open-preview="handleOpenPreview"
       />
       <WorkspacePreviewPanel
-        v-if="threadId"
+        v-if="activeThreadId"
         v-model:open="previewOpen"
-        :thread-id="threadId"
+        :thread-id="activeThreadId"
         :wide="wide"
         :target="previewTarget"
         @open-tab="openPreviewInNewTab"
       />
       <AgentScreenPanel
-        v-if="threadId"
+        v-if="activeThreadId"
         v-model:open="screenOpen"
-        :thread-id="threadId"
+        :thread-id="activeThreadId"
         :wide="wide"
         :agents="roomAgents"
         :default-agent="defaultScreenAgent"

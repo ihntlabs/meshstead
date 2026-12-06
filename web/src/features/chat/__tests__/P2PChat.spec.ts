@@ -366,4 +366,120 @@ describe('P2P Chat & Notifications', () => {
     })
     expect(multi.findAll('.md-mention').map((el) => el.text())).toEqual(['@Test Tester', '@bill', '@Test'])
   })
+
+  it('Direct and Shared rooms open straight into their main stream on mobile and use main-thread', async () => {
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { value: () => {}, writable: true, configurable: true })
+    const { getActivePinia } = await import('pinia')
+    const { createMemoryHistory, createRouter } = await import('vue-router')
+    const ChatPage = (await import('@/features/chat/pages/ChatPage.vue')).default
+
+    vi.stubGlobal('matchMedia', vi.fn(() => ({
+      matches: false,
+      media: '',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })))
+
+    const directRoom = makeRoom({ id: 'dm1', kind: 'Direct', name: 'Test Tester', people: ['p1', 'p2'] })
+    const sharedRoom = makeRoom({ id: 'sh1', kind: 'Shared', name: 'Testing 2', people: ['p1', 'p2'], agents: ['bill'] })
+
+    const calls = stubFetch({
+      'GET /api/rooms': { status: 200, body: [directRoom, sharedRoom] },
+      'GET /api/people': {
+        status: 200,
+        body: [
+          { id: 'p1', displayName: 'Jeff', role: 'Admin' },
+          { id: 'p2', displayName: 'Test Tester', role: 'Member' },
+        ],
+      },
+      'GET /api/agents': { status: 200, body: [{ id: 'bill', displayName: 'Bill' }] },
+      'GET /api/rooms/dm1/threads': { status: 200, body: [] },
+      'GET /api/rooms/sh1/threads': { status: 200, body: [] },
+      'GET /api/rooms/sh1/notices': { status: 200, body: [] },
+      'POST /api/rooms/dm1/main-thread': { status: 200, body: { threadId: 't-dm-main' } },
+      'POST /api/rooms/sh1/main-thread': { status: 200, body: { threadId: 't-sh-main' } },
+      'GET /api/threads/t-dm-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/messages?last=100': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/approvals': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/vault-requests': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/turns/running': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/files': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/previews': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/checkpoints': { status: 200, body: [] },
+      'GET /api/threads/t-dm-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-sh-main/activity': { status: 200, body: { subagentRuns: [], processes: [] } },
+      'GET /api/threads/t-dm-main/remembered': { status: 200, body: [] },
+      'GET /api/threads/t-sh-main/remembered': { status: 200, body: [] },
+      'POST /api/threads/t-dm-main/messages': { status: 200, body: { messageId: 'm-dm-1' } },
+      'POST /api/threads/t-sh-main/messages': { status: 200, body: { messageId: 'm-sh-1' } },
+      'PUT /api/threads/t-dm-main/read': { status: 204 },
+      'PUT /api/threads/t-sh-main/read': { status: 204 },
+    })
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', name: 'home', component: { render: () => null } },
+        { path: '/rooms/:roomId', name: 'room', component: { render: () => null } },
+        { path: '/rooms/:roomId/new', name: 'new-thread', component: { render: () => null } },
+        { path: '/rooms/:roomId/threads/:threadId', name: 'thread', component: { render: () => null } },
+      ],
+    })
+    await router.push('/rooms/dm1')
+
+    const chat = useChat()
+    chat.rooms = [directRoom, sharedRoom]
+    chat.people = [
+      { id: 'p1', displayName: 'Jeff', role: 'Admin' },
+      { id: 'p2', displayName: 'Test Tester', role: 'Member' },
+    ]
+    chat.agents = [{ id: 'bill', displayName: 'Bill' }]
+
+    const w = mount(ChatPage, {
+      global: {
+        plugins: [getActivePinia()!, router, queryPlugin()],
+        stubs: {
+          AppShell: { template: '<div><slot /></div>' },
+          NavButton: { template: '<div />' },
+          SpeakerAvatar: { template: '<div />' },
+          WorkspaceFilesPanel: { template: '<div />' },
+          WorkspacePreviewPanel: { template: '<div />' },
+          AgentScreenPanel: { template: '<div />' },
+          RememberedLines: { template: '<div />' },
+          RoomNotices: { template: '<div />' },
+        },
+      },
+      attachTo: document.body,
+    })
+    await settle()
+
+    expect(w.find('[aria-label="Conversation"]').exists()).toBe(true)
+    expect(w.find('[aria-label="Conversations"]').exists()).toBe(false)
+    expect(w.get('h2').text()).toBe('Test Tester')
+
+    await chat.send('hey in dm')
+    await settle()
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/dm1/main-thread')).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/dm1/threads')).toBe(false)
+    expect(w.get('h2').text()).toBe('Test Tester')
+
+    await router.push('/rooms/sh1')
+    await settle()
+    expect(w.find('[aria-label="Conversation"]').exists()).toBe(true)
+    expect(w.find('[data-open-threads]').exists()).toBe(true)
+    expect(w.get('h2').text()).toBe('Testing 2')
+
+    await chat.send('@Test Tester hey')
+    await settle()
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/sh1/main-thread')).toBe(true)
+    expect(calls.some((c) => c.method === 'POST' && c.path === '/api/rooms/sh1/threads')).toBe(false)
+    expect(w.get('h2').text()).toBe('Testing 2')
+    w.unmount()
+  })
 })

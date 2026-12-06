@@ -38,6 +38,7 @@ public sealed record ThreadEraseResent(Guid ThreadId, DateTimeOffset At) : IMart
 public static class DeleteThreadEndpoint
 {
     public const string WorkspaceGoesWithRoomTitle = "A room's workspace goes with the room, not with one chat.";
+    public const string MainThreadCannotBeDeletedTitle = "A room's main channel cannot be deleted separately; delete or archive the room instead.";
 
     /// <summary>
     /// The gate, in this order, stopping at the first refusal and reading nothing more: an earlier
@@ -76,10 +77,14 @@ public static class DeleteThreadEndpoint
     /// After the gate: 400 for <paramref name="clearWorkspace"/> in a shared room (a room's workspace goes with the room, not with one chat).
     /// A delete already asked for (<see cref="ThreadDeleteAsk.Asked"/>) is answered as it was and is never refused here.
     /// </summary>
-    public static ProblemDetails Validate([NotBody] ThreadDeleteAsk ask, bool clearWorkspace = false) =>
-        ask.Asked is null && clearWorkspace && ask.Room!.Kind == RoomKind.Shared
+    public static ProblemDetails Validate(Guid threadId, [NotBody] ThreadDeleteAsk ask, bool clearWorkspace = false)
+    {
+        if (ask.Asked is null && ask.Room!.MainThreadId == threadId)
+            return Refusals.BadRequest(MainThreadCannotBeDeletedTitle);
+        return ask.Asked is null && clearWorkspace && ask.Room!.Kind == RoomKind.Shared
             ? Refusals.BadRequest(WorkspaceGoesWithRoomTitle)
             : WolverineContinue.NoProblems;
+    }
 
     /// <summary>
     /// Deletes a chat for everyone in it, behind <see cref="LoadAsync"/>. A delete already asked for answers 202 as it did, to
