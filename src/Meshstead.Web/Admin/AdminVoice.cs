@@ -2,6 +2,7 @@ using Marten;
 using Meshstead.Orgs;
 using Meshstead.Voice;
 using Meshstead.Web.Auth;
+using Meshstead.Web.Voice;
 using Microsoft.AspNetCore.Authorization;
 using Wolverine.Http;
 
@@ -9,13 +10,22 @@ namespace Meshstead.Web.Admin;
 
 public sealed record VoiceAdminView(
     bool SttEnabled,
+    string SttKind,
     string? SttProvider,
+    string? SttBaseUrl,
+    bool SttKeySet,
+    string? SttKeyLast4,
     string? SttModel,
     bool TtsEnabled,
+    string TtsKind,
     string? TtsProvider,
+    string? TtsBaseUrl,
+    bool TtsKeySet,
+    string? TtsKeyLast4,
     string? TtsModel,
     string? TtsVoice,
     long MaxAudioBytes,
+    bool UsingEnvDefaults,
     DateTimeOffset? UpdatedAt);
 
 public static class AdminVoiceEndpoint
@@ -25,26 +35,6 @@ public static class AdminVoiceEndpoint
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/voice")]
-    public static VoiceAdminView Get([NotBody] VoiceSettings? settings) =>
-        settings is null
-            ? new VoiceAdminView(
-                false,
-                null,
-                VoiceSettings.DefaultSttModel,
-                false,
-                null,
-                VoiceSettings.DefaultTtsModel,
-                VoiceSettings.DefaultTtsVoice,
-                VoiceSettings.DefaultMaxAudioBytes,
-                null)
-            : new VoiceAdminView(
-                settings.SttEnabled,
-                settings.SttProvider,
-                settings.SttModel,
-                settings.TtsEnabled,
-                settings.TtsProvider,
-                settings.TtsModel,
-                settings.TtsVoice,
-                settings.MaxAudioBytes > 0 ? settings.MaxAudioBytes : VoiceSettings.DefaultMaxAudioBytes,
-                settings.UpdatedAt);
+    public static VoiceAdminView Get([NotBody] VoiceSettings? settings, VoiceService voice) =>
+        voice.ToAdminView(settings);
 }

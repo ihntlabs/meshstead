@@ -1,26 +1,62 @@
 import { ApiError, api } from '@/shared/api/client'
 
+export type VoiceSttKind = 'provider' | 'openai-custom' | 'elevenlabs'
+export type VoiceProviderKind = VoiceSttKind | 'edge'
+
 export type VoiceAdminView = {
   sttEnabled: boolean
+  sttKind: VoiceSttKind
   sttProvider: string | null
+  sttBaseUrl: string | null
+  sttKeySet: boolean
+  sttKeyLast4: string | null
   sttModel: string | null
   ttsEnabled: boolean
+  ttsKind: VoiceProviderKind
   ttsProvider: string | null
+  ttsBaseUrl: string | null
+  ttsKeySet: boolean
+  ttsKeyLast4: string | null
   ttsModel: string | null
   ttsVoice: string | null
   maxAudioBytes: number
+  usingEnvDefaults: boolean
   updatedAt: string | null
 }
 
 export type PutVoicePayload = {
   sttEnabled: boolean
+  sttKind: VoiceSttKind
   sttProvider: string | null
+  sttBaseUrl: string | null
+  sttApiKey?: string | null
   sttModel: string | null
   ttsEnabled: boolean
+  ttsKind: VoiceProviderKind
   ttsProvider: string | null
+  ttsBaseUrl: string | null
+  ttsApiKey?: string | null
   ttsModel: string | null
   ttsVoice: string | null
   maxAudioBytes?: number | null
+}
+
+export type VoiceTestPayload = {
+  mode: 'stt' | 'tts'
+  kind: VoiceProviderKind
+  provider?: string | null
+  baseUrl?: string | null
+  apiKey?: string | null
+  model?: string | null
+  voice?: string | null
+}
+
+export type VoiceTestView = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  audioBytes: number | null
+  error: string | null
 }
 
 export type VoiceStatus = {
@@ -35,6 +71,10 @@ export function getAdminVoice(): Promise<VoiceAdminView> {
 
 export function saveAdminVoice(payload: PutVoicePayload): Promise<void> {
   return api<void>('/api/admin/voice', { method: 'PUT', body: payload })
+}
+
+export function testAdminVoice(payload: VoiceTestPayload): Promise<VoiceTestView> {
+  return api<VoiceTestView>('/api/admin/voice/test', { method: 'POST', body: payload })
 }
 
 export function getVoiceStatus(): Promise<VoiceStatus> {

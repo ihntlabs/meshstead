@@ -121,6 +121,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/admin/providers/{name}"] = Audience.AdminPolicy,
         ["PUT /api/admin/search"] = Audience.AdminPolicy,
         ["PUT /api/admin/voice"] = Audience.AdminPolicy,
+        ["POST /api/admin/voice/test"] = Audience.AdminPolicy,
         ["PUT /api/admin/jobs-paused"] = Audience.AdminPolicy,
         ["PUT /api/admin/workspace-network"] = Audience.AdminPolicy,
         ["POST /api/admin/jobs/{jobId}/pause"] = Audience.AdminPolicy,

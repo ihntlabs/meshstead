@@ -9,6 +9,8 @@ using Meshstead.Channels;
 using Meshstead.Channels.Telegram;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
+using Meshstead.Secrets;
+using Meshstead.Voice;
 using Meshstead.Web.Admin;
 using Meshstead.Web.ApiKeys;
 using Meshstead.Web.Channels;
@@ -435,6 +437,148 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         messages.ShouldContain(m => m.Text == "caption fallback text");
     }
 
+    [Fact]
+    public async Task elevenlabs_round_trip_test_endpoint_and_known_secrets_work()
+    {
+        await using var upstream = await LoopbackVoiceServer.StartAsync();
+
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+
+        const string elKey = "sk_el_test_secret_9876543210";
+
+        // Member cannot POST /api/admin/voice/test (403)
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new TestVoiceRequest("tts", "elevenlabs", null, upstream.BaseUrl, elKey, "eleven_turbo_v2_5", "BVA1oNX6xZt6o7QaUwxr"))
+                .ToUrl("/api/admin/voice/test");
+            s.StatusCodeShouldBe(HttpStatusCode.Forbidden);
+        });
+
+        // Admin tests unsaved ElevenLabs TTS & STT directly
+        var testTts = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new TestVoiceRequest("tts", "elevenlabs", null, upstream.BaseUrl, elKey, "eleven_turbo_v2_5", "BVA1oNX6xZt6o7QaUwxr"))
+                .ToUrl("/api/admin/voice/test");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceTestView>();
+        testTts!.Ok.ShouldBeTrue();
+        testTts.AudioBytes.ShouldBe(LoopbackVoiceServer.SampleAudio.Length);
+
+        var testStt = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new TestVoiceRequest("stt", "elevenlabs", null, upstream.BaseUrl, elKey, "scribe_v1", null))
+                .ToUrl("/api/admin/voice/test");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceTestView>();
+        testStt!.Ok.ShouldBeTrue();
+
+        // Save ElevenLabs config
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutVoice(
+                true, null, "scribe_v1",
+                true, null, "eleven_turbo_v2_5", "BVA1oNX6xZt6o7QaUwxr", null,
+                SttKind: "elevenlabs", SttBaseUrl: upstream.BaseUrl, SttApiKey: elKey,
+                TtsKind: "elevenlabs", TtsBaseUrl: upstream.BaseUrl, TtsApiKey: elKey))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        // GET /api/admin/voice masks key and never echoes secret
+        var adminViewRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/voice");
+            s.StatusCodeShouldBeOk();
+        });
+        var rawJson = await adminViewRes.ReadAsTextAsync();
+        rawJson.ShouldNotContain(elKey);
+        var adminView = JsonSerializer.Deserialize<VoiceAdminView>(rawJson, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        adminView.SttKind.ShouldBe("elevenlabs");
+        adminView.SttKeySet.ShouldBeTrue();
+        adminView.SttKeyLast4.ShouldBe("3210");
+        adminView.TtsKind.ShouldBe("elevenlabs");
+        adminView.TtsKeySet.ShouldBeTrue();
+        adminView.TtsKeyLast4.ShouldBe("3210");
+
+        // Speak & Transcribe work through ElevenLabs endpoints
+        var speakRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new { text = "hello elevenlabs" }).ToUrl("/api/voice/speak");
+            s.StatusCodeShouldBeOk();
+            s.ContentTypeShouldBe("audio/mpeg");
+        });
+        (await ReadBytesAsync(speakRes)).ShouldBe(LoopbackVoiceServer.SampleAudio);
+        upstream.LastElevenLabsKey.ShouldBe(elKey);
+
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent("audio-data"u8.ToArray());
+        file.Headers.ContentType = MediaTypeHeaderValue.Parse("audio/webm");
+        form.Add(file, "file", "clip.webm");
+
+        var transcribeRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.MultipartFormData(form).ToUrl("/api/voice/transcribe");
+            s.StatusCodeShouldBeOk();
+        });
+        (await transcribeRes.ReadAsJsonAsync<TranscribeVoiceResponse>())!.Text.ShouldBe("transcribed scribe");
+
+        // VoiceKeySecret exposes stored voice API key to IKnownSecrets
+        var knownSecrets = f.Host.Services.GetServices<IKnownSecrets>();
+        var allHeld = new List<string>();
+        foreach (var src in knownSecrets)
+            allHeld.AddRange(await src.ListAsync(CancellationToken.None));
+        allHeld.ShouldContain(elKey);
+
+        // Upstream 404 from test endpoint returns Ok = false, StatusCode = 404 without leaking key
+        var badTest = await (await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new TestVoiceRequest("tts", "openai-custom", null, upstream.MissingBaseUrl, elKey, "tts-1", "alloy"))
+                .ToUrl("/api/admin/voice/test");
+            s.StatusCodeShouldBeOk();
+        })).ReadAsJsonAsync<VoiceTestView>();
+        badTest!.Ok.ShouldBeFalse();
+        badTest.StatusCode.ShouldBe(404);
+        badTest.Error.ShouldNotBeNull();
+        badTest.Error.ShouldNotContain(elKey);
+    }
+
+    [Fact]
+    public async Task custom_openai_url_works_without_api_key()
+    {
+        await using var upstream = await LoopbackVoiceServer.StartAsync();
+
+        var admin = (await f.SetupOrgAsync("Admin")).PersonId;
+        var member = (await f.AddPersonAsync(admin, "Member")).PersonId;
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Put.Json(new PutVoice(
+                false, null, null,
+                true, null, "kokoro", "af_heart", null,
+                TtsKind: "openai-custom", TtsBaseUrl: upstream.BaseUrl, TtsApiKey: null))
+                .ToUrl("/api/admin/voice");
+            s.StatusCodeShouldBe(HttpStatusCode.NoContent);
+        });
+
+        var speakRes = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(member);
+            s.Post.Json(new { text = "local kokoro" }).ToUrl("/api/voice/speak");
+            s.StatusCodeShouldBeOk();
+        });
+        (await ReadBytesAsync(speakRes)).ShouldBe(LoopbackVoiceServer.SampleAudio);
+    }
+
     private static async Task<byte[]> ReadBytesAsync(IScenarioResult result)
     {
         await using var ms = new MemoryStream();
@@ -447,11 +591,14 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
         public static readonly byte[] SampleAudio = [0x49, 0x44, 0x33, 0x03, 0x00];
         private readonly WebApplication _app;
         public string BaseUrl { get; }
+        public string MissingBaseUrl { get; }
+        public string? LastElevenLabsKey { get; private set; }
 
-        private LoopbackVoiceServer(WebApplication app, string baseUrl)
+        private LoopbackVoiceServer(WebApplication app, string baseUrl, string missingBaseUrl)
         {
             _app = app;
             BaseUrl = baseUrl;
+            MissingBaseUrl = missingBaseUrl;
         }
 
         public static async Task<LoopbackVoiceServer> StartAsync()
@@ -460,12 +607,26 @@ public class VoiceEndpointTests(MeshsteadFixture f) : IAsyncLifetime
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseUrls($"http://127.0.0.1:{port}");
             var app = builder.Build();
+            LoopbackVoiceServer? holder = null;
 
             app.MapPost("/v1/audio/transcriptions", () => Results.Json(new { text = "transcribed hello" }));
             app.MapPost("/v1/audio/speech", () => Results.File(SampleAudio, "audio/mpeg"));
+            app.MapPost("/v1/speech-to-text", (HttpRequest req) =>
+            {
+                if (holder is not null && req.Headers.TryGetValue("xi-api-key", out var k))
+                    holder.LastElevenLabsKey = k.FirstOrDefault();
+                return Results.Json(new { text = "transcribed scribe" });
+            });
+            app.MapPost("/v1/text-to-speech/{voiceId}", (HttpRequest req) =>
+            {
+                if (holder is not null && req.Headers.TryGetValue("xi-api-key", out var k))
+                    holder.LastElevenLabsKey = k.FirstOrDefault();
+                return Results.File(SampleAudio, "audio/mpeg");
+            });
 
             await app.StartAsync();
-            return new LoopbackVoiceServer(app, $"http://127.0.0.1:{port}/v1");
+            holder = new LoopbackVoiceServer(app, $"http://127.0.0.1:{port}/v1", $"http://127.0.0.1:{port}/missing");
+            return holder;
         }
 
         private static int GetFreePort()

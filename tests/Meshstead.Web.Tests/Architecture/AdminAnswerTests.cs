@@ -184,6 +184,8 @@ public class AdminAnswerTests
             "The admin-configured slug label for an organization or agent mailbox (never a person's personal account)."),
         new("MailCalCheckView", "Error", ["POST /api/admin/mail-calendar/{id}/check"],
             "The operational connection or authentication error returned when an admin tests an organization or agent mailbox, never a person's chat or job content."),
+        new("VoiceTestView", "Error", ["POST /api/admin/voice/test"],
+            "The operational connection or upstream status error returned when an admin tests a voice provider configuration, scrubbed of API keys and never carrying user chat or job content."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);
