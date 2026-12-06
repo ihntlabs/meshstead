@@ -48,6 +48,12 @@ public sealed class ConversationThread
     /// <summary>When the first off-record message was posted in this chat; null when none has been.</summary>
     public DateTimeOffset? FirstOffRecordAt { get; set; }
 
+    /// <summary>Timestamp of the most recent message posted in this thread; null before any message.</summary>
+    public DateTimeOffset? LastMessageAt { get; set; }
+
+    /// <summary>Id of the most recent message posted in this thread; null before any message.</summary>
+    public Guid? LastMessageId { get; set; }
+
     /// <summary>How long chat yolo mode lasts from turn-on.</summary>
     public static readonly TimeSpan YoloDuration = TimeSpan.FromHours(8);
 
@@ -180,6 +186,8 @@ public sealed class ConversationThread
     /// </summary>
     public void Apply(MessagePosted e)
     {
+        LastMessageAt = e.At;
+        LastMessageId = e.MessageId;
         if (e.OffRecord) FirstOffRecordAt ??= e.At;
         if (e.AuthorKind is AuthorKind.Job or AuthorKind.Process or AuthorKind.Subagent) return;
         if (e.AuthorKind == AuthorKind.Person)

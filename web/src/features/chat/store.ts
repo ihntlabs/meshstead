@@ -24,6 +24,7 @@ import type {
   Listening,
   ListeningChangedEvent,
   MessageAttachment,
+  NotificationLevel,
   PersonSummary,
   PreviewConfig,
   Room,
@@ -210,6 +211,8 @@ export const useChat = defineStore('chat', () => {
       typing.value = typing.value.filter((t) => t.turnId !== m.turnId)
     }
     addMessage(m)
+    threads.value = threads.value.map((t) => (t.id === m.threadId ? { ...t, lastMessageAt: m.at, hasUnread: false } : t))
+    void markThreadRead(m.threadId, m.at, m.messageId)
   }
 
   function onTurnStarted(e: TurnStartedEvent) {
@@ -551,6 +554,39 @@ export const useChat = defineStore('chat', () => {
     })
   }
 
+  function isMuted(target?: { notificationLevel?: NotificationLevel; mutedUntil?: string | null } | null): boolean {
+    if (!target || target.notificationLevel !== 'Muted') return false
+    return !target.mutedUntil || Date.parse(target.mutedUntil) > now.value
+  }
+
+  function setThreadMuteState(threadId: string, level: NotificationLevel, mutedUntil: string | null) {
+    threadsSeq++
+    threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, notificationLevel: level, mutedUntil } : t))
+  }
+
+  function setRoomMuteState(roomId: string, level: NotificationLevel, mutedUntil: string | null) {
+    directorySeq++
+    rooms.value = rooms.value.map((r) => (r.id === roomId ? { ...r, notificationLevel: level, mutedUntil } : r))
+  }
+
+  async function markThreadRead(threadId: string, lastReadAt?: string | null, lastReadMessageId?: string | null) {
+    const wasUnread = threads.value.some((t) => t.id === threadId && t.hasUnread)
+    if (wasUnread) {
+      threads.value = threads.value.map((t) => (t.id === threadId ? { ...t, hasUnread: false } : t))
+      if (currentRoomId.value) {
+        const anyUnreadLeft = threads.value.some((t) => t.hasUnread)
+        rooms.value = rooms.value.map((r) =>
+          r.id === currentRoomId.value
+            ? { ...r, unreadCount: anyUnreadLeft ? Math.max(0, (r.unreadCount ?? 0) - 1) : 0 }
+            : r,
+        )
+      }
+    }
+    await chatApi
+      .markThreadRead(threadId, { lastReadAt: lastReadAt ?? null, lastReadMessageId: lastReadMessageId ?? null })
+      .catch(() => {})
+  }
+
   function onThreadChanged(e: ThreadChangedEvent) {
     if (e.roomId === currentRoomId.value) void refreshListening()
     // Something remembered in the chat is told as a chat change: its lines are read again.
@@ -785,6 +821,10 @@ export const useChat = defineStore('chat', () => {
       if (currentThreadId.value === threadId) {
         const seen = new Set(history.map((m) => m.messageId))
         messages.value = [...history, ...messages.value.filter((m) => !seen.has(m.messageId) && m.threadId === threadId)]
+        const latest = messages.value[messages.value.length - 1]
+        if (latest || threads.value.some((t) => t.id === threadId && t.hasUnread)) {
+          void markThreadRead(threadId, latest?.at ?? null, latest?.messageId ?? null)
+        }
       }
       // A failed load keeps what we already show: the next push or reload corrects it.
       const pending = await chatApi.listApprovals(threadId).catch(() => null)
@@ -853,6 +893,12 @@ export const useChat = defineStore('chat', () => {
     // existed) without throwing away what a newer one carries: people and agents too.
     if (!rooms.value.some((r) => r.id === roomId)) await loadDirectory()
     return roomId
+  }
+
+  async function openDirectRoom(personId: string) {
+    const { id } = await chatApi.openDirectRoom(personId)
+    if (!rooms.value.some((r) => r.id === id)) await loadDirectory()
+    return id
   }
 
   async function startThread(title: string) {
@@ -993,14 +1039,14 @@ export const useChat = defineStore('chat', () => {
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
     onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
-    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, beginSelfDelete, endSelfDelete, refreshListening,
+    onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
     approvals, isPending, onToolStarted, onToolFinished, onTurnReset, onApprovalRequested, onApprovalResolved, onApprovalDecidedForYou, approve, deny,
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, startThread, send, sendAway, stopTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, startThread, send, sendAway, stopTurn,
   }
 })
 

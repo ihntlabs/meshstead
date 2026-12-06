@@ -38,9 +38,17 @@ public static class ListThreadsEndpoint
             .Where(h => h.PersonId == caller.Id)
             .Select(h => h.ThreadId)
             .ToList();
+        var cursorsRead = batch.Query<ThreadReadCursor>()
+            .Where(c => c.PersonId == caller.Id && c.RoomId == roomId)
+            .ToList();
+        var prefsRead = batch.Query<ThreadNotificationPref>()
+            .Where(p => p.PersonId == caller.Id && p.RoomId == roomId)
+            .ToList();
         await batch.Execute(ct);
         var threads = await threadsRead;
         var hiddenSet = (await hiddenRead).ToHashSet();
+        var cursors = (await cursorsRead).ToDictionary(c => c.ThreadId);
+        var prefs = (await prefsRead).ToDictionary(p => p.ThreadId);
         var roomMembers = room.People.ToHashSet();
         var views = new List<ThreadView>(threads.Count);
         foreach (var t in threads)
@@ -52,8 +60,14 @@ public static class ListThreadsEndpoint
                 .ThenBy(kv => kv.Key)
                 .Select(kv => new ActiveYolo(kv.Key, kv.Value))
                 .ToList();
+            cursors.TryGetValue(t.Id, out var cursor);
+            var hasUnread = ThreadReadCursor.IsUnread(t, cursor);
+            var (level, mutedUntil) = prefs.TryGetValue(t.Id, out var pref)
+                ? pref.EffectiveAt(now)
+                : (NotificationLevel.All, (DateTimeOffset?)null);
             views.Add(new ThreadView(t.Id, t.Title, t.StartedAt, ListeningView.For(t, room, engagement, now),
-                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord, yolo));
+                ThreadDeleteAuthority.CanDelete(caller, room, await ThreadStarter.OfAsync(session, t, ct)), t.OffRecord, yolo,
+                t.LastMessageAt, hasUnread, level, mutedUntil));
         }
         return views;
     }

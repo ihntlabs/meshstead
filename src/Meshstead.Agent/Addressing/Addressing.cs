@@ -40,8 +40,7 @@ public static class Addressing
         }
 
         // Writing "@Name" of a person names that person too (the bare name always did); it never starts an agent turn.
-        var personNamed = otherPeopleNames.Any(n => FindWord(text, n) is not null)
-            || otherPeopleNames.Any(n => PersonAtNames(n, agents, otherPeopleNames).Any(at => FindMention(text, at) is not null));
+        var personNamed = otherPeopleNames.Any(n => FindWord(text, n) is not null || IsPersonMentioned(text, n, agents, otherPeopleNames));
         bool IsNamed(string id) => named.Any(n => n.Agent.Id == id);
 
         var ended = new List<Ending>();
@@ -81,6 +80,14 @@ public static class Addressing
 
         return new AddressingDecision(ended, engage, turns);
     }
+
+    /// <summary>
+    /// Returns true if <paramref name="text"/> explicitly <c>@mentions</c> <paramref name="personDisplayName"/>
+    /// (by full display name or unambiguous first word).
+    /// </summary>
+    public static bool IsPersonMentioned(string text, string personDisplayName,
+        IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> otherPeopleNames) =>
+        PersonAtNames(personDisplayName, agents, otherPeopleNames).Any(at => FindMention(text, at) is not null);
 
     /// <summary><c>@id</c> (or <c>@Name</c> of a person) as its own token: not inside a word, an email address or a path.</summary>
     private static int? FindMention(string text, string id)

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { ChevronDown, Plus, Users } from '@lucide/vue'
+import { BellOff, ChevronDown, Plus, Users } from '@lucide/vue'
 import { computed, ref, useId } from 'vue'
 import { useSession } from '@/features/auth/store'
 import { cn } from '@/shared/lib/utils'
+import { Badge } from '@/shared/ui/badge'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { useChat } from '../store'
@@ -11,11 +12,12 @@ import NewRoomDialog from './NewRoomDialog.vue'
 
 /** `loading`: the directory is being fetched for the first time, so the list shows its skeleton. */
 defineProps<{ loading?: boolean }>()
-const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string] }>()
+const emit = defineEmits<{ openRoom: [roomId: string]; openAgent: [agentId: string]; openPerson: [personId: string] }>()
 const chat = useChat()
 const session = useSession()
 
 const privateRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Private'))
+const directRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Direct'))
 const sharedRooms = computed(() => chat.activeRooms.filter((r) => r.kind === 'Shared'))
 /** Archived rooms are quiet: they sit behind a toggle at the bottom instead of among the rooms in use. */
 const archivedRooms = computed(() => chat.archivedRooms.filter((r) => r.kind === 'Shared'))
@@ -31,6 +33,10 @@ function opened(roomId: string) {
 }
 /** Agents you haven't talked with privately yet: one tap opens that room. */
 const newAgents = computed(() => chat.agents.filter((a) => !privateRooms.value.some((r) => r.agents.includes(a.id))))
+/** People in the org you don't have a direct room with yet: one tap starts a 1:1 DM. */
+const newPeople = computed(() =>
+  chat.people.filter((p) => p.id !== session.me?.personId && !directRooms.value.some((r) => r.people.includes(p.id))),
+)
 
 /** An agent is answering in the open conversation, which belongs to this room. */
 const working = (room: Room) => chat.answering && room.id === chat.currentRoomId
@@ -66,6 +72,8 @@ const itemClass = (active: boolean) =>
           <SpeakerAvatar :name="room.name" agent :working="working(room)" />
           <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
           <span v-if="working(room)" class="text-xs font-normal text-muted-foreground" aria-hidden="true">answering</span>
+          <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
+          <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
         </button>
         <span v-if="working(room)" :id="`room-status-${room.id}`" class="sr-only">Answering now</span>
       </div>
@@ -74,6 +82,26 @@ const itemClass = (active: boolean) =>
         <span class="min-w-0 flex-1 truncate">{{ agent.displayName }}</span>
       </button>
       <p v-if="!privateRooms.length && !newAgents.length" class="px-3 text-sm text-muted-foreground">No agents yet.</p>
+    </section>
+
+    <section v-if="directRooms.length || newPeople.length" class="flex flex-col gap-1" aria-label="People">
+      <h2 class="px-3 pb-1 text-[0.8125rem] font-semibold text-muted-foreground">People</h2>
+      <div v-for="room in directRooms" :key="room.id" class="relative">
+        <button
+          :class="itemClass(room.id === chat.currentRoomId)"
+          :aria-current="room.id === chat.currentRoomId ? 'page' : undefined"
+          @click="emit('openRoom', room.id)"
+        >
+          <SpeakerAvatar :name="room.name" />
+          <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
+          <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
+          <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
+        </button>
+      </div>
+      <button v-for="person in newPeople" :key="person.id" :class="itemClass(false)" @click="emit('openPerson', person.id)">
+        <SpeakerAvatar :name="person.displayName" />
+        <span class="min-w-0 flex-1 truncate">{{ person.displayName }}</span>
+      </button>
     </section>
 
     <section v-if="sharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Together">
@@ -93,6 +121,8 @@ const itemClass = (active: boolean) =>
             <span class="truncate">{{ room.name }}</span>
             <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is answering' : members(room) }}</span>
           </span>
+          <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
+          <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
         </button>
         <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is answering now. ' : '' }}With {{ members(room) }}</span>
       </div>

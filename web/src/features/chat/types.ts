@@ -1,6 +1,7 @@
 /** `Job`: a scheduled job's message; its `authorName` is "Scheduled · {name}" and `job` says which of its messages it is. */
 export type AuthorKind = 'Person' | 'Agent' | 'Job' | 'Process' | 'Subagent'
-export type RoomKind = 'Private' | 'Shared'
+export type RoomKind = 'Private' | 'Shared' | 'Direct'
+export type NotificationLevel = 'All' | 'MentionsOnly' | 'Muted'
 
 /** A job's message: its trigger (the instruction it runs), an output post, or a notice, and the job's name when it was posted. */
 export type MessageJob = { part: 'Trigger' | 'Output' | 'Notice'; name: string }
@@ -49,12 +50,38 @@ export type ChatMessage = {
   attachments?: MessageAttachment[] | null
 }
 
-export type Room = { id: string; kind: RoomKind; name: string; agents: string[]; people: string[]; owner: string | null; canManage: boolean; archivedAt: string | null; archivedBy: string | null; openToOrg?: boolean }
+export type Room = {
+  id: string
+  kind: RoomKind
+  name: string
+  agents: string[]
+  people: string[]
+  owner: string | null
+  canManage: boolean
+  archivedAt: string | null
+  archivedBy: string | null
+  openToOrg?: boolean
+  unreadCount?: number
+  notificationLevel?: NotificationLevel
+  mutedUntil?: string | null
+}
 /** An agent listening in a thread until `expiresAt` (unless it's named again or posts). */
 export type Listening = { agent: string; expiresAt: string }
 /** A person's active chat yolo mode in a thread. */
 export type ActiveYolo = { personId: string; until: string }
-export type Thread = { id: string; title: string; startedAt: string; listening: Listening[]; canDelete: boolean; offRecord?: boolean; yolo?: ActiveYolo[] }
+export type Thread = {
+  id: string
+  title: string
+  startedAt: string
+  listening: Listening[]
+  canDelete: boolean
+  offRecord?: boolean
+  yolo?: ActiveYolo[]
+  lastMessageAt?: string | null
+  hasUnread?: boolean
+  notificationLevel?: NotificationLevel
+  mutedUntil?: string | null
+}
 /** What deleting a chat or a room would lose, as the delete dialog says it; the workspace's counts are null unless it is `known` or `tooLarge`. */
 export type Loss = { chats: number; sharedFiles: number; sharedBytes: number; workspace: 'known' | 'tooLarge' | 'unknown' | 'hidden'; workspaceFiles: number | null; workspaceBytes: number | null; backupDays: number; offBoxCopy: boolean }
 /** One line of a room's notices, ids read as names: a person no longer in the org reads "Someone". */

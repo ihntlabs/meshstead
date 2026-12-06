@@ -40,6 +40,11 @@ async function openAgent(agentId: string) {
   await router.push(`/rooms/${roomId}`)
 }
 
+async function openPerson(personId: string) {
+  const roomId = await chat.openDirectRoom(personId)
+  await router.push(`/rooms/${roomId}`)
+}
+
 async function signOut() {
   await session.signOut()
   await router.replace('/signin')
@@ -71,7 +76,7 @@ async function signOut() {
             <span class="truncate">Work boards</span>
           </button>
         </div>
-        <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" />
+        <RoomList :loading="loading" @open-room="(id) => router.push(`/rooms/${id}`)" @open-agent="openAgent" @open-person="openPerson" />
       </template>
     </div>
 

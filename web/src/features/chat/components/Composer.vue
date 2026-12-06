@@ -28,6 +28,7 @@ const props = withDefaults(
     busy?: boolean
     placeholder?: string
     agents?: Mentionable[]
+    people?: Mentionable[]
     commands?: SlashCommand[]
     maxAttachments?: number
     maxFileBytes?: number
@@ -354,8 +355,14 @@ function onDrop(e: DragEvent) {
 const query = computed(() => /(?:^|[\s(])@([\w-]*)$/.exec(text.value.slice(0, caret.value))?.[1] ?? null)
 const suggestions = computed(() => {
   const q = query.value?.toLowerCase()
-  if (q === undefined || q === null || dismissed.value || !props.agents?.length) return []
-  return props.agents.filter((a) => a.id.startsWith(q) || a.displayName.toLowerCase().startsWith(q))
+  if (q === undefined || q === null || dismissed.value) return []
+  const agentItems = (props.agents ?? [])
+    .filter((a) => a.id.toLowerCase().startsWith(q) || a.displayName.toLowerCase().startsWith(q))
+    .map((a) => ({ ...a, kind: 'agent' as const }))
+  const personItems = (props.people ?? [])
+    .filter((p) => p.id.toLowerCase().startsWith(q) || p.displayName.toLowerCase().startsWith(q))
+    .map((p) => ({ ...p, kind: 'person' as const }))
+  return [...agentItems, ...personItems]
 })
 
 /** A leading "/command" being typed on a single line, if any. */
@@ -395,10 +402,11 @@ function pickCommand(index: number, runNow: boolean, box?: HTMLTextAreaElement |
 }
 
 function pick(index: number, box?: HTMLTextAreaElement | null) {
-  const agent = suggestions.value[index]
-  if (!agent || query.value === null) return
+  const target = suggestions.value[index]
+  if (!target || query.value === null) return
   const start = caret.value - query.value.length - 1
-  const insert = `@${agent.id} `
+  const token = target.kind === 'person' ? target.displayName : target.id
+  const insert = `@${token} `
   text.value = text.value.slice(0, start) + insert + text.value.slice(caret.value)
   caret.value = start + insert.length
   active.value = 0

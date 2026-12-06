@@ -388,6 +388,9 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<TurnRecord>().Index(t => t.ThreadId);
         // A person's "Hide for me": deleted with the chat.
         opts.Schema.For<HiddenThread>().Index(h => h.ThreadId).Index(h => h.PersonId);
+        opts.Schema.For<ThreadReadCursor>().Index(c => c.ThreadId).Index(c => c.PersonId).Index(c => new { c.PersonId, c.RoomId });
+        opts.Schema.For<ThreadNotificationPref>().Index(p => p.ThreadId).Index(p => p.PersonId).Index(p => new { p.PersonId, p.RoomId });
+        opts.Schema.For<RoomNotificationPref>().Index(p => p.RoomId).Index(p => p.PersonId);
         // A deleted chat's record: ids, times and a flag, never a title, text or count. Kept; the org's admins are told only how many.
         opts.Schema.For<ThreadDeletion>().Index(d => d.OrgId);
         // A deleted room's record: ids, times and counts only, never a name. Kept; a retry finds what is left of the room by it.

@@ -266,9 +266,11 @@ const subtitle = computed(() => {
   if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
   return room.kind === 'Private'
     ? `Just you and ${room.name}`
-    : room.openToOrg
-      ? `Everyone in org (${room.people.length})`
-      : room.people.map(chat.personName).join(', ')
+    : room.kind === 'Direct'
+      ? `Direct message with ${room.name}`
+      : room.openToOrg
+        ? `Everyone in org (${room.people.length})`
+        : room.people.map(chat.personName).join(', ')
 })
 </script>
 
@@ -295,7 +297,7 @@ const subtitle = computed(() => {
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>
           <h1 class="min-w-0 flex-1 truncate font-serif text-xl font-semibold tracking-[-0.01em]">{{ chat.currentRoom?.name }}</h1>
           <!-- Keyed: a question it has open is about that room, and goes with it. -->
-          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared'" :key="chat.currentRoom.id" :room="chat.currentRoom" />
+          <RoomMenu v-if="chat.currentRoom?.kind === 'Shared' || chat.currentRoom?.kind === 'Direct'" :key="chat.currentRoom.id" :room="chat.currentRoom" />
           <NavButton />
         </header>
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
@@ -314,6 +316,7 @@ const subtitle = computed(() => {
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to conversations" @click="router.push(`/rooms/${roomId}`)"><ArrowLeft /></Button>
           <template v-if="chat.currentRoom">
             <SpeakerAvatar v-if="chat.currentRoom.kind === 'Private'" :name="chat.currentRoom.name" agent :working="chat.answering" />
+            <SpeakerAvatar v-else-if="chat.currentRoom.kind === 'Direct'" :name="chat.currentRoom.name" :working="chat.answering" />
             <span v-else class="relative grid size-9 shrink-0 place-items-center rounded-person bg-secondary text-secondary-foreground" aria-hidden="true">
               <Users class="size-[1.125rem]" />
               <Transition name="ember"><span v-if="chat.answering" class="ember" /></Transition>

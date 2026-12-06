@@ -1,5 +1,7 @@
 using Marten;
 using Meshstead.Addressing;
+using Meshstead.Delivery;
+using Meshstead.Messages;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Turns;
@@ -130,6 +132,25 @@ public static class ThreadPosting
         }
         if (decision.Ended.Count > 0 || decision.Engage.Count > 0)
             cascade.Add(new EngagementChanged(threadId));
+
+        if (room.Kind is RoomKind.Shared or RoomKind.Direct && room.People.Count > 1)
+        {
+            foreach (var recipientId in room.People)
+            {
+                if (recipientId == caller.Id) continue;
+                var recipientName = names.Person(recipientId);
+                var isMention = Meshstead.Addressing.Addressing.IsPersonMentioned(text, recipientName, agents, otherPeople);
+                var kind = isMention ? DeliveryKind.PersonMention : DeliveryKind.PersonMessage;
+                cascade.Add(new RequestDelivery(
+                    room.OrgId,
+                    recipientId,
+                    room.Id,
+                    threadId,
+                    $"msg:{posted.MessageId:N}",
+                    kind,
+                    MessageId: posted.MessageId));
+            }
+        }
 
         return (posted.MessageId, cascade, decision.Turns.Count);
     }

@@ -13,6 +13,10 @@ public enum DeliveryKind
     ApprovalRequested,
     /// <summary>A job outage, recovery, or over-budget notice.</summary>
     JobNotice,
+    /// <summary>A person explicitly @mentioned the recipient in a room or thread.</summary>
+    PersonMention,
+    /// <summary>A person posted a message in a shared or direct room without @mentioning the recipient.</summary>
+    PersonMessage,
 }
 
 /// <summary>How delivery progressed on a single outbound channel.</summary>

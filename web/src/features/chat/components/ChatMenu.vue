@@ -8,10 +8,10 @@ import { ApiError } from '@/shared/api/client'
 import { plainTitle } from '@/shared/lib/plainTitle'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
-import { deleteThread, hideThread, setRecording, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
+import { deleteThread, hideThread, setRecording, setThreadMute, setThreadYolo, threadDownloadUrl, threadLoss } from '../api'
 import { useChat } from '../store'
-import type { Thread } from '../types'
+import type { NotificationLevel, Thread } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
 import YoloConfirmDialog from './YoloConfirmDialog.vue'
 
@@ -94,6 +94,24 @@ const yolo = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
 })
+
+const notificationLabel = computed(() => {
+  if (chat.isMuted(props.thread)) return 'Muted'
+  if (props.thread.notificationLevel === 'MentionsOnly') return 'Mentions only'
+  return 'All'
+})
+
+const mute = useMutation({
+  mutationFn: (input: { level: NotificationLevel; durationMinutes?: number | null }) => setThreadMute(props.thread.id, input),
+  onSuccess: (_, input) => {
+    const mutedUntil =
+      input.level === 'Muted' && input.durationMinutes
+        ? new Date(Date.now() + input.durationMinutes * 60_000).toISOString()
+        : null
+    chat.setThreadMuteState(props.thread.id, input.level, mutedUntil)
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Notification setting could not be updated.'),
+})
 </script>
 
 <template>
@@ -115,6 +133,17 @@ const yolo = useMutation({
         :disabled="yolo.isPending.value"
         @select="myYolo ? yolo.mutate(false) : (confirmingYolo = true)"
       >{{ myYolo ? 'Turn off yolo mode' : 'Turn on yolo mode' }}</DropdownMenuItem>
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger :disabled="mute.isPending.value">Notifications ({{ notificationLabel }})</DropdownMenuSubTrigger>
+        <DropdownMenuSubContent class="w-48">
+          <DropdownMenuItem @select="mute.mutate({ level: 'All', durationMinutes: null })">All messages</DropdownMenuItem>
+          <DropdownMenuItem @select="mute.mutate({ level: 'MentionsOnly', durationMinutes: null })">Mentions only</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: 60 })">Mute for 1 hour</DropdownMenuItem>
+          <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: 480 })">Mute for 8 hours</DropdownMenuItem>
+          <DropdownMenuItem @select="mute.mutate({ level: 'Muted', durationMinutes: null })">Mute until unmuted</DropdownMenuItem>
+        </DropdownMenuSubContent>
+      </DropdownMenuSub>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
         <DropdownMenuItem variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>

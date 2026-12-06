@@ -3,7 +3,7 @@ using System.Text;
 
 namespace Meshstead.Rooms;
 
-public enum RoomKind { Private, Shared }
+public enum RoomKind { Private, Shared, Direct }
 
 /// <summary>A conversation space with an explicit member list of people and agents.</summary>
 public sealed class Room
@@ -53,6 +53,23 @@ public sealed class Room
     public static Guid PrivateRoomId(PersonId person, AgentId agent)
     {
         var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:private-room:{person.Value:N}:{agent.Value}"));
+        var bytes = hash.AsSpan(0, 16).ToArray();
+        bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
+        bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
+        return new Guid(bytes);
+    }
+
+    /// <summary>
+    /// A direct (1:1 person-to-person) room's id is derived from the sorted pair of person ids,
+    /// so there is exactly one per pair and creating it twice is naturally idempotent.
+    /// </summary>
+    public static Guid DirectRoomId(PersonId a, PersonId b)
+    {
+        var first = a.Value.ToString("N");
+        var second = b.Value.ToString("N");
+        if (string.CompareOrdinal(first, second) > 0)
+            (first, second) = (second, first);
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes($"meshstead:direct-room:{first}:{second}"));
         var bytes = hash.AsSpan(0, 16).ToArray();
         bytes[7] = (byte)((bytes[7] & 0x0F) | 0x80); // version 8 (custom), RFC 9562
         bytes[8] = (byte)((bytes[8] & 0x3F) | 0x80); // variant
