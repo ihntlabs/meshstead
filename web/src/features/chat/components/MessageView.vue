@@ -2,6 +2,7 @@
 import { FileText, Music, Share2, Square, Volume2 } from '@lucide/vue'
 import { computed, onBeforeUnmount, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import { prepareSpokenText } from '@/features/voice/spokenText'
 import { synthesizeSpeech } from '@/features/voice/voiceApi'
 import { ApiError } from '@/shared/api/client'
 import { renderMarkdown } from '@/shared/lib/markdown'
@@ -105,7 +106,8 @@ async function toggleListen() {
   const abort = new AbortController()
   ttsAbort = abort
   try {
-    const blob = await synthesizeSpeech(props.message.text, abort.signal)
+    const spokenText = prepareSpokenText(props.message.text) || props.message.text
+    const blob = await synthesizeSpeech(spokenText, abort.signal)
     if (unmounted || abort.signal.aborted) return
     const url = URL.createObjectURL(blob)
     activeAudioUrl = url

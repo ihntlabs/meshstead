@@ -4,6 +4,7 @@ import { computed, nextTick, ref, useTemplateRef, type VNode, watch } from 'vue'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { useSession } from '@/features/auth/store'
+import { useVoiceConversation } from '@/features/voice/useVoiceConversation'
 import { groupTimeline } from '../lib/grouping'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -25,6 +26,7 @@ import SubagentRunCard from './SubagentRunCard.vue'
 import TypingBubble from './TypingBubble.vue'
 import TurnFiles from './TurnFiles.vue'
 import VaultRequestCard from './VaultRequestCard.vue'
+import VoiceCallBar from './VoiceCallBar.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
 import type { ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
@@ -33,6 +35,28 @@ const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment
 const chat = useChat()
 const session = useSession()
 const voiceStatus = computed(() => chat.voiceStatus)
+const voiceCallEnabled = computed(() => Boolean(voiceStatus.value?.sttEnabled && voiceStatus.value?.ttsEnabled))
+const activeTypingTurns = computed(() =>
+  chat.timeline.filter((item): item is Extract<typeof item, { kind: 'typing' }> => item.kind === 'typing'),
+)
+const failedTurns = computed(() =>
+  chat.timeline.filter((item): item is Extract<typeof item, { kind: 'failed' }> => item.kind === 'failed'),
+)
+const voiceCall = useVoiceConversation({
+  typing: activeTypingTurns,
+  messages: computed(() => chat.messages),
+  failures: failedTurns,
+  currentThreadId: computed(() => chat.currentThreadId),
+  currentRoomId: computed(() => chat.currentRoomId),
+  disabled: computed(() => chat.composerDisabled),
+  send: (text) => emit('send', text),
+  stopActiveTurns: async () => {
+    for (const turn of activeTypingTurns.value) {
+      await stop(turn.turnId)
+    }
+  },
+  onError: (msg) => toast.error(msg),
+})
 const scroller = ref<HTMLElement | null>(null)
 const composer = useTemplateRef<InstanceType<typeof Composer>>('composerEl')
 const draft = ref('')
@@ -325,6 +349,21 @@ watch(
             Turn off
           </Button>
         </div>
+        <VoiceCallBar
+          v-if="voiceCall.active.value"
+          :phase="voiceCall.phase.value"
+          :hands-free="voiceCall.handsFree.value"
+          :muted="voiceCall.muted.value"
+          :speech-detected="voiceCall.speechDetected.value"
+          :manual-recording="voiceCall.manualRecording.value"
+          :mic-level="voiceCall.micLevel.value"
+          @send-now="voiceCall.sendNow()"
+          @start-manual-turn="voiceCall.startManualTurn()"
+          @interrupt="voiceCall.interrupt()"
+          @toggle-mute="voiceCall.toggleMute()"
+          @toggle-hands-free="voiceCall.toggleHandsFree()"
+          @end="voiceCall.stop()"
+        />
         <Composer
           ref="composerEl"
           v-model="draft"
@@ -334,7 +373,10 @@ watch(
           :disabled="chat.composerDisabled"
           :busy="chat.sending"
           :stt-enabled="voiceStatus?.sttEnabled ?? false"
+          :voice-call-enabled="voiceCallEnabled"
+          :voice-call-active="voiceCall.active.value"
           :placeholder="chat.currentRoom?.archivedAt ? 'This room is archived.' : chat.currentRoom ? `Message ${chat.currentRoom.name}` : undefined"
+          @toggle-voice-call="voiceCall.toggle()"
           @send="(text, attachments) => attachments?.length ? emit('send', text, attachments) : emit('send', text)"
         />
       </div>
