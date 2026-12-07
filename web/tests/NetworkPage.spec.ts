@@ -23,7 +23,16 @@ const mounted: VueWrapper[] = []
 async function mountPage(listing: Route, extra: Record<string, Route> = {}, deferred?: string) {
   const routes = {
     'GET /api/admin/network': listing,
-    'GET /api/secrets': { status: 200, body: { keyConfigured: true, secrets: [{ name: 'HOMELAB_SSH', kind: 'ssh_key' }] } },
+    'GET /api/me/secrets': {
+      status: 200,
+      body: {
+        keyConfigured: true,
+        secrets: [
+          { name: 'HOMELAB_SSH', kind: 'ssh_key', username: 'root' },
+          { name: 'PROXMOX_SSH', kind: 'ssh_key', username: 'root' },
+        ],
+      },
+    },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -231,7 +240,9 @@ describe('NetworkPage', () => {
     await wrapper.get('[data-network-endpoints]').setValue('10.0.0.11:22')
     await wrapper.get('[data-network-alias]').setValue('appsvr2')
     await wrapper.get('[data-network-ssh-user]').setValue('jeff')
-    await wrapper.get('[data-network-ssh-key]').setValue('homelab_ssh')
+    const selects = wrapper.findAllComponents({ name: 'Select' })
+    expect(selects.length).toBeGreaterThanOrEqual(1)
+    selects[0]!.vm.$emit('update:modelValue', 'HOMELAB_SSH')
     await wrapper.get('[data-network-notes]').setValue('Meshstead host')
     await wrapper.get('[data-network-allow-self-host]').setValue(true)
     await wrapper.get('form').trigger('submit')
@@ -260,9 +271,9 @@ describe('NetworkPage', () => {
     const aliasInput = dialog()!.querySelector('#edit-network-alias') as HTMLInputElement
     aliasInput.value = 'appsvr2-prod'
     aliasInput.dispatchEvent(new Event('input'))
-    const keyInput = dialog()!.querySelector('[data-edit-ssh-key]') as HTMLInputElement
-    keyInput.value = 'proxmox_ssh'
-    keyInput.dispatchEvent(new Event('input'))
+    const allSelects = wrapper.findAllComponents({ name: 'Select' })
+    allSelects[allSelects.length - 1]!.vm.$emit('update:modelValue', 'PROXMOX_SSH')
+    await flushPromises()
     ;(dialog()!.querySelector('[data-save-edit]') as HTMLButtonElement).click()
     for (let i = 0; i < 4; i++) await flush()
 
