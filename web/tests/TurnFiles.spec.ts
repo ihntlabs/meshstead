@@ -155,4 +155,11 @@ describe('TurnFiles', () => {
     expect(w.findAll('img').length).toBe(1)
     expect(w.find('img[onerror]').exists()).toBe(false)
   })
+
+  it('image_wrapper_button_preserves_auto_height_on_coarse_touch_pointers', () => {
+    const w = mount(TurnFiles, { props: { threadId: 't1', parts: [file()] } })
+    const btnClasses = w.get('button').classes()
+    expect(btnClasses).toContain('pointer-coarse:h-auto')
+    expect(btnClasses).not.toContain('pointer-coarse:h-11')
+  })
 })

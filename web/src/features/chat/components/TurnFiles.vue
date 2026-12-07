@@ -166,7 +166,7 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
         <Button
           variant="ghost"
           size="sm"
-          class="h-auto w-fit p-0"
+          class="h-auto pointer-coarse:h-auto w-fit max-w-full p-0"
           :aria-label="`View ${item.data.title}`"
           @click="openViewer(item.data)"
         >

@@ -166,7 +166,7 @@ onBeforeUnmount(() => {
             v-if="att.kind === 'Image'"
             variant="ghost"
             size="sm"
-            class="h-auto w-fit p-0"
+            class="h-auto pointer-coarse:h-auto w-fit max-w-full p-0"
             :aria-label="`View ${att.fileName}`"
             @click="openAttachmentImage(att)"
           >

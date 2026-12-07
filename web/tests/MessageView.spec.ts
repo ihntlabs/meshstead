@@ -92,4 +92,18 @@ describe('MessageView', () => {
     const plain = mount(MessageView, { props: { message: { ...msg('done', 'Agent'), fallback: null } } })
     expect(plain.find('[data-fallback]').exists()).toBe(false)
   })
+
+  it('image_attachment_button_preserves_auto_height_on_coarse_touch_pointers', () => {
+    const w = mount(MessageView, {
+      props: {
+        message: {
+          ...msg('pic'),
+          attachments: [{ attachmentId: 'att1', fileName: 'photo.png', mediaType: 'image/png', size: 1024, kind: 'Image' }],
+        },
+      },
+    })
+    const btnClasses = w.get('[data-message-attachments] button').classes()
+    expect(btnClasses).toContain('pointer-coarse:h-auto')
+    expect(btnClasses).not.toContain('pointer-coarse:h-11')
+  })
 })

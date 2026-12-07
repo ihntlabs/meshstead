@@ -282,6 +282,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/jobs"] = Audience.Member,
 
         ["GET /api/me"] = Audience.Member,
+        ["GET /api/me/profile"] = Audience.Member,
+        ["PUT /api/me/profile"] = Audience.Member,
         ["GET /api/me/secrets"] = Audience.Member,
         ["PUT /api/me/secrets/{name}"] = Audience.Member,
         ["POST /api/me/secrets/{name}/generate-ssh-key"] = Audience.Member,
