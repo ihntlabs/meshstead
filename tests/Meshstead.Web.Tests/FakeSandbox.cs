@@ -174,6 +174,17 @@ public sealed class FakeSandbox : ISandboxClient
     /// <summary>Serializes the state: the host runs tool calls from several threads at once. Never held across an await.</summary>
     private readonly object Gate = new();
 
+    private readonly Dictionary<string, (BackgroundProcessInfo Info, string Stdout, string Stderr)> _processes = new();
+
+    public void SetProcessOutput(string processId, string stdout = "", string stderr = "")
+    {
+        lock (Gate)
+        {
+            if (_processes.TryGetValue(processId, out var existing))
+                _processes[processId] = (existing.Info, stdout, stderr);
+        }
+    }
+
     public void MarkBinary(string workspace, string path)
     {
         lock (Gate) GetOrAdd(_binary, workspace).Add(path);
@@ -217,6 +228,7 @@ public sealed class FakeSandbox : ISandboxClient
             _cut.Clear();
             _entries.Clear();
             _unreadable.Clear();
+            _processes.Clear();
         }
         _real = null;
         Protocol = SandboxProtocol.Current;
@@ -632,6 +644,40 @@ public sealed class FakeSandbox : ISandboxClient
         {
             if (disposing) inner.Dispose();
             base.Dispose(disposing);
+        }
+    }
+
+    public Task<StartProcessResult> StartProcessAsync(string workspace, StartProcessRequest request, CancellationToken ct)
+    {
+        var id = $"p-{Guid.NewGuid().ToString("N")[..12]}";
+        var info = new BackgroundProcessInfo(id, request.Name, request.Command, Pid: 1000, BackgroundProcessStatuses.Running, ExitCode: null, StartedAt: DateTimeOffset.UtcNow, FinishedAt: null);
+        lock (Gate) _processes[id] = (info, "", "");
+        return Task.FromResult(new StartProcessResult(info, CheckpointState.None));
+    }
+
+    public Task<ProcessListResult> ListProcessesAsync(string workspace, CancellationToken ct)
+    {
+        lock (Gate)
+            return Task.FromResult(new ProcessListResult([.. _processes.Values.Select(v => v.Info)]));
+    }
+
+    public Task<ProcessLogsResult?> GetProcessAsync(string workspace, string id, int tailLines, CancellationToken ct)
+    {
+        lock (Gate)
+        {
+            if (!_processes.TryGetValue(id, out var entry)) return Task.FromResult<ProcessLogsResult?>(null);
+            return Task.FromResult<ProcessLogsResult?>(new ProcessLogsResult(entry.Info, entry.Stdout, entry.Stderr, Truncated: false));
+        }
+    }
+
+    public Task<BackgroundProcessInfo?> KillProcessAsync(string workspace, string id, CancellationToken ct)
+    {
+        lock (Gate)
+        {
+            if (!_processes.TryGetValue(id, out var entry)) return Task.FromResult<BackgroundProcessInfo?>(null);
+            var killed = entry.Info with { Status = BackgroundProcessStatuses.Exited, ExitCode = 137 };
+            _processes[id] = (killed, entry.Stdout, entry.Stderr);
+            return Task.FromResult<BackgroundProcessInfo?>(killed);
         }
     }
 

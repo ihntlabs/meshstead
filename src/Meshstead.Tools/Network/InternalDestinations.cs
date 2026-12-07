@@ -6,8 +6,11 @@ namespace Meshstead.Tools;
 /// The org's internal destinations, read: the one reader of <see cref="InternalDestination"/>. A lookup matches exactly one host
 /// and one port in one org, never a neighbour: the host is normalised as the entries are, and the port must be equal.
 /// </summary>
-public sealed class InternalDestinations(IQuerySession q)
+public sealed class InternalDestinations(IQuerySession q) : INetworkDestinationReader
 {
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<NetworkDestinationLine>> ListForOrgAsync(OrgId org, CancellationToken ct) =>
+        [.. (await ListAsync(org, ct)).Select(d => new NetworkDestinationLine(d.Host, d.Port, d.Alias, d.SshUser, d.Notes, d.AllowSelfHost))];
     /// <summary>
     /// The unique index on (org, host, port), under a fixed name, so a writer can tell "another admin listed it at the same moment"
     /// (<see cref="StoreRaces.IsUniqueViolationOn"/>) from any other violation.

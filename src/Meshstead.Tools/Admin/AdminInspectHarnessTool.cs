@@ -68,6 +68,7 @@ public sealed class AdminInspectHarnessTool : ITool
         var imageGenRead = batch.Load<ImageGenSetting>(orgId);
         var embeddingsRead = batch.Load<EmbeddingConfig>(orgId);
         var externalMemoryRead = batch.Load<ExternalMemoryConfig>(orgId);
+        var destinationsRead = batch.Query<InternalDestination>().Where(d => d.OrgId == orgId).ToList();
         await batch.Execute(ct);
 
         var people = (await peopleRead)
@@ -206,6 +207,22 @@ public sealed class AdminInspectHarnessTool : ITool
             })
             .ToList();
 
+        var networkDestinations = (await destinationsRead)
+            .OrderBy(d => d.Host, StringComparer.Ordinal)
+            .ThenBy(d => d.Port)
+            .Select(d => new
+            {
+                id = d.Id,
+                host = d.Host,
+                port = d.Port,
+                addresses = d.Addresses,
+                alias = d.Alias,
+                sshUser = d.SshUser,
+                notes = d.Notes,
+                allowSelfHost = d.AllowSelfHost,
+            })
+            .ToList();
+
         var payload = new
         {
             people,
@@ -217,6 +234,7 @@ public sealed class AdminInspectHarnessTool : ITool
             capabilities,
             externalMemory,
             mcpServers,
+            networkDestinations,
         };
 
         return ToolResult.Ok(JsonSerializer.Serialize(payload, JsonOptions), vis);

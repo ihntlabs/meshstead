@@ -95,4 +95,25 @@ public class NetworkAllowEndpointsToolSpecs(MeshsteadFixture f) : IAsyncLifetime
             reNeed.ShouldBeNull();
         }
     }
+
+    [Fact]
+    public async Task admin_chat_proposal_supports_structured_hosts_and_self_host_opt_in()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: ["terminal"]);
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+        var turn = Guid.NewGuid();
+        var cmd = new ExecuteTool(
+            fam.PJThread, turn, 1,
+            new ToolCall("c_self", NetworkAllowEndpointsTool.Name,
+                """{"hosts":[{"endpoint":"192.168.1.20:22","alias":"appsvr2","ssh_user":"root","notes":"Host server"}],"allow_self_host":true}"""),
+            new TurnContextWire(orgId, fam.PJ, fam.PJThread, fam.Jeff, [fam.Jeff], "jules", turn, [Initiators.Person(new PersonId(fam.Jeff))]),
+            DateTimeOffset.UtcNow.AddMinutes(1));
+
+        var tracked = await f.Host.TrackActivity().Timeout(TimeSpan.FromSeconds(30)).InvokeMessageAndWaitAsync(cmd);
+        var need = tracked.Sent.AllMessages().Concat(tracked.NoRoutes.AllMessages())
+            .OfType<ToolApprovalNeeded>().ShouldHaveSingleItem();
+        need.Reason.ShouldContain("THIS MESHSTEAD SERVER");
+        need.Reason.ShouldContain("alias: appsvr2");
+        need.Reason.ShouldContain("user: root");
+    }
 }

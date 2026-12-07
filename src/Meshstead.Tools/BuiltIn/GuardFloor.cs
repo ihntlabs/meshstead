@@ -54,13 +54,27 @@ public sealed class GuardFloor(IReadOnlyList<(IPAddress Network, int Prefix)> su
         IPAddress.Parse("fd20:ce::254"), IPAddress.Parse("fd00:c1::a9fe:a9fe"),
     ];
 
+    /// <summary>True when <paramref name="address"/> is one of this server's own <see cref="HostAddresses"/>.</summary>
+    public bool IsHostAddress(IPAddress address)
+    {
+        ArgumentNullException.ThrowIfNull(address);
+        return HostAddresses.Contains(AsIPv4IfMapped(address));
+    }
+
     /// <summary>True when <paramref name="address"/> may never be dialled, allowed host or not.</summary>
-    public bool Refuses(IPAddress address)
+    public bool Refuses(IPAddress address) => Refuses(address, allowSelfHost: false);
+
+    /// <summary>
+    /// True when <paramref name="address"/> may not be dialled. When <paramref name="allowSelfHost"/> is true,
+    /// <see cref="HostAddresses"/> (this server's own address, explicitly opted into by an admin) is permitted,
+    /// while special ranges (loopback, link-local, metadata, multicast) and <see cref="Subnets"/> remain refused.
+    /// </summary>
+    public bool Refuses(IPAddress address, bool allowSelfHost)
     {
         ArgumentNullException.ThrowIfNull(address);
         var a = AsIPv4IfMapped(address);
         if (IsSpecial(a)) return true;
-        if (HostAddresses.Contains(a)) return true;
+        if (!allowSelfHost && HostAddresses.Contains(a)) return true;
         foreach (var (network, prefix) in Subnets)
             if (InSubnet(a, network, prefix)) return true;
         return false;

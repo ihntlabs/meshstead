@@ -1,12 +1,19 @@
 #!/bin/sh
 # Wrapper standing before /usr/bin/scp on PATH: if MESHSTEAD_SSH_KEYS carries ephemeral 0600 key paths
-# (injected per-command from Settings -> Secrets) and the caller did not pass -i explicitly, prepend -i <path>.
+# (injected per-command from Settings -> Secrets) and the caller did not pass -i explicitly, prepend -i <path>;
+# also applies MESHSTEAD_SSH_CONFIG when present and not overridden by -F.
 real=/usr/bin/scp
 has_identity=0
+has_config=0
+has_proxy_override=0
+is_local=0
 for arg in "$@"; do
   case "$arg" in
     --) break ;;
-    -i|-i?*) has_identity=1; break ;;
+    -i|-i?*) has_identity=1 ;;
+    -F|-F?*) has_config=1 ;;
+    -J|-J?*|*ProxyCommand*|*ProxyJump*) has_proxy_override=1 ;;
+    localhost|127.0.0.1|::1|*@localhost|*@127.0.0.1|*@::1|localhost:*|127.0.0.1:*|*@localhost:*|*@127.0.0.1:*) is_local=1 ;;
   esac
 done
 if [ "$has_identity" -eq 0 ] && [ -n "${MESHSTEAD_SSH_KEYS:-}" ]; then
@@ -21,7 +28,9 @@ if [ "$has_identity" -eq 0 ] && [ -n "${MESHSTEAD_SSH_KEYS:-}" ]; then
   IFS=$old_ifs
   set +f
 fi
-if [ -n "${MESHSTEAD_PROXY_PORT:-}" ] && [ "${MESHSTEAD_PROXY_PORT}" != "3128" ]; then
+if [ "$has_config" -eq 0 ] && [ -n "${MESHSTEAD_SSH_CONFIG:-}" ] && [ -r "${MESHSTEAD_SSH_CONFIG}" ]; then
+  set -- -F "${MESHSTEAD_SSH_CONFIG}" "$@"
+elif [ "$has_proxy_override" -eq 0 ] && [ "$is_local" -eq 0 ] && [ -n "${MESHSTEAD_PROXY_PORT:-}" ] && [ "${MESHSTEAD_PROXY_PORT}" != "3128" ]; then
   set -- -o "ProxyCommand=socat - PROXY:127.0.0.1:%h:%p,proxyport=${MESHSTEAD_PROXY_PORT}" "$@"
 fi
 exec "$real" "$@"

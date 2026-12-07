@@ -26,8 +26,9 @@ public sealed class NetworkAllowEndpointsTool : ITool
     public ToolDefinition Definition { get; } = new(
         Name,
         "Proposes allowing one or more LAN or external non-HTTPS network endpoints (such as SSH on :22 or databases on :5432) "
-        + "for this organization so commands in workspaces can reach them. Requires admin approval in chat.",
-        """{"type":"object","properties":{"endpoints":{"type":"array","items":{"type":"string"},"description":"List of host:port entries (for example [\"10.0.0.12:22\", \"db.example.com:5432\"]), or bare hosts/IPs when default_port is provided."},"default_port":{"type":"integer","minimum":1,"maximum":65535,"description":"Optional default port when entries omit :port (for example 22 for SSH hosts)."},"note":{"type":"string","description":"Short note shown on the approval card explaining what these hosts are for."}},"required":["endpoints"]}""",
+        + "for this organization so commands in workspaces can reach them. Supports optional SSH host aliases, default SSH users, "
+        + "notes, and explicit self-host opt-in (allow_self_host). Requires admin approval in chat.",
+        """{"type":"object","properties":{"endpoints":{"type":"array","items":{"type":"string"},"description":"List of host:port entries (for example [\"10.0.0.12:22\", \"db.example.com:5432\"]), or bare hosts/IPs when default_port is provided."},"hosts":{"type":"array","description":"Optional structured host entries with per-host alias, ssh_user, and notes.","items":{"type":"object","properties":{"endpoint":{"type":"string"},"alias":{"type":"string"},"ssh_user":{"type":"string"},"notes":{"type":"string"}},"required":["endpoint"]}},"default_port":{"type":"integer","minimum":1,"maximum":65535,"description":"Optional default port when entries omit :port (for example 22 for SSH hosts)."},"alias":{"type":"string","description":"Optional short SSH host alias (only when proposing a single entry via endpoints)."},"ssh_user":{"type":"string","description":"Optional default SSH username applied to entries without their own ssh_user."},"allow_self_host":{"type":"boolean","description":"Set true to explicitly opt in to allowing connections to this Meshstead server's own IP address."},"note":{"type":"string","description":"Short note shown on the approval card explaining what these hosts are for."}}}""",
         ToolEffect.Write,
         ToolLimits.Ordinary,
         Group: ToolGroups.Workspace);
@@ -60,10 +61,18 @@ public sealed class NetworkAllowEndpointsTool : ITool
         };
         foreach (var item in pending)
         {
-            var detail = item.IsPublic
-                ? "External public host"
-                : $"LAN, pinned to {string.Join(", ", item.ToInsert!.Addresses)}";
-            lines.Add($"- {item.Display} ({detail})");
+            var d = item.ToInsert!;
+            var baseDetail = d.AllowSelfHost
+                ? $"THIS MESHSTEAD SERVER — self-host opt-in, pinned to {string.Join(", ", d.Addresses)}"
+                : item.IsPublic
+                    ? "External public host"
+                    : $"LAN, pinned to {string.Join(", ", d.Addresses)}";
+            var extras = new List<string>();
+            if (!string.IsNullOrWhiteSpace(d.Alias)) extras.Add($"alias: {d.Alias}");
+            if (!string.IsNullOrWhiteSpace(d.SshUser)) extras.Add($"user: {d.SshUser}");
+            if (!string.IsNullOrWhiteSpace(d.Notes)) extras.Add(d.Notes);
+            var suffix = extras.Count > 0 ? $" [{string.Join("; ", extras)}]" : "";
+            lines.Add($"- {item.Display} ({baseDetail}){suffix}");
         }
         if (!string.IsNullOrEmpty(plan.Note))
             lines.Add($"Note: {plan.Note}");
@@ -103,7 +112,11 @@ public sealed class NetworkAllowEndpointsTool : ITool
             {
                 endpoint = item.Display,
                 kind = item.IsPublic ? "public" : "lan",
-                addresses = item.IsPublic ? null : item.ToInsert.Addresses,
+                addresses = item.IsPublic && !item.ToInsert.AllowSelfHost ? null : item.ToInsert.Addresses,
+                alias = item.ToInsert.Alias,
+                ssh_user = item.ToInsert.SshUser,
+                notes = item.ToInsert.Notes,
+                allow_self_host = item.ToInsert.AllowSelfHost ? (bool?)true : null,
             });
         }
 
@@ -192,32 +205,98 @@ public sealed class NetworkAllowEndpointsTool : ITool
             }
         }
 
-        if (!root.TryGetProperty("endpoints", out var listEl) || listEl.ValueKind != JsonValueKind.Array)
-            return (null, "Parameter \"endpoints\" must be a non-empty array of host:port strings.");
-
-        var rawItems = new List<string>();
-        foreach (var item in listEl.EnumerateArray())
+        var allowSelfHost = false;
+        if (root.TryGetProperty("allow_self_host", out var selfEl) && selfEl.ValueKind != JsonValueKind.Null)
         {
-            if (item.ValueKind != JsonValueKind.String)
-                return (null, "Every entry in \"endpoints\" must be a string.");
-            var s = item.GetString();
-            if (!string.IsNullOrWhiteSpace(s))
-                rawItems.Add(s);
+            if (selfEl.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return (null, "Parameter \"allow_self_host\" must be true or false.");
+            allowSelfHost = selfEl.GetBoolean();
         }
 
-        if (rawItems.Count == 0)
-            return (null, "Give at least one endpoint in \"endpoints\".");
-        if (rawItems.Count > MaxPerCall)
+        string? topAlias = null;
+        if (root.TryGetProperty("alias", out var aliasEl) && aliasEl.ValueKind != JsonValueKind.Null)
+        {
+            if (aliasEl.ValueKind != JsonValueKind.String)
+                return (null, "Parameter \"alias\" must be a string.");
+            if (!NetworkEndpointHelper.TryNormalizeAlias(aliasEl.GetString(), out topAlias, out var aliasErr))
+                return (null, aliasErr);
+        }
+
+        string? topSshUser = null;
+        if (root.TryGetProperty("ssh_user", out var userEl) && userEl.ValueKind != JsonValueKind.Null)
+        {
+            if (userEl.ValueKind != JsonValueKind.String)
+                return (null, "Parameter \"ssh_user\" must be a string.");
+            if (!NetworkEndpointHelper.TryNormalizeSshUser(userEl.GetString(), out topSshUser, out var userErr))
+                return (null, userErr);
+        }
+
+        var rawSpecs = new List<(string Endpoint, string? Alias, string? SshUser, string? Notes)>();
+        if (root.TryGetProperty("hosts", out var hostsEl) && hostsEl.ValueKind != JsonValueKind.Null)
+        {
+            if (hostsEl.ValueKind != JsonValueKind.Array)
+                return (null, "Parameter \"hosts\" must be an array of host objects.");
+            foreach (var h in hostsEl.EnumerateArray())
+            {
+                if (h.ValueKind != JsonValueKind.Object)
+                    return (null, "Every entry in \"hosts\" must be an object with \"endpoint\".");
+                if (!h.TryGetProperty("endpoint", out var epEl) || epEl.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(epEl.GetString()))
+                    return (null, "Every entry in \"hosts\" must have a non-empty \"endpoint\" string.");
+                string? itemAlias = null;
+                if (h.TryGetProperty("alias", out var ha) && ha.ValueKind != JsonValueKind.Null)
+                {
+                    if (ha.ValueKind != JsonValueKind.String) return (null, "Host \"alias\" must be a string.");
+                    if (!NetworkEndpointHelper.TryNormalizeAlias(ha.GetString(), out itemAlias, out var err)) return (null, err);
+                }
+                string? itemUser = topSshUser;
+                if (h.TryGetProperty("ssh_user", out var hu) && hu.ValueKind != JsonValueKind.Null)
+                {
+                    if (hu.ValueKind != JsonValueKind.String) return (null, "Host \"ssh_user\" must be a string.");
+                    if (!NetworkEndpointHelper.TryNormalizeSshUser(hu.GetString(), out itemUser, out var err)) return (null, err);
+                    itemUser ??= topSshUser;
+                }
+                string? itemNotes = null;
+                if (h.TryGetProperty("notes", out var hn) && hn.ValueKind != JsonValueKind.Null)
+                {
+                    if (hn.ValueKind != JsonValueKind.String) return (null, "Host \"notes\" must be a string.");
+                    if (!NetworkEndpointHelper.TryNormalizeNotes(hn.GetString(), out itemNotes, out var err)) return (null, err);
+                }
+                rawSpecs.Add((epEl.GetString()!, itemAlias, itemUser, itemNotes));
+            }
+        }
+
+        if (root.TryGetProperty("endpoints", out var listEl) && listEl.ValueKind != JsonValueKind.Null)
+        {
+            if (listEl.ValueKind != JsonValueKind.Array)
+                return (null, "Parameter \"endpoints\" must be an array of host:port strings.");
+            var epItems = new List<string>();
+            foreach (var item in listEl.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String)
+                    return (null, "Every entry in \"endpoints\" must be a string.");
+                var s = item.GetString();
+                if (!string.IsNullOrWhiteSpace(s))
+                    epItems.Add(s);
+            }
+            if (topAlias is not null && epItems.Count > 1)
+                return (null, "Parameter \"alias\" can only be used with a single endpoint; use \"hosts\" for per-host aliases.");
+            foreach (var ep in epItems)
+                rawSpecs.Add((ep, topAlias, topSshUser, note));
+        }
+
+        if (rawSpecs.Count == 0)
+            return (null, "Give at least one endpoint in \"endpoints\" or \"hosts\".");
+        if (rawSpecs.Count > MaxPerCall)
             return (null, $"Propose at most {MaxPerCall} endpoints at a time.");
 
-        var parsed = new List<(string Host, int Port)>();
+        var parsed = new List<(string Host, int Port, string? Alias, string? SshUser, string? Notes)>();
         var seen = new HashSet<(string Host, int Port)>();
-        foreach (var raw in rawItems)
+        foreach (var spec in rawSpecs)
         {
-            if (!NetworkEndpointHelper.TryParseEndpoint(raw, defaultPort, out var host, out var port, out var parseErr))
+            if (!NetworkEndpointHelper.TryParseEndpoint(spec.Endpoint, defaultPort, out var host, out var port, out var parseErr))
                 return (null, parseErr);
             if (seen.Add((host, port)))
-                parsed.Add((host, port));
+                parsed.Add((host, port, spec.Alias, spec.SshUser, spec.Notes));
         }
 
         var destinations = services.GetRequiredService<InternalDestinations>();
@@ -230,7 +309,7 @@ public sealed class NetworkAllowEndpointsTool : ITool
             .ToHashSet();
 
         var planned = new List<PlannedEndpoint>(parsed.Count);
-        foreach (var (host, port) in parsed)
+        foreach (var (host, port, itemAlias, itemUser, itemNotes) in parsed)
         {
             var display = $"{host}:{port}";
             if (existing.Contains((host, port)))
@@ -240,7 +319,8 @@ public sealed class NetworkAllowEndpointsTool : ITool
             }
 
             var built = await NetworkEndpointHelper.ResolveAndBuildAsync(
-                ctx.Org.Value, host, port, ctx.Speaker.Value, now, ctx.Thread.Value, resolver, floor, ct);
+                ctx.Org.Value, host, port, ctx.Speaker.Value, now, ctx.Thread.Value, resolver, floor, ct,
+                allowSelfHost: allowSelfHost, alias: itemAlias, sshUser: itemUser, notes: itemNotes);
             if (built.Error is not null || built.Destination is null)
                 return (null, built.Error ?? $"Could not allow {display}.");
 

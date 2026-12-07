@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Network } from '@lucide/vue'
+import { Pencil, Network } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, nextTick, ref, useTemplateRef } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
+import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
@@ -13,7 +14,7 @@ import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
-import { addNetworkEntries, listNetwork, type NetworkEntry, removeNetworkEntry } from '../api'
+import { addNetworkEntries, listNetwork, type NetworkEntry, removeNetworkEntry, updateNetworkEntry } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
 const queryClient = useQueryClient()
@@ -24,6 +25,10 @@ const rows = computed(() => list.data.value)
 
 const endpointsText = ref('')
 const defaultPortText = ref('')
+const aliasText = ref('')
+const sshUserText = ref('')
+const notesText = ref('')
+const allowSelfHost = ref(false)
 
 function parseEndpointLines(raw: string): string[] {
   return raw
@@ -45,12 +50,50 @@ const add = useMutation({
       }
       defaultPort = n
     }
-    return addNetworkEntries(parsed, defaultPort)
+    return addNetworkEntries(parsed, defaultPort, {
+      alias: aliasText.value.trim() || undefined,
+      sshUser: sshUserText.value.trim() || undefined,
+      notes: notesText.value.trim() || undefined,
+      allowSelfHost: allowSelfHost.value,
+    })
   },
   onSuccess: async (updated) => {
     queryClient.setQueryData(keys.network.all(), updated)
     endpointsText.value = ''
+    aliasText.value = ''
+    sshUserText.value = ''
+    notesText.value = ''
+    allowSelfHost.value = false
     toast.success('Network addresses updated.')
+    await queryClient.invalidateQueries({ queryKey: keys.network.root() })
+  },
+})
+
+const editing = ref<NetworkEntry | null>(null)
+const editAlias = ref('')
+const editSshUser = ref('')
+const editNotes = ref('')
+const editReResolve = ref(false)
+function openEdit(entry: NetworkEntry) {
+  editing.value = entry
+  editAlias.value = entry.alias ?? ''
+  editSshUser.value = entry.sshUser ?? ''
+  editNotes.value = entry.notes ?? ''
+  editReResolve.value = false
+}
+const saveEdit = useMutation({
+  mutationFn: async () => {
+    if (!editing.value) return
+    return updateNetworkEntry(editing.value.id, {
+      alias: editAlias.value.trim() || null,
+      sshUser: editSshUser.value.trim() || null,
+      notes: editNotes.value.trim() || null,
+      reResolve: editReResolve.value,
+    })
+  },
+  onSuccess: async () => {
+    editing.value = null
+    toast.success('Host settings updated.')
     await queryClient.invalidateQueries({ queryKey: keys.network.root() })
   },
 })
@@ -134,6 +177,51 @@ const error = computed(() => {
               />
             </div>
           </div>
+          <div class="grid gap-3 sm:grid-cols-3">
+            <div class="flex flex-col gap-1.5">
+              <Label for="network-alias">SSH alias (optional, single host)</Label>
+              <Input
+                id="network-alias"
+                v-model="aliasText"
+                data-network-alias
+                placeholder="pve1"
+                class="font-mono text-sm"
+                :disabled="add.isPending.value"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="network-ssh-user">SSH user (optional)</Label>
+              <Input
+                id="network-ssh-user"
+                v-model="sshUserText"
+                data-network-ssh-user
+                placeholder="root"
+                class="font-mono text-sm"
+                :disabled="add.isPending.value"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <Label for="network-notes">Notes (optional)</Label>
+              <Input
+                id="network-notes"
+                v-model="notesText"
+                data-network-notes
+                placeholder="Proxmox hypervisor"
+                class="text-sm"
+                :disabled="add.isPending.value"
+              />
+            </div>
+          </div>
+          <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+            <input
+              v-model="allowSelfHost"
+              type="checkbox"
+              data-network-allow-self-host
+              class="size-4 rounded border-input accent-primary"
+              :disabled="add.isPending.value"
+            />
+            <span>Allow connections to this Meshstead server (self-host opt-in)</span>
+          </label>
           <div>
             <Button type="submit" data-network-add :disabled="add.isPending.value || !endpointsText.trim()">
               {{ add.isPending.value ? 'Allowing…' : 'Allow addresses' }}
@@ -164,25 +252,70 @@ const error = computed(() => {
             <th scope="col" class="px-4 py-2.5 font-semibold">Address</th>
             <th scope="col" class="px-4 py-2.5 font-semibold">Allowed by</th>
             <th scope="col" class="px-4 py-2.5 font-semibold">Since</th>
-            <th scope="col" class="px-4 py-2.5 text-right font-semibold">Remove</th>
+            <th scope="col" class="px-4 py-2.5 text-right font-semibold">Actions</th>
           </tr>
         </thead>
         <tbody>
           <tr v-for="row in rows" :key="row.id" :data-entry="row.id" class="border-b transition-colors hover:bg-muted/40">
             <td class="px-4 py-2.5 whitespace-nowrap">
-              <span data-address class="font-mono font-semibold">{{ address(row) }}</span>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span data-address class="font-mono font-semibold">{{ address(row) }}</span>
+                <Badge v-if="row.alias" variant="secondary" class="font-mono text-xs">{{ row.alias }}</Badge>
+                <Badge v-if="row.sshUser" variant="outline" class="font-mono text-xs">{{ row.sshUser }}</Badge>
+                <Badge v-if="row.allowSelfHost" data-self-host-badge variant="outline" class="text-xs">This server</Badge>
+              </div>
               <span v-if="pinned(row)" data-pinned class="block font-mono text-xs text-muted-foreground">{{ pinned(row) }}</span>
+              <span v-if="row.notes" class="block text-xs text-muted-foreground">{{ row.notes }}</span>
             </td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ row.allowedByName }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ date(row.allowedAt) }}</td>
             <td class="px-4 py-2.5 text-right">
-              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" :disabled="remove.isPending.value" data-remove @click="removing = row">Remove</Button>
+              <div class="inline-flex items-center gap-2">
+                <Button variant="ghost" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Edit ${address(row)}`" :disabled="remove.isPending.value || saveEdit.isPending.value" data-edit @click="openEdit(row)">
+                  <Pencil class="size-3.5" />
+                </Button>
+                <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" :aria-label="`Remove ${address(row)}`" :disabled="remove.isPending.value" data-remove @click="removing = row">Remove</Button>
+              </div>
             </td>
           </tr>
         </tbody>
       </table>
     </div>
     </div>
+
+    <Dialog :open="editing !== null" @update:open="(open) => { if (!open) editing = null }">
+      <DialogContent class="sm:max-w-md" :show-close-button="false">
+        <DialogHeader>
+          <DialogTitle class="break-words">Edit {{ editing ? address(editing) : '' }}</DialogTitle>
+          <DialogDescription>Update host alias, default SSH user, notes, or re-resolve pinned DNS addresses.</DialogDescription>
+        </DialogHeader>
+        <form class="flex flex-col gap-3" @submit.prevent="saveEdit.mutate()">
+          <p v-if="saveEdit.error.value" role="alert" class="rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm font-semibold text-destructive">
+            {{ saveEdit.error.value instanceof ApiError ? saveEdit.error.value.message : 'Could not update host.' }}
+          </p>
+          <div class="flex flex-col gap-1.5">
+            <Label for="edit-network-alias">SSH alias</Label>
+            <Input id="edit-network-alias" v-model="editAlias" placeholder="pve1" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label for="edit-network-ssh-user">SSH user</Label>
+            <Input id="edit-network-ssh-user" v-model="editSshUser" placeholder="root" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label for="edit-network-notes">Notes</Label>
+            <Input id="edit-network-notes" v-model="editNotes" placeholder="Proxmox hypervisor" class="text-sm" :disabled="saveEdit.isPending.value" />
+          </div>
+          <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
+            <input v-model="editReResolve" type="checkbox" class="size-4 rounded border-input accent-primary" :disabled="saveEdit.isPending.value" />
+            <span>Re-resolve DNS and update pinned IP addresses</span>
+          </label>
+          <DialogFooter>
+            <Button type="button" variant="outline" :disabled="saveEdit.isPending.value" @click="editing = null">Cancel</Button>
+            <Button type="submit" data-save-edit :disabled="saveEdit.isPending.value">{{ saveEdit.isPending.value ? 'Saving…' : 'Save' }}</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
 
     <Dialog :open="removing !== null" @update:open="(open) => { if (!open) removing = null }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">

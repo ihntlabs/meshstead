@@ -104,7 +104,7 @@ public sealed partial class JobManageTool : ITool
         + "A check (1–3 URLs, optional script) wakes the agent only on new output.";
 
     private const string Schema =
-        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"target_room":{"type":"string","description":"Optional: shared room id or name to post results in instead of private Briefs & alerts. Pass \"private\" or empty on update to switch back to private."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]},"arrival":{"type":"object","description":"Optional: mail and/or calendar arrival trigger (for reactive triage or scheduled morning brief). When set, cron/once are optional.","properties":{"source":{"type":"string","enum":["mail","calendar","mail_and_calendar"]},"mode":{"type":"string","enum":["on_arrival","always"],"description":"on_arrival wakes only on new items; always builds fresh brief context every run."},"account_id":{"type":"string","description":"Optional MailCalAccount UUID."},"folder":{"type":"string"},"from":{"type":"string"},"subject":{"type":"string"},"unread_only":{"type":"boolean"},"lookahead_hours":{"type":"integer","minimum":1,"maximum":168},"poll_interval_minutes":{"type":"integer","minimum":5,"maximum":1440}},"required":["source"]}},"required":["action"]}""";
+        """{"type":"object","properties":{"action":{"type":"string","enum":["create","update","pause","resume","delete"]},"id":{"type":"string","description":"The job's id, from jobs_list. Not for create."},"version":{"type":"string","description":"The job's version, from jobs_list. For update, resume and delete."},"name":{"type":"string","maxLength":80,"description":"A short name, such as Weekly summary."},"cron":{"type":"string","description":"A repeating schedule: five cron fields in the person's time zone, such as 0 8 * * 1 for Mondays at 8:00."},"once":{"type":"string","description":"One date and time on the person's own clock, with no offset, such as 2026-11-24T07:00."},"instruction":{"type":"string","maxLength":4000,"description":"What to do each time it runs, in the person's words. Optional with a check, whose output is then posted as it is."},"target_room":{"type":"string","description":"Optional: shared room id or name to post results in instead of private Briefs & alerts. Pass \"private\" or empty on update to switch back to private."},"secrets":{"type":"array","items":{"type":"string"},"description":"Optional saved secret names (for example SSH keys or API tokens) to pre-authorize for this private job's unattended runs. Shows an approval card."},"check":{"type":"object","description":"Optional: what to look at before each run, so the agent runs only when something is new.","properties":{"fetch":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":3,"description":"1 to 3 full http:// or https:// addresses."},"script":{"type":"string","maxLength":8000,"description":"Optional: a script run on the fetched pages (input/1.txt…), whose printed output is what is checked. A first line such as #!/usr/bin/env python3 picks the language; bash otherwise."}},"required":["fetch"]},"arrival":{"type":"object","description":"Optional: mail and/or calendar arrival trigger (for reactive triage or scheduled morning brief). When set, cron/once are optional.","properties":{"source":{"type":"string","enum":["mail","calendar","mail_and_calendar"]},"mode":{"type":"string","enum":["on_arrival","always"],"description":"on_arrival wakes only on new items; always builds fresh brief context every run."},"account_id":{"type":"string","description":"Optional MailCalAccount UUID."},"folder":{"type":"string"},"from":{"type":"string"},"subject":{"type":"string"},"unread_only":{"type":"boolean"},"lookahead_hours":{"type":"integer","minimum":1,"maximum":168},"poll_interval_minutes":{"type":"integer","minimum":5,"maximum":1440}},"required":["source"]}},"required":["action"]}""";
 
     public ToolDefinition Definition { get; } = new(JobTools.Manage, Description, Schema, ToolEffect.Write, TimeSpan.FromSeconds(10), Group: ToolGroups.Jobs);
 
@@ -213,6 +213,20 @@ public sealed partial class JobManageTool : ITool
             && await JobStore.OwnedAsync(session, noCardId, ctx.Speaker.Value, ctx.Org.Value, ct) is null;
         var facts = new JobFacts(ctx, now, services.GetRequiredService<JobSettings>().DailyTokens, known, scripts, clean, firstCreate ? noCardId : null);
 
+        if (args.Secrets is { Count: > 0 } requestedSecrets && args.Action is "create" or "update")
+        {
+            var secretStore = services.GetService<Meshstead.Secrets.UserSecretStore>();
+            if (secretStore is null)
+                return JobPlan.Refused("Saved secrets are not available on this server.");
+            var saved = await secretStore.ListAsync(ctx.Org, ctx.Speaker, ct);
+            var validNames = saved.Select(s => s.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var s in requestedSecrets)
+            {
+                if (!validNames.Contains(s))
+                    return JobPlan.Refused($"No saved secret named \"{s}\". Add it in Settings → Secrets.");
+            }
+        }
+
         // A new job is made in its owner's zone as the org has it now; it is stored on the job and never follows a later change.
         if (args.Action == "create")
         {
@@ -301,24 +315,27 @@ public sealed partial class JobManageTool : ITool
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
+                var requestedSecrets = args.Secrets ?? [];
+                if (targetRoomId is not null && requestedSecrets.Count > 0)
+                    return JobPlan.Refused("Shared-room jobs can't use saved secrets.");
                 var created = new Job
                 {
                     Id = default, OrgId = ctx.Org.Value, Owner = ctx.Speaker.Value, Agent = ctx.Agent.Value, Name = d!.Name,
                     Schedule = d.Schedule, TimeZone = zone, Instruction = d.Instruction, Check = d.Check, Arrival = d.Arrival,
-                    TargetRoomId = targetRoomId, State = JobState.On,
+                    TargetRoomId = targetRoomId, Secrets = [.. requestedSecrets], State = JobState.On,
                 };
                 var next = JobTimes.Next(created, now);
                 created.NextRunAt = next;
                 // The clean gate again (PlanAsync gives NoCardId only to a clean create): defence in depth (review 2, N4).
-                // Shared-room jobs always show an approval card so posting to other members is explicitly confirmed.
-                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null && d.Arrival is null && targetRoomId is null;
+                // Shared-room jobs and jobs with pre-authorized secrets always show an approval card.
+                var noCard = facts.Clean && facts.NoCardId is not null && d.Check is null && d.Arrival is null && targetRoomId is null && requestedSecrets.Count == 0;
                 created.Id = noCard ? facts.NoCardId!.Value : Guid.NewGuid();
                 var nextTimes = d.Schedule.Cron is null && d.Schedule.Once is null && next is { } n ? (IReadOnlyList<DateTimeOffset>)[n] : JobTimes.NextThree(d.Schedule, zone, now);
                 var done = $"The job {d.Name} is set up. Its id is {created.Id}; its next run is {NextRun(next, zone)}.";
                 return noCard
                     ? new JobPlan(null, "create", created, default, null, done + Notice($"Set up {d.Name}", d.Schedule, zone, d.Instruction))
                     : new JobPlan(null, "create", created, default,
-                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, nextTimes, daily, d.Check, d.Arrival, targetRoomName), done);
+                        JobCard.Create(d.Name, d.Schedule, zone, d.Instruction, nextTimes, daily, d.Check, d.Arrival, targetRoomName, created.Secrets), done);
             }
             case "update":
             {
@@ -328,15 +345,20 @@ public sealed partial class JobManageTool : ITool
                 var (d, refusal) = Checked(args, zone, now, facts.Known, facts.Scripts);
                 if (refusal is not null) return JobPlan.Refused(refusal);
                 if (targetRoomId is not null && d!.Arrival is not null) return JobPlan.Refused(SharedRoomArrivalRefusal);
-                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check) && JobCard.SameArrival(d.Arrival, job.Arrival) && targetRoomId == job.TargetRoomId)
+                var nextSecrets = args.Secrets is not null ? [.. args.Secrets] : new List<string>(job.Secrets);
+                if (targetRoomId is not null && nextSecrets.Count > 0)
+                    return JobPlan.Refused("Shared-room jobs can't use saved secrets.");
+                var secretsChanged = args.Secrets is not null && !nextSecrets.SequenceEqual(job.Secrets, StringComparer.OrdinalIgnoreCase);
+                if (d!.Name == job.Name && d.Schedule == job.Schedule && d.Instruction == job.Instruction && JobCard.SameCheck(d.Check, job.Check) && JobCard.SameArrival(d.Arrival, job.Arrival) && targetRoomId == job.TargetRoomId && !secretsChanged)
                     return JobPlan.Refused(NothingChanged);
 
-                // Plain before and after: adding a check, arrival trigger, or shared room target is carded.
+                // Plain before and after: adding a check, arrival trigger, shared room target, or secrets is carded.
                 var targetChanged = targetRoomId != job.TargetRoomId;
                 var behaviorChanged = d.Instruction != job.Instruction || !JobCard.SameCheck(d.Check, job.Check) || !JobCard.SameArrival(d.Arrival, job.Arrival) || targetChanged;
                 var yoloReset = behaviorChanged && job.Yolo;
-                var secretsReset = (behaviorChanged || targetRoomId is not null) && job.Secrets.Count > 0;
-                var plain = facts.Clean && job.Check is null && d.Check is null && job.Arrival is null && d.Arrival is null && job.TargetRoomId is null && targetRoomId is null;
+                var secretsReset = args.Secrets is null && (behaviorChanged || targetRoomId is not null) && job.Secrets.Count > 0;
+                if (secretsReset) nextSecrets.Clear();
+                var plain = facts.Clean && job.Check is null && d.Check is null && job.Arrival is null && d.Arrival is null && job.TargetRoomId is null && targetRoomId is null && !secretsChanged && nextSecrets.Count == 0;
                 // Its run, if one is under way, is left to end as it would (review 1, I2.3: a cleared run would let the next tick start a second turn
                 // and a second card); a paused job stays paused.
                 var next = d.Schedule.Cron is not null || d.Schedule.Once is not null
@@ -345,7 +367,7 @@ public sealed partial class JobManageTool : ITool
                         ? now.ToUniversalTime().AddMinutes(Math.Max((int)JobLimits.Floor.TotalMinutes, nextArrival.PollIntervalMinutes))
                         : null;
                 var nextTimes = d.Schedule.Cron is null && d.Schedule.Once is null && next is { } n ? (IReadOnlyList<DateTimeOffset>)[n] : JobTimes.NextThree(d.Schedule, zone, now);
-                var card = plain ? null : JobCard.Update(job, d.Name, d.Schedule, d.Instruction, nextTimes, daily, d.Check, d.Arrival, existingRoomName, targetRoomName, targetRoomId);
+                var card = plain ? null : JobCard.Update(job, d.Name, d.Schedule, d.Instruction, nextTimes, daily, d.Check, d.Arrival, existingRoomName, targetRoomName, targetRoomId, nextSecrets);
                 job.Name = d.Name;
                 job.Schedule = d.Schedule;
                 job.Instruction = d.Instruction;
@@ -353,13 +375,13 @@ public sealed partial class JobManageTool : ITool
                 job.Arrival = d.Arrival;
                 job.TargetRoomId = targetRoomId;
                 job.NextRunAt = next;
+                job.Secrets = nextSecrets;
                 if (yoloReset) job.Yolo = false;
-                if (secretsReset) job.Secrets.Clear();
                 var done = job.State == JobState.Paused
                     ? $"The job {d.Name} is changed. It stays paused until it's resumed."
                     : $"The job {d.Name} is changed. Its next run is {NextRun(next, zone)}.";
                 if (yoloReset) done += " Yolo mode was turned off because the job's instruction or check changed.";
-                if (secretsReset) done += " Granted secrets were cleared because the job's instruction or check changed.";
+                if (secretsReset) done += " Granted secrets were cleared because the job's instruction or check changed. Pass \"secrets\" in job_manage to re-authorize them on an approval card, or re-grant them on the Jobs page.";
                 return new JobPlan(null, "update", job, version, card, plain ? done + Notice($"Changed {d.Name}", d.Schedule, zone, d.Instruction) : done);
             }
             case "pause":
@@ -670,7 +692,7 @@ public sealed partial class JobManageTool : ITool
 
     /// <summary>The call's arguments, every one text or absent (a check, an object or absent); any other property is ignored.</summary>
     private sealed record JobArgs(string Action, string? Id, string? Version, string? Name, string? Cron, string? Once, string? Instruction,
-        string? TargetRoom = null, CheckArgs? Check = null, ArrivalArgs? Arrival = null)
+        string? TargetRoom = null, CheckArgs? Check = null, ArrivalArgs? Arrival = null, IReadOnlyList<string>? Secrets = null)
     {
         private static readonly string[] Actions = ["create", "update", "pause", "resume", "delete"];
 
@@ -689,9 +711,36 @@ public sealed partial class JobManageTool : ITool
 
             var action = Text("action");
             var args = new JobArgs(action ?? "", Text("id"), Text("version"), Text("name"), Text("cron"), Text("once"), Text("instruction"),
-                Text("target_room"), CheckIn(root, ref bad), ArrivalIn(root, ref bad));
+                Text("target_room"), CheckIn(root, ref bad), ArrivalIn(root, ref bad), SecretsIn(root, ref bad));
             if (bad is not null) return (null, bad);
             return Actions.Contains(args.Action, StringComparer.Ordinal) ? (args, null) : (null, ActionRule);
+        }
+
+        private static IReadOnlyList<string>? SecretsIn(JsonElement root, ref string? bad)
+        {
+            if (!root.TryGetProperty("secrets", out var sec) || sec.ValueKind == JsonValueKind.Null) return null;
+            if (sec.ValueKind != JsonValueKind.Array)
+            {
+                bad ??= "\"secrets\" must be a list of saved secret names.";
+                return null;
+            }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>();
+            foreach (var item in sec.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || !Meshstead.Secrets.UserSecretRules.TryNormalizeName(item.GetString(), out var norm, out var err))
+                {
+                    bad ??= "Every entry in \"secrets\" must be a valid saved secret name.";
+                    return null;
+                }
+                if (seen.Add(norm)) list.Add(norm);
+            }
+            if (list.Count > Meshstead.Secrets.UserSecretRules.MaxPerCommand)
+            {
+                bad ??= $"At most {Meshstead.Secrets.UserSecretRules.MaxPerCommand} secrets can be granted to a job.";
+                return null;
+            }
+            return list;
         }
 
         private static ArrivalArgs? ArrivalIn(JsonElement root, ref string? bad)

@@ -406,9 +406,9 @@ const reembedMutation = useMutation({
       <Button class="mt-3" variant="outline" @click="openNewCollection">Create your first collection</Button>
     </div>
 
-    <div v-else class="grid gap-6 lg:grid-cols-[280px_1fr]">
+    <div v-else class="grid gap-6 lg:grid-cols-[260px_minmax(0,1fr)]">
       <!-- Collections list -->
-      <div class="grid content-start gap-2">
+      <div class="grid min-w-0 content-start gap-2">
         <button
           v-for="col in collections"
           :key="col.id"
@@ -431,17 +431,17 @@ const reembedMutation = useMutation({
       </div>
 
       <!-- Selected collection detail -->
-      <div v-if="selectedCollection" class="grid gap-6">
-        <Card>
-          <CardHeader class="flex flex-row items-start justify-between gap-4">
-            <div>
+      <div v-if="selectedCollection" class="grid min-w-0 gap-6">
+        <Card class="min-w-0">
+          <CardHeader class="flex flex-wrap items-start justify-between gap-4">
+            <div class="min-w-0 flex-1">
               <CardTitle>{{ selectedCollection.name }}</CardTitle>
               <CardDescription>
                 <span class="font-mono text-xs">{{ selectedCollection.slug }}</span>
                 <template v-if="selectedCollection.description"> — {{ selectedCollection.description }}</template>
               </CardDescription>
             </div>
-            <div v-if="selectedCollection.canManage" class="flex gap-2">
+            <div v-if="selectedCollection.canManage" class="flex shrink-0 gap-2">
               <Button
                 v-if="selectedCollection.source.kind !== 'manual'"
                 size="sm"
@@ -463,7 +463,7 @@ const reembedMutation = useMutation({
             </div>
           </CardHeader>
 
-          <CardContent class="grid gap-4">
+          <CardContent class="grid min-w-0 gap-4">
             <div
               v-if="selectedCollection.canManage && selectedCollection.documentCount === 0"
               class="rounded-xl border bg-muted/30 p-3.5 text-xs text-muted-foreground"
@@ -498,9 +498,9 @@ const reembedMutation = useMutation({
 
             <!-- Document browser -->
             <div class="flex flex-wrap items-center gap-2">
-              <Input v-model="prefixFilter" placeholder="Filter by path prefix…" class="max-w-xs" />
-              <Input v-model="tagFilter" placeholder="Filter by #tag…" class="max-w-[180px]" />
-              <Button v-if="selectedCollection.canManage" size="sm" variant="outline" class="ml-auto" @click="openNewDocument">
+              <Input v-model="prefixFilter" placeholder="Filter by path prefix…" class="min-w-0 flex-1 sm:max-w-xs" />
+              <Input v-model="tagFilter" placeholder="Filter by #tag…" class="min-w-0 flex-1 sm:max-w-[180px]" />
+              <Button v-if="selectedCollection.canManage" size="sm" variant="outline" class="ml-auto shrink-0" @click="openNewDocument">
                 <Plus class="mr-1 size-3.5" />
                 New note
               </Button>
@@ -509,12 +509,12 @@ const reembedMutation = useMutation({
             <div v-if="documents.length === 0" class="rounded-lg border border-dashed py-6 text-center text-sm text-muted-foreground">
               No documents match the current filter.
             </div>
-            <div v-else class="divide-y rounded-lg border">
+            <div v-else class="min-w-0 divide-y overflow-hidden rounded-lg border">
               <button
                 v-for="doc in documents"
                 :key="doc.id"
                 type="button"
-                class="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted/50"
+                class="flex w-full min-w-0 cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left hover:bg-muted/50"
                 @click="openDocument(doc)"
               >
                 <div class="min-w-0 flex-1">

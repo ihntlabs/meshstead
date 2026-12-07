@@ -82,16 +82,19 @@ RUN set -eu; \
 COPY deploy/workspace/gh /usr/local/bin/gh
 COPY deploy/workspace/ssh /usr/local/bin/ssh
 COPY deploy/workspace/scp /usr/local/bin/scp
+COPY deploy/workspace/sftp /usr/local/bin/sftp
 COPY deploy/workspace/meshstead-screen /usr/local/bin/meshstead-screen
 COPY deploy/workspace/meshstead-browser-mcp /usr/local/bin/meshstead-browser-mcp
 COPY deploy/workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
-RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp \
+RUN chmod 0755 /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/sftp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp \
     && chmod 0644 /etc/ssh/ssh_config.d/meshstead.conf
 
 COPY --from=build /app .
 # The base image's /etc/localtime is a symlink naming UTC: compose's bind of the host's file would land on the file it points to, and .NET
 # takes the zone from the symlink's name, so the nightly backups would run at their hour in UTC. Without it the bind lands here instead.
-RUN rm -f /etc/localtime \
+RUN groupadd --gid 10002 sandbox \
+    && useradd --uid 10002 --gid 10002 --home-dir /data/sandbox --no-create-home --shell /bin/bash sandbox \
+    && rm -f /etc/localtime \
     && mkdir -p /data/sandbox \
     && chown -R app:app /data \
     && chmod 0700 /data/sandbox

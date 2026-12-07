@@ -336,14 +336,14 @@ public class WebPushDeliveryTests(MeshsteadFixture f) : IAsyncLifetime
             s.Get.Url("/sw.js");
             s.StatusCodeShouldBe(200);
         });
-        sw.Context.Response.Headers.CacheControl.ToString().ShouldBe("no-cache");
+        sw.Context.Response.Headers.CacheControl.ToString().ShouldBe("no-cache, no-store, must-revalidate");
 
         var manifest = await f.Host.Scenario(s =>
         {
             s.Get.Url("/manifest.webmanifest");
             s.StatusCodeShouldBe(200);
         });
-        manifest.Context.Response.Headers.CacheControl.ToString().ShouldBe("no-cache");
+        manifest.Context.Response.Headers.CacheControl.ToString().ShouldBe("no-cache, no-store, must-revalidate");
         manifest.Context.Response.ContentType.ShouldStartWith("application/manifest+json");
     }
 

@@ -161,7 +161,8 @@ public sealed class EgressListener : BackgroundService
             {
                 await AnswerAsync(client, answer, stopping);
                 if (upstream is null) return;
-                var end = await EgressRelay.RunAsync(client, upstream, connection, TimeSpan.FromSeconds(_options.IdleSeconds), _time, stopping);
+                var idle = connection.IsListedDestination ? _options.DestinationIdleSeconds : _options.IdleSeconds;
+                var end = await EgressRelay.RunAsync(client, upstream, connection, TimeSpan.FromSeconds(idle), _time, stopping);
                 connection.Ended(end);
             }
         }

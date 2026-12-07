@@ -47,11 +47,11 @@ public enum FetchRefusal { Local, NoAddress, IPv6 }
 /// admin allowed it. Built for one use of a connection from the org's entry (<see cref="Of"/>), or for a candidate being checked; never
 /// from anything a request carries.
 /// </summary>
-public sealed record ApprovedDestination(string Host, int Port, IReadOnlyList<IPAddress> Addresses)
+public sealed record ApprovedDestination(string Host, int Port, IReadOnlyList<IPAddress> Addresses, bool AllowSelfHost = false)
 {
     /// <summary>The destination <paramref name="entry"/> allows. A pinned address that does not read as one is dropped, so it pins nothing.</summary>
     public static ApprovedDestination Of(InternalDestination entry) =>
-        new(entry.Host, entry.Port, [.. entry.Addresses.Select(a => IPAddress.TryParse(a, out var ip) ? Reach.Standard(ip) : null).OfType<IPAddress>()]);
+        new(entry.Host, entry.Port, [.. entry.Addresses.Select(a => IPAddress.TryParse(a, out var ip) ? Reach.Standard(ip) : null).OfType<IPAddress>()], entry.AllowSelfHost);
 }
 
 /// <summary>
@@ -105,7 +105,7 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
     /// A connection to <paramref name="host"/> on <paramref name="port"/>. Throws <see cref="FetchRefusedException"/>
     /// when the host is not allowed; lookup and connection failures are thrown as they are.
     /// </summary>
-    public async ValueTask<Stream> ConnectAsync(string host, int port, CancellationToken ct)
+    public async ValueTask<Stream> ConnectAsync(string host, int port, CancellationToken ct, bool allowIpv6 = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
         var name = host.Length > 2 && host[0] == '[' && host[^1] == ']' ? host[1..^1] : host;
@@ -121,7 +121,7 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
         var onFloor = addresses.Any(floor.Refuses);
         if (onFloor || (!allowed && !addresses.All(UrlGuard.IsPublic)))
             throw new FetchRefusedException($"{host} is on the local network or is a special address, so web_fetch won't connect to it.", FetchRefusal.Local, onFloor);
-        return await DialCheckedAsync(host, addresses, port, ct);
+        return await DialCheckedAsync(host, addresses, port, ct, allowIpv6);
     }
 
     /// <summary>
@@ -146,16 +146,16 @@ public sealed class GuardedConnector(IHostResolver resolver, IReadOnlySet<string
             : await resolver.ResolveAsync(normal, ct);
         if (addresses.Length == 0)
             throw new FetchRefusedException($"{host} has no address, so it can't be connected to.", FetchRefusal.NoAddress);
-        var onFloor = addresses.Any(floor.Refuses);
+        var onFloor = addresses.Any(a => floor.Refuses(a, destination.AllowSelfHost));
         if (onFloor || addresses.Any(a => !destination.Addresses.Contains(Reach.Standard(a))))
             throw new FetchRefusedException($"{host}:{port} is not at an address it was allowed at, or is a special address.", FetchRefusal.Local, onFloor);
-        return await DialCheckedAsync(host, addresses, port, ct);
+        return await DialCheckedAsync(host, addresses, port, ct, allowIpv6: true);
     }
 
-    // Every address here was checked by the caller; only IPv4 ones when the connector is IPv4-only.
-    private async ValueTask<Stream> DialCheckedAsync(string host, IPAddress[] addresses, int port, CancellationToken ct)
+    // Every address here was checked by the caller; only IPv4 ones when the connector is IPv4-only (unless explicitly allowlisted).
+    private async ValueTask<Stream> DialCheckedAsync(string host, IPAddress[] addresses, int port, CancellationToken ct, bool allowIpv6 = false)
     {
-        if (ipv4Only)
+        if (ipv4Only && !allowIpv6)
         {
             addresses = [.. addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork || a.IsIPv4MappedToIPv6)];
             if (addresses.Length == 0)

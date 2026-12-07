@@ -111,6 +111,113 @@ public class EgressDestinationTests
         afterRemoval.Admit(EgressKind.Connect, "pve1.lan", 22, false, 64)?.Refused.ShouldBe(EgressRefusal.Port);
     }
 
+    [Fact]
+    public async Task self_host_opt_in_allows_host_address_while_still_refusing_loopback_and_metadata()
+    {
+        var selfIp = IPAddress.Parse("10.0.0.11");
+        var floor = new GuardFloor([], new HashSet<IPAddress> { selfIp });
+        var resolver = new StubResolver(new Dictionary<string, IPAddress[]>
+        {
+            ["appsvr2.lan"] = [selfIp],
+        });
+        var admin = Guid.NewGuid();
+        var at = DateTimeOffset.UtcNow;
+
+        // Without opt-in, self-host is refused with a clear opt-in hint.
+        var refused = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "appsvr2.lan", 22, admin, at, null, resolver, floor, default);
+        refused.Destination.ShouldBeNull();
+        refused.Error.ShouldNotBeNull();
+        refused.Error.ShouldContain("allow_self_host");
+
+        // Loopback and cloud metadata remain refused even when allowSelfHost is true.
+        var loopback = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "127.0.0.1", 22, admin, at, null, resolver, floor, default, allowSelfHost: true);
+        loopback.Destination.ShouldBeNull();
+        var meta = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "169.254.169.254", 80, admin, at, null, resolver, floor, default, allowSelfHost: true);
+        meta.Destination.ShouldBeNull();
+
+        // With allowSelfHost: true, self-host is pinned and dials cleanly.
+        var allowed = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "appsvr2.lan", 22, admin, at, null, resolver, floor, default,
+            allowSelfHost: true, alias: "appsvr2", sshUser: "root");
+        allowed.Error.ShouldBeNull();
+        allowed.Destination.ShouldNotBeNull();
+        allowed.Destination.AllowSelfHost.ShouldBeTrue();
+        allowed.Destination.Alias.ShouldBe("appsvr2");
+        allowed.Destination.SshUser.ShouldBe("root");
+
+        var dialled = new List<IPEndPoint>();
+        var dial = new EgressDial((ep, _) =>
+        {
+            dialled.Add(ep);
+            return ValueTask.FromResult<Stream>(new MemoryStream());
+        });
+        var dialer = new EgressDialer(resolver, floor, dial, Microsoft.Extensions.Options.Options.Create(new EgressOptions()), TimeProvider.System);
+        var policy = new EgressPolicy(
+            OrgOn: true,
+            Destinations: new Dictionary<(string Host, int Port), ApprovedDestination?>
+            {
+                [(allowed.Destination.Host, 22)] = ApprovedDestination.Of(allowed.Destination),
+            });
+        var windows = new EgressWindows(new StaticPolicySource(policy));
+        var key = WorkspaceKey.ForPerson(Guid.NewGuid(), "helper");
+        using var window = await windows.OpenAsync(key, Org, Room, default);
+        using var conn = windows.Register(key);
+        conn.Admit(EgressKind.Connect, "appsvr2.lan", 22, false, 64).ShouldBeNull();
+        var (upstream, answer) = await dialer.DialAsync(conn, "appsvr2.lan", 22, default);
+        answer.ShouldBe(EgressAnswer.Ok);
+        upstream.ShouldNotBeNull();
+        dialled.ShouldBe([new IPEndPoint(selfIp, 22)]);
+    }
+
+    [Fact]
+    public async Task allowlisted_ipv6_destination_dials_through_egress_dialer()
+    {
+        var ipv6 = IPAddress.Parse("fd00::10");
+        var resolver = new StubResolver(new Dictionary<string, IPAddress[]>());
+        var built = await NetworkEndpointHelper.ResolveAndBuildAsync(Org.Value, "fd00::10", 22, Guid.NewGuid(), DateTimeOffset.UtcNow, null, resolver, GuardFloor.None, default);
+        built.Error.ShouldBeNull();
+        built.Destination.ShouldNotBeNull();
+
+        var dialled = new List<IPEndPoint>();
+        var dial = new EgressDial((ep, _) =>
+        {
+            dialled.Add(ep);
+            return ValueTask.FromResult<Stream>(new MemoryStream());
+        });
+        var dialer = new EgressDialer(resolver, GuardFloor.None, dial, Microsoft.Extensions.Options.Options.Create(new EgressOptions()), TimeProvider.System);
+        var policy = new EgressPolicy(
+            OrgOn: true,
+            Destinations: new Dictionary<(string Host, int Port), ApprovedDestination?>
+            {
+                [(built.Destination.Host, 22)] = ApprovedDestination.Of(built.Destination),
+            });
+        var windows = new EgressWindows(new StaticPolicySource(policy));
+        var key = WorkspaceKey.ForPerson(Guid.NewGuid(), "helper");
+        using var window = await windows.OpenAsync(key, Org, Room, default);
+        using var conn = windows.Register(key);
+        conn.Admit(EgressKind.Connect, "[fd00::10]", 22, false, 64).ShouldBeNull();
+        var (upstream, answer) = await dialer.DialAsync(conn, "[fd00::10]", 22, default);
+        answer.ShouldBe(EgressAnswer.Ok);
+        upstream.ShouldNotBeNull();
+        dialled.ShouldBe([new IPEndPoint(ipv6, 22)]);
+    }
+
+    [Fact]
+    public void build_ssh_hosts_config_produces_valid_openssh_precedence()
+    {
+        var dests = new List<InternalDestination>
+        {
+            new() { Host = "10.0.0.12", Port = 2222, Alias = "pve1", SshUser = "root" },
+            new() { Host = "10.0.0.13", Port = 22, Alias = "nas" },
+        };
+        var cfg = NetworkEndpointHelper.BuildSshHostsConfig(dests, defaultKeyUser: "patchbot", proxyPort: 3128);
+        cfg.ShouldNotBeNull();
+        cfg.ShouldContain("Host pve1\n    HostName 10.0.0.12\n    Port 2222\n    User root");
+        cfg.ShouldContain("Host nas\n    HostName 10.0.0.13\n");
+        cfg.ShouldContain("Host *\n    User patchbot");
+        cfg.ShouldContain("ServerAliveInterval 30");
+        cfg.ShouldContain("UserKnownHostsFile /tmp/meshstead-known_hosts");
+    }
+
     private sealed class StaticPolicySource(EgressPolicy policy) : IEgressPolicySource
     {
         public Task<EgressPolicy> ReadAsync(OrgId org, RoomId room, CancellationToken ct) => Task.FromResult(policy);

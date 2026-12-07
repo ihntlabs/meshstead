@@ -54,19 +54,19 @@ function onPickFolder(e: Event) {
 </script>
 
 <template>
-  <div class="grid gap-2.5">
+  <div class="grid min-w-0 gap-2.5">
     <div
-      class="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors"
+      class="flex min-w-0 flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors"
       :class="dragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25 hover:border-primary/50'"
       @dragover.prevent="dragging = true"
       @dragleave.prevent="dragging = false"
       @drop.prevent="onDrop"
     >
       <Upload class="size-5 text-muted-foreground" />
-      <p class="text-sm font-medium">
+      <p class="max-w-full break-words text-sm font-medium">
         {{ uploading ? 'Syncing and indexing…' : 'Drop an Obsidian vault folder, .zip, or .md / .pdf files here' }}
       </p>
-      <p class="text-xs text-muted-foreground">
+      <p class="max-w-full break-words text-xs text-muted-foreground">
         Folder sync skips .obsidian/ and .trash/, preserves subfolders, and only uploads new or changed notes.
       </p>
       <div class="mt-1 flex flex-wrap items-center justify-center gap-2">

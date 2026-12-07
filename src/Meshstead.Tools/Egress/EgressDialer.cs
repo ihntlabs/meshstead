@@ -39,7 +39,7 @@ public sealed class EgressDialer(IHostResolver resolver, GuardFloor floor, Egres
         {
             upstream = connection.ApprovedDestination is { } approved
                 ? await _connector.ConnectListedAsync(host, port, approved, dial.Token)
-                : await _connector.ConnectAsync(host, port, dial.Token);
+                : await _connector.ConnectAsync(host, port, dial.Token, allowIpv6: connection.IsListedDestination);
         }
         catch (Exception e) when (!stopping.IsCancellationRequested)
         {

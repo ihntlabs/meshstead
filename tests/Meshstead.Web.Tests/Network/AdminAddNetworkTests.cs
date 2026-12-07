@@ -90,4 +90,54 @@ public class AdminAddNetworkTests(MeshsteadFixture f) : IAsyncLifetime
             .ToListAsync();
         allowedAudits.Count.ShouldBe(3);
     }
+
+    [Fact]
+    public async Task admin_can_opt_in_to_self_host_and_update_host_inventory_metadata()
+    {
+        var fam = await f.FamilyAsync();
+
+        // 192.168.1.20 is MeshsteadFixture's HostAddresses: refused without allowSelfHost.
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new { endpoints = new[] { "192.168.1.20:22" } }).ToUrl("/api/admin/network");
+            s.StatusCodeShouldBe(400);
+        });
+
+        // With allowSelfHost: true + alias/sshUser/notes -> 200.
+        var added = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Post.Json(new
+            {
+                endpoints = new[] { "192.168.1.20:22" },
+                alias = "appsvr2",
+                sshUser = "root",
+                notes = "Meshstead host",
+                allowSelfHost = true,
+            }).ToUrl("/api/admin/network");
+            s.StatusCodeShouldBe(200);
+        });
+        var arr = JsonDocument.Parse(await added.ReadAsTextAsync()).RootElement;
+        arr.GetArrayLength().ShouldBe(1);
+        var id = arr[0].GetProperty("id").GetGuid();
+        arr[0].GetProperty("alias").GetString().ShouldBe("appsvr2");
+        arr[0].GetProperty("sshUser").GetString().ShouldBe("root");
+        arr[0].GetProperty("notes").GetString().ShouldBe("Meshstead host");
+        arr[0].GetProperty("allowSelfHost").GetBoolean().ShouldBeTrue();
+
+        // PUT /api/admin/network/{id} updates alias/user/notes cleanly.
+        var updated = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(fam.Jeff);
+            s.Put.Json(new { alias = "appsvr2-main", sshUser = "jeff", notes = "Updated note" })
+                .ToUrl($"/api/admin/network/{id}");
+            s.StatusCodeShouldBe(200);
+        });
+        var doc = JsonDocument.Parse(await updated.ReadAsTextAsync()).RootElement;
+        doc.GetProperty("alias").GetString().ShouldBe("appsvr2-main");
+        doc.GetProperty("sshUser").GetString().ShouldBe("jeff");
+        doc.GetProperty("notes").GetString().ShouldBe("Updated note");
+        doc.GetProperty("allowSelfHost").GetBoolean().ShouldBeTrue();
+    }
 }

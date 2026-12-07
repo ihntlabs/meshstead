@@ -123,7 +123,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
                 if (!SshKeyGen.TryValidatePrivateKey(value, out var validKey, out var keyError))
                     throw new ArgumentException(keyError, nameof(value));
                 plainValue = validKey;
-                storedPublicKey = publicKey;
+                storedPublicKey = publicKey ?? (SshKeyGen.TryExtractPublicKey(validKey, out var extracted) ? extracted : null);
             }
             else
             {
@@ -214,7 +214,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
     }
 
     /// <summary>
-    /// Generates a new ECDSA P-256 SSH keypair server-side, sealing the private key and storing its OpenSSH public key line.
+    /// Generates a new Ed25519 SSH keypair server-side, sealing the private key and storing its OpenSSH public key line.
     /// </summary>
     public async Task<UserSecret> GenerateSshKeyAsync(
         OrgId org,
@@ -228,7 +228,7 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         if (!key.Present) throw new InvalidOperationException("There is no secrets key, so no secret can be stored.");
         if (!UserSecretRules.TryNormalizeName(name, out var normalized, out var nameError))
             throw new ArgumentException(nameError, nameof(name));
-        var (privatePem, publicKeyLine) = SshKeyGen.GenerateP256($"meshstead-{normalized.ToLowerInvariant()}");
+        var (privatePem, publicKeyLine) = SshKeyGen.GenerateEd25519($"meshstead-{normalized.ToLowerInvariant()}");
         return await SaveAsync(org, owner, normalized, UserSecretKind.SshKey, description, username, privatePem, publicKeyLine, now, ct);
     }
 

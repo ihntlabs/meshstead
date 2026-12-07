@@ -305,20 +305,21 @@ internal static class CommandRun
         var workspace = Workspaces.For(ctx);
         IReadOnlyDictionary<string, string>? secretEnv = null;
         IReadOnlyList<string> rawSecrets = [];
-        var effectiveCommand = command;
+        IReadOnlyList<string> sshKeyVars = [];
         if (secrets is { Count: > 0 })
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
             if (!own) return await FailAsync(ctx, services, SharedRoomSecretsRefusal, ct);
-            var (resolvedEnv, resolvedRaw, sshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
+            var (resolvedEnv, resolvedRaw, resolvedSshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
                 .ResolveCommandEnvironmentAsync(ctx.Org, ctx.Speaker, secrets, ct);
             if (missing is not null)
                 return await FailAsync(ctx, services, $"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", ct);
             secretEnv = resolvedEnv;
             rawSecrets = resolvedRaw;
-            if (sshKeyVars.Count > 0)
-                effectiveCommand = WrapWithSshKeys(command, sshKeyVars);
+            sshKeyVars = resolvedSshKeyVars;
         }
+        var sshConfig = await BuildSshConfigForCommandAsync(ctx, services, secretEnv, sshKeyVars, ct);
+        var effectiveCommand = WrapWithSshKeys(command, sshKeyVars, sshConfig);
 
         var sandbox = services.GetRequiredService<ISandboxClient>();
         var windows = services.GetRequiredService<EgressWindows>();
@@ -383,14 +384,52 @@ internal static class CommandRun
     }
 
     /// <summary>
+    /// Builds an ephemeral OpenSSH config for the command when the org has host aliases/SSH users/custom ports
+    /// or an injected SSH key has a default username.
+    /// </summary>
+    public static async Task<string?> BuildSshConfigForCommandAsync(
+        TurnContext ctx,
+        IServiceProvider services,
+        IReadOnlyDictionary<string, string>? secretEnv,
+        IReadOnlyList<string> sshKeyVars,
+        CancellationToken ct)
+    {
+        string? defaultKeyUser = null;
+        if (secretEnv is not null && sshKeyVars.Count > 0)
+        {
+            foreach (var keyVar in sshKeyVars)
+            {
+                if (secretEnv.TryGetValue($"{keyVar}_USERNAME", out var u) && !string.IsNullOrWhiteSpace(u))
+                {
+                    defaultKeyUser = u;
+                    break;
+                }
+            }
+        }
+
+        IReadOnlyList<InternalDestination> destinations = [];
+        if (services.GetService<InternalDestinations>() is { } destStore)
+            destinations = await destStore.ListAsync(ctx.Org, ct);
+
+        return NetworkEndpointHelper.BuildSshHostsConfig(destinations, defaultKeyUser);
+    }
+
+    /// <summary>
     /// Wraps <paramref name="command"/> with an ephemeral <c>mktemp -d</c> preamble that materializes injected SSH key
     /// environment variables into <c>0600</c> files (<c>${NAME}_FILE</c>), exports <c>MESHSTEAD_SSH_KEYS</c>, unsets the
     /// raw secret env vars, leaves stdin untouched, and deletes the temporary directory on exit.
     /// </summary>
-    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars)
+    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars) =>
+        WrapWithSshKeys(command, sshKeyEnvVars, sshConfig: null);
+
+    /// <summary>
+    /// Overload of <see cref="WrapWithSshKeys(string, IReadOnlyList{string})"/> that also materializes an ephemeral
+    /// OpenSSH config (<c>MESHSTEAD_SSH_CONFIG</c>) when <paramref name="sshConfig"/> is provided.
+    /// </summary>
+    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars, string? sshConfig)
     {
-        if (sshKeyEnvVars.Count == 0) return command;
-        var sb = new System.Text.StringBuilder();
+        if (sshKeyEnvVars.Count == 0 && string.IsNullOrEmpty(sshConfig)) return command;
+        var sb = new StringBuilder();
         sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" && trap 'rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM");
         foreach (var keyVar in sshKeyEnvVars)
         {
@@ -399,6 +438,13 @@ internal static class CommandRun
               .Append($" && export {keyVar}_FILE=\"$__ms_ssh_dir/{keyVar}\"")
               .Append($" MESHSTEAD_SSH_KEYS=\"${{MESHSTEAD_SSH_KEYS:+$MESHSTEAD_SSH_KEYS:}}$__ms_ssh_dir/{keyVar}\"")
               .Append($" && unset {keyVar}");
+        }
+        if (!string.IsNullOrEmpty(sshConfig))
+        {
+            var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(sshConfig));
+            sb.Append($" && printf '%s' '{b64}' | base64 -d | sed \"s/{NetworkEndpointHelper.ProxyPortPlaceholder}/${{MESHSTEAD_PROXY_PORT:-3128}}/g\" > \"$__ms_ssh_dir/ssh_config\"")
+              .Append(" && chmod 600 \"$__ms_ssh_dir/ssh_config\"")
+              .Append(" && export MESHSTEAD_SSH_CONFIG=\"$__ms_ssh_dir/ssh_config\"");
         }
         sb.Append(" || exit 1\n");
         sb.Append(command);

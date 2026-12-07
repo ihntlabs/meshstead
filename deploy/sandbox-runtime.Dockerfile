@@ -152,17 +152,18 @@ COPY workspace/pip.conf /etc/pip.conf
 COPY workspace/gh /usr/local/bin/gh
 COPY workspace/ssh /usr/local/bin/ssh
 COPY workspace/scp /usr/local/bin/scp
+COPY workspace/sftp /usr/local/bin/sftp
 COPY workspace/meshstead-screen /usr/local/bin/meshstead-screen
 COPY workspace/meshstead-browser-mcp /usr/local/bin/meshstead-browser-mcp
 COPY workspace/ssh-config /etc/ssh/ssh_config.d/meshstead.conf
-RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp /etc/ssh/ssh_config.d/meshstead.conf \
+RUN chown root:root /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/sftp /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp /etc/ssh/ssh_config.d/meshstead.conf \
       /etc/sudoers.d/agent /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record \
       /usr/sbin/policy-rc.d /usr/local/libexec/meshstead/record-packages /usr/local/libexec/meshstead/replay-packages /etc/hosts /etc/hostname /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0440 /etc/sudoers.d/agent \
  && chmod 0644 /etc/ssh/ssh_config.d/meshstead.conf /etc/apt/apt.conf.d/95meshstead-proxy /etc/apt/apt.conf.d/96meshstead-record /etc/hosts /etc/hostname \
       /usr/local/etc/npmrc /etc/pip.conf \
  && chmod 0755 /usr/sbin/policy-rc.d /usr/local/libexec/meshstead /usr/local/libexec/meshstead/record-packages \
-      /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp \
+      /usr/local/libexec/meshstead/replay-packages /usr/local/bin/gh /usr/local/bin/ssh /usr/local/bin/scp /usr/local/bin/sftp \
       /usr/local/bin/meshstead-screen /usr/local/bin/meshstead-browser-mcp \
  && visudo -c
 

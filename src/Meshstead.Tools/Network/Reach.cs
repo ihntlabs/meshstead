@@ -56,13 +56,20 @@ public static class Reach
     /// otherwise <see cref="ReachVerdict.Refused"/>: <see cref="ReachRefusal.NoAddress"/>, <see cref="ReachRefusal.Floor"/>,
     /// <see cref="ReachRefusal.HttpToPublic"/> (public, and not https) or <see cref="ReachRefusal.Mixed"/>.
     /// </summary>
-    public static ReachVerdict Classify(bool https, IReadOnlyList<IPAddress> addresses, GuardFloor floor)
+    public static ReachVerdict Classify(bool https, IReadOnlyList<IPAddress> addresses, GuardFloor floor) =>
+        Classify(https, addresses, floor, allowSelfHost: false);
+
+    /// <summary>
+    /// Like <see cref="Classify(bool, IReadOnlyList{IPAddress}, GuardFloor)"/>, with optional <paramref name="allowSelfHost"/>
+    /// to permit an admin-approved destination that resolves to this server's own host address.
+    /// </summary>
+    public static ReachVerdict Classify(bool https, IReadOnlyList<IPAddress> addresses, GuardFloor floor, bool allowSelfHost)
     {
         ArgumentNullException.ThrowIfNull(addresses);
         ArgumentNullException.ThrowIfNull(floor);
         if (addresses.Count == 0) return new ReachVerdict.Refused(ReachRefusal.NoAddress);
         // The floor first, for every address: one the connector never dials refuses the whole name, whatever else it answers.
-        if (addresses.Any(floor.Refuses)) return new ReachVerdict.Refused(ReachRefusal.Floor);
+        if (addresses.Any(a => floor.Refuses(a, allowSelfHost))) return new ReachVerdict.Refused(ReachRefusal.Floor);
         if (addresses.All(UrlGuard.IsPublic))
             return https ? new ReachVerdict.Public() : new ReachVerdict.Refused(ReachRefusal.HttpToPublic);
         if (addresses.All(a => !UrlGuard.IsPublic(a)))
