@@ -39,7 +39,9 @@ public sealed record MessagePosted(
     ProcessPost? Process = null,
     SubagentPost? Subagent = null,
     List<MessageAttachment>? Attachments = null,
-    Guid? BoardCardId = null);
+    Guid? BoardCardId = null,
+    Guid? ActsFor = null,
+    int AgentHop = 0);
 
 /// <summary>Someone in the chat changed whether messages posted here are off the record (<see cref="ConversationThread.OffRecord"/>).</summary>
 public sealed record RecordingChanged(bool OffRecord, Guid By, DateTimeOffset At);
@@ -69,7 +71,7 @@ public interface ITurnEvent
 /// which was a person's message.
 /// </summary>
 public sealed record TurnStarted(Guid TurnId, Guid Speaker, string Agent, Guid TriggerMessageId, TurnMode Mode = TurnMode.Required, DateTimeOffset? At = null, bool NamedPlainly = false,
-    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null) : ITurnEvent;
+    List<Guid>? Audience = null, List<Initiator>? InitiatedBy = null, int AgentHop = 0) : ITurnEvent;
 
 /// <summary>
 /// A turn found its thread held by another turn and waits for it, in arrival order. It carries everything
@@ -119,3 +121,6 @@ public sealed record TurnPassed(Guid TurnId, string? Reason = null) : ITurnEvent
 
 /// <summary>A queued turn that never ran. Reasons: "superseded", "not-engaged".</summary>
 public sealed record TurnSkipped(Guid TurnId, string Agent, Guid TriggerMessageId, string Reason) : ITurnEvent;
+
+/// <summary>Mid-turn steering note sent by a person while a turn is running or awaiting approval.</summary>
+public sealed record TurnSteered(Guid TurnId, Guid By, string Text, DateTimeOffset At) : ITurnEvent;

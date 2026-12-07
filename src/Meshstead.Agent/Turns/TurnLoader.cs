@@ -39,6 +39,9 @@ public sealed record LoadedTurn(
     /// Read only for an agent with the tool ticked; false for any other.
     /// </summary>
     public bool SearchReady { get; init; }
+
+    /// <summary>Whether the room is private or shared.</summary>
+    public RoomKind RoomKind { get; init; }
 }
 
 /// <summary>
@@ -125,6 +128,7 @@ public static class TurnLoader
             RoomAgents = roomAgents,
             OnTrigger = onTrigger,
             SearchReady = searchReady,
+            RoomKind = room.Kind,
         };
     }
 

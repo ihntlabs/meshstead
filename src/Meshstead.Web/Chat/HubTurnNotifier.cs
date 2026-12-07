@@ -52,6 +52,18 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public Task StepRetrying(TurnContext ctx) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "turnReset", new { turnId = ctx.Turn.Value });
 
+    /// <summary>A person steered a running turn: pushed to the turn's pinned audience currently in the thread.</summary>
+    public Task TurnSteered(BroadcastTurnSteered m) =>
+        SendAsync(m.ThreadId, m.RoomId, p => TurnContextBuilder.Pins(m.Audience, p.Value), "turnSteered", new
+        {
+            threadId = m.ThreadId,
+            turnId = m.TurnId,
+            by = m.By,
+            byName = m.ByName,
+            text = m.Text,
+            at = m.At,
+        });
+
     /// <summary>A tool call started. To the turn's audience still in the room, like <see cref="TurnStarted"/>.</summary>
     public Task ToolStarted(TurnContext ctx, string callId, string tool) =>
         SendAsync(ctx.Thread.Value, ctx.Room.Value, ctx.Audience.Contains, "toolStarted", new { threadId = ctx.Thread.Value, turnId = ctx.Turn.Value, callId, tool });
@@ -166,6 +178,8 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
             job = MessageJob.Of(record),
             fallback = record.Fallback,
             attachments = MessageAttachmentView.ListOf(record),
+            inReplyTo = record.InReplyTo,
+            agentHop = record.AgentHop,
         });
 
         // An agent's post restarts its idle clock, so clients get the new expiry.

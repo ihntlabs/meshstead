@@ -67,6 +67,14 @@ public static class TurnContextBuilder
                     ? [Initiators.Subagent(sub.RunId), Initiators.BoardCard(subCardId)]
                     : [Initiators.Subagent(sub.RunId)];
                 break;
+            case { AuthorKind: AuthorKind.Agent, ActsFor: { } actsFor } when AgentId.TryParse(trigger.AuthorId, out var fromAgent):
+                if (room.Kind != RoomKind.Shared)
+                    throw new InvalidOperationException("An agent can only trigger another agent in a shared room.");
+                speakerId = actsFor;
+                defaultInitiators = trigger.BoardCardId is { } agentCardId
+                    ? [Initiators.Agent(fromAgent), Initiators.BoardCard(agentCardId)]
+                    : [Initiators.Agent(fromAgent)];
+                break;
             default:
                 throw new InvalidOperationException(NotATrigger);
         }

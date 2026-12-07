@@ -70,6 +70,18 @@ public sealed class TurnSettings
     /// <summary>Consecutive identical or failing steps before circuit-breaking the turn (<c>0</c> disables).</summary>
     public int DoomLoopBreakThreshold { get; set; } = DefaultDoomLoopBreakThreshold;
 
+    /// <summary>Default max agent-to-agent @mention hops in a normal shared room (<c>0</c> disables).</summary>
+    public const int DefaultMaxAgentHops = 4;
+
+    /// <summary>Max agent-to-agent @mention hops in a normal shared room (<c>Meshstead:Turns:MaxAgentHops</c>).</summary>
+    public int MaxAgentHops { get; set; } = DefaultMaxAgentHops;
+
+    /// <summary>Default max agent-to-agent @mention hops on a Kanban board card workflow (<c>0</c> disables).</summary>
+    public const int DefaultMaxBoardCardAgentHops = 12;
+
+    /// <summary>Max agent-to-agent @mention hops on a Kanban board card workflow (<c>Meshstead:Turns:MaxBoardCardAgentHops</c>).</summary>
+    public int MaxBoardCardAgentHops { get; set; } = DefaultMaxBoardCardAgentHops;
+
     /// <summary>How long after a decision its tool calls may still start. Past it, a call that changes anything is not run.</summary>
     public static readonly TimeSpan DefaultToolStartWindow = TimeSpan.FromSeconds(60);
 
@@ -164,6 +176,10 @@ public sealed class TurnSettings
             return $"Meshstead:Turns:DoomLoopNudgeThreshold is {DoomLoopNudgeThreshold}; it must be 0 or more.";
         if (DoomLoopBreakThreshold < 0)
             return $"Meshstead:Turns:DoomLoopBreakThreshold is {DoomLoopBreakThreshold}; it must be 0 or more.";
+        if (MaxAgentHops < 0)
+            return $"Meshstead:Turns:MaxAgentHops is {MaxAgentHops}; it must be 0 or more.";
+        if (MaxBoardCardAgentHops < 0)
+            return $"Meshstead:Turns:MaxBoardCardAgentHops is {MaxBoardCardAgentHops}; it must be 0 or more.";
         return null;
     }
 }

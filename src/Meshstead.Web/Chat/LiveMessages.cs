@@ -123,3 +123,20 @@ public static class ThreadActivityChangedNoticeHandler
     public static Task Handle(Meshstead.Messages.ThreadActivityChangedNotice m, IThreadActivityNotifier notifier, CancellationToken ct) =>
         notifier.ActivityChangedAsync(m.ThreadId, m.RoomId, ct);
 }
+
+/// <summary>Tells the turn's pinned audience currently in the thread about a mid-turn steering note.</summary>
+[MessageIdentity("meshstead.turn.steered.v1")]
+public sealed record BroadcastTurnSteered(
+    Guid ThreadId,
+    Guid RoomId,
+    Guid TurnId,
+    Guid By,
+    string ByName,
+    string Text,
+    DateTimeOffset At,
+    List<Guid>? Audience);
+
+public static class BroadcastTurnSteeredHandler
+{
+    public static Task Handle(BroadcastTurnSteered m, HubTurnNotifier hub) => hub.TurnSteered(m);
+}

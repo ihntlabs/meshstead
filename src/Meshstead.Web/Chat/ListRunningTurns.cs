@@ -7,12 +7,22 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Chat;
 
+/// <summary>A mid-turn steering note attached to a running turn.</summary>
+public sealed record SteeringNoteView(Guid By, string ByName, string Text, DateTimeOffset At);
+
 /// <summary>
 /// One running turn as the people it speaks to see it: who is working, whether it is a listening turn, since when,
 /// at which step, and on which tool. Nothing else: no arguments, no words, no audience, no result. <see cref="Tool"/> is the
 /// latest open call that is not waiting for approval (by step, then position), or null (a parked turn has none).
 /// </summary>
-public sealed record RunningTurnView(Guid TurnId, string Agent, bool Listening, DateTimeOffset StartedAt, int Step, string? Tool)
+public sealed record RunningTurnView(
+    Guid TurnId,
+    string Agent,
+    bool Listening,
+    DateTimeOffset StartedAt,
+    int Step,
+    string? Tool,
+    IReadOnlyList<SteeringNoteView>? Steering = null)
 {
     /// <summary>
     /// The line for <paramref name="r"/>, or null when it is not running. Running is a parked turn (its card's expiry ends it), or
@@ -20,7 +30,7 @@ public sealed record RunningTurnView(Guid TurnId, string Agent, bool Listening, 
     /// listed forever. Not running either: a turn with no start time, and a listening turn before its first call (an engaged
     /// agent deciding whether to speak shows nothing, as it never showed a bubble).
     /// </summary>
-    public static RunningTurnView? For(TurnRecord r, TurnSettings settings, DateTimeOffset now)
+    public static RunningTurnView? For(TurnRecord r, TurnSettings settings, DateTimeOffset now, IReadOnlyDictionary<Guid, string>? personNames = null)
     {
         if (r.StartedAt is not { } startedAt) return null;
         var running = r.Status == TurnStatus.AwaitingApproval
@@ -31,12 +41,23 @@ public sealed record RunningTurnView(Guid TurnId, string Agent, bool Listening, 
 
         // Open calls are kept in the order they were decided (by step, then position), so the latest is the last.
         var tool = r.OpenCalls.LastOrDefault(c => !c.AwaitingApproval)?.Tool;
-        return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool);
+        IReadOnlyList<SteeringNoteView>? steering = r.SteeringNotes.Count > 0
+            ? r.SteeringNotes.Select(n => new SteeringNoteView(
+                n.By,
+                personNames is not null && personNames.TryGetValue(n.By, out var name) ? name : "Someone",
+                n.Text,
+                n.At)).ToList()
+            : null;
+        return new RunningTurnView(r.Id, r.Agent, listening, startedAt, r.Step, tool, steering);
     }
 
     /// <summary>The lines for <paramref name="records"/> (in any order): those <see cref="For"/> says are running, oldest start first.</summary>
-    public static IReadOnlyList<RunningTurnView> Running(IEnumerable<TurnRecord> records, TurnSettings settings, DateTimeOffset now) =>
-        records.Select(r => For(r, settings, now)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
+    public static IReadOnlyList<RunningTurnView> Running(
+        IEnumerable<TurnRecord> records,
+        TurnSettings settings,
+        DateTimeOffset now,
+        IReadOnlyDictionary<Guid, string>? personNames = null) =>
+        records.Select(r => For(r, settings, now, personNames)).OfType<RunningTurnView>().OrderBy(v => v.StartedAt).ToList();
 }
 
 public static class ListRunningTurnsEndpoint
@@ -69,6 +90,14 @@ public static class ListRunningTurnsEndpoint
         var now = clock.GetUtcNow();
         var records = await session.LoadManyAsync<TurnRecord>(ct, ids);
         // The gate has found the caller in the room now; the turn's pin is read by the rule its prompt is built with.
-        return RunningTurnView.Running(records.Where(r => TurnContextBuilder.Pins(r.Audience, caller.Id)), settings, now);
+        var visible = records.Where(r => TurnContextBuilder.Pins(r.Audience, caller.Id)).ToList();
+        var steerers = visible.SelectMany(r => r.SteeringNotes).Select(n => n.By).Distinct().ToList();
+        IReadOnlyDictionary<Guid, string>? personNames = null;
+        if (steerers.Count > 0)
+        {
+            var people = await session.LoadManyAsync<Person>(ct, steerers);
+            personNames = people.ToDictionary(p => p.Id, p => p.DisplayName);
+        }
+        return RunningTurnView.Running(visible, settings, now, personNames);
     }
 }

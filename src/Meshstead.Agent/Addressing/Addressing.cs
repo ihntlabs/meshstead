@@ -89,6 +89,31 @@ public static class Addressing
         IReadOnlyList<RoomAgent> agents, IReadOnlyCollection<string> otherPeopleNames) =>
         PersonAtNames(personDisplayName, agents, otherPeopleNames).Any(at => FindMention(text, at) is not null);
 
+    /// <summary>
+    /// Finds other agents in the room explicitly <c>@id</c>-mentioned by an agent's reply,
+    /// ignoring fenced code blocks and inline code spans. Ordered by first occurrence and deduplicated.
+    /// </summary>
+    public static IReadOnlyList<RoomAgent> FindMentionedAgents(string text, string authorAgentId, IReadOnlyList<RoomAgent> roomAgents)
+    {
+        if (string.IsNullOrEmpty(text) || roomAgents.Count == 0) return [];
+        var stripped = Regex.Replace(text, @"```[\s\S]*?```|~~~[\s\S]*?~~~", " ");
+        stripped = Regex.Replace(stripped, @"`[^`]*`", " ");
+
+        var found = new List<(RoomAgent Agent, int Position)>();
+        foreach (var agent in roomAgents)
+        {
+            if (string.Equals(agent.Id, authorAgentId, StringComparison.OrdinalIgnoreCase)) continue;
+            if (FindMention(stripped, agent.Id) is { } pos)
+                found.Add((agent, pos));
+        }
+
+        return found
+            .OrderBy(x => x.Position)
+            .Select(x => x.Agent)
+            .DistinctBy(a => a.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
     /// <summary><c>@id</c> (or <c>@Name</c> of a person) as its own token: not inside a word, an email address or a path.</summary>
     private static int? FindMention(string text, string id)
     {

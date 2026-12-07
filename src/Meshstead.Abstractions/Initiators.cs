@@ -16,6 +16,8 @@ public static class Initiators
 
     public static Initiator BoardCard(Guid cardId) => new(InitiatorKind.BoardCard, cardId.ToString("N"));
 
+    public static Initiator Agent(AgentId agent) => new(InitiatorKind.Agent, agent.Value);
+
     /// <summary>The board card a turn acts for, or null when no board card started it.</summary>
     public static Guid? BoardCardOf(IReadOnlyList<Initiator>? initiatedBy)
     {
@@ -38,6 +40,9 @@ public static class Initiators
     /// malformed still counts as a job, so it can never be offered what only a person's turn has.
     /// </summary>
     public static bool ByJob(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.Job) == true;
+
+    /// <summary>Whether another agent's message set this turn going.</summary>
+    public static bool ByAgent(IReadOnlyList<Initiator>? initiatedBy) => initiatedBy?.Any(i => i.Kind == InitiatorKind.Agent) == true;
 
     /// <summary>
     /// Whether the turn is <paramref name="speaker"/>'s own message: exactly one initiator, that person. A job's run, an agent's turn,

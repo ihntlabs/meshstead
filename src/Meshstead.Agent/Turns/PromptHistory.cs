@@ -23,7 +23,7 @@ public static class PromptHistory
         var ordered = history.OrderBy(m => m.Version).ToList();
         var present = ordered.Select(m => m.Id).ToHashSet();
         var repliesTo = ordered
-            .Where(m => m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q))
+            .Where(m => m.AuthorKind == AuthorKind.Agent && m.InReplyTo is { } q && present.Contains(q) && (includeLater || m.Id != trigger.Id))
             .ToLookup(m => m.InReplyTo!.Value);
 
         var arranged = new List<MessageRecord>(ordered.Count);

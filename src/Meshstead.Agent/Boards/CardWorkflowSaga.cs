@@ -218,6 +218,43 @@ public sealed class CardWorkflowSaga : Saga
         return cascade;
     }
 
+    public async Task<OutgoingMessages> StartOrHandleAsync(
+        CardAgentMentionQueued msg,
+        IDocumentSession session,
+        TimeProvider clock,
+        CancellationToken ct)
+    {
+        var cascade = new OutgoingMessages();
+        Id = msg.CardId;
+        var card = await session.LoadAsync<WorkCard>(Id, ct);
+        if (card is null)
+        {
+            MarkCompleted();
+            return cascade;
+        }
+
+        var now = clock.GetUtcNow();
+        if (ActiveTurnId is null)
+        {
+            ActiveTurnId = msg.TurnId;
+            CurrentAgentId = msg.AgentId;
+        }
+        else if (ActiveTurnId != msg.TurnId && !PendingTurnIds.Contains(msg.TurnId))
+        {
+            PendingTurnIds.Add(msg.TurnId);
+        }
+
+        card.DispatchStatus = CardDispatchStatus.Running;
+        card.ActiveDispatchTurnId = ActiveTurnId;
+        card.LastDispatchSummary = $"Handed off from @{msg.FromAgentId} to @{msg.AgentId}";
+        card.UpdatedAt = now;
+        session.Store(card);
+
+        cascade.Add(new BoardChangedNotice(card.OrgId, card.BoardId, BoardChangeKinds.CardUpdated, card.Id));
+        cascade.Add(new CardStallTimeout(Id, msg.TurnId));
+        return cascade;
+    }
+
     public async Task<OutgoingMessages> HandleAsync(
         CardTurnParked msg,
         IDocumentSession session,
@@ -441,6 +478,7 @@ public sealed class CardWorkflowSaga : Saga
     public static void NotFound(CardManuallyMoved msg) { }
     public static void NotFound(CardStallTimeout msg) { }
     public static void NotFound(CardSubagentCompleted msg) { }
+    public static void NotFound(CardAgentMentionQueued msg) { }
 
     private static async Task<OutgoingMessages> ExecuteDispatchAsync(
         CardWorkflowSaga saga,

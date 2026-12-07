@@ -53,3 +53,11 @@ public sealed record CardSubagentCompleted(
     [property: SagaIdentity] Guid CardId,
     Guid SubagentRunId,
     Guid FollowUpTurnId);
+
+/// <summary>Notifies <c>CardWorkflowSaga</c> that an agent @mentioned another agent during a card turn.</summary>
+[MessageIdentity("meshstead.board.card-agent-mention.v1")]
+public sealed record CardAgentMentionQueued(
+    [property: SagaIdentity] Guid CardId,
+    Guid TurnId,
+    string AgentId,
+    string FromAgentId);

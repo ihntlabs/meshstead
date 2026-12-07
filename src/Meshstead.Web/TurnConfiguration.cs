@@ -83,6 +83,8 @@ public static class TurnConfiguration
             MaxTurnTokens = turns.GetValue("MaxTokens", defaults.MaxTurnTokens),
             DoomLoopNudgeThreshold = turns.GetValue("DoomLoopNudgeThreshold", defaults.DoomLoopNudgeThreshold),
             DoomLoopBreakThreshold = turns.GetValue("DoomLoopBreakThreshold", defaults.DoomLoopBreakThreshold),
+            MaxAgentHops = turns.GetValue("MaxAgentHops", defaults.MaxAgentHops),
+            MaxBoardCardAgentHops = turns.GetValue("MaxBoardCardAgentHops", defaults.MaxBoardCardAgentHops),
             // How long a tool call may wait for a person's approval before it lapses and is declined.
             ApprovalLifetime = TimeSpan.FromHours(approvalHours),
         };

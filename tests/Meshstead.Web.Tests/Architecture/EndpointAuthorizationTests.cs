@@ -314,6 +314,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/threads/{threadId}/yolo"] = Audience.Member,
         ["POST /api/threads/{threadId}/agents/{agentId}/send-away"] = Audience.Member,
         ["POST /api/threads/{threadId}/turns/{turnId}/stop"] = Audience.Member,
+        ["POST /api/threads/{threadId}/turns/{turnId}/steer"] = Audience.Member,
         ["PUT /api/threads/{threadId}/hidden"] = Audience.Member,
         ["DELETE /api/threads/{threadId}/hidden"] = Audience.Member,
         ["PUT /api/threads/{threadId}/read"] = Audience.Member,

@@ -22,6 +22,11 @@ export const setThreadYolo = (threadId: string, yolo: boolean) =>
   api<{ active: boolean; until: string | null }>(`/api/threads/${threadId}/yolo`, { method: 'PUT', body: { yolo } })
 export const stopTurn = (threadId: string, turnId: string) =>
   api(`/api/threads/${threadId}/turns/${turnId}/stop`, { method: 'POST' })
+export const steerTurn = (threadId: string, turnId: string, text: string) =>
+  api<{ turnId: string; by: string; byName: string; text: string; at: string }>(`/api/threads/${threadId}/turns/${turnId}/steer`, {
+    method: 'POST',
+    body: { text },
+  })
 export const sendAway = (threadId: string, agentId: string) =>
   api(`/api/threads/${threadId}/agents/${encodeURIComponent(agentId)}/send-away`, { method: 'POST' })
 export const postMessage = (threadId: string, text: string, attachmentIds?: string[]) =>

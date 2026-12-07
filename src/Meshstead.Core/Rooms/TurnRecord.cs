@@ -75,7 +75,14 @@ public sealed class TurnRecord
     public string? SwitchFromModel { get; set; }
     /// <summary>Why the turn first moved (<see cref="TurnProviderSwitched.Reason"/>); null until it does. The reply's line names it.</summary>
     public FallbackReason? SwitchReason { get; set; }
+    /// <summary>Mid-turn steering notes sent by people while the turn was running.</summary>
+    public List<SteeringNote> SteeringNotes { get; set; } = [];
+    /// <summary>Agent-to-agent hop depth for this turn (0 for person/job/card triggers).</summary>
+    public int AgentHop { get; set; }
 }
+
+/// <summary>A mid-turn steering note sent by a person (<see cref="TurnSteered"/>).</summary>
+public sealed record SteeringNote(Guid By, string Text, DateTimeOffset At);
 
 /// <summary>
 /// "Allow for this turn": a later call of the same turn runs without a card when its tool, its target (as text) and its
@@ -136,6 +143,7 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
                 snapshot.Audience = s.Audience is null ? null : [.. s.Audience];
                 snapshot.InitiatedBy = s.InitiatedBy is null ? null : [.. s.InitiatedBy];
                 snapshot.LastActivityAt = s.At;
+                snapshot.AgentHop = s.AgentHop;
                 snapshot.Status = TurnStatus.Started;
                 break;
             case TurnStepDecided d:
@@ -217,6 +225,10 @@ public sealed partial class TurnRecordProjection : MultiStreamProjection<TurnRec
             case TurnSkipped k:
                 snapshot.Agent = k.Agent;
                 snapshot.Status = TurnStatus.Skipped;
+                break;
+            case TurnSteered st:
+                snapshot.SteeringNotes.Add(new SteeringNote(st.By, st.Text, st.At));
+                snapshot.LastActivityAt = st.At;
                 break;
         }
 
