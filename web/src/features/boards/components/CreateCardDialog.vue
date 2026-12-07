@@ -79,19 +79,19 @@ function onSubmit() {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg">
+    <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>New card</DialogTitle>
         <DialogDescription>Add a task card for an agent or member.</DialogDescription>
       </DialogHeader>
-      <form class="flex flex-col gap-3.5" @submit.prevent="onSubmit">
-        <div class="flex flex-col gap-1.5">
+      <form class="flex min-w-0 flex-col gap-3.5" @submit.prevent="onSubmit">
+        <div class="flex min-w-0 flex-col gap-1.5">
           <Label for="card-title">Title</Label>
           <Input id="card-title" v-model="title" data-card-title-input maxlength="200" placeholder="Implement feature X" required />
         </div>
-        <div class="flex flex-col gap-1.5">
+        <div class="flex min-w-0 flex-col gap-1.5">
           <Label for="card-description">Description</Label>
-          <Textarea id="card-description" v-model="description" rows="3" placeholder="Details, context, links..." />
+          <Textarea id="card-description" v-model="description" rows="3" class="max-h-48 resize-y" placeholder="Details, context, links..." />
         </div>
         <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <div class="flex flex-col gap-1.5">
@@ -120,9 +120,9 @@ function onSubmit() {
           <Label for="card-labels">Labels (comma-separated)</Label>
           <Input id="card-labels" v-model="labelsText" placeholder="backend, qa, api" />
         </div>
-        <div class="flex flex-col gap-1.5">
+        <div class="flex min-w-0 flex-col gap-1.5">
           <Label for="card-criteria">Acceptance criteria (one per line)</Label>
-          <Textarea id="card-criteria" v-model="criteriaText" rows="3" placeholder="Unit tests pass&#10;Reviewed by QA" />
+          <Textarea id="card-criteria" v-model="criteriaText" rows="3" class="max-h-40 resize-y" placeholder="Unit tests pass&#10;Reviewed by QA" />
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="emit('update:open', false)">Cancel</Button>

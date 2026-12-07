@@ -61,7 +61,7 @@ function onDragStart(event: DragEvent) {
     draggable="true"
     :data-card-number="card.number"
     :data-card-id="card.id"
-    class="group flex w-full flex-col gap-2 rounded-xl border bg-card p-3 text-left shadow-soft transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-2 focus-visible:outline-ring"
+    class="group flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-xl border bg-card p-3 text-left shadow-soft transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-2 focus-visible:outline-ring"
     @click="emit('select', card)"
     @dragstart="onDragStart"
   >
@@ -82,15 +82,15 @@ function onDragStart(event: DragEvent) {
       </div>
     </div>
 
-    <p class="line-clamp-2 text-sm font-semibold leading-snug text-foreground">{{ card.title }}</p>
+    <p class="line-clamp-2 break-words text-sm font-semibold leading-snug text-foreground">{{ card.title }}</p>
 
-    <p v-if="card.column === 'Blocked' && card.blockedReason" class="flex items-start gap-1.5 rounded-lg bg-destructive/10 px-2 py-1 text-xs text-destructive">
+    <p v-if="card.column === 'Blocked' && card.blockedReason" class="flex min-w-0 items-start gap-1.5 rounded-lg bg-destructive/10 px-2 py-1 text-xs text-destructive">
       <AlertTriangle class="mt-0.5 size-3.5 shrink-0" />
-      <span class="line-clamp-2">{{ card.blockedReason }}</span>
+      <span class="line-clamp-2 min-w-0 break-words">{{ card.blockedReason }}</span>
     </p>
 
-    <div v-if="card.labels.length" class="flex flex-wrap gap-1">
-      <Badge v-for="label in card.labels" :key="label" variant="secondary" class="px-1.5 py-0 text-[0.6875rem] font-medium">
+    <div v-if="card.labels.length" class="flex min-w-0 flex-wrap gap-1">
+      <Badge v-for="label in card.labels" :key="label" variant="secondary" class="max-w-full truncate px-1.5 py-0 text-[0.6875rem] font-medium">
         {{ label }}
       </Badge>
     </div>
