@@ -28,7 +28,7 @@ function submit() {
 
         <ul v-if="candidates.length" class="flex flex-col gap-2" aria-label="People who can look after this room">
           <li v-for="p in candidates" :key="p.id">
-            <Button type="button" variant="outline" class="h-auto min-h-12 w-full justify-start whitespace-normal break-words" :aria-pressed="picked === p.id" :class="picked === p.id ? 'border-primary bg-primary/[0.06]' : ''" @click="picked = p.id">
+            <Button type="button" variant="outline" class="h-auto pointer-coarse:h-auto min-h-12 w-full justify-start whitespace-normal break-words" :aria-pressed="picked === p.id" :class="picked === p.id ? 'border-primary bg-primary/[0.06]' : ''" @click="picked = p.id">
               {{ p.displayName }}
             </Button>
           </li>

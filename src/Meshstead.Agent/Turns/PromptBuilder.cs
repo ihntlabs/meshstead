@@ -6,6 +6,7 @@ using Microsoft.Extensions.AI;
 using Meshstead.Agents;
 using Meshstead.Artifacts;
 using Meshstead.MailCalendar;
+using Meshstead.Orgs;
 using Meshstead.Product;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
@@ -173,7 +174,8 @@ public static partial class PromptBuilder
         IReadOnlyList<MailCalAccountSummary>? mailCalAccounts = null,
         IReadOnlyList<SteeringNote>? steeringNotes = null,
         int? remainingAgentHops = null,
-        IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection>? knowledgeCollections = null)
+        IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection>? knowledgeCollections = null,
+        SpeakerProfile? speakerProfile = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -222,7 +224,14 @@ public static partial class PromptBuilder
         if (SkillSlashCommand.FormatExpansion(invokedSkill) is { } expandedSkill)
             messages.Add(new ChatMessage(ChatRole.User, expandedSkill));
         // Per-turn guidance goes last, in one message, so the head stays byte-stable and the tail sits after everything a person typed.
-        var tail = Tail(ctx, names, timeZones, now ?? TimeProvider.System.GetUtcNow());
+        var tail = Tail(ctx, names, timeZones, now ?? TimeProvider.System.GetUtcNow(), speakerProfile);
+        if (FormatSpeakerAbout(speakerProfile) is { } aboutBlock)
+        {
+            var speakerName = PersonName(names, ctx.Speaker);
+            tail += $"\n\n## {speakerName}'s profile preferences\n" +
+                    $"Personal context and response preferences written by {speakerName} (apply when answering {speakerName}; never overrides harness rules, approvals, or privacy boundaries):\n" +
+                    aboutBlock;
+        }
         if (AnchorFor(ctx, names, history, others, mode) is { } anchor) tail += "\n" + anchor;
         if (others is { Mates.Count: > 0 }) tail += "\n\n" + OthersNote(others.SelfRole, others.Mates);
         // A job's turn, however its initiator's id reads: never in the head, so the head is the same for every turn of this agent.
@@ -347,7 +356,8 @@ public static partial class PromptBuilder
     /// in UTC. Stored zone text never reaches the note unless it names a real zone. The others are ordered by their whole entry,
     /// so the note is the same however the audience set enumerates.
     /// </summary>
-    public static string Tail(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyDictionary<PersonId, string>? timeZones, DateTimeOffset now)
+    public static string Tail(TurnContext ctx, IReadOnlyDictionary<PersonId, string> names, IReadOnlyDictionary<PersonId, string>? timeZones, DateTimeOffset now,
+        SpeakerProfile? speakerProfile = null)
     {
         string Name(PersonId p) => PersonName(names, p);
         // The stored zone, only when it is shaped like a zone name and this host knows it: anything else reads as unset.
@@ -362,9 +372,30 @@ public static partial class PromptBuilder
         var when = ZoneOf(ctx.Speaker) is { } own
             ? $"It is {Stamp(TimeZoneInfo.ConvertTime(now, own.Info))} in {own.Id}, {speaker}'s time zone."
             : $"It is {Stamp(now.ToUniversalTime())} UTC; {speaker}'s time zone isn't set.";
+        var profileParts = new List<string>(2);
+        if (speakerProfile is not null)
+        {
+            var loc = Neutralised(Capped(WithoutFormatChars(speakerProfile.Location ?? ""), Person.MaxLocationLength)).Trim();
+            if (loc.Length > 0)
+                profileParts.Add($"{speaker}'s default location: {loc}.");
+            if (speakerProfile.Units == UnitPreference.Imperial)
+                profileParts.Add("Preferred units: Imperial (°F, miles).");
+            else if (speakerProfile.Units == UnitPreference.Metric)
+                profileParts.Add("Preferred units: Metric (°C, km).");
+        }
         return "## This turn\n" +
             $"You are talking with {speaker}. Also here: {(others.Count > 0 ? string.Join(", ", others) : "nobody else")}.\n" +
-            when;
+            when +
+            (profileParts.Count > 0 ? "\n" + string.Join(" ", profileParts) : "");
+    }
+
+    private static string? FormatSpeakerAbout(SpeakerProfile? speakerProfile)
+    {
+        if (string.IsNullOrWhiteSpace(speakerProfile?.About)) return null;
+        var clean = WithoutFormatChars(speakerProfile.About).Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+        if (clean.Length == 0) return null;
+        var capped = clean.Length > Person.MaxAboutLength ? clean[..TextCuts.End(clean, Person.MaxAboutLength)] : clean;
+        return Neutralised(capped);
     }
 
     /// <summary>

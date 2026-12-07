@@ -28,6 +28,12 @@ export const keys = {
     /** The signed-in person's linked OIDC identity. */
     oidc: () => ['sign-in', 'oidc'] as const,
   },
+  profile: {
+    /** Every query about the signed-in person's profile. */
+    root: () => ['profile'] as const,
+    /** The signed-in person's editable profile (display name, time zone, location, units, about). */
+    mine: () => ['profile', 'mine'] as const,
+  },
   oidcAdmin: {
     root: () => ['oidc-admin'] as const,
     config: () => ['oidc-admin', 'config'] as const,

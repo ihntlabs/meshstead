@@ -106,11 +106,11 @@ const argumentsBlock =
       </summary>
       <div class="mt-2 flex min-w-0 flex-col gap-3">
         <div v-if="turnOffered" class="flex min-w-0 flex-col items-start gap-1.5">
-          <Button data-approve-turn type="button" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="turnLineId" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
+          <Button data-approve-turn type="button" variant="outline" class="h-auto pointer-coarse:h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="turnLineId" :disabled="busy" @click="$emit('approveTurn')">Allow for this reply</Button>
           <p :id="turnLineId" data-turn-label class="text-sm break-words text-notice-foreground/85">{{ turnLine }}</p>
         </div>
         <div v-if="alwaysOffered" class="flex min-w-0 flex-col items-start gap-1.5">
-          <Button data-approve-always type="button" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="alwaysLineId" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
+          <Button data-approve-always type="button" variant="outline" class="h-auto pointer-coarse:h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :aria-describedby="alwaysLineId" :disabled="busy" @click="$emit('approveAlways')">Always allow</Button>
           <p :id="alwaysLineId" data-always-label class="text-sm break-words text-notice-foreground/85">{{ alwaysLine }}</p>
         </div>
       </div>

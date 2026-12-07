@@ -543,7 +543,8 @@ public static class DecideNextHandler
                     mailCalAccounts: offered.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar) ? mailCal.Accounts : null,
                     steeringNotes: record.SteeringNotes,
                     remainingAgentHops: remainingAgentHops,
-                    knowledgeCollections: knowledgeCollections);
+                    knowledgeCollections: knowledgeCollections,
+                    speakerProfile: loaded.SpeakerProfile);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;

@@ -50,6 +50,9 @@ public sealed record LoadedTurn(
 
     /// <summary>Whether the room is private or shared.</summary>
     public RoomKind RoomKind { get; init; }
+
+    /// <summary>Profile details for the current speaker, when any non-default profile field is set.</summary>
+    public SpeakerProfile? SpeakerProfile { get; init; }
 }
 
 /// <summary>
@@ -126,6 +129,13 @@ public static class TurnLoader
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
         var timeZones = people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone);
+        var speakerDoc = people.FirstOrDefault(p => p.Id == ctx.Speaker.Value);
+        SpeakerProfile? speakerProfile = speakerDoc is not null
+            && (!string.IsNullOrWhiteSpace(speakerDoc.Location)
+                || speakerDoc.Units != UnitPreference.Auto
+                || !string.IsNullOrWhiteSpace(speakerDoc.About))
+            ? new SpeakerProfile(speakerDoc.Location, speakerDoc.Units, speakerDoc.About)
+            : null;
         var orgAgents = await q.Query<AgentDefinition>().Where(a => a.OrgId == room.OrgId).ToListAsync(ct);
         var agentNames = orgAgents.ToDictionary(a => a.Id, a => a.DisplayName);
         // The roster is the room's own agents, never the whole org. Taken from the org's list (one row per id) and kept
@@ -152,6 +162,7 @@ public static class TurnLoader
             SearchReady = searchReady,
             ImageGenReady = imageGenReady,
             RoomKind = room.Kind,
+            SpeakerProfile = speakerProfile,
         };
     }
 
