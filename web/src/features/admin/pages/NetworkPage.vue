@@ -12,6 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
 import { listSecrets } from '@/features/settings/secretsApi'
@@ -23,16 +24,19 @@ const queryClient = useQueryClient()
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.network.all(), queryFn: listNetwork })
 const rows = computed(() => list.data.value)
+const NO_SSH_KEY = '__none__'
 const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
 const sshKeySuggestions = computed(() =>
-  (secretsQuery.data.value?.secrets ?? []).filter((s) => s.kind === 'ssh_key').map((s) => s.name),
+  (secretsQuery.data.value?.secrets ?? [])
+    .filter((s) => s.kind === 'ssh_key')
+    .map((s) => ({ name: s.name, username: s.username })),
 )
 
 const endpointsText = ref('')
 const defaultPortText = ref('')
 const aliasText = ref('')
 const sshUserText = ref('')
-const sshKeyText = ref('')
+const sshKeyText = ref(NO_SSH_KEY)
 const notesText = ref('')
 const allowSelfHost = ref(false)
 
@@ -59,7 +63,7 @@ const add = useMutation({
     return addNetworkEntries(parsed, defaultPort, {
       alias: aliasText.value.trim() || undefined,
       sshUser: sshUserText.value.trim() || undefined,
-      sshKey: sshKeyText.value.trim().toUpperCase() || undefined,
+      sshKey: sshKeyText.value === NO_SSH_KEY ? undefined : sshKeyText.value,
       notes: notesText.value.trim() || undefined,
       allowSelfHost: allowSelfHost.value,
     })
@@ -69,7 +73,7 @@ const add = useMutation({
     endpointsText.value = ''
     aliasText.value = ''
     sshUserText.value = ''
-    sshKeyText.value = ''
+    sshKeyText.value = NO_SSH_KEY
     notesText.value = ''
     allowSelfHost.value = false
     toast.success('Network addresses updated.')
@@ -80,14 +84,21 @@ const add = useMutation({
 const editing = ref<NetworkEntry | null>(null)
 const editAlias = ref('')
 const editSshUser = ref('')
-const editSshKey = ref('')
+const editSshKey = ref(NO_SSH_KEY)
 const editNotes = ref('')
 const editReResolve = ref(false)
+const editSshKeyOptions = computed(() => {
+  const base = [...sshKeySuggestions.value]
+  if (editSshKey.value !== NO_SSH_KEY && !base.some((k) => k.name === editSshKey.value)) {
+    base.unshift({ name: editSshKey.value, username: null })
+  }
+  return base
+})
 function openEdit(entry: NetworkEntry) {
   editing.value = entry
   editAlias.value = entry.alias ?? ''
   editSshUser.value = entry.sshUser ?? ''
-  editSshKey.value = entry.sshKey ?? ''
+  editSshKey.value = entry.sshKey ?? NO_SSH_KEY
   editNotes.value = entry.notes ?? ''
   editReResolve.value = false
 }
@@ -97,7 +108,7 @@ const saveEdit = useMutation({
     return updateNetworkEntry(editing.value.id, {
       alias: editAlias.value.trim() || null,
       sshUser: editSshUser.value.trim() || null,
-      sshKey: editSshKey.value.trim().toUpperCase() || null,
+      sshKey: editSshKey.value === NO_SSH_KEY ? null : editSshKey.value,
       notes: editNotes.value.trim() || null,
       reResolve: editReResolve.value,
     })
@@ -213,15 +224,17 @@ const error = computed(() => {
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="network-ssh-key">Default SSH key (optional)</Label>
-              <Input
-                id="network-ssh-key"
-                v-model="sshKeyText"
-                list="network-ssh-key-options"
-                data-network-ssh-key
-                placeholder="HOMELAB_SSH"
-                class="font-mono text-sm uppercase"
-                :disabled="add.isPending.value"
-              />
+              <Select v-model="sshKeyText" :disabled="add.isPending.value">
+                <SelectTrigger id="network-ssh-key" data-network-ssh-key class="w-full font-mono text-sm">
+                  <SelectValue placeholder="None (pick per command)" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem :value="NO_SSH_KEY">None (pick per command)</SelectItem>
+                  <SelectItem v-for="k in sshKeySuggestions" :key="k.name" :value="k.name" class="font-mono text-sm">
+                    {{ k.name }}{{ k.username ? ` (${k.username})` : '' }}
+                  </SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div class="flex flex-col gap-1.5">
               <Label for="network-notes">Notes (optional)</Label>
@@ -235,9 +248,6 @@ const error = computed(() => {
               />
             </div>
           </div>
-          <datalist id="network-ssh-key-options">
-            <option v-for="k in sshKeySuggestions" :key="k" :value="k" />
-          </datalist>
           <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
             <input
               v-model="allowSelfHost"
@@ -330,7 +340,17 @@ const error = computed(() => {
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="edit-network-ssh-key">Default SSH key</Label>
-            <Input id="edit-network-ssh-key" v-model="editSshKey" list="network-ssh-key-options" data-edit-ssh-key placeholder="HOMELAB_SSH" class="font-mono text-sm uppercase" :disabled="saveEdit.isPending.value" />
+            <Select v-model="editSshKey" :disabled="saveEdit.isPending.value">
+              <SelectTrigger id="edit-network-ssh-key" data-edit-ssh-key class="w-full font-mono text-sm">
+                <SelectValue placeholder="None (pick per command)" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem :value="NO_SSH_KEY">None (pick per command)</SelectItem>
+                <SelectItem v-for="k in editSshKeyOptions" :key="k.name" :value="k.name" class="font-mono text-sm">
+                  {{ k.name }}{{ k.username ? ` (${k.username})` : '' }}
+                </SelectItem>
+              </SelectContent>
+            </Select>
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="edit-network-notes">Notes</Label>
