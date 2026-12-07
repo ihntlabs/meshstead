@@ -109,7 +109,7 @@ Instead, `deploy/compose.yaml` **already isolates `sandbox` in its own multi-arc
    - Workspaces live in persistent directories (`/workspaces/<key>`) on a standard Docker named volume; checkpoints use instant hardlink snapshots (`cp -al`); preview tunnels connect to loopback inside `sandbox`.
    - ~300–400 LOC implementing `ISandboxRunner`. Works identically on **Windows/WSL2, Docker Desktop, Mac Apple Silicon, Raspberry Pi, Synology, Unraid, and \$5 VPSes**.
    - Labeled clearly in UI as **`Isolation: Container (Personal / Trusted Team — add /dev/kvm for per-workspace MicroVMs)`** — strictly safer than host-running Hermes or OpenClaw while isolating host OS, database, API keys, and per-user `core` scopes.
-2. **Tier 2 — Cloud Hypervisor MicroVM Runner *(Auto/opt-in when `/dev/kvm` + VM kit is present — APPSVR2 / company tier)*:**
+2. **Tier 2 — Cloud Hypervisor MicroVM Runner *(Auto/opt-in when `/dev/kvm` + VM kit is present — Linux KVM / company tier)*:**
    - Existing per-workspace kernel isolation, nested containers, `sudo`, and strict egress controls, kept frozen for maintenance/bug fixes only.
 
 Combined with **pre-built multi-arch GHCR images**, **zero-config first boot** (default `PublicUrl` to `http://localhost:8780`, auto-generated tokens/secrets key in `/data` when unmounted), and **unwinding the 20-page UI + one-shot `stdio` MCP runner**, this gives Meshstead a single cohesive path from a 60-second personal install to multi-user company deployment — see [docs/roadmap.md](../roadmap.md) Phases 3–6 for the ordered execution plan.

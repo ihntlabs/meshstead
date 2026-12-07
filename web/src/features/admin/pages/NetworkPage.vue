@@ -97,7 +97,7 @@ const error = computed(() => {
 </script>
 
 <template>
-  <AdminPage title="Network" description="Local network addresses and external non-HTTPS ports (SSH, databases) that Meshstead and workspaces may reach. Admins can add them here or approve agent proposals in chat.">
+  <AdminPage title="Network" description="Local network addresses and non-HTTPS ports (SSH, databases) that Meshstead and workspaces may reach.">
     <Card data-network-add-card>
       <CardHeader>
         <CardTitle class="text-base">Allow addresses</CardTitle>

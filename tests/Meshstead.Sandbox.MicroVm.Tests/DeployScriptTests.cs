@@ -353,7 +353,7 @@ public sealed class DeployScriptTests : IDisposable
     }
 
     /// <summary>
-    /// Review Focus 2 (APPSVR2): <c>MESHSTEAD_EGRESS_DIR</c> set and no <c>MESHSTEAD_SANDBOX_DIR</c>. Setup names that folder as the sandbox's,
+    /// Review Focus 2: <c>MESHSTEAD_EGRESS_DIR</c> set and no <c>MESHSTEAD_SANDBOX_DIR</c>. Setup names that folder as the sandbox's,
     /// keeps the number already set, and moves nothing: what is in the folder stays, and the default folder is not made.
     /// </summary>
     [Fact]
@@ -977,7 +977,7 @@ public sealed class DeployScriptTests : IDisposable
 
     /// <summary>
     /// Shellcheck-clean. The shellcheck is the path in <c>MESHSTEAD_SHELLCHECK</c>, else <c>/usr/bin/shellcheck</c>. Without one this row is a
-    /// recorded skip, which means it CANNOT FAIL on the test accounts (APPSVR2's has none) and the repository has no CI to run it: with
+    /// recorded skip, which means it CANNOT FAIL on test accounts without it: with
     /// <c>MESHSTEAD_REQUIRE_SHELLCHECK=1</c> a missing shellcheck FAILS the row instead. That is how it is enforced, by running it
     /// locally with the variable set and a shellcheck to hand (for example the <c>shellcheck-py</c> wheel in a virtual environment).
     /// </summary>

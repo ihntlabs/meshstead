@@ -1,9 +1,9 @@
-# Agent safety practices: how Porchlight compares (2026-11-16)
+# Agent safety practices: how Meshstead compares (2026-11-16)
 
 Scope: the 7 practices in Jeff's question, checked against primary docs where I could reach them. `[Sn]` points to
 the source list in (f), which gives the URL and date. Most vendor doc pages carry no date; for those I give the date I
 read them (2026-11-16). **UNVERIFIED** means I could not confirm it from a primary source in this session.
-Porchlight facts come from the three 2026-11-16 specs ([P1] approval modes, [P2] scheduling, [P3] sandbox egress).
+Meshstead facts come from the three 2026-11-16 specs ([P1] approval modes, [P2] scheduling, [P3] sandbox egress).
 
 ---
 
@@ -11,27 +11,27 @@ Porchlight facts come from the three 2026-11-16 specs ([P1] approval modes, [P2]
 
 **Mostly yes. One choice is clearly looser than the mainstream, and several are stricter.**
 
-**What is standard, and where Porchlight already does it**
+**What is standard, and where Meshstead already does it**
 - **A sandbox that shuts off the network, with every connection going out through one proxy.** Claude Code, Codex,
-  Cursor, GitHub Copilot and Claude Tag all do this [S1][S10][S16][S21][S8]. Porchlight's container has no network
+  Cursor, GitHub Copilot and Claude Tag all do this [S1][S10][S16][S21][S8]. Meshstead's container has no network
   of its own and reaches out through a host proxy over a Unix socket. That is the same shape as Claude Code's
   sandbox runtime.
 - **Blocking loopback, link-local, metadata (169.254.169.254) and private ranges, and re-checking every redirect.**
-  This is what the MCP spec recommends [S31] and what Hermes does [S17]. Porchlight's guard goes further than most:
+  This is what the MCP spec recommends [S31] and what Hermes does [S17]. Meshstead's guard goes further than most:
   it resolves each name once and dials the checked address, refuses IPv6, and refuses the core's own subnets.
 - **Modes: ask / auto-classifier / bypass ("yolo"), with floors that no mode overrides.** Every harness has this
-  ladder [S2][S10][S15][S16][S17]. Porchlight's Ask | Yolo | (later) Auto fits it.
+  ladder [S2][S10][S15][S16][S17]. Meshstead's Ask | Yolo | (later) Auto fits it.
 - **Hard-blocked catastrophic commands.** Hermes has a hardline blocklist and Claude Code has a critical-path `rm`
-  floor [S17][S2]. Porchlight has the three hardline rules.
+  floor [S17][S2]. Meshstead has the three hardline rules.
 - **No secrets inside the sandbox; the proxy attaches credentials on the way out.** Claude Code cloud, Claude Tag,
   GitHub Copilot and Codex cloud all do this [S4][S8][S22][S12], and MCP forbids passing tokens through [S31].
-  Porchlight's floor is "no platform secret in a networked container", and credentialed runs (C6) are planned as
+  Meshstead's floor is "no platform secret in a networked container", and credentialed runs (C6) are planned as
   one-shot containers.
 - **Unattended runs never get "approve everything" by default.** Hermes and Gemini deny by default
-  [S17][S15]; Claude Code's cloud scheduled tasks wait for a human [S5]. Porchlight parks the card and notifies the
+  [S17][S15]; Claude Code's cloud scheduled tasks wait for a human [S5]. Meshstead parks the card and notifies the
   owner.
 
-**Where Porchlight is looser**
+**Where Meshstead is looser**
 - **Internet on by default in the code sandbox, for any host, with no allow-list and no prompt.** Of the coding
   harnesses checked, Codex has the network off by default. Claude Code (local) starts with an empty allow-list and
   asks for each new domain. Cursor, Copilot and Claude Code cloud default to a package-registry list. Claude Tag
@@ -44,7 +44,7 @@ Porchlight facts come from the three 2026-11-16 specs ([P1] approval modes, [P2]
 - **Yolo and network can be on at the same time.** Anthropic's guidance is that its bypass mode belongs only in
   "isolated environments … without internet access" [S2].
 
-**Where Porchlight is stricter or ahead**
+**Where Meshstead is stricter or ahead**
 - **Multi-user rules.** Approvals are tied to the person who holds them, yolo covers only that person's own things,
   and rooms with more than one person start sealed. Hermes lets any admitted member approve another member's
   command by default [S17]. OpenClaw says it is "not a hostile multi-tenant security boundary" [S19]. Only Claude
@@ -64,7 +64,7 @@ everyone actually relies on.
 
 Cells are short. "n/a" means the product is single-user and the row doesn't apply.
 
-| Practice | Claude Code | Codex | Gemini CLI | Cursor | Hermes | Others | Porchlight |
+| Practice | Claude Code | Codex | Gemini CLI | Cursor | Hermes | Others | Meshstead |
 |---|---|---|---|---|---|---|---|
 | **1. Sandbox network** | Local: no direct route; a proxy checks hosts against an allow-list that **starts empty**; prompts per new domain (this session or saved); loopback, link-local, metadata and own addresses refused by name; private ranges allowed if the hostname is listed; TLS not inspected [S1]. Cloud default **Limited** (package registries) [S4] | **Off by default**; `network_access` opt-in; `network_proxy` allow/deny domains (deny wins); local and private addresses blocked unless allowed [S10]. Cloud: off in the agent phase; presets; optional GET/HEAD/OPTIONS only [S11] | Sandbox **opt-in**; the macOS default `permissive-open` allows network; `-proxied` profiles exist; no domain allow-list documented [S13] | Sandbox network **blocked by default**, then opened by mode; default "sandbox.json + Defaults" (package managers); "Allow All" exists [S16] | Docker hardening documented (cap-drop, pids limit); **sandbox network default UNVERIFIED**. The web tools' SSRF guard blocks RFC1918, loopback, link-local, CGNAT and metadata; DNS failure fails closed; redirects re-checked [S17] | Copilot: firewall **on by default** plus a recommended allow-list; doesn't cover MCP servers or setup steps [S21]. Claude Tag: **default-deny**; even `*` blocks private and metadata [S8] | **Public internet on by default**, no allow-list, no prompt (private chats, one-person workspaces). Network none plus a Unix socket to a host proxy; SSRF guard with DNS pin; LAN only from an admin list (passkey); multi-person rooms sealed [P3] |
 | **2. Untrusted content** | WebFetch returns a separate model's answer, not the raw page; `curl`/`wget` not auto-approved in Manual mode [S3]; a server-side probe flags injected tool results; the auto classifier never sees tool output [S6] | "Treat web results as untrusted"; web search uses a cached index by default; live browsing opt-in [S10] | Trusted folders (**off by default**): an untrusted folder loads no project settings, `.env` or MCP [S14]. Output wrapping UNVERIFIED | Not discussed in the run-modes doc; relies on sandbox plus classifier [S16] | Context files scanned ("heuristics"), flagged ones blocked [S17]; MCP and browser output wrapped as untrusted (code, not docs) [S18] | GitHub strips invisible Unicode and HTML, and reads only write-access users' comments [S22]. Claude Tag: other members' messages are "information … not instructions" [S9] | Prompt sentence plus a `<tool_output untrusted="true">` wrapper with closing-tag neutralisation; gates keyed on outside content (skill-save card, `job_manage` refusal, composed-address card, seen-addresses rule) [P1][P3] |
@@ -144,7 +144,7 @@ Cells are short. "n/a" means the product is single-user and the row doesn't appl
 
 ---
 
-## (d) Gaps: what Porchlight should add or change to align (and where it is ahead)
+## (d) Gaps: what Meshstead should add or change to align (and where it is ahead)
 
 **Add or change**
 1. **Offer the industry's three-level network knob, not just on/off.**
@@ -163,7 +163,7 @@ Cells are short. "n/a" means the product is single-user and the row doesn't appl
    - Rehberger's 2026 chain used exactly this class of trick: a planted module on the import path [S7].
    - Minimum: a read-only or reset-per-turn set of rc files, and no current directory on `PYTHONPATH`.
 4. **Strip invisible Unicode and hidden HTML from tool output before the model sees it.** GitHub does this [S22],
-   and the OpenAgent study already listed a hidden-character detector to steal [S38]. Add it if Porchlight doesn't
+   and the OpenAgent study already listed a hidden-character detector to steal [S38]. Add it if Meshstead doesn't
    already have one (I did not verify).
 5. **When Auto is built, copy the published design and its limits.**
    - Keep tool output away from the classifier ("reasoning-blind") [S6].
@@ -189,7 +189,7 @@ Cells are short. "n/a" means the product is single-user and the row doesn't appl
   document. Claude Code checks private ranges by name only [S1].
 - **Audience-aware egress.** Multi-person rooms start sealed. No other harness I checked ties network access to who
   is in the room.
-- **Per-person approvals.** Hermes's default lets anyone approve anyone [S17]; Porchlight binds approvals to the
+- **Per-person approvals.** Hermes's default lets anyone approve anyone [S17]; Meshstead binds approvals to the
   holder and the target.
 - **Widening needs a step-up.** A passkey is required for job yolo and for LAN hosts, and the model can never set a
   mode, add a host or raise urgency. Nothing comparable is documented elsewhere.
@@ -232,14 +232,14 @@ Cells are short. "n/a" means the product is single-user and the row doesn't appl
 - **Single-user CLIs** (Claude Code, Codex, Gemini, Cursor) don't address this. OWASP LLM06's "execute extensions in
   the user's context" is the generic principle [S29].
 
-**Where Porchlight stands**
+**Where Meshstead stands**
 - Its model matches Claude Tag's core rules:
   - a person's grants serve only that person;
   - other members can't approve on their behalf;
   - jobs never borrow a chat's yolo [P1];
   - multi-person rooms carry the trifecta only after an admin's acknowledgement [P3].
 - It is stricter than Hermes and OpenClaw in every respect I checked.
-- **Two Claude Tag ideas Porchlight lacks:**
+- **Two Claude Tag ideas Meshstead lacks:**
   1. an optional "review before posting" hold when a turn in a shared room used one member's private data;
   2. a stated rule that other members' messages in a person's turn are information, not instructions. This is the
      mirror image of Hermes's "steer with the same authority" problem.
@@ -267,7 +267,7 @@ Undated vendor pages were read 2026-11-16.
 - S15 Gemini CLI policy engine — https://geminicli.com/docs/reference/policy-engine/ (2026-04-30)
 - S16 Cursor run modes — https://cursor.com/docs/agent/security/run-modes (undated; changelog entries 2026-05-22, 2026-05-29, 2026-10-01)
 - S17 Hermes Agent security guide — https://hermes-agent.nousresearch.com/docs/user-guide/security/ (undated, 2026 footer)
-- S18 Local code-reading notes on Hermes — /home/jeff/source/porchlight/docs/research/2026-11-09-hermes-agent-loop-notes.md (2026-11-09)
+- S18 Local code-reading notes on Hermes — docs/research/2026-11-09-hermes-agent-loop-notes.md (2026-11-09)
 - S19 OpenClaw gateway security — https://docs.openclaw.ai/gateway/security (undated)
 - S20 OpenClaw access control — https://docs.openclaw.ai/gateway/security/access-control (undated)
 - S21 GitHub Copilot agent firewall — https://docs.github.com/en/copilot/how-tos/use-copilot-agents/coding-agent/customize-the-agent-firewall (undated)
@@ -287,14 +287,14 @@ Undated vendor pages were read 2026-11-16.
 - S35 SecurityWeek on the Claude Files API exfiltration (Rehberger) — https://www.securityweek.com/claude-ai-apis-can-be-abused-for-data-exfiltration/ (late 2025, secondary; whether it was fixed is disputed)
 - S36 CyberScoop on Tracebit's Gemini CLI finding — https://cyberscoop.com/google-gemini-cli-prompt-injection-arbitrary-code-execution/ (July 2025, secondary; fixed in v0.1.14 on 2025-07-25)
 - S37 SC World on the ClawHavoc skills campaign — https://scworld.com/brief/massive-openclaw-supply-chain-attack-floods-openclaw-with-malicious-skills (February 2026, secondary)
-- S38 OpenAgent study (local memory) — /home/jeff/.claude/projects/-home-jeff-source-porchlight/memory/reference-openagent-study.md (2026-11-15)
-- P1 Porchlight approval modes spec — /home/jeff/source/porchlight-wt/scheduling-design/docs/superpowers/specs/2026-11-16-approval-modes-design.md
-- P2 Porchlight scheduling spec — /home/jeff/source/porchlight-wt/scheduling-design/docs/superpowers/specs/2026-11-16-scheduling-design.md
-- P3 Porchlight sandbox egress spec — /home/jeff/source/porchlight-wt/sandbox-egress/docs/superpowers/specs/2026-11-16-sandbox-egress-design.md
+- S38 OpenAgent study (local memory) — internal OpenAgent study notes (2026-11-15)
+- P1 Meshstead approval modes spec — docs/superpowers/specs/2026-11-16-approval-modes-design.md
+- P2 Meshstead scheduling spec — docs/superpowers/specs/2026-11-16-scheduling-design.md
+- P3 Meshstead sandbox egress spec — docs/superpowers/specs/2026-11-16-sandbox-egress-design.md
 
 **Not verified this session:**
 - Hermes's Docker backend network default;
 - Cursor's background-agent approvals and secrets;
 - `codex exec` defaults;
-- whether Porchlight already strips hidden characters;
+- whether Meshstead already strips hidden characters;
 - Anthropic's 2026 system-card injection figures, which I saw only in secondary coverage, so they are not used above.

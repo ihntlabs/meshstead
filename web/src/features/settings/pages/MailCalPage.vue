@@ -246,7 +246,7 @@ function handleCancelAdminEdit() {
 <template>
   <AdminPage
     title="Mail & Calendar"
-    description="Connect personal accounts, organization/family shared accounts, or agent mailboxes for chats and arrival-triggered jobs."
+    description="Connect personal accounts, organization shared accounts, or agent mailboxes for chats and arrival-triggered jobs."
   >
     <p
       v-if="loadError"

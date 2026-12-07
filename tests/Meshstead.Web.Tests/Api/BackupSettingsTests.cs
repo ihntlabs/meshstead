@@ -22,20 +22,6 @@ public class BackupSettingsTests
         Read(("OffBox", "true")).OffBox.ShouldBeTrue();
     }
 
-    [Theory]
-    [InlineData("true", "true", true)]
-    [InlineData("", "true", true)]
-    [InlineData("true", "", true)]
-    [InlineData("", "", false)]
-    [InlineData(null, null, false)]
-    [InlineData(null, "true", true)]
-    public void either_off_box_name_set_is_an_off_box_copy(string? current, string? legacy, bool expected)
-    {
-        // Compose passes "true" for each of MESHSTEAD_BACKUP_OFFBOX and the older PORCHLIGHT_BACKUP_OFFBOX, or an empty string;
-        // both set must not read as one garbled value.
-        Read(("OffBox", current), ("LegacyOffBox", legacy)).OffBox.ShouldBe(expected);
-    }
-
     [Fact]
     public void days_default_to_fourteen_and_a_bad_number_stops_startup()
     {

@@ -10,7 +10,7 @@ public static class AdminProviderModelsEndpoint
 {
     /// <summary>
     /// A 404 problem with the fixed RFC body (<see cref="Refusals.NotFound"/>; owner's default 1) for a provider name the app does not
-    /// know, configured or stored. It was an empty 404 (a null answer) until Task 1.3.
+    /// know, configured or stored.
     /// </summary>
     public static async Task<ProblemDetails> ValidateAsync(string name, IAgentChatClientFactory providers, CancellationToken ct) =>
         await providers.HasProviderAsync(name, ct) ? WolverineContinue.NoProblems : Refusals.NotFound();

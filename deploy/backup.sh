@@ -7,8 +7,6 @@
 # Off-box copy: set MESHSTEAD_BACKUP_OFFBOX to an rsync destination (e.g. user@nas:/backups/meshstead/).
 # MESHSTEAD_BACKUP_DAYS and MESHSTEAD_BACKUP_OFFBOX are read from the environment, and when not set there from deploy/.env
 # (the app reads them from there too, so the delete dialogs and the backups agree).
-# An install that was called Porchlight may still set PORCHLIGHT_BACKUP_DIR / PORCHLIGHT_BACKUP_OFFBOX; they are
-# honoured until you rename them.
 # Each of the three is made on its own: one that fails leaves no half-written file, and does not stop the others, the
 # prune or the off-box copy of what was made. The script then exits non-zero, so cron's mail or the log says so.
 set -euo pipefail
@@ -16,15 +14,14 @@ set -euo pipefail
 # files are the users': all three are readable by this user only.
 umask 077
 here="$(cd "$(dirname "$0")" && pwd)"
-dir="${MESHSTEAD_BACKUP_DIR:-${PORCHLIGHT_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}}"
+dir="${MESHSTEAD_BACKUP_DIR:-$(cd "$here/.." && pwd)/backups}"
 # One setting from deploy/.env, read as Compose reads it (deploy/env-file.sh). The file is never sourced.
 # shellcheck source-path=SCRIPTDIR source=env-file.sh
 . "$here/env-file.sh"
 from_env_file() { env_file_value "$here/.env" "$1"; }
 # The environment wins, then deploy/.env, which is where the app reads the same two settings from.
-offbox="${MESHSTEAD_BACKUP_OFFBOX:-${PORCHLIGHT_BACKUP_OFFBOX:-}}"
+offbox="${MESHSTEAD_BACKUP_OFFBOX:-}"
 [[ -n "$offbox" ]] || offbox="$(from_env_file MESHSTEAD_BACKUP_OFFBOX)"
-[[ -n "$offbox" ]] || offbox="$(from_env_file PORCHLIGHT_BACKUP_OFFBOX)"
 days="${MESHSTEAD_BACKUP_DAYS:-}"
 [[ -n "$days" ]] || days="$(from_env_file MESHSTEAD_BACKUP_DAYS)"
 days="${days:-14}"

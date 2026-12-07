@@ -90,7 +90,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 <template>
   <AdminPage
     title="What agents know"
-    description="What your agents learned from your chats, and the notes they pinned when asked. Something learned in a room is used only where everyone listening can read that room; something you said in private stays in your private chats. Off the record, in a chat's menu, stops anything being learned from it. Forgetting stops new use; replies already given keep what they said."
+    description="Notes and facts your agents learned from chats, scoped to the rooms where they were shared. Use Off the record in a chat menu to prevent learning, or forget an item to stop future use."
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 

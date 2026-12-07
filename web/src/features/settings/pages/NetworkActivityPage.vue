@@ -73,7 +73,7 @@ const error = computed(() => {
 </script>
 
 <template>
-  <AdminPage title="Network activity" description="What your agents' commands connected to, from your own workspaces and the rooms you are in. Only the address and how much went each way are kept, never what was sent; a credentialed Git provider attempt also names the provider, account, repository when there is one, and operation, under the same visibility. Kept for 30 days.">
+  <AdminPage title="Network activity" description="Outbound connections from your workspaces and rooms. Only the address and byte counts are kept; a credentialed Git provider attempt also names the provider, account, repository when there is one, and operation, under the same visibility. Kept for 30 days.">
     <!-- Outside the chain below, so a failed first load can show why without the empty state beside it, and a failed refetch never hides the list. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 

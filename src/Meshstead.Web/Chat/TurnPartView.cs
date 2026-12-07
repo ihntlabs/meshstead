@@ -35,7 +35,7 @@ public sealed record PartView(string PartId, string Kind, int KindVersion, strin
 
 /// <summary>
 /// A part and where it belongs: the <c>turnPart</c> the hub sends live, and, from <see cref="From(ChatArtifact)"/>, the same
-/// part read back from its projected document (Task 9's list), so what a client draws from either is identical.
+/// part read back from its projected document, so what a client draws from either is identical.
 /// <see cref="Seq"/> is the position in the thread's stream of the event that added the part: the chat's order.
 /// </summary>
 public sealed record TurnPartView(Guid ThreadId, Guid TurnId, long Seq, DateTimeOffset At, PartView Part)

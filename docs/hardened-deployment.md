@@ -152,4 +152,4 @@ docker compose --project-directory deploy up -d sandbox
 
 - Set `OTEL_EXPORTER_OTLP_ENDPOINT` (gRPC `:4317` or HTTP `:4318`) to export Wolverine, Marten, and ASP.NET Core spans/metrics without message content, prompts, tool arguments, or secrets.
 - Meshstead runs in single-instance `DurabilityMode.Solo`; multi-node scaling would require an external broker and SignalR backplane.
-- See [docs/deployment.md](deployment.md) for the live APPSVR2 deployment routine.
+- See [docs/deployment.md](deployment.md) for the production deployment and rollback routine.
