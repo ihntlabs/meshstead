@@ -32,6 +32,7 @@ public static class AudioTranscriptionsEndpoint
         return (WolverineContinue.Result(), resolution);
     }
 
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/audio/transcriptions")]
     [RequestSizeLimit(VoiceSettings.MaxAllowedAudioBytes + 65_536)]
     [RequestFormLimits(MultipartBodyLengthLimit = VoiceSettings.MaxAllowedAudioBytes + 65_536)]

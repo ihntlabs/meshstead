@@ -13,7 +13,7 @@ internal static class RoomRules
     /// another (not in the org) cannot be put in a room.
     /// </summary>
     public static async Task<IReadOnlyList<Guid>> OrgPersonIdsAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
-        (await session.Query<Person>().Where(p => p.OrgId == orgId).ToListAsync(ct)).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToList();
+        (await session.Query<Person>().Where(p => p.OrgId == orgId && p.DisabledAt == null).ToListAsync(ct)).Where(p => Enum.IsDefined(p.Role)).Select(p => p.Id).ToList();
 
     /// <summary>Pure: null when everyone listed is among <paramref name="known"/>, otherwise the 400's title.</summary>
     public static string? CheckPeople(IReadOnlyCollection<Guid> known, IReadOnlyCollection<Guid> people) =>
@@ -24,7 +24,7 @@ internal static class RoomRules
 
     public static async Task<string?> CheckAgentsAsync(IQuerySession session, Guid orgId, IReadOnlyCollection<string> agents, CancellationToken ct)
     {
-        var known = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId).Select(a => a.Id).ToListAsync(ct);
+        var known = await session.Query<AgentDefinition>().Where(a => a.OrgId == orgId && a.ArchivedAt == null).Select(a => a.Id).ToListAsync(ct);
         return agents.All(known.Contains) ? null : "Every agent must exist in this organization.";
     }
 }

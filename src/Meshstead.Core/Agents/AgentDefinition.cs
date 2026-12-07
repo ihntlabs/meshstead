@@ -34,6 +34,9 @@ public sealed class AgentDefinition
     /// <summary>Optional TTS voice ID override for this agent (e.g. <c>en-US-AndrewNeural</c> or an ElevenLabs voice ID).</summary>
     public string? TtsVoice { get; set; }
 
+    /// <summary>When this agent was archived by an admin, or null if active.</summary>
+    public DateTimeOffset? ArchivedAt { get; set; }
+
     /// <summary>Whether this agent does not review its conversations to improve its skills. Off (reviewing) unless an admin turns it off.</summary>
     public bool SkillReviewOff { get; set; }
 

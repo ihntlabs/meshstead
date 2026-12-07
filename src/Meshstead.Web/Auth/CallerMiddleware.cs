@@ -24,8 +24,11 @@ public static class CallerMiddleware
     public static async Task<Person> LoadAsync(ClaimsPrincipal user, IQuerySession session, CancellationToken ct)
     {
         var id = user.GetPersonId() ?? throw new UnauthorizedAccessException("No authenticated person.");
-        return await session.LoadAsync<Person>(id.Value, ct)
+        var person = await session.LoadAsync<Person>(id.Value, ct)
             ?? throw new UnauthorizedAccessException("Caller is not a person in this org.");
+        if (person.DisabledAt is not null)
+            throw new UnauthorizedAccessException("Caller account is disabled.");
+        return person;
     }
 
     /// <summary>

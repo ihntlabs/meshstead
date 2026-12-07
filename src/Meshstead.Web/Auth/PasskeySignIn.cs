@@ -26,12 +26,16 @@ public static class PasskeySignInEndpoint
     /// </remarks>
     [AllowAnonymous]
     [WolverinePost("/api/auth/passkey/signin")]
-    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, ILogger<CompletePasskeySignIn> logger, TimeProvider clock)
+    public static async Task<int> Post(CompletePasskeySignIn cmd, SignInManager<MeshsteadUser> signIn, Marten.IQuerySession session, ILogger<CompletePasskeySignIn> logger, TimeProvider clock, CancellationToken ct)
     {
         try
         {
             var assertion = await signIn.PerformPasskeyAssertionAsync(cmd.Credential.GetRawText());
             if (!assertion.Succeeded || !await signIn.CanSignInAsync(assertion.User))
+                return StatusCodes.Status401Unauthorized;
+
+            var person = await session.LoadAsync<Meshstead.Orgs.Person>(assertion.User.PersonId, ct);
+            if (person?.DisabledAt is not null)
                 return StatusCodes.Status401Unauthorized;
 
             var stored = await signIn.UserManager.AddOrUpdatePasskeyAsync(assertion.User, assertion.Passkey);

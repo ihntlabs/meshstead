@@ -345,11 +345,7 @@ public sealed class CardWorkflowSaga : Saga
             return cascade;
         }
 
-        var activeSubagents = await session.Query<SubagentRun>()
-            .CountAsync(r => r.BoardCardId == Id
-                && (r.Status == SubagentStatus.Queued
-                    || r.Status == SubagentStatus.Running
-                    || r.Status == SubagentStatus.WaitingOnChild), ct);
+        var activeSubagents = await new ThreadActivityReader(session).CountActiveForCardAsync(Id, ct);
         if (activeSubagents > 0)
         {
             WaitingForSubagents = true;

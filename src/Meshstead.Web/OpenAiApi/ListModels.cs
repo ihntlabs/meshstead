@@ -19,6 +19,7 @@ public sealed record OpenAiModelInfo(
 
 public static class ListModelsEndpoint
 {
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverineGet("/v1/models")]
     public static async Task<OpenAiModelList> Get(
         [NotBody] Person caller,
@@ -27,7 +28,7 @@ public static class ListModelsEndpoint
         CancellationToken ct)
     {
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
             .OrderBy(a => a.Id)
             .ToListAsync(ct);
 

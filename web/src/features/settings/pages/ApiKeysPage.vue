@@ -3,6 +3,7 @@ import { Check, Copy, KeyRound, Plus, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import { useSession } from '@/features/auth/store'
 import { api, ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -28,11 +29,15 @@ const agentsQuery = useQuery({
   queryFn: () => api<AgentOption[]>('/api/agents'),
 })
 
+const session = useSession()
+const isAdmin = computed(() => session.me?.role === 'Admin')
+
 const apiKeys = computed(() => keysQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
 
 const name = ref('')
 const defaultAgentId = ref('')
+const allowAdmin = ref(false)
 const createdKey = ref<ApiKeyCreated | null>(null)
 const copied = ref(false)
 const formError = ref<string | null>(null)
@@ -42,6 +47,7 @@ const create = useMutation({
     createApiKey({
       name: name.value,
       defaultAgentId: defaultAgentId.value || null,
+      allowAdmin: isAdmin.value ? allowAdmin.value : false,
     }),
   onSuccess: async (created) => {
     formError.value = null
@@ -49,6 +55,7 @@ const create = useMutation({
     copied.value = false
     name.value = ''
     defaultAgentId.value = ''
+    allowAdmin.value = false
     toast.success(`Created API key "${created.name}".`)
     await queryClient.invalidateQueries({ queryKey: keys.apiKeys.root() })
   },
@@ -141,6 +148,16 @@ function formatDate(iso: string | null) {
             Create API key
           </Button>
         </form>
+        <label v-if="isAdmin" class="mt-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <input
+            id="api-key-allow-admin"
+            v-model="allowAdmin"
+            type="checkbox"
+            class="size-4 rounded border-input accent-primary"
+            :disabled="create.isPending.value"
+          />
+          <span>Allow admin endpoints (<code class="font-mono text-xs">/api/admin/*</code>) — off by default</span>
+        </label>
         <p v-if="formError" class="mt-2 text-sm text-destructive">
           {{ formError }}
         </p>
@@ -205,6 +222,10 @@ function formatDate(iso: string | null) {
               <div class="flex flex-wrap items-center gap-2">
                 <span class="font-medium">{{ k.name }}</span>
                 <Badge variant="secondary" class="font-mono text-xs">{{ k.keyPrefix }}…</Badge>
+                <Badge variant="outline" class="text-xs">Chat</Badge>
+                <Badge v-if="k.scopes?.includes('admin')" variant="destructive" class="text-xs">
+                  Admin
+                </Badge>
                 <Badge v-if="k.defaultAgentId" variant="outline" class="text-xs">
                   Agent: {{ k.defaultAgentId }}
                 </Badge>

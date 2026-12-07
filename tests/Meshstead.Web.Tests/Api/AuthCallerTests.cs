@@ -145,12 +145,13 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
         var logger = scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>();
         var none = PasskeyAttestationResult.Fail(new PasskeyException("unused"));
 
+        var session = scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>();
         var refused = new FakeCeremony(scope.ServiceProvider, none);
-        (await PasskeySignInEndpoint.Post(cmd, refused, logger, f.Clock)).ShouldBe(401, "an assertion Identity does not verify");
+        (await PasskeySignInEndpoint.Post(cmd, refused, session, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "an assertion Identity does not verify");
         refused.Credential.ShouldBe("""{"id":"fake"}""", "the request's credential is what the ceremony is asked about");
 
         var throwing = new FakeCeremony(scope.ServiceProvider, none) { Assertion = () => throw new PasskeyException("fake reason") };
-        (await PasskeySignInEndpoint.Post(cmd, throwing, logger, f.Clock)).ShouldBe(401, "a credential Identity throws on");
+        (await PasskeySignInEndpoint.Post(cmd, throwing, session, logger, f.Clock, CancellationToken.None)).ShouldBe(401, "a credential Identity throws on");
         f.Logs.Entries.ShouldContain(e => e.Contains("Passkey sign-in rejected.", StringComparison.Ordinal));
     }
 
@@ -189,7 +190,7 @@ public class AuthCallerTests(MeshsteadFixture f) : IAsyncLifetime
             };
             var cmd = new CompletePasskeySignIn(JsonDocument.Parse("""{"id":"fake"}""").RootElement);
 
-            (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock)).ShouldBe(401);
+            (await PasskeySignInEndpoint.Post(cmd, ceremony, scope.ServiceProvider.GetRequiredService<Marten.IQuerySession>(), scope.ServiceProvider.GetRequiredService<ILogger<CompletePasskeySignIn>>(), f.Clock, CancellationToken.None)).ShouldBe(401);
             context.Response.Headers.SetCookie.ShouldNotContain(c => c != null && c.StartsWith("meshstead.auth=", StringComparison.Ordinal));
         }
         finally

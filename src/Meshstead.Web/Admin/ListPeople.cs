@@ -4,7 +4,7 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
-public sealed record PersonSummary(Guid Id, string DisplayName, OrgRole Role);
+public sealed record PersonSummary(Guid Id, string DisplayName, OrgRole Role, DateTimeOffset? DisabledAt = null);
 
 public static class ListPeopleEndpoint
 {
@@ -16,6 +16,6 @@ public static class ListPeopleEndpoint
             .Where(p => p.OrgId == caller.OrgId)
             .OrderBy(p => p.DisplayName)
             .ToListAsync(ct);
-        return people.Select(p => new PersonSummary(p.Id, p.DisplayName, p.Role)).ToList();
+        return people.Select(p => new PersonSummary(p.Id, p.DisplayName, p.Role, p.DisabledAt)).ToList();
     }
 }
