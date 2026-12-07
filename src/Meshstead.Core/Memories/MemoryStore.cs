@@ -180,6 +180,20 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>
         scope.Kind != ScopeKind.Person || memory.AllAgents || memory.Agent == agent.Value;
 
+    /// <summary>Loads all <see cref="Memory"/> notes for an organization (for nightly reconciliation).</summary>
+    public static Task<IReadOnlyList<Memory>> AllForOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
+        session.Query<Memory>().Where(m => m.OrgId == orgId).ToListAsync(ct);
+
+    /// <summary>Deletes exact-duplicate <see cref="Memory"/> notes identified by reconciliation.</summary>
+    public static async Task<int> DeleteDuplicatesAsync(IDocumentSession session, IReadOnlyList<Memory> duplicates, CancellationToken ct)
+    {
+        if (duplicates.Count == 0) return 0;
+        foreach (var duplicate in duplicates)
+            session.Delete(duplicate);
+        await session.SaveChangesAsync(ct);
+        return duplicates.Count;
+    }
+
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
 }

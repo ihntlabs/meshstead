@@ -280,6 +280,47 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
         }
     }
 
+    public async Task<bool> ConsolidateAsync(Guid orgId, string bankKey, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(bankKey))
+            return false;
+
+        var config = await _loadConfig(orgId, ct);
+        if (!IsActive(config) || config!.ProviderKind != ExternalMemoryProviderKind.Hindsight)
+            return false;
+
+        var baseUrl = config.BaseUrl!.TrimEnd('/');
+        var apiKey = UnprotectKey(config);
+        var path = $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey.Trim())}/consolidate";
+
+        using var timeoutCts = TimeoutTokenSource(config, ct);
+        try
+        {
+            using var client = _createClient();
+            using var msg = CreateRequest(HttpMethod.Post, path, apiKey, body: null);
+            using var response = await client.SendAsync(msg, timeoutCts.Token);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogWarning("External memory consolidate failed with status {StatusCode} for org {OrgId} bank {BankKey}",
+                    (int)response.StatusCode, orgId, bankKey);
+                return false;
+            }
+            return true;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            _logger.LogWarning("External memory consolidate timed out after {TimeoutSeconds}s for org {OrgId} bank {BankKey}",
+                config.TimeoutSeconds, orgId, bankKey);
+            return false;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or UriFormatException or InvalidOperationException or FormatException)
+        {
+            _logger.LogWarning("External memory consolidate error ({ErrorType}) for org {OrgId} bank {BankKey}",
+                ex.GetType().Name, orgId, bankKey);
+            return false;
+        }
+    }
+
     internal static string ApplyBankPrefix(string? bankPrefix, string scopeKey)
     {
         if (string.IsNullOrWhiteSpace(bankPrefix)) return scopeKey;

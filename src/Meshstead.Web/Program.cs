@@ -128,6 +128,7 @@ builder.Services.AddScoped<SkillStore>();
 // A singleton, as TurnWriter is: it opens a scope of its own for each read and write.
 builder.Services.AddSingleton<Meshstead.Skills.SkillReviewer>();
 builder.Services.AddSingleton<Meshstead.Memories.MemoryLearner>();
+builder.Services.AddSingleton<Meshstead.Memories.MemoryReconciler>();
 builder.Services.TryAddSingleton<IBundledSkills, NoBundledSkills>();
 // When a long thread is summarised; provider and model default to the agent's own.
 builder.Services.AddSingleton(_ =>
@@ -627,6 +628,7 @@ builder.Host.UseWolverine(opts =>
     // Quiet-chat memory learning runs on its own durable queue, two at a time.
     opts.PublishMessage<Meshstead.Memories.LearnFromChat>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.PublishMessage<Meshstead.Memories.SyncExternalMemory>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
+    opts.PublishMessage<ReconcileMemories>().ToLocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue);
     opts.LocalQueue(Meshstead.Memories.MemoryLearningSettings.Queue).UseDurableInbox().MaximumParallelMessages(2);
     opts.Policies.ForMessagesOfType<Meshstead.Memories.LearnFromChat>().Audit(x => x.ThreadId);
     // Long tools (commands) have their own queue, so eight slow commands can't make an ordinary call wait past its start
@@ -645,6 +647,7 @@ builder.Host.UseWolverine(opts =>
     // settle deletes its baseline in the same save that stores the measurement, and an undo, an erase, or the room or workspace
     // going takes the rest.
     opts.Schedules.ScheduleRecurring(SweepExpiredTurnBaselines.ScheduleName, "0 * * * *", occurrence => new SweepExpiredTurnBaselines(occurrence)).SkipWhileRunning();
+    opts.Schedules.ScheduleRecurring(ReconcileMemories.ScheduleName, "15 3 * * *", occurrence => new ReconcileMemories(occurrence)).SkipWhileRunning();
     // The claims, runs and ends: durable, and off the turns partitions, so a busy chat holds up no job and a job holds up no chat. A
     // manual trigger of the schedule publishes its tick here too. A cascade with no route goes nowhere (skill
     // wolverine-messaging-scheduled-messages, "A scheduled message is a publish"). The routing is checked on the live runtime by
