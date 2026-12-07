@@ -57,9 +57,9 @@ async function act(c: Checkpoint, redo: boolean) {
 <template>
   <section data-history class="flex flex-col gap-2">
     <h3 class="text-sm font-semibold">History</h3>
-    <p v-if="failed" class="text-sm text-muted-foreground">The history could not be read.</p>
+    <p v-if="failed" class="text-sm text-muted-foreground">Could not load workspace history.</p>
     <p v-else-if="points && points.length === 0" data-history-empty class="text-sm text-muted-foreground">
-      No undo points yet. One is kept before an agent first changes files in a turn (the newest 10, for 7 days).
+      No undo points yet. Snapshots are saved before an agent modifies files (newest 10, retained for 7 days).
     </p>
     <ul v-else-if="points" class="flex list-none flex-col gap-1.5">
       <li v-for="c in points" :key="c.turnId" :data-history-entry="c.turnId" class="rounded-xl border px-3 py-2">
@@ -76,16 +76,16 @@ async function act(c: Checkpoint, redo: boolean) {
         </div>
         <p v-if="!c.undone && !c.canUndo && c.whyNot" class="mt-1 break-words text-xs text-muted-foreground">{{ c.whyNot }}</p>
         <div v-if="confirming === c.turnId" data-history-confirm class="mt-2 flex flex-col gap-2">
-          <p class="text-sm font-semibold break-words">Put the files back the way they were before that reply?</p>
+          <p class="text-sm font-semibold break-words">Revert file changes from this reply?</p>
           <div v-if="c.alsoUndoes.length || (c.otherChanges ?? 0) > 0" class="flex flex-col gap-1 text-sm text-muted-foreground">
             <p>This also undoes later changes:</p>
             <ul class="flex list-none flex-col gap-0.5">
               <li v-for="l in c.alsoUndoes" :key="l.turnId" class="min-w-0 break-words">{{ l.person }} with {{ chat.agentName(l.agent) }}, {{ clockTime(l.createdAt) }}</li>
-              <li v-if="(c.otherChanges ?? 0) > 0">and {{ c.otherChanges }} more you can't see</li>
+              <li v-if="(c.otherChanges ?? 0) > 0">and {{ c.otherChanges }} more hidden changes</li>
             </ul>
           </div>
           <div class="flex flex-wrap justify-end gap-2">
-            <Button type="button" size="sm" variant="outline" :disabled="chat.undoBusy" @click="ask(null)">Keep</Button>
+            <Button type="button" size="sm" variant="outline" :disabled="chat.undoBusy" @click="ask(null)">Cancel</Button>
             <Button data-history-confirm-yes type="button" size="sm" :disabled="chat.undoBusy" @click="act(c, false)">
               <Spinner v-if="chat.undoBusy" data-icon="inline-start" />{{ chat.undoBusy ? 'Undoing…' : 'Undo changes' }}
             </Button>

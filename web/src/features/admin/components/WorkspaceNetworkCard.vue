@@ -20,24 +20,24 @@ const props = defineProps<{
 }>()
 
 const MEANS =
-  'When this is on, commands an agent runs in a private chat or a shared room can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Machines on the local network, this server and its services stay out of reach.'
+  'When enabled, agent commands can reach the public internet (package installs, git over HTTPS, downloads, and public APIs) without per-request approval. Local network hosts, this server, and its services remain unreachable.'
 const ACCEPTS =
-  "An agent that reads a hostile page can be made to send anything in that conversation or its workspace (in a shared room, other people's words and files too) to any site on the internet, be driven remotely while a command runs, and act from this server's internet address."
+  'An agent reading untrusted content could exfiltrate conversation or workspace data (including shared room files) to external hosts or act from this server’s IP address.'
 
 const mode = computed<WorkspaceNetworkMode>(() => props.network.mode ?? (props.network.on ? 'full' : 'off'))
 
 /** "On (the default)" until an admin has changed it; after that, when and by whom. */
 const networkLine = (n: WorkspaceNetworkView, m: WorkspaceNetworkMode) => {
   const state = m === 'off' ? 'Off' : m === 'allowlist' ? 'Allow-list' : 'On'
-  if (!n.since) return m === 'full' ? 'On (the default)' : state
+  if (!n.since) return m === 'full' ? 'On (default)' : state
   const date = new Date(n.since).toLocaleDateString('en-US')
   return `${state} since ${date}${n.byName ? `, by ${n.byName}` : ''}`
 }
 
 const networkAbout = (m: WorkspaceNetworkMode) => {
-  if (m === 'off') return "Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool."
+  if (m === 'off') return 'Workspace commands cannot access the internet. Agents can still fetch public web pages with the web fetch tool.'
   if (m === 'allowlist') return 'Commands can only reach hosts matched by the enabled presets and custom domain entries below.'
-  return 'Commands an agent runs in a private chat or a shared room can reach the public internet.'
+  return 'Workspace commands can reach the public internet.'
 }
 
 const editorOpen = ref(mode.value === 'allowlist')
@@ -104,10 +104,10 @@ const changeError = computed(() => {
   if (!e) return null
   if (e instanceof ApiError) {
     return e.status === 409
-      ? "It wasn't changed: something else was saved at the same moment. The card now shows where it stands."
+      ? 'Settings changed concurrently. Refreshed with the latest state.'
       : e.message
   }
-  return 'It could not be changed.'
+  return 'Could not update workspace network policy.'
 })
 
 const openEditor = () => {
@@ -169,7 +169,7 @@ const saveAllowlist = () => {
           :disabled="pending"
           @click="policyChange.mutate({ mode: 'full' })"
         >Allow full internet</Button>
-        <p v-if="network.on" id="workspace-network-hint" class="text-sm text-muted-foreground">Turning it off closes every open connection at once.</p>
+        <p v-if="network.on" id="workspace-network-hint" class="text-sm text-muted-foreground">Turning off closes all active connections immediately.</p>
       </div>
       <div v-if="editorOpen && mode !== 'off'" data-allowlist-editor class="flex flex-col gap-3 rounded-xl border bg-background/60 p-3.5">
         <div v-if="network.availablePresets?.length" class="flex flex-col gap-2">

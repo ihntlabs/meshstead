@@ -69,27 +69,27 @@ const unhide = useMutation({
   <div class="flex flex-col gap-3">
     <Button variant="outline" class="justify-start bg-card" @click="emit('newThread')">
       <Plus data-icon="inline-start" />
-      {{ isShared ? 'New thread' : 'New conversation' }}
+      New thread
     </Button>
-    <div class="flex gap-1" role="group" aria-label="Which conversations">
-      <Button type="button" size="sm" :variant="showHidden ? 'ghost' : 'secondary'" :aria-pressed="!showHidden" @click="showHidden = false">Conversations</Button>
+    <div class="flex gap-1" role="group" aria-label="Thread filter">
+      <Button type="button" size="sm" :variant="showHidden ? 'ghost' : 'secondary'" :aria-pressed="!showHidden" @click="showHidden = false">Threads</Button>
       <Button type="button" size="sm" :variant="showHidden ? 'secondary' : 'ghost'" :aria-pressed="showHidden" @click="showHidden = true">Hidden</Button>
     </div>
-    <div v-if="loading && !chat.threads.length" class="flex flex-col gap-1" aria-busy="true" aria-label="Loading conversations">
+    <div v-if="loading && !chat.threads.length" class="flex flex-col gap-1" aria-busy="true" aria-label="Loading threads">
       <div v-for="n in 4" :key="n" class="flex flex-col gap-2 px-3 py-2.5">
         <Skeleton class="h-4" :style="{ width: `${92 - n * 12}%` }" />
         <Skeleton class="h-3 w-16" />
       </div>
     </div>
     <template v-else-if="showHidden">
-      <ul class="flex flex-col gap-1" aria-label="Hidden conversations">
+      <ul class="flex flex-col gap-1" aria-label="Hidden threads">
         <li v-for="thread in hidden" :key="thread.id" class="flex min-h-12 items-center gap-2 rounded-xl px-3 py-2.5">
           <span class="line-clamp-2 min-w-0 flex-1 text-[0.95rem] font-semibold text-foreground">{{ plainTitle(thread.title) }}</span>
           <Button type="button" size="sm" variant="outline" :disabled="unhide.isPending.value" @click="unhide.mutate(thread)">Unhide</Button>
         </li>
       </ul>
-      <p v-if="hiddenQuery.isError.value" role="alert" data-hidden-error class="px-3 text-sm text-destructive">Your hidden conversations couldn't be read.</p>
-      <p v-else-if="hiddenQuery.isSuccess.value && !hidden.length" class="px-3 text-sm text-muted-foreground">You have not hidden any conversations here.</p>
+      <p v-if="hiddenQuery.isError.value" role="alert" data-hidden-error class="px-3 text-sm text-destructive">Could not load hidden threads.</p>
+      <p v-else-if="hiddenQuery.isSuccess.value && !hidden.length" class="px-3 text-sm text-muted-foreground">No hidden threads.</p>
     </template>
     <template v-else>
       <button
@@ -107,7 +107,7 @@ const unhide = useMutation({
         <span class="min-w-0 flex-1 truncate text-[0.95rem] font-semibold text-foreground">{{ chat.currentRoom.name }}</span>
         <span v-if="mainThread?.hasUnread" class="size-2 shrink-0 rounded-full bg-primary" aria-label="Unread" data-unread-dot />
       </button>
-      <ul class="flex flex-col gap-1" aria-label="Conversations">
+      <ul class="flex flex-col gap-1" aria-label="Threads">
         <li v-for="thread in sideThreads" :key="thread.id" class="relative">
           <button
             :class="cn(
@@ -124,15 +124,15 @@ const unhide = useMutation({
             </span>
             <span class="flex w-full items-center gap-2 text-xs text-muted-foreground">
               <time class="tabular-nums" :datetime="thread.lastMessageAt ?? thread.startedAt">{{ shortWhen(thread.lastMessageAt ?? thread.startedAt) }}</time>
-              <span v-if="answering(thread)" class="flex min-w-0 items-center gap-1.5"><i class="ember-inline" aria-hidden="true" /><span class="truncate">answering</span></span>
-              <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} listening</span></span>
+              <span v-if="answering(thread)" class="flex min-w-0 items-center gap-1.5"><i class="ember-inline" aria-hidden="true" /><span class="truncate">responding</span></span>
+              <span v-else-if="listeners(thread)" class="flex min-w-0 items-center gap-1.5"><i class="size-1.5 shrink-0 rounded-full bg-primary" aria-hidden="true" /><span class="truncate">{{ listeners(thread) }} active</span></span>
             </span>
           </button>
           <div class="absolute top-1.5 right-1.5"><ChatMenu :thread="thread" @hidden="(id) => { if (id === chat.currentThreadId) emit('leaveThread', id) }" /></div>
         </li>
       </ul>
-      <p v-if="!isShared && !chat.threads.length" class="px-3 text-sm text-muted-foreground">No conversations here yet. Start one below or with the button above.</p>
-      <p v-else-if="isShared && !sideThreads.length" class="px-3 text-xs text-muted-foreground">No side threads yet.</p>
+      <p v-if="!isShared && !chat.threads.length" class="px-3 text-sm text-muted-foreground">No threads yet.</p>
+      <p v-else-if="isShared && !sideThreads.length" class="px-3 text-xs text-muted-foreground">No threads yet.</p>
     </template>
   </div>
 </template>

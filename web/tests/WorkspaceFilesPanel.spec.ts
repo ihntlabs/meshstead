@@ -159,7 +159,7 @@ describe('WorkspaceFilesPanel', () => {
     await wrapper.get('aside').get('[data-entry="data.bin"]').trigger('click')
     await flushPromises()
 
-    expect(wrapper.get('aside').get('[data-binary]').text()).toBe('binary file, 42 bytes')
+    expect(wrapper.get('aside').get('[data-binary]').text()).toBe('Binary file (42 bytes)')
   })
 
   it('an_empty_folder_says_so', async () => {
@@ -185,7 +185,7 @@ describe('WorkspaceFilesPanel', () => {
     await pickWorkspace(wrapper, 'u1')
     await flushPromises()
 
-    expect(wrapper.get('aside').get('[data-cut]').text()).toContain('holds more')
+    expect(wrapper.get('aside').get('[data-cut]').text()).toContain('contains more items')
   })
 
   it('a_subfolder_loads_only_when_expanded', async () => {
@@ -372,7 +372,7 @@ describe('WorkspaceFilesPanel', () => {
     await flushPromises()
 
     const aside = wrapper.get('aside')
-    expect(aside.text()).toContain("haven't changed any files yet") // not a stale tree of a gone workspace
+    expect(aside.text()).toContain('No files have been modified in this thread yet.') // not a stale tree of a gone workspace
     expect(aside.find('[data-workspace]').exists()).toBe(false)
 
     listed = workspaces // readable again: the cleared selection must not come back on its own
@@ -515,7 +515,7 @@ describe('WorkspaceFilesPanel history', () => {
     const { wrapper } = await open([])
 
     expect(wrapper.get('aside').get('[data-history-empty]').text()).toBe(
-      'No undo points yet. One is kept before an agent first changes files in a turn (the newest 10, for 7 days).',
+      'No undo points yet. Snapshots are saved before an agent modifies files (newest 10, retained for 7 days).',
     )
   })
 })

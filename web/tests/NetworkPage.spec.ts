@@ -106,8 +106,8 @@ describe('NetworkPage', () => {
   it('says_so_when_there_are_none', async () => {
     const { wrapper } = await mountPage({ status: 200, body: [] })
 
-    expect(wrapper.get('[data-empty]').text()).toBe('None yet.')
-    expect(wrapper.text()).toContain('Connecting something on your network adds its address here.')
+    expect(wrapper.get('[data-empty]').text()).toBe('No allowed addresses')
+    expect(wrapper.text()).toContain('Approved local network addresses and non-HTTPS ports appear here.')
     expect(wrapper.findAll('tr[data-entry]')).toHaveLength(0)
   })
 
@@ -120,7 +120,7 @@ describe('NetworkPage', () => {
     // The question is on screen, names the address, and nothing has been removed.
     expect(dialog()).not.toBeNull()
     expect(dialog()!.textContent).toContain('Remove 10.0.0.20:8123?')
-    expect(dialog()!.textContent).toContain('Connections that use it stop working until an admin connects them again.')
+    expect(dialog()!.textContent).toContain('Connections to this address will be blocked until allowed again by an admin.')
     expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false)
 
     // Cancel leaves it as it was.
@@ -193,7 +193,7 @@ describe('NetworkPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     // Plain words, not the server's "Not Found".
-    expect(wrapper.get('[data-error]').text()).toBe('It could not be removed.')
+    expect(wrapper.get('[data-error]').text()).toBe('Could not remove network rule.')
     expect(wrapper.findAll('tr[data-entry]')).toHaveLength(1)
   })
 

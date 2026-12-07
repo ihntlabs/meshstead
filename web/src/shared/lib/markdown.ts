@@ -194,12 +194,12 @@ md.renderer.rules.image = (tokens, idx, _options, rawEnv) => {
   if (source.kind === 'refused') return esc(alt)
   if (source.kind === 'same' || env.loadedImages?.has(src))
     return `<button type="button" class="md-image" data-view-image data-src="${esc(src)}" data-alt="${esc(alt)}" aria-label="${esc(alt ? `View image: ${alt}` : 'View image')}"><img src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" referrerpolicy="no-referrer"></button>`
-  const from = source.host ? `Image from ${source.host}` : 'Image in this message'
+  const from = source.host ? `Image from ${source.host}` : 'Message image'
   return (
     `<span class="md-remote-image">` +
     `<span class="md-remote-image-icon" aria-hidden="true"></span>` +
     `<span class="md-remote-image-text"><span class="md-remote-image-alt">${esc(alt || 'Image')}</span><span class="md-remote-image-host">${esc(from)}</span></span>` +
-    `<button type="button" class="md-remote-image-load" data-load-image data-src="${esc(src)}">Tap to load</button>` +
+    `<button type="button" class="md-remote-image-load" data-load-image data-src="${esc(src)}">Click to load</button>` +
     `</span>`
   )
 }

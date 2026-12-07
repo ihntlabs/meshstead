@@ -91,11 +91,11 @@ describe('JobsPage', () => {
     const pill = (id: string) => rowOf(wrapper, id).get('[data-pill]').text()
     expect(['on', 'running', 'paused', 'spent', 'done'].map(pill)).toEqual(['On', 'Running', 'Paused', 'Paused', 'Done'])
 
-    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
-    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'on'))).toEqual(['Pause', 'Run now', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'running'))).toEqual(['Pause', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'paused'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'spent'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'done'))).toEqual(['Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
 
     const text = rowOf(wrapper, 'on').text()
     expect(text).toContain('Helper')
@@ -105,7 +105,7 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'running').get('[data-next]').text()).toBe('Running now.')
     // What cannot be resumed, and why, is the server's own sentence: the page holds none of its own.
     expect(rowOf(wrapper, 'spent').get('[data-next]').text()).toBe('The server says why, in its own words.')
-    expect(rowOf(wrapper, 'paused').get('[data-next]').text()).toBe("It won't run until it is resumed.")
+    expect(rowOf(wrapper, 'paused').get('[data-next]').text()).toBe('Paused until resumed.')
   })
 
   it('shows_what_really_happened_on_the_last_run', async () => {
@@ -123,7 +123,7 @@ describe('JobsPage', () => {
     )
 
     const last = (id: string) => rowOf(wrapper, id).get('[data-last]').text()
-    expect(last('never')).toBe("It hasn't run yet.")
+    expect(last('never')).toBe('Never run.')
     expect(last('posted')).toContain('Posted')
     expect(last('posted')).toContain('6 minutes late')
     expect(last('quiet')).toContain('Nothing new, so nothing was posted')
@@ -184,8 +184,8 @@ describe('JobsPage', () => {
       'Pause Weekly summary',
       'Run now Weekly summary',
       'Notify Weekly summary',
-      'Yolo Weekly summary',
-      'If card needed Weekly summary',
+      'Auto-approve Weekly summary',
+      'On approval needed Weekly summary',
       'Edit in chat Weekly summary',
       'Delete Weekly summary',
     ])
@@ -194,8 +194,8 @@ describe('JobsPage', () => {
   it('says_so_when_there_are_no_jobs_and_what_to_do', async () => {
     const { wrapper } = await mountPage(rows([]))
 
-    expect(wrapper.get('[data-empty]').text()).toContain('No jobs yet.')
-    expect(wrapper.get('[data-empty]').text()).toContain('Ask an agent in a private chat')
+    expect(wrapper.get('[data-empty]').text()).toContain('No jobs yet')
+    expect(wrapper.get('[data-empty]').text()).toContain('Ask an agent to run a recurring task')
     expect(wrapper.findAll('[data-job]')).toHaveLength(0)
   })
 
@@ -206,7 +206,7 @@ describe('JobsPage', () => {
     )
 
     expect(rowOf(wrapper, 'j1').get('[data-paused-why]').text()).toBe('Paused by an admin.')
-    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Yolo: Off', 'If card needed: Wait', 'Edit in chat', 'Delete'])
+    expect(labels(rowOf(wrapper, 'j1'))).toEqual(['Resume', 'Notify: On', 'Auto-approve: Off', 'On approval needed: Wait', 'Edit in chat', 'Delete'])
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Resume')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
@@ -258,7 +258,7 @@ describe('JobsPage', () => {
     await rowOf(wrapper, 'j1').findAll('button').find((b) => b.text() === 'Pause')!.trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-error]').text()).toBe('The job changed while you were clicking. The list has been reloaded; try again.')
+    expect(wrapper.get('[data-error]').text()).toBe('This job was modified elsewhere. The list has been refreshed; try again.')
     expect(wrapper.get('[data-error]').text()).not.toContain('changed while it was being saved')
   })
 
@@ -288,7 +288,7 @@ describe('JobsPage', () => {
     // The question is on screen, names the job, and nothing has been deleted.
     expect(dialog()).not.toBeNull()
     expect(dialog()!.textContent).toContain("Delete 'Weekly summary'?")
-    expect(dialog()!.textContent).toContain("It stops running and can't be brought back.")
+    expect(dialog()!.textContent).toContain('This cannot be undone. Active runs will finish before removal.')
     expect(calls.some((c) => c.startsWith('DELETE'))).toBe(false)
 
     // Cancel leaves it as it was.
@@ -376,15 +376,15 @@ describe('JobsPage', () => {
     expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
     await rowOf(wrapper, 'y1').get('[data-yolo]').trigger('click')
     await flushPromises()
-    expect(dialog()!.textContent).toContain("Turn on yolo mode for 'Nightly'?")
+    expect(dialog()!.textContent).toContain("Enable auto-approve for 'Nightly'?")
     expect(calls.some((c) => c.startsWith('PUT'))).toBe(false)
 
     getJobsRoute.body = rows([job({ id: 'y1', name: 'Nightly', yolo: true })])
-    dialogButton('Turn on yolo').click()
+    dialogButton('Enable auto-approve').click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls).toContain('PUT /api/jobs/y1/yolo')
-    expect(rowOf(wrapper, 'y1').get('[data-yolo-pill]').text()).toBe('Yolo')
-    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Yolo: On')
+    expect(rowOf(wrapper, 'y1').get('[data-yolo-pill]').text()).toBe('Auto-approve')
+    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Auto-approve: On')
 
     // Turning off goes straight through without a dialog.
     getJobsRoute.body = rows([job({ id: 'y1', name: 'Nightly', yolo: false })])
@@ -392,7 +392,7 @@ describe('JobsPage', () => {
     for (let i = 0; i < 4; i++) await flush()
     expect(dialog()).toBeNull()
     expect(rowOf(wrapper, 'y1').find('[data-yolo-pill]').exists()).toBe(false)
-    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Yolo: Off')
+    expect(rowOf(wrapper, 'y1').get('[data-yolo]').text()).toBe('Auto-approve: Off')
   })
 
   it('configures_job_secrets_and_shows_bound_secret_badges', async () => {
@@ -462,7 +462,7 @@ describe('JobsPage', () => {
     const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/jobs/sr1/deny-and-carry-on'))
     expect(put).toBeDefined()
     expect(JSON.parse(put![1]!.body as string)).toEqual({ denyAndCarryOn: true })
-    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on-pill]').text()).toBe('Deny & carry on')
-    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on]').text()).toContain('If card needed: Deny & carry on')
+    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on-pill]').text()).toBe('Deny & continue')
+    expect(rowOf(wrapper, 'sr1').get('[data-deny-carry-on]').text()).toContain('On approval needed: Deny & continue')
   })
 })

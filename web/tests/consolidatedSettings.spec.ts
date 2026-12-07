@@ -69,7 +69,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/network-activity': { status: 200, body: { blocks: [], capped: false } },
     })
     expect(member.wrapper.findAll('[role="tab"]')).toHaveLength(0)
-    expect(member.wrapper.text()).toContain('No network activity in the last 30 days.')
+    expect(member.wrapper.text()).toContain('No network activity in the last 30 days')
 
     const admin = await mountScreen(WorkspaceNetworkPage, '/settings/workspace?tab=sandbox', 'Admin', {
       'GET /api/network-activity': { status: 200, body: { blocks: [], capped: false } },
@@ -110,12 +110,12 @@ describe('consolidated settings and admin screens', () => {
 
     await admin.wrapper.get('[data-tab="secrets"]').trigger('click')
     await flush()
-    expect(admin.wrapper.text()).toContain('No saved secrets yet.')
+    expect(admin.wrapper.text()).toContain('No saved secrets yet')
 
     await admin.wrapper.get('[data-tab="mail-cal"]').trigger('click')
     await flush()
     expect(admin.router.currentRoute.value.query.tab).toBe('mail-cal')
-    expect(admin.wrapper.text()).toContain('No mail or calendar accounts connected yet.')
+    expect(admin.wrapper.text()).toContain('No mail or calendar accounts connected')
     expect(admin.wrapper.findAll('[data-app-shell]')).toHaveLength(1)
     expect(admin.wrapper.findAll('h1')).toHaveLength(1)
   })
@@ -125,14 +125,14 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/standing-approvals': { status: 200, body: { active: [], takenBack: [] } },
     })
     expect(member.wrapper.findAll('[role="tab"]')).toHaveLength(0)
-    expect(member.wrapper.text()).toContain('Nothing is always allowed.')
+    expect(member.wrapper.text()).toContain('No standing approvals.')
 
     const admin = await mountScreen(SafetyApprovalsPage, '/settings/safety?tab=everyone', 'Admin', {
       'GET /api/me/standing-approvals': { status: 200, body: { active: [], takenBack: [] } },
       'GET /api/admin/standing-approvals': { status: 200, body: [] },
     })
-    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Your always allowed', 'Everyone in org'])
-    expect(admin.wrapper.text()).toContain('Nobody has allowed anything always.')
+    expect(admin.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Personal', 'Organization'])
+    expect(admin.wrapper.text()).toContain('No standing approvals')
   })
 
   it('memory_and_skills_people_rooms_agents_models_and_account_tabs_switch_cleanly', async () => {
@@ -153,15 +153,15 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/people': { status: 200, body: [] },
       'GET /api/admin/rooms': { status: 200, body: [] },
     })
-    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['People', 'Groups', 'Shared rooms', 'Single sign-on'])
-    expect(people.wrapper.text()).toContain('New shared room')
+    expect(people.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Members', 'Groups', 'Rooms', 'Single sign-on'])
+    expect(people.wrapper.text()).toContain('New room')
 
     const agents = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=usage', 'Admin', {
       'GET /api/admin/providers': { status: 200, body: [] },
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'GET /api/admin/usage': { status: 200, body: { days: 30, totals: { inputTokens: 0, outputTokens: 0, turns: 0 }, byDay: [], byModel: [], byAgent: [] } },
     })
-    expect(agents.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Agents', 'Model keys', 'Capabilities', 'Usage'])
+    expect(agents.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Agents', 'Providers', 'Capabilities', 'Usage'])
 
     const capabilities = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=capabilities', 'Admin', {
       'GET /api/admin/providers': { status: 200, body: [] },

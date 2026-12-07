@@ -44,7 +44,7 @@ const heading = computed(() =>
 const trustNote = computed(
   () =>
     props.vaultRequest.description ||
-    `Your credentials get stored encrypted and are only filled when needed, so ${props.agentName} never sees them.`,
+    `Credentials are stored encrypted and injected only when needed, so ${props.agentName} never sees them.`,
 )
 
 const displayedError = computed(() => localError.value || props.error || null)

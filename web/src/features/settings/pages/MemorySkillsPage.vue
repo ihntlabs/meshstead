@@ -31,7 +31,7 @@ const activeTab = useQueryTab(tabs)
 <template>
   <AdminPage
     title="Knowledge, Memory & Skills"
-    description="Reference libraries (Knowledge), facts remembered from chats (Memory), and repeatable procedures (Skills)."
+    description="Manage knowledge collections, agent memory, skills, and external memory providers."
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="Knowledge, Memory & Skills sections" />
     <ExternalMemoryCard v-if="activeTab === 'external-memory' && isAdmin" />

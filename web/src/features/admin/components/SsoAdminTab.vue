@@ -149,9 +149,9 @@ async function removeConfig() {
     <template v-else-if="config">
       <Card>
         <CardHeader>
-          <CardTitle>OpenID Connect (OIDC) Single Sign-On</CardTitle>
+          <CardTitle>OpenID Connect (OIDC) single sign-on</CardTitle>
           <CardDescription>
-            Let people sign in with Entra ID, Google Workspace, Okta, Authentik, Pocket ID, or any standard OIDC provider.
+            Allow members to sign in with Entra ID, Google Workspace, Okta, Authentik, Pocket ID, or any standard OIDC provider.
           </CardDescription>
         </CardHeader>
         <CardContent class="flex flex-col gap-5">
@@ -231,7 +231,7 @@ async function removeConfig() {
 
             <div v-if="testResult" data-test-result class="rounded-xl border bg-secondary/30 px-3.5 py-2.5 text-sm">
               <template v-if="testResult.reachable">
-                Discovery reachable ({{ testResult.latencyMs }} ms) — {{ testResult.jwkCount }} signing key(s) found.
+                Discovery reachable ({{ testResult.latencyMs }} ms); {{ testResult.jwkCount }} signing key(s) found.
               </template>
               <template v-else>
                 Could not reach OIDC discovery{{ testResult.statusCode ? ` (HTTP ${testResult.statusCode})` : '' }}.

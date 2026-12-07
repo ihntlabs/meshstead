@@ -60,7 +60,7 @@ describe('ApprovalCard', () => {
     const old = mount(ApprovalCard, { props: { approval: { ...a, canAllowTurn: true, turnLabel: null }, agentName: 'Jules' } })
     expect(old.find('[data-approve-turn]').exists()).toBe(false)
     expect(old.find('[data-turn-label]').exists()).toBe(false)
-    expect(old.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+    expect(old.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Deny"])
   })
 
   it('always_allow_is_offered_only_when_the_card_allows_it_and_sends_mode_always', async () => {
@@ -80,7 +80,7 @@ describe('ApprovalCard', () => {
 
     const shown = mount(ApprovalCard, { props: { approval: { ...a, canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' } })
     expect(shown.get('[data-always-label]').text()).toBe(
-      'Always allow: Clear a shopping list. You can take this back in Settings.',
+      'Always allow: Clear a shopping list. You can revoke this in Settings.',
     )
   })
 
@@ -89,7 +89,7 @@ describe('ApprovalCard', () => {
     expect(w.find('[data-approve-always]').exists()).toBe(true)
     expect(w.text()).not.toContain('Always allow: .')
     expect(w.text()).not.toMatch(/Always allow:\s*\./)
-    expect(w.get('[data-always-label]').text()).toBe('Always allow lets Jules do this again without asking. You can take this back in Settings.')
+    expect(w.get('[data-always-label]').text()).toBe('Allow Jules to do this without asking. You can revoke this in Settings.')
   })
 
   it('someone_who_cannot_approve_sees_none_of_the_three', () => {
@@ -103,16 +103,16 @@ describe('ApprovalCard', () => {
     const wrapper = mount(ApprovalCard, {
       props: { approval: { ...a, canAllowTurn: true, turnLabel: 'Clear it again', canAlwaysAllow: true, standingLabel: 'Clear a shopping list' }, agentName: 'Jules' },
     })
-    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow", 'Allow for this reply', 'Always allow'])
+    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Deny", 'Allow for this reply', 'Always allow'])
     // The two plain choices sit together in the decision row, and the wider grants are outside it.
     const row = wrapper.get('[data-decision]')
-    expect(row.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+    expect(row.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Deny"])
   })
 
   it('the_title_asks_in_plain_words_and_the_reason_leads', () => {
     const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
     const title = w.get('[data-title]')
-    expect(title.text()).toBe('Jules needs your OK')
+    expect(title.text()).toBe('Jules requires approval')
     expect(title.text()).not.toContain('list_clear')
     // The reason follows the title, and is the lead sentence of the card.
     const reason = w.get('[data-reason]')
@@ -175,7 +175,7 @@ describe('ApprovalCard', () => {
 
   it('a_card_that_offers_only_once_has_exactly_two_buttons', () => {
     const w = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
-    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Deny"])
   })
 
   it('each_wider_grant_is_described_by_its_own_line', () => {
@@ -198,15 +198,15 @@ describe('ApprovalCard', () => {
   it('send_away_is_apart_from_the_decision', () => {
     const w = mount(ApprovalCard, { props: { approval: { ...a, listening: true }, agentName: 'Jules' } })
     const listening = w.get('[data-listening]')
-    expect(listening.text()).toContain("Jules is listening in and wasn't named.")
-    expect(listening.get('[data-send-away]').text()).toBe('Send away Jules')
+    expect(listening.text()).toContain('Jules is active in this thread without a mention.')
+    expect(listening.get('[data-send-away]').text()).toBe('Dismiss Jules')
     expect(w.get('[data-decision]').find('[data-send-away]').exists()).toBe(false)
     expect(w.get('[data-decision]').element.contains(listening.element)).toBe(false)
   })
 
   it('decline_still_emits_deny', async () => {
     const wrapper = mount(ApprovalCard, { props: { approval: a, agentName: 'Jules' } })
-    const deny = wrapper.findAll('button').find((b) => b.text() === "Don't allow")!
+    const deny = wrapper.findAll('button').find((b) => b.text() === "Deny")!
     await deny.trigger('click')
     expect(wrapper.emitted('deny')).toHaveLength(1)
   })
@@ -265,7 +265,7 @@ describe('ApprovalCard', () => {
     const more = w.get('[data-more]')
     expect(more.element.tagName).toBe('DETAILS')
     expect(more.attributes('open')).toBeUndefined()
-    expect(more.get('summary').text()).toBe('More choices')
+    expect(more.get('summary').text()).toBe('More options')
     expect(more.findAll('button').map((b) => b.text())).toEqual(['Allow for this reply', 'Always allow'])
     expect(more.find('[data-approve]').exists()).toBe(false)
     // No wider grant is drawn larger than the two plain choices.
@@ -289,7 +289,7 @@ describe('ApprovalCard', () => {
   it('a_listening_card_offers_send_away_and_a_named_card_does_not', async () => {
     const listening = mount(ApprovalCard, { props: { approval: { ...a, listening: true }, agentName: 'Jules' } })
     const away = listening.get('[data-send-away]')
-    expect(away.text()).toBe('Send away Jules')
+    expect(away.text()).toBe('Dismiss Jules')
     await away.trigger('click')
     expect(listening.emitted('sendAway')).toEqual([[]])
     expect(listening.emitted('deny')).toBeUndefined()
@@ -301,7 +301,7 @@ describe('ApprovalCard', () => {
 
   it('a_listening_card_offers_send_away_to_someone_who_may_not_decide_it', () => {
     const wrapper = mount(ApprovalCard, { props: { approval: { ...a, canApprove: false, canDeny: false, listening: true }, agentName: 'Jules' } })
-    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Send away Jules'])
+    expect(wrapper.findAll('button').map((b) => b.text())).toEqual(['Dismiss Jules'])
     expect(wrapper.text()).toContain('Waiting for Jeff or an admin to decide.')
   })
 
@@ -338,8 +338,8 @@ describe('ApprovalCard', () => {
     expect(w.get('[data-details]').attributes('open')).toBeDefined()
     expect(w.get('[data-details]').find('[data-skill-text="body"]').exists()).toBe(true)
     // No "for this reply" and no "always": two buttons.
-    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Don't allow"])
-    expect(w.get('[data-title]').text()).toBe('Helper needs your OK')
+    expect(w.findAll('button').map((b) => b.text())).toEqual(['Approve once', "Deny"])
+    expect(w.get('[data-title]').text()).toBe('Helper requires approval')
   })
 
   it('a_patch_card_shows_what_it_replaces_and_with_what', () => {

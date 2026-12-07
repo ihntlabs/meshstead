@@ -154,7 +154,7 @@ describe('GroupsSection', () => {
 
     const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
     expect(dialog).toBeTruthy()
-    expect(dialog.textContent).toContain('New shared room')
+    expect(dialog.textContent).toContain('New room')
     const select = dialog.querySelector('select') as HTMLSelectElement
     expect(select.value).toBe('g-eng')
 

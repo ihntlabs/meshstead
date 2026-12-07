@@ -10,7 +10,7 @@ import UsagePage from './UsagePage.vue'
 
 const tabs: PageTab[] = [
   { id: 'agents', label: 'Agents' },
-  { id: 'providers', label: 'Model keys' },
+  { id: 'providers', label: 'Providers' },
   { id: 'capabilities', label: 'Capabilities' },
   { id: 'usage', label: 'Usage' },
 ]
@@ -21,7 +21,7 @@ const activeTab = useQueryTab(tabs)
 <template>
   <AdminPage
     title="Agents, Models & Usage"
-    :description="`Configure your ${nouns.org}'s agents, model provider keys, and 30-day token usage.`"
+    :description="`Configure ${nouns.org} agents, model providers, capabilities, and 30-day token usage.`"
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="Agents, Models & Usage sections" />
     <ProvidersPage v-if="activeTab === 'providers'" />

@@ -80,8 +80,8 @@ const share = useMutation({
     <DialogContent class="max-h-[90dvh] overflow-y-auto sm:max-w-xl" :show-close-button="false">
       <form class="grid gap-4" @submit.prevent="targetRoomId && excerpt.trim() && !share.isPending.value && share.mutate()">
         <DialogHeader>
-          <DialogTitle>Share excerpt to shared room</DialogTitle>
-          <DialogDescription>Preview and trim what you want to share before anything leaves your private chat.</DialogDescription>
+          <DialogTitle>Share excerpt to room</DialogTitle>
+          <DialogDescription>Review and edit the excerpt before sharing it.</DialogDescription>
         </DialogHeader>
 
         <p v-if="previewQuery.isPending.value" class="text-sm text-muted-foreground">Building excerpt preview…</p>
@@ -90,41 +90,41 @@ const share = useMutation({
         </p>
         <template v-else-if="previewQuery.data.value">
           <p v-if="!previewQuery.data.value.targetRooms.length" class="rounded-xl border bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
-            No shared rooms are available to share into yet.
+            No rooms available to share to.
           </p>
           <template v-else>
             <div data-share-preview-notice class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-              Preview before sharing ({{ previewQuery.data.value.messageCount }} message{{ previewQuery.data.value.messageCount === 1 ? '' : 's' }} selected). Edit freely — your private thread is not linked.
+              Preview ({{ previewQuery.data.value.messageCount }} message{{ previewQuery.data.value.messageCount === 1 ? '' : 's' }} selected). Your source thread is not linked.
               <span v-if="previewQuery.data.value.truncated"> Older parts were trimmed to keep the excerpt concise.</span>
             </div>
 
             <label class="flex flex-col gap-1.5 text-sm font-semibold">
-              Shared room
+              Target room
               <select
                 v-model="targetRoomId"
                 data-share-target-room
                 class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
               >
                 <option v-for="room in previewQuery.data.value.targetRooms" :key="room.id" :value="room.id">
-                  {{ room.name }}{{ room.openToOrg ? ' (Everyone in org)' : '' }}
+                  {{ room.name }}{{ room.openToOrg ? ' (Everyone in organization)' : '' }}
                 </option>
               </select>
             </label>
 
             <label v-if="targetThreads.length" class="flex flex-col gap-1.5 text-sm font-semibold">
-              Conversation
+              Thread
               <select
                 v-model="targetThreadId"
                 data-share-target-thread
                 class="h-10 rounded-xl border border-input bg-card px-3 text-sm font-normal outline-none focus-visible:border-ring focus-visible:ring-ring/50"
               >
-                <option value="">Start a new conversation</option>
+                <option value="">Start a new thread</option>
                 <option v-for="t in targetThreads" :key="t.id" :value="t.id">{{ t.title }}</option>
               </select>
             </label>
 
             <label v-if="!targetThreadId" class="flex flex-col gap-1.5 text-sm font-semibold">
-              Conversation title
+              Thread title
               <Input v-model="title" data-share-title type="text" maxlength="120" placeholder="Shared excerpt" />
             </label>
 

@@ -434,7 +434,7 @@ const loadError = computed(() => {
               <span>Dedicated agent bots (Optional)</span>
             </CardTitle>
             <CardDescription>
-              Give individual agents their own standalone Telegram bot handle. Linked users can tap Open and chat with that agent immediately without re-linking.
+              Give individual agents their own standalone Telegram bot handle. Linked members can click Open and message that agent immediately without re-linking.
             </CardDescription>
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
@@ -542,7 +542,7 @@ const loadError = computed(() => {
               </p>
 
               <p class="rounded-xl border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-                Note: No Privileged Gateway Intents are required — Meshstead uses direct messages and native slash commands. Make sure each Discord user shares at least one server with the bot so Discord allows DMs.
+                Note: No Privileged Gateway Intents are required; Meshstead uses direct messages and native slash commands. Make sure each Discord member shares at least one server with the bot so Discord allows DMs.
               </p>
 
               <div class="flex flex-wrap gap-2">

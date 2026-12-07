@@ -44,7 +44,7 @@ describe('ApprovalsPage', () => {
   it('says_so_when_nothing_is_always_allowed', async () => {
     const { wrapper } = await mountPage([], [])
 
-    expect(wrapper.get('[data-empty]').text()).toBe('Nothing is always allowed.')
+    expect(wrapper.get('[data-empty]').text()).toBe('No standing approvals.')
     expect(wrapper.findAll('[data-rule]')).toHaveLength(0)
   })
 
@@ -97,7 +97,7 @@ describe('ApprovalsPage', () => {
     )
 
     const row = wrapper.get('[data-taken-back]')
-    expect(row.text()).toContain('Jules took this back on')
+    expect(row.text()).toContain('Revoked by Jules on')
     expect(row.text()).toContain(new Date('2026-11-05T00:00:00Z').toLocaleDateString('en-US'))
     expect(row.find('[data-revoke]').exists()).toBe(false)
   })
@@ -130,7 +130,7 @@ describe('ApprovalsPage', () => {
       for (let i = 0; i < 4; i++) await flush()
 
       expect(wrapper.findAll('[data-rule]')).toHaveLength(0)
-      expect(wrapper.get('[data-taken-back]').text()).toContain('Jules took this back on')
+      expect(wrapper.get('[data-taken-back]').text()).toContain('Revoked by Jules on')
       expect(calls.filter((c) => c === 'GET /api/me/standing-approvals')).toHaveLength(2)
     })
 

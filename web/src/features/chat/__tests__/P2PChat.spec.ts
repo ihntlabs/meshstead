@@ -197,7 +197,7 @@ describe('P2P Chat & Notifications', () => {
     ]
 
     const w = mount(RoomList, { attachTo: document.body })
-    expect(w.text()).toContain('People')
+    expect(w.text()).toContain('Direct messages')
     expect(w.text()).toContain('Bob')
     expect(w.text()).not.toContain('Charlie')
     expect(w.findAll('[data-unread-badge]').map((b) => b.text())).toEqual(['3', '5'])

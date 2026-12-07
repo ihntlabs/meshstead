@@ -122,7 +122,7 @@ const pending = computed(() => save.isPending.value || generateKey.isPending.val
 const formError = computed(() => {
   const e = save.error.value ?? generateKey.error.value ?? remove.error.value
   if (!e) return null
-  return e instanceof ApiError ? e.message : 'That could not be saved.'
+  return e instanceof ApiError ? e.message : 'Could not save secret.'
 })
 
 const loadError = computed(() => {
@@ -167,7 +167,7 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
       <CardHeader>
         <CardTitle class="text-base">{{ editingName ? `Edit ${editingName}` : 'Add a secret' }}</CardTitle>
         <CardDescription>
-          Available inside private chats and scheduled jobs only — never shared rooms. Commands receive them only when approved or granted on the job.
+          Available in private threads and scheduled jobs only (never shared rooms). Commands receive them only when approved or granted on the job.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -281,7 +281,7 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
           </div>
 
           <div class="flex flex-col gap-1.5">
-            <Label for="secret-description">What it's for (shown to agents)</Label>
+            <Label for="secret-description">Description (shown to agents)</Label>
             <Input
               id="secret-description"
               v-model="description"
@@ -329,8 +329,8 @@ const kindLabel = (k: SecretKind) => (k === 'login' ? 'Login' : k === 'ssh_key' 
     <Empty v-else-if="data && !secrets.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><KeyRound class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No saved secrets yet.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Add an API token, login, or SSH key above so your agents and scheduled jobs can call scripts cleanly without seeing raw keys.</EmptyDescription>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No saved secrets yet</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Add an API token, login, or SSH key above for agents and scheduled jobs to use without exposing raw keys.</EmptyDescription>
       </EmptyHeader>
     </Empty>
 

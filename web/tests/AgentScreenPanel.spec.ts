@@ -99,9 +99,9 @@ describe('AgentScreenPanel', () => {
     })
 
     expect(wrapper.text()).toContain('Live Desktop Screen')
-    expect(wrapper.text()).toContain('Live desktop')
+    expect(wrapper.text()).toContain('Agent screen')
     const btn = wrapper.get('[data-open-screen-card]')
-    expect(btn.text()).toContain('Open screen')
+    expect(btn.text()).toContain('Agent screen')
     await btn.trigger('click')
 
     const emitted = wrapper.emitted('openPreview')

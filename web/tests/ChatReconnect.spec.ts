@@ -112,7 +112,7 @@ describe('a connection that comes back after the room or chat went while it was 
       await flush()
       expect(chat.currentThreadId).toBeNull()
       expect(toast.info).toHaveBeenCalledTimes(1)
-      expect(toast.info).toHaveBeenCalledWith('That chat was deleted.')
+      expect(toast.info).toHaveBeenCalledWith('That thread was deleted.')
       expect(toast.error).not.toHaveBeenCalled()
       expect(watching.seen).toEqual([])
     } finally {

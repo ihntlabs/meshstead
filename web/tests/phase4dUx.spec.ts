@@ -115,7 +115,7 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-open-to-org]').text()).toBe('Everyone in org')
+    expect(wrapper.get('[data-open-to-org]').text()).toBe('Everyone in organization')
   })
 
   it('MessageView shows Share button only when canShare is true and emits messageId', async () => {
@@ -165,7 +165,7 @@ describe('Phase 4d multi-room & excerpt sharing UX', () => {
     for (let i = 0; i < 6; i++) await flush()
 
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.querySelector('[data-share-preview-notice]')?.textContent).toContain('Preview before sharing')
+    expect(dialog.querySelector('[data-share-preview-notice]')?.textContent).toContain('Preview (1 message selected)')
     expect(dialog.querySelector('[data-share-rendered-preview]')?.innerHTML).toContain('<strong>Jules</strong>')
 
     const select = dialog.querySelector('[data-share-target-room]') as HTMLSelectElement

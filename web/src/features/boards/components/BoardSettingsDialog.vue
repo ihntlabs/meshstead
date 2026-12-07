@@ -64,9 +64,9 @@ function onSubmit() {
   <Dialog :open="open" @update:open="emit('update:open', $event)">
     <DialogContent class="sm:max-w-lg">
       <DialogHeader>
-        <DialogTitle>Board Workflow Settings</DialogTitle>
+        <DialogTitle>Board workflow settings</DialogTitle>
         <DialogDescription>
-          Configure autonomous card dispatch, optional QA handoffs, and circuit breakers for {{ board?.name }}.
+          Configure autonomous card dispatch, optional QA handoffs, and safety limits for {{ board?.name }}.
         </DialogDescription>
       </DialogHeader>
 
@@ -167,7 +167,7 @@ function onSubmit() {
             class="mt-0.5 size-4 rounded border-input accent-primary"
           />
           <span>
-            <span class="block font-medium">Deny-and-carry-on for high-risk approvals</span>
+            <span class="block font-medium">Deny and continue for high-risk approvals</span>
             <span class="text-xs text-muted-foreground">
               Automatically deny risky tool calls during autonomous board runs and let the agent continue safely.
             </span>

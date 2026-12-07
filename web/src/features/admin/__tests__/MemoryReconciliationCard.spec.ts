@@ -68,7 +68,7 @@ describe('MemoryReconciliationCard', () => {
 
     await flushPromises()
 
-    expect(wrapper.text()).toContain('Nightly memory tidying')
+    expect(wrapper.text()).toContain('Memory maintenance')
     expect(wrapper.text()).toContain('15 3 * * *')
     expect(wrapper.text()).toContain('Succeeded')
     expect(wrapper.text()).toContain('Scheduled')
@@ -77,7 +77,7 @@ describe('MemoryReconciliationCard', () => {
     expect(wrapper.text()).toContain('Superseded:4')
     expect(wrapper.text()).toContain('Banks consolidated:5')
 
-    const tidyBtn = wrapper.findAll('button').find((b) => b.text().includes('Tidy now'))
+    const tidyBtn = wrapper.findAll('button').find((b) => b.text().includes('Run now'))
     expect(tidyBtn).toBeDefined()
     await tidyBtn!.trigger('click')
     await flushPromises()
@@ -112,6 +112,6 @@ describe('MemoryReconciliationCard', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('15 3 * * *')
-    expect(wrapper.text()).toContain('No tidying run recorded yet.')
+    expect(wrapper.text()).toContain('No maintenance run recorded yet.')
   })
 })

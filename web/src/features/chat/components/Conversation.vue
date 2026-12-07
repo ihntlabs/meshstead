@@ -88,14 +88,14 @@ const mentionNames = computed(() => {
 const slashCommands = computed<SlashCommand[]>(() => {
   if (chat.currentRoom?.archivedAt) return []
   const cmds: SlashCommand[] = [
-    { command: '/yolo', description: chat.myThreadYolo ? 'Extend yolo mode for 8 hours' : 'Turn on yolo mode for 8 hours' },
-    { command: '/yolo off', description: 'Turn off yolo mode' },
-    { command: '/new', description: 'Start a new conversation' },
+    { command: '/yolo', description: chat.myThreadYolo ? 'Extend auto-approve for 8 hours' : 'Enable auto-approve for 8 hours' },
+    { command: '/yolo off', description: 'Disable auto-approve' },
+    { command: '/new', description: 'Start a new thread' },
   ]
   if (chat.answering) {
     cmds.push(
-      { command: '/steer ', description: 'Steer the active agent turn mid-flight', needsArgument: true },
-      { command: '/stop', description: 'Stop the active turn' },
+      { command: '/steer ', description: 'Steer the active response', needsArgument: true },
+      { command: '/stop', description: 'Stop the active response' },
     )
   }
   return cmds
@@ -123,7 +123,7 @@ async function stop(turnId: string) {
     const next = new Set(stopping.value)
     next.delete(turnId)
     stopping.value = next
-    toast.error(e instanceof ApiError ? e.message : "It couldn't be stopped. Try again.")
+    toast.error(e instanceof ApiError ? e.message : 'Could not stop response. Try again.')
   }
 }
 function steerTurn(agentId: string) {
@@ -151,7 +151,7 @@ async function turnOffYolo() {
     const res = await setThreadYolo(tid, false)
     chat.setThreadYoloState(tid, pid, res.active, res.until)
   } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : 'That could not be changed.')
+    toast.error(e instanceof ApiError ? e.message : 'Could not update auto-approve.')
   } finally {
     turningOffYolo.value = false
   }
@@ -161,8 +161,8 @@ const yoloSummary = computed(() =>
   chat.activeThreadYolos
     .map((y) =>
       y.personId === session.me?.personId
-        ? `Yolo mode on until ${yoloTime(y.until)}`
-        : `Yolo: ${chat.personName(y.personId)} until ${yoloTime(y.until)}`,
+        ? `Auto-approve on until ${yoloTime(y.until)}`
+        : `Auto-approve (${chat.personName(y.personId)}) until ${yoloTime(y.until)}`,
     )
     .join(' · '),
 )

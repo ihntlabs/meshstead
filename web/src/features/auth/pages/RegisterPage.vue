@@ -23,7 +23,7 @@ async function signedIn() {
   <AuthLayout>
     <div class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">You're invited in</h1>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Accept invitation</h1>
       </div>
       <SignInChooser v-if="code" :invite-code="code" @done="signedIn" />
       <Alert v-else variant="destructive"><AlertDescription>{{ INVITE_INVALID }}</AlertDescription></Alert>

@@ -133,7 +133,7 @@ const sectionHeaderClass =
       <kbd class="rounded border bg-muted px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">⌘K</kbd>
     </button>
 
-    <section class="flex flex-col gap-1" aria-label="Just you and">
+    <section class="flex flex-col gap-1" aria-label="Agents">
       <button
         type="button"
         data-section-toggle="agents"
@@ -143,7 +143,7 @@ const sectionHeaderClass =
         @click="toggleSection('agents')"
       >
         <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.agents ? '-rotate-90' : ''" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">Just you and</span>
+        <span class="min-w-0 flex-1 truncate">Agents</span>
         <Badge v-if="collapsed.agents && agentsUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ agentsUnread }}</Badge>
       </button>
       <div v-if="!collapsed.agents" :id="agentsSectionId" class="flex flex-col gap-1">
@@ -157,11 +157,11 @@ const sectionHeaderClass =
           >
             <SpeakerAvatar :name="room.name" agent :working="working(room)" />
             <span class="min-w-0 flex-1 truncate">{{ room.name }}</span>
-            <span v-if="working(room)" class="text-xs font-normal text-muted-foreground" aria-hidden="true">answering</span>
+            <span v-if="working(room)" class="text-xs font-normal text-muted-foreground" aria-hidden="true">responding</span>
             <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
             <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
           </button>
-          <span v-if="working(room)" :id="`room-status-${room.id}`" class="sr-only">Answering now</span>
+          <span v-if="working(room)" :id="`room-status-${room.id}`" class="sr-only">Responding now</span>
         </div>
         <button v-for="agent in newAgents" :key="agent.id" :class="itemClass(false)" @click="emit('openAgent', agent.id)">
           <SpeakerAvatar :name="agent.displayName" agent />
@@ -171,7 +171,7 @@ const sectionHeaderClass =
       </div>
     </section>
 
-    <section v-if="directRooms.length || newPeople.length" class="flex flex-col gap-1" aria-label="People">
+    <section v-if="directRooms.length || newPeople.length" class="flex flex-col gap-1" aria-label="Direct messages">
       <button
         type="button"
         data-section-toggle="people"
@@ -181,7 +181,7 @@ const sectionHeaderClass =
         @click="toggleSection('people')"
       >
         <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.people ? '-rotate-90' : ''" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">People</span>
+        <span class="min-w-0 flex-1 truncate">Direct messages</span>
         <Badge v-if="collapsed.people && peopleUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ peopleUnread }}</Badge>
       </button>
       <div v-if="!collapsed.people" :id="peopleSectionId" class="flex flex-col gap-1">
@@ -208,9 +208,9 @@ const sectionHeaderClass =
       <DialogContent class="sm:max-w-md" :show-close-button="false">
         <DialogHeader>
           <DialogTitle>New message</DialogTitle>
-          <DialogDescription>Start a direct conversation with someone in your organization.</DialogDescription>
+          <DialogDescription>Start a direct message with a member of your organization.</DialogDescription>
         </DialogHeader>
-        <Input v-if="newPeople.length > 5" v-model="personQuery" type="search" placeholder="Search people…" autocomplete="off" />
+        <Input v-if="newPeople.length > 5" v-model="personQuery" type="search" placeholder="Search members…" autocomplete="off" />
         <div class="grid max-h-[50dvh] gap-1.5 overflow-y-auto">
           <button
             v-for="person in filteredNewPeople"
@@ -222,7 +222,7 @@ const sectionHeaderClass =
             <SpeakerAvatar :name="person.displayName" />
             <span class="min-w-0 flex-1 truncate">{{ person.displayName }}</span>
           </button>
-          <p v-if="!filteredNewPeople.length" class="px-2 py-4 text-center text-sm text-muted-foreground">No matching people.</p>
+          <p v-if="!filteredNewPeople.length" class="px-2 py-4 text-center text-sm text-muted-foreground">No matching members.</p>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="pickingPerson = false">Cancel</Button>
@@ -230,7 +230,7 @@ const sectionHeaderClass =
       </DialogContent>
     </Dialog>
 
-    <section v-if="sharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Together">
+    <section v-if="sharedRooms.length || canStartRoom" class="flex flex-col gap-1" aria-label="Rooms">
       <button
         type="button"
         data-section-toggle="shared"
@@ -240,7 +240,7 @@ const sectionHeaderClass =
         @click="toggleSection('shared')"
       >
         <ChevronDown class="size-3.5 shrink-0 transition-transform" :class="collapsed.shared ? '-rotate-90' : ''" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate">Together</span>
+        <span class="min-w-0 flex-1 truncate">Rooms</span>
         <Badge v-if="collapsed.shared && sharedUnread > 0" variant="default" class="shrink-0 tabular-nums" data-section-unread>{{ sharedUnread }}</Badge>
       </button>
       <div v-if="!collapsed.shared" :id="sharedSectionId" class="flex flex-col gap-1">
@@ -257,16 +257,16 @@ const sectionHeaderClass =
             </span>
             <span class="flex min-w-0 flex-1 flex-col">
               <span class="truncate">{{ room.name }}</span>
-              <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is answering' : members(room) }}</span>
+              <span class="truncate text-xs font-normal text-muted-foreground" aria-hidden="true">{{ working(room) ? 'An agent is responding' : members(room) }}</span>
             </span>
             <BellOff v-if="chat.isMuted(room)" class="size-3.5 shrink-0 text-muted-foreground" aria-label="Muted" data-muted-indicator />
             <Badge v-if="(room.unreadCount ?? 0) > 0" :variant="chat.isMuted(room) ? 'secondary' : 'default'" class="shrink-0 tabular-nums" data-unread-badge>{{ room.unreadCount }}</Badge>
           </button>
-          <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is answering now. ' : '' }}With {{ members(room) }}</span>
+          <span :id="`room-status-${room.id}`" class="sr-only">{{ working(room) ? 'An agent is responding now. ' : '' }}With {{ members(room) }}</span>
         </div>
         <button v-if="canStartRoom" type="button" :class="itemClass(false)" @click="starting = true">
           <span class="grid size-9 shrink-0 place-items-center rounded-person border border-dashed text-muted-foreground" aria-hidden="true"><Plus class="size-[1.125rem]" /></span>
-          <span class="min-w-0 flex-1 truncate">New shared room</span>
+          <span class="min-w-0 flex-1 truncate">New room</span>
         </button>
       </div>
     </section>

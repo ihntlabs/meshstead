@@ -40,7 +40,7 @@ const loss = useQuery({
 watch(
   () => loss.isError.value,
   (failed) => {
-    if (failed) toast.error("What deleting this chat removes couldn't be read.")
+    if (failed) toast.error('Could not load deletion summary.')
   },
 )
 
@@ -60,9 +60,9 @@ const remove = useMutation({
     void chat.onThreadDeleted({ roomId: chat.currentRoomId ?? '', threadId: props.thread.id })
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
     close()
-    toast.success('Chat deleted.')
+    toast.success('Thread deleted.')
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not deleted.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not delete thread.'),
   onSettled: () => chat.endSelfDelete('thread', props.thread.id),
 })
 
@@ -72,15 +72,15 @@ const hide = useMutation({
     chat.removeThread(props.thread.id)
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
     emit('hidden', props.thread.id)
-    toast.success('Chat hidden. It is under Hidden.')
+    toast.success('Thread hidden.')
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not hidden.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not hide thread.'),
 })
 
 const record = useMutation({
   mutationFn: (offRecord: boolean) => setRecording(props.thread.id, offRecord),
   onSuccess: (_, offRecord) => chat.setThreadOffRecord(props.thread.id, offRecord),
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update recording setting.'),
 })
 
 const myYolo = computed(() =>
@@ -92,7 +92,7 @@ const yolo = useMutation({
     if (session.me?.personId) chat.setThreadYoloState(props.thread.id, session.me.personId, res.active, res.until)
     confirmingYolo.value = false
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'That could not be changed.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update auto-approve.'),
 })
 
 const notificationLabel = computed(() => {
@@ -122,17 +122,17 @@ const mute = useMutation({
       </Button>
     </DropdownMenuTrigger>
     <DropdownMenuContent align="end" class="w-auto">
-      <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide for me</DropdownMenuItem>
+      <DropdownMenuItem :disabled="hide.isPending.value" @select="hide.mutate()">Hide thread</DropdownMenuItem>
       <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt"
         :disabled="record.isPending.value"
         @select="record.mutate(!thread.offRecord)"
-      >{{ thread.offRecord ? 'Back on the record' : 'Go off the record' }}</DropdownMenuItem>
+      >{{ thread.offRecord ? 'Resume memory' : 'Off the record' }}</DropdownMenuItem>
       <DropdownMenuItem
         v-if="!chat.currentRoom?.archivedAt"
         :disabled="yolo.isPending.value"
         @select="myYolo ? yolo.mutate(false) : (confirmingYolo = true)"
-      >{{ myYolo ? 'Turn off yolo mode' : 'Turn on yolo mode' }}</DropdownMenuItem>
+      >{{ myYolo ? 'Disable auto-approve' : 'Enable auto-approve' }}</DropdownMenuItem>
       <DropdownMenuSub>
         <DropdownMenuSubTrigger :disabled="mute.isPending.value">Notifications ({{ notificationLabel }})</DropdownMenuSubTrigger>
         <DropdownMenuSubContent class="w-48">
@@ -146,7 +146,7 @@ const mute = useMutation({
       </DropdownMenuSub>
       <template v-if="thread.canDelete">
         <DropdownMenuSeparator />
-        <DropdownMenuItem variant="destructive" @select="confirming = true">Delete this chat</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" @select="confirming = true">Delete thread</DropdownMenuItem>
       </template>
     </DropdownMenuContent>
   </DropdownMenu>

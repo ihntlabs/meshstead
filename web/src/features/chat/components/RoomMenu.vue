@@ -98,29 +98,29 @@ const toggleOpenToOrg = useMutation({
     refresh()
     toast.success(openToOrg ? 'Opened to everyone in the organization.' : 'Room is now invite-only.')
   },
-  onError: (e) => toast.error(message(e, 'The room visibility was not updated.')),
+  onError: (e) => toast.error(message(e, 'Could not update room visibility.')),
 })
 
-// --- the room's computer ------------------------------------------------------------------------
+// --- workspace ----------------------------------------------------------------------------------
 const reset = useMutation({
   mutationFn: () => resetRoomMachine(props.room.id),
   onSuccess: () => {
     refresh()
     close()
-    toast.success("The room's computer was reset.")
+    toast.success('Workspace reset.')
   },
-  onError: (e) => toast.error(message(e, "The room's computer was not reset.")),
+  onError: (e) => toast.error(message(e, 'Could not reset workspace.')),
 })
 
-// --- hand on, and leave -----------------------------------------------------------------------
+// --- transfer ownership & leave ----------------------------------------------------------------
 const handOver = useMutation({
   mutationFn: (personId: string) => transferRoom(props.room.id, personId),
   onSuccess: () => {
     refresh()
     close()
-    toast.success('Handed over.')
+    toast.success('Ownership transferred.')
   },
-  onError: (e) => toast.error(message(e, 'The room was not handed over.')),
+  onError: (e) => toast.error(message(e, 'Could not transfer ownership.')),
 })
 
 function afterLeaving() {
@@ -137,7 +137,7 @@ const leave = useMutation({
     return leaveRoom(props.room.id)
   },
   onSuccess: afterLeaving,
-  onError: (e) => toast.error(message(e, 'You did not leave the room.')),
+  onError: (e) => toast.error(message(e, 'Could not leave the room.')),
   onSettled: () => chat.endSelfDelete('leave', props.room.id),
 })
 /**
@@ -158,8 +158,8 @@ const handOnAndLeave = useMutation({
   onError: (e) => {
     if (handedOn) {
       close()
-      toast.error('You handed the room on, but leaving failed. Try Leave again.')
-    } else toast.error(message(e, 'You did not leave the room.'))
+      toast.error('Ownership transferred, but leaving failed. Try Leave again.')
+    } else toast.error(message(e, 'Could not leave the room.'))
     // The hand-over may have happened even though leaving did not.
     refresh()
   },
@@ -188,7 +188,7 @@ const loss = useQuery({
 watch(
   () => loss.isError.value,
   (failed) => {
-    if (failed) toast.error("What deleting this room removes couldn't be read.")
+    if (failed) toast.error('Could not load deletion summary.')
   },
 )
 const countsWithheld = computed(() => loss.isSuccess.value && loss.data.value === null)
@@ -259,13 +259,13 @@ const mute = useMutation({
           <DropdownMenuSeparator />
           <template v-if="room.canManage">
             <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
-            <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">People</DropdownMenuItem>
+            <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">Manage members</DropdownMenuItem>
             <DropdownMenuItem @select="asking = 'agents'">Manage agents</DropdownMenuItem>
             <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
-              {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in org' }}
+              {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in organization' }}
             </DropdownMenuItem>
-            <DropdownMenuItem @select="asking = 'hand'">Hand this room to…</DropdownMenuItem>
-            <DropdownMenuItem @select="asking = 'reset'">Reset the room's computer</DropdownMenuItem>
+            <DropdownMenuItem @select="asking = 'hand'">Transfer ownership…</DropdownMenuItem>
+            <DropdownMenuItem @select="asking = 'reset'">Reset workspace</DropdownMenuItem>
             <DropdownMenuItem v-if="archived" :disabled="restore.isPending.value" @select="restore.mutate()">Restore</DropdownMenuItem>
             <DropdownMenuItem v-else :disabled="archive.isPending.value" @select="archive.mutate()">Archive</DropdownMenuItem>
           </template>
@@ -319,8 +319,8 @@ const mute = useMutation({
     <Dialog v-if="asking === 'reset'" :open="true" @update:open="(open) => { if (!open) close() }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">
         <DialogHeader>
-          <DialogTitle>Reset the room's computer?</DialogTitle>
-          <DialogDescription>Everything running in it stops, and what was installed goes. Files in /workspace stay.</DialogDescription>
+          <DialogTitle>Reset workspace?</DialogTitle>
+          <DialogDescription>Running processes stop and installed packages are cleared. Files in /workspace are kept.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" @click="close">Cancel</Button>

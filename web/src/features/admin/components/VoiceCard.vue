@@ -178,9 +178,9 @@ async function submit() {
     } catch {
       // Pinia may not be installed in isolated component tests.
     }
-    toast.success('Voice settings saved')
+    toast.success('Voice settings saved.')
   } catch (err) {
-    toast.error(err instanceof ApiError ? err.message : 'Could not save voice settings')
+    toast.error(err instanceof ApiError ? err.message : 'Could not save voice settings.')
   } finally {
     saving.value = false
   }
@@ -252,9 +252,9 @@ async function runTest(mode: 'stt' | 'tts') {
 <template>
   <Card>
     <CardHeader>
-      <CardTitle>Voice (Speech-to-Text &amp; Text-to-Speech)</CardTitle>
+      <CardTitle>Voice (speech-to-text &amp; text-to-speech)</CardTitle>
       <CardDescription>
-        Start free with Browser Speech Recognition + Edge TTS (zero API keys), connect a local Whisper/Kokoro server, or bring ElevenLabs / OpenAI-compatible credentials.
+        Configure speech recognition and text-to-speech using browser speech, Edge TTS, local Whisper/Kokoro servers, ElevenLabs, or OpenAI-compatible endpoints.
       </CardDescription>
     </CardHeader>
     <CardContent>
@@ -279,22 +279,22 @@ async function runTest(mode: 'stt' | 'tts') {
           <div v-if="sttEnabled" class="space-y-4 rounded-lg border p-4">
             <div class="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel for="voice-stt-kind">STT Service</FieldLabel>
+                <FieldLabel for="voice-stt-kind">STT service</FieldLabel>
                 <Select :model-value="sttKind" @update:model-value="(v) => onSttKindChange(v as VoiceSttKind)">
                   <SelectTrigger id="voice-stt-kind">
                     <SelectValue placeholder="Select STT service" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="browser">Browser (free, no key)</SelectItem>
+                    <SelectItem value="browser">Browser (built-in, no key)</SelectItem>
                     <SelectItem value="openai-custom">Custom OpenAI-compatible URL</SelectItem>
                     <SelectItem value="elevenlabs">ElevenLabs (Scribe)</SelectItem>
-                    <SelectItem value="provider">Existing LLM provider</SelectItem>
+                    <SelectItem value="provider">Model provider</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
 
               <Field v-if="sttKind === 'provider'">
-                <FieldLabel for="voice-stt-provider">LLM Provider</FieldLabel>
+                <FieldLabel for="voice-stt-provider">Model provider</FieldLabel>
                 <Select v-model="sttProvider">
                   <SelectTrigger id="voice-stt-provider">
                     <SelectValue placeholder="Select an OpenAI-compatible provider" />
@@ -308,7 +308,7 @@ async function runTest(mode: 'stt' | 'tts') {
               </Field>
 
               <Field v-if="sttKind === 'openai-custom' || sttKind === 'elevenlabs'">
-                <FieldLabel for="voice-stt-model">STT Model</FieldLabel>
+                <FieldLabel for="voice-stt-model">STT model</FieldLabel>
                 <Input id="voice-stt-model" v-model="sttModel" :placeholder="sttDefaultModel" />
               </Field>
             </div>
@@ -319,7 +319,7 @@ async function runTest(mode: 'stt' | 'tts') {
 
             <div v-if="sttKind !== 'browser'" class="grid gap-4 sm:grid-cols-2">
               <Field v-if="sttKind === 'provider'">
-                <FieldLabel for="voice-stt-model">STT Model</FieldLabel>
+                <FieldLabel for="voice-stt-model">STT model</FieldLabel>
                 <Input id="voice-stt-model" v-model="sttModel" placeholder="whisper-1" />
               </Field>
 
@@ -373,22 +373,22 @@ async function runTest(mode: 'stt' | 'tts') {
           <div v-if="ttsEnabled" class="space-y-4 rounded-lg border p-4">
             <div class="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel for="voice-tts-kind">TTS Service</FieldLabel>
+                <FieldLabel for="voice-tts-kind">TTS service</FieldLabel>
                 <Select :model-value="ttsKind" @update:model-value="(v) => onTtsKindChange(v as VoiceProviderKind)">
                   <SelectTrigger id="voice-tts-kind">
                     <SelectValue placeholder="Select TTS service" />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="edge">Edge TTS (free, no key)</SelectItem>
+                    <SelectItem value="edge">Edge TTS (built-in, no key)</SelectItem>
                     <SelectItem value="openai-custom">Custom OpenAI-compatible URL</SelectItem>
                     <SelectItem value="elevenlabs">ElevenLabs</SelectItem>
-                    <SelectItem value="provider">Existing LLM provider</SelectItem>
+                    <SelectItem value="provider">Model provider</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
 
               <Field v-if="ttsKind === 'provider'">
-                <FieldLabel for="voice-tts-provider">LLM Provider</FieldLabel>
+                <FieldLabel for="voice-tts-provider">Model provider</FieldLabel>
                 <Select v-model="ttsProvider">
                   <SelectTrigger id="voice-tts-provider">
                     <SelectValue placeholder="Select provider" />
@@ -402,7 +402,7 @@ async function runTest(mode: 'stt' | 'tts') {
               </Field>
 
               <Field v-if="ttsKind === 'edge'">
-                <FieldLabel for="voice-edge-preset">Voice Preset</FieldLabel>
+                <FieldLabel for="voice-edge-preset">Voice preset</FieldLabel>
                 <Select :model-value="matchedEdgePreset" @update:model-value="(v) => { if (v) ttsVoice = String(v) }">
                   <SelectTrigger id="voice-edge-preset">
                     <SelectValue placeholder="Choose a neural voice preset" />
@@ -417,18 +417,18 @@ async function runTest(mode: 'stt' | 'tts') {
             </div>
 
             <Field v-if="ttsKind === 'edge'">
-              <FieldLabel for="voice-tts-voice">Edge Voice</FieldLabel>
+              <FieldLabel for="voice-tts-voice">Edge voice</FieldLabel>
               <Input id="voice-tts-voice" v-model="ttsVoice" placeholder="en-US-AriaNeural" />
-              <FieldDescription>No API key required. Agents can also set their own voice override in Admin → Agents.</FieldDescription>
+              <FieldDescription>No API key required. Agents can also set a voice override under Agents, Models &amp; Usage → Agents.</FieldDescription>
             </Field>
 
             <div v-if="ttsKind !== 'edge'" class="grid gap-4 sm:grid-cols-2">
               <Field>
-                <FieldLabel for="voice-tts-model">TTS Model</FieldLabel>
+                <FieldLabel for="voice-tts-model">TTS model</FieldLabel>
                 <Input id="voice-tts-model" v-model="ttsModel" :placeholder="ttsDefaultModel" />
               </Field>
               <Field>
-                <FieldLabel for="voice-tts-voice">{{ ttsKind === 'elevenlabs' ? 'Voice ID' : 'TTS Voice' }}</FieldLabel>
+                <FieldLabel for="voice-tts-voice">{{ ttsKind === 'elevenlabs' ? 'Voice ID' : 'TTS voice' }}</FieldLabel>
                 <Input id="voice-tts-voice" v-model="ttsVoice" :placeholder="ttsDefaultVoice" />
               </Field>
             </div>

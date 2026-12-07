@@ -153,7 +153,7 @@ async function toggleRecording() {
       return
     }
     if (!isBrowserSpeechRecognitionSupported()) {
-      toast.error('Browser speech recognition is not supported in this browser. Try Chrome, Edge, or Safari, or configure a server STT provider.')
+      toast.error('Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.')
       return
     }
     const started = browserSpeech.start({

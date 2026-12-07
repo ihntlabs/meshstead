@@ -10,7 +10,7 @@ const props = defineProps<{ room: Room }>()
 const chat = useChat()
 const { restore } = useArchiveRestore(() => props.room.id)
 
-const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long' })
+const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long' })
 const sentence = computed(() => {
   const by = props.room.archivedBy ? chat.personName(props.room.archivedBy) : 'Someone'
   const on = props.room.archivedAt ? ` on ${day.format(new Date(props.room.archivedAt))}` : ''

@@ -105,10 +105,10 @@ async function mountToolsPage(options: { tools?: typeof installedTools; agentToo
 }
 
 const LINE =
-  "Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once."
-const TOO_OLD = 'Update the sandbox to turn on containers.'
-const NO_LABEL = "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."
-const UNREACHABLE = "The sandbox can't be reached, so containers can't be turned on."
+  "Allows this agent to run containers inside its sandbox, which reduces host isolation (keep the host kernel updated). Changing this recreates the agent's sandboxes (preserving /workspace) and stops running containers immediately."
+const TOO_OLD = 'Update the sandbox to enable containers.'
+const NO_LABEL = 'The sandbox runtime image does not support containers; rebuild it to enable them.'
+const UNREACHABLE = 'Sandbox is unreachable; containers cannot be enabled.'
 
 const ada = { ...carlos, id: 'ada', displayName: 'Ada', containers: false }
 
@@ -185,7 +185,7 @@ describe('AgentsPage containers', () => {
 
     expect(checked()).toBe(true)
     expect(disabled()).toBe(true)
-    expect(wrapper.get('[data-containers-about]').text()).toBe('Always on where commands have sudo: this sandbox runs each machine as a microVM.')
+    expect(wrapper.get('[data-containers-about]').text()).toBe('Always enabled when commands have sudo (microVM sandbox).')
     expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
     await wrapper.get('#agent-soul').setValue('# Carlos, edited')
     expect(await save()).not.toHaveProperty('containers')
@@ -200,7 +200,7 @@ describe('AgentsPage containers', () => {
   it('the_checkbox_sends_containers_and_shows_the_line', async () => {
     const { wrapper, box, checked, disabled, save } = await mountContainers(false)
 
-    expect(wrapper.get('[data-containers] label').text()).toBe('Containers in its machine')
+    expect(wrapper.get('[data-containers] label').text()).toBe('Allow containers in sandbox')
     expect(wrapper.get('[data-containers-about]').text()).toBe(LINE)
     expect(wrapper.find('[data-containers-reason]').exists()).toBe(false)
     expect(checked()).toBe(false)
@@ -438,7 +438,7 @@ describe('AgentsPage', () => {
 
   it('adds a backup and saves it', async () => {
     const { wrapper, fetchMock } = await mountTwoProviders()
-    const addButton = () => wrapper.findAll('button').find((b) => b.text().includes('Add a backup'))
+    const addButton = () => wrapper.findAll('button').find((b) => b.text().includes('Add fallback'))
     await addButton()!.trigger('click')
     await chooseOption(wrapper.get('#agent-backup-provider-0').element, 'openrouter')
     await wrapper.get('input#agent-backup-model-0').setValue('some/other-model')
@@ -524,7 +524,7 @@ describe('AgentsPage', () => {
     const body = JSON.parse(put![1]!.body as string)
     expect(body.tools).toEqual(['list_clear', 'web_fetch'])
     expect(body.contextWindow).toBe(64000)
-    expect(wrapper.text()).toContain('asks first')
+    expect(wrapper.text()).toContain('requires approval')
   })
 
   it('a_tools_note_is_shown_under_its_name', async () => {
@@ -564,7 +564,7 @@ describe('AgentsPage', () => {
     // The tool that asks first is on, and still carries its label.
     const destructive = wrapper.get('input#agent-tool-list_clear')
     expect((destructive.element as HTMLInputElement).checked).toBe(true)
-    expect(destructive.element.closest('label')!.textContent).toContain('asks first')
+    expect(destructive.element.closest('label')!.textContent).toContain('requires approval')
     const saved = await savedTools()
     expect(saved.count).toBe(1) // the click only turned tools on; it did not submit the form
     expect(saved.tools).toEqual(['calendar_read', 'list_clear', 'web_fetch'])
@@ -792,10 +792,10 @@ describe('AgentsPage', () => {
     const { wrapper } = await mountPage({ models: null })
 
     expect((wrapper.get('input#agent-role').element as HTMLInputElement).value).toBe('Finds things out.')
-    expect(wrapper.get('label[for=agent-role]').text()).toBe('Role (one line)')
+    expect(wrapper.get('label[for=agent-role]').text()).toBe('Role')
     expect(wrapper.get('input#agent-role').attributes('maxlength')).toBe('160')
     expect(wrapper.text()).toContain(
-      'What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.',
+      "Short description of this agent's role, shared with other agents in rooms. Optional.",
     )
     // One line: an input, not a textarea.
     expect(wrapper.get('#agent-role').element.tagName).toBe('INPUT')

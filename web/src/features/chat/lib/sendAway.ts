@@ -18,8 +18,8 @@ export async function sendAwayWithNotice(agent: string) {
       await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_CONFLICT_MS))
       await chat.sendAway(agent)
     }
-    toast.success(`${name} stopped listening.`)
+    toast.success(`${name} dismissed.`)
   } catch (e) {
-    toast.error(e instanceof ApiError ? e.message : `${name} couldn't be sent away. Try again.`)
+    toast.error(e instanceof ApiError ? e.message : `Could not dismiss ${name}. Try again.`)
   }
 }

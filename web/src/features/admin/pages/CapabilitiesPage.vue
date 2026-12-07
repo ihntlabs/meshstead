@@ -9,7 +9,7 @@ import VoiceCard from '../components/VoiceCard.vue'
 <template>
   <AdminPage
     title="Capabilities"
-    description="Org-wide web search, voice, image generation, and semantic embeddings."
+    description="Organization-wide web search, voice, image generation, and semantic embeddings."
   >
     <SearchCard />
     <VoiceCard />

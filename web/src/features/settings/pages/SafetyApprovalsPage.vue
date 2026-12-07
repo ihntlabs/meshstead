@@ -13,10 +13,10 @@ const isAdmin = computed(() => session.me?.role === 'Admin')
 const tabs = computed<PageTab[]>(() =>
   isAdmin.value
     ? [
-        { id: 'yours', label: 'Your always allowed' },
-        { id: 'everyone', label: 'Everyone in org' },
+        { id: 'yours', label: 'Personal' },
+        { id: 'everyone', label: 'Organization' },
       ]
-    : [{ id: 'yours', label: 'Your always allowed' }],
+    : [{ id: 'yours', label: 'Personal' }],
 )
 
 const activeTab = useQueryTab(tabs)
@@ -25,7 +25,7 @@ const activeTab = useQueryTab(tabs)
 <template>
   <AdminPage
     title="Safety & Approvals"
-    description="Standing rules you granted so agents can act without asking. Catastrophic actions (workspace wipes, fork bombs, force pushes, repo deletion/visibility) always ask."
+    description="Standing approvals granted to agents. High-risk actions (workspace deletion, force pushes, and repository changes) always require confirmation."
   >
     <PageTabs v-if="tabs.length > 1" v-model="activeTab" :tabs="tabs" label="Safety & Approvals sections" />
     <StandingApprovalsPage v-if="isAdmin && activeTab === 'everyone'" />

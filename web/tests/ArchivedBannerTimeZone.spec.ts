@@ -27,7 +27,7 @@ describe('the archived banner reads the date in the viewer’s own time zone', (
 
     const w = mount(ArchivedBanner, { props: { room }, global: { plugins: [pinia, queryPlugin(testQueryClient())] } })
 
-    expect(w.text()).toContain('Archived by Someone on 12 November. Read-only.')
+    expect(w.text()).toContain('Archived by Someone on November 12. Read-only.')
     w.unmount()
   })
 })

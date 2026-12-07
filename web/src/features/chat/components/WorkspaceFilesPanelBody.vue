@@ -71,7 +71,7 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
   </template>
 
   <template v-else-if="workspaces && workspaces.length === 0">
-    <p class="text-sm text-muted-foreground">This chat's turns haven't changed any files yet.</p>
+    <p class="text-sm text-muted-foreground">No files have been modified in this thread yet.</p>
   </template>
 
   <template v-else-if="workspaces">
@@ -98,7 +98,7 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
           </Button>
         </div>
         <p v-if="portsFailed" class="text-xs text-muted-foreground">Couldn't check listening ports.</p>
-        <p v-else-if="ports && !ports.running" class="text-xs text-muted-foreground">Workspace machine is asleep; open a port or run a server to wake it.</p>
+        <p v-else-if="ports && !ports.running" class="text-xs text-muted-foreground">Workspace is stopped; open a port or start a server to resume it.</p>
         <div v-else-if="ports && ports.ports.length > 0" class="flex flex-wrap gap-1.5">
           <div v-for="port in ports.ports" :key="port" class="inline-flex items-center rounded-md border bg-background">
             <button
@@ -137,14 +137,14 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
       </div>
 
       <p v-if="changesTruncated" data-truncated role="note" class="rounded-lg border border-border bg-muted/60 px-3 py-2 text-xs text-muted-foreground">
-        The latest turn changed more files than are listed: the Changed marks may be incomplete.
+        The latest turn modified more files than shown; Changed badges may be incomplete.
       </p>
 
       <div data-tree class="min-w-0">
         <p v-if="rootFailed" class="text-sm text-muted-foreground">Couldn't load this folder.</p>
         <p v-else-if="root && root.entries.length === 0" class="text-sm text-muted-foreground">This folder is empty.</p>
         <template v-else-if="root">
-          <p v-if="root.cut" data-cut class="mb-1 text-xs text-muted-foreground">Showing the first entries — this folder holds more.</p>
+          <p v-if="root.cut" data-cut class="mb-1 text-xs text-muted-foreground">Showing partial entries; this folder contains more items.</p>
           <ul class="flex list-none flex-col">
             <li v-for="row in treeRows" :key="row.path">
               <button
@@ -169,7 +169,7 @@ const fileName = computed(() => (props.openFile ? props.openFile.split('/').at(-
 
       <div v-if="openFile" data-file class="min-w-0 border-t pt-3">
         <p v-if="fileFailed" data-file-error role="alert" class="text-sm text-muted-foreground">Couldn't load this file.</p>
-        <p v-else-if="fileView && fileView.binary" data-binary class="text-sm text-muted-foreground">binary file, {{ fileView.size }} bytes</p>
+        <p v-else-if="fileView && fileView.binary" data-binary class="text-sm text-muted-foreground">Binary file ({{ fileView.size }} bytes)</p>
         <FileTextPreview
           v-else-if="fileView"
           :url="fileUrl(openFile)"

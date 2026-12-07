@@ -25,14 +25,14 @@ const takeBack = useMutation({
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 
 const error = computed(() => {
-  if (takeBack.error.value) return takeBack.error.value instanceof ApiError ? takeBack.error.value.message : 'It could not be taken back.'
-  if (list.error.value) return list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.'
+  if (takeBack.error.value) return takeBack.error.value instanceof ApiError ? takeBack.error.value.message : 'Could not revoke approval.'
+  if (list.error.value) return list.error.value instanceof ApiError ? list.error.value.message : 'Could not load standing approvals.'
   return null
 })
 </script>
 
 <template>
-  <AdminPage title="Always allowed" description="What people have told their agents they may do without asking. You can take any of these back. Taking one back does not notify its owner. It appears on their Always allowed page, under “Taken back by an admin”, and the next time that agent needs it, it asks them again.">
+  <AdminPage title="Standing approvals" description="Actions members have allowed their agents to run without asking. Revoking a rule does not notify the owner; it moves to their revoked list under Safety & Approvals and prompts again on next use.">
     <!-- Outside the chain below, so a message can never hide the table or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div v-if="list.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading standing approvals">
@@ -41,8 +41,8 @@ const error = computed(() => {
     <Empty v-else-if="rows && !rows.length" class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><ShieldCheck class="size-5" /></EmptyMedia>
-        <EmptyTitle data-empty class="font-serif text-lg font-semibold text-foreground">Nobody has allowed anything always.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">When someone tells an agent it may do something without asking, it shows here.</EmptyDescription>
+        <EmptyTitle data-empty class="font-serif text-lg font-semibold text-foreground">No standing approvals</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Standing approvals granted by members appear here.</EmptyDescription>
       </EmptyHeader>
     </Empty>
     <!-- Wide tables scroll sideways inside the card on a phone, rather than squeezing. -->
@@ -50,11 +50,11 @@ const error = computed(() => {
       <table class="w-full min-w-[38rem] border-collapse text-sm">
         <thead>
           <tr class="border-b bg-muted/60 text-left text-muted-foreground">
-            <th scope="col" class="px-4 py-2.5 font-semibold">Person</th>
+            <th scope="col" class="px-4 py-2.5 font-semibold">Member</th>
             <th scope="col" class="px-4 py-2.5 font-semibold">Allows</th>
-            <th scope="col" class="px-4 py-2.5 font-semibold">Where</th>
-            <th scope="col" class="px-4 py-2.5 font-semibold">Since</th>
-            <th scope="col" class="px-4 py-2.5 text-right font-semibold">Take back</th>
+            <th scope="col" class="px-4 py-2.5 font-semibold">Scope</th>
+            <th scope="col" class="px-4 py-2.5 font-semibold">Granted</th>
+            <th scope="col" class="px-4 py-2.5 text-right font-semibold">Action</th>
           </tr>
         </thead>
         <tbody>
@@ -67,7 +67,7 @@ const error = computed(() => {
             <td class="px-4 py-2.5 text-muted-foreground whitespace-nowrap">{{ row.tool }} · {{ row.where }}</td>
             <td class="px-4 py-2.5 whitespace-nowrap">{{ date(row.createdAt) }}</td>
             <td class="px-4 py-2.5 text-right">
-              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-revoke @click="takeBack.mutate(row.id)">Take back</Button>
+              <Button variant="outline" size="sm" class="min-h-9 pointer-coarse:min-h-11" data-revoke @click="takeBack.mutate(row.id)">Revoke</Button>
             </td>
           </tr>
         </tbody>

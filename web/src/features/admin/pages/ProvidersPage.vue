@@ -42,7 +42,7 @@ const preset = ref('other')
 const chosen = computed(() => providerPresets.find((p) => p.id === preset.value)!)
 const groups: { label: string; items: ProviderPreset[] }[] = [
   { label: 'Hosted', items: providerPresets.filter((p) => p.group === 'hosted') },
-  { label: 'On your own machine', items: providerPresets.filter((p) => p.group === 'local') },
+  { label: 'Self-hosted', items: providerPresets.filter((p) => p.group === 'local') },
   { label: 'Account', items: providerPresets.filter((p) => p.group === 'account') },
   { label: 'Other', items: providerPresets.filter((p) => p.group === 'other') },
 ]
@@ -212,9 +212,9 @@ const remove = useMutation({
 const busy = computed(() => save.isPending.value || remove.isPending.value)
 
 const error = computed(() => {
-  if (save.error.value) return save.error.value instanceof ApiError ? save.error.value.message : 'The provider was not saved.'
-  if (remove.error.value) return remove.error.value instanceof ApiError ? remove.error.value.message : 'The provider was not removed.'
-  return list.error.value ? (list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.') : null
+  if (save.error.value) return save.error.value instanceof ApiError ? save.error.value.message : 'Could not save provider.'
+  if (remove.error.value) return remove.error.value instanceof ApiError ? remove.error.value.message : 'Could not remove provider.'
+  return list.error.value ? (list.error.value instanceof ApiError ? list.error.value.message : 'Could not load providers.') : null
 })
 
 function submit() {
@@ -234,7 +234,7 @@ function drop() {
 </script>
 
 <template>
-  <AdminPage title="Model keys" description="The model providers your agents use. Keys are stored encrypted and are never shown again.">
+  <AdminPage title="Providers" description="Model providers for your agents. Keys are stored encrypted and never shown again.">
     <!-- Outside the chain below, so a message can never hide the list or the form next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
@@ -279,7 +279,7 @@ function drop() {
                   </SelectGroup>
                 </SelectContent>
               </Select>
-              <FieldDescription v-if="hasChatGpt">This org already has a ChatGPT account.</FieldDescription>
+              <FieldDescription v-if="hasChatGpt">This organization already has a ChatGPT account.</FieldDescription>
             </Field>
             <Field v-if="isChatGpt">
               <FieldLabel for="provider-name">Name</FieldLabel>
@@ -297,7 +297,7 @@ function drop() {
                   and enter <strong class="font-mono tracking-wider">{{ pending.userCode }}</strong>
                 </p>
                 <div class="flex flex-wrap items-center gap-2">
-                  <span class="text-muted-foreground">Waiting for you to approve…</span>
+                  <span class="text-muted-foreground">Waiting for approval…</span>
                   <Button type="button" variant="ghost" @click="cancelSignIn">Cancel</Button>
                 </div>
               </div>
@@ -321,9 +321,7 @@ function drop() {
                 <FieldLabel for="provider-base-url">Address</FieldLabel>
                 <Input id="provider-base-url" v-model="form.baseUrl" type="url" :disabled="locked" required />
                 <FieldDescription v-if="isNew && chosen.group === 'local'">
-                  If Meshstead runs in a container, <code>localhost</code> is Meshstead itself: use the address of the machine running it, for example
-                  <code>http://192.168.1.20:11434/v1</code>, and make sure the server listens on that address. A key is required here: if the server
-                  doesn't check keys, any 8 or more characters will do.
+                  When running in a container, use the host machine's LAN address (for example <code>http://192.168.1.20:11434/v1</code>) rather than <code>localhost</code>. If the server does not require a key, enter any 8+ characters.
                 </FieldDescription>
               </Field>
             </div>
@@ -338,8 +336,8 @@ function drop() {
                 :placeholder="keyPlaceholder"
               />
               <FieldDescription v-if="selectedProvider?.keySet">Leave empty to keep the current key.</FieldDescription>
-              <FieldDescription v-if="selectedProvider?.keyUnreadable">This key can't be read any more. Enter it again.</FieldDescription>
-              <FieldDescription v-if="locked">Set in the server's configuration. Change it there.</FieldDescription>
+              <FieldDescription v-if="selectedProvider?.keyUnreadable">Stored key could not be decrypted. Enter it again.</FieldDescription>
+              <FieldDescription v-if="locked">Managed in server configuration.</FieldDescription>
             </Field>
             <div v-if="!isChatGpt" class="flex flex-wrap items-center gap-2">
               <Button type="submit" size="lg" :disabled="busy || locked || (isNew && (nameTaken || !listed))">{{ isNew ? 'Add provider' : 'Save provider' }}</Button>

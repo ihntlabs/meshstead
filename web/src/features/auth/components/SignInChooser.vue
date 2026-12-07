@@ -73,7 +73,7 @@ const withPassword = () =>
 
 <template>
   <div class="flex flex-col gap-6">
-    <p class="font-serif text-lg text-muted-foreground">Choose how you'll sign in.</p>
+    <p class="font-serif text-lg text-muted-foreground">Choose a sign-in method.</p>
     <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
     <Button v-if="!invite && canRetry" type="button" size="lg" variant="outline" :disabled="asking" @click="askInvite">
       <Spinner v-if="asking" data-icon="inline-start" />
@@ -84,29 +84,29 @@ const withPassword = () =>
         <Button type="button" size="lg" :disabled="busy !== null" @click="withPasskey">
           <Spinner v-if="busy === 'passkey'" data-icon="inline-start" />
           <KeyRound v-else data-icon="inline-start" />
-          Create my passkey
+          Create passkey
         </Button>
-        <p class="text-sm text-muted-foreground">Your phone or computer asks for your fingerprint, face or PIN.</p>
+        <p class="text-sm text-muted-foreground">Use your device's passkey (fingerprint, face, or PIN).</p>
       </div>
       <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
-        <h2 class="font-serif text-lg font-semibold">Or a name and password</h2>
+        <h2 class="font-serif text-lg font-semibold">Or username and password</h2>
         <p v-if="invite.hasName && invite.name" data-kept-name class="text-sm text-muted-foreground">
-          Your sign-in name is <span class="font-mono">{{ invite.name }}</span>
+          Username: <span class="font-mono">{{ invite.name }}</span>
         </p>
         <FieldGroup>
           <Field v-if="!invite.hasName">
-            <FieldLabel for="invite-name">Sign-in name</FieldLabel>
+            <FieldLabel for="invite-name">Username</FieldLabel>
             <Input id="invite-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
           </Field>
           <Field>
             <FieldLabel for="invite-password">Password</FieldLabel>
             <Input id="invite-password" v-model="password" type="password" autocomplete="new-password" maxlength="128" required />
-            <FieldDescription>At least 10 characters. A few words together works well.</FieldDescription>
+            <FieldDescription>At least 10 characters.</FieldDescription>
           </Field>
         </FieldGroup>
         <Button type="submit" size="lg" variant="outline" :disabled="busy !== null">
           <Spinner v-if="busy === 'password'" data-icon="inline-start" />
-          Create my sign-in
+          Create account
         </Button>
       </form>
     </template>

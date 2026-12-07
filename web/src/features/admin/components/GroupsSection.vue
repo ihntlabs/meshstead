@@ -127,8 +127,8 @@ function memberNamesPreview(ids: string[]) {
   <div class="grid gap-4">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="text-lg font-semibold">Groups &amp; teams</h2>
-        <p class="text-sm text-muted-foreground">Organize people into teams to scope shared rooms, agent access, knowledge collections, and OIDC group sync.</p>
+        <h2 class="text-lg font-semibold">Groups</h2>
+        <p class="text-sm text-muted-foreground">Organize members into groups to scope rooms, agent access, knowledge collections, and OIDC group sync.</p>
       </div>
       <Button v-if="editingId === null" data-new-group @click="openCreate">
         <Plus data-icon="inline-start" />

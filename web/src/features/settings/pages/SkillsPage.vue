@@ -110,25 +110,25 @@ const undoable = (c: SkillChange, all: SkillChange[]) =>
   c.canUndo && !c.undone && c.kind !== 'Deleted' && (c.number === 1 || all.some((o) => o.number === c.number - 1))
 
 const agentName = computed(() => agents.data.value?.find((a) => a.id === agent.value)?.displayName ?? 'this agent')
-const allChats = computed(() => `all of ${agentName.value}'s chats`)
+const allChats = computed(() => `all ${agentName.value} threads`)
 // A copy is there; whether it is the same is not said (an admin may have edited it, or another chat shared one of the name).
 const copied = (row: SkillRow) =>
-  row.sharedVersion === null ? '' : ` · a copy is in ${allChats.value}${row.sharedVersion < row.version ? ' · changed since' : ''}`
+  row.sharedVersion === null ? '' : ` · shared across ${allChats.value}${row.sharedVersion < row.version ? ' · updated since' : ''}`
 const where = (row: SkillRow) =>
-  row.reach === 'agent' ? `In ${allChats.value}` : `${row.private ? 'Your private chat' : `In ${row.roomName ?? 'a room'}`}${copied(row)}`
+  row.reach === 'agent' ? `In ${allChats.value}` : `${row.private ? 'Private thread' : `In ${row.roomName ?? 'a room'}`}${copied(row)}`
 const copyOf = (row: SkillRow) =>
   row.reach === 'room' && row.sharedVersion !== null ? list.data.value?.skills.find((s) => s.reach === 'agent' && s.name === row.name) : undefined
 const isCopy = computed(() => shown.value?.row.reach === 'agent')
 const describes = computed(() => {
   switch (step.value) {
     case 'share':
-      return `Everyone who talks with ${agentName.value} gets it, in their private chats and in shared rooms, and people in the organization can read it here. Other agents never get it. It replaces a copy already there, and later changes here need this again. This is all of what is copied:`
+      return `Makes this skill available to everyone using ${agentName.value} across private threads and rooms (other agents do not receive it). Replaces any existing shared copy:`
     case 'delete':
       return isCopy.value
-        ? `It and its history are gone from ${allChats.value} for good. Chats with their own copy keep it.`
-        : 'It and its history are removed. This cannot be undone.'
+        ? `Removes this skill and its history from ${allChats.value}. Thread-specific copies are kept.`
+        : 'Removes this skill and its history. This cannot be undone.'
     case 'edit':
-      return 'The agent has what you save the next time it reads this skill. You can undo it.'
+      return 'Changes take effect the next time the agent reads this skill. You can undo edits.'
     default:
       return shown.value?.row.description
   }
@@ -205,7 +205,7 @@ const importer = useMutation({
 </script>
 
 <template>
-  <AdminPage title="Skills" description="What each agent has learned to do. You see the skills used in your conversations.">
+  <AdminPage title="Skills" description="Repeatable skills learned by agents or imported into your threads.">
     <div class="flex flex-wrap items-end justify-between gap-3">
       <label class="flex w-full max-w-xs flex-col gap-1.5 text-sm font-semibold">
         Agent
@@ -230,7 +230,7 @@ const importer = useMutation({
         <EmptyHeader>
           <EmptyMedia variant="icon"><BookOpen /></EmptyMedia>
           <EmptyTitle>No skills yet</EmptyTitle>
-          <EmptyDescription>When this agent works something out, it can save it as a skill.</EmptyDescription>
+          <EmptyDescription>Skills saved by this agent appear here.</EmptyDescription>
         </EmptyHeader>
       </Empty>
       <ul class="flex flex-col gap-3">
@@ -243,16 +243,16 @@ const importer = useMutation({
         </li>
         <li v-for="b in list.data.value.bundled" :key="b.name" data-bundled class="rounded-2xl border bg-card p-4 shadow-soft">
           <p class="text-[0.9375rem] font-semibold">{{ b.name }}</p>
-          <p class="text-sm text-muted-foreground">{{ b.description }} · comes with Meshstead</p>
+          <p class="text-sm text-muted-foreground">{{ b.description }} · Built-in</p>
         </li>
       </ul>
-      <p v-if="list.data.value.hiddenCount" data-hidden class="text-sm text-muted-foreground">{{ list.data.value.hiddenCount }} more room skills you can't see.</p>
+      <p v-if="list.data.value.hiddenCount" data-hidden class="text-sm text-muted-foreground">{{ list.data.value.hiddenCount }} more room skills hidden.</p>
     </template>
 
     <section v-if="recent.data.value && (recent.data.value.changes.length || recent.data.value.ready.length)" data-recent class="flex flex-col gap-2">
       <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Recent changes</h2>
       <p v-for="r in recent.data.value.ready" :key="`ready-${r.skillId}`" data-ready class="flex items-center justify-between gap-3 text-sm">
-        <span class="min-w-0 break-words">{{ r.name }} looks safe to use in {{ allChats }}.</span>
+        <span class="min-w-0 break-words">{{ r.name }} is ready to share across {{ allChats }}.</span>
         <Button variant="outline" size="sm" @click="share(r.skillId)">Use in {{ allChats }}</Button>
       </p>
       <p v-for="c in recent.data.value.changes" :key="c.changeId" data-recent-change class="flex items-center justify-between gap-3 text-sm">
@@ -342,7 +342,7 @@ const importer = useMutation({
         </template>
 
         <DialogFooter v-else-if="shown">
-          <Button variant="outline" @click="step = 'read'">Keep it</Button>
+          <Button variant="outline" @click="step = 'read'">Cancel</Button>
           <Button variant="destructive" data-delete-confirm :disabled="act.isPending.value" @click="act.mutate({ run: () => deleteSkill(openId!), closes: true })">Delete</Button>
         </DialogFooter>
       </DialogContent>

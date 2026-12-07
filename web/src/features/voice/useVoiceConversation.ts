@@ -401,7 +401,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
 
     if (isBrowserStt()) {
       if (!isBrowserSpeechRecognitionSupported()) {
-        const msg = 'Browser speech recognition is not supported in this browser. Try Chrome, Edge, or Safari, or configure a server STT provider.'
+        const msg = 'Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.'
         lastError.value = msg
         options.onError?.(msg)
         return
@@ -425,7 +425,7 @@ export function useVoiceConversation(options: UseVoiceConversationOptions) {
     }
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
-      const msg = 'Voice conversation is not supported in this browser.'
+      const msg = 'Voice calls are not supported in this browser.'
       lastError.value = msg
       options.onError?.(msg)
       return

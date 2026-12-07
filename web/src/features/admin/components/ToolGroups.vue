@@ -67,7 +67,7 @@ function setGroup(group: { tools: ToolInfo[]; count: number }) {
           <span class="flex min-w-0 flex-1 flex-col gap-1">
             <span class="flex flex-wrap items-center gap-2">
               <span class="font-mono text-[0.9375rem] font-semibold break-all">{{ tool.name }}</span>
-              <Badge v-if="tool.effect === 'Destructive'" variant="outline" class="border-notice-border bg-notice text-notice-foreground">asks first</Badge>
+              <Badge v-if="tool.effect === 'Destructive'" variant="outline" class="border-notice-border bg-notice text-notice-foreground">requires approval</Badge>
             </span>
             <span class="text-sm leading-snug text-muted-foreground">{{ tool.description }}</span>
             <span v-if="tool.note" data-tool-note class="text-sm leading-snug font-medium text-notice-foreground">{{ tool.note }}</span>

@@ -21,9 +21,9 @@ export function useArchiveRestore(roomId: () => string) {
     mutationFn: () => archiveRoom(roomId()),
     onSuccess: () => {
       refresh()
-      toast.success('Room archived. It is under Archived.')
+      toast.success('Room archived.')
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not archived.'),
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not archive room.'),
   })
   const restore = useMutation({
     mutationFn: () => restoreRoom(roomId()),
@@ -31,7 +31,7 @@ export function useArchiveRestore(roomId: () => string) {
       refresh()
       toast.success('Room restored.')
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not restored.'),
+    onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not restore room.'),
   })
   return { archive, restore }
 }

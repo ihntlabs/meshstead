@@ -87,9 +87,9 @@ describe('ChatPage /yolo command', () => {
     await flush()
 
     expect(sendSpy).not.toHaveBeenCalled()
-    expect(dialog()!.textContent).toContain('Turn on yolo mode for 8 hours?')
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 8 hours?')
 
-    dialogButton('Turn on yolo').click()
+    dialogButton('Enable auto-approve').click()
     for (let i = 0; i < 4; i++) await flush()
     expect(calls.filter((c) => c === 'PUT /api/threads/t1/yolo')).toHaveLength(1)
     expect(chat.myThreadYolo).not.toBeNull()
@@ -108,7 +108,7 @@ describe('ChatPage /yolo command', () => {
     await wrapper.get('form').trigger('submit')
     await flush()
     expect(sendSpy).not.toHaveBeenCalled()
-    expect(dialog()!.textContent).toContain('Turn on yolo mode for 8 hours?')
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 8 hours?')
     dialogButton('Cancel').click()
     await flush()
 
@@ -122,7 +122,7 @@ describe('ChatPage /yolo command', () => {
 
   it('typing_slash_opens_command_menu_supports_tab_autocomplete_and_enter_execution', async () => {
     const commands = [
-      { command: '/yolo', description: 'Turn on yolo mode for 8 hours' },
+      { command: '/yolo', description: 'Enable auto-approve for 8 hours' },
       { command: '/yolo off', description: 'Turn off yolo mode' },
       { command: '/new', description: 'Start a new conversation' },
     ]
@@ -138,7 +138,7 @@ describe('ChatPage /yolo command', () => {
 
     await box.setValue('/yo')
     expect(wrapper.findAll('[role="option"]').map((o) => o.text())).toEqual([
-      '/yoloTurn on yolo mode for 8 hours',
+      '/yoloEnable auto-approve for 8 hours',
       '/yolo offTurn off yolo mode',
     ])
 
@@ -206,9 +206,9 @@ describe('ChatPage /yolo command', () => {
     await wrapper.get('#composer').setValue('/yolo')
     await wrapper.get('form').trigger('submit')
     await flush()
-    expect(dialog()!.textContent).toContain('Turn on yolo mode for 8 hours?')
+    expect(dialog()!.textContent).toContain('Enable auto-approve for 8 hours?')
 
-    dialogButton('Turn on yolo').click()
+    dialogButton('Enable auto-approve').click()
     for (let i = 0; i < 6; i++) await flush()
     expect(calls).toContain('POST /api/rooms/r1/threads')
     expect(calls).toContain('PUT /api/threads/t-new/yolo')

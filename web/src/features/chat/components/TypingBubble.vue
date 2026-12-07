@@ -53,7 +53,7 @@ function arrive(vnode: VNode) {
         <!-- Anyone in the chat can stop a running turn. A listening turn (an untagged message to an engaged agent) can also be sent away. -->
         <Button v-if="!neutral" data-stop type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" :disabled="stopping" @click="$emit('stop')">{{ stopping ? 'Stopping…' : 'Stop' }}</Button>
         <Button v-if="!neutral" data-steer type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('steer')">Steer</Button>
-        <Button v-if="listening" data-send-away type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('sendAway')">Send away</Button>
+        <Button v-if="listening" data-send-away type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('sendAway')">Dismiss</Button>
       </header>
       <div class="message-prose flex w-fit max-w-full flex-col gap-2.5 rounded-2xl rounded-tl-md bg-bubble-agent px-4 py-3 text-bubble-agent-foreground">
         <div v-if="narration.length || steering.length || !text" class="flex flex-col items-start gap-1">

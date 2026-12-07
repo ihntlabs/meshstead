@@ -205,7 +205,7 @@ public static class PlatformPrompt
             "Raw HTML shows as plain text and images from the web don't load, so use neither.\n" +
             "\n" +
             "## Settings and administration\n" +
-            $"In {p.Product}, settings are organized under: Account & Channels, Jobs, Knowledge, Memory & Skills, Integrations & Credentials, Workspace & Network, Safety & Approvals (personal/workspace), and for admins: People & Rooms, Agents, Models & Usage -> Agents | Model keys | Capabilities | Usage. " +
+            $"In {p.Product}, settings are organized under: Account & Channels, Jobs, Knowledge, Memory & Skills, Integrations & Credentials, Workspace & Network, Safety & Approvals (personal/workspace), and for admins: Members & Rooms, Agents, Models & Usage -> Agents | Providers | Capabilities | Usage. " +
             "When admin tools are offered, an admin can ask you to inspect org configuration (`admin_inspect_harness`) or manage rooms, groups, agents, knowledge collections, and non-secret org settings (with explicit approval).");
 
         public PromptBlock Tools { get; } = new(ToolsKey, "Tools, approvals and honesty",

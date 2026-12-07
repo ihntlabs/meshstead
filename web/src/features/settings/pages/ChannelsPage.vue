@@ -222,7 +222,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <p v-if="!telegram || !telegram.configured" data-telegram-unconfigured class="text-sm text-muted-foreground">
-              Telegram is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
+              Telegram is not configured for this organization yet. An admin can connect a bot under Account &amp; Channels → Organization bots.
             </p>
 
             <template v-else-if="telegram.linked">
@@ -317,7 +317,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                 </Button>
               </div>
               <p class="text-xs text-muted-foreground">
-                Direct messages here always reply in Telegram without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+                Direct messages here always reply in Telegram without triggering Meshstead push notifications. Turn notifications off to stop forwarding web threads and scheduled jobs here.
               </p>
             </template>
 
@@ -372,7 +372,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <p v-if="!discord || !discord.configured" data-discord-unconfigured class="text-sm text-muted-foreground">
-              Discord is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
+              Discord is not configured for this organization yet. An admin can connect a bot under Account &amp; Channels → Organization bots.
             </p>
 
             <template v-else-if="discord.linked">
@@ -467,7 +467,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                 </Button>
               </div>
               <p class="text-xs text-muted-foreground">
-                Direct messages here always reply in Discord without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+                Direct messages here always reply in Discord without triggering Meshstead push notifications. Turn notifications off to stop forwarding web threads and scheduled jobs here.
               </p>
             </template>
 
@@ -526,7 +526,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="flex flex-col gap-4">
             <p v-if="!slack || !slack.configured" data-slack-unconfigured class="text-sm text-muted-foreground">
-              Slack is not configured for this organization yet. An admin can connect a bot under Account & Channels → Org bots.
+              Slack is not configured for this organization yet. An admin can connect a bot under Account &amp; Channels → Organization bots.
             </p>
 
             <template v-else-if="slack.linked">
@@ -561,13 +561,13 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                   :disabled="channelBusy"
                   @change="onDefaultAgentChange('slack', $event)"
                 >
-                  <option value="" disabled>Choose an agent…</option>
+                  <option value="" disabled>Select an agent…</option>
                   <option v-for="agent in agents" :key="agent.id" :value="agent.id">{{ agent.displayName }}</option>
                 </select>
               </div>
 
               <div v-if="slack.agentBots?.length" data-slack-agent-bots class="flex flex-col gap-2 rounded-xl border bg-muted/30 p-3">
-                <p class="text-xs font-medium text-muted-foreground">Direct agent bots</p>
+                <p class="text-xs font-medium text-muted-foreground">Dedicated agent bots</p>
                 <div
                   v-for="bot in slack.agentBots"
                   :key="bot.agentId"
@@ -618,7 +618,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
                 </Button>
               </div>
               <p class="text-xs text-muted-foreground">
-                Direct messages here always reply in Slack without buzzing Meshstead push notifications. Turn notifications off to stop forwarding Web chats and scheduled jobs here.
+                Direct messages here always reply in Slack without triggering Meshstead push notifications. Turn notifications off to stop forwarding web threads and scheduled jobs here.
               </p>
             </template>
 
@@ -667,7 +667,7 @@ function onDefaultAgentChange(channelId: string, event: Event) {
           </CardHeader>
           <CardContent class="text-sm text-muted-foreground">
             <p v-if="!selectedChannel.configured">
-              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Account & Channels → Org bots.
+              {{ selectedChannel.displayName }} is not configured for this organization yet. An admin can enable it under Account &amp; Channels → Organization bots.
             </p>
             <p v-else-if="selectedChannel.linked">
               Connected as {{ selectedChannel.externalDisplay ?? selectedChannel.displayName }}.

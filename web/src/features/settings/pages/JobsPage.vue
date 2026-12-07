@@ -168,19 +168,19 @@ const busy = computed(() => act.isPending.value || edit.isPending.value || saveA
  */
 const message = (e: unknown, fallback: string) => {
   if (!(e instanceof ApiError)) return fallback
-  if (e.status === 409 && e.title === 'Conflict') return 'The job changed while you were clicking. The list has been reloaded; try again.'
+  if (e.status === 409 && e.title === 'Conflict') return 'This job was modified elsewhere. The list has been refreshed; try again.'
   return e.message
 }
 const error = computed(() => {
-  if (act.error.value) return message(act.error.value, 'That could not be done.')
-  if (edit.error.value) return message(edit.error.value, 'The chat could not be opened.')
-  if (jobsQuery.error.value) return message(jobsQuery.error.value, 'The jobs could not be loaded.')
+  if (act.error.value) return message(act.error.value, 'Action failed.')
+  if (edit.error.value) return message(edit.error.value, 'Could not open thread.')
+  if (jobsQuery.error.value) return message(jobsQuery.error.value, 'Could not load jobs.')
   return null
 })
 </script>
 
 <template>
-  <AdminPage title="Jobs" description="Things your agents do on a schedule, for you alone. To make a job or change one, ask an agent in a private chat.">
+  <AdminPage title="Jobs" description="Scheduled tasks for your agents. Ask an agent in a thread to create or edit a scheduled job, or create an arrival job below.">
     <!-- Outside the chain below, so a message can never hide the list or the empty state next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
@@ -202,8 +202,8 @@ const error = computed(() => {
     <Empty v-else-if="data && !data.jobs.length" data-empty class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><CalendarClock class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No jobs yet.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Ask an agent in a private chat to do something on a schedule, such as a weekly summary every Monday at 8.</EmptyDescription>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No jobs yet</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Ask an agent to run a recurring task, or create an arrival job above.</EmptyDescription>
       </EmptyHeader>
     </Empty>
     <ul v-else-if="data" class="flex flex-col gap-4">
@@ -236,7 +236,7 @@ const error = computed(() => {
       <DialogContent class="sm:max-w-md" :show-close-button="false">
         <DialogHeader>
           <DialogTitle class="break-words">Delete '{{ deleting?.name }}'?</DialogTitle>
-          <DialogDescription>It stops running and can't be brought back. A run that has already started finishes.</DialogDescription>
+          <DialogDescription>This cannot be undone. Active runs will finish before removal.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" @click="deleting = null">Cancel</Button>
@@ -248,15 +248,15 @@ const error = computed(() => {
     <Dialog :open="enablingYolo !== null" @update:open="(open) => { if (!open) enablingYolo = null }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">
         <DialogHeader>
-          <DialogTitle class="break-words">Turn on yolo mode for '{{ enablingYolo?.name }}'?</DialogTitle>
+          <DialogTitle class="break-words">Enable auto-approve for '{{ enablingYolo?.name }}'?</DialogTitle>
           <DialogDescription>
-            Runs of this job will auto-approve eligible actions on your own workspace and tools without parking for confirmation.
-            Whole-workspace deletes, fork bombs, job changes, and shared-room resources still ask. Yolo turns off automatically if you edit the job's instruction or check.
+            Scheduled runs will automatically approve eligible workspace and tool actions without pausing for confirmation.
+            High-risk actions (workspace deletion, job changes, and shared-room resources) still require approval. Auto-approve resets if you edit the job's instructions.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" @click="enablingYolo = null">Cancel</Button>
-          <Button type="button" @click="confirmEnableYolo">Turn on yolo</Button>
+          <Button type="button" @click="confirmEnableYolo">Enable auto-approve</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -266,7 +266,7 @@ const error = computed(() => {
         <DialogHeader>
           <DialogTitle class="break-words">Secrets for '{{ configuringSecrets?.name }}'</DialogTitle>
           <DialogDescription>
-            Selected saved secrets are injected cleanly during scheduled runs of this job without asking for approval. Granted secrets clear automatically if you edit the job's instruction or check.
+            Selected secrets are injected during scheduled runs without prompting for approval. Secret grants clear automatically if you edit the job's instructions.
           </DialogDescription>
         </DialogHeader>
         <div class="flex flex-col gap-2 py-2">
@@ -287,7 +287,7 @@ const error = computed(() => {
               <span v-if="s.description" class="text-xs text-muted-foreground">{{ s.description }}</span>
             </span>
           </label>
-          <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Settings → Secrets.</p>
+          <p v-if="savedSecrets.length === 0" class="text-sm text-muted-foreground">No saved secrets found in Integrations &amp; Credentials → Secrets.</p>
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" @click="configuringSecrets = null">Cancel</Button>

@@ -215,7 +215,7 @@ watch(
       if (!d.own && !loadingRoom.value) toast.info(d.removed ? "You're no longer in that room." : 'That room was deleted.')
       void router.replace('/')
     } else if (d.threadId === threadId.value) {
-      if (!d.own) toast.info('That chat was deleted.')
+      if (!d.own) toast.info('That thread was deleted.')
       void router.replace(`/rooms/${d.roomId}`)
     }
   },
@@ -236,7 +236,7 @@ async function applyComposerYolo(enabled: boolean, message: string) {
         tid = await chat.ensureMainThread(roomId.value)
         await chat.openThread(tid)
       } else {
-        tid = await chat.startThread('New conversation')
+        tid = await chat.startThread('New thread')
         await router.replace(`/rooms/${roomId.value}/threads/${tid}`)
       }
     }
@@ -245,7 +245,7 @@ async function applyComposerYolo(enabled: boolean, message: string) {
     confirmingYolo.value = false
     toast.success(message)
   } catch (e) {
-    toast.error(`Yolo mode could not be changed: ${e instanceof Error ? e.message : 'unknown error'}.`)
+    toast.error(`Auto-approve could not be updated: ${e instanceof Error ? e.message : 'unknown error'}.`)
   } finally {
     yoloBusy.value = false
   }
@@ -260,14 +260,14 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
     }
     if (trimmed === '/yolo off') {
       if (!threadId.value || !chat.myThreadYolo) {
-        toast.info('Yolo mode is already off.')
+        toast.info('Auto-approve is already off.')
         return
       }
-      await applyComposerYolo(false, 'Yolo mode turned off.')
+      await applyComposerYolo(false, 'Auto-approve disabled.')
       return
     }
     if (chat.myThreadYolo) {
-      await applyComposerYolo(true, 'Yolo mode extended for 8 hours.')
+      await applyComposerYolo(true, 'Auto-approve extended for 8 hours.')
       return
     }
     confirmingYolo.value = true
@@ -284,7 +284,7 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
   if (steerMatch) {
     const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item] : []))
     if (!running.length) {
-      toast.info('Nothing is running right now to steer.')
+      toast.info('No active response to steer.')
       return
     }
     const rest = (steerMatch[1] ?? '').trim()
@@ -319,7 +319,7 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
       await chat.steerTurn(target.turnId, instruction)
       toast.success(`Steered ${target.agentName}.`)
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "It couldn't be steered. Try again.")
+      toast.error(e instanceof Error ? e.message : 'Could not steer response. Try again.')
     }
     return
   }
@@ -327,14 +327,14 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
   if (trimmed === '/stop') {
     const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.turnId] : []))
     if (!running.length) {
-      toast.info('Nothing is running right now.')
+      toast.info('No active response.')
       return
     }
     try {
       await Promise.all(running.map((id) => chat.stopTurn(id)))
-      toast.success('Stopped the active turn.')
+      toast.success('Response stopped.')
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "It couldn't be stopped. Try again.")
+      toast.error(e instanceof Error ? e.message : 'Could not stop response. Try again.')
     }
     return
   }
@@ -351,7 +351,7 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
 
 const title = computed(() => {
   if (isMainStream.value) return chat.currentRoom?.name ?? ''
-  if (composingNew.value) return isSharedRoom.value ? 'New thread' : 'New conversation'
+  if (composingNew.value) return 'New thread'
   return chat.currentThread ? plainTitle(chat.currentThread.title) : (chat.currentRoom?.name ?? '')
 })
 /** Who is here; while an agent answers, that takes its place. */
@@ -359,10 +359,10 @@ const answeringNames = computed(() => [...new Set(chat.timeline.flatMap((item) =
 const subtitle = computed(() => {
   const room = chat.currentRoom
   if (!room) return ''
-  if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} answering`
-  if (room.kind === 'Private') return `Just you and ${room.name}`
+  if (answeringNames.value.length) return `${answeringNames.value.join(' and ')} ${answeringNames.value.length > 1 ? 'are' : 'is'} responding`
+  if (room.kind === 'Private') return 'Agent'
   if (room.kind === 'Direct') return 'Direct message'
-  const people = room.openToOrg ? `Everyone in org (${room.people.length})` : room.people.map(chat.personName).join(', ')
+  const people = room.openToOrg ? `Everyone in organization (${room.people.length})` : room.people.map(chat.personName).join(', ')
   if (isMainStream.value) return people
   return people ? `${room.name} · ${people}` : room.name
 })
@@ -374,18 +374,18 @@ const subtitle = computed(() => {
       <Empty class="border-0">
         <EmptyHeader class="gap-2">
           <EmptyMedia><BrandMark :size="72" /></EmptyMedia>
-          <EmptyTitle class="font-serif text-[1.75rem] font-semibold tracking-[-0.01em]">Pick a room</EmptyTitle>
-          <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">Choose someone to talk with on the left. A private chat is just you and them.</EmptyDescription>
+          <EmptyTitle class="font-serif text-[1.75rem] font-semibold tracking-[-0.01em]">Select a room</EmptyTitle>
+          <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">Choose an agent, direct message, or room from the sidebar.</EmptyDescription>
         </EmptyHeader>
       </Empty>
     </div>
 
     <div v-else class="flex min-h-0 flex-1">
-      <!-- Conversations in this room -->
+      <!-- Threads in this room -->
       <section
         v-if="(wide && !isDirectRoom) || depth === 1"
         class="page-in flex w-full flex-col border-r bg-background lg:w-72 lg:shrink-0"
-        aria-label="Conversations"
+        aria-label="Threads"
       >
         <header class="flex min-h-16 items-center gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 lg:px-4">
           <Button v-if="!wide" variant="ghost" size="icon" class="rounded-pill" aria-label="Back to rooms" @click="router.push('/')"><ArrowLeft /></Button>

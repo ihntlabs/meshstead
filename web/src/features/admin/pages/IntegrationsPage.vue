@@ -347,7 +347,7 @@ const mcpErrorHint = computed(() => {
     return 'Sandboxed MCP servers run inside an isolated microVM where persistent files live under /workspace/... Make sure each argument is separated cleanly (space or new line), or for read-only DB servers like @database-mcp/sqlite, add --allow-write to Arguments or use :memory:.'
   }
   if (/\b401\b|\b403\b|unauthorized|forbidden/i.test(msg)) {
-    return 'Verify your API key or custom header, or if installing a sandboxed package, check workspace network access in Admin → Sandbox.'
+    return 'Verify your API key or custom header, or if installing a sandboxed package, check workspace network access in Workspace & Network → Sandbox.'
   }
   return null
 })
@@ -550,7 +550,7 @@ function effectLabel(effect: McpToolView['effect']) {
       <div>
         <h2 id="bundled-plugins-heading" class="text-base font-semibold">Built-in plugins</h2>
         <p class="text-sm text-muted-foreground">
-          Disable a bundled plugin if your org prefers MCP servers or saved secrets instead. Turning a plugin off hides its tools and personal connections cards and blocks tool calls immediately.
+          Disable a bundled plugin if your organization prefers MCP servers or saved secrets instead. Turning a plugin off hides its tools and personal connections and blocks tool calls immediately.
         </p>
       </div>
 
@@ -746,7 +746,7 @@ function effectLabel(effect: McpToolView['effect']) {
           </li>
           <li>
             <span class="font-medium text-foreground">Enable on an agent:</span>
-            Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Admin → Agents</RouterLink> and turn on tools under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
+            Once saved, go to <RouterLink to="/admin/agents" class="font-medium text-foreground underline">Agents, Models &amp; Usage → Agents</RouterLink> and turn on tools under <span class="font-medium text-foreground">MCP: &lt;Server&gt;</span>. <code class="font-mono">Read</code> tools run automatically; <code class="font-mono">Write</code> and <code class="font-mono">Destructive</code> tools prompt for approval.
           </li>
         </ol>
       </div>
@@ -920,7 +920,7 @@ function effectLabel(effect: McpToolView['effect']) {
                 :placeholder="form.transport === 'stdio' ? 'e.g. Playwright Browser, Obsidian, Postgres' : 'e.g. Microsoft Learn, Linear'"
                 data-mcp-name
               />
-              <FieldDescription>Shown in Agents tool groups (`MCP: &lt;Display name&gt;`).</FieldDescription>
+              <FieldDescription>Shown in Agents tool groups (MCP: &lt;Display name&gt;).</FieldDescription>
             </Field>
 
             <template v-if="form.transport === 'http'">
@@ -933,7 +933,7 @@ function effectLabel(effect: McpToolView['effect']) {
                   placeholder="https://mcp.example.com/mcp"
                   data-mcp-url
                 />
-                <FieldDescription>Streamable HTTP endpoint (`https://` or local LAN `http://`).</FieldDescription>
+                <FieldDescription>Streamable HTTP endpoint (https:// or local LAN http://).</FieldDescription>
               </Field>
 
               <FieldGroup class="grid gap-4 md:grid-cols-2">
@@ -945,8 +945,8 @@ function effectLabel(effect: McpToolView['effect']) {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="none">None (public or internal trust)</SelectItem>
-                      <SelectItem value="bearer">Bearer token (`Authorization: Bearer …`)</SelectItem>
-                      <SelectItem value="header">Custom header (e.g. `X-API-Key`)</SelectItem>
+                      <SelectItem value="bearer">Bearer token (Authorization: Bearer …)</SelectItem>
+                      <SelectItem value="header">Custom header (e.g. X-API-Key)</SelectItem>
                     </SelectContent>
                   </Select>
                 </Field>

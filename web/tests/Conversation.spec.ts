@@ -68,7 +68,7 @@ describe('Conversation', () => {
     const denySpy = vi.spyOn(chat, 'deny')
 
     await button(wrapper, 'Approve once').trigger('click')
-    await button(wrapper, "Don't allow").trigger('click')
+    await button(wrapper, "Deny").trigger('click')
     await flush()
 
     expect(approveSpy).toHaveBeenCalledWith(a1)
@@ -99,7 +99,7 @@ describe('Conversation', () => {
     await flush()
 
     expect(button(wrapper, 'Approve once').attributes('disabled')).toBeDefined()
-    expect(button(wrapper, "Don't allow").attributes('disabled')).toBeDefined()
+    expect(button(wrapper, "Deny").attributes('disabled')).toBeDefined()
   })
 
   it('words_left_for_the_open_room_are_typed_into_the_composer_once_and_only_there', async () => {
@@ -135,7 +135,7 @@ describe('Conversation', () => {
 
     // The working bubble above the card, and the card: each is the same call, for this thread and this agent.
     const buttons = wrapper.findAll('[data-send-away]')
-    expect(buttons.map((b) => b.text())).toEqual(['Send away', 'Send away Jules'])
+    expect(buttons.map((b) => b.text())).toEqual(['Dismiss', 'Dismiss Jules'])
     await buttons[0]!.trigger('click')
     await flush()
     await buttons[1]!.trigger('click')
@@ -211,7 +211,7 @@ describe('Conversation', () => {
     chat.threads = [{ id: 't1', title: 'Chat', startedAt: '2026-11-10T12:00:00Z', listening: [], canDelete: false, yolo: [{ personId: 'p1', until }] }]
 
     const wrapper = mount(Conversation, { global: { plugins: [pinia] }, attachTo: document.body })
-    expect(wrapper.get('[data-yolo-status]').text()).toContain('Yolo mode on until')
+    expect(wrapper.get('[data-yolo-status]').text()).toContain('Auto-approve on until')
 
     await wrapper.get('[data-yolo-off]').trigger('click')
     await flush()

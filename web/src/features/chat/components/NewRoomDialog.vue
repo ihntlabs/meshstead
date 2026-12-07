@@ -78,17 +78,17 @@ const optionClass =
     <DialogContent class="sm:max-w-md" :show-close-button="false">
       <form class="grid gap-4" @submit.prevent="name.trim() && !create.isPending.value && create.mutate()">
         <DialogHeader>
-          <DialogTitle>New shared room</DialogTitle>
-          <DialogDescription>Everyone in it can see its conversations, and so can its agent.</DialogDescription>
+          <DialogTitle>New room</DialogTitle>
+          <DialogDescription>Members and assigned agents can read all threads in this room.</DialogDescription>
         </DialogHeader>
         <label class="flex flex-col gap-1.5 text-sm font-semibold">
           Name
-          <Input v-model="name" type="text" maxlength="100" autocomplete="off" placeholder="Family" />
+          <Input v-model="name" type="text" maxlength="100" autocomplete="off" placeholder="Engineering" />
         </label>
         <label :class="optionClass">
           <Checkbox :model-value="openToOrg" @update:model-value="(v) => { openToOrg = v === true; if (openToOrg) { groupId = ''; openToGroup = false } }" />
           <span class="min-w-0 flex-1">
-            <span class="block">Everyone in org</span>
+            <span class="block">Everyone in organization</span>
             <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
           </span>
         </label>
@@ -100,7 +100,7 @@ const optionClass =
               class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
               @change="() => { if (!groupId) openToGroup = false }"
             >
-              <option value="">None (manual people)</option>
+              <option value="">None (select members manually)</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
             </select>
           </label>

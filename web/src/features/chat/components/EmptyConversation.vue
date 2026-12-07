@@ -18,17 +18,17 @@ defineEmits<{ pick: [text: string] }>()
         <SpeakerAvatar v-else :name="roomName" agent size="lg" />
       </EmptyMedia>
       <EmptyTitle class="font-serif text-2xl font-semibold tracking-[-0.01em] text-foreground">
-        {{ shared ? `A fresh page in ${roomName}` : `Say hello to ${roomName}` }}
+        {{ roomName }}
       </EmptyTitle>
       <EmptyDescription class="max-w-sm text-[0.9375rem] leading-relaxed text-muted-foreground">
-        <template v-if="shared && agentNames.length">Everyone in this room sees what's said here. Mention {{ agentNames.join(' or ') }} to bring them in.</template>
-        <template v-else-if="shared">Everyone in this room sees what's said here.</template>
-        <template v-else-if="direct">A direct conversation between just the two of you.</template>
-        <template v-else>Ask a question or hand over a chore. {{ roomName }} checks with you before doing anything that can't be undone.</template>
+        <template v-if="shared && agentNames.length">Mention {{ agentNames.join(' or ') }} to include an agent.</template>
+        <template v-else-if="shared">Start a thread in {{ roomName }}.</template>
+        <template v-else-if="direct">Direct message with {{ roomName }}.</template>
+        <template v-else>Start a conversation with {{ roomName }}.</template>
       </EmptyDescription>
     </EmptyHeader>
     <EmptyContent v-if="starters.length" class="w-full max-w-md">
-      <ul class="flex w-full flex-col gap-2" aria-label="Ideas to start with">
+      <ul class="flex w-full flex-col gap-2" aria-label="Suggested prompts">
         <li v-for="(starter, i) in starters" :key="starter.text" class="starter" :style="{ '--i': i }">
           <button
             type="button"

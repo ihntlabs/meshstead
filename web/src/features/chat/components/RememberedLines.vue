@@ -40,7 +40,7 @@ const summary = computed(() => {
       : names.length === 2
         ? `${names[0]} and ${names[1]}`
         : `${names[0]}, ${names[1]}, and ${names.length - 2} ${names.length - 2 === 1 ? 'other' : 'others'}`
-  return `${who} remembered ${count} things`
+  return `${who} remembered ${count} items`
 })
 </script>
 

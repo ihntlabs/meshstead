@@ -16,7 +16,7 @@ async function copy() {
 
 <template>
   <div class="invite flex flex-col gap-3 rounded-2xl bg-accent p-4 text-accent-foreground shadow-soft">
-    <p class="text-[0.9375rem] font-semibold">Send this link to {{ name }}. It works once and expires in 3 days. It also lets them set a new password.</p>
+    <p class="text-[0.9375rem] font-semibold">Invite link for {{ name }} (single-use, expires in 3 days).</p>
     <div class="flex gap-2">
       <Input :model-value="link" readonly :aria-label="`Invite link for ${name}`" class="font-mono text-sm" @focus="($event.target as HTMLInputElement).select()" />
       <Button variant="outline" size="lg" class="shrink-0" @click="copy">

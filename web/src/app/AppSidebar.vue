@@ -33,7 +33,9 @@ const chat = useChat()
 const route = useRoute()
 const router = useRouter()
 
-const hello = computed(() => `${greeting()}, ${session.me?.displayName ?? 'friend'}`)
+const hello = computed(() =>
+  session.me?.displayName ? `${greeting()}, ${session.me.displayName}` : greeting(),
+)
 
 async function openAgent(agentId: string) {
   const roomId = await chat.openPrivateRoom(agentId)

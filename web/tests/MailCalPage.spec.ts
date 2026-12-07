@@ -78,7 +78,7 @@ describe('MailCalPage', () => {
 
   it('shows_empty_state_when_no_accounts_are_connected', async () => {
     const { wrapper } = await mountMailCal([])
-    expect(wrapper.get('[data-empty]').text()).toContain('No mail or calendar accounts connected yet.')
+    expect(wrapper.get('[data-empty]').text()).toContain('No mail or calendar accounts connected')
   })
 
   it('connects_jmap_account_clears_secret_and_keeps_token_out_of_caches', async () => {
@@ -296,7 +296,7 @@ describe('MailCalPage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(calls).toContain('DELETE /api/me/mail-calendar/mc-1')
-    expect(wrapper.get('[data-empty]').text()).toContain('No mail or calendar accounts connected yet.')
+    expect(wrapper.get('[data-empty]').text()).toContain('No mail or calendar accounts connected')
   })
 
   it('shows_server_error_when_save_is_refused', async () => {
@@ -408,7 +408,7 @@ describe('MailCalPage', () => {
 
     const sharedSection = wrapper.get('[data-mail-cal-shared-section]')
     expect(sharedSection.text()).toContain('family')
-    expect(sharedSection.text()).toContain('Org / Family')
+    expect(sharedSection.text()).toContain('Organization')
     expect(sharedSection.find('[data-mail-cal-scope="org"]').exists()).toBe(false)
     expect(sharedSection.find('[data-mail-cal-delete="mc-org"]').exists()).toBe(false)
   })

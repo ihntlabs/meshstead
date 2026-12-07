@@ -8,7 +8,7 @@ import { cn } from '@/shared/lib/utils'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 
-type JumpGroup = 'Rooms' | 'Agents' | 'People' | 'Settings'
+type JumpGroup = 'Rooms' | 'Agents' | 'Direct messages' | 'Settings'
 
 interface JumpItem {
   id: string
@@ -43,7 +43,7 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:account:notifications', group: 'Settings', label: 'Notifications', subtitle: 'Account & Channels', keywords: 'push alerts devices', to: '/settings/account?tab=notifications' },
   { id: 'settings:account:channels', group: 'Settings', label: 'Channels', subtitle: 'Account & Channels', keywords: 'telegram discord slack', to: '/settings/account?tab=channels' },
   { id: 'settings:account:api-keys', group: 'Settings', label: 'API keys', subtitle: 'Account & Channels', keywords: 'tokens personal api', to: '/settings/account?tab=api-keys' },
-  { id: 'settings:account:org-channels', group: 'Settings', label: 'Org bots', subtitle: 'Account & Channels', keywords: 'telegram discord slack admin bots', adminOnly: true, to: '/settings/account?tab=org-channels' },
+  { id: 'settings:account:org-channels', group: 'Settings', label: 'Organization bots', subtitle: 'Account & Channels', keywords: 'telegram discord slack admin bots', adminOnly: true, to: '/settings/account?tab=org-channels' },
 
   // Jobs
   { id: 'settings:jobs', group: 'Settings', label: 'Jobs', subtitle: 'Scheduled tasks & automations', keywords: 'cron schedule tasks', to: '/settings/jobs' },
@@ -66,23 +66,23 @@ const settingsDestinations: JumpItem[] = [
   { id: 'settings:workspace:network', group: 'Settings', label: 'Network rules', subtitle: 'Workspace & Network', keywords: 'allowlist firewall domains', adminOnly: true, to: '/settings/workspace?tab=network' },
 
   // Safety & Approvals
-  { id: 'settings:safety:yours', group: 'Settings', label: 'Your always allowed', subtitle: 'Safety & Approvals', keywords: 'approvals standing safety', to: '/settings/safety?tab=yours' },
-  { id: 'settings:safety:everyone', group: 'Settings', label: 'Everyone in org', subtitle: 'Safety & Approvals', keywords: 'org standing approvals safety', adminOnly: true, to: '/settings/safety?tab=everyone' },
+  { id: 'settings:safety:yours', group: 'Settings', label: 'Personal approvals', subtitle: 'Safety & Approvals', keywords: 'approvals standing safety', to: '/settings/safety?tab=yours' },
+  { id: 'settings:safety:everyone', group: 'Settings', label: 'Organization approvals', subtitle: 'Safety & Approvals', keywords: 'org standing approvals safety', adminOnly: true, to: '/settings/safety?tab=everyone' },
 
-  // People & Rooms (Admin)
-  { id: 'admin:people:people', group: 'Settings', label: 'People', subtitle: 'People & Rooms', keywords: 'users members invites', adminOnly: true, to: '/admin/people?tab=people' },
-  { id: 'admin:people:groups', group: 'Settings', label: 'Groups', subtitle: 'People & Rooms', keywords: 'teams permissions', adminOnly: true, to: '/admin/people?tab=groups' },
-  { id: 'admin:people:rooms', group: 'Settings', label: 'Shared rooms', subtitle: 'People & Rooms', keywords: 'rooms channels admin', adminOnly: true, to: '/admin/people?tab=rooms' },
-  { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'People & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
+  // Members & Rooms (Admin)
+  { id: 'admin:people:people', group: 'Settings', label: 'Members', subtitle: 'Members & Rooms', keywords: 'users people members invites', adminOnly: true, to: '/admin/people?tab=people' },
+  { id: 'admin:people:groups', group: 'Settings', label: 'Groups', subtitle: 'Members & Rooms', keywords: 'teams permissions', adminOnly: true, to: '/admin/people?tab=groups' },
+  { id: 'admin:people:rooms', group: 'Settings', label: 'Rooms', subtitle: 'Members & Rooms', keywords: 'rooms shared channels admin', adminOnly: true, to: '/admin/people?tab=rooms' },
+  { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'Members & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
 
   // Agents, Models & Usage (Admin)
   { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents, Models & Usage', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },
-  { id: 'admin:agents:providers', group: 'Settings', label: 'Model keys', subtitle: 'Agents, Models & Usage', keywords: 'providers llm api keys openai anthropic', adminOnly: true, to: '/admin/agents?tab=providers' },
+  { id: 'admin:agents:providers', group: 'Settings', label: 'Providers', subtitle: 'Agents, Models & Usage', keywords: 'providers llm api keys openai anthropic model keys', adminOnly: true, to: '/admin/agents?tab=providers' },
   { id: 'admin:agents:capabilities', group: 'Settings', label: 'Capabilities', subtitle: 'Agents, Models & Usage', keywords: 'capabilities search voice image embeddings', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:web-search', group: 'Settings', label: 'Web search', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'brave searxng search', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:voice', group: 'Settings', label: 'Voice (STT & TTS)', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'speech to text text to speech audio whisper', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
-  { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic Embeddings', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
+  { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic embeddings', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
   { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents, Models & Usage', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
 ].map((dest): JumpItem => {
   const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }
@@ -97,7 +97,7 @@ const allItems = computed<JumpItem[]>(() => {
     id: `room:${r.id}`,
     group: 'Rooms',
     label: r.name || 'Room',
-    subtitle: r.kind === 'Shared' ? 'Shared room' : r.kind === 'Private' ? 'Private chat' : 'Direct message',
+    subtitle: r.kind === 'Shared' ? 'Room' : r.kind === 'Private' ? 'Agent' : 'Direct message',
     keywords: `${r.kind} room`,
     run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
   }))
@@ -118,10 +118,10 @@ const allItems = computed<JumpItem[]>(() => {
     .filter((p) => !p.disabledAt && p.id !== session.me?.personId)
     .map((p) => ({
       id: `person:${p.id}`,
-      group: 'People',
+      group: 'Direct messages',
       label: p.displayName,
       subtitle: 'Direct message',
-      keywords: `person dm ${p.role}`,
+      keywords: `person member dm ${p.role}`,
       run: async () => {
         const roomId = await chat.openDirectRoom(p.id)
         await goTo(`/rooms/${encodeURIComponent(roomId)}`)
@@ -150,7 +150,7 @@ const groupedItems = computed(() => {
     list.push({ item, index })
     byGroup.set(item.group, list)
   })
-  for (const group of ['Rooms', 'Agents', 'People', 'Settings'] as JumpGroup[]) {
+  for (const group of ['Rooms', 'Agents', 'Direct messages', 'Settings'] as JumpGroup[]) {
     const items = byGroup.get(group)
     if (items?.length) groups.push({ group, items })
   }
@@ -224,14 +224,14 @@ onBeforeUnmount(() => {
     <DialogContent class="gap-0 overflow-hidden p-0 sm:max-w-lg" :show-close-button="false">
       <DialogHeader class="sr-only">
         <DialogTitle>Quick jump</DialogTitle>
-        <DialogDescription>Search rooms, agents, people, and settings.</DialogDescription>
+        <DialogDescription>Search rooms, agents, members, and settings.</DialogDescription>
       </DialogHeader>
 
       <div ref="inputWrapper" class="flex items-center gap-2 border-b px-3 py-2.5">
         <Search class="size-4 shrink-0 text-muted-foreground" />
         <Input
           v-model="query"
-          placeholder="Jump to room, agent, person, or setting..."
+          placeholder="Jump to room, agent, member, or setting..."
           aria-label="Quick jump search"
           class="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
           @keydown="onInputKeydown"
@@ -263,7 +263,7 @@ onBeforeUnmount(() => {
           >
             <Hash v-if="item.group === 'Rooms'" class="size-4 shrink-0 text-muted-foreground" />
             <Bot v-else-if="item.group === 'Agents'" class="size-4 shrink-0 text-muted-foreground" />
-            <User v-else-if="item.group === 'People'" class="size-4 shrink-0 text-muted-foreground" />
+            <User v-else-if="item.group === 'Direct messages'" class="size-4 shrink-0 text-muted-foreground" />
             <Settings v-else class="size-4 shrink-0 text-muted-foreground" />
             <span class="min-w-0 flex-1 truncate font-medium">{{ item.label }}</span>
             <span v-if="item.subtitle" class="shrink-0 text-xs text-muted-foreground">{{ item.subtitle }}</span>

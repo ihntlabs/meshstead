@@ -205,7 +205,7 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
           <Globe v-else class="size-4 shrink-0 text-primary" />
           <div class="flex min-w-0 flex-wrap items-baseline gap-x-2">
             <span class="truncate text-sm font-medium">{{ item.data.title }}</span>
-            <span v-if="item.data.port === 6080 && item.data.path.startsWith('/vnc.html')" class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Live desktop</span>
+            <span v-if="item.data.port === 6080 && item.data.path.startsWith('/vnc.html')" class="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">Agent screen</span>
             <span v-else class="rounded-full bg-muted px-2 py-0.5 font-mono text-xs text-muted-foreground tabular-nums">:{{ item.data.port }}{{ item.data.path !== '/' ? item.data.path : '' }}</span>
           </div>
         </div>
@@ -217,7 +217,7 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
             data-open-screen-card
             @click="openPreviewCard(item.data, false)"
           >
-            Open screen
+            Agent screen
           </Button>
           <Button v-else-if="previewEnabled" variant="outline" size="sm" data-open-preview @click="openPreviewCard(item.data, false)">Preview</Button>
           <Button

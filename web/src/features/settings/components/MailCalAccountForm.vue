@@ -236,7 +236,7 @@ function onSubmit() {
           Organization accounts are usable by any member across chats. Agent mailboxes are usable exclusively by that agent.
         </template>
         <template v-else>
-          Your credentials are sealed on this server, never returned by the API, and usable in your private chats and personal arrival jobs (or shared rooms if you opt in with approval).
+          Credentials are encrypted on this server and usable in private threads and personal arrival jobs (or shared rooms if enabled with approval).
         </template>
       </CardDescription>
     </CardHeader>
@@ -271,7 +271,7 @@ function onSubmit() {
                 :disabled="busy || editing !== null"
                 @click="scope = 'org'"
               >
-                Organization / Family
+                Organization
               </Button>
               <Button
                 type="button"
@@ -554,7 +554,7 @@ function onSubmit() {
           <span class="flex flex-col gap-0.5">
             <span class="font-medium">Allow in shared rooms (with my approval)</span>
             <span class="text-xs text-muted-foreground">
-              When enabled, agents can use this account when you ask in a shared room, and every read or write will pause for your personal approval card.
+              When enabled, agents can use this account when you ask in a shared room, and every read or write will pause for your approval prompt.
             </span>
           </span>
         </label>

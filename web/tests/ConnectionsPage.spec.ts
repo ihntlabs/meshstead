@@ -166,7 +166,7 @@ describe('ConnectionsPage', () => {
 
     expect(wrapper.text().replace(/\s+/g, ' ')).toContain(
       'Connect services and Git providers so your agents can use them on your behalf. ' +
-        'Tokens are stored sealed on this server and never shown again.',
+        'Tokens are stored encrypted on this server and never shown again.',
     )
   })
 

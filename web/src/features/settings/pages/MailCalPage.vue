@@ -189,13 +189,13 @@ const loadError = computed(() => {
 const formError = computed(() => {
   const e = save.error.value ?? remove.error.value ?? toggleShared.error.value
   if (!e) return null
-  return e instanceof ApiError ? e.message : 'That could not be saved.'
+  return e instanceof ApiError ? e.message : 'Could not save account.'
 })
 
 const adminFormError = computed(() => {
   const e = saveAdmin.error.value ?? removeAdmin.error.value
   if (!e) return null
-  return e instanceof ApiError ? e.message : 'That could not be saved.'
+  return e instanceof ApiError ? e.message : 'Could not save account.'
 })
 
 function handleSave(payload: { label: string; input: MailCalAccountInput }) {
@@ -278,7 +278,7 @@ function handleCancelAdminEdit() {
     <Empty v-else-if="query.data.value && !accounts.length" data-empty class="rounded-2xl border border-solid bg-card py-10 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Mail class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No mail or calendar accounts connected yet.</EmptyTitle>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No mail or calendar accounts connected</EmptyTitle>
         <EmptyDescription class="text-muted-foreground">
           Connect a JMAP, IMAP/SMTP, CalDAV, or Google account above so agents can read mail, check schedules, or react to arrivals in your private chats and jobs.
         </EmptyDescription>
@@ -304,7 +304,7 @@ function handleCancelAdminEdit() {
 
     <section v-if="isAdmin || sharedAccounts.length" data-mail-cal-shared-section class="mt-4 flex flex-col gap-4 border-t pt-6">
       <div class="flex flex-col gap-1">
-        <h2 class="font-serif text-lg font-semibold text-foreground">Organization &amp; Agent accounts</h2>
+        <h2 class="font-serif text-lg font-semibold text-foreground">Organization &amp; agent accounts</h2>
         <p class="text-sm text-muted-foreground">
           <template v-if="isAdmin">
             Organization accounts are shared across members; agent mailboxes belong exclusively to the selected agent.

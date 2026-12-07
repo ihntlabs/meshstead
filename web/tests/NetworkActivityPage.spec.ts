@@ -127,7 +127,7 @@ describe('NetworkActivityPage', () => {
     expect(norm(blocksOf(wrapper)[0]!.text())).toContain('· Design ·')
     expect(norm(blocksOf(wrapper)[0]!.text())).not.toContain('Private')
     // An id would mean nothing to a person, so an unknown room is simply "A room".
-    expect(norm(blocksOf(wrapper)[1]!.text())).toContain('· A room ·')
+    expect(norm(blocksOf(wrapper)[1]!.text())).toContain('· Unknown room ·')
     expect(norm(blocksOf(wrapper)[1]!.text())).not.toContain('gone')
   })
 
@@ -233,7 +233,7 @@ describe('NetworkActivityPage', () => {
   it('says_there_is_no_activity_and_shows_no_block', async () => {
     const { wrapper } = await mountPage({ blocks: [], capped: false })
 
-    expect(norm(wrapper.get('[data-empty]').text())).toContain('No network activity in the last 30 days.')
+    expect(norm(wrapper.get('[data-empty]').text())).toContain('No network activity in the last 30 days')
     expect(blocksOf(wrapper)).toHaveLength(0)
   })
 
@@ -311,7 +311,7 @@ describe('NetworkActivityPage', () => {
 
     const text = norm(wrapper.text())
     expect(text).toContain(
-      'a credentialed Git provider attempt also names the provider, account, repository when there is one, and operation, under the same visibility. Kept for 30 days.',
+      'Outbound connections and brokered Git operations from your workspaces and rooms. Retained for 30 days.',
     )
   })
 

@@ -156,7 +156,7 @@ function formatDate(iso: string | null) {
             class="size-4 rounded border-input accent-primary"
             :disabled="create.isPending.value"
           />
-          <span>Allow admin endpoints (<code class="font-mono text-xs">/api/admin/*</code>) — off by default</span>
+          <span>Allow admin endpoints (<code class="font-mono text-xs">/api/admin/*</code>); off by default</span>
         </label>
         <p v-if="formError" class="mt-2 text-sm text-destructive">
           {{ formError }}
@@ -168,7 +168,7 @@ function formatDate(iso: string | null) {
       <CardHeader>
         <CardTitle class="text-base">Copy your new API key</CardTitle>
         <CardDescription>
-          This is the only time the full key for <strong>{{ createdKey.name }}</strong> will be shown. Store it somewhere safe.
+          This is the only time the full key for <strong>{{ createdKey.name }}</strong> will be shown.
         </CardDescription>
       </CardHeader>
       <CardContent class="flex flex-col gap-3 sm:flex-row sm:items-center">

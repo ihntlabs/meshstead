@@ -80,7 +80,7 @@ describe('ProvidersPage', () => {
     expect(wrapper.get('input#provider-name').attributes('disabled')).toBeDefined()
     expect(wrapper.get('input#provider-key').attributes('disabled')).toBeDefined()
     expect(wrapper.findAll('button').find((b) => b.text() === 'Save provider')!.attributes('disabled')).toBeDefined()
-    expect(wrapper.text()).toContain("Set in the server's configuration. Change it there.")
+    expect(wrapper.text()).toContain('Managed in server configuration.')
     expect(wrapper.findAll('button').some((b) => b.text() === 'Remove')).toBe(false)
   })
 
@@ -191,7 +191,7 @@ describe('ProvidersPage', () => {
     const { wrapper } = await mountPage([])
     await pickKind(wrapper, 'Ollama')
     expect(value(wrapper, 'provider-base-url')).toBe('http://localhost:11434/v1')
-    expect(wrapper.text()).toContain('is Meshstead itself')
+    expect(wrapper.text()).toContain('rather than localhost')
   })
 
   it('other_leaves_the_address_to_type', async () => {
@@ -308,7 +308,7 @@ describe('ProvidersPage', () => {
 
       expect(wrapper.text()).toContain('ABCD-1234')
       expect(wrapper.find('a[href="https://auth.openai.com/codex/device"]').exists()).toBe(true)
-      expect(wrapper.text()).toContain('Waiting for you to approve')
+      expect(wrapper.text()).toContain('Waiting for approval')
       expect(wrapper.get('#provider-kind').attributes('disabled')).toBeDefined() // a pending sign-in can't be swapped for another draft
       expect(wrapper.get('input#provider-name').attributes('disabled')).toBeDefined()
 
@@ -318,7 +318,7 @@ describe('ProvidersPage', () => {
 
       expect(calls).toContain('POST /api/admin/providers/chatgpt/chatgpt-sign-in/s1/check')
       expect(wrapper.text()).toContain('Signed in as person@example.test · Plus')
-      expect(wrapper.text()).not.toContain('Waiting for you to approve')
+      expect(wrapper.text()).not.toContain('Waiting for approval')
     } finally {
       vi.useRealTimers()
     }
