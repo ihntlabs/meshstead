@@ -45,6 +45,7 @@ public static class AudioSpeechEndpoint
         return (WolverineContinue.Result(), resolution);
     }
 
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/audio/speech")]
     public static async Task<IResult> Post(
         OpenAiSpeechRequest req,

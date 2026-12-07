@@ -700,6 +700,7 @@ builder.Services.AddHostedService<RoomUpgradeStartup>();
 var app = builder.Build();
 
 app.UseForwardedHeaders();
+app.UseMiddleware<SecurityHeadersMiddleware>();
 app.UseWebSockets();
 // Intercept requests to the isolated preview host before static files, auth, API routes, SignalR, or SPA fallback.
 app.UseMiddleware<PreviewProxyMiddleware>();

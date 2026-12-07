@@ -10,12 +10,13 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Field, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
-import { addPerson, inviteLink, listPeople, listSignIns, reissueInvite, type Role } from '../api'
+import { addPerson, deactivatePerson, inviteLink, listPeople, listSignIns, reactivatePerson, reissueInvite, type Role, updatePersonRole } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import InviteLink from '../components/InviteLink.vue'
 
@@ -66,6 +67,36 @@ async function newLink(person: PersonSummary) {
   const result = await reissueInvite(person.id)
   invite.value = { personId: person.id, name: person.displayName, link: inviteLink(result.inviteCode) }
 }
+
+const confirmDeactivate = ref<PersonSummary | null>(null)
+
+const roleMutation = useMutation({
+  mutationFn: ({ personId, nextRole }: { personId: string; nextRole: Role }) => updatePersonRole(personId, nextRole),
+  onSuccess: (_res, { nextRole }) => {
+    toast.success(`Role updated to ${nextRole}.`)
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not update role.'),
+})
+
+const deactivateMutation = useMutation({
+  mutationFn: (personId: string) => deactivatePerson(personId),
+  onSuccess: () => {
+    confirmDeactivate.value = null
+    toast.success('Person deactivated.')
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not deactivate person.'),
+})
+
+const reactivateMutation = useMutation({
+  mutationFn: (personId: string) => reactivatePerson(personId),
+  onSuccess: () => {
+    toast.success('Person reactivated.')
+    void queryClient.invalidateQueries({ queryKey: keys.people.root() })
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reactivate person.'),
+})
 </script>
 
 <template>
@@ -130,9 +161,63 @@ async function newLink(person: PersonSummary) {
             </span>
           </span>
           <Badge :variant="person.role === 'Admin' ? 'default' : 'secondary'">{{ person.role }}</Badge>
-          <Button variant="ghost" size="sm" class="max-sm:-ml-3 max-sm:basis-full max-sm:justify-start max-sm:pl-12" @click="newLink(person)">New sign-in link</Button>
+          <Badge v-if="person.disabledAt" variant="destructive">Disabled</Badge>
+          <div class="flex flex-wrap items-center gap-1 max-sm:basis-full max-sm:pl-12">
+            <Button
+              v-if="!person.disabledAt"
+              variant="ghost"
+              size="sm"
+              :disabled="roleMutation.isPending.value"
+              @click="roleMutation.mutate({ personId: person.id, nextRole: person.role === 'Admin' ? 'Member' : 'Admin' })"
+            >
+              {{ person.role === 'Admin' ? 'Make Member' : 'Make Admin' }}
+            </Button>
+            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person)">New sign-in link</Button>
+            <Button
+              v-if="!person.disabledAt"
+              variant="ghost"
+              size="sm"
+              class="text-destructive hover:text-destructive"
+              :disabled="deactivateMutation.isPending.value"
+              @click="confirmDeactivate = person"
+            >
+              Deactivate
+            </Button>
+            <Button
+              v-else
+              variant="ghost"
+              size="sm"
+              :disabled="reactivateMutation.isPending.value"
+              @click="reactivateMutation.mutate(person.id)"
+            >
+              Reactivate
+            </Button>
+          </div>
         </li>
       </ul>
     </section>
+
+    <Dialog :open="confirmDeactivate !== null" @update:open="(now) => { if (!now) confirmDeactivate = null }">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Deactivate {{ confirmDeactivate?.displayName }}?</DialogTitle>
+          <DialogDescription>
+            They will be signed out, their personal API keys will be revoked, and they will be removed from shared rooms.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="confirmDeactivate = null">Cancel</Button>
+          <Button
+            type="button"
+            variant="destructive"
+            data-confirm-deactivate
+            :disabled="deactivateMutation.isPending.value"
+            @click="confirmDeactivate && deactivateMutation.mutate(confirmDeactivate.id)"
+          >
+            Deactivate
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   </AdminPage>
 </template>

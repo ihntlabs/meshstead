@@ -25,7 +25,7 @@ internal static class Invites
         var invite = await session.LoadAsync<Invite>(code, ct);
         if (invite is null || !invite.IsUsableAt(now)) return null;
         var person = await session.LoadAsync<Person>(invite.PersonId, ct);
-        return person is null ? null : new UsableInvite(invite, person);
+        return person is null || person.DisabledAt is not null ? null : new UsableInvite(invite, person);
     }
 
     /// <summary>

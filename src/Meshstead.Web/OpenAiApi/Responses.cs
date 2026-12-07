@@ -74,6 +74,7 @@ public static class ResponsesEndpoint
         return OpenAiTurnBridge.ValidatePrompt(prompt, "input must not be empty.");
     }
 
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/responses")]
     public static async Task<IResult> Post(
         ResponsesRequest req,

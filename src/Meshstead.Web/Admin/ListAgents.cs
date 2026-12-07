@@ -15,7 +15,7 @@ public static class ListAgentsEndpoint
     public static async Task<IReadOnlyList<AgentView>> Get([NotBody] Person caller, IQuerySession session, CancellationToken ct)
     {
         var agents = await session.Query<AgentDefinition>()
-            .Where(a => a.OrgId == caller.OrgId)
+            .Where(a => a.OrgId == caller.OrgId && a.ArchivedAt == null)
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
         var admin = caller.Role == OrgRole.Admin;

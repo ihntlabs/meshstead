@@ -131,8 +131,12 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/agents/{id}/platform-prompt"] = Audience.AdminPolicy,
         ["POST /api/agents"] = Audience.AdminPolicy,
         ["PUT /api/agents/{id}"] = Audience.AdminPolicy,
+        ["DELETE /api/agents/{id}"] = Audience.AdminPolicy,
         ["POST /api/people"] = Audience.AdminPolicy,
         ["POST /api/people/{id}/invite"] = Audience.AdminPolicy,
+        ["PUT /api/admin/people/{personId}/role"] = Audience.AdminPolicy,
+        ["POST /api/admin/people/{personId}/deactivate"] = Audience.AdminPolicy,
+        ["POST /api/admin/people/{personId}/reactivate"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,

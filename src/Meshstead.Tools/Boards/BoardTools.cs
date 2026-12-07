@@ -554,11 +554,7 @@ public sealed class CardMoveTool : ITool
 
         if (column is CardColumn.InReview or CardColumn.Done)
         {
-            var activeSubagents = await session.Query<SubagentRun>()
-                .CountAsync(r => r.BoardCardId == cardRes.Value.Id
-                    && (r.Status == SubagentStatus.Queued
-                        || r.Status == SubagentStatus.Running
-                        || r.Status == SubagentStatus.WaitingOnChild), ct);
+            var activeSubagents = await new Meshstead.Rooms.ThreadActivityReader(session).CountActiveForCardAsync(cardRes.Value.Id, ct);
             if (activeSubagents > 0)
             {
                 return ToolResult.Fail(

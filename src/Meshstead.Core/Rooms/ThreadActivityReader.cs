@@ -62,4 +62,11 @@ public sealed class ThreadActivityReader(IQuerySession session)
 
         return new ThreadActivitySnapshot(selectedRuns, selectedProcesses);
     }
+
+    public Task<int> CountActiveForCardAsync(Guid cardId, CancellationToken ct = default) =>
+        session.Query<SubagentRun>()
+            .CountAsync(r => r.BoardCardId == cardId
+                && (r.Status == SubagentStatus.Queued
+                    || r.Status == SubagentStatus.Running
+                    || r.Status == SubagentStatus.WaitingOnChild), ct);
 }
