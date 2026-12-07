@@ -160,6 +160,7 @@ public class ListToolTests(MeshsteadFixture f) : IAsyncLifetime
             ["list_clear"] = [(Args(new { name = shopping.Name }), shopping.Scope), (Args(new { name = todo.Name }), todo.Scope)],
             ["mcp_register_server"] = [(Args(new { name = "Demo", slug = "demo", transport = "http", url = "https://mcp.example.com/mcp" }), $"org:{_org}")],
             ["mcp_enable_tools"] = [(Args(new { server_slug = "demo", tools = new[] { "ping" } }), $"org:{_org}")],
+            ["admin_manage_agent"] = [(Args(new { action = "create", id = "helper", display_name = "Helper", provider = "echo", model = "echo-1" }), $"org:{_org}")],
         };
 
         var registry = f.Host.Services.GetRequiredService<ToolRegistry>();

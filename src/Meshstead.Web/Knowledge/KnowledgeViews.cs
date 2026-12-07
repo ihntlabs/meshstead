@@ -5,43 +5,6 @@ using Meshstead.Orgs;
 
 namespace Meshstead.Web.Knowledge;
 
-/// <summary>
-/// Sanitized source configuration view matching the shared <c>KnowledgeSourceView</c> contract.
-/// Never exposes <c>EncryptedAuthToken</c> or <c>WebhookSecretHash</c>.
-/// </summary>
-public sealed record KnowledgeSourceView(
-    string Kind,
-    string? DirectoryPath,
-    string? GitRepoUrl,
-    string? GitBranch,
-    string? PathPrefix,
-    bool HasAuthToken,
-    string? AuthTokenLast4,
-    bool HasWebhookSecret,
-    IReadOnlyList<string> IgnoreGlobs,
-    int SyncIntervalMinutes,
-    string? WritebackSubfolder,
-    DateTimeOffset? LastSyncedAt,
-    string? LastSyncError,
-    string? LastSyncSummary)
-{
-    public static KnowledgeSourceView From(KnowledgeSourceConfig s) => new(
-        Kind: s.Kind.ToString().ToLowerInvariant(),
-        DirectoryPath: s.DirectoryPath,
-        GitRepoUrl: s.GitRepoUrl,
-        GitBranch: s.GitBranch,
-        PathPrefix: s.PathPrefix,
-        HasAuthToken: !string.IsNullOrEmpty(s.EncryptedAuthToken),
-        AuthTokenLast4: s.AuthTokenLast4,
-        HasWebhookSecret: !string.IsNullOrEmpty(s.WebhookSecretHash),
-        IgnoreGlobs: [.. s.IgnoreGlobs],
-        SyncIntervalMinutes: s.SyncIntervalMinutes,
-        WritebackSubfolder: s.WritebackSubfolder,
-        LastSyncedAt: s.LastSyncedAt,
-        LastSyncError: s.LastSyncError,
-        LastSyncSummary: s.LastSyncSummary);
-}
-
 public sealed record KnowledgeCollectionView(
     Guid Id,
     string Slug,

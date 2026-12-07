@@ -35,17 +35,8 @@ internal static class RoomRules
             .ToListAsync(ct))
         .ToHashSet();
 
-    public static async Task<string?> CheckGroupsAsync(IQuerySession session, Guid orgId, IReadOnlyCollection<Guid> groupIds, CancellationToken ct)
-    {
-        if (groupIds.Count == 0) return null;
-        var distinct = groupIds.Distinct().ToList();
-        var known = (await session.Query<OrgGroup>()
-            .Where(g => g.OrgId == orgId && distinct.Contains(g.Id))
-            .Select(g => g.Id)
-            .ToListAsync(ct))
-            .ToHashSet();
-        return distinct.All(known.Contains) ? null : "Every group must exist in this organization.";
-    }
+    public static Task<string?> CheckGroupsAsync(IQuerySession session, Guid orgId, IReadOnlyCollection<Guid> groupIds, CancellationToken ct) =>
+        AgentValidation.CheckGroupsAsync(session, orgId, groupIds, ct);
 
     public static async Task<(int Status, string Title)?> CheckAgentsForCallerAsync(
         IQuerySession session, Person caller, IReadOnlyCollection<string> agents, CancellationToken ct)
