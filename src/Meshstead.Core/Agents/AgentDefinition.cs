@@ -62,6 +62,11 @@ public sealed class AgentDefinition
     /// </summary>
     public List<Guid> GroupIds { get; set; } = [];
 
+    /// <summary>
+    /// Knowledge collection ids that this agent is explicitly linked to (in addition to org-wide or group-scoped visibility).
+    /// </summary>
+    public List<Guid> KnowledgeCollectionIds { get; set; } = [];
+
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]
     public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];
@@ -82,6 +87,7 @@ public sealed class AgentDefinition
         copy.Tools = [.. Tools];
         copy.Fallbacks = [.. Fallbacks];
         copy.GroupIds = [.. GroupIds];
+        copy.KnowledgeCollectionIds = [.. KnowledgeCollectionIds];
         return copy;
     }
 

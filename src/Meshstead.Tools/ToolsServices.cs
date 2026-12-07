@@ -118,6 +118,10 @@ public static class ToolsServices
         services.AddSingleton<ITool, ListClearTool>();
         services.AddScoped<Meshstead.Memories.MemoryStore>();
         services.AddScoped<Meshstead.Memories.LearnedStore>();
+        services.AddScoped<Meshstead.Knowledge.KnowledgeStore>();
+        services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeSearchTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeListTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeReadTool>();
         services.TryAddSingleton<Meshstead.Memories.IEmbedder, Meshstead.Memories.NoEmbedder>();
         services.TryAddSingleton<Meshstead.Memories.TurnQueryEmbeddings>();
         services.AddSingleton<ITool, MemorySaveTool>();

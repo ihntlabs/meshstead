@@ -35,12 +35,17 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
             g => g.Id,
             g => (IReadOnlySet<PersonId>)g.Members.Where(inOrg.Contains).Select(p => new PersonId(p)).ToHashSet());
 
+        var groupManagers = groups.ToDictionary(
+            g => g.Id,
+            g => (IReadOnlySet<PersonId>)g.Managers.Where(inOrg.Contains).Select(p => new PersonId(p)).ToHashSet());
+
         return new OrgSnapshot(
             id,
             people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
             roomMembers,
             people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone),
             rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet(),
-            groupMembers);
+            groupMembers,
+            groupManagers);
     }
 }
