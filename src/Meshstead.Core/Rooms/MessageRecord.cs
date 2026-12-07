@@ -37,6 +37,12 @@ public sealed class MessageRecord
     /// <summary>When posted by <c>CardWorkflowSaga</c>, the Kanban card id this turn is executing.</summary>
     public Guid? BoardCardId { get; set; }
 
+    /// <summary>For an agent's message, the person (<see cref="TurnContext.Speaker"/>) the turn acted for.</summary>
+    public Guid? ActsFor { get; set; }
+
+    /// <summary>Agent-to-agent hop depth (0 for direct person/job/card turns; incremented on each agent @mention hop).</summary>
+    public int AgentHop { get; set; }
+
     /// <summary>Who may see this message. A scope that cannot be parsed is visible to nobody.</summary>
     public Visibility ToVisibility() => RecordVisibility.From(Scope);
 }

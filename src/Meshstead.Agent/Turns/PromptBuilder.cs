@@ -170,7 +170,9 @@ public static partial class PromptBuilder
         IReadOnlyList<WorkspaceInstructionFile>? workspaceInstructions = null,
         InvokedSkillPrompt? invokedSkill = null,
         IReadOnlyDictionary<string, PromptAttachment>? attachments = null,
-        IReadOnlyList<MailCalAccountSummary>? mailCalAccounts = null)
+        IReadOnlyList<MailCalAccountSummary>? mailCalAccounts = null,
+        IReadOnlyList<SteeringNote>? steeringNotes = null,
+        int? remainingAgentHops = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -244,6 +246,15 @@ public static partial class PromptBuilder
         if (!string.IsNullOrWhiteSpace(scratchpadNotes)) tail += "\n\n## Working notes (scratchpad)\n" + scratchpadNotes;
         if (!string.IsNullOrWhiteSpace(deferredMcpNote)) tail += "\n\n" + deferredMcpNote;
         if (!string.IsNullOrWhiteSpace(doomLoopNote)) tail += "\n\n" + doomLoopNote;
+        if (others is { Mates.Count: > 0 } && remainingAgentHops is { } rem)
+        {
+            tail += "\n\n## Agent collaboration\n" + (rem > 0
+                ? $"You may @mention another agent in this room by its @id (e.g. @{others.Mates[0].Id}) when its help or review is needed ({rem} agent handoff{(rem == 1 ? "" : "s")} remaining). Only @mention another agent when you genuinely need it to act; do not @mention agents just to thank them or acknowledge."
+                : "Agent handoff limit reached for this chain: do not @mention other agents expecting them to reply.");
+        }
+        if (steeringNotes is { Count: > 0 })
+            tail += "\n\n## Mid-turn steering from the user\n" +
+                string.Join("\n", steeringNotes.Select(n => $"- [{PersonName(names, new PersonId(n.By))}]: {n.Text}"));
         messages.Add(new ChatMessage(ChatRole.System, tail));
         return messages;
     }

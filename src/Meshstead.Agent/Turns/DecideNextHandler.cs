@@ -141,6 +141,7 @@ public static class DecideNextHandler
         JobSpans.Tag(WolverineTracing.MessageActivity(envelope), ctx);
         var mode = record.Mode ?? TurnMode.Required;
         var optional = mode == TurnMode.Optional;
+        var steeringCountBeforeCall = record.SteeringNotes.Count;
 
         // What the model may call this step. Any tripped guard (steps, wall-clock duration, token budget) offers nothing, so it must answer.
         var guardHit = TurnGuards.Check(record, cmd.Step, settings, clock.GetUtcNow(), agent.DisplayName);
@@ -485,6 +486,14 @@ public static class DecideNextHandler
             var promptAttachments = await PromptAttachmentLoader.LoadAsync(
                 history, cmd.ThreadId, artifactFiles, artifactSettings ?? new ArtifactSettings(), timeout.Token);
 
+            var boardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
+            var maxAgentHops = boardCardId is not null
+                ? settings.MaxBoardCardAgentHops
+                : settings.MaxAgentHops;
+            int? remainingAgentHops = loaded.RoomKind == RoomKind.Shared && loaded.RoomAgents.Count > 0 && !Initiators.ByJob(ctx.InitiatedBy)
+                ? Math.Max(0, maxAgentHops - record.AgentHop)
+                : null;
+
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
@@ -500,7 +509,9 @@ public static class DecideNextHandler
                     learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
                     scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge,
                     workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments,
-                    mailCalAccounts: offered.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar) ? mailCal.Accounts : null);
+                    mailCalAccounts: offered.Any(t => t.Group == ToolGroups.Mail || t.Group == ToolGroups.Calendar) ? mailCal.Accounts : null,
+                    steeringNotes: record.SteeringNotes,
+                    remainingAgentHops: remainingAgentHops);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;
@@ -757,20 +768,38 @@ public static class DecideNextHandler
         var fallback = pick.Entry > 0 && firstMove is { } first ? FallbackLine.For(primary.Chain[pick.Entry], first.From, first.Reason) : null;
         var decided = new TurnStepDecided(cmd.TurnId, cmd.Step, record.TriggerMessageId, ctx.Agent.Value, reply, [], usage, now,
             UnpostedText: reply is null ? unposted : null);
+        var postedBoardCardId = Initiators.BoardCardOf(ctx.InitiatedBy);
+        var maxHopsForPost = postedBoardCardId is not null ? settings.MaxBoardCardAgentHops : settings.MaxAgentHops;
+        var canMentionAgents = loaded.RoomKind == RoomKind.Shared
+            && loaded.RoomAgents.Count > 0
+            && !Initiators.ByJob(ctx.InitiatedBy)
+            && maxHopsForPost - record.AgentHop > 0;
         var posted = reply is null || silent ? null : new MessagePosted(
             Guid.NewGuid(), ctx.Thread.Value, ctx.Room.Value, ctx.Org.Value,
             AuthorKind.Agent, ctx.Agent.Value, reply,
             Scope.Room(ctx.Room).ToString(),
-            now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback);
+            now, ctx.Turn.Value, InReplyTo: record.TriggerMessageId, Fallback: fallback,
+            BoardCardId: postedBoardCardId,
+            ActsFor: ctx.Speaker.Value,
+            AgentHop: record.AgentHop);
         var spoke = false;
+        var steeredDuringCall = false;
         bool saved;
         try
         {
-            saved = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, w =>
+            saved = await writer.WriteAsync(cmd.ThreadId, cmd.TurnId, Live, async w =>
             {
                 spoke = false;
-                w.Stream.AppendOne(decided);
+                steeredDuringCall = false;
                 var stop = w.Stream.Aggregate!.StopReason(w.Record!);
+                if (!atLimit && stop is null && w.Record!.SteeringNotes.Count > steeringCountBeforeCall)
+                {
+                    w.Stream.AppendOne(decided with { Text = null, UnpostedText = reply ?? unposted });
+                    await w.Outbox.PublishAsync(new DecideNext(cmd.ThreadId, cmd.TurnId, cmd.Step + 1));
+                    steeredDuringCall = true;
+                    return;
+                }
+                w.Stream.AppendOne(decided);
                 if (stop == Approvals.StoppedReason)
                 {
                     // Stopped while thinking: say nothing, whatever the reply was.
@@ -792,8 +821,23 @@ public static class DecideNextHandler
                     var finalPost = w.Stream.Aggregate!.OffRecord ? posted with { OffRecord = true } : posted;
                     w.Stream.AppendMany(finalPost, new TurnCompleted(ctx.Turn.Value));
                     spoke = true;
+                    if (canMentionAgents)
+                    {
+                        var roomAgentList = loaded.RoomAgents
+                            .Select(a => new Meshstead.Addressing.RoomAgent(a.Id, a.DisplayName))
+                            .ToList();
+                        var mentionedAgents = Meshstead.Addressing.Addressing.FindMentionedAgents(
+                            reply!, ctx.Agent.Value, roomAgentList);
+                        foreach (var mentioned in mentionedAgents)
+                        {
+                            var nextTurnId = TurnIds.ForTrigger(finalPost.MessageId, mentioned.Id).Value;
+                            w.Stream.AppendOne(new TurnQueued(nextTurnId, mentioned.Id, finalPost.MessageId, TurnMode.Required));
+                            await w.Outbox.PublishAsync(new RunTurn(cmd.ThreadId, finalPost.MessageId, mentioned.Id, TurnMode.Required, NamedPlainly: false));
+                            if (postedBoardCardId is { } cardId)
+                                await w.Outbox.PublishAsync(new CardAgentMentionQueued(cardId, nextTurnId, mentioned.Id, ctx.Agent.Value));
+                        }
+                    }
                 }
-                return ValueTask.CompletedTask;
             }, ct);
         }
         catch (Exception e)
@@ -807,6 +851,11 @@ public static class DecideNextHandler
         {
             // Closed under us (another claim or the watchdog saw it past its lease): it has ended; add nothing.
             logger.LogWarning("Turn {TurnId} was closed before its reply could be saved; dropping it.", ctx.Turn);
+            return;
+        }
+        if (steeredDuringCall)
+        {
+            await TurnNotices.NotifyAsync(logger, () => notifier.StepRetrying(ctx));
             return;
         }
         if (spoke)
