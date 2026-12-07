@@ -6,6 +6,7 @@ import { cn } from '@/shared/lib/utils'
 import { useVisualViewportHeight } from '@/shared/lib/useVisualViewportHeight'
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from '@/shared/ui/sheet'
 import AppSidebar from './AppSidebar.vue'
+import QuickJumpDialog from './QuickJumpDialog.vue'
 import { openNavKey } from './nav'
 
 /** `sidebarOnly`: on phones, the sidebar is the whole page (the room list). */
@@ -60,5 +61,7 @@ watch(
         <AppSidebar :answering="answering" :loading="loadingDirectory" />
       </SheetContent>
     </Sheet>
+
+    <QuickJumpDialog />
   </div>
 </template>

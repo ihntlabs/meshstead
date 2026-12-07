@@ -1,0 +1,275 @@
+<script setup lang="ts">
+import { Bot, Hash, Search, Settings, User } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useSession } from '@/features/auth/store'
+import { useChat } from '@/features/chat/store'
+import { cn } from '@/shared/lib/utils'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { Input } from '@/shared/ui/input'
+
+type JumpGroup = 'Rooms' | 'Agents' | 'People' | 'Settings'
+
+interface JumpItem {
+  id: string
+  group: JumpGroup
+  label: string
+  subtitle?: string
+  keywords?: string
+  adminOnly?: boolean
+  run: () => Promise<void> | void
+}
+
+const router = useRouter()
+const chat = useChat()
+const session = useSession()
+
+const open = ref(false)
+const query = ref('')
+const activeIndex = ref(0)
+const navigating = ref(false)
+const inputWrapper = ref<HTMLElement | null>(null)
+
+const isAdmin = computed(() => session.me?.role === 'Admin')
+
+function goTo(to: string) {
+  return router?.push(to)
+}
+
+const settingsDestinations: Omit<JumpItem, 'run'>[] = [
+  // Account & Channels
+  { id: 'settings:account:profile', group: 'Settings', label: 'Profile', subtitle: 'Account & Channels', keywords: 'account profile name', to: '/settings/account?tab=profile' },
+  { id: 'settings:account:sign-in', group: 'Settings', label: 'Sign-in', subtitle: 'Account & Channels', keywords: 'password passkey auth', to: '/settings/account?tab=sign-in' },
+  { id: 'settings:account:notifications', group: 'Settings', label: 'Notifications', subtitle: 'Account & Channels', keywords: 'push alerts devices', to: '/settings/account?tab=notifications' },
+  { id: 'settings:account:channels', group: 'Settings', label: 'Channels', subtitle: 'Account & Channels', keywords: 'telegram discord slack', to: '/settings/account?tab=channels' },
+  { id: 'settings:account:api-keys', group: 'Settings', label: 'API keys', subtitle: 'Account & Channels', keywords: 'tokens personal api', to: '/settings/account?tab=api-keys' },
+  { id: 'settings:account:org-channels', group: 'Settings', label: 'Org bots', subtitle: 'Account & Channels', keywords: 'telegram discord slack admin bots', adminOnly: true, to: '/settings/account?tab=org-channels' },
+
+  // Jobs
+  { id: 'settings:jobs', group: 'Settings', label: 'Jobs', subtitle: 'Scheduled tasks & automations', keywords: 'cron schedule tasks', to: '/settings/jobs' },
+
+  // Knowledge, Memory & Skills
+  { id: 'settings:memory:knowledge', group: 'Settings', label: 'Knowledge', subtitle: 'Knowledge, Memory & Skills', keywords: 'collections documents rag', to: '/settings/memory?tab=knowledge' },
+  { id: 'settings:memory:memory', group: 'Settings', label: 'Memory', subtitle: 'Knowledge, Memory & Skills', keywords: 'memories learned facts', to: '/settings/memory?tab=memory' },
+  { id: 'settings:memory:skills', group: 'Settings', label: 'Skills', subtitle: 'Knowledge, Memory & Skills', keywords: 'skills instructions', to: '/settings/memory?tab=skills' },
+  { id: 'settings:memory:external-memory', group: 'Settings', label: 'External memory', subtitle: 'Knowledge, Memory & Skills', keywords: 'hindsight external memory banks', adminOnly: true, to: '/settings/memory?tab=external-memory' },
+
+  // Integrations & Credentials
+  { id: 'settings:integrations:connections', group: 'Settings', label: 'Connections', subtitle: 'Integrations & Credentials', keywords: 'oauth git github', to: '/settings/integrations?tab=connections' },
+  { id: 'settings:integrations:secrets', group: 'Settings', label: 'Secrets', subtitle: 'Integrations & Credentials', keywords: 'env credentials keys', to: '/settings/integrations?tab=secrets' },
+  { id: 'settings:integrations:mail-cal', group: 'Settings', label: 'Mail & Calendar', subtitle: 'Integrations & Credentials', keywords: 'email imap smtp caldav', to: '/settings/integrations?tab=mail-cal' },
+  { id: 'settings:integrations:plugins', group: 'Settings', label: 'Plugins & MCP', subtitle: 'Integrations & Credentials', keywords: 'mcp servers plugins tools', adminOnly: true, to: '/settings/integrations?tab=plugins' },
+
+  // Workspace & Network
+  { id: 'settings:workspace:activity', group: 'Settings', label: 'Network activity', subtitle: 'Workspace & Network', keywords: 'outbound requests logs', to: '/settings/workspace?tab=activity' },
+  { id: 'settings:workspace:sandbox', group: 'Settings', label: 'Sandbox', subtitle: 'Workspace & Network', keywords: 'containers docker podman', adminOnly: true, to: '/settings/workspace?tab=sandbox' },
+  { id: 'settings:workspace:network', group: 'Settings', label: 'Network rules', subtitle: 'Workspace & Network', keywords: 'allowlist firewall domains', adminOnly: true, to: '/settings/workspace?tab=network' },
+
+  // Safety & Approvals
+  { id: 'settings:safety:yours', group: 'Settings', label: 'Your always allowed', subtitle: 'Safety & Approvals', keywords: 'approvals standing safety', to: '/settings/safety?tab=yours' },
+  { id: 'settings:safety:everyone', group: 'Settings', label: 'Everyone in org', subtitle: 'Safety & Approvals', keywords: 'org standing approvals safety', adminOnly: true, to: '/settings/safety?tab=everyone' },
+
+  // People & Rooms (Admin)
+  { id: 'admin:people:people', group: 'Settings', label: 'People', subtitle: 'People & Rooms', keywords: 'users members invites', adminOnly: true, to: '/admin/people?tab=people' },
+  { id: 'admin:people:groups', group: 'Settings', label: 'Groups', subtitle: 'People & Rooms', keywords: 'teams permissions', adminOnly: true, to: '/admin/people?tab=groups' },
+  { id: 'admin:people:rooms', group: 'Settings', label: 'Shared rooms', subtitle: 'People & Rooms', keywords: 'rooms channels admin', adminOnly: true, to: '/admin/people?tab=rooms' },
+  { id: 'admin:people:sso', group: 'Settings', label: 'Single sign-on', subtitle: 'People & Rooms', keywords: 'sso oidc saml', adminOnly: true, to: '/admin/people?tab=sso' },
+
+  // Agents, Models & Usage (Admin)
+  { id: 'admin:agents:agents', group: 'Settings', label: 'Agents', subtitle: 'Agents, Models & Usage', keywords: 'bots personas models', adminOnly: true, to: '/admin/agents?tab=agents' },
+  { id: 'admin:agents:providers', group: 'Settings', label: 'Model keys', subtitle: 'Agents, Models & Usage', keywords: 'providers llm api keys openai anthropic', adminOnly: true, to: '/admin/agents?tab=providers' },
+  { id: 'admin:agents:capabilities', group: 'Settings', label: 'Capabilities', subtitle: 'Agents, Models & Usage', keywords: 'capabilities search voice image embeddings', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:web-search', group: 'Settings', label: 'Web search', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'brave searxng search', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:voice', group: 'Settings', label: 'Voice (STT & TTS)', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'speech to text text to speech audio whisper', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
+  { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic Embeddings', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
+  { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents, Models & Usage', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
+].map((dest) => {
+  const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }
+  return {
+    ...rest,
+    run: () => goTo(to),
+  }
+})
+
+const allItems = computed<JumpItem[]>(() => {
+  const rooms: JumpItem[] = chat.activeRooms.map((r) => ({
+    id: `room:${r.id}`,
+    group: 'Rooms',
+    label: r.name || 'Room',
+    subtitle: r.kind === 'Shared' ? 'Shared room' : r.kind === 'Private' ? 'Private chat' : 'Direct message',
+    keywords: `${r.kind} room`,
+    run: () => goTo(`/rooms/${encodeURIComponent(r.id)}`),
+  }))
+
+  const agents: JumpItem[] = chat.agents.map((a) => ({
+    id: `agent:${a.id}`,
+    group: 'Agents',
+    label: a.displayName,
+    subtitle: a.role || 'Agent',
+    keywords: `agent chat ${a.id}`,
+    run: async () => {
+      const roomId = await chat.openPrivateRoom(a.id)
+      await goTo(`/rooms/${encodeURIComponent(roomId)}`)
+    },
+  }))
+
+  const people: JumpItem[] = chat.people
+    .filter((p) => !p.disabledAt && p.id !== session.me?.personId)
+    .map((p) => ({
+      id: `person:${p.id}`,
+      group: 'People',
+      label: p.displayName,
+      subtitle: 'Direct message',
+      keywords: `person dm ${p.role}`,
+      run: async () => {
+        const roomId = await chat.openDirectRoom(p.id)
+        await goTo(`/rooms/${encodeURIComponent(roomId)}`)
+      },
+    }))
+
+  const settings = settingsDestinations.filter((item) => !item.adminOnly || isAdmin.value)
+
+  return [...rooms, ...agents, ...people, ...settings]
+})
+
+const filteredItems = computed(() => {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return allItems.value
+  return allItems.value.filter((item) => {
+    const haystack = `${item.label} ${item.subtitle ?? ''} ${item.group} ${item.keywords ?? ''}`.toLowerCase()
+    return haystack.includes(q)
+  })
+})
+
+const groupedItems = computed(() => {
+  const groups: { group: JumpGroup; items: { item: JumpItem; index: number }[] }[] = []
+  const byGroup = new Map<JumpGroup, { item: JumpItem; index: number }[]>()
+  filteredItems.value.forEach((item, index) => {
+    const list = byGroup.get(item.group) ?? []
+    list.push({ item, index })
+    byGroup.set(item.group, list)
+  })
+  for (const group of ['Rooms', 'Agents', 'People', 'Settings'] as JumpGroup[]) {
+    const items = byGroup.get(group)
+    if (items?.length) groups.push({ group, items })
+  }
+  return groups
+})
+
+watch(filteredItems, () => {
+  activeIndex.value = 0
+})
+
+watch(open, async (isOpen) => {
+  if (!isOpen) return
+  query.value = ''
+  activeIndex.value = 0
+  await nextTick()
+  const input = inputWrapper.value?.querySelector('input')
+  input?.focus()
+})
+
+async function selectItem(item: JumpItem) {
+  if (navigating.value) return
+  navigating.value = true
+  try {
+    await item.run()
+    open.value = false
+  } finally {
+    navigating.value = false
+  }
+}
+
+function onInputKeydown(e: KeyboardEvent) {
+  const len = filteredItems.value.length
+  if (!len) return
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    activeIndex.value = (activeIndex.value + 1) % len
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    activeIndex.value = (activeIndex.value - 1 + len) % len
+  } else if (e.key === 'Enter') {
+    e.preventDefault()
+    const target = filteredItems.value[activeIndex.value]
+    if (target) void selectItem(target)
+  }
+}
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault()
+    open.value = !open.value
+  }
+}
+
+function onOpenEvent() {
+  open.value = true
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('meshstead:open-quick-jump', onOpenEvent)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('meshstead:open-quick-jump', onOpenEvent)
+})
+</script>
+
+<template>
+  <Dialog v-model:open="open">
+    <DialogContent class="gap-0 overflow-hidden p-0 sm:max-w-lg" :show-close-button="false">
+      <DialogHeader class="sr-only">
+        <DialogTitle>Quick jump</DialogTitle>
+        <DialogDescription>Search rooms, agents, people, and settings.</DialogDescription>
+      </DialogHeader>
+
+      <div ref="inputWrapper" class="flex items-center gap-2 border-b px-3 py-2.5">
+        <Search class="size-4 shrink-0 text-muted-foreground" />
+        <Input
+          v-model="query"
+          placeholder="Jump to room, agent, person, or setting..."
+          aria-label="Quick jump search"
+          class="h-8 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0"
+          @keydown="onInputKeydown"
+        />
+      </div>
+
+      <div class="max-h-80 overflow-y-auto p-1.5" role="listbox" aria-label="Quick jump results">
+        <p v-if="!filteredItems.length" class="px-3 py-6 text-center text-sm text-muted-foreground">
+          No matching rooms, agents, people, or settings.
+        </p>
+
+        <div v-for="section in groupedItems" :key="section.group" class="mb-1 last:mb-0">
+          <div class="px-2.5 py-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+            {{ section.group }}
+          </div>
+          <button
+            v-for="{ item, index } in section.items"
+            :key="item.id"
+            type="button"
+            role="option"
+            :aria-selected="index === activeIndex"
+            :data-active="index === activeIndex ? 'true' : undefined"
+            :class="cn(
+              'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors',
+              index === activeIndex ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/50',
+            )"
+            @mouseenter="activeIndex = index"
+            @click="selectItem(item)"
+          >
+            <Hash v-if="item.group === 'Rooms'" class="size-4 shrink-0 text-muted-foreground" />
+            <Bot v-else-if="item.group === 'Agents'" class="size-4 shrink-0 text-muted-foreground" />
+            <User v-else-if="item.group === 'People'" class="size-4 shrink-0 text-muted-foreground" />
+            <Settings v-else class="size-4 shrink-0 text-muted-foreground" />
+            <span class="min-w-0 flex-1 truncate font-medium">{{ item.label }}</span>
+            <span v-if="item.subtitle" class="shrink-0 text-xs text-muted-foreground">{{ item.subtitle }}</span>
+          </button>
+        </div>
+      </div>
+    </DialogContent>
+  </Dialog>
+</template>
