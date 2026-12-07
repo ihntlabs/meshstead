@@ -31,6 +31,7 @@ import type {
   RoomChangedEvent,
   RoomDeletedEvent,
   RunningTurn,
+  SteeringNote,
   SubagentRunActivity,
   Thread,
   ThreadActivityChangedEvent,
@@ -45,6 +46,7 @@ import type {
   TurnPart,
   TurnResetEvent,
   TurnStartedEvent,
+  TurnSteeredEvent,
   VaultRequest,
   VaultSubmitPayload,
 } from './types'
@@ -54,7 +56,13 @@ import type {
  * the turn began (the server's clock when it said, else when the browser heard of it); `arrivedAt` is when the browser first heard of
  * it, which a reconnect reads to tell a bubble the server's list could not know of from one that has gone.
  */
-type Typing = { turnId: string; agent: string; text: string; narration: string[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean }
+type Typing = { turnId: string; agent: string; text: string; narration: string[]; steering: SteeringNote[]; tool?: string; listening?: boolean; startedAt: number; step?: number; arrivedAt: number; rebuilt?: boolean }
+
+function appendSteeringNote(list: SteeringNote[], note: SteeringNote) {
+  if (!list.some((n) => n.at === note.at && n.by === note.by && n.text === note.text)) {
+    list.push(note)
+  }
+}
 /** A time the server sent, as milliseconds; now when it sent none (an older server) or sent something unreadable. */
 const timeOf = (iso?: string | null) => {
   const t = iso ? Date.parse(iso) : Number.NaN
@@ -141,7 +149,7 @@ export const useChat = defineStore('chat', () => {
       // A turn the browser rebuilt from the list, with no tool and no card in this viewer's hands (a parked turn whose card they may not see), has
       // nothing honest to say but that it is working: never "thinking" with a clock that has run for hours.
       const neutral = !!t.rebuilt && !t.tool && !waiting
-      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, tool: t.tool, startedAt: t.startedAt, step: t.step, waiting, neutral }
+      return { kind: 'typing' as const, key: `typing:${t.turnId}`, turnId: t.turnId, agent: t.agent, agentName: agentName(t.agent), listening: t.listening, text: t.text, narration: t.narration, steering: t.steering, tool: t.tool, startedAt: t.startedAt, step: t.step, waiting, neutral }
     }
     const asking = new Set(approvals.value.map((a) => a.turnId))
     const items: TimelineItem[] = [
@@ -217,7 +225,13 @@ export const useChat = defineStore('chat', () => {
 
   function onTurnStarted(e: TurnStartedEvent) {
     if (e.threadId !== currentThreadId.value) return
-    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], listening: e.listening, startedAt: timeOf(e.startedAt), arrivedAt: Date.now() })
+    if (!typing.value.some((t) => t.turnId === e.turnId)) typing.value.push({ turnId: e.turnId, agent: e.agent, text: '', narration: [], steering: [], listening: e.listening, startedAt: timeOf(e.startedAt), arrivedAt: Date.now() })
+  }
+
+  function onTurnSteered(e: TurnSteeredEvent) {
+    if (e.threadId !== currentThreadId.value) return
+    const bubble = typing.value.find((t) => t.turnId === e.turnId)
+    if (bubble) appendSteeringNote(bubble.steering, { by: e.by, byName: e.byName, text: e.text, at: e.at })
   }
 
   function onTurnDelta(e: TurnDeltaEvent) {
@@ -373,8 +387,11 @@ export const useChat = defineStore('chat', () => {
         bubble.step = Math.max(bubble.step ?? 0, l.step)
         bubble.listening = l.listening
         if (!bubble.tool && l.tool) bubble.tool = l.tool
+        for (const note of l.steering ?? []) appendSteeringNote(bubble.steering, note)
       } else {
-        typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now(), rebuilt: true })
+        const steering: SteeringNote[] = []
+        for (const note of l.steering ?? []) appendSteeringNote(steering, note)
+        typing.value.push({ turnId: l.turnId, agent: l.agent, text: '', narration: [], steering, listening: l.listening, tool: l.tool ?? undefined, startedAt: timeOf(l.startedAt), step: l.step, arrivedAt: Date.now(), rebuilt: true })
       }
     }
   }
@@ -661,6 +678,16 @@ export const useChat = defineStore('chat', () => {
     await chatApi.stopTurn(threadId, turnId)
   }
 
+  /** Steers a turn running in the open thread with an additional mid-flight instruction. */
+  async function steerTurn(turnId: string, text: string) {
+    const threadId = currentThreadId.value
+    if (!threadId) return
+    const res = await chatApi.steerTurn(threadId, turnId, text)
+    const bubble = typing.value.find((t) => t.turnId === (res.turnId || turnId))
+    if (bubble) appendSteeringNote(bubble.steering, { by: res.by, byName: res.byName, text: res.text, at: res.at })
+    return res
+  }
+
   async function sendAway(agentId: string) {
     const threadId = currentThreadId.value
     if (!threadId) return
@@ -691,6 +718,7 @@ export const useChat = defineStore('chat', () => {
       {
         messagePosted: onMessagePosted as (p: never) => void,
         turnStarted: onTurnStarted as (p: never) => void,
+        turnSteered: onTurnSteered as (p: never) => void,
         turnDelta: onTurnDelta as (p: never) => void,
         turnCompleted: onTurnCompleted as (p: never) => void,
         turnFailed: onTurnFailed as (p: never) => void,
@@ -1047,7 +1075,7 @@ export const useChat = defineStore('chat', () => {
     reset,
     rooms, people, agents, threads, currentRoomId, currentThreadId, departed, messages, sending, loadingThread,
     currentRoom, currentThread, activeRooms, archivedRooms, timeline, answering, composerDisabled, personName, agentName, listening,
-    onMessagePosted, onTurnStarted, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
+    onMessagePosted, onTurnStarted, onTurnSteered, onTurnDelta, onTurnCompleted, onTurnFailed, onListeningChanged,
     onThreadDeleted, onThreadChanged, onRoomChanged, onRoomDeleted, onRoomLeft, removeThread, setThreadOffRecord, setThreadYoloState, isMuted, setThreadMuteState, setRoomMuteState, markThreadRead, beginSelfDelete, endSelfDelete, refreshListening,
     activeThreadYolos, myThreadYolo, now,
     parts, onTurnPart, latestLiveScreen,
@@ -1055,7 +1083,7 @@ export const useChat = defineStore('chat', () => {
     vaultRequests, isVaultPending, vaultError, onVaultRequest, submitVaultRequest, cancelVaultRequest,
     checkpoints, undoError, undoBusy, clearUndoError, reloadCheckpoints, onCheckpointsChanged, undo, redo,
     subagentRuns, backgroundProcesses, reloadActivity, onThreadActivityChanged, onBoardChanged,
-    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn,
+    loadDirectory, loadPreviewConfig, previewConfig, loadVoiceStatus, voiceStatus, openRoom, openThread, openPrivateRoom, openDirectRoom, ensureMainThread, startThread, send, sendAway, stopTurn, steerTurn,
   }
 })
 

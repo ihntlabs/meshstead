@@ -387,17 +387,21 @@ function pickCommand(index: number, runNow: boolean, box?: HTMLTextAreaElement |
   const cmd = commandSuggestions.value[index]
   if (!cmd) return
   active.value = 0
-  dismissed.value = false
-  if (runNow) {
+  if (runNow && !cmd.needsArgument) {
+    dismissed.value = false
     emit('send', cmd.command)
     text.value = ''
     return
   }
+  dismissed.value = true
   text.value = cmd.command
   caret.value = cmd.command.length
   if (box) {
     box.value = cmd.command
+    box.focus()
     box.setSelectionRange(caret.value, caret.value)
+  } else {
+    void focus()
   }
 }
 

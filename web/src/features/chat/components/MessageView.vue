@@ -21,7 +21,7 @@ import ImageViewer from './ImageViewer.vue'
  * `grouped`: it carries on the run above (same author, moments later), so it shows no name or avatar.
  * Presentation only.
  */
-const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[] }>()
+const props = defineProps<{ message: ChatMessage; mine?: boolean; grouped?: boolean; canShare?: boolean; ttsEnabled?: boolean; mentionNames?: string[]; replyToAgentName?: string }>()
 const emit = defineEmits<{ share: [messageId: string] }>()
 /** Remote images the reader tapped to load; every other one stays a card (see renderMarkdown). */
 const loadedImages = ref<ReadonlySet<string>>(new Set())
@@ -152,6 +152,9 @@ onBeforeUnmount(() => {
           <SpeakerAvatar :name="message.authorName" :agent="isAgent" size="sm" class="sm:hidden" />
           <span class="font-semibold text-foreground">{{ message.authorName }}</span>
           <AgentTag v-if="isAgent" />
+          <span v-if="isAgent && replyToAgentName !== undefined" data-agent-handoff class="rounded-pill border border-border/70 bg-muted/60 px-1.5 text-[0.6875rem] leading-[1.15rem] text-muted-foreground">
+            {{ replyToAgentName ? `replied to ${replyToAgentName}` : 'agent handoff' }}
+          </span>
         </template>
         <span v-else class="sr-only">{{ message.authorName }}</span>
         <time class="text-xs text-muted-foreground tabular-nums" :datetime="message.at">{{ when }}</time>

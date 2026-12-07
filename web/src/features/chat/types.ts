@@ -48,6 +48,8 @@ export type ChatMessage = {
   job?: MessageJob | null
   fallback?: string | null
   attachments?: MessageAttachment[] | null
+  inReplyTo?: string | null
+  agentHop?: number
 }
 
 export type Room = {
@@ -106,7 +108,9 @@ export type TurnStartedEvent = { turnId: string; threadId: string; agent: string
  * A turn that is running now, as the server reads it back (what a reload or a reconnect asks for): `agent` is the agent's id, not its
  * name; `tool` is the latest open call that is not waiting for approval, by name only, and null for a parked turn.
  */
-export type RunningTurn = { turnId: string; agent: string; listening: boolean; startedAt: string; step: number; tool: string | null }
+export type SteeringNote = { by: string; byName: string; text: string; at: string }
+export type TurnSteeredEvent = { threadId: string; turnId: string; by: string; byName: string; text: string; at: string }
+export type RunningTurn = { turnId: string; agent: string; listening: boolean; startedAt: string; step: number; tool: string | null; steering?: SteeringNote[] }
 export type TurnDeltaEvent = { turnId: string; text: string }
 export type TurnCompletedEvent = { turnId: string }
 /** `detail` is the provider's own error; the server sends it to admins only. */
@@ -191,7 +195,7 @@ export type TimelineItem =
   | { kind: 'message'; key: string; message: ChatMessage }
   | { kind: 'approval'; key: string; approval: Approval }
   | { kind: 'vault'; key: string; vaultRequest: VaultRequest }
-  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
+  | { kind: 'typing'; key: string; turnId: string; agent: string; agentName: string; listening?: boolean; text: string; narration: string[]; steering?: SteeringNote[]; tool?: string; startedAt: number; step?: number; waiting?: 'you' | 'someone'; neutral?: boolean }
   | { kind: 'failed'; key: string; turnId: string; message: string; detail?: string }
   | { kind: 'files'; key: string; turnId: string; parts: TurnPart[] }
 

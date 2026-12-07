@@ -261,6 +261,51 @@ async function send(text: string, attachments?: ComposerAttachment[]) {
     return
   }
 
+  const rawTrimmed = text.trim()
+  const steerMatch = /^\/steer(?:\s+([\s\S]*))?$/i.exec(rawTrimmed)
+  if (steerMatch) {
+    const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item] : []))
+    if (!running.length) {
+      toast.info('Nothing is running right now to steer.')
+      return
+    }
+    const rest = (steerMatch[1] ?? '').trim()
+    if (!rest) {
+      toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
+      return
+    }
+    let target = running[running.length - 1]!
+    let instruction = rest
+    if (running.length > 1 && rest.startsWith('@')) {
+      for (const turn of running) {
+        for (const handle of [turn.agent, turn.agentName]) {
+          if (!handle) continue
+          const prefix = `@${handle}`
+          if (rest.toLowerCase().startsWith(prefix.toLowerCase())) {
+            const after = rest.slice(prefix.length)
+            if (after === '' || /^\s/.test(after)) {
+              target = turn
+              instruction = after.trim()
+              break
+            }
+          }
+        }
+        if (instruction !== rest) break
+      }
+      if (!instruction) {
+        toast.info('Add an instruction after /steer, e.g. /steer use TypeScript')
+        return
+      }
+    }
+    try {
+      await chat.steerTurn(target.turnId, instruction)
+      toast.success(`Steered ${target.agentName}.`)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "It couldn't be steered. Try again.")
+    }
+    return
+  }
+
   if (trimmed === '/stop') {
     const running = chat.timeline.flatMap((item) => (item.kind === 'typing' ? [item.turnId] : []))
     if (!running.length) {

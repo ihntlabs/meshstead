@@ -2,6 +2,7 @@
 import { useIntervalFn, useNow } from '@vueuse/core'
 import { computed, onMounted, ref, type VNode } from 'vue'
 import { elapsedLabel } from '../lib/elapsed'
+import type { SteeringNote } from '../types'
 import AgentTag from '@/shared/ui/AgentTag.vue'
 import { Button } from '@/shared/ui/button'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
@@ -17,10 +18,11 @@ import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
  * `neutral`: a turn rebuilt after a reload that this viewer can say nothing of (no tool, no card): a still "is working" line, no dots, no clock.
  * `stopping`: Stop was pressed and the turn has not ended yet.
  */
-const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean; stopping?: boolean }>(), {
+const props = withDefaults(defineProps<{ agentName: string; text: string; tool?: string; narration?: string[]; steering?: SteeringNote[]; waiting?: 'you' | 'someone'; listening?: boolean; startedAt?: number; step?: number; neutral?: boolean; stopping?: boolean }>(), {
   narration: () => [],
+  steering: () => [],
 })
-defineEmits<{ sendAway: []; stop: [] }>()
+defineEmits<{ sendAway: []; stop: []; steer: [] }>()
 
 const VISIBLE = 1
 // The clock moves a quarter of a minute at a time: the label changes once a minute at most, so this is a cheap re-render, not a ticking line.
@@ -50,10 +52,11 @@ function arrive(vnode: VNode) {
         <AgentTag />
         <!-- Anyone in the chat can stop a running turn. A listening turn (an untagged message to an engaged agent) can also be sent away. -->
         <Button v-if="!neutral" data-stop type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" :disabled="stopping" @click="$emit('stop')">{{ stopping ? 'Stopping…' : 'Stop' }}</Button>
+        <Button v-if="!neutral" data-steer type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('steer')">Steer</Button>
         <Button v-if="listening" data-send-away type="button" variant="ghost" size="sm" class="h-auto rounded-pill px-2 py-0.5 text-xs text-muted-foreground" @click="$emit('sendAway')">Send away</Button>
       </header>
       <div class="message-prose flex w-fit max-w-full flex-col gap-2.5 rounded-2xl rounded-tl-md bg-bubble-agent px-4 py-3 text-bubble-agent-foreground">
-        <div v-if="narration.length || !text" class="flex flex-col items-start gap-1">
+        <div v-if="narration.length || steering.length || !text" class="flex flex-col items-start gap-1">
           <button
             v-if="folded"
             type="button"
@@ -67,6 +70,9 @@ function arrive(vnode: VNode) {
           <ol class="worklog">
             <li v-for="step in shown" :key="step.index" class="step" @vue:mounted="arrive">
               <span data-narration-line class="line-clamp-4 text-bubble-agent-foreground/75">{{ step.line }}</span>
+            </li>
+            <li v-for="(note, i) in steering" :key="`${note.at}:${note.by}:${i}`" class="step step-steer" @vue:mounted="arrive">
+              <span data-steering-note class="text-bubble-agent-foreground/85">Steered by {{ note.byName }}: {{ note.text }}</span>
             </li>
             <li v-if="!text && waiting" class="step step-waiting">
               <span>{{ waiting === 'you' ? 'Waiting for your approval' : 'Waiting for approval' }}</span>
@@ -142,6 +148,7 @@ function arrive(vnode: VNode) {
   background: color-mix(in oklab, currentColor 18%, transparent);
 }
 .step-now { font-weight: 600; }
+.step-steer::before { background: var(--hearth); }
 .clock { font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nowrap { white-space: nowrap; }
 .step-now::before {

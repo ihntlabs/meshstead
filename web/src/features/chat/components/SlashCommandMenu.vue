@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { cn } from '@/shared/lib/utils'
 
-export type SlashCommand = { command: string; description: string }
+export type SlashCommand = { command: string; description: string; needsArgument?: boolean }
 
 /** Suggestions for a /slash command. The textarea keeps focus; the parent owns the keyboard. */
 defineProps<{ items: SlashCommand[]; active: number }>()

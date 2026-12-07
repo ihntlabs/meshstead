@@ -29,7 +29,7 @@ import VaultRequestCard from './VaultRequestCard.vue'
 import VoiceCallBar from './VoiceCallBar.vue'
 import WorkspaceUndo from './WorkspaceUndo.vue'
 
-import type { ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
+import type { ChatMessage, ComposerAttachment, PreviewTarget, VaultSubmitPayload } from '../types'
 
 const emit = defineEmits<{ send: [text: string, attachments?: ComposerAttachment[]]; checkpointsChanged: []; openPreview: [target: PreviewTarget, newTab: boolean] }>()
 const chat = useChat()
@@ -92,7 +92,12 @@ const slashCommands = computed<SlashCommand[]>(() => {
     { command: '/yolo off', description: 'Turn off yolo mode' },
     { command: '/new', description: 'Start a new conversation' },
   ]
-  if (chat.answering) cmds.push({ command: '/stop', description: 'Stop the active turn' })
+  if (chat.answering) {
+    cmds.push(
+      { command: '/steer ', description: 'Steer the active agent turn mid-flight', needsArgument: true },
+      { command: '/stop', description: 'Stop the active turn' },
+    )
+  }
   return cmds
 })
 
@@ -121,6 +126,19 @@ async function stop(turnId: string) {
     toast.error(e instanceof ApiError ? e.message : "It couldn't be stopped. Try again.")
   }
 }
+function steerTurn(agentId: string) {
+  draft.value = activeTypingTurns.value.length > 1 ? `/steer @${agentId} ` : '/steer '
+  void composer.value?.focus()
+}
+
+function replyToAgentName(message: ChatMessage): string | undefined {
+  if (message.authorKind !== 'Agent') return undefined
+  const parent = message.inReplyTo ? chat.messages.find((m) => m.messageId === message.inReplyTo) : undefined
+  if (parent?.authorKind === 'Agent') return parent.authorName
+  if ((message.agentHop ?? 0) > 0) return ''
+  return undefined
+}
+
 const starters = computed(() => starterPrompts(chat.currentRoom))
 
 const turningOffYolo = ref(false)
@@ -269,6 +287,7 @@ watch(
                 :can-share="canShareFromPrivate"
                 :tts-enabled="voiceStatus?.ttsEnabled ?? false"
                 :mention-names="mentionNames"
+                :reply-to-agent-name="replyToAgentName(row.item.message)"
                 @share="(id) => (sharingMessageIds = [id])"
               />
               <ApprovalCard
@@ -291,7 +310,7 @@ watch(
                 @submit="onVaultSubmit(row.item.vaultRequest.id, $event)"
                 @cancel="chat.cancelVaultRequest(row.item.vaultRequest.id)"
               />
-              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" />
+              <TypingBubble v-else-if="row.item.kind === 'typing'" :agent-name="row.item.agentName" :text="row.item.text" :narration="row.item.narration" :steering="row.item.steering" :tool="row.item.tool" :waiting="row.item.waiting" :listening="row.item.listening" :started-at="row.item.startedAt" :step="row.item.step" :neutral="row.item.neutral" :stopping="stopping.has(row.item.turnId)" @send-away="sendAwayWithNotice(row.item.agent)" @stop="stop(row.item.turnId)" @steer="steerTurn(row.item.agent)" />
               <FailedTurn v-else-if="row.item.kind === 'failed'" :message="row.item.message" :detail="row.item.detail" />
               <TurnFiles
                 v-else-if="row.item.kind === 'files'"
