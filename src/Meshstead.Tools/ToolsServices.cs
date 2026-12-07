@@ -52,6 +52,7 @@ public static class ToolsServices
     public static IServiceCollection AddMeshsteadTools(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton<ToolSettings>();
+        services.TryAddSingleton<IAgentProviderCatalog, NoAgentProviderCatalog>();
         services.AddSingleton(sp => new ToolRegistry(sp.GetServices<ITool>()));
         services.AddSingleton<IToolCatalog>(sp => sp.GetRequiredService<ToolRegistry>());
         services.AddSingleton<IPluginCatalog>(sp => new PluginCatalog(
@@ -121,6 +122,8 @@ public static class ToolsServices
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeSearchTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeListTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeReadTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeWriteTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageAgentTool>();
         services.TryAddSingleton<Meshstead.Memories.IEmbedder, Meshstead.Memories.NoEmbedder>();
         services.TryAddSingleton<Meshstead.Memories.TurnQueryEmbeddings>();
         services.AddSingleton<ITool, MemorySaveTool>();

@@ -285,6 +285,8 @@ builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.
     sp.GetRequiredService<IDocumentStore>(), sp.GetRequiredService<ISecretProtector>()));
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
     accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
+builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
+    new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(sp.GetRequiredService<IAgentChatClientFactory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
 // A linked ChatGPT account: its tokens are held secrets too, kept out of prompts and tool output like keys.
