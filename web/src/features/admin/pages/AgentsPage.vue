@@ -102,8 +102,8 @@ const commandSecondsInvalid = computed(() => {
 })
 
 const pristine = () => {
-  const { tools, fallbacks, containers, skillReview, learns, ...text } = form.value
-  return tools.length === 0 && fallbacks.length === 0 && !containers && skillReview && learns && Object.values(text).every((v) => v === '')
+  const { tools, fallbacks, groupIds, containers, skillReview, learns, ...text } = form.value
+  return tools.length === 0 && fallbacks.length === 0 && groupIds.length === 0 && !containers && skillReview && learns && Object.values(text).every((v) => v === '')
 }
 
 // Saving changes what the list and the chat's directory of agents show, so both are refetched.
