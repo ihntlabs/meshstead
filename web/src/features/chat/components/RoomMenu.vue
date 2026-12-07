@@ -10,12 +10,13 @@ import { Button } from '@/shared/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Input } from '@/shared/ui/input'
-import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomMute, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
+import { deleteRoom, leaveRoom, renameRoom, resetRoomMachine, roomDownloadUrl, roomLoss, setRoomAgents, setRoomMute, setRoomOpenToOrg, setRoomPeople, transferRoom } from '../api'
 import { useArchiveRestore } from '../lib/roomActions'
 import { useChat } from '../store'
 import type { NotificationLevel, Room } from '../types'
 import DeleteDialog from './DeleteDialog.vue'
 import HandOnDialog from './HandOnDialog.vue'
+import RoomAgentsDialog from './RoomAgentsDialog.vue'
 import RoomNotices from './RoomNotices.vue'
 import RoomPeopleDialog from './RoomPeopleDialog.vue'
 
@@ -45,7 +46,7 @@ function refresh() {
   void chat.loadDirectory().catch(() => {}) // a failed read is corrected by the next event; it is not an error to show
 }
 
-type Asking = 'rename' | 'people' | 'hand' | 'reset' | 'leave' | 'delete' | null
+type Asking = 'rename' | 'people' | 'agents' | 'hand' | 'reset' | 'leave' | 'delete' | null
 const asking = ref<Asking>(null)
 const close = () => (asking.value = null)
 
@@ -79,6 +80,16 @@ const changePeople = useMutation({
     toast.success('People updated. Anyone removed can no longer see this room.')
   },
   onError: (e) => toast.error(message(e, 'The people were not updated.')),
+})
+
+const changeAgents = useMutation({
+  mutationFn: (agents: string[]) => setRoomAgents(props.room.id, agents),
+  onSuccess: () => {
+    refresh()
+    close()
+    toast.success('Agents updated.')
+  },
+  onError: (e) => toast.error(message(e, 'The agents were not updated.')),
 })
 
 const toggleOpenToOrg = useMutation({
@@ -249,6 +260,7 @@ const mute = useMutation({
           <template v-if="room.canManage">
             <DropdownMenuItem @select="asking = 'rename'">Rename</DropdownMenuItem>
             <DropdownMenuItem v-if="!room.openToOrg" @select="asking = 'people'">People</DropdownMenuItem>
+            <DropdownMenuItem @select="asking = 'agents'">Manage agents</DropdownMenuItem>
             <DropdownMenuItem :disabled="toggleOpenToOrg.isPending.value" @select="toggleOpenToOrg.mutate(!room.openToOrg)">
               {{ room.openToOrg ? 'Make invite-only' : 'Open to everyone in org' }}
             </DropdownMenuItem>
@@ -292,6 +304,15 @@ const mute = useMutation({
       :people="peopleToPick"
       :busy="changePeople.isPending.value"
       @save="(people) => changePeople.mutate(people)"
+      @cancel="close"
+    />
+
+    <RoomAgentsDialog
+      v-if="asking === 'agents'"
+      :room="room"
+      :agents="chat.agents"
+      :busy="changeAgents.isPending.value"
+      @save="(agents) => changeAgents.mutate(agents)"
       @cancel="close"
     />
 

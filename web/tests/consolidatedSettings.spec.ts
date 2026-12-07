@@ -161,6 +161,17 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'GET /api/admin/usage': { status: 200, body: { days: 30, totals: { inputTokens: 0, outputTokens: 0, turns: 0 }, byDay: [], byModel: [], byAgent: [] } },
     })
-    expect(agents.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Agents', 'Model keys', 'Usage'])
+    expect(agents.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Agents', 'Model keys', 'Capabilities', 'Usage'])
+
+    const capabilities = await mountScreen(AgentsModelsUsagePage, '/admin/agents?tab=capabilities', 'Admin', {
+      'GET /api/admin/providers': { status: 200, body: [] },
+      'GET /api/admin/provider-settings': { status: 200, body: [] },
+      'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+      'GET /api/admin/voice': { status: 200, body: {} },
+      'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
+      'GET /api/admin/embeddings': { status: 200, body: { enabled: false, provider: null, model: null, source: 'off', updatedAt: null } },
+    })
+    expect(capabilities.wrapper.text()).toContain('Web search')
+    expect(capabilities.wrapper.find('#embeddings').exists()).toBe(true)
   })
 })

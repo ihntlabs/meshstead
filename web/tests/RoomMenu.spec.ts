@@ -150,31 +150,55 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
     stubFetch({})
     const { w } = mountMenu(managed({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
   })
 
   it('an_admin_who_is_not_in_the_room_manages_it_but_has_no_leave', async () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
   })
 
   it('an_open_to_org_room_hides_people_and_leave_and_toggles_visibility', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Make invite-only', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])
+  })
+
+  it('manage_agents_opens_dialog_and_saves_selected_agents', async () => {
+    const { mutations, bodies } = stubFetch({ 'PUT /api/rooms/r1/agents': { status: 204 } })
+    const { w, chat } = mountMenu(managed({ agents: ['a1'] }), 'p-owner')
+    chat.agents = [
+      { id: 'a1', displayName: 'Atlas' },
+      { id: 'a2', displayName: 'Beacon' },
+    ]
+    await openMenu(w)
+    menuItem('Manage agents').click()
+    await settle()
+
+    expect(dialog()?.textContent).toContain('Agents in Garden')
+    const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
+    expect(boxes.map((b) => b.getAttribute('data-state'))).toEqual(['checked', 'unchecked'])
+    boxes[1]!.click()
+    await until(() => expect(boxes[1]!.getAttribute('data-state')).toBe('checked'))
+    dialogButton('Save').click()
+    await settle()
+
+    expect(mutations()).toEqual(['PUT /api/rooms/r1/agents'])
+    expect(bodies['PUT /api/rooms/r1/agents']).toEqual(['a1', 'a2'])
+    expect(toast.success).toHaveBeenCalledWith('Agents updated.')
   })
 
   it('resetting_the_rooms_computer_asks_first', async () => {
@@ -824,6 +848,45 @@ describe('the room list', { timeout: 30_000 }, () => {
     stubFetch({})
     const w = mountList([kitchen])
     expect(w.findAll('button').some((b) => b.text().startsWith('Archived'))).toBe(false)
+  })
+
+  it('quick_jump_button_dispatches_open_quick_jump_event', async () => {
+    stubFetch({})
+    const listener = vi.fn()
+    window.addEventListener('meshstead:open-quick-jump', listener)
+    try {
+      const w = mountList([kitchen])
+      await w.get('[data-quick-jump]').trigger('click')
+      expect(listener).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('meshstead:open-quick-jump', listener)
+    }
+  })
+
+  it('collapsible_sections_persist_to_localStorage_and_show_unread_badge_when_collapsed', async () => {
+    localStorage.removeItem('meshstead.sidebar.collapsed')
+    stubFetch({})
+    const unreadKitchen = room({ id: 'r2', name: 'Kitchen table', unreadCount: 4 })
+    const w = mountList([unreadKitchen])
+
+    const together = w.get('section[aria-label="Together"]')
+    expect(together.text()).toContain('Kitchen table')
+    expect(together.find('[data-section-unread]').exists()).toBe(false)
+
+    await w.get('[data-section-toggle="shared"]').trigger('click')
+    expect(together.text()).not.toContain('Kitchen table')
+    expect(together.get('[data-section-unread]').text()).toBe('4')
+    expect(JSON.parse(localStorage.getItem('meshstead.sidebar.collapsed')!)).toEqual({
+      agents: false,
+      people: false,
+      shared: true,
+    })
+
+    // Re-mounting reads persisted collapsed state from localStorage.
+    const w2 = mountList([unreadKitchen])
+    expect(w2.get('section[aria-label="Together"]').text()).not.toContain('Kitchen table')
+    expect(w2.get('section[aria-label="Together"] [data-section-unread]').text()).toBe('4')
+    localStorage.removeItem('meshstead.sidebar.collapsed')
   })
 })
 

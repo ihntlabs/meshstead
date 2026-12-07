@@ -17,6 +17,7 @@ import { Input } from '@/shared/ui/input'
 import { listAgents, listSharedRooms, listPeople } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import RoomChats from '../components/RoomChats.vue'
+import { listGroups } from '../groupsApi'
 
 const queryClient = useQueryClient()
 
@@ -24,11 +25,16 @@ const queryClient = useQueryClient()
 const roomsQuery = useQuery({ queryKey: keys.rooms.all(), queryFn: listSharedRooms })
 const peopleQuery = useQuery({ queryKey: keys.people.all(), queryFn: listPeople })
 const agentsQuery = useQuery({ queryKey: keys.agents.all(), queryFn: listAgents })
+const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
 const rooms = computed(() => (roomsQuery.data.value ?? []).filter((r) => r.kind !== 'Direct'))
 const people = computed(() => peopleQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
-const draft = ref({ name: '', openToOrg: false, people: [] as string[], agents: [] as string[] })
+const groups = computed(() => groupsQuery.data.value ?? [])
+const draft = ref({ name: '', openToOrg: false, groupId: '', openToGroup: false, people: [] as string[], agents: [] as string[] })
 const chat = useChat()
+
+const groupName = (id: string) => groups.value.find((g) => g.id === id)?.name ?? id
+const agentName = (id: string) => agents.value.find((a) => a.id === id)?.displayName ?? id
 
 /** Who looks after a room, in words: only someone in the room can, so an owner who has left it is no one. */
 function ownerName(room: Room) {
@@ -44,13 +50,24 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 
 // A new room changes what the room list and the chat's directory of rooms show, so both are refetched.
 const createRoom = useMutation({
-  mutationFn: () => createSharedRoom(draft.value.name.trim(), draft.value.openToOrg ? [] : draft.value.people, draft.value.agents, draft.value.openToOrg),
+  mutationFn: () => {
+    const selectedGroupId = !draft.value.openToOrg && draft.value.groupId ? draft.value.groupId : null
+    const autoGroup = selectedGroupId !== null && draft.value.openToGroup
+    return createSharedRoom(
+      draft.value.name.trim(),
+      draft.value.openToOrg || autoGroup ? [] : draft.value.people,
+      draft.value.agents,
+      draft.value.openToOrg,
+      selectedGroupId,
+      autoGroup,
+    )
+  },
   onSuccess: () => {
     const name = draft.value.name.trim()
     void queryClient.invalidateQueries({ queryKey: keys.rooms.root() })
     void chat.loadDirectory()
     toast.success(`${name} created.`)
-    draft.value = { name: '', openToOrg: false, people: [], agents: [] }
+    draft.value = { name: '', openToOrg: false, groupId: '', openToGroup: false, people: [], agents: [] }
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not created.'),
 })
@@ -83,13 +100,34 @@ const error = computed(() => {
               <Input id="room-name" v-model="draft.name" placeholder="Family" maxlength="100" required />
             </Field>
             <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
-              <Checkbox :model-value="draft.openToOrg" @update:model-value="(v) => (draft.openToOrg = v === true)" />
+              <Checkbox :model-value="draft.openToOrg" @update:model-value="(v) => { draft.openToOrg = v === true; if (draft.openToOrg) { draft.groupId = ''; draft.openToGroup = false } }" />
               <span class="min-w-0 flex-1">
                 <span class="block">Everyone in org</span>
                 <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
               </span>
             </label>
-            <FieldSet v-if="!draft.openToOrg">
+            <div v-if="!draft.openToOrg && groups.length > 0" class="grid gap-2">
+              <label class="flex flex-col gap-1.5 text-sm font-semibold">
+                Group (optional)
+                <select
+                  v-model="draft.groupId"
+                  data-room-group-select
+                  class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
+                  @change="() => { if (!draft.groupId) draft.openToGroup = false }"
+                >
+                  <option value="">None (manual people)</option>
+                  <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+                </select>
+              </label>
+              <label v-if="draft.groupId" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
+                <Checkbox :model-value="draft.openToGroup" @update:model-value="(v) => (draft.openToGroup = v === true)" />
+                <span class="min-w-0 flex-1">
+                  <span class="block">Open to everyone in this group</span>
+                  <span class="block text-xs font-normal text-muted-foreground">Automatically keeps room membership synced with the group</span>
+                </span>
+              </label>
+            </div>
+            <FieldSet v-if="!draft.openToOrg && !(draft.groupId && draft.openToGroup)">
               <FieldLegend variant="label">People</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
                 <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
@@ -120,6 +158,9 @@ const error = computed(() => {
           <CardTitle class="flex flex-wrap items-center gap-2">
             <span class="min-w-0 break-words">{{ room.name }}</span>
             <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in org</Badge>
+            <Badge v-if="room.groupId" data-room-group variant="outline">
+              {{ groupName(room.groupId) }}{{ room.openToGroup ? ' (all members)' : '' }}
+            </Badge>
             <Badge v-if="room.archivedAt" data-archived variant="secondary">Archived</Badge>
           </CardTitle>
           <CardDescription data-owner>Owner: {{ ownerName(room) }}</CardDescription>
@@ -127,6 +168,9 @@ const error = computed(() => {
           <CardAction><RoomMenu :room="room" /></CardAction>
         </CardHeader>
         <CardContent class="flex flex-col gap-4">
+          <div v-if="room.agents.length" class="flex flex-wrap gap-1.5" data-room-agents>
+            <Badge v-for="agentId in room.agents" :key="agentId" variant="secondary">{{ agentName(agentId) }}</Badge>
+          </div>
           <RoomChats :room="room" />
         </CardContent>
       </Card>

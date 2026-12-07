@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Pencil, Plus, Trash2, Users } from '@lucide/vue'
+import { MessageSquarePlus, Pencil, Plus, Trash2, Users } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import NewRoomDialog from '@/features/chat/components/NewRoomDialog.vue'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Button } from '@/shared/ui/button'
@@ -37,6 +38,7 @@ const formExternalClaim = ref('')
 const formMembers = ref<string[]>([])
 const formManagers = ref<string[]>([])
 const confirmingDelete = ref<OrgGroup | null>(null)
+const creatingRoomForGroup = ref<OrgGroup | null>(null)
 
 function openCreate() {
   editingId.value = 'new'
@@ -126,7 +128,7 @@ function memberNamesPreview(ids: string[]) {
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2 class="text-lg font-semibold">Groups &amp; teams</h2>
-        <p class="text-sm text-muted-foreground">Organize people into departments to scope agents, rooms, and OIDC group sync.</p>
+        <p class="text-sm text-muted-foreground">Organize people into teams to scope shared rooms, agent access, knowledge collections, and OIDC group sync.</p>
       </div>
       <Button v-if="editingId === null" data-new-group @click="openCreate">
         <Plus data-icon="inline-start" />
@@ -222,7 +224,7 @@ function memberNamesPreview(ids: string[]) {
       <CardContent class="flex flex-col items-center gap-2 py-10 text-center">
         <Users class="size-8 text-muted-foreground/60" />
         <p class="font-semibold">No groups yet</p>
-        <p class="max-w-sm text-sm text-muted-foreground">Create a group to scope agents to specific teams or automatically add team members to shared rooms.</p>
+        <p class="max-w-sm text-sm text-muted-foreground">Create a group to scope shared rooms, agent access, and knowledge collections to specific teams.</p>
       </CardContent>
     </Card>
 
@@ -245,6 +247,10 @@ function memberNamesPreview(ids: string[]) {
             </p>
           </div>
           <div class="flex items-center gap-1.5">
+            <Button type="button" variant="outline" size="sm" :data-create-group-room="group.slug" @click="creatingRoomForGroup = group">
+              <MessageSquarePlus data-icon="inline-start" />
+              Create room
+            </Button>
             <Button type="button" variant="outline" size="sm" :data-edit-group="group.slug" @click="openEdit(group)">
               <Pencil data-icon="inline-start" />
               Edit
@@ -280,5 +286,13 @@ function memberNamesPreview(ids: string[]) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <NewRoomDialog
+      v-if="creatingRoomForGroup"
+      :initial-group-id="creatingRoomForGroup.id"
+      :initial-open-to-group="true"
+      @created="creatingRoomForGroup = null"
+      @cancel="creatingRoomForGroup = null"
+    />
   </div>
 </template>

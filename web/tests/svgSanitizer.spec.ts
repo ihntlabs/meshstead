@@ -55,4 +55,16 @@ describe('svgSanitizer', () => {
     expect(out).not.toContain('@import')
     expect(out).toContain('fill: #333')
   })
+
+  it('normalizes HTML named entities and bare ampersands in LLM-generated SVGs', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400">
+      <rect width="100%" height="100%" fill="white"/>
+      <text x="40" y="32">LaFollette &amp; Oneida &middot; 47&deg;F &mdash; Rain & Snow</text>
+    </svg>`
+    const out = sanitizeSvg(svg)
+    expect(out).not.toBeNull()
+    expect(out).toContain('LaFollette &amp; Oneida')
+    expect(out).toContain('47°F')
+    expect(out).toContain('Rain &amp; Snow')
+  })
 })

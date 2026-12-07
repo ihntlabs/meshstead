@@ -23,10 +23,6 @@ import {
 } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
-import SearchCard from '../components/SearchCard.vue'
-import VoiceCard from '../components/VoiceCard.vue'
-import ImageGenCard from '../components/ImageGenCard.vue'
-import EmbeddingsCard from '../components/EmbeddingsCard.vue'
 
 const queryClient = useQueryClient()
 
@@ -353,10 +349,5 @@ function drop() {
         </form>
       </CardContent>
     </Card>
-
-    <SearchCard />
-    <VoiceCard />
-    <ImageGenCard />
-    <EmbeddingsCard id="embeddings" />
   </AdminPage>
 </template>

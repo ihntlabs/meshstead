@@ -1,0 +1,19 @@
+<script setup lang="ts">
+import AdminPage from '../components/AdminPage.vue'
+import EmbeddingsCard from '../components/EmbeddingsCard.vue'
+import ImageGenCard from '../components/ImageGenCard.vue'
+import SearchCard from '../components/SearchCard.vue'
+import VoiceCard from '../components/VoiceCard.vue'
+</script>
+
+<template>
+  <AdminPage
+    title="Capabilities"
+    description="Org-wide web search, voice, image generation, and semantic embeddings."
+  >
+    <SearchCard />
+    <VoiceCard />
+    <ImageGenCard />
+    <EmbeddingsCard id="embeddings" />
+  </AdminPage>
+</template>

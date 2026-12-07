@@ -35,7 +35,7 @@ internal static class AgentRules
     public static async Task<ProblemDetails?> CheckModelAsync(string provider, string model, IAgentChatClientFactory providers, CancellationToken ct) =>
         BadRequest(await AgentValidation.CheckModelAsync(provider, model, new ChatClientProviderCatalog(providers), ct));
 
-    internal sealed class ChatClientProviderCatalog(IAgentChatClientFactory inner) : IAgentProviderCatalog
+    internal sealed class ChatClientProviderCatalog(IAgentChatClientFactory inner, Meshstead.Providers.ProviderDirectory? directory = null) : IAgentProviderCatalog
     {
         public Task<bool> HasProviderAsync(string provider, CancellationToken ct) =>
             inner.HasProviderAsync(provider, ct);
@@ -44,6 +44,13 @@ internal static class AgentRules
         {
             var result = await inner.ListModelsAsync(provider, ct);
             return (result.Models, result.Error);
+        }
+
+        public async Task<IReadOnlyList<ProviderSummary>> ListProvidersAsync(CancellationToken ct)
+        {
+            if (directory is null) return [];
+            var all = await directory.ListAsync(ct);
+            return all.Select(p => new ProviderSummary(p.Name, p.Kind, p.BaseUrl)).ToList();
         }
     }
 }

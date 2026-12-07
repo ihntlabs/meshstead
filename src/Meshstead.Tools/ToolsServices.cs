@@ -124,6 +124,10 @@ public static class ToolsServices
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeReadTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Knowledge.KnowledgeWriteTool>();
         services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageAgentTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminInspectHarnessTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageRoomTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageGroupTool>();
+        services.AddSingleton<ITool, Meshstead.Tools.Admin.AdminManageSettingsTool>();
         services.TryAddSingleton<Meshstead.Memories.IEmbedder, Meshstead.Memories.NoEmbedder>();
         services.TryAddSingleton<Meshstead.Memories.TurnQueryEmbeddings>();
         services.AddSingleton<ITool, MemorySaveTool>();

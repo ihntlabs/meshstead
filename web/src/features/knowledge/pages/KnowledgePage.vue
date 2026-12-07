@@ -383,7 +383,7 @@ const reembedMutation = useMutation({
           </Badge>
           <router-link
             v-if="capabilitiesQuery.data.value && !embeddingsEnabled && isAdmin"
-            to="/admin/agents?tab=providers#embeddings"
+            to="/admin/agents?tab=capabilities#embeddings"
             class="text-xs text-muted-foreground underline hover:text-foreground"
           >
             Configure embeddings →

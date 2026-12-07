@@ -143,4 +143,36 @@ describe('GroupsSection', () => {
 
     expect(calls).toContain('DELETE /api/groups/g-eng')
   })
+
+  it('opens NewRoomDialog pre-selected for the group when Create room is clicked', async () => {
+    const { wrapper, fetchMock } = await mountGroups([engGroup], {
+      'POST /api/rooms': { status: 201, body: { roomId: 'r-eng' } },
+    })
+
+    await wrapper.get('[data-create-group-room="engineering"]').trigger('click')
+    for (let i = 0; i < 4; i++) await flush()
+
+    const dialog = document.body.querySelector('[role="dialog"]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    expect(dialog.textContent).toContain('New shared room')
+    const select = dialog.querySelector('select') as HTMLSelectElement
+    expect(select.value).toBe('g-eng')
+
+    const input = dialog.querySelector('input[type="text"]') as HTMLInputElement
+    input.value = 'Engineering Room'
+    input.dispatchEvent(new Event('input'))
+    await flush()
+
+    const submit = [...dialog.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Create room')!
+    submit.click()
+    for (let i = 0; i < 4; i++) await flush()
+
+    expect(lastBodyFor(fetchMock, 'POST', '/api/rooms')).toEqual({
+      name: 'Engineering Room',
+      people: [],
+      agents: [],
+      groupId: 'g-eng',
+      openToGroup: true,
+    })
+  })
 })

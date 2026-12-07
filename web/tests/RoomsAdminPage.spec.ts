@@ -464,5 +464,43 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       expect(chat.departed).toBeNull()
       expect(chat.currentRoomId).toBe('r9')
     })
+
+    it('creates_a_group_scoped_room_and_shows_group_and_agent_badges', async () => {
+      const { wrapper, calls, fetchMock } = await mountPage(
+        [room({ id: 'r1', name: 'Eng Sync', people: ['p1'], agents: ['a1'], groupId: 'g-eng', openToGroup: true })],
+        undefined,
+        {
+          extra: {
+            'GET /api/groups': {
+              status: 200,
+              body: [{ id: 'g-eng', name: 'Engineering', slug: 'engineering', description: '', members: ['p1'], managers: ['p1'], externalClaim: null, createdAt: FIXED_AT, updatedAt: FIXED_AT }],
+            },
+          },
+        },
+      )
+
+      const card = wrapper.get('[data-room="r1"]')
+      expect(card.get('[data-room-group]').text()).toBe('Engineering (all members)')
+      expect(card.get('[data-room-agents]').text()).toContain('The cartographer')
+
+      await wrapper.get('input#room-name').setValue('Eng Standup')
+      await wrapper.get('[data-room-group-select]').setValue('g-eng')
+      await flush()
+      const checkboxes = wrapper.get('form').findAll('button[role="checkbox"]')
+      // Index 0: Everyone in org, Index 1: Open to everyone in this group
+      await checkboxes[1]!.trigger('click')
+      await wrapper.get('form').trigger('submit')
+      for (let i = 0; i < 4; i++) await flush()
+
+      expect(calls).toContain('POST /api/rooms')
+      const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+      expect(JSON.parse(post![1]!.body as string)).toEqual({
+        name: 'Eng Standup',
+        people: [],
+        agents: [],
+        groupId: 'g-eng',
+        openToGroup: true,
+      })
+    })
   })
 })

@@ -196,16 +196,21 @@ describe('P2P Chat & Notifications', () => {
       makeRoom({ id: 'r-shared', kind: 'Shared', name: 'Team', people: ['p1', 'p2'], unreadCount: 5 }),
     ]
 
-    const w = mount(RoomList)
+    const w = mount(RoomList, { attachTo: document.body })
     expect(w.text()).toContain('People')
     expect(w.text()).toContain('Bob')
-    expect(w.text()).toContain('Charlie')
+    expect(w.text()).not.toContain('Charlie')
     expect(w.findAll('[data-unread-badge]').map((b) => b.text())).toEqual(['3', '5'])
     expect(w.findAll('[data-muted-indicator]')).toHaveLength(1)
 
-    const charlieBtn = w.findAll('button').find((b) => b.text().includes('Charlie'))!
-    await charlieBtn.trigger('click')
+    await w.get('[data-new-dm]').trigger('click')
+    await settle()
+    const charlieBtn = [...document.body.querySelectorAll('button')].find((b) => b.textContent?.includes('Charlie'))!
+    expect(charlieBtn).toBeDefined()
+    charlieBtn.click()
+    await settle()
     expect(w.emitted('openPerson')).toEqual([['p3']])
+    w.unmount()
   })
 
   it('RoomsAdminPage excludes Direct rooms from admin room management UI', async () => {
