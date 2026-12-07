@@ -222,6 +222,10 @@ public sealed class KnowledgeWriteTool : ITool
             if (services.GetService<IMessageBus>() is { } bus)
                 await bus.PublishAsync(new EmbedKnowledgeDocument(ctx.Org.Value, col.Id, doc.Id, doc.ContentHash));
 
+            KnowledgeWritebackResult? writeback = null;
+            if (services.GetService<IKnowledgeWriteback>() is { } wb)
+                writeback = await wb.TryWritebackAsync(col, doc, ct);
+
             return ToolResult.Ok(JsonSerializer.Serialize(new
             {
                 action = "upsert_doc",
@@ -232,6 +236,9 @@ public sealed class KnowledgeWriteTool : ITool
                 tags = doc.Tags,
                 links = doc.Links,
                 aliases = doc.Aliases,
+                writeback = writeback is { Attempted: true }
+                    ? new { succeeded = writeback.Succeeded, error = writeback.Error }
+                    : null,
             }, JsonOptions), vis);
         }
 
