@@ -23,3 +23,9 @@ public sealed class EmbeddingConfig
 
 /// <summary>Effective embedding configuration status for an organization.</summary>
 public sealed record EmbeddingStatus(bool Enabled, string? Provider, string? Model, string Source);
+
+/// <summary>Invalidates any cached runtime embedding configuration so updates take effect immediately.</summary>
+public interface IEmbeddingCacheInvalidator
+{
+    void InvalidateCache();
+}

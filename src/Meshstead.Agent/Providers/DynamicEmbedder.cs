@@ -12,7 +12,7 @@ public sealed class DynamicEmbedder(
     ProviderDirectory directory,
     EmbeddingSettings fallbackSettings,
     HttpClient? http = null,
-    TimeProvider? clock = null) : IEmbedder
+    TimeProvider? clock = null) : IEmbedder, IEmbeddingCacheInvalidator
 {
     private static readonly TimeSpan CacheTtl = TimeSpan.FromSeconds(5);
 

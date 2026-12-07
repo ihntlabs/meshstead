@@ -289,7 +289,9 @@ builder.Services.AddSingleton(sp => new ProviderDirectory(ProviderConfiguration.
 builder.Services.AddSingleton<IAgentChatClientFactory>(sp => new OpenAiCompatibleClientFactory(sp.GetRequiredService<ProviderDirectory>(),
     accounts: sp.GetRequiredService<Meshstead.Providers.ChatGpt.ChatGptAccounts>()));
 builder.Services.AddSingleton<Meshstead.Agents.IAgentProviderCatalog>(sp =>
-    new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(sp.GetRequiredService<IAgentChatClientFactory>()));
+    new Meshstead.Web.Admin.AgentRules.ChatClientProviderCatalog(
+        sp.GetRequiredService<IAgentChatClientFactory>(),
+        sp.GetRequiredService<ProviderDirectory>()));
 // Every provider key is a secret web_fetch won't send out in an address.
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets>(sp => sp.GetRequiredService<ProviderDirectory>());
 // A linked ChatGPT account: its tokens are held secrets too, kept out of prompts and tool output like keys.
@@ -328,6 +330,7 @@ builder.Services.AddSingleton(sp => new DynamicEmbedder(
     sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
     clock: sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => sp.GetRequiredService<DynamicEmbedder>());
+builder.Services.AddSingleton<Meshstead.Memories.IEmbeddingCacheInvalidator>(sp => sp.GetRequiredService<DynamicEmbedder>());
 
 builder.Services.AddMarten(sp =>
     {
