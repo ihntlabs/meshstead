@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Meshstead.Agents;
 using Meshstead.Connections;
+using Meshstead.Knowledge;
 using Meshstead.Orgs;
 using Meshstead.Providers;
 using Meshstead.Tools;
@@ -15,14 +16,14 @@ namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null,
-    List<Guid>? GroupIds = null);
+    List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
 public static class CreateAgentEndpoint
 {
     public static async Task<ProblemDetails> ValidateAsync(CreateAgent cmd, [NotBody] Person caller, IQuerySession session,
-        IAgentChatClientFactory providers, IToolCatalog catalog, McpServerStore mcpServers, CancellationToken ct)
+        IAgentChatClientFactory providers, IToolCatalog catalog, McpServerStore mcpServers, KnowledgeStore knowledge, CancellationToken ct)
     {
         if (!AgentId.IsValid(cmd.Id))
             return new ProblemDetails { Status = 400, Title = "An agent id is a lowercase slug: a letter, then 1-31 letters, digits or dashes." };
@@ -41,6 +42,13 @@ public static class CreateAgentEndpoint
             return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
         if (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, caller.OrgId, groupIds, ct) is { } groupProblem)
             return new ProblemDetails { Status = 400, Title = groupProblem };
+        if (cmd.KnowledgeCollectionIds is { Count: > 0 } kcIds)
+        {
+            var orgCollections = await knowledge.ListAllCollectionsInOrgAsync(caller.OrgId, ct);
+            var validIds = orgCollections.Select(c => c.Id).ToHashSet();
+            if (kcIds.Any(id => !validIds.Contains(id)))
+                return new ProblemDetails { Status = 400, Title = "One or more knowledge collections were not found in this organization." };
+        }
         return WolverineContinue.NoProblems;
     }
 
@@ -66,5 +74,6 @@ public static class CreateAgentEndpoint
             TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim(),
             Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks),
             GroupIds = (cmd.GroupIds ?? []).Distinct().ToList(),
+            KnowledgeCollectionIds = (cmd.KnowledgeCollectionIds ?? []).Distinct().ToList(),
         }));
 }

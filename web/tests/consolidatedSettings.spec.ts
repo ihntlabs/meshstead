@@ -140,7 +140,7 @@ describe('consolidated settings and admin screens', () => {
       'GET /api/me/memories': { status: 200, body: [] },
       'GET /api/me/learned': { status: 200, body: [] },
     })
-    expect(mem.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Memory', 'Skills'])
+    expect(mem.wrapper.findAll('[role="tab"]').map((t) => t.text())).toEqual(['Knowledge', 'Memory', 'Skills'])
 
     const acct = await mountScreen(AccountChannelsPage, '/settings/account?tab=notifications', 'Member', {
       'GET /api/me/sign-in': { status: 200, body: { passkey: true, password: false, name: 'alex', suggested: 'alex', recentSignIn: true } },
