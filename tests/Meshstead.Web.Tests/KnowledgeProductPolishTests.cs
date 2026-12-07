@@ -161,9 +161,11 @@ public sealed class KnowledgeProductPolishTests(MeshsteadFixture f) : IAsyncLife
         });
         capsRes.ReadAsJson<JsonElement>().GetProperty("directorySyncEnabled").GetBoolean().ShouldBeFalse();
 
-        var enabledCaps = KnowledgeCapabilitiesEndpoint.Get(
+        var enabledCaps = await KnowledgeCapabilitiesEndpoint.Get(
             new Person { Id = fam.Amanda, OrgId = orgId },
-            Options.Create(new KnowledgeSyncOptions { AllowedSourceRoots = ["/tmp/vaults"] }));
+            Options.Create(new KnowledgeSyncOptions { AllowedSourceRoots = ["/tmp/vaults"] }),
+            embedder: null,
+            CancellationToken.None);
         enabledCaps.DirectorySyncEnabled.ShouldBeTrue();
     }
 }

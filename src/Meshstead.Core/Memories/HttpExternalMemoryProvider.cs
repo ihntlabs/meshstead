@@ -12,8 +12,7 @@ namespace Meshstead.Memories;
 
 /// <summary>
 /// Pure <see cref="HttpClient"/> implementation of <see cref="IExternalMemoryProvider"/> supporting
-/// <see cref="ExternalMemoryProviderKind.Hindsight"/>, <see cref="ExternalMemoryProviderKind.Honcho"/>, and
-/// <see cref="ExternalMemoryProviderKind.GenericHttp"/> with strict per-call timeouts and graceful fallback.
+/// <see cref="ExternalMemoryProviderKind.Hindsight"/> with strict per-call timeouts and graceful fallback.
 /// </summary>
 public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
 {
@@ -132,12 +131,6 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             ExternalMemoryProviderKind.Hindsight => (
                 $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}/memories/recall",
                 (object)new { query = request.Query, budget = "mid", max_tokens = 2048 }),
-            ExternalMemoryProviderKind.Honcho => (
-                $"{baseUrl}/v1/workspaces/{Uri.EscapeDataString(bankKey)}/query",
-                new { query = request.Query, limit = request.Limit }),
-            ExternalMemoryProviderKind.GenericHttp => (
-                $"{baseUrl}/recall",
-                new { bankKey, orgId = request.OrgId, query = request.Query, limit = request.Limit }),
             _ => throw new InvalidOperationException($"Unsupported provider kind: {config.ProviderKind}")
         };
 
@@ -204,20 +197,6 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             ExternalMemoryProviderKind.Hindsight => (
                 $"{baseUrl}/v1/default/banks/{Uri.EscapeDataString(bankKey)}/memories",
                 (object)new { items = new[] { new { content = request.Text, timestamp } } }),
-            ExternalMemoryProviderKind.Honcho => (
-                $"{baseUrl}/v1/workspaces/{Uri.EscapeDataString(bankKey)}/messages",
-                new { content = request.Text, is_user = true, timestamp }),
-            ExternalMemoryProviderKind.GenericHttp => (
-                $"{baseUrl}/retain",
-                new
-                {
-                    bankKey,
-                    orgId = request.OrgId,
-                    text = request.Text,
-                    agentId = request.AgentId,
-                    threadId = request.ThreadId,
-                    timestamp,
-                }),
             _ => throw new InvalidOperationException($"Unsupported provider kind: {config.ProviderKind}")
         };
 
@@ -338,7 +317,7 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
 
     private static bool IsActive(ExternalMemoryConfig? config) =>
         config is not null
-        && config.ProviderKind != ExternalMemoryProviderKind.None
+        && config.ProviderKind == ExternalMemoryProviderKind.Hindsight
         && !string.IsNullOrWhiteSpace(config.BaseUrl);
 
     private string? UnprotectKey(ExternalMemoryConfig config) =>
@@ -364,7 +343,23 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
         return req;
     }
 
-    private static IReadOnlyList<ExternalMemoryEntry> ParseRecallEntries(JsonElement root, int limit)
+    public static IReadOnlyList<ExternalMemoryEntry> ParseTextOrJson(string? raw, int limit)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || limit <= 0)
+            return [];
+
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            return ParseRecallEntries(doc.RootElement, limit);
+        }
+        catch (JsonException)
+        {
+            return [new ExternalMemoryEntry(raw.Trim())];
+        }
+    }
+
+    public static IReadOnlyList<ExternalMemoryEntry> ParseRecallEntries(JsonElement root, int limit)
     {
         JsonElement arrayElement = default;
         if (root.ValueKind == JsonValueKind.Array)
@@ -397,7 +392,7 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             }
 
             if (item.ValueKind != JsonValueKind.Object) continue;
-            var text = TryGetString(item, "text") ?? TryGetString(item, "content");
+            var text = TryGetString(item, "text") ?? TryGetString(item, "content") ?? TryGetString(item, "memory");
             if (string.IsNullOrWhiteSpace(text)) continue;
 
             var id = TryGetString(item, "id");

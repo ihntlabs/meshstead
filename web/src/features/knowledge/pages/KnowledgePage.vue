@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { FolderSync, Plus, RefreshCw, Search, Sparkles, Trash2 } from '@lucide/vue'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
+import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
@@ -24,6 +25,7 @@ import {
   uploadKnowledgeFiles,
   upsertDocument,
 } from '../api'
+import { syncFolderToCollection, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import CollectionEditorModal from '../components/CollectionEditorModal.vue'
 import DocumentViewerModal from '../components/DocumentViewerModal.vue'
 import UploadDropzone from '../components/UploadDropzone.vue'
@@ -39,12 +41,16 @@ import type {
 } from '../types'
 
 const queryClient = useQueryClient()
+const session = useSession()
+const isAdmin = computed(() => session.me?.role === 'Admin')
 
 const capabilitiesQuery = useQuery({
-  queryKey: ['knowledge', 'capabilities'] as const,
+  queryKey: keys.knowledge.capabilities(),
   queryFn: getKnowledgeCapabilities,
 })
 const directorySyncEnabled = computed(() => capabilitiesQuery.data.value?.directorySyncEnabled ?? false)
+const embeddingsEnabled = computed(() => capabilitiesQuery.data.value?.embeddingsEnabled ?? false)
+const embeddingsModel = computed(() => capabilitiesQuery.data.value?.embeddingsModel ?? null)
 
 const collectionsQuery = useQuery({
   queryKey: keys.knowledge.collections(),
@@ -203,14 +209,16 @@ function filterByTag(tag: string) {
   docModalOpen.value = false
 }
 
-// Upload
+// Upload & Folder Sync
 const uploadResult = ref<KnowledgeUploadResult | null>(null)
+const folderSyncResult = ref<FolderSyncResult | null>(null)
 const uploadError = ref<string | null>(null)
 
 const uploadMutation = useMutation({
   mutationFn: (files: File[]) => uploadKnowledgeFiles(selectedId.value!, files),
   onSuccess: async (res) => {
     uploadError.value = null
+    folderSyncResult.value = null
     uploadResult.value = res
     await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
   },
@@ -218,6 +226,29 @@ const uploadMutation = useMutation({
     uploadError.value = err instanceof ApiError ? err.message : 'Upload failed.'
   },
 })
+
+const folderSyncMutation = useMutation({
+  mutationFn: (payload: { entries: FolderSyncEntry[]; deleteMissing: boolean }) =>
+    syncFolderToCollection(selectedId.value!, payload.entries, { deleteMissing: payload.deleteMissing }),
+  onSuccess: async (res) => {
+    uploadError.value = null
+    uploadResult.value = null
+    folderSyncResult.value = res
+    await queryClient.invalidateQueries({ queryKey: keys.knowledge.root() })
+  },
+  onError: (err) => {
+    uploadError.value = err instanceof ApiError ? err.message : 'Folder sync failed.'
+  },
+})
+
+const syncSectionEl = ref<HTMLDetailsElement | null>(null)
+const syncSectionOpen = ref(false)
+
+async function openSyncSection() {
+  syncSectionOpen.value = true
+  await nextTick()
+  syncSectionEl.value?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+}
 
 // Search tester
 const searchQuery = ref('')
@@ -260,6 +291,7 @@ watch(
   selectedCollection,
   (col) => {
     uploadResult.value = null
+    folderSyncResult.value = null
     uploadError.value = null
     searchResults.value = null
     searchError.value = null
@@ -267,6 +299,7 @@ watch(
     syncStatusMsg.value = null
     syncErrorMsg.value = null
     if (!col) return
+    syncSectionOpen.value = col.source.kind !== 'manual'
     const s = col.source
     sourceKind.value = s.kind
     directoryPath.value = s.directoryPath ?? ''
@@ -343,9 +376,21 @@ const reembedMutation = useMutation({
   <div class="grid gap-6">
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h2 class="text-lg font-semibold">Knowledge Collections</h2>
+        <div class="flex flex-wrap items-center gap-2">
+          <h2 class="text-lg font-semibold">Knowledge Collections</h2>
+          <Badge v-if="capabilitiesQuery.data.value" :variant="embeddingsEnabled ? 'default' : 'secondary'" class="text-xs">
+            {{ embeddingsEnabled ? `Hybrid search (FTS + Vector${embeddingsModel ? ` · ${embeddingsModel}` : ''})` : 'Full-text search only' }}
+          </Badge>
+          <router-link
+            v-if="capabilitiesQuery.data.value && !embeddingsEnabled && isAdmin"
+            to="/admin/agents?tab=providers#embeddings"
+            class="text-xs text-muted-foreground underline hover:text-foreground"
+          >
+            Configure embeddings →
+          </router-link>
+        </div>
         <p class="text-sm text-muted-foreground">
-          Reference libraries of documents, notes, and PDFs your agents can search.
+          Reference libraries of Obsidian vaults, Markdown notes, and PDFs your agents can search.
         </p>
       </div>
       <Button data-new-collection-btn @click="openNewCollection">
@@ -419,12 +464,36 @@ const reembedMutation = useMutation({
           </CardHeader>
 
           <CardContent class="grid gap-4">
+            <div
+              v-if="selectedCollection.canManage && selectedCollection.documentCount === 0"
+              class="rounded-xl border bg-muted/30 p-3.5 text-xs text-muted-foreground"
+            >
+              <div class="font-medium text-foreground">Ways to populate this collection</div>
+              <ul class="mt-1.5 grid gap-1 sm:grid-cols-3">
+                <li>1. <strong class="text-foreground">Import / sync folder</strong> to pull an Obsidian vault or notes folder directly.</li>
+                <li>2. <strong class="text-foreground">Drop files / .zip</strong> for individual Markdown, text, or PDF files.</li>
+                <li>
+                  3.
+                  <button
+                    type="button"
+                    class="cursor-pointer font-semibold text-foreground underline hover:text-primary"
+                    @click="openSyncSection"
+                  >
+                    Connect Git repo{{ directorySyncEnabled ? ' or server folder' : '' }}
+                  </button>
+                  for automatic background sync.
+                </li>
+              </ul>
+            </div>
+
             <UploadDropzone
               v-if="selectedCollection.canManage"
-              :uploading="uploadMutation.isPending.value"
+              :uploading="uploadMutation.isPending.value || folderSyncMutation.isPending.value"
               :result="uploadResult"
+              :folder-result="folderSyncResult"
               :error="uploadError"
               @upload="uploadMutation.mutate($event)"
+              @sync-folder="folderSyncMutation.mutate($event)"
             />
 
             <!-- Document browser -->
@@ -497,8 +566,10 @@ const reembedMutation = useMutation({
         <!-- Sync & Advanced (progressive disclosure) -->
         <details
           v-if="selectedCollection.canManage"
-          :open="selectedCollection.source.kind !== 'manual'"
+          ref="syncSectionEl"
+          :open="syncSectionOpen"
           class="rounded-xl border bg-card text-card-foreground"
+          @toggle="syncSectionOpen = ($event.target as HTMLDetailsElement).open"
         >
           <summary class="flex cursor-pointer items-center gap-2 px-6 py-4 text-base font-semibold">
             <FolderSync class="size-4" />
@@ -584,11 +655,13 @@ const reembedMutation = useMutation({
                   </label>
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-                  <span class="text-xs text-muted-foreground">Rebuild search embeddings for all documents in this collection.</span>
+                  <span class="text-xs text-muted-foreground">
+                    {{ embeddingsEnabled ? 'Rebuild search embeddings for all documents in this collection.' : 'Enable an embedding model in Admin → Model keys to generate vector embeddings.' }}
+                  </span>
                   <Button
                     size="sm"
                     variant="outline"
-                    :disabled="reembedMutation.isPending.value"
+                    :disabled="!embeddingsEnabled || reembedMutation.isPending.value"
                     @click="reembedMutation.mutate()"
                   >
                     <Sparkles class="mr-1.5 size-3.5" />

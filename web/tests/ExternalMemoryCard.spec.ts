@@ -68,11 +68,49 @@ async function mountCard(view: unknown, routes: Parameters<typeof stubApi>[0] = 
     'GET /api/admin/agents': { status: 200, body: [] },
     'GET /api/admin/groups': { status: 200, body: [] },
     'GET /api/admin/memory-provider/banks': { status: 200, body: { computedBanks: [] } },
+    'GET /api/admin/mcp': {
+      status: 200,
+      body: [
+        {
+          id: 'mcp-1',
+          slug: 'mem0',
+          name: 'Mem0 Memory',
+          transport: 'stdio',
+          url: '',
+          enabled: true,
+          authKind: 'none',
+          authHeaderName: null,
+          command: 'npx',
+          args: [],
+          envKeys: [],
+          plainEnv: {},
+          tools: [
+            {
+              remoteName: 'search_memory',
+              toolName: 'mcp_mem0_search_memory',
+              description: 'Search memories',
+              effect: 'Read',
+            },
+            {
+              remoteName: 'add_memory',
+              toolName: 'mcp_mem0_add_memory',
+              description: 'Save memory',
+              effect: 'Write',
+            },
+          ],
+          lastSyncedAt: null,
+          lastSyncError: null,
+        },
+      ],
+    },
     ...routes,
   })
   const client = testQueryClient()
   const wrapper = mount(ExternalMemoryCard, {
-    global: { plugins: [queryPlugin(client)] },
+    global: {
+      plugins: [queryPlugin(client)],
+      stubs: { RouterLink: { template: '<a><slot /></a>' } },
+    },
     attachTo: document.body,
   })
   await settle()
@@ -107,7 +145,7 @@ describe('ExternalMemoryCard', () => {
 
   it('saves Hindsight configuration with URL, bank prefix, key, mode, and timeout', async () => {
     const { wrapper, fetchMock } = await mountCard(noneView)
-    await choose(wrapper, '#ext-memory-provider', 'Hindsight')
+    await choose(wrapper, '#ext-memory-provider', 'Hindsight (native)')
     await wrapper.get('#ext-memory-url').setValue('https://hindsight.local:8888')
     await wrapper.get('#ext-memory-prefix').setValue('team-a')
     await wrapper.get('#ext-memory-key').setValue('secret-ext-key-123456')
@@ -128,6 +166,12 @@ describe('ExternalMemoryCard', () => {
       timeoutSeconds: 7,
       isolatePrivateByAgent: false,
       bankMappings: [],
+      mcpServerSlug: null,
+      mcpRecallTool: null,
+      mcpRecallQueryArg: null,
+      mcpRetainTool: null,
+      mcpRetainTextArg: null,
+      mcpScopeArg: null,
     })
     expect(toast.success).toHaveBeenCalledWith('External memory provider saved.')
     wrapper.unmount()
@@ -137,9 +181,10 @@ describe('ExternalMemoryCard', () => {
     const { wrapper } = await mountCard(noneView, {
       [PUT]: { status: 400, body: { detail: 'Base URL must be a full http or https address.' } },
     })
-    await choose(wrapper, '#ext-memory-provider', 'Honcho')
+    await choose(wrapper, '#ext-memory-provider', 'Hindsight (native)')
     await wrapper.get('#ext-memory-url').setValue('not-a-url')
     await wrapper.get('form').trigger('submit')
+    await settle()
     await settle()
 
     expect(wrapper.get('[role="alert"]').text()).toContain('Base URL must be a full http or https address.')
@@ -168,6 +213,37 @@ describe('ExternalMemoryCard', () => {
     const deletes = fetchMock.mock.calls.filter(([, init]) => init?.method === 'DELETE')
     expect(deletes.length).toBe(1)
     expect(toast.success).toHaveBeenCalledWith('External memory provider removed.')
+    wrapper.unmount()
+  })
+
+  it('configures an MCP server memory hook with auto-suggested tool and argument names', async () => {
+    const { wrapper, fetchMock } = await mountCard(noneView)
+    await choose(wrapper, '#ext-memory-provider', 'MCP server (plugin hook)')
+    await settle()
+
+    await choose(wrapper, '#ext-memory-mcp-server', 'Mem0 Memory (mem0)')
+    await settle()
+
+    expect((wrapper.get('#ext-memory-mcp-recall-arg').element as HTMLInputElement).value).toBe('query')
+    expect((wrapper.get('#ext-memory-mcp-retain-arg').element as HTMLInputElement).value).toBe('content')
+    await wrapper.get('#ext-memory-mcp-scope-arg').setValue('user_id')
+
+    await wrapper.get('form').trigger('submit')
+    await settle()
+
+    const puts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
+    expect(puts.length).toBe(1)
+    expect(JSON.parse(puts[0]![1]!.body as string)).toMatchObject({
+      providerKind: 'Mcp',
+      baseUrl: null,
+      apiKey: null,
+      mcpServerSlug: 'mem0',
+      mcpRecallTool: 'search_memory',
+      mcpRecallQueryArg: 'query',
+      mcpRetainTool: 'add_memory',
+      mcpRetainTextArg: 'content',
+      mcpScopeArg: 'user_id',
+    })
     wrapper.unmount()
   })
 })

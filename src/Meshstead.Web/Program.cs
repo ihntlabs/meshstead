@@ -223,13 +223,15 @@ builder.Services.AddHttpClient("external-memory")
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
     })
     .RemoveAllLoggers();
-builder.Services.AddSingleton<Meshstead.Memories.IExternalMemoryProvider>(sp =>
+builder.Services.AddSingleton(sp =>
     new Meshstead.Memories.HttpExternalMemoryProvider(
         sp.GetRequiredService<IDocumentStore>(),
         sp.GetRequiredService<Meshstead.Secrets.ISecretProtector>(),
         () => sp.GetRequiredService<IHttpClientFactory>().CreateClient("external-memory"),
         sp.GetRequiredService<TimeProvider>(),
         sp.GetRequiredService<ILogger<Meshstead.Memories.HttpExternalMemoryProvider>>()));
+builder.Services.AddSingleton<Meshstead.Tools.Memories.McpExternalMemoryProvider>();
+builder.Services.AddSingleton<Meshstead.Memories.IExternalMemoryProvider, Meshstead.Tools.Memories.CompositeExternalMemoryProvider>();
 // Messaging channels: shared channel contract, Telegram Bot API adapter, secret scrubbing, inbound processor, and polling worker.
 builder.Services.AddHttpClient("telegram")
     .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
@@ -320,13 +322,12 @@ builder.Services.AddSingleton<Meshstead.Web.Knowledge.KnowledgeSyncCoordinator>(
 var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
 builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
 builder.Services.AddSingleton(embeddingSettings);
-if (embeddingSettings.Configured)
-{
-    builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => new OpenAiEmbedder(
-        sp.GetRequiredService<ProviderDirectory>(),
-        sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
-        clock: sp.GetRequiredService<TimeProvider>()));
-}
+builder.Services.AddSingleton(sp => new DynamicEmbedder(
+    sp.GetRequiredService<IDocumentStore>(),
+    sp.GetRequiredService<ProviderDirectory>(),
+    sp.GetRequiredService<Meshstead.Memories.EmbeddingSettings>(),
+    clock: sp.GetRequiredService<TimeProvider>()));
+builder.Services.AddSingleton<Meshstead.Memories.IEmbedder>(sp => sp.GetRequiredService<DynamicEmbedder>());
 
 builder.Services.AddMarten(sp =>
     {
@@ -449,6 +450,8 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.
         opts.Schema.For<Meshstead.Voice.VoiceSettings>();
+        // The org's runtime embeddings configuration: one per org, loaded by org id.
+        opts.Schema.For<Meshstead.Memories.EmbeddingConfig>().Identity(c => c.OrgId);
         // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the
         // conflict handler can tell this violation from any other. A version is found by skill, thread and reach.
         opts.Schema.For<Skill>()

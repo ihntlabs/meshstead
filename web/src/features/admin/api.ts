@@ -199,7 +199,7 @@ export const saveImageGen = (input: PutImageGenInput) => api('/api/admin/image-g
 export const testImageGen = (input: TestImageGenInput) =>
   api<ImageGenTestView>('/api/admin/image-gen/test', { method: 'POST', body: input })
 
-export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Honcho' | 'GenericHttp'
+export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Mcp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
 export type ExternalMemoryBankMapping = {
   id: string
@@ -222,6 +222,12 @@ export type ExternalMemoryProviderView = {
   isolatePrivateByAgent?: boolean
   bankMappings?: ExternalMemoryBankMapping[]
   orgId?: string | null
+  mcpServerSlug?: string | null
+  mcpRecallTool?: string | null
+  mcpRecallQueryArg?: string | null
+  mcpRetainTool?: string | null
+  mcpRetainTextArg?: string | null
+  mcpScopeArg?: string | null
 }
 export type ComputedExternalBankView = {
   targetKind: 'private' | 'room' | 'agent'
@@ -254,6 +260,12 @@ export const saveExternalMemoryProvider = (input: {
   isolatePrivateByAgent?: boolean
   bankMappings?: ExternalMemoryBankMapping[]
   orgId?: string | null
+  mcpServerSlug?: string | null
+  mcpRecallTool?: string | null
+  mcpRecallQueryArg?: string | null
+  mcpRetainTool?: string | null
+  mcpRetainTextArg?: string | null
+  mcpScopeArg?: string | null
 }) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
 export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
 export const testExternalMemoryProvider = (input?: {
@@ -262,7 +274,39 @@ export const testExternalMemoryProvider = (input?: {
   bankPrefix?: string | null
   apiKey?: string | null
   timeoutSeconds?: number
+  mcpServerSlug?: string | null
+  mcpRecallTool?: string | null
+  mcpRetainTool?: string | null
 }) => api<ExternalMemoryTestView>('/api/admin/memory-provider/test', { method: 'POST', body: input ?? {} })
+
+export type EmbeddingsView = {
+  enabled: boolean
+  provider: string | null
+  model: string | null
+  source: 'stored' | 'config' | 'off'
+  updatedAt: string | null
+}
+export type PutEmbeddingsInput = {
+  enabled: boolean
+  provider: string | null
+  model: string | null
+}
+export type EmbeddingsTestView = {
+  ok: boolean
+  dimensions: number | null
+  key: string | null
+  latencyMs: number
+  error: string | null
+}
+export type ReembedAllResponse = {
+  collectionsQueued: number
+  documentsQueued: number
+}
+export const getEmbeddings = () => api<EmbeddingsView>('/api/admin/embeddings')
+export const saveEmbeddings = (input: PutEmbeddingsInput) => api('/api/admin/embeddings', { method: 'PUT', body: input })
+export const testEmbeddings = (input?: { provider?: string | null; model?: string | null }) =>
+  api<EmbeddingsTestView>('/api/admin/embeddings/test', { method: 'POST', body: input ?? {} })
+export const reembedAllKnowledge = () => api<ReembedAllResponse>('/api/admin/embeddings/reembed', { method: 'POST' })
 
 export type MemoryReconciliationRunView = {
   lastRunAt: string

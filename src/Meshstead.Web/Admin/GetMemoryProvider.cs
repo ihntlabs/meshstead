@@ -31,7 +31,13 @@ public sealed record ExternalMemoryProviderView(
     DateTimeOffset? UpdatedAt,
     bool IsolatePrivateByAgent = false,
     IReadOnlyList<ExternalMemoryBankMappingView>? BankMappings = null,
-    Guid? OrgId = null);
+    Guid? OrgId = null,
+    string? McpServerSlug = null,
+    string? McpRecallTool = null,
+    string? McpRecallQueryArg = null,
+    string? McpRetainTool = null,
+    string? McpRetainTextArg = null,
+    string? McpScopeArg = null);
 
 public static class GetMemoryProviderEndpoint
 {
@@ -66,7 +72,13 @@ public static class GetMemoryProviderEndpoint
                 config.UpdatedAt,
                 config.IsolatePrivateByAgent,
                 config.BankMappings.Select(ToView).ToList(),
-                caller.OrgId);
+                caller.OrgId,
+                config.McpServerSlug,
+                config.McpRecallTool,
+                config.McpRecallQueryArg,
+                config.McpRetainTool,
+                config.McpRetainTextArg,
+                config.McpScopeArg);
 
     internal static ExternalMemoryBankMappingView ToView(ExternalMemoryBankMapping m) =>
         new(m.Id, m.TargetKind, m.TargetId, m.AgentId, m.BankId, m.ReadOnly, m.ExcludePrivateWrites);

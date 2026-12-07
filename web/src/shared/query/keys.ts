@@ -259,6 +259,8 @@ export const keys = {
   knowledge: {
     /** Every knowledge collection and document query. */
     root: () => ['knowledge'] as const,
+    /** Server capabilities (directory sync, embeddings status). */
+    capabilities: () => ['knowledge', 'capabilities'] as const,
     /** Readable collections for the signed-in person. */
     collections: () => ['knowledge', 'collections'] as const,
     /** Documents inside a collection, optionally filtered. */
@@ -267,5 +269,10 @@ export const keys = {
     /** Full content of one document by path. */
     documentContent: (collectionId: string, path: string) =>
       ['knowledge', 'document', collectionId, path] as const,
+  },
+  embeddings: {
+    /** Org-wide embedding model configuration. */
+    root: () => ['admin', 'embeddings'] as const,
+    setting: () => ['admin', 'embeddings', 'setting'] as const,
   },
 }

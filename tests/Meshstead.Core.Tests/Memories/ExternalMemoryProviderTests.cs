@@ -134,63 +134,30 @@ public sealed class ExternalMemoryProviderTests
     }
 
     [Fact]
-    public async Task honcho_and_generic_http_adapters_follow_expected_endpoints()
+    public async Task unconfigured_or_non_hindsight_provider_returns_not_configured()
     {
         var orgId = Guid.NewGuid();
-        var honchoConfig = new ExternalMemoryConfig
+        var config = new ExternalMemoryConfig
         {
             OrgId = orgId,
-            ProviderKind = ExternalMemoryProviderKind.Honcho,
-            BaseUrl = "https://honcho.test",
+            ProviderKind = ExternalMemoryProviderKind.Mcp,
             Mode = ExternalMemoryMode.ReplaceRecall,
             TimeoutSeconds = 3,
         };
 
-        var handler = new StubHandler((req, _) =>
-        {
-            if (req.RequestUri!.AbsolutePath.EndsWith("/query", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent("""{"results":[{"content":"Honcho fact"}]}""", Encoding.UTF8, "application/json")
-                });
-            }
-            if (req.RequestUri!.AbsolutePath.EndsWith("/recall", StringComparison.Ordinal))
-            {
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
-                {
-                    Content = new StringContent("""{"memories":[{"text":"Generic fact"}]}""", Encoding.UTF8, "application/json")
-                });
-            }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK));
-        });
-
-        var current = honchoConfig;
+        var handler = new StubHandler((_, _) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)));
         var provider = new HttpExternalMemoryProvider(
-            (_, _) => Task.FromResult<ExternalMemoryConfig?>(current),
+            (_, _) => Task.FromResult<ExternalMemoryConfig?>(config),
             new StubProtector(),
             () => new HttpClient(handler),
             TimeProvider.System,
             NullLogger<HttpExternalMemoryProvider>.Instance);
 
         var scopeKey = ExternalMemoryScopeKey.ForRoom(orgId, Guid.NewGuid());
-        var honchoRecall = await provider.RecallAsync(new ExternalMemoryRecallRequest(orgId, scopeKey, "fact"), CancellationToken.None);
-        honchoRecall.Succeeded.ShouldBeTrue();
-        honchoRecall.Mode.ShouldBe(ExternalMemoryMode.ReplaceRecall);
-        honchoRecall.Memories.Single().Text.ShouldBe("Honcho fact");
-        handler.Requests[0].Url.AbsolutePath.ShouldBe($"/v1/workspaces/{Uri.EscapeDataString(scopeKey)}/query");
-
-        current = new ExternalMemoryConfig
-        {
-            OrgId = orgId,
-            ProviderKind = ExternalMemoryProviderKind.GenericHttp,
-            BaseUrl = "https://generic.test",
-            TimeoutSeconds = 3,
-        };
-        var genericRecall = await provider.RecallAsync(new ExternalMemoryRecallRequest(orgId, scopeKey, "fact"), CancellationToken.None);
-        genericRecall.Succeeded.ShouldBeTrue();
-        genericRecall.Memories.Single().Text.ShouldBe("Generic fact");
-        handler.Requests[1].Url.AbsolutePath.ShouldBe("/recall");
+        var recall = await provider.RecallAsync(new ExternalMemoryRecallRequest(orgId, scopeKey, "fact"), CancellationToken.None);
+        recall.Configured.ShouldBeFalse();
+        recall.Succeeded.ShouldBeFalse();
+        handler.Requests.ShouldBeEmpty();
     }
 
     [Fact]
@@ -200,7 +167,7 @@ public sealed class ExternalMemoryProviderTests
         var config = new ExternalMemoryConfig
         {
             OrgId = orgId,
-            ProviderKind = ExternalMemoryProviderKind.GenericHttp,
+            ProviderKind = ExternalMemoryProviderKind.Hindsight,
             BaseUrl = "https://slow.test",
             Mode = ExternalMemoryMode.ReplaceRecall,
             TimeoutSeconds = 1,

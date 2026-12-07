@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Mcp;
 using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Providers;
@@ -30,11 +31,17 @@ public sealed record PutMemoryProvider(
     string? Mode,
     int? TimeoutSeconds,
     bool? IsolatePrivateByAgent = null,
-    List<PutMemoryBankMapping>? BankMappings = null)
+    List<PutMemoryBankMapping>? BankMappings = null,
+    string? McpServerSlug = null,
+    string? McpRecallTool = null,
+    string? McpRecallQueryArg = null,
+    string? McpRetainTool = null,
+    string? McpRetainTextArg = null,
+    string? McpScopeArg = null)
 {
     /// <summary>Leaves the key out so the record never prints it.</summary>
     public override string ToString() =>
-        $"{nameof(PutMemoryProvider)} {{ ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings?.Count ?? 0} }}";
+        $"{nameof(PutMemoryProvider)} {{ ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings?.Count ?? 0}, McpServerSlug = {McpServerSlug}, McpRecallTool = {McpRecallTool}, McpRetainTool = {McpRetainTool} }}";
 }
 
 public sealed record PutMemoryProviderLoaded(
@@ -43,12 +50,18 @@ public sealed record PutMemoryProviderLoaded(
     IReadOnlySet<Guid> PersonIds,
     IReadOnlySet<Guid> RoomIds,
     IReadOnlySet<Guid> GroupIds,
-    IReadOnlySet<string> AgentIds);
+    IReadOnlySet<string> AgentIds,
+    IReadOnlyDictionary<string, McpServer> McpServersBySlug);
 
 public static class PutMemoryProviderEndpoint
 {
     public const int MaxBankPrefixLength = 64;
-    public const string InvalidProviderKind = "Choose None, Hindsight, Honcho, or GenericHttp.";
+    public const int MaxMcpArgLength = 64;
+    public const string InvalidProviderKind = "Choose None, Hindsight, or Mcp.";
+    public const string InvalidMcpServer = "Select a configured MCP server.";
+    public const string InvalidMcpRecallTool = "Select a recall tool from the chosen MCP server.";
+    public const string InvalidMcpRetainTool = "The selected retain tool was not found on the chosen MCP server.";
+    public const string InvalidMcpArg = "MCP argument names must be 1 to 64 characters using letters, digits, '_', or '-'.";
     public const string InvalidBaseUrl = "Base URL must be a full http or https address with no name, password, query, or fragment.";
     public const string InvalidBankPrefix = "Bank prefix may be at most 64 characters and use only letters, digits, '.', '_', ':', or '-'.";
     public const string InvalidMode = "Mode must be Augment or ReplaceRecall.";
@@ -70,7 +83,12 @@ public static class PutMemoryProviderEndpoint
         var roomsRead = batch.Query<Room>().Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null).Select(r => r.Id).ToList();
         var groupsRead = batch.Query<OrgGroup>().Where(g => g.OrgId == caller.OrgId).Select(g => g.Id).ToList();
         var agentsRead = batch.Query<AgentDefinition>().Where(a => a.OrgId == caller.OrgId).Select(a => a.Id).ToList();
+        var mcpRead = batch.Query<McpServer>().Where(m => m.OrgId == caller.OrgId).ToList();
         await batch.Execute(ct);
+
+        var mcpMap = new Dictionary<string, McpServer>(StringComparer.OrdinalIgnoreCase);
+        foreach (var server in await mcpRead)
+            mcpMap[server.Slug] = server;
 
         return new PutMemoryProviderLoaded(
             caller.OrgId,
@@ -78,7 +96,8 @@ public static class PutMemoryProviderEndpoint
             (await peopleRead).ToHashSet(),
             (await roomsRead).ToHashSet(),
             (await groupsRead).ToHashSet(),
-            (await agentsRead).ToHashSet(StringComparer.OrdinalIgnoreCase));
+            (await agentsRead).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            mcpMap);
     }
 
     public static ProblemDetails Validate(PutMemoryProvider cmd, [NotBody] PutMemoryProviderLoaded loaded)
@@ -89,8 +108,31 @@ public static class PutMemoryProviderEndpoint
         if (kind == ExternalMemoryProviderKind.None)
             return WolverineContinue.NoProblems;
 
-        if (!ValidBaseUrl(cmd.BaseUrl))
-            return Refusals.BadRequest(InvalidBaseUrl);
+        if (kind == ExternalMemoryProviderKind.Mcp)
+        {
+            var slug = cmd.McpServerSlug?.Trim();
+            if (string.IsNullOrWhiteSpace(slug) || !loaded.McpServersBySlug.TryGetValue(slug, out var server))
+                return Refusals.BadRequest(InvalidMcpServer);
+
+            var recallTool = cmd.McpRecallTool?.Trim();
+            if (string.IsNullOrWhiteSpace(recallTool) || !HasTool(server, recallTool))
+                return Refusals.BadRequest(InvalidMcpRecallTool);
+
+            var retainTool = cmd.McpRetainTool?.Trim();
+            if (!string.IsNullOrWhiteSpace(retainTool) && !HasTool(server, retainTool))
+                return Refusals.BadRequest(InvalidMcpRetainTool);
+
+            if (!ValidMcpArg(cmd.McpRecallQueryArg) || !ValidMcpArg(cmd.McpRetainTextArg) || !ValidMcpArg(cmd.McpScopeArg))
+                return Refusals.BadRequest(InvalidMcpArg);
+        }
+        else
+        {
+            if (!ValidBaseUrl(cmd.BaseUrl))
+                return Refusals.BadRequest(InvalidBaseUrl);
+
+            if (ValidateApiKey(cmd.ApiKey) is { } keyError)
+                return Refusals.BadRequest(keyError);
+        }
 
         if (!ValidBankPrefix(cmd.BankPrefix))
             return Refusals.BadRequest(InvalidBankPrefix);
@@ -101,9 +143,6 @@ public static class PutMemoryProviderEndpoint
 
         if (cmd.TimeoutSeconds is { } t && (t < ExternalMemoryConfig.MinTimeoutSeconds || t > ExternalMemoryConfig.MaxTimeoutSeconds))
             return Refusals.BadRequest(InvalidTimeout);
-
-        if (ValidateApiKey(cmd.ApiKey) is { } keyError)
-            return Refusals.BadRequest(keyError);
 
         if (ValidateBankMappings(cmd.BankMappings, loaded) is { } mappingError)
             return Refusals.BadRequest(mappingError);
@@ -125,12 +164,8 @@ public static class PutMemoryProviderEndpoint
         if (kind == ExternalMemoryProviderKind.None)
             return existing is null ? Storage.Nothing<ExternalMemoryConfig>() : Storage.Delete(existing);
 
-        var normalizedUrl = cmd.BaseUrl!.Trim().TrimEnd('/');
-        var reuseExistingKey = SameOriginAndProvider(existing, kind, normalizedUrl);
-
         var config = existing ?? new ExternalMemoryConfig { OrgId = caller.OrgId };
         config.ProviderKind = kind;
-        config.BaseUrl = normalizedUrl;
         config.BankPrefix = string.IsNullOrWhiteSpace(cmd.BankPrefix) ? null : cmd.BankPrefix.Trim();
         config.Mode = string.IsNullOrWhiteSpace(cmd.Mode)
             ? ExternalMemoryMode.Augment
@@ -152,15 +187,40 @@ public static class PutMemoryProviderEndpoint
             }).ToList();
         }
 
-        if (TrimmedKey(cmd.ApiKey) is { } key)
+        if (kind == ExternalMemoryProviderKind.Mcp)
         {
-            config.EncryptedApiKey = protector.Protect(key);
-            config.ApiKeyLast4 = ProviderDirectory.Last4(key);
-        }
-        else if (!reuseExistingKey)
-        {
+            config.BaseUrl = null;
             config.EncryptedApiKey = null;
             config.ApiKeyLast4 = null;
+            config.McpServerSlug = cmd.McpServerSlug!.Trim();
+            config.McpRecallTool = cmd.McpRecallTool!.Trim();
+            config.McpRecallQueryArg = TrimOrNull(cmd.McpRecallQueryArg);
+            config.McpRetainTool = TrimOrNull(cmd.McpRetainTool);
+            config.McpRetainTextArg = TrimOrNull(cmd.McpRetainTextArg);
+            config.McpScopeArg = TrimOrNull(cmd.McpScopeArg);
+        }
+        else
+        {
+            var normalizedUrl = cmd.BaseUrl!.Trim().TrimEnd('/');
+            var reuseExistingKey = SameOriginAndProvider(existing, kind, normalizedUrl);
+            config.BaseUrl = normalizedUrl;
+            config.McpServerSlug = null;
+            config.McpRecallTool = null;
+            config.McpRecallQueryArg = null;
+            config.McpRetainTool = null;
+            config.McpRetainTextArg = null;
+            config.McpScopeArg = null;
+
+            if (TrimmedKey(cmd.ApiKey) is { } key)
+            {
+                config.EncryptedApiKey = protector.Protect(key);
+                config.ApiKeyLast4 = ProviderDirectory.Last4(key);
+            }
+            else if (!reuseExistingKey)
+            {
+                config.EncryptedApiKey = null;
+                config.ApiKeyLast4 = null;
+            }
         }
 
         config.UpdatedAt = clock.GetUtcNow();
@@ -239,6 +299,20 @@ public static class PutMemoryProviderEndpoint
         if (trimmed.Length > MaxBankPrefixLength || trimmed.Contains("..", StringComparison.Ordinal))
             return false;
         return trimmed.All(IsAllowedBankChar);
+    }
+
+    private static string? TrimOrNull(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    internal static bool HasTool(McpServer server, string remoteToolName) =>
+        server.Tools?.Any(t => string.Equals(t.RemoteName, remoteToolName, StringComparison.Ordinal)) == true;
+
+    internal static bool ValidMcpArg(string? arg)
+    {
+        if (string.IsNullOrWhiteSpace(arg)) return true;
+        var trimmed = arg.Trim();
+        if (trimmed.Length > MaxMcpArgLength) return false;
+        return trimmed.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '_' or '-');
     }
 
     private static bool IsAllowedBankChar(char c) =>

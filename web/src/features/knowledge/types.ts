@@ -116,6 +116,35 @@ export type UpdateKnowledgeSourceInput = {
   writebackSubfolder?: string | null
 }
 
+export type KnowledgeCapabilities = {
+  directorySyncEnabled: boolean
+  embeddingsEnabled: boolean
+  embeddingsProvider: string | null
+  embeddingsModel: string | null
+}
+
+export type DeltaSyncPlanInput = {
+  files: { path: string; sha256: string }[]
+  deleteMissing?: boolean
+}
+
+export type DeltaSyncPlanResponse = {
+  uploadPaths: string[]
+  unchangedCount: number
+  deletePaths: string[]
+}
+
+export type DeltaSyncApplyInput = {
+  upserts?: { path: string; content: string; title?: string; contentType?: string }[]
+  deletes?: string[]
+}
+
+export type DeltaSyncApplyResponse = {
+  upserted: number
+  deleted: number
+  queuedEmbeddings: number
+}
+
 export type UpdateKnowledgeSourceResponse = {
   source: KnowledgeSourceView
   webhookSecret?: string
