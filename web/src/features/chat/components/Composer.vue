@@ -393,7 +393,7 @@ function pickCommand(index: number, runNow: boolean, box?: HTMLTextAreaElement |
     text.value = ''
     return
   }
-  dismissed.value = true
+  dismissed.value = Boolean(cmd.needsArgument)
   text.value = cmd.command
   caret.value = cmd.command.length
   if (box) {
