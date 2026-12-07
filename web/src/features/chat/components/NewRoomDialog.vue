@@ -91,7 +91,7 @@ const optionClass =
             <select
               v-model="groupId"
               class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
-              @change="if (!groupId) openToGroup = false"
+              @change="() => { if (!groupId) openToGroup = false }"
             >
               <option value="">None (manual people)</option>
               <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
