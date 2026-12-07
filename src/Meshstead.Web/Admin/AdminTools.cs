@@ -4,6 +4,7 @@ using Meshstead.ImageGen;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
+using Meshstead.Providers.ChatGpt;
 using Meshstead.Search;
 using Meshstead.Tools;
 using Meshstead.Tools.Mcp;
@@ -18,7 +19,7 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record ToolListing(string Name, string Description, ToolEffect Effect, string? Note, string Group, bool Automatic);
 
-public sealed record AdminToolsData(SearchSetting? Search, ImageGenSetting? ImageGen, Organization? Org, IReadOnlyList<McpServer> McpServers);
+public sealed record AdminToolsData(SearchSetting? Search, ImageGenSetting? ImageGen, Organization? Org, IReadOnlyList<McpServer> McpServers, bool ChatGptLinked = false);
 
 public static class AdminToolsEndpoint
 {
@@ -35,13 +36,15 @@ public static class AdminToolsEndpoint
         var searchRead = batch.Load<SearchSetting>(caller.OrgId);
         var imageGenRead = batch.Load<ImageGenSetting>(caller.OrgId);
         var orgRead = batch.Load<Organization>(caller.OrgId);
+        var chatGptRead = batch.Query<ChatGptAccountTokens>().Where(t => t.OrgId == caller.OrgId && !t.NeedsSignIn).Any();
         await batch.Execute(ct);
 
         var search = await searchRead;
         var imageGen = await imageGenRead;
         var org = await orgRead;
+        var chatGptLinked = await chatGptRead;
         var servers = await mcpServers.ListAsync(new OrgId(caller.OrgId), ct);
-        return new AdminToolsData(search, imageGen, org, servers);
+        return new AdminToolsData(search, imageGen, org, servers, chatGptLinked);
     }
 
     /// <summary>
@@ -59,7 +62,7 @@ public static class AdminToolsEndpoint
                 t.Description,
                 t.Effect,
                 t.Name == SearchSetting.ToolName && data.Search is null ? SearchNotSetUp
-                    : t.Name == ImageGenSetting.ToolName && data.ImageGen is null ? ImageGenNotSetUp
+                    : t.Name == ImageGenSetting.ToolName && !(data.ImageGen is { Disabled: false } || (data.ImageGen is null && data.ChatGptLinked)) ? ImageGenNotSetUp
                     : null,
                 t.Group,
                 catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))

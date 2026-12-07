@@ -20,6 +20,7 @@ public sealed class GenerateImageTool(
     IImageGenTransport transport,
     IEnumerable<IKnownSecrets> secrets,
     ISecretProtector protector,
+    IChatGptImageGenAccess? chatGptAccess = null,
     TimeProvider? time = null) : ITool
 {
     public const string Name = ImageGenSetting.ToolName;
@@ -84,7 +85,25 @@ public sealed class GenerateImageTool(
         await using (var q = services.GetRequiredService<IDocumentStore>().QuerySession())
             setting = await q.LoadAsync<ImageGenSetting>(ctx.Org.Value, ct);
 
-        if (setting is null || providers.FirstOrDefault(p => p.Handles(setting.Kind)) is not { } provider)
+        if (setting is { Disabled: true })
+            return ToolResult.Fail(NotSetUp, room);
+
+        if (setting is null)
+        {
+            if (chatGptAccess is null || !await chatGptAccess.IsAvailableAsync(ctx.Org.Value, ct))
+                return ToolResult.Fail(NotSetUp, room);
+
+            setting = new ImageGenSetting
+            {
+                Id = ctx.Org.Value,
+                Kind = ImageGenSetting.ChatGptAccount,
+                Model = ImageGenSetting.DefaultChatGptModel,
+                DefaultSize = ImageGenSetting.DefaultSizeValue,
+                DefaultQuality = ImageGenSetting.DefaultQualityValue,
+            };
+        }
+
+        if (providers.FirstOrDefault(p => p.Handles(setting.Kind)) is not { } provider)
             return ToolResult.Fail(NotSetUp, room);
 
         var (access, accessError) = await ResolveAccessAsync(setting, ct);
@@ -189,6 +208,11 @@ public sealed class GenerateImageTool(
                 if (!string.IsNullOrEmpty(setting.ProtectedKey) && (!protector.TryUnprotect(setting.ProtectedKey, out customKey) || string.IsNullOrEmpty(customKey)))
                     return (null, KeyUnreadable);
                 return (new ImageGenAccess(setting.Url, customKey), null);
+
+            case ImageGenSetting.ChatGptAccount:
+                if (chatGptAccess is null || !await chatGptAccess.IsAvailableAsync(setting.Id, ct))
+                    return (null, NotSetUp);
+                return (new ImageGenAccess(ImageGenSetting.DefaultChatGptImagesUrl, null, setting.Id), null);
 
             default:
                 return (null, NotSetUp);

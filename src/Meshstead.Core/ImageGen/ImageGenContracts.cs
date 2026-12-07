@@ -14,10 +14,10 @@ public enum ImageGenFault
 
 public sealed record ImageGenRequest(string Prompt, string Model, string Size, string Quality);
 
-public sealed record ImageGenAccess(string BaseUrl, string? ApiKey)
+public sealed record ImageGenAccess(string BaseUrl, string? ApiKey, Guid? OrgId = null)
 {
     /// <summary>Leaves the key out so logs and debuggers never print it.</summary>
-    public override string ToString() => $"{nameof(ImageGenAccess)} {{ BaseUrl = {BaseUrl} }}";
+    public override string ToString() => $"{nameof(ImageGenAccess)} {{ BaseUrl = {BaseUrl}, OrgId = {OrgId} }}";
 }
 
 public sealed record ImageGenAnswer(
@@ -98,4 +98,24 @@ public sealed class NoImageGenProviderResolver : IImageGenProviderResolver
 {
     public Task<ResolvedImageGenProvider> ResolveAsync(string providerName, CancellationToken ct) =>
         Task.FromResult(new ResolvedImageGenProvider(null, null, Found: false, SupportedKind: false, KeyUnreadable: false));
+}
+
+public sealed record ChatGptImageCredential(string AccessToken, string AccountId, Guid Revision)
+{
+    /// <summary>Leaves the access token out so logs and debuggers never print it.</summary>
+    public override string ToString() => $"{nameof(ChatGptImageCredential)} {{ AccountId = {AccountId}, Revision = {Revision} }}";
+}
+
+/// <summary>Resolves and refreshes an org's linked ChatGPT account credentials for image generation.</summary>
+public interface IChatGptImageGenAccess
+{
+    Task<bool> IsAvailableAsync(Guid orgId, CancellationToken ct);
+    Task<ChatGptImageCredential?> GetCredentialAsync(Guid orgId, Guid? failedRevision, CancellationToken ct);
+}
+
+public sealed class NoChatGptImageGenAccess : IChatGptImageGenAccess
+{
+    public Task<bool> IsAvailableAsync(Guid orgId, CancellationToken ct) => Task.FromResult(false);
+    public Task<ChatGptImageCredential?> GetCredentialAsync(Guid orgId, Guid? failedRevision, CancellationToken ct) =>
+        Task.FromResult<ChatGptImageCredential?>(null);
 }

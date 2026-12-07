@@ -25,9 +25,11 @@ public sealed record PutImageGen(
         $"{nameof(PutImageGen)} {{ Kind = {Kind}, Provider = {Provider}, Url = {Url}, Model = {Model}, DefaultSize = {DefaultSize}, DefaultQuality = {DefaultQuality} }}";
 }
 
+public sealed record PutImageGenData(ImageGenSetting? Existing, bool ChatGptAvailable);
+
 public static class PutImageGenEndpoint
 {
-    public const string KindRefused = "Choose Model provider, OpenAI, Google Gemini, Custom OpenAI-compatible, or off.";
+    public const string KindRefused = "Choose ChatGPT account, Model provider, OpenAI, Google Gemini, Custom OpenAI-compatible, or off.";
     public const string NoKey = "An API key is required for this service.";
     public static readonly string ShortKey = $"A key must be at least {SecretForms.MinLength} characters.";
     public const string KeyCharacters = "A key holds only letters, digits and symbols, with no spaces.";
@@ -37,12 +39,20 @@ public static class PutImageGenEndpoint
     public const string BadSize = "Default size must be auto, 1024x1024, 1536x1024, or 1024x1536.";
     public const string BadQuality = "Default quality must be auto, low, medium, or high.";
 
-    public static Task<ImageGenSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.LoadAsync<ImageGenSetting>(caller.OrgId, ct);
+    public static async Task<PutImageGenData> LoadAsync(
+        [NotBody] Person caller,
+        IQuerySession session,
+        IChatGptImageGenAccess chatGptAccess,
+        CancellationToken ct)
+    {
+        var existing = await session.LoadAsync<ImageGenSetting>(caller.OrgId, ct);
+        var chatGptAvailable = await chatGptAccess.IsAvailableAsync(caller.OrgId, ct);
+        return new PutImageGenData(existing, chatGptAvailable);
+    }
 
     public static async Task<ProblemDetails> ValidateAsync(
         PutImageGen? cmd,
-        [NotBody] ImageGenSetting? existing,
+        [NotBody] PutImageGenData data,
         ProviderDirectory providers,
         CancellationToken ct)
     {
@@ -98,7 +108,7 @@ public static class PutImageGenEndpoint
             case ImageGenSetting.Gemini:
             {
                 var key = TrimOrNull(cmd.ApiKey);
-                if (key is null && !HasKeyForKind(existing, cmd.Kind))
+                if (key is null && !HasKeyForKind(data.Existing, cmd.Kind))
                     return Refusals.BadRequest(NoKey);
                 return ValidateOptionalKey(key) ?? WolverineContinue.NoProblems;
             }
@@ -107,6 +117,11 @@ public static class PutImageGenEndpoint
                 if (!ValidServerAddress(cmd.Url))
                     return Refusals.BadRequest(BadAddress);
                 return ValidateOptionalKey(TrimOrNull(cmd.ApiKey)) ?? WolverineContinue.NoProblems;
+
+            case ImageGenSetting.ChatGptAccount:
+                if (!data.ChatGptAvailable)
+                    return Refusals.BadRequest("Link and sign in to a ChatGPT account on the Providers page first.");
+                return WolverineContinue.NoProblems;
 
             default:
                 return Refusals.BadRequest(KindRefused);
@@ -117,17 +132,31 @@ public static class PutImageGenEndpoint
     [WolverinePut("/api/admin/image-gen"), EmptyResponse]
     public static IStorageAction<ImageGenSetting> Put(
         PutImageGen cmd,
-        [NotBody] ImageGenSetting? existing,
+        [NotBody] PutImageGenData data,
         [NotBody] Person caller,
         ISecretProtector protector,
         TimeProvider clock)
     {
         if (cmd.Kind == ImageGenView.Off)
-            return existing is null ? Storage.Nothing<ImageGenSetting>() : Storage.Delete(existing);
+        {
+            if (data.ChatGptAvailable)
+            {
+                return Storage.Store(new ImageGenSetting
+                {
+                    Id = caller.OrgId,
+                    Kind = ImageGenView.Off,
+                    Disabled = true,
+                    UpdatedAt = clock.GetUtcNow(),
+                    UpdatedBy = caller.Id,
+                });
+            }
+            return data.Existing is null ? Storage.Nothing<ImageGenSetting>() : Storage.Delete(data.Existing);
+        }
 
-        var setting = existing ?? new ImageGenSetting { Id = caller.OrgId };
-        var previousKind = existing?.Kind;
+        var setting = data.Existing ?? new ImageGenSetting { Id = caller.OrgId };
+        var previousKind = data.Existing?.Kind;
 
+        setting.Disabled = false;
         setting.Kind = cmd.Kind;
         setting.ProviderName = cmd.Kind == ImageGenSetting.Provider ? TrimOrNull(cmd.Provider) : null;
         setting.Url = cmd.Kind == ImageGenSetting.OpenAiCustom ? TrimOrNull(cmd.Url) : null;
@@ -135,7 +164,7 @@ public static class PutImageGenEndpoint
         setting.DefaultSize = TrimOrNull(cmd.DefaultSize)?.ToLowerInvariant() ?? ImageGenSetting.DefaultSizeValue;
         setting.DefaultQuality = TrimOrNull(cmd.DefaultQuality)?.ToLowerInvariant() ?? ImageGenSetting.DefaultQualityValue;
 
-        if (cmd.Kind == ImageGenSetting.Provider)
+        if (cmd.Kind is ImageGenSetting.Provider or ImageGenSetting.ChatGptAccount)
         {
             setting.ProtectedKey = null;
             setting.KeyLast4 = null;

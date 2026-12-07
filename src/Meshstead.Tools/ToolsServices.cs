@@ -101,8 +101,10 @@ public static class ToolsServices
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.ImageGen.ImageGenKeySecret>();
         services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, Meshstead.ImageGen.ImageGenTransport>();
         services.TryAddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.ImageGen.NoImageGenProviderResolver>();
+        services.TryAddSingleton<Meshstead.ImageGen.IChatGptImageGenAccess, Meshstead.ImageGen.NoChatGptImageGenAccess>();
         services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.OpenAiImageGenProvider>();
         services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.GeminiImageGenProvider>();
+        services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.ChatGptAccountImageGenProvider>();
         services.AddSingleton<ITool, GenerateImageTool>();
 
         services.AddScoped<ListStore>();

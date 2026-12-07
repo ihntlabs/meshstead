@@ -213,4 +213,113 @@ public class ImageGenClientTests
         answer.Fault.ShouldBe(ImageGenFault.BadRequest);
         handler.Requests.ShouldBeEmpty();
     }
+
+    private sealed class FakeChatGptAccess(Queue<ChatGptImageCredential?> creds) : IChatGptImageGenAccess
+    {
+        public List<(Guid OrgId, Guid? FailedRevision)> Calls { get; } = [];
+        public Task<bool> IsAvailableAsync(Guid orgId, CancellationToken ct) => Task.FromResult(creds.Count > 0);
+        public Task<ChatGptImageCredential?> GetCredentialAsync(Guid orgId, Guid? failedRevision, CancellationToken ct)
+        {
+            Calls.Add((orgId, failedRevision));
+            return Task.FromResult(creds.Count > 0 ? creds.Dequeue() : null);
+        }
+    }
+
+    [Fact]
+    public async Task chatgpt_account_sends_expected_headers_and_body_and_decodes_b64()
+    {
+        var orgId = Guid.NewGuid();
+        var rev = Guid.NewGuid();
+        var access = new FakeChatGptAccess(new([new ChatGptImageCredential("tok-secret-1234567890", "acct_abc", rev)]));
+        var handler = new ScriptedHandler((_, _) => Task.FromResult(JsonResp(HttpStatusCode.OK,
+            $$"""{"data":[{"b64_json":"{{PngB64}}","revised_prompt":"A cozy cabin"}]}""")));
+        using var invoker = new HttpMessageInvoker(handler);
+        var provider = new ChatGptAccountImageGenProvider(access);
+
+        var answer = await provider.GenerateAsync(
+            new ImageGenRequest("cozy cabin", "gpt-image-2.5", "1024x1024", "auto"),
+            new ImageGenAccess(ImageGenSetting.DefaultChatGptImagesUrl, null, orgId),
+            invoker,
+            CancellationToken.None);
+
+        answer.Fault.ShouldBeNull();
+        answer.ImageBytes.ShouldBe(PngBytes);
+        answer.MediaType.ShouldBe("image/png");
+        answer.RevisedPrompt.ShouldBe("A cozy cabin");
+
+        var req = handler.Requests.Single();
+        req.Url.ShouldBe(ImageGenSetting.DefaultChatGptImagesUrl);
+        req.Headers["Authorization"].ShouldBe("Bearer tok-secret-1234567890");
+        req.Headers["chatgpt-account-id"].ShouldBe("acct_abc");
+        req.Headers["OpenAI-Beta"].ShouldBe("responses=experimental");
+        req.Headers["originator"].ShouldBe("codex_cli_rs");
+
+        using var sent = JsonDocument.Parse(req.Body!);
+        sent.RootElement.GetProperty("model").GetString().ShouldBe("gpt-image-2.5");
+        sent.RootElement.GetProperty("prompt").GetString().ShouldBe("cozy cabin");
+        sent.RootElement.GetProperty("n").GetInt32().ShouldBe(1);
+        sent.RootElement.GetProperty("size").GetString().ShouldBe("1024x1024");
+        sent.RootElement.TryGetProperty("quality", out _).ShouldBeFalse();
+        sent.RootElement.TryGetProperty("response_format", out _).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task chatgpt_account_retries_once_on_401_and_scrubs_token_from_errors()
+    {
+        var orgId = Guid.NewGuid();
+        var rev1 = Guid.NewGuid();
+        var rev2 = Guid.NewGuid();
+        var tok1 = "tok-old-secret-111111";
+        var tok2 = "tok-new-secret-222222";
+        var access = new FakeChatGptAccess(new([
+            new ChatGptImageCredential(tok1, "acct_abc", rev1),
+            new ChatGptImageCredential(tok2, "acct_abc", rev2),
+        ]));
+        var callCount = 0;
+        var handler = new ScriptedHandler((_, _) =>
+        {
+            callCount++;
+            return callCount == 1
+                ? Task.FromResult(JsonResp(HttpStatusCode.Unauthorized, """{"error":"expired"}"""))
+                : Task.FromResult(JsonResp(HttpStatusCode.OK, $$"""{"data":[{"b64_json":"{{PngB64}}"}]}"""));
+        });
+        using var invoker = new HttpMessageInvoker(handler);
+        var provider = new ChatGptAccountImageGenProvider(access);
+
+        var answer = await provider.GenerateAsync(
+            new ImageGenRequest("cat", "gpt-image-2.5", "auto", "high"),
+            new ImageGenAccess(ImageGenSetting.DefaultChatGptImagesUrl, null, orgId),
+            invoker,
+            CancellationToken.None);
+
+        answer.Fault.ShouldBeNull();
+        answer.ImageBytes.ShouldBe(PngBytes);
+        handler.Requests.Count.ShouldBe(2);
+        handler.Requests[0].Headers["Authorization"].ShouldBe($"Bearer {tok1}");
+        handler.Requests[1].Headers["Authorization"].ShouldBe($"Bearer {tok2}");
+        access.Calls.ShouldBe([(orgId, null), (orgId, rev1)]);
+
+        // Also verify token is scrubbed if error echoes it
+        var failAccess = new FakeChatGptAccess(new([new ChatGptImageCredential(tok2, "acct_abc", rev2)]));
+        var failHandler = new ScriptedHandler((_, _) => Task.FromResult(JsonResp(HttpStatusCode.BadRequest, $"bad token {tok2}")));
+        using var failInvoker = new HttpMessageInvoker(failHandler);
+        var failed = await new ChatGptAccountImageGenProvider(failAccess).GenerateAsync(
+            new ImageGenRequest("cat", "gpt-image-2.5", "auto", "auto"),
+            new ImageGenAccess(ImageGenSetting.DefaultChatGptImagesUrl, null, orgId),
+            failInvoker,
+            CancellationToken.None);
+
+        failed.Fault.ShouldBe(ImageGenFault.BadRequest);
+        failed.Diagnostic.ShouldNotBeNull();
+        failed.Diagnostic.ShouldNotContain(tok2);
+        failed.Diagnostic.ShouldContain("[redacted]");
+    }
+
+    [Fact]
+    public void chatgpt_image_credential_tostring_omits_access_token()
+    {
+        var cred = new ChatGptImageCredential("super-secret-access-token-xyz", "acct_123", Guid.NewGuid());
+        cred.ToString().ShouldNotContain("super-secret-access-token-xyz");
+        cred.ToString().ShouldContain("acct_123");
+    }
 }

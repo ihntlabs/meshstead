@@ -17,6 +17,8 @@ const offView = {
   keySet: false,
   keyLast4: null,
   updatedAt: null,
+  chatGptAvailable: false,
+  usingChatGptDefault: false,
 }
 
 const openAiView = {
@@ -29,6 +31,22 @@ const openAiView = {
   keySet: true,
   keyLast4: '6789',
   updatedAt: '2026-12-06T00:00:00Z',
+  chatGptAvailable: false,
+  usingChatGptDefault: false,
+}
+
+const chatGptDefaultView = {
+  kind: 'chatgpt-account',
+  provider: null,
+  url: null,
+  model: 'gpt-image-2.5',
+  defaultSize: '1024x1024',
+  defaultQuality: 'auto',
+  keySet: false,
+  keyLast4: null,
+  updatedAt: null,
+  chatGptAvailable: true,
+  usingChatGptDefault: true,
 }
 
 async function settle() {
@@ -127,6 +145,28 @@ describe('ImageGenCard', () => {
 
     const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
     expect(JSON.parse(put![1]!.body as string).kind).toBe('off')
+    wrapper.unmount()
+  })
+
+  it('shows_chatgpt_default_note_and_turns_off_to_suppress', async () => {
+    const { wrapper, fetchMock } = await mountCard(chatGptDefaultView)
+
+    expect(wrapper.get('[data-chatgpt-default-note]').text()).toContain(
+      'Automatically enabled via your linked ChatGPT account. Click Turn off to disable.',
+    )
+
+    const offBtn = wrapper.findAll('button').find((b) => b.text().trim() === 'Turn off')!
+    await offBtn.trigger('click')
+    await settle()
+
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT')
+    expect(JSON.parse(put![1]!.body as string).kind).toBe('off')
+    wrapper.unmount()
+  })
+
+  it('disables_chatgpt_option_when_not_available', async () => {
+    const { wrapper } = await mountCard(offView)
+    expect(wrapper.text()).toContain('Link and sign in to a ChatGPT account above to enable ChatGPT account image generation.')
     wrapper.unmount()
   })
 })

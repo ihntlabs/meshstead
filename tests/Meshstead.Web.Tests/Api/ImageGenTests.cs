@@ -7,6 +7,7 @@ using Meshstead.Orgs;
 using Meshstead.Rooms;
 using Meshstead.Secrets;
 using Meshstead.Tools;
+using Meshstead.Web.Admin;
 
 namespace Meshstead.Web.Tests.Api;
 
@@ -279,5 +280,157 @@ public class ImageGenTests(MeshsteadFixture f) : IAsyncLifetime
         f.ImageGen.Requests.ShouldBeEmpty();
         var events = await f.ThreadEventsAsync(thread);
         events.OfType<ToolCallCompleted>().Single(c => c.CallId == "img-leak").Outcome.ShouldBe(ToolOutcome.Failed);
+    }
+
+    private async Task LinkChatGptAccountAsync(Guid admin, string name = "chatgpt")
+    {
+        f.ChatGptAuth.Approved = true;
+        var start = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Url($"/api/admin/providers/{name}/chatgpt-sign-in");
+            s.StatusCodeShouldBe(200);
+        });
+        var signInId = JsonDocument.Parse(await start.ReadAsTextAsync()).RootElement.GetProperty("signInId").GetString();
+        f.Clock.Advance(TimeSpan.FromSeconds(2));
+        var check = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Url($"/api/admin/providers/{name}/chatgpt-sign-in/{signInId}/check");
+            s.StatusCodeShouldBe(200);
+        });
+        JsonDocument.Parse(await check.ReadAsTextAsync()).RootElement.GetProperty("state").GetString().ShouldBe("done");
+    }
+
+    [Fact]
+    public async Task chatgpt_account_auto_default_enables_image_gen_and_explicit_off_suppresses_it()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [ImageGenSetting.ToolName]);
+        var (admin, thread) = (fam.Jeff, fam.GThread);
+
+        var before = await GetAsync(admin);
+        before.GetProperty("kind").GetString().ShouldBe("off");
+        before.GetProperty("chatGptAvailable").GetBoolean().ShouldBeFalse();
+        before.GetProperty("usingChatGptDefault").GetBoolean().ShouldBeFalse();
+
+        await LinkChatGptAccountAsync(admin);
+
+        // Auto-default kicks in immediately on GET /api/admin/image-gen and /api/admin/tools
+        var autoView = await GetAsync(admin);
+        autoView.GetProperty("kind").GetString().ShouldBe(ImageGenSetting.ChatGptAccount);
+        autoView.GetProperty("model").GetString().ShouldBe(ImageGenSetting.DefaultChatGptModel);
+        autoView.GetProperty("chatGptAvailable").GetBoolean().ShouldBeTrue();
+        autoView.GetProperty("usingChatGptDefault").GetBoolean().ShouldBeTrue();
+
+        var toolsResp = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/tools");
+            s.StatusCodeShouldBe(200);
+        });
+        var toolsJson = JsonDocument.Parse(await toolsResp.ReadAsTextAsync()).RootElement;
+        var imgTool = toolsJson.EnumerateArray().Single(t => t.GetProperty("name").GetString() == ImageGenSetting.ToolName);
+        imgTool.GetProperty("note").ValueKind.ShouldBe(JsonValueKind.Null);
+
+        // Test endpoint works for chatgpt-account and scrubs access token on error
+        f.ImageGen.Serve(TestImageGen.OpenAiB64Fixture);
+        var testOk = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { kind = "chatgpt-account", model = "gpt-image-2.5", defaultSize = "1024x1024", defaultQuality = "auto" }).ToUrl(TestRoute);
+            s.StatusCodeShouldBe(200);
+        });
+        var testOkJson = JsonDocument.Parse(await testOk.ReadAsTextAsync()).RootElement;
+        testOkJson.GetProperty("ok").GetBoolean().ShouldBeTrue();
+
+        var activeToken = f.ChatGptAuth.Issued.Last().Access;
+        f.ImageGen.Status(HttpStatusCode.BadRequest, $"rejected {activeToken}");
+        var testFail = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { kind = "chatgpt-account", model = "gpt-image-2.5", defaultSize = "1024x1024", defaultQuality = "auto" }).ToUrl(TestRoute);
+            s.StatusCodeShouldBe(200);
+        });
+        var testFailJson = JsonDocument.Parse(await testFail.ReadAsTextAsync()).RootElement;
+        testFailJson.GetProperty("ok").GetBoolean().ShouldBeFalse();
+        testFailJson.GetProperty("error").GetString()!.ShouldNotContain(activeToken);
+        testFailJson.GetProperty("error").GetString()!.ShouldContain("[redacted]");
+
+        // Agent gets generate_image automatically and executes it against ChatGPT endpoint
+        f.ImageGen.Reset();
+        f.ImageGen.Serve(TestImageGen.OpenAiB64Fixture);
+        f.Model.Script(new FakeStep(Calls: [new FakeCall("img-cgpt", ImageGenSetting.ToolName, JsonSerializer.Serialize(new { prompt = "a pine tree" }))]));
+        f.Model.Reply = _ => "Here is your pine tree!";
+
+        await f.PostAndWaitAsync(admin, thread, "@jules draw a pine tree");
+        f.Model.OfferedTools[^1].Select(t => t.Name).ShouldContain(ImageGenSetting.ToolName);
+
+        var sent = f.ImageGen.Requests.Last();
+        sent.Url.ShouldBe(ImageGenSetting.DefaultChatGptImagesUrl);
+        sent.Headers["Authorization"].ShouldBe($"Bearer {activeToken}");
+        sent.Headers["OpenAI-Beta"].ShouldBe("responses=experimental");
+        sent.Headers["originator"].ShouldBe("codex_cli_rs");
+        sent.Headers.ContainsKey("chatgpt-account-id").ShouldBeTrue();
+
+        var events = await f.ThreadEventsAsync(thread);
+        events.OfType<ToolCallCompleted>().Single(c => c.CallId == "img-cgpt").Outcome.ShouldBe(ToolOutcome.Succeeded);
+
+        // Explicit turn-off stores Disabled = true and suppresses auto-default
+        await PutAsync(admin, new { kind = "off" });
+        var offView = await GetAsync(admin);
+        offView.GetProperty("kind").GetString().ShouldBe("off");
+        offView.GetProperty("chatGptAvailable").GetBoolean().ShouldBeTrue();
+        offView.GetProperty("usingChatGptDefault").GetBoolean().ShouldBeFalse();
+
+        var toolsAfterOff = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Get.Url("/api/admin/tools");
+            s.StatusCodeShouldBe(200);
+        });
+        var imgToolOff = JsonDocument.Parse(await toolsAfterOff.ReadAsTextAsync()).RootElement
+            .EnumerateArray().Single(t => t.GetProperty("name").GetString() == ImageGenSetting.ToolName);
+        imgToolOff.GetProperty("note").GetString().ShouldBe(AdminToolsEndpoint.ImageGenNotSetUp);
+
+        f.Model.Reply = _ => "cannot draw";
+        await f.PostAndWaitAsync(admin, thread, "@jules draw again");
+        f.Model.OfferedTools[^1].Select(t => t.Name).ShouldNotContain(ImageGenSetting.ToolName);
+    }
+
+    [Fact]
+    public async Task chatgpt_account_401_triggers_refresh_and_retries_once()
+    {
+        var fam = await f.FamilyAsync(provider: "fake", tools: [ImageGenSetting.ToolName]);
+        var admin = fam.Jeff;
+        await LinkChatGptAccountAsync(admin);
+
+        var firstToken = f.ChatGptAuth.Issued.Last().Access;
+        var attempts = 0;
+        f.ImageGen.Respond((_, _) =>
+        {
+            attempts++;
+            return Task.FromResult(attempts == 1
+                ? new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new System.Net.Http.StringContent("""{"error":"expired"}""", System.Text.Encoding.UTF8, "application/json") }
+                : new HttpResponseMessage(HttpStatusCode.OK) { Content = new System.Net.Http.StringContent(TestImageGen.OpenAiB64Fixture, System.Text.Encoding.UTF8, "application/json") });
+        });
+
+        var res = await f.Host.Scenario(s =>
+        {
+            s.AsPerson(admin);
+            s.Post.Json(new { kind = "chatgpt-account", model = "gpt-image-2.5", defaultSize = "1024x1024", defaultQuality = "auto" }).ToUrl(TestRoute);
+            s.StatusCodeShouldBe(200);
+        });
+        var json = JsonDocument.Parse(await res.ReadAsTextAsync()).RootElement;
+        json.GetProperty("ok").GetBoolean().ShouldBeTrue();
+
+        attempts.ShouldBe(2);
+        f.ChatGptAuth.Refreshes.ShouldBe(1);
+        var refreshedToken = f.ChatGptAuth.Issued.Last().Access;
+        refreshedToken.ShouldNotBe(firstToken);
+
+        var reqs = f.ImageGen.Requests.ToArray();
+        reqs.Length.ShouldBe(2);
+        reqs[0].Headers["Authorization"].ShouldBe($"Bearer {firstToken}");
+        reqs[1].Headers["Authorization"].ShouldBe($"Bearer {refreshedToken}");
     }
 }

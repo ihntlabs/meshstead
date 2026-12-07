@@ -145,7 +145,7 @@ export const getSearch = () => api<SearchView>('/api/admin/search')
 /** Saves the setting (204). An empty `apiKey` (null) keeps the stored key; `off` removes the setting. A 400 carries one plain sentence. */
 export const saveSearch = (input: { kind: SearchKind; url: string | null; apiKey: string | null }) => api('/api/admin/search', { method: 'PUT', body: input })
 
-export type ImageGenKind = 'off' | 'provider' | 'openai' | 'gemini' | 'openai-custom'
+export type ImageGenKind = 'off' | 'chatgpt-account' | 'provider' | 'openai' | 'gemini' | 'openai-custom'
 export type ImageGenSize = 'auto' | '1024x1024' | '1536x1024' | '1024x1536'
 export type ImageGenQuality = 'auto' | 'low' | 'medium' | 'high'
 export type ImageGenView = {
@@ -158,6 +158,8 @@ export type ImageGenView = {
   keySet: boolean
   keyLast4: string | null
   updatedAt: string | null
+  chatGptAvailable: boolean
+  usingChatGptDefault: boolean
 }
 export type PutImageGenInput = {
   kind: ImageGenKind

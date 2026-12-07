@@ -4,6 +4,7 @@ using Meshstead.Boards;
 using Meshstead.ImageGen;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
+using Meshstead.Providers.ChatGpt;
 using Meshstead.Rooms;
 using Meshstead.Search;
 
@@ -107,13 +108,20 @@ public static class TurnLoader
         var orgRead = batch.Load<Organization>(room.OrgId);
         var searchRead = wantsSearch ? batch.Load<SearchSetting>(room.OrgId) : null;
         var imageGenRead = wantsImageGen ? batch.Load<ImageGenSetting>(room.OrgId) : null;
+        var chatGptRead = wantsImageGen
+            ? batch.Query<ChatGptAccountTokens>().Where(t => t.OrgId == room.OrgId && !t.NeedsSignIn).Any()
+            : null;
         await batch.Execute(ct);
 
         var organization = await orgRead;
         if (organization is { JobsPaused: true } && Initiators.ByJob(ctx.InitiatedBy))
             throw new TurnCannotRunException(JobRuns.PausedReason);
         var searchReady = searchRead is not null && await searchRead is not null;
-        var imageGenReady = imageGenRead is not null && await imageGenRead is not null;
+        var imageGenSetting = imageGenRead is not null ? await imageGenRead : null;
+        var hasLinkedChatGptAccount = chatGptRead is not null && await chatGptRead;
+        var imageGenReady = wantsImageGen
+            && (imageGenSetting is { Disabled: false }
+                || (imageGenSetting is null && hasLinkedChatGptAccount));
 
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
