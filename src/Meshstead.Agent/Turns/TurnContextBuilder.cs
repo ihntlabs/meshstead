@@ -1,3 +1,4 @@
+using Meshstead.Agents;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
 
@@ -30,7 +31,7 @@ public static class TurnContextBuilder
     /// starting, or one from before it was stored) means the trigger's author: the person, or the job.
     /// </summary>
     public static TurnContext Build(MessageRecord trigger, Room room, OrgSnapshot c, AgentId agent, IReadOnlyCollection<Guid>? pinned = null,
-        IReadOnlyList<Initiator>? initiatedBy = null)
+        IReadOnlyList<Initiator>? initiatedBy = null, AgentDefinition? agentDefinition = null)
     {
         Guid speakerId;
         IReadOnlyList<Initiator> defaultInitiators;
@@ -86,6 +87,8 @@ public static class TurnContextBuilder
             throw new InvalidOperationException("The agent is not in this room.");
 
         var speaker = new PersonId(speakerId);
+        if (agentDefinition is not null && !GroupAccess.CanAccessAgent(agentDefinition, speaker, c))
+            throw new InvalidOperationException("The speaker does not have group access to this agent.");
         return new TurnContext(
             c.Id,
             new RoomId(room.Id),

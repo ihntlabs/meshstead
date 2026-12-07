@@ -23,10 +23,10 @@ public static class SetRoomAgentsEndpoint
     public static Task<(ProblemDetails, Room?)> LoadAsync(Guid roomId, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
         session.ManagedAsync(roomId, caller, ct);
 
-    /// <summary>After the gate: 400 when the body names an agent that does not exist in the caller's org (a query, so it stays here).</summary>
+    /// <summary>After the gate: 400 when the body names an agent that does not exist in the caller's org; 403 when a non-admin lacks group access.</summary>
     public static async Task<ProblemDetails> ValidateAsync(RoomAgents agents, [NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        await RoomRules.CheckAgentsAsync(session, caller.OrgId, agents, ct) is { } problem
-            ? Refusals.BadRequest(problem)
+        await RoomRules.CheckAgentsForCallerAsync(session, caller, agents, ct) is { } problem
+            ? new ProblemDetails { Status = problem.Status, Title = problem.Title }
             : WolverineContinue.NoProblems;
 
     /// <summary>

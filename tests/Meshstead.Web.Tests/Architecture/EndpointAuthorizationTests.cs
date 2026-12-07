@@ -133,6 +133,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/agents/{id}"] = Audience.AdminPolicy,
         ["POST /api/people"] = Audience.AdminPolicy,
         ["POST /api/people/{id}/invite"] = Audience.AdminPolicy,
+        ["POST /api/admin/groups"] = Audience.AdminPolicy,
+        ["DELETE /api/groups/{groupId}"] = Audience.AdminPolicy,
 
         // The managed-room gate (RoomAccess.ManagedAsync / ManagedRoomAsync): the room's owner or any admin of its org.
         ["PUT /api/rooms/{roomId}/name"] = Audience.InlineGate,
@@ -144,6 +146,8 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/rooms/{roomId}/machine/reset"] = Audience.InlineGate,
         ["POST /api/rooms/{roomId}/restore"] = Audience.InlineGate,
         ["DELETE /api/rooms/{roomId}"] = Audience.InlineGate,
+        // Org Admin or a Manager of the group.
+        ["PUT /api/groups/{groupId}"] = Audience.InlineGate,
         // ThreadDeleteAuthority: the chat's starter, the room's owner, or any admin (who need not be in a shared room).
         ["DELETE /api/threads/{threadId}"] = Audience.InlineGate,
         // ApprovalAuthority.For (Meshstead.Core), from ApprovalDecisions: the card's asker, or an admin to deny or for a room or the org.
@@ -272,6 +276,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         // caller is in; there is no admin arm, so an admin reads what a member would.
         ["GET /api/network-activity"] = Audience.Member,
         ["GET /api/people"] = Audience.Member,
+        ["GET /api/groups"] = Audience.Member,
         ["GET /api/agents"] = Audience.Member,
         ["POST /api/agents/{agentId}/private-room"] = Audience.Member,
         ["POST /api/people/{personId}/direct-room"] = Audience.Member,

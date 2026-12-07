@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Addressing;
+using Meshstead.Agents;
 using Meshstead.Delivery;
 using Meshstead.Messages;
 using Meshstead.Orgs;
@@ -83,10 +84,31 @@ public static class ThreadPosting
 
         var now = clock.GetUtcNow();
         var names = await AuthorNames.LoadAsync(session, room.OrgId, ct);
+        var accessibleAgents = await AccessibleRoomAgentsAsync(session, room, caller, ct);
         var events = new List<object>();
-        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments);
+        var (_, cascade, queued) = AppendPost(events, thread, threadId, room, caller, text, names, now, engagement, messageId, messageAttachments, accessibleAgents);
         stream.AppendMany(events.ToArray());
         return new ThreadPostResult(ThreadPostStatus.Posted, messageId, cascade, queued);
+    }
+
+    private static async Task<IReadOnlySet<string>?> AccessibleRoomAgentsAsync(
+        IQuerySession session, Room room, Person caller, CancellationToken ct)
+    {
+        if (caller.Role == OrgRole.Admin || room.Agents.Count == 0) return null;
+        var batch = session.CreateBatchQuery();
+        var agentsRead = batch.Query<AgentDefinition>()
+            .Where(a => a.OrgId == room.OrgId && room.Agents.Contains(a.Id))
+            .ToList();
+        var groupsRead = batch.Query<OrgGroup>()
+            .Where(g => g.OrgId == room.OrgId && g.Members.Contains(caller.Id))
+            .Select(g => g.Id)
+            .ToList();
+        await batch.Execute(ct);
+        var callerGroupIds = (await groupsRead).ToHashSet();
+        return (await agentsRead)
+            .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
+            .Select(a => a.Id)
+            .ToHashSet(StringComparer.Ordinal);
     }
 
     public static (Guid MessageId, OutgoingMessages Cascade, int QueuedTurns) AppendPost(
@@ -100,7 +122,8 @@ public static class ThreadPosting
         DateTimeOffset now,
         EngagementSettings engagement,
         Guid? messageId = null,
-        List<MessageAttachment>? messageAttachments = null)
+        List<MessageAttachment>? messageAttachments = null,
+        IReadOnlySet<string>? accessibleAgents = null)
     {
         var resolvedMessageId = messageId ?? Guid.NewGuid();
         var posted = new MessagePosted(
@@ -111,7 +134,10 @@ public static class ThreadPosting
             Attachments: messageAttachments);
         target.Add(posted);
 
-        var agents = room.Agents.Select(a => new RoomAgent(a, names.Agent(a))).ToList();
+        var agents = room.Agents
+            .Where(a => accessibleAgents is null || accessibleAgents.Contains(a))
+            .Select(a => new RoomAgent(a, names.Agent(a)))
+            .ToList();
         var otherPeople = room.People.Where(p => p != caller.Id).Select(names.Person).ToList();
         var decision = Meshstead.Addressing.Addressing.Decide(
             text, room.Kind, agents, otherPeople, thread?.Engaged ?? new Dictionary<string, Engagement>(), now, engagement, dismissed: thread?.Dismissed);

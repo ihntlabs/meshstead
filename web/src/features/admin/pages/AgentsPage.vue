@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import { Textarea } from '@/shared/ui/textarea'
 import { createAgent, getSandbox, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, type SandboxView, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
+import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
 import SoulTemplatePicker from '../components/SoulTemplatePicker.vue'
 import ToolGroups from '../components/ToolGroups.vue'
@@ -42,7 +43,7 @@ const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.fil
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
+const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], groupIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
 type Draft = ReturnType<typeof blank>
 const form = ref<Draft>(blank())
 // The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
@@ -51,7 +52,7 @@ const form = ref<Draft>(blank())
 const baseline = ref<Draft>(blank())
 // A number field gives a number once it is edited and text until then: the same value either way.
 // The backups are copied row by row: the form's rows are never the baseline's.
-const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
+const copy = (d: Draft): Draft => ({ ...d, tools: [...d.tools].sort(), fallbacks: d.fallbacks.map((f) => ({ provider: f.provider, model: f.model })), groupIds: [...d.groupIds].sort(), contextWindow: String(d.contextWindow ?? ''), commandSeconds: String(d.commandSeconds ?? '') })
 const dirty = computed(() => JSON.stringify(copy(form.value)) !== JSON.stringify(copy(baseline.value)))
 const loadedContainers = computed(() => baseline.value.containers)
 const chat = useChat()
@@ -160,6 +161,7 @@ function open(agent: AgentSummary) {
     soul: agent.soul ?? '',
     tools: [...(agent.tools ?? [])],
     fallbacks: (agent.fallbacks ?? []).map((f) => ({ provider: f.provider, model: f.model })),
+    groupIds: [...(agent.groupIds ?? [])],
     contextWindow: agent.contextWindow == null ? '' : String(agent.contextWindow),
     commandSeconds: agent.commandSeconds == null ? '' : String(agent.commandSeconds),
     containers: agent.containers === true,
@@ -276,7 +278,7 @@ function save() {
   if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
   const draft = copy(form.value)
   const { id, ...rest } = draft
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), groupIds: rest.groupIds, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
   if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
@@ -458,6 +460,7 @@ function save() {
               <FieldDescription v-else id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
               <FieldDescription v-if="showRefusal && !alwaysOn" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
             </Field>
+            <AgentGroupsPicker :key="form.id || 'new'" v-model="form.groupIds" />
             <SoulTemplatePicker :key="form.id || 'new'" :soul="form.soul" :tools="form.tools" @update:soul="form.soul = $event" @update:role="suggestRole" @turn-on="addSuggestedTools" />
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>

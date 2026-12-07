@@ -9,12 +9,14 @@ using Wolverine.Http;
 namespace Meshstead.Web.Admin;
 
 public sealed record AdminRoomView(Guid Id, RoomKind Kind, string Name, List<string> Agents, List<Guid> People, Guid? Owner = null,
-    bool CanManage = false, DateTimeOffset? ArchivedAt = null, Guid? ArchivedBy = null, bool OpenToOrg = false)
+    bool CanManage = false, DateTimeOffset? ArchivedAt = null, Guid? ArchivedBy = null, bool OpenToOrg = false,
+    Guid? GroupId = null, bool OpenToGroup = false)
 {
     public static AdminRoomView For(Room room, Person caller) =>
         new(room.Id, room.Kind, room.Name, room.Agents, room.People, room.Owner,
             room.Kind == RoomKind.Shared && (room.Owner == caller.Id || caller.Role == OrgRole.Admin),
-            room.ArchivedAt, room.ArchivedBy, room.Kind == RoomKind.Shared && room.OpenToOrg);
+            room.ArchivedAt, room.ArchivedBy, room.Kind == RoomKind.Shared && room.OpenToOrg,
+            room.GroupId, room.GroupId is not null && room.OpenToGroup);
 }
 
 public static class AdminRoomsEndpoint

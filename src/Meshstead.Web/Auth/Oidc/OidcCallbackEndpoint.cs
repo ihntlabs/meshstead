@@ -191,6 +191,8 @@ public static class OidcCallbackEndpoint
             return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: NotProvisionedTitle), emptyOps, emptyCascade);
         }
 
+        await OidcHelpers.SyncGroupsAsync(querySession, config.OrgId, user.PersonId, claims.Groups, now, ops, cascade, ct);
+
         await OidcHelpers.SignInWithOidcAsync(user, signIn, clock);
         var target = OidcHelpers.IsSafeLocalReturnUrl(flow.ReturnUrl) ? flow.ReturnUrl : "/";
         return (Results.Redirect(target), ops, cascade);

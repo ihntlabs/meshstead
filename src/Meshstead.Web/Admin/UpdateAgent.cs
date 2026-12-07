@@ -23,7 +23,7 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record UpdateAgent(string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, bool? Containers = null, bool? SkillReview = null, bool? Learns = null,
-    List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null);
+    List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null, List<Guid>? GroupIds = null);
 
 /// <summary>The ids of everyone in the agent's org: whose own workspaces with the agent an untick stops (<see cref="UpdateAgentEndpoint.Put"/>).</summary>
 public sealed record AgentOrgPeople(IReadOnlyList<Guid> Ids);
@@ -76,7 +76,7 @@ public static class UpdateAgentEndpoint
     /// off, or saving an agent that has them on already, never asks the sandbox, so an admin can always untick and edit.
     /// </summary>
     public static async Task<ProblemDetails> ValidateAsync(UpdateAgent cmd, [NotBody] AgentDefinition agent, IAgentChatClientFactory providers,
-        IToolCatalog catalog, Meshstead.Tools.Mcp.McpServerStore mcpServers, ISandboxClient sandbox, CancellationToken ct)
+        IToolCatalog catalog, Meshstead.Tools.Mcp.McpServerStore mcpServers, ISandboxClient sandbox, IQuerySession session, CancellationToken ct)
     {
         var extraTools = (await mcpServers.ListAsync(new OrgId(agent.OrgId), ct))
             .SelectMany(s => s.Tools.Select(t => t.ToolName))
@@ -86,6 +86,9 @@ public static class UpdateAgentEndpoint
             ?? await AgentRules.CheckFallbacksAsync(cmd.Provider, cmd.Model, cmd.Fallbacks ?? agent.Fallbacks, providers, ct)
             ?? (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength
                 ? Refusals.BadRequest($"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters.")
+                : null)
+            ?? (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, agent.OrgId, groupIds, ct) is { } groupProblem
+                ? Refusals.BadRequest(groupProblem)
                 : null)
             ?? (cmd.Containers == true && !agent.MachineContainers ? await ContainersRefusalAsync(sandbox, ct) : null)
             ?? WolverineContinue.NoProblems;
@@ -129,6 +132,7 @@ public static class UpdateAgentEndpoint
         agent.Model = cmd.Model.Trim();
         agent.Tools = AgentRules.StoredTools(cmd.Tools);
         if (cmd.Fallbacks is not null) agent.Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks);
+        if (cmd.GroupIds is not null) agent.GroupIds = cmd.GroupIds.Distinct().ToList();
         agent.ContextWindow = cmd.ContextWindow;
         agent.CommandSeconds = cmd.CommandSeconds;
         agent.Role = cmd.Role?.Trim() ?? "";

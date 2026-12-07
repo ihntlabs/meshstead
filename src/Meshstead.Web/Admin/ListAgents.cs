@@ -19,8 +19,12 @@ public static class ListAgentsEndpoint
             .OrderBy(a => a.DisplayName)
             .ToListAsync(ct);
         var admin = caller.Role == OrgRole.Admin;
+        var callerGroupIds = admin
+            ? (IReadOnlySet<Guid>)new HashSet<Guid>()
+            : await RoomRules.CallerGroupIdsAsync(session, caller.OrgId, caller.Id, ct);
         return agents
-            .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice) : new AgentView(a.Id, a.DisplayName))
+            .Where(a => GroupAccess.CanAccessAgent(a, caller.Role, callerGroupIds))
+            .Select(a => admin ? new AgentView(a.Id, a.DisplayName, a.Soul, a.Provider, a.Model, a.Tools, a.ContextWindow, a.CommandSeconds, string.IsNullOrEmpty(a.Role) ? null : a.Role, a.MachineContainers, !a.SkillReviewOff, !a.MemoryLearningOff, [.. a.Fallbacks], string.IsNullOrEmpty(a.TtsVoice) ? null : a.TtsVoice, [.. a.GroupIds]) : new AgentView(a.Id, a.DisplayName))
             .ToList();
     }
 }

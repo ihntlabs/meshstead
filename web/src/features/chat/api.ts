@@ -104,8 +104,24 @@ export const threadDownloadUrl = (threadId: string, workspace = false) =>
   `/api/threads/${threadId}/download${workspace ? '?workspace=true' : ''}`
 export const roomDownloadUrl = (roomId: string, workspace = true) =>
   `/api/rooms/${roomId}/download${workspace ? '' : '?workspace=false'}`
-export const createRoom = (name: string, people: string[], agents: string[], openToOrg = false) =>
-  api<{ roomId: string }>('/api/rooms', { method: 'POST', body: openToOrg ? { name, people, agents, openToOrg: true } : { name, people, agents } })
+export const createRoom = (
+  name: string,
+  people: string[],
+  agents: string[],
+  openToOrg = false,
+  groupId: string | null = null,
+  openToGroup = false,
+) =>
+  api<{ roomId: string }>('/api/rooms', {
+    method: 'POST',
+    body: {
+      name,
+      people,
+      agents,
+      ...(openToOrg ? { openToOrg: true } : {}),
+      ...(groupId ? { groupId, openToGroup } : {}),
+    },
+  })
 export const renameRoom = (roomId: string, name: string) =>
   api(`/api/rooms/${roomId}/name`, { method: 'PUT', body: { name } })
 export const setRoomPeople = (roomId: string, people: string[]) =>

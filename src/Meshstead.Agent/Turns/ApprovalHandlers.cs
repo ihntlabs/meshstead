@@ -295,9 +295,10 @@ public static class Approvals
     {
         var trigger = await session.LoadAsync<MessageRecord>(record.TriggerMessageId, ct);
         if (trigger is null || trigger.ThreadId != record.ThreadId || !AgentId.TryParse(record.Agent, out var agent)) return null;
+        var agentDefinition = await session.LoadAsync<AgentDefinition>(record.Agent, ct);
         try
         {
-            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy);
+            var ctx = TurnContextBuilder.Build(trigger, room, org, agent, record.Audience, record.InitiatedBy, agentDefinition);
             return ctx.Turn.Value == record.Id ? ctx : null;
         }
         catch (InvalidOperationException)

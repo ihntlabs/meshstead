@@ -23,17 +23,24 @@ public sealed class MartenOrgSnapshotSource(IQuerySession session) : IOrgSnapsho
         // A room being deleted has no members: what was kept for it is not visible to anyone while it is erased.
         var rooms = await session.Query<Room>().Where(r => r.OrgId == id.Value && r.DeletingAt == null).ToListAsync(ct);
 
-        // Only people currently in the org count as room members.
+        var groups = await session.Query<OrgGroup>().Where(g => g.OrgId == id.Value).ToListAsync(ct);
+
+        // Only people currently in the org count as room or group members.
         var inOrg = people.Select(p => p.Id).ToHashSet();
         var roomMembers = rooms.ToDictionary(
             r => new RoomId(r.Id),
             r => (IReadOnlySet<PersonId>)r.People.Where(inOrg.Contains).Select(p => new PersonId(p)).ToHashSet());
+
+        var groupMembers = groups.ToDictionary(
+            g => g.Id,
+            g => (IReadOnlySet<PersonId>)g.Members.Where(inOrg.Contains).Select(p => new PersonId(p)).ToHashSet());
 
         return new OrgSnapshot(
             id,
             people.ToDictionary(p => new PersonId(p.Id), p => p.Role),
             roomMembers,
             people.ToDictionary(p => new PersonId(p.Id), p => p.TimeZone),
-            rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet());
+            rooms.Where(r => r.Kind == RoomKind.Private).Select(r => new RoomId(r.Id)).ToHashSet(),
+            groupMembers);
     }
 }

@@ -337,6 +337,7 @@ builder.Services.AddMarten(sp =>
         opts.DisableNpgsqlLogging = true;
 
         opts.Schema.For<Person>().Index(p => p.OrgId);
+        opts.Schema.For<OrgGroup>().Index(g => g.OrgId);
         opts.Schema.For<Meshstead.Auth.OidcProviderConfig>().Identity(c => c.OrgId);
         opts.Schema.For<Meshstead.Auth.ExternalLoginLink>()
             .Index(l => l.PersonId)
