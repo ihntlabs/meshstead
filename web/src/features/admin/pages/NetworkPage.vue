@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { Textarea } from '@/shared/ui/textarea'
+import { listSecrets } from '@/features/settings/secretsApi'
 import { addNetworkEntries, listNetwork, type NetworkEntry, removeNetworkEntry, updateNetworkEntry } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 
@@ -22,11 +23,16 @@ const queryClient = useQueryClient()
 // The server's answer. When a refetch fails, the stale list stays and the error line above it says why.
 const list = useQuery({ queryKey: keys.network.all(), queryFn: listNetwork })
 const rows = computed(() => list.data.value)
+const secretsQuery = useQuery({ queryKey: keys.secrets.mine(), queryFn: listSecrets, retry: false })
+const sshKeySuggestions = computed(() =>
+  (secretsQuery.data.value?.secrets ?? []).filter((s) => s.kind === 'ssh_key').map((s) => s.name),
+)
 
 const endpointsText = ref('')
 const defaultPortText = ref('')
 const aliasText = ref('')
 const sshUserText = ref('')
+const sshKeyText = ref('')
 const notesText = ref('')
 const allowSelfHost = ref(false)
 
@@ -53,6 +59,7 @@ const add = useMutation({
     return addNetworkEntries(parsed, defaultPort, {
       alias: aliasText.value.trim() || undefined,
       sshUser: sshUserText.value.trim() || undefined,
+      sshKey: sshKeyText.value.trim().toUpperCase() || undefined,
       notes: notesText.value.trim() || undefined,
       allowSelfHost: allowSelfHost.value,
     })
@@ -62,6 +69,7 @@ const add = useMutation({
     endpointsText.value = ''
     aliasText.value = ''
     sshUserText.value = ''
+    sshKeyText.value = ''
     notesText.value = ''
     allowSelfHost.value = false
     toast.success('Network addresses updated.')
@@ -72,12 +80,14 @@ const add = useMutation({
 const editing = ref<NetworkEntry | null>(null)
 const editAlias = ref('')
 const editSshUser = ref('')
+const editSshKey = ref('')
 const editNotes = ref('')
 const editReResolve = ref(false)
 function openEdit(entry: NetworkEntry) {
   editing.value = entry
   editAlias.value = entry.alias ?? ''
   editSshUser.value = entry.sshUser ?? ''
+  editSshKey.value = entry.sshKey ?? ''
   editNotes.value = entry.notes ?? ''
   editReResolve.value = false
 }
@@ -87,6 +97,7 @@ const saveEdit = useMutation({
     return updateNetworkEntry(editing.value.id, {
       alias: editAlias.value.trim() || null,
       sshUser: editSshUser.value.trim() || null,
+      sshKey: editSshKey.value.trim().toUpperCase() || null,
       notes: editNotes.value.trim() || null,
       reResolve: editReResolve.value,
     })
@@ -177,7 +188,7 @@ const error = computed(() => {
               />
             </div>
           </div>
-          <div class="grid gap-3 sm:grid-cols-3">
+          <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div class="flex flex-col gap-1.5">
               <Label for="network-alias">SSH alias (optional, single host)</Label>
               <Input
@@ -201,6 +212,18 @@ const error = computed(() => {
               />
             </div>
             <div class="flex flex-col gap-1.5">
+              <Label for="network-ssh-key">Default SSH key (optional)</Label>
+              <Input
+                id="network-ssh-key"
+                v-model="sshKeyText"
+                list="network-ssh-key-options"
+                data-network-ssh-key
+                placeholder="HOMELAB_SSH"
+                class="font-mono text-sm uppercase"
+                :disabled="add.isPending.value"
+              />
+            </div>
+            <div class="flex flex-col gap-1.5">
               <Label for="network-notes">Notes (optional)</Label>
               <Input
                 id="network-notes"
@@ -212,6 +235,9 @@ const error = computed(() => {
               />
             </div>
           </div>
+          <datalist id="network-ssh-key-options">
+            <option v-for="k in sshKeySuggestions" :key="k" :value="k" />
+          </datalist>
           <label class="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground">
             <input
               v-model="allowSelfHost"
@@ -262,6 +288,7 @@ const error = computed(() => {
                 <span data-address class="font-mono font-semibold">{{ address(row) }}</span>
                 <Badge v-if="row.alias" variant="secondary" class="font-mono text-xs">{{ row.alias }}</Badge>
                 <Badge v-if="row.sshUser" variant="outline" class="font-mono text-xs">{{ row.sshUser }}</Badge>
+                <Badge v-if="row.sshKey" data-ssh-key-badge variant="outline" class="font-mono text-xs">key: {{ row.sshKey }}</Badge>
                 <Badge v-if="row.allowSelfHost" data-self-host-badge variant="outline" class="text-xs">This server</Badge>
               </div>
               <span v-if="pinned(row)" data-pinned class="block font-mono text-xs text-muted-foreground">{{ pinned(row) }}</span>
@@ -300,6 +327,10 @@ const error = computed(() => {
           <div class="flex flex-col gap-1.5">
             <Label for="edit-network-ssh-user">SSH user</Label>
             <Input id="edit-network-ssh-user" v-model="editSshUser" placeholder="root" class="font-mono text-sm" :disabled="saveEdit.isPending.value" />
+          </div>
+          <div class="flex flex-col gap-1.5">
+            <Label for="edit-network-ssh-key">Default SSH key</Label>
+            <Input id="edit-network-ssh-key" v-model="editSshKey" list="network-ssh-key-options" data-edit-ssh-key placeholder="HOMELAB_SSH" class="font-mono text-sm uppercase" :disabled="saveEdit.isPending.value" />
           </div>
           <div class="flex flex-col gap-1.5">
             <Label for="edit-network-notes">Notes</Label>

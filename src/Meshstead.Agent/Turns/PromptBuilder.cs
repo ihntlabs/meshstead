@@ -330,8 +330,13 @@ public static partial class PromptBuilder
             if (!string.IsNullOrWhiteSpace(d.Alias))
                 sb.Append('`').Append(OneLine(d.Alias)).Append("` → ");
             sb.Append('`').Append(OneLine(d.Host)).Append(':').Append(d.Port.ToString(CultureInfo.InvariantCulture)).Append('`');
-            if (!string.IsNullOrWhiteSpace(d.SshUser))
-                sb.Append(" (user: `").Append(OneLine(d.SshUser)).Append("`)");
+            if (!string.IsNullOrWhiteSpace(d.SshUser) || !string.IsNullOrWhiteSpace(d.SshKey))
+            {
+                var meta = new List<string>(2);
+                if (!string.IsNullOrWhiteSpace(d.SshUser)) meta.Add($"user: `{OneLine(d.SshUser)}`");
+                if (!string.IsNullOrWhiteSpace(d.SshKey)) meta.Add($"key: `{OneLine(d.SshKey)}`");
+                sb.Append(" (").Append(string.Join(", ", meta)).Append(')');
+            }
             if (d.AllowSelfHost)
                 sb.Append(" [this server]");
             if (!string.IsNullOrWhiteSpace(d.Notes))

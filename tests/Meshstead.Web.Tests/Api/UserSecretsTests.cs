@@ -349,4 +349,44 @@ public class UserSecretsTests(MeshsteadFixture f) : IAsyncLifetime
         reply.Content.ShouldNotContain(innerLine!);
         reply.Content.ShouldContain("[redacted]");
     }
+
+    [Fact]
+    public async Task ssh_key_generate_tool_generates_key_requires_approval_and_refuses_overwrite_without_rotate()
+    {
+        var fam = await f.FamilyAsync();
+        var orgId = await f.OrgOfAsync(fam.Jeff);
+
+        var tool = new SshKeyGenerateTool();
+        var ctx = new TurnContext(
+            new OrgId(orgId), new RoomId(fam.PJ), new ThreadId(fam.PJThread),
+            new PersonId(fam.Jeff), new HashSet<PersonId> { new(fam.Jeff) }, new AgentId("jules"), null,
+            [Initiators.Person(new PersonId(fam.Jeff))], new TurnId(Guid.NewGuid()));
+        var call = new ToolCall("c_gen", SshKeyGenerateTool.Name, """{"name":"MINI_PC_SSH","username":"root","description":"Proxmox host"}""");
+
+        await using (var scope = f.Host.Services.CreateAsyncScope())
+        {
+            var need = await tool.ApprovalNeededAsync(call, ctx, scope.ServiceProvider, default);
+            need.ShouldNotBeNull();
+            need.Failure.ShouldBeNull();
+            need.Reason.ShouldContain("MINI_PC_SSH");
+
+            var res = await tool.InvokeAsync(call, ctx, scope.ServiceProvider, default);
+            res.Outcome.ShouldBe(ToolOutcome.Succeeded);
+            res.Content.ShouldContain("ssh-ed25519 ");
+            res.Content.ShouldContain("authorized_keys");
+            res.Content.ShouldNotContain("PRIVATE KEY");
+
+            // Refuses overwrite without rotate: true
+            var dupNeed = await tool.ApprovalNeededAsync(call, ctx, scope.ServiceProvider, default);
+            dupNeed.ShouldNotBeNull();
+            dupNeed.Failure.ShouldNotBeNull();
+            dupNeed.Failure.ShouldContain("already exists");
+
+            // Shared room is refused
+            var sharedCtx = ctx with { Audience = new HashSet<PersonId> { new(fam.Jeff), new(fam.Amanda) } };
+            var sharedNeed = await tool.ApprovalNeededAsync(call, sharedCtx, scope.ServiceProvider, default);
+            sharedNeed.ShouldNotBeNull();
+            sharedNeed.Failure.ShouldBe(CommandRun.SharedRoomSecretsRefusal);
+        }
+    }
 }

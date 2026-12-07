@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using Meshstead.Secrets;
 
 namespace Meshstead.Tools;
 
@@ -52,6 +53,14 @@ public static partial class NetworkEndpointHelper
         }
         normalized = candidate;
         return true;
+    }
+
+    public static bool TryNormalizeSshKey(string? raw, out string? normalized, out string? error)
+    {
+        normalized = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        return UserSecretRules.TryNormalizeName(raw, out normalized, out error);
     }
 
     public static bool TryNormalizeNotes(string? raw, out string? normalized, out string? error)
@@ -202,7 +211,8 @@ public static partial class NetworkEndpointHelper
         bool allowSelfHost = false,
         string? alias = null,
         string? sshUser = null,
-        string? notes = null)
+        string? notes = null,
+        string? sshKey = null)
     {
         var normal = GuardedConnector.NormaliseHost(host);
         if (normal is null)
@@ -213,6 +223,8 @@ public static partial class NetworkEndpointHelper
             return new BuildResult(null, false, aliasErr);
         if (!TryNormalizeSshUser(sshUser, out var cleanSshUser, out var userErr))
             return new BuildResult(null, false, userErr);
+        if (!TryNormalizeSshKey(sshKey, out var cleanSshKey, out var keyErr))
+            return new BuildResult(null, false, keyErr);
         if (!TryNormalizeNotes(notes, out var cleanNotes, out var notesErr))
             return new BuildResult(null, false, notesErr);
 
@@ -247,15 +259,15 @@ public static partial class NetworkEndpointHelper
         return Reach.Classify(https: true, addresses, floor, allowSelfHost) switch
         {
             ReachVerdict.Internal internalReach => new BuildResult(
-                InternalDestination.Of(orgId, normal, port, internalReach, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, hasSelfHost),
+                InternalDestination.Of(orgId, normal, port, internalReach, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, hasSelfHost, cleanSshKey),
                 IsPublic: false,
                 Error: null),
             ReachVerdict.Public when hasSelfHost => new BuildResult(
-                InternalDestination.OfPinned(orgId, normal, port, addresses, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, allowSelfHost: true),
+                InternalDestination.OfPinned(orgId, normal, port, addresses, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, allowSelfHost: true, sshKey: cleanSshKey),
                 IsPublic: true,
                 Error: null),
             ReachVerdict.Public => new BuildResult(
-                InternalDestination.OfPublic(orgId, normal, port, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes),
+                InternalDestination.OfPublic(orgId, normal, port, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, cleanSshKey),
                 IsPublic: true,
                 Error: null),
             ReachVerdict.Refused refused => new BuildResult(
@@ -269,18 +281,28 @@ public static partial class NetworkEndpointHelper
     /// <summary>Placeholder replaced at command startup with <c>${MESHSTEAD_PROXY_PORT:-3128}</c>.</summary>
     public const string ProxyPortPlaceholder = "__MESHSTEAD_PROXY_PORT__";
 
+    /// <summary>Placeholder replaced at command startup with <c>$__ms_ssh_dir</c>.</summary>
+    public const string SshDirPlaceholder = "__MESHSTEAD_SSH_DIR__";
+
     /// <summary>
     /// Builds an ephemeral OpenSSH config file for workspace commands when host aliases, per-host SSH users,
-    /// custom ports, or a default SSH key username are configured; returns null when no custom config is needed.
+    /// per-host SSH keys, custom ports, or a default SSH key username are configured; returns null when no custom config is needed.
     /// </summary>
     public static string? BuildSshHostsConfig(
         IReadOnlyList<InternalDestination> destinations,
         string? defaultKeyUser,
-        int? proxyPort = null)
+        int? proxyPort = null,
+        IReadOnlyDictionary<string, string>? activeKeyFiles = null)
     {
+        string? ResolveKeyFile(string? keyName) =>
+            !string.IsNullOrWhiteSpace(keyName) && activeKeyFiles is not null && activeKeyFiles.TryGetValue(keyName.Trim(), out var file)
+                ? file
+                : null;
+
         var hasCustomHosts = destinations.Any(d =>
             !string.IsNullOrWhiteSpace(d.Alias)
             || !string.IsNullOrWhiteSpace(d.SshUser)
+            || ResolveKeyFile(d.SshKey) is not null
             || d.Port != 22);
         var cleanDefaultUser = TryNormalizeSshUser(defaultKeyUser, out var normalizedDefaultUser, out _)
             ? normalizedDefaultUser
@@ -301,24 +323,36 @@ public static partial class NetworkEndpointHelper
                 sb.Append("    Port ").Append(d.Port.ToString(CultureInfo.InvariantCulture)).Append('\n');
             if (!string.IsNullOrWhiteSpace(d.SshUser))
                 sb.Append("    User ").Append(d.SshUser.Trim()).Append('\n');
+            if (ResolveKeyFile(d.SshKey) is { } keyFile)
+            {
+                sb.Append("    IdentityFile ").Append(SshDirPlaceholder).Append('/').Append(keyFile).Append('\n');
+                sb.Append("    IdentitiesOnly yes\n");
+            }
         }
 
-        // For direct `ssh <host>` invocations, prefer port 22 or an entry with SshUser/Alias when a host has multiple ports.
+        // For direct `ssh <host>` invocations, prefer port 22 or an entry with SshUser/Alias/SshKey when a host has multiple ports.
         foreach (var group in destinations.GroupBy(d => d.Host, StringComparer.OrdinalIgnoreCase))
         {
             var preferred = group
                 .OrderByDescending(d => d.Port == 22)
                 .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.SshUser))
+                .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.SshKey))
                 .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.Alias))
                 .ThenBy(d => d.Port)
                 .First();
-            if (string.IsNullOrWhiteSpace(preferred.SshUser) && preferred.Port == 22)
+            var keyFile = ResolveKeyFile(preferred.SshKey);
+            if (string.IsNullOrWhiteSpace(preferred.SshUser) && preferred.Port == 22 && keyFile is null)
                 continue;
             sb.Append("Host ").Append(preferred.Host).Append('\n');
             if (preferred.Port != 22)
                 sb.Append("    Port ").Append(preferred.Port.ToString(CultureInfo.InvariantCulture)).Append('\n');
             if (!string.IsNullOrWhiteSpace(preferred.SshUser))
                 sb.Append("    User ").Append(preferred.SshUser.Trim()).Append('\n');
+            if (keyFile is not null)
+            {
+                sb.Append("    IdentityFile ").Append(SshDirPlaceholder).Append('/').Append(keyFile).Append('\n');
+                sb.Append("    IdentitiesOnly yes\n");
+            }
         }
 
         if (cleanDefaultUser is not null)

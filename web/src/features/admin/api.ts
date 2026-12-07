@@ -140,6 +140,7 @@ export type NetworkEntry = {
   allowedAt: string
   alias?: string | null
   sshUser?: string | null
+  sshKey?: string | null
   notes?: string | null
   allowSelfHost?: boolean
 }
@@ -148,7 +149,7 @@ export const listNetwork = () => api<NetworkEntry[]>('/api/admin/network')
 export const addNetworkEntries = (
   endpoints: string[],
   defaultPort?: number,
-  options?: { alias?: string; sshUser?: string; notes?: string; allowSelfHost?: boolean },
+  options?: { alias?: string; sshUser?: string; sshKey?: string; notes?: string; allowSelfHost?: boolean },
 ) =>
   api<NetworkEntry[]>('/api/admin/network', {
     method: 'POST',
@@ -157,13 +158,14 @@ export const addNetworkEntries = (
       ...(defaultPort !== undefined ? { defaultPort } : {}),
       ...(options?.alias ? { alias: options.alias } : {}),
       ...(options?.sshUser ? { sshUser: options.sshUser } : {}),
+      ...(options?.sshKey ? { sshKey: options.sshKey } : {}),
       ...(options?.notes ? { notes: options.notes } : {}),
       ...(options?.allowSelfHost ? { allowSelfHost: true } : {}),
     },
   })
 export const updateNetworkEntry = (
   id: string,
-  input: { alias?: string | null; sshUser?: string | null; notes?: string | null; reResolve?: boolean },
+  input: { alias?: string | null; sshUser?: string | null; sshKey?: string | null; notes?: string | null; reResolve?: boolean },
 ) => api<NetworkEntry>(`/api/admin/network/${encodeURIComponent(id)}`, { method: 'PUT', body: input })
 /** Removes one address (204). 404 when it is already gone. */
 export const removeNetworkEntry = (id: string) => api(`/api/admin/network/${encodeURIComponent(id)}`, { method: 'DELETE' })

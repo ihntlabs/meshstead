@@ -23,6 +23,7 @@ const mounted: VueWrapper[] = []
 async function mountPage(listing: Route, extra: Record<string, Route> = {}, deferred?: string) {
   const routes = {
     'GET /api/admin/network': listing,
+    'GET /api/secrets': { status: 200, body: { keyConfigured: true, secrets: [{ name: 'HOMELAB_SSH', kind: 'ssh_key' }] } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -212,6 +213,7 @@ describe('NetworkPage', () => {
       addresses: ['10.0.0.11'],
       alias: 'appsvr2',
       sshUser: 'jeff',
+      sshKey: 'HOMELAB_SSH',
       notes: 'Meshstead host',
       allowSelfHost: true,
     } as Partial<Row>)
@@ -221,7 +223,7 @@ describe('NetworkPage', () => {
       {
         'GET /api/admin/network': listRoute,
         'POST /api/admin/network': { status: 200, body: [hostRow] },
-        'PUT /api/admin/network/d10': { status: 200, body: { ...hostRow, alias: 'appsvr2-prod' } },
+        'PUT /api/admin/network/d10': { status: 200, body: { ...hostRow, alias: 'appsvr2-prod', sshKey: 'PROXMOX_SSH' } },
       },
     )
 
@@ -229,6 +231,7 @@ describe('NetworkPage', () => {
     await wrapper.get('[data-network-endpoints]').setValue('10.0.0.11:22')
     await wrapper.get('[data-network-alias]').setValue('appsvr2')
     await wrapper.get('[data-network-ssh-user]').setValue('jeff')
+    await wrapper.get('[data-network-ssh-key]').setValue('homelab_ssh')
     await wrapper.get('[data-network-notes]').setValue('Meshstead host')
     await wrapper.get('[data-network-allow-self-host]').setValue(true)
     await wrapper.get('form').trigger('submit')
@@ -239,6 +242,7 @@ describe('NetworkPage', () => {
       endpoints: ['10.0.0.11:22'],
       alias: 'appsvr2',
       sshUser: 'jeff',
+      sshKey: 'HOMELAB_SSH',
       notes: 'Meshstead host',
       allowSelfHost: true,
     })
@@ -246,6 +250,7 @@ describe('NetworkPage', () => {
     const entry = wrapper.get('[data-entry="d10"]')
     expect(entry.text()).toContain('appsvr2')
     expect(entry.text()).toContain('jeff')
+    expect(entry.get('[data-ssh-key-badge]').text()).toBe('key: HOMELAB_SSH')
     expect(entry.text()).toContain('Meshstead host')
     expect(entry.get('[data-self-host-badge]').text()).toBe('This server')
 
@@ -255,11 +260,14 @@ describe('NetworkPage', () => {
     const aliasInput = dialog()!.querySelector('#edit-network-alias') as HTMLInputElement
     aliasInput.value = 'appsvr2-prod'
     aliasInput.dispatchEvent(new Event('input'))
+    const keyInput = dialog()!.querySelector('[data-edit-ssh-key]') as HTMLInputElement
+    keyInput.value = 'proxmox_ssh'
+    keyInput.dispatchEvent(new Event('input'))
     ;(dialog()!.querySelector('[data-save-edit]') as HTMLButtonElement).click()
     for (let i = 0; i < 4; i++) await flush()
 
     const put = fetchMock.mock.calls.find(([input, init]) => (init?.method ?? 'GET') === 'PUT' && String(input).endsWith('/api/admin/network/d10'))
     expect(put).toBeDefined()
-    expect(JSON.parse(put![1]!.body as string)).toMatchObject({ alias: 'appsvr2-prod' })
+    expect(JSON.parse(put![1]!.body as string)).toMatchObject({ alias: 'appsvr2-prod', sshKey: 'PROXMOX_SSH' })
   })
 })

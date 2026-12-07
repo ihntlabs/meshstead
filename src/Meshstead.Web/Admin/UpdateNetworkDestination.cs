@@ -15,7 +15,8 @@ public sealed record UpdateNetworkDestinationRequest(
     string? Alias = null,
     string? SshUser = null,
     string? Notes = null,
-    bool ReResolve = false);
+    bool ReResolve = false,
+    string? SshKey = null);
 
 public static class UpdateNetworkDestinationEndpoint
 {
@@ -23,6 +24,7 @@ public static class UpdateNetworkDestinationEndpoint
         string? Alias,
         string? SshUser,
         string? Notes,
+        string? SshKey,
         List<string> Addresses);
 
     public static async Task<(ProblemDetails, Plan?)> LoadAsync(
@@ -41,6 +43,8 @@ public static class UpdateNetworkDestinationEndpoint
             return (Refusals.BadRequest(aliasErr!), null);
         if (!NetworkEndpointHelper.TryNormalizeSshUser(body.SshUser, out var sshUser, out var userErr))
             return (Refusals.BadRequest(userErr!), null);
+        if (!NetworkEndpointHelper.TryNormalizeSshKey(body.SshKey, out var sshKey, out var keyErr))
+            return (Refusals.BadRequest(keyErr!), null);
         if (!NetworkEndpointHelper.TryNormalizeNotes(body.Notes, out var notes, out var notesErr))
             return (Refusals.BadRequest(notesErr!), null);
 
@@ -60,13 +64,14 @@ public static class UpdateNetworkDestinationEndpoint
                 allowSelfHost: destination.AllowSelfHost,
                 alias: alias,
                 sshUser: sshUser,
-                notes: notes);
+                notes: notes,
+                sshKey: sshKey);
             if (built.Error is not null || built.Destination is null)
                 return (Refusals.BadRequest(built.Error ?? $"Could not resolve {destination.Host}:{destination.Port}."), null);
             addresses = built.Destination.Addresses;
         }
 
-        return (WolverineContinue.NoProblems, new Plan(alias, sshUser, notes, addresses));
+        return (WolverineContinue.NoProblems, new Plan(alias, sshUser, notes, sshKey, addresses));
     }
 
     [Authorize(Policy = Policies.Admin)]
@@ -83,6 +88,7 @@ public static class UpdateNetworkDestinationEndpoint
         var entry = destination!;
         entry.Alias = plan.Alias;
         entry.SshUser = plan.SshUser;
+        entry.SshKey = plan.SshKey;
         entry.Notes = plan.Notes;
         entry.Addresses = plan.Addresses;
 

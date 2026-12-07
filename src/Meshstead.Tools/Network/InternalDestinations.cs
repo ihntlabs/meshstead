@@ -10,7 +10,7 @@ public sealed class InternalDestinations(IQuerySession q) : INetworkDestinationR
 {
     /// <inheritdoc />
     public async Task<IReadOnlyList<NetworkDestinationLine>> ListForOrgAsync(OrgId org, CancellationToken ct) =>
-        [.. (await ListAsync(org, ct)).Select(d => new NetworkDestinationLine(d.Host, d.Port, d.Alias, d.SshUser, d.Notes, d.AllowSelfHost))];
+        [.. (await ListAsync(org, ct)).Select(d => new NetworkDestinationLine(d.Host, d.Port, d.Alias, d.SshUser, d.Notes, d.AllowSelfHost, d.SshKey))];
     /// <summary>
     /// The unique index on (org, host, port), under a fixed name, so a writer can tell "another admin listed it at the same moment"
     /// (<see cref="StoreRaces.IsUniqueViolationOn"/>) from any other violation.
