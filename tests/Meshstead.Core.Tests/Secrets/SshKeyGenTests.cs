@@ -275,4 +275,25 @@ public class SshKeyGenTests
         var dirPath = dirLine["dir=".Length..].Trim();
         Directory.Exists(dirPath).ShouldBeFalse();
     }
+
+    [Fact]
+    public void build_ssh_hosts_config_emits_per_host_identity_file_only_when_active()
+    {
+        var destinations = new[]
+        {
+            new InternalDestination { Host = "10.0.0.100", Port = 22, Alias = "mini-pc", SshUser = "root", SshKey = "PROXMOX_SSH" },
+            new InternalDestination { Host = "10.0.0.12", Port = 22, Alias = "nas", SshUser = "jeff", SshKey = "NAS_SSH" },
+        };
+        var active = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["PROXMOX_SSH"] = "PROXMOX_SSH.pub",
+        };
+
+        var cfg = NetworkEndpointHelper.BuildSshHostsConfig(destinations, defaultKeyUser: null, activeKeyFiles: active);
+        cfg.ShouldNotBeNull();
+        cfg.ShouldContain("Host mini-pc");
+        cfg.ShouldContain($"IdentityFile {NetworkEndpointHelper.SshDirPlaceholder}/PROXMOX_SSH.pub");
+        cfg.ShouldContain("IdentitiesOnly yes");
+        cfg.ShouldNotContain("NAS_SSH");
+    }
 }

@@ -37,6 +37,9 @@ public sealed class InternalDestination
     /// <summary>Optional default SSH username for this host (e.g., <c>root</c>).</summary>
     public string? SshUser { get; set; }
 
+    /// <summary>Optional saved SSH key secret name mapped to this host (e.g., <c>HOMELAB_SSH</c>).</summary>
+    public string? SshKey { get; set; }
+
     /// <summary>Optional human/agent description of what this host is for.</summary>
     public string? Notes { get; set; }
 
@@ -52,7 +55,7 @@ public sealed class InternalDestination
     /// pin must be exactly that address. Throws when the host is not a host, the port is not one, or a literal's pin is anything else.
     /// </summary>
     public static InternalDestination Of(Guid orgId, string host, int port, ReachVerdict.Internal reach, Guid allowedBy, DateTimeOffset at,
-        Guid? fromThread = null, string? alias = null, string? sshUser = null, string? notes = null, bool allowSelfHost = false)
+        Guid? fromThread = null, string? alias = null, string? sshUser = null, string? notes = null, bool allowSelfHost = false, string? sshKey = null)
     {
         var normal = GuardedConnector.NormaliseHost(host) ?? throw new ArgumentException("An internal destination needs a host.", nameof(host));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "An internal destination needs a port from 1 to 65535.");
@@ -63,7 +66,7 @@ public sealed class InternalDestination
         {
             Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port, Addresses = [.. reach.Addresses.Select(a => a.ToString())],
             AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
-            Alias = alias, SshUser = sshUser, Notes = notes, AllowSelfHost = allowSelfHost,
+            Alias = alias, SshUser = sshUser, SshKey = sshKey, Notes = notes, AllowSelfHost = allowSelfHost,
         };
     }
 
@@ -71,7 +74,7 @@ public sealed class InternalDestination
     /// A pinned destination built for a public self-host address when an admin explicitly opted in via <see cref="AllowSelfHost"/>.
     /// </summary>
     public static InternalDestination OfPinned(Guid orgId, string host, int port, IReadOnlyList<IPAddress> addresses, Guid allowedBy, DateTimeOffset at,
-        Guid? fromThread = null, string? alias = null, string? sshUser = null, string? notes = null, bool allowSelfHost = false)
+        Guid? fromThread = null, string? alias = null, string? sshUser = null, string? notes = null, bool allowSelfHost = false, string? sshKey = null)
     {
         var normal = GuardedConnector.NormaliseHost(host) ?? throw new ArgumentException("A destination needs a host.", nameof(host));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "A destination needs a port from 1 to 65535.");
@@ -82,7 +85,7 @@ public sealed class InternalDestination
             Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port,
             Addresses = [.. addresses.Select(Reach.Standard).Distinct().Select(a => a.ToString())],
             AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
-            Alias = alias, SshUser = sshUser, Notes = notes, AllowSelfHost = allowSelfHost,
+            Alias = alias, SshUser = sshUser, SshKey = sshKey, Notes = notes, AllowSelfHost = allowSelfHost,
         };
     }
 
@@ -91,7 +94,7 @@ public sealed class InternalDestination
     /// Carries no pinned addresses (<see cref="Addresses"/> is empty), so outbound connections still resolve DNS and enforce public-only + <see cref="GuardFloor"/>.
     /// </summary>
     public static InternalDestination OfPublic(Guid orgId, string host, int port, Guid allowedBy, DateTimeOffset at, Guid? fromThread = null,
-        string? alias = null, string? sshUser = null, string? notes = null)
+        string? alias = null, string? sshUser = null, string? notes = null, string? sshKey = null)
     {
         var normal = GuardedConnector.NormaliseHost(host) ?? throw new ArgumentException("A destination needs a host.", nameof(host));
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port), port, "A destination needs a port from 1 to 65535.");
@@ -99,7 +102,7 @@ public sealed class InternalDestination
         {
             Id = Guid.NewGuid(), OrgId = orgId, Host = normal, Port = port, Addresses = [],
             AllowedBy = allowedBy, AllowedAt = at, FromThread = fromThread,
-            Alias = alias, SshUser = sshUser, Notes = notes, AllowSelfHost = false,
+            Alias = alias, SshUser = sshUser, SshKey = sshKey, Notes = notes, AllowSelfHost = false,
         };
     }
 }

@@ -183,7 +183,7 @@ public static class DecideNextHandler
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
         var autoWorkspaceTools = agent.Tools.Any(PlatformPrompt.WorkspaceTools.Contains)
-            ? new[] { "browser", "network_allow_endpoints" }
+            ? new[] { "browser", "network_allow_endpoints", "ssh_key_generate" }
             : Array.Empty<string>();
         var autoBoardTools = Initiators.BoardCardOf(ctx.InitiatedBy) is not null
             ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign" }

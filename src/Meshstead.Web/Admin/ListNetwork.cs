@@ -24,11 +24,12 @@ public sealed record NetworkEntryView(
     string? Alias = null,
     string? SshUser = null,
     string? Notes = null,
-    bool AllowSelfHost = false)
+    bool AllowSelfHost = false,
+    string? SshKey = null)
 {
     public static NetworkEntryView From(InternalDestination e, AuthorNames names) =>
         new(e.Id, e.Host, e.Port, e.Addresses, names.Person(e.AllowedBy), e.AllowedAt,
-            e.Alias, e.SshUser, e.Notes, e.AllowSelfHost);
+            e.Alias, e.SshUser, e.Notes, e.AllowSelfHost, e.SshKey);
 }
 
 public static class ListNetworkEndpoint

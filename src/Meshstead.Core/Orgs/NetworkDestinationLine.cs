@@ -9,7 +9,8 @@ public sealed record NetworkDestinationLine(
     string? Alias,
     string? SshUser,
     string? Notes,
-    bool AllowSelfHost);
+    bool AllowSelfHost,
+    string? SshKey = null);
 
 /// <summary>Reads an org's approved network endpoints for agent turn prompts without coupling <c>Meshstead.Agent</c> to <c>Meshstead.Tools</c>.</summary>
 public interface INetworkDestinationReader

@@ -139,6 +139,7 @@ public static class ToolsServices
         services.AddScoped<InternalDestinations>();
         services.AddScoped<INetworkDestinationReader, InternalDestinations>();
         services.AddSingleton<ITool, NetworkAllowEndpointsTool>();
+        services.AddSingleton<ITool, SshKeyGenerateTool>();
 
         // Connections: the secrets key, read once at start (or auto-generated in the data folder when no external key dir is
         // configured/mounted and strict mode is not enabled), the store that is the only reader of connections and their sealed

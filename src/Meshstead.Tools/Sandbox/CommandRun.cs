@@ -414,26 +414,23 @@ internal static class CommandRun
         CancellationToken ct)
     {
         string? defaultKeyUser = null;
+        var activeKeyFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (brokeredKeys is not null)
         {
             foreach (var key in brokeredKeys)
             {
-                if (!string.IsNullOrWhiteSpace(key.Username))
-                {
+                activeKeyFiles[key.Name] = $"{key.Name}.pub";
+                if (defaultKeyUser is null && !string.IsNullOrWhiteSpace(key.Username))
                     defaultKeyUser = key.Username;
-                    break;
-                }
             }
         }
-        if (defaultKeyUser is null && secretEnv is not null && sshKeyVars.Count > 0)
+        if (sshKeyVars.Count > 0)
         {
             foreach (var keyVar in sshKeyVars)
             {
-                if (secretEnv.TryGetValue($"{keyVar}_USERNAME", out var u) && !string.IsNullOrWhiteSpace(u))
-                {
+                activeKeyFiles[keyVar] = keyVar;
+                if (defaultKeyUser is null && secretEnv is not null && secretEnv.TryGetValue($"{keyVar}_USERNAME", out var u) && !string.IsNullOrWhiteSpace(u))
                     defaultKeyUser = u;
-                    break;
-                }
             }
         }
 
@@ -441,7 +438,7 @@ internal static class CommandRun
         if (services.GetService<InternalDestinations>() is { } destStore)
             destinations = await destStore.ListAsync(ctx.Org, ct);
 
-        return NetworkEndpointHelper.BuildSshHostsConfig(destinations, defaultKeyUser);
+        return NetworkEndpointHelper.BuildSshHostsConfig(destinations, defaultKeyUser, activeKeyFiles: activeKeyFiles.Count > 0 ? activeKeyFiles : null);
     }
 
     /// <summary>
@@ -507,7 +504,7 @@ internal static class CommandRun
         if (!string.IsNullOrEmpty(sshConfig))
         {
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(sshConfig));
-            sb.Append($"printf '%s' '{b64}' | base64 -d | sed \"s/{NetworkEndpointHelper.ProxyPortPlaceholder}/${{MESHSTEAD_PROXY_PORT:-3128}}/g\" > \"$__ms_ssh_dir/ssh_config\" || exit 1\n")
+            sb.Append($"printf '%s' '{b64}' | base64 -d | sed -e \"s/{NetworkEndpointHelper.ProxyPortPlaceholder}/${{MESHSTEAD_PROXY_PORT:-3128}}/g\" -e \"s|{NetworkEndpointHelper.SshDirPlaceholder}|$__ms_ssh_dir|g\" > \"$__ms_ssh_dir/ssh_config\" || exit 1\n")
               .Append("chmod 600 \"$__ms_ssh_dir/ssh_config\" || exit 1\n")
               .Append("export MESHSTEAD_SSH_CONFIG=\"$__ms_ssh_dir/ssh_config\"\n");
 
