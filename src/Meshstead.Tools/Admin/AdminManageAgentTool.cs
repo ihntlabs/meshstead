@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Marten;
 using Meshstead.Agents;
+using Meshstead.Knowledge;
 using Meshstead.Orgs;
 using Meshstead.Tools.Mcp;
 using Microsoft.Extensions.DependencyInjection;
@@ -90,6 +91,11 @@ public sealed class AdminManageAgentTool : ITool
               "type": "array",
               "items": { "type": "string" },
               "description": "Org group GUIDs restricting visibility (empty = org-wide)."
+            },
+            "knowledge_collections": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Knowledge collection slugs or GUIDs this agent can access (empty = all readable collections in the turn)."
             }
           }
         }
@@ -117,6 +123,8 @@ public sealed class AdminManageAgentTool : ITool
         string? TtsVoice,
         List<ProviderChoice> Fallbacks,
         List<Guid> GroupIds,
+        List<Guid> KnowledgeCollectionIds,
+        List<string> KnowledgeCollectionSlugs,
         AgentDefinition? Existing);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -160,6 +168,7 @@ public sealed class AdminManageAgentTool : ITool
                 TtsVoice = p.TtsVoice,
                 Fallbacks = p.Fallbacks,
                 GroupIds = p.GroupIds,
+                KnowledgeCollectionIds = p.KnowledgeCollectionIds,
             };
             session.Insert(agent);
         }
@@ -177,6 +186,7 @@ public sealed class AdminManageAgentTool : ITool
             agent.TtsVoice = p.TtsVoice;
             agent.Fallbacks = p.Fallbacks;
             agent.GroupIds = p.GroupIds;
+            agent.KnowledgeCollectionIds = p.KnowledgeCollectionIds;
             session.Store(agent);
         }
 
@@ -203,6 +213,7 @@ public sealed class AdminManageAgentTool : ITool
             tts_voice = agent.TtsVoice,
             fallbacks = agent.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
             group_ids = agent.GroupIds,
+            knowledge_collections = agent.KnowledgeCollectionIds,
         };
         return ToolResult.Ok(JsonSerializer.Serialize(result, JsonOptions), vis);
     }
@@ -276,6 +287,8 @@ public sealed class AdminManageAgentTool : ITool
             return (null, fbErr);
         if (!TryReadGroupIds(root, existing?.GroupIds, out var groupIds, out var grpErr))
             return (null, grpErr);
+        if (!TryReadKnowledgeCollections(root, out var hasKnowledgeCollections, out var rawKnowledgeCollections, out var kcErr))
+            return (null, kcErr);
 
         var providers = services.GetRequiredService<IAgentProviderCatalog>();
         var catalog = services.GetRequiredService<IToolCatalog>();
@@ -293,6 +306,41 @@ public sealed class AdminManageAgentTool : ITool
 
         if (validationError is not null)
             return (null, validationError);
+
+        var knowledgeStore = services.GetRequiredService<KnowledgeStore>();
+        List<Guid> knowledgeCollectionIds;
+        var knowledgeCollectionSlugs = new List<string>();
+        if (hasKnowledgeCollections)
+        {
+            knowledgeCollectionIds = [];
+            var seenIds = new HashSet<Guid>();
+            foreach (var identifier in rawKnowledgeCollections)
+            {
+                var col = Guid.TryParse(identifier, out var cid)
+                    ? await knowledgeStore.GetCollectionAsync(ctx.Org.Value, cid, ct)
+                    : await knowledgeStore.GetCollectionBySlugAsync(ctx.Org.Value, identifier.ToLowerInvariant(), ct);
+                if (col is null)
+                    return (null, $"Knowledge collection '{identifier}' does not exist in this organization.");
+                if (seenIds.Add(col.Id))
+                {
+                    knowledgeCollectionIds.Add(col.Id);
+                    knowledgeCollectionSlugs.Add(col.Slug);
+                }
+            }
+        }
+        else if (!isCreate && existing is not null)
+        {
+            knowledgeCollectionIds = [.. existing.KnowledgeCollectionIds];
+            foreach (var cid in knowledgeCollectionIds)
+            {
+                var col = await knowledgeStore.GetCollectionAsync(ctx.Org.Value, cid, ct);
+                knowledgeCollectionSlugs.Add(col?.Slug ?? cid.ToString());
+            }
+        }
+        else
+        {
+            knowledgeCollectionIds = [];
+        }
 
         var normalizedTools = AgentValidation.StoredTools(tools);
         var normalizedFallbacks = AgentValidation.StoredFallbacks(fallbacks);
@@ -313,6 +361,8 @@ public sealed class AdminManageAgentTool : ITool
             normalizedVoice,
             normalizedFallbacks,
             normalizedGroups,
+            knowledgeCollectionIds,
+            knowledgeCollectionSlugs,
             existing), null);
     }
 
@@ -326,6 +376,8 @@ public sealed class AdminManageAgentTool : ITool
         sb.Append($"\nTools ({plan.Tools.Count}): {(plan.Tools.Count > 0 ? string.Join(", ", plan.Tools) : "none")}");
         if (plan.GroupIds.Count > 0)
             sb.Append($"\nGroups: {string.Join(", ", plan.GroupIds)}");
+        if (plan.KnowledgeCollectionSlugs.Count > 0)
+            sb.Append($"\nKnowledge collections: {string.Join(", ", plan.KnowledgeCollectionSlugs)}");
         if (plan.Fallbacks.Count > 0)
             sb.Append($"\nFallbacks: {string.Join(", ", plan.Fallbacks.Select(f => $"{f.Provider}/{f.Model}"))}");
         if (plan.IsCreate && !string.IsNullOrEmpty(plan.Soul))
@@ -572,6 +624,40 @@ public sealed class AdminManageAgentTool : ITool
                 return false;
             }
             groupIds.Add(gid);
+        }
+        return true;
+    }
+
+    private static bool TryReadKnowledgeCollections(JsonElement root, out bool provided, out List<string> identifiers, out string? error)
+    {
+        error = null;
+        if (!root.TryGetProperty("knowledge_collections", out var el))
+        {
+            provided = false;
+            identifiers = [];
+            return true;
+        }
+        provided = true;
+        if (el.ValueKind == JsonValueKind.Null)
+        {
+            identifiers = [];
+            return true;
+        }
+        if (el.ValueKind != JsonValueKind.Array)
+        {
+            identifiers = [];
+            error = "Parameter \"knowledge_collections\" must be an array of collection slugs or GUIDs.";
+            return false;
+        }
+        identifiers = [];
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+            {
+                error = "Every item in \"knowledge_collections\" must be a non-empty collection slug or GUID.";
+                return false;
+            }
+            identifiers.Add(item.GetString()!.Trim());
         }
         return true;
     }
