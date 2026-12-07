@@ -14,6 +14,8 @@ import type {
   UpsertKnowledgeDocumentInput,
 } from './types'
 
+export const getKnowledgeCapabilities = () => api<{ directorySyncEnabled: boolean }>('/api/knowledge/capabilities')
+
 export const listCollections = () => api<KnowledgeCollectionView[]>('/api/knowledge/collections')
 
 export const createCollection = (input: CreateKnowledgeCollectionInput) =>

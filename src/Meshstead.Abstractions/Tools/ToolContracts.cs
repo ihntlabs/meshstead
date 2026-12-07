@@ -95,6 +95,17 @@ public sealed record SkillChangeOutput(Guid ChangeId) : ToolOutput;
 public sealed record PreviewOutput(int Port, string Path, string Title, string Agent) : ToolOutput;
 
 /// <summary>
+/// A knowledge source citation produced by <c>knowledge_search</c> or <c>knowledge_read</c>.
+/// </summary>
+public sealed record KnowledgeCitationOutput(
+    Guid CollectionId,
+    string CollectionSlug,
+    string CollectionName,
+    string Path,
+    string Title,
+    string? HeadingPath = null) : ToolOutput;
+
+/// <summary>
 /// Why a call must be approved before it runs, and what it acts on. <see cref="Target"/> is the scope of
 /// the stored resource the call changes, resolved by the tool itself; who may approve follows from it.
 /// A need made with <see cref="Fails"/> says instead that the call can't go ahead at all.

@@ -226,4 +226,10 @@ public static class TurnPartKinds
 
     /// <summary>The version of <see cref="Preview"/>'s data.</summary>
     public const int PreviewVersion = 1;
+
+    /// <summary>A clickable knowledge source citation; its data is <see cref="Meshstead.Knowledge.KnowledgeCitationPartData"/>.</summary>
+    public const string KnowledgeCitation = "knowledge-citation";
+
+    /// <summary>The version of <see cref="KnowledgeCitation"/>'s data.</summary>
+    public const int KnowledgeCitationVersion = 1;
 }

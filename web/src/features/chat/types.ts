@@ -124,6 +124,8 @@ export type FileProvenance = { class: string; by: string; tool: string | null; l
 export type FilePartData = { artifactId: string; title: string; mediaType: string; size: number; sha256: string; display: 'image' | 'text' | 'download'; source: boolean; provenance: FileProvenance }
 /** A live workspace web preview part's data (`kind: 'preview'`, `kindVersion: 1`). */
 export type PreviewPartData = { agent: string; port: number; path: string; title: string }
+/** A clickable knowledge source citation part's data (`kind: 'knowledge-citation'`, `kindVersion: 1`). */
+export type KnowledgeCitationPartData = { collectionId: string; collectionSlug: string; collectionName: string; path: string; title: string; headingPath?: string | null }
 export type PreviewConfig = { enabled: boolean; wildcard: boolean }
 export type WorkspacePorts = { ports: number[]; running: boolean }
 export type OpenPreviewRequest = { reference?: string; agent?: string; port: number; path?: string }

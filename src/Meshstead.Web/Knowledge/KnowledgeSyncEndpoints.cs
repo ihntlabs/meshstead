@@ -50,6 +50,15 @@ public sealed record KnowledgeSourceView(
         LastSyncSummary: s.LastSyncSummary);
 }
 
+public sealed record KnowledgeCapabilitiesView(bool DirectorySyncEnabled);
+
+public static class KnowledgeCapabilitiesEndpoint
+{
+    [WolverineGet("/api/knowledge/capabilities")]
+    public static KnowledgeCapabilitiesView Get([NotBody] Person caller, IOptions<KnowledgeSyncOptions> options) =>
+        new(options.Value.AllowedSourceRoots.Count > 0);
+}
+
 public sealed record UpdateKnowledgeSourceRequest(
     string Kind,
     string? DirectoryPath,

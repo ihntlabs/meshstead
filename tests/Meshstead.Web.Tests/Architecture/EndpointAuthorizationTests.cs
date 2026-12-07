@@ -230,6 +230,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["PUT /api/jobs/{jobId}/yolo"] = Audience.InlineGate,
 
         // Knowledge collections & documents: gated via KnowledgeStore (Org, Group, Personal scopes).
+        ["GET /api/knowledge/capabilities"] = Audience.Member,
         ["GET /api/knowledge/collections"] = Audience.Member,
         ["POST /api/knowledge/collections"] = Audience.InlineGate,
         ["PUT /api/knowledge/collections/{id}"] = Audience.InlineGate,
@@ -243,6 +244,9 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["POST /api/knowledge/collections/{id}/sync/apply"] = Audience.InlineGate,
         ["POST /api/knowledge/collections/{id}/search"] = Audience.InlineGate,
         ["POST /api/knowledge/collections/{id}/reembed"] = Audience.InlineGate,
+        ["PUT /api/knowledge/collections/{id}/source"] = Audience.InlineGate,
+        ["POST /api/knowledge/collections/{id}/sync"] = Audience.InlineGate,
+        ["POST /api/knowledge/webhooks/{collectionId}"] = Audience.Anonymous,
         ["PUT /api/jobs/{jobId}/deny-and-carry-on"] = Audience.InlineGate,
         ["PUT /api/jobs/{jobId}/secrets"] = Audience.InlineGate,
         ["DELETE /api/jobs/{jobId}"] = Audience.InlineGate,
@@ -318,6 +322,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/threads/{threadId}/download"] = Audience.Member,
         ["GET /api/threads/{threadId}/files"] = Audience.Member,
         ["GET /api/threads/{threadId}/previews"] = Audience.Member,
+        ["GET /api/threads/{threadId}/citations"] = Audience.Member,
         ["GET /api/threads/{threadId}/loss"] = Audience.Member,
         ["GET /api/threads/{threadId}/messages"] = Audience.Member,
         ["GET /api/threads/{threadId}/activity"] = Audience.Member,

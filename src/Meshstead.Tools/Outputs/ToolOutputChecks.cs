@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Meshstead.Artifacts;
 using Meshstead.ImageGen;
+using Meshstead.Knowledge;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -61,6 +62,8 @@ public static class ToolOutputChecks
             : tool.Name == ImageGenSetting.ToolName ? FileProvenance.GeneratedBy(tool.Name)
             : FileProvenance.FromTool(tool.Name);
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var seenCitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var citationCount = 0;
         // Ids that already name a file: never shown again, and never deleted (they are another part's bytes).
         var claimed = await ClaimedAsync(outputs, services, logger, ct);
 
@@ -74,6 +77,15 @@ public static class ToolOutputChecks
             if (output is PreviewOutput preview && tool.Name is WorkspacePreviewTool.Name or BrowserTool.Name)
             {
                 if (PreviewPart(preview) is { } pv) parts.Add(pv);
+                continue;
+            }
+            if (output is KnowledgeCitationOutput citation && tool.Name is KnowledgeTools.Search or KnowledgeTools.Read)
+            {
+                if (citationCount < 5 && KnowledgeCitationPart(citation, seenCitations) is { } kc)
+                {
+                    parts.Add(kc);
+                    citationCount++;
+                }
                 continue;
             }
             if (output is not FileOutput file)
@@ -153,6 +165,22 @@ public static class ToolOutputChecks
         var title = PreviewPartData.CleanTitle(preview.Title, preview.Port);
         var data = new PreviewPartData(preview.Agent.Trim(), preview.Port, path, title);
         return new PartOutput("pv-" + Guid.NewGuid().ToString("N")[..12], TurnPartKinds.Preview, TurnPartKinds.PreviewVersion,
+            data.Summary(), data.ToJson());
+    }
+
+    private static PartOutput? KnowledgeCitationPart(KnowledgeCitationOutput citation, HashSet<string> seen)
+    {
+        var data = KnowledgeCitationPartData.Create(
+            citation.CollectionId,
+            citation.CollectionSlug,
+            citation.CollectionName,
+            citation.Path,
+            citation.Title,
+            citation.HeadingPath);
+        if (data is null) return null;
+        var key = $"{data.CollectionId:N}|{data.Path}|{data.HeadingPath}";
+        if (!seen.Add(key)) return null;
+        return new PartOutput("kc-" + Guid.NewGuid().ToString("N")[..12], TurnPartKinds.KnowledgeCitation, TurnPartKinds.KnowledgeCitationVersion,
             data.Summary(), data.ToJson());
     }
 

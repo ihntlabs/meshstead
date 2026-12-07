@@ -33,7 +33,7 @@ function toggleCollection(id: string) {
   <FieldSet data-agent-knowledge-picker>
     <FieldLegend>Knowledge collections</FieldLegend>
     <FieldDescription>
-      Select specific collections for this agent to search. Leave all unchecked to allow any readable collection in the turn.
+      Attached collections are automatically searchable and readable by this agent — no extra knowledge read tools need to be ticked below. Leave all unchecked to allow searching any readable collection (requires ticking read tools manually).
     </FieldDescription>
 
     <p v-if="collections.length === 0" class="text-sm text-muted-foreground">
@@ -52,6 +52,7 @@ function toggleCollection(id: string) {
           @change="toggleCollection(col.id)"
         />
         <span class="min-w-0 flex-1 truncate font-medium">{{ col.name }}</span>
+        <span class="shrink-0 text-xs text-muted-foreground">{{ col.documentCount }} docs</span>
         <Badge variant="outline" class="shrink-0 text-[10px]">{{ col.scopeKind }}</Badge>
       </label>
     </div>

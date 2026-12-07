@@ -63,6 +63,8 @@ public static class AdminToolsEndpoint
                 t.Effect,
                 t.Name == SearchSetting.ToolName && data.Search is null ? SearchNotSetUp
                     : t.Name == ImageGenSetting.ToolName && !(data.ImageGen is { Disabled: false } || (data.ImageGen is null && data.ChatGptLinked)) ? ImageGenNotSetUp
+                    : t.Name is Meshstead.Knowledge.KnowledgeTools.Search or Meshstead.Knowledge.KnowledgeTools.List or Meshstead.Knowledge.KnowledgeTools.Read
+                        ? "Automatically enabled whenever knowledge collections are attached to this agent. Tick manually only to allow searching any readable collection without attaching specific ones."
                     : null,
                 t.Group,
                 catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))

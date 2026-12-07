@@ -82,7 +82,7 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     public async Task TurnPart(TurnContext ctx, TurnPartAdded part, long seq)
     {
         // Only what a reload would show too: a part the projection rejects has no file to fetch.
-        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part) || IsPreview(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
+        if (!(ChatArtifact.Accepts(part) || IsSkillChange(part) || IsPreview(part) || IsKnowledgeCitation(part)) || registry.InThread(ctx.Thread.Value).Count == 0) return;
 
         OrgSnapshot org;
         await using (var q = store.QuerySession())
@@ -101,6 +101,11 @@ public sealed class HubTurnNotifier(IHubContext<ChatHub> hub, ConnectionRegistry
     private static bool IsPreview(TurnPartAdded part) =>
         part is { Kind: TurnPartKinds.Preview, KindVersion: TurnPartKinds.PreviewVersion }
         && PreviewPartData.TryParse(part.DataJson) is not null;
+
+    /// <summary>A clickable knowledge citation part, version 1.</summary>
+    private static bool IsKnowledgeCitation(TurnPartAdded part) =>
+        part is { Kind: TurnPartKinds.KnowledgeCitation, KindVersion: TurnPartKinds.KnowledgeCitationVersion }
+        && Meshstead.Knowledge.KnowledgeCitationPartData.TryParse(part.DataJson) is not null;
 
     /// <summary>The turn ended: clients drop its bubble. To the turn's audience still in the room.</summary>
     public Task TurnCompleted(TurnContext ctx) =>

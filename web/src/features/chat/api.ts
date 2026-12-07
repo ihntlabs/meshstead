@@ -62,6 +62,7 @@ export const deleteAttachment = (threadId: string, attachmentId: string) =>
   api(`/api/threads/${threadId}/attachments/${encodeURIComponent(attachmentId)}`, { method: 'DELETE' })
 export const listFiles = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/files`)
 export const listThreadPreviews = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/previews`)
+export const listThreadCitations = (threadId: string) => api<TurnPart[]>(`/api/threads/${threadId}/citations`)
 export const artifactUrl = (threadId: string, artifactId: string) => `/api/threads/${threadId}/artifacts/${artifactId}`
 export const getPreviewConfig = () => api<PreviewConfig>('/api/preview/config')
 export const openPreview = (threadId: string, body: OpenPreviewRequest) =>

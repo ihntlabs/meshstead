@@ -19,6 +19,12 @@ describe('KnowledgePage', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
+        if (url === '/api/knowledge/capabilities') {
+          return new Response(JSON.stringify({ directorySyncEnabled: true }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
         if (url === '/api/knowledge/collections') {
           return new Response(
             JSON.stringify([
@@ -97,5 +103,73 @@ describe('KnowledgePage', () => {
     expect(wrapper.text()).toContain('Search tester')
     expect(wrapper.text()).toContain('Sync now')
     expect(wrapper.text()).toContain('Re-embed')
+    expect(wrapper.find('input[value="directory"]').exists()).toBe(true)
+  })
+
+  it('hides Directory sync option when server capabilities disable it for manual collections', async () => {
+    const colId = '11111111-1111-1111-1111-111111111111'
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === '/api/knowledge/capabilities') {
+          return new Response(JSON.stringify({ directorySyncEnabled: false }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (url === '/api/knowledge/collections') {
+          return new Response(
+            JSON.stringify([
+              {
+                id: colId,
+                slug: 'scouting-america',
+                name: 'Scouting America',
+                description: 'Ranks and merit badges',
+                scopeKind: 'Org',
+                ownerPersonId: null,
+                groupIds: [],
+                canManage: true,
+                documentCount: 0,
+                chunkCount: 0,
+                totalBytes: 0,
+                source: {
+                  kind: 'manual',
+                  directoryPath: null,
+                  gitRepoUrl: null,
+                  gitBranch: null,
+                  pathPrefix: null,
+                  hasAuthToken: false,
+                  authTokenLast4: null,
+                  hasWebhookSecret: false,
+                  ignoreGlobs: [],
+                  syncIntervalMinutes: 15,
+                  writebackSubfolder: null,
+                  lastSyncedAt: null,
+                  lastSyncError: null,
+                  lastSyncSummary: null,
+                },
+                createdAt: '2026-01-01T00:00:00Z',
+                updatedAt: '2026-01-01T00:00:00Z',
+              },
+            ]),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          )
+        }
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'content-type': 'application/json' } })
+      }),
+    )
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = mount(KnowledgePage, {
+      global: {
+        plugins: [[VueQueryPlugin, { queryClient: qc }]],
+      },
+    })
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Scouting America')
+    expect(wrapper.find('input[value="directory"]').exists()).toBe(false)
+    expect(wrapper.find('input[value="git"]').exists()).toBe(true)
   })
 })

@@ -865,15 +865,20 @@ export const useChat = defineStore('chat', () => {
       const askedAt = Date.now()
       const running = await chatApi.listRunningTurns(threadId).catch(() => null)
       if (running && currentThreadId.value === threadId && asked === runningAsks) reconcileRunning(running, askedAt)
-      // The turn's files and live-preview cards as they stand now.
-      const [files, previews] = await Promise.all([
+      // The turn's files, live-preview cards, and knowledge citations as they stand now.
+      const [files, previews, citations] = await Promise.all([
         chatApi.listFiles(threadId).catch(() => null),
         chatApi.listThreadPreviews(threadId).catch(() => null),
+        chatApi.listThreadCitations(threadId).catch(() => null),
       ])
       // The server's list replaces what is shown, so a part the viewer may no longer see goes. The only live parts kept are
       // ones newer than everything in it: pushed while the list was on its way.
-      if ((files || previews) && currentThreadId.value === threadId) {
-        const fetched = [...(files ?? []), ...(previews ?? [])]
+      if ((files || previews || citations) && currentThreadId.value === threadId) {
+        const fetched = [
+          ...(Array.isArray(files) ? files : []),
+          ...(Array.isArray(previews) ? previews : []),
+          ...(Array.isArray(citations) ? citations : []),
+        ]
         const newest = fetched.reduce((max, p) => Math.max(max, p.seq), -Infinity)
         parts.value = filesByTurn([...fetched, ...Object.values(parts.value).flat().filter((p) => p.seq > newest)])
       }

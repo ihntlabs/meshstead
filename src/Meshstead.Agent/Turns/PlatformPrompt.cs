@@ -153,11 +153,13 @@ public static class PlatformPrompt
 
     /// <summary>
     /// The knowledge block: lists every <see cref="KnowledgeCollection"/> usable in the current conversation.
-    /// Null unless <paramref name="agentTools"/> holds at least one knowledge read tool and <paramref name="collections"/> is non-empty.
+    /// Null unless <paramref name="hasAttachedCollections"/> is true or <paramref name="agentTools"/> holds at least one
+    /// knowledge read tool, and <paramref name="collections"/> is non-empty.
     /// </summary>
-    public static PromptBlock? Knowledge(IReadOnlyCollection<string> agentTools, IReadOnlyList<KnowledgeCollection> collections)
+    public static PromptBlock? Knowledge(IReadOnlyCollection<string> agentTools, IReadOnlyList<KnowledgeCollection> collections,
+        bool hasAttachedCollections = false)
     {
-        if (!KnowledgeTools.HasAnyReadTool(agentTools) || collections.Count == 0) return null;
+        if ((!hasAttachedCollections && !KnowledgeTools.HasAnyReadTool(agentTools)) || collections.Count == 0) return null;
 
         var lines = collections.Select(c =>
         {

@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { ExternalLink, Globe, Monitor } from '@lucide/vue'
+import { BookOpen, ExternalLink, Globe, Monitor } from '@lucide/vue'
 import { computed, ref } from 'vue'
+import { ApiError } from '@/shared/api/client'
+import { getDocumentContent } from '@/features/knowledge/api'
+import DocumentViewerModal from '@/features/knowledge/components/DocumentViewerModal.vue'
+import type { KnowledgeDocumentDetail } from '@/features/knowledge/types'
 import { artifactUrl } from '../api'
-import type { FilePartData, PreviewPartData, PreviewTarget, TurnPart } from '../types'
+import type { FilePartData, KnowledgeCitationPartData, PreviewPartData, PreviewTarget, TurnPart } from '../types'
 import { Button } from '@/shared/ui/button'
 import FileTextPreview from './FileTextPreview.vue'
 import ImageViewer from './ImageViewer.vue'
@@ -59,6 +63,23 @@ function previewData(part: TurnPart): PreviewPartData | null {
   return d as unknown as PreviewPartData
 }
 
+/** A knowledge citation part's data: kind `knowledge-citation`, version 1. Null for anything else. */
+function citationData(part: TurnPart): KnowledgeCitationPartData | null {
+  const inner = part.part
+  if (inner.kind !== 'knowledge-citation' || inner.kindVersion !== 1 || typeof inner.data !== 'object' || inner.data === null) return null
+  const d = inner.data as Record<string, unknown>
+  if (
+    typeof d.collectionId !== 'string' || !d.collectionId ||
+    typeof d.collectionSlug !== 'string' || !d.collectionSlug ||
+    typeof d.collectionName !== 'string' || !d.collectionName ||
+    typeof d.path !== 'string' || !d.path ||
+    typeof d.title !== 'string' || !d.title
+  ) {
+    return null
+  }
+  return d as unknown as KnowledgeCitationPartData
+}
+
 function openPreviewCard(data: PreviewPartData, newTab: boolean) {
   emit('openPreview', { agent: data.agent, port: data.port, path: data.path, title: data.title }, newTab)
 }
@@ -75,14 +96,59 @@ type Item =
   | { key: string; view: 'preview'; data: PreviewPartData }
   | { key: string; view: FilePartData['display']; data: FilePartData }
 
+const citations = computed<KnowledgeCitationPartData[]>(() => {
+  const seen = new Set<string>()
+  const result: KnowledgeCitationPartData[] = []
+  for (const p of props.parts) {
+    const c = citationData(p)
+    if (!c) continue
+    const key = `${c.collectionId}|${c.path}|${c.headingPath ?? ''}`.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(c)
+  }
+  return result
+})
+
 const items = computed<Item[]>(() =>
-  props.parts.map((p) => {
-    const pv = previewData(p)
-    if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
-    const data = fileData(p)
-    return data ? { key: p.part.partId, view: data.display, data } : { key: p.part.partId, view: 'summary' as const, summary: p.part.summary }
-  }),
+  props.parts
+    .filter((p) => !citationData(p))
+    .map((p) => {
+      const pv = previewData(p)
+      if (pv) return { key: p.part.partId, view: 'preview' as const, data: pv }
+      const data = fileData(p)
+      return data ? { key: p.part.partId, view: data.display, data } : { key: p.part.partId, view: 'summary' as const, summary: p.part.summary }
+    }),
 )
+
+const citationModalOpen = ref(false)
+const citationDoc = ref<KnowledgeDocumentDetail | null>(null)
+const citationError = ref<string | null>(null)
+const citationLoading = ref(false)
+
+async function openCitation(c: KnowledgeCitationPartData) {
+  citationError.value = null
+  citationLoading.value = true
+  try {
+    citationDoc.value = await getDocumentContent(c.collectionId, c.path)
+    citationModalOpen.value = true
+  } catch (err) {
+    citationError.value = err instanceof ApiError ? err.message : 'Unable to load cited document.'
+  } finally {
+    citationLoading.value = false
+  }
+}
+
+async function navigateCitationWikilink(target: string) {
+  if (!citationDoc.value) return
+  const normalized = target.endsWith('.md') ? target : `${target}.md`
+  try {
+    citationDoc.value = await getDocumentContent(citationDoc.value.collectionId, normalized)
+    citationError.value = null
+  } catch (err) {
+    citationError.value = err instanceof ApiError ? err.message : `Unable to open "${target}".`
+  }
+}
 
 const viewing = ref<FilePartData | null>(null)
 const viewerOpen = ref(false)
@@ -170,6 +236,26 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
       </div>
       <p v-else-if="item.view === 'summary'" class="text-sm text-muted-foreground break-words">{{ item.summary }}</p>
     </template>
+
+    <div v-if="citations.length > 0" data-knowledge-citations class="flex flex-wrap items-center gap-1.5 pt-0.5">
+      <span class="text-xs font-medium text-muted-foreground">Sources:</span>
+      <button
+        v-for="c in citations"
+        :key="`${c.collectionId}:${c.path}:${c.headingPath ?? ''}`"
+        type="button"
+        :disabled="citationLoading"
+        data-citation-pill
+        class="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-0.5 text-xs text-foreground transition-colors hover:bg-muted"
+        @click="openCitation(c)"
+      >
+        <BookOpen class="size-3 shrink-0 text-muted-foreground" />
+        <span class="truncate font-medium">{{ c.title }}</span>
+        <span v-if="c.headingPath" class="truncate text-muted-foreground">§ {{ c.headingPath }}</span>
+        <span class="shrink-0 text-[11px] text-muted-foreground">· {{ c.collectionName }}</span>
+      </button>
+    </div>
+    <p v-if="citationError" class="text-xs text-destructive">{{ citationError }}</p>
+
     <ImageViewer
       v-if="viewing"
       v-model:open="viewerOpen"
@@ -178,6 +264,14 @@ const viewingUrl = computed(() => (viewing.value ? artifactUrl(props.threadId, v
       :title="viewing.title"
       :label="viewing.provenance.label"
       :download-url="viewingUrl"
+    />
+    <DocumentViewerModal
+      v-model:open="citationModalOpen"
+      :document="citationDoc"
+      :is-new="false"
+      :can-manage="false"
+      :error="citationError"
+      @navigate-wikilink="navigateCitationWikilink"
     />
   </div>
 </template>
