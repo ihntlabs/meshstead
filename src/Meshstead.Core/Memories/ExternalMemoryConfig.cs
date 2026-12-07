@@ -5,8 +5,7 @@ public enum ExternalMemoryProviderKind
 {
     None = 0,
     Hindsight = 1,
-    Honcho = 2,
-    GenericHttp = 3,
+    Mcp = 4,
 }
 
 /// <summary>How external memory recall combines with Meshstead's built-in Marten/pgvector recall.</summary>
@@ -47,13 +46,25 @@ public sealed class ExternalMemoryConfig
 
     public List<ExternalMemoryBankMapping> BankMappings { get; set; } = [];
 
+    public string? McpServerSlug { get; set; }
+
+    public string? McpRecallTool { get; set; }
+
+    public string? McpRecallQueryArg { get; set; }
+
+    public string? McpRetainTool { get; set; }
+
+    public string? McpRetainTextArg { get; set; }
+
+    public string? McpScopeArg { get; set; }
+
     public DateTimeOffset UpdatedAt { get; set; }
 
     public Guid UpdatedBy { get; set; }
 
     /// <summary>Leaves the encrypted API key out so it never appears in logs or diagnostics.</summary>
     public override string ToString() =>
-        $"{nameof(ExternalMemoryConfig)} {{ OrgId = {OrgId}, ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, ApiKeyLast4 = {ApiKeyLast4}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings.Count}, UpdatedAt = {UpdatedAt} }}";
+        $"{nameof(ExternalMemoryConfig)} {{ OrgId = {OrgId}, ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, ApiKeyLast4 = {ApiKeyLast4}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings.Count}, McpServerSlug = {McpServerSlug}, McpRecallTool = {McpRecallTool}, McpRetainTool = {McpRetainTool}, UpdatedAt = {UpdatedAt} }}";
 }
 
 /// <summary>

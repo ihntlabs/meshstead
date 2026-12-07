@@ -162,4 +162,42 @@ describe('TurnFiles', () => {
     expect(btnClasses).toContain('pointer-coarse:h-auto')
     expect(btnClasses).not.toContain('pointer-coarse:h-11')
   })
+
+  it('an_svg_text_part_renders_as_a_sanitized_blob_image_with_source_toggle', async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><script>alert(1)</script><rect width="100" height="50" fill="white"/></svg>'
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(svg, { status: 200 })))
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:https://meshstead.test/svg-1')
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+
+    const w = mount(TurnFiles, {
+      props: {
+        threadId: 't1',
+        parts: [file({ title: 'LaFollette hourly weather forecast', mediaType: 'text/plain', display: 'text', source: true, size: svg.length })],
+      },
+      attachTo: document.body,
+    })
+    await flush()
+
+    expect(createSpy).toHaveBeenCalledTimes(1)
+    const img = w.get('img')
+    expect(img.attributes('src')).toBe('blob:https://meshstead.test/svg-1')
+    expect(img.attributes('alt')).toBe('LaFollette hourly weather forecast')
+    expect(w.find('pre').exists()).toBe(false)
+    expect(w.find('svg').exists()).toBe(false)
+
+    const viewBtn = w.get('button[aria-label="View LaFollette hourly weather forecast"]')
+    expect(viewBtn.classes()).toContain('pointer-coarse:h-auto')
+
+    await viewBtn.trigger('click')
+    await flush()
+    expect(document.body.querySelector('a[aria-label="Open in new tab"]')).toBeNull()
+
+    await w.get('[data-svg-toggle]').trigger('click')
+    await flush()
+    expect(w.find('pre').exists()).toBe(true)
+    expect(w.get('pre').text()).toContain('<svg')
+
+    w.unmount()
+    expect(revokeSpy).toHaveBeenCalledWith('blob:https://meshstead.test/svg-1')
+  })
 })

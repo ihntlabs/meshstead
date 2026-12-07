@@ -64,21 +64,23 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
                 return Task.CompletedTask;
             });
 
-            app.MapPost("/recall", async ctx =>
+            app.MapPost("/v1/default/banks/{bank}/memories/recall", async ctx =>
             {
+                var bank = Uri.UnescapeDataString(ctx.Request.RouteValues["bank"]?.ToString() ?? "");
                 using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8);
                 var body = await reader.ReadToEndAsync();
-                server.Requests.Add(("/recall", body, ctx.Request.Headers.Authorization));
+                server.Requests.Add(("/recall", $"{bank}:{body}", ctx.Request.Headers.Authorization));
                 ctx.Response.StatusCode = server.RecallStatus;
                 ctx.Response.ContentType = "application/json";
                 await ctx.Response.WriteAsync(server.RecallBody);
             });
 
-            app.MapPost("/retain", async ctx =>
+            app.MapPost("/v1/default/banks/{bank}/memories", async ctx =>
             {
+                var bank = Uri.UnescapeDataString(ctx.Request.RouteValues["bank"]?.ToString() ?? "");
                 using var reader = new StreamReader(ctx.Request.Body, Encoding.UTF8);
                 var body = await reader.ReadToEndAsync();
-                server.Requests.Add(("/retain", body, ctx.Request.Headers.Authorization));
+                server.Requests.Add(("/retain", $"{bank}:{body}", ctx.Request.Headers.Authorization));
                 ctx.Response.StatusCode = 200;
             });
 
@@ -184,7 +186,7 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
             s.AsPerson(admin);
             s.Put.Json(new
             {
-                providerKind = "GenericHttp",
+                providerKind = "Hindsight",
                 baseUrl = extServer.BaseUrl,
                 bankPrefix = "mesh",
                 apiKey = SecretKey,
@@ -330,7 +332,7 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
             s.AsPerson(admin);
             s.Put.Json(new
             {
-                providerKind = "GenericHttp",
+                providerKind = "Hindsight",
                 baseUrl = extServer.BaseUrl,
                 bankPrefix = "mesh",
                 mode = "ReplaceRecall",
@@ -410,7 +412,7 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
             s.AsPerson(admin);
             s.Put.Json(new
             {
-                providerKind = "GenericHttp",
+                providerKind = "Hindsight",
                 baseUrl = "https://original.example.com",
                 apiKey = SecretKey,
                 mode = "Augment",
@@ -423,7 +425,7 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Post.Json(new { providerKind = "GenericHttp", baseUrl = "not-a-url" }).ToUrl($"{Route}/test");
+            s.Post.Json(new { providerKind = "Hindsight", baseUrl = "not-a-url" }).ToUrl($"{Route}/test");
             s.StatusCodeShouldBe(400);
         });
 
@@ -431,7 +433,7 @@ public sealed class ExternalMemoryTests(MeshsteadFixture f) : IAsyncLifetime
         await f.Host.Scenario(s =>
         {
             s.AsPerson(admin);
-            s.Post.Json(new { providerKind = "GenericHttp", baseUrl = otherServer.BaseUrl }).ToUrl($"{Route}/test");
+            s.Post.Json(new { providerKind = "Hindsight", baseUrl = otherServer.BaseUrl }).ToUrl($"{Route}/test");
             s.StatusCodeShouldBeOk();
         });
         otherServer.Requests.Count.ShouldBe(1);

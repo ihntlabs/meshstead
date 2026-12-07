@@ -118,7 +118,7 @@ public sealed class ExternalMemoryBankResolverTests
         var config = new ExternalMemoryConfig
         {
             OrgId = OrgId,
-            ProviderKind = ExternalMemoryProviderKind.GenericHttp,
+            ProviderKind = ExternalMemoryProviderKind.Hindsight,
             BaseUrl = "https://memory.local",
             IsolatePrivateByAgent = true,
             TimeoutSeconds = 5,
@@ -135,12 +135,10 @@ public sealed class ExternalMemoryBankResolverTests
 
         var handler = new StubHandler(req =>
         {
-            var body = req.Content?.ReadAsStringAsync().GetAwaiter().GetResult() ?? "";
-            using var doc = JsonDocument.Parse(body);
-            var bankKey = doc.RootElement.GetProperty("bankKey").GetString()!;
-
-            if (req.RequestUri!.AbsolutePath == "/recall")
+            var path = req.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/memories/recall", StringComparison.Ordinal))
             {
+                var bankKey = Uri.UnescapeDataString(path.Split('/')[4]);
                 lock (recalledBanks) recalledBanks.Add(bankKey);
                 if (bankKey == "uninitialized-bank")
                     return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -154,8 +152,9 @@ public sealed class ExternalMemoryBankResolverTests
                 };
             }
 
-            if (req.RequestUri.AbsolutePath == "/retain")
+            if (path.EndsWith("/memories", StringComparison.Ordinal))
             {
+                var bankKey = Uri.UnescapeDataString(path.Split('/')[4]);
                 lock (retainedBanks) retainedBanks.Add(bankKey);
                 return new HttpResponseMessage(HttpStatusCode.OK);
             }

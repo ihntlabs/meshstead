@@ -195,7 +195,7 @@ public sealed class MemoryReconciliationPlannerTests
         statusToReturn = HttpStatusCode.MethodNotAllowed;
         (await provider.ConsolidateAsync(orgId, "org:1:private:2", CancellationToken.None)).ShouldBeFalse();
 
-        config.ProviderKind = ExternalMemoryProviderKind.Honcho;
+        config.ProviderKind = ExternalMemoryProviderKind.Mcp;
         (await provider.ConsolidateAsync(orgId, "org:1:private:2", CancellationToken.None)).ShouldBeFalse();
     }
 }

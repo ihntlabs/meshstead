@@ -50,13 +50,30 @@ public sealed record KnowledgeSourceView(
         LastSyncSummary: s.LastSyncSummary);
 }
 
-public sealed record KnowledgeCapabilitiesView(bool DirectorySyncEnabled);
+public sealed record KnowledgeCapabilitiesView(
+    bool DirectorySyncEnabled,
+    bool EmbeddingsEnabled,
+    string? EmbeddingsProvider,
+    string? EmbeddingsModel);
 
 public static class KnowledgeCapabilitiesEndpoint
 {
     [WolverineGet("/api/knowledge/capabilities")]
-    public static KnowledgeCapabilitiesView Get([NotBody] Person caller, IOptions<KnowledgeSyncOptions> options) =>
-        new(options.Value.AllowedSourceRoots.Count > 0);
+    public static async Task<KnowledgeCapabilitiesView> Get(
+        [NotBody] Person caller,
+        IOptions<KnowledgeSyncOptions> options,
+        Meshstead.Providers.DynamicEmbedder? embedder,
+        CancellationToken ct)
+    {
+        var status = embedder is not null
+            ? await embedder.ResolveStatusAsync(caller.OrgId, ct)
+            : new Meshstead.Memories.EmbeddingStatus(false, null, null, "off");
+        return new KnowledgeCapabilitiesView(
+            options.Value.AllowedSourceRoots.Count > 0,
+            status.Enabled,
+            status.Provider,
+            status.Model);
+    }
 }
 
 public sealed record UpdateKnowledgeSourceRequest(

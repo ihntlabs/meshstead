@@ -93,7 +93,7 @@ public sealed record ExternalMemoryRetainRequest(
 public sealed record ExternalMemoryHealthResult(bool Configured, bool Reachable, int? StatusCode, long LatencyMs);
 
 /// <summary>
-/// Pluggable external memory backend (Hindsight, Honcho, or GenericHttp). Implementations must enforce strict
+/// Pluggable external memory backend (Hindsight or an MCP server hook). Implementations must enforce strict
 /// per-call timeouts and degrade gracefully on network or server errors without throwing.
 /// </summary>
 public interface IExternalMemoryProvider

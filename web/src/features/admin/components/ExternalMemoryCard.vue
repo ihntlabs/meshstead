@@ -28,6 +28,7 @@ import {
   type ExternalMemoryTestView,
 } from '../api'
 import { listGroups } from '../groupsApi'
+import { listMcpServers, type McpServerView } from '../integrationsApi'
 
 const queryClient = useQueryClient()
 
@@ -45,8 +46,26 @@ const mode = ref<ExternalMemoryMode>('Augment')
 const timeoutSeconds = ref('3')
 const isolatePrivateByAgent = ref(false)
 const bankMappings = ref<ExternalMemoryBankMapping[]>([])
+const mcpServerSlug = ref('')
+const mcpRecallTool = ref('')
+const mcpRecallQueryArg = ref('query')
+const mcpRetainTool = ref('__none__')
+const mcpRetainTextArg = ref('content')
+const mcpScopeArg = ref('')
 
 const isConfigured = computed(() => providerKind.value !== 'None')
+const isMcp = computed(() => providerKind.value === 'Mcp')
+
+const mcpServersQuery = useQuery({
+  queryKey: keys.mcp.all(),
+  queryFn: listMcpServers,
+  enabled: isMcp,
+})
+const mcpServers = computed<McpServerView[]>(() => mcpServersQuery.data.value ?? [])
+const selectedMcpServer = computed(() =>
+  mcpServers.value.find((s) => s.slug === mcpServerSlug.value) ?? null,
+)
+const mcpTools = computed(() => selectedMcpServer.value?.tools ?? [])
 
 const peopleQuery = useQuery({
   queryKey: keys.people.all(),
@@ -121,6 +140,38 @@ function follow() {
   timeoutSeconds.value = String(v.timeoutSeconds ?? 3)
   isolatePrivateByAgent.value = v.isolatePrivateByAgent ?? false
   bankMappings.value = (v.bankMappings ?? []).map((m) => ({ ...m }))
+  mcpServerSlug.value = v.mcpServerSlug ?? ''
+  mcpRecallTool.value = v.mcpRecallTool ?? ''
+  mcpRecallQueryArg.value = v.mcpRecallQueryArg ?? 'query'
+  mcpRetainTool.value = v.mcpRetainTool || '__none__'
+  mcpRetainTextArg.value = v.mcpRetainTextArg ?? 'content'
+  mcpScopeArg.value = v.mcpScopeArg ?? ''
+}
+
+function onSelectMcpServer(slug: string) {
+  mcpServerSlug.value = slug
+  clearFeedback()
+  const server = mcpServers.value.find((s) => s.slug === slug)
+  if (!server) return
+  const firstRead = server.tools.find((t) => t.effect === 'Read' || /recall|search|query|get|list/i.test(t.remoteName))
+  if (firstRead) onSelectRecallTool(firstRead.remoteName)
+  else mcpRecallTool.value = server.tools[0]?.remoteName ?? ''
+  const firstWrite = server.tools.find((t) => t.effect === 'Write' && /retain|save|add|store|remember|create/i.test(t.remoteName))
+  if (firstWrite) onSelectRetainTool(firstWrite.remoteName)
+  else mcpRetainTool.value = '__none__'
+}
+
+function onSelectRecallTool(toolName: string) {
+  mcpRecallTool.value = toolName
+  clearFeedback()
+  if (!mcpRecallQueryArg.value) mcpRecallQueryArg.value = 'query'
+}
+
+function onSelectRetainTool(toolName: string) {
+  mcpRetainTool.value = toolName
+  clearFeedback()
+  if (toolName === '__none__') return
+  if (!mcpRetainTextArg.value) mcpRetainTextArg.value = 'content'
 }
 
 let followed = false
@@ -214,9 +265,9 @@ const save = useMutation({
   mutationFn: (kind: ExternalMemoryProviderKind) =>
     saveExternalMemoryProvider({
       providerKind: kind,
-      baseUrl: kind === 'None' ? null : baseUrl.value.trim() || null,
+      baseUrl: kind === 'Hindsight' ? baseUrl.value.trim() || null : null,
       bankPrefix: kind === 'None' ? null : bankPrefix.value.trim() || null,
-      apiKey: kind === 'None' ? null : apiKey.value.trim() || null,
+      apiKey: kind === 'Hindsight' ? apiKey.value.trim() || null : null,
       mode: mode.value,
       timeoutSeconds: Number.parseInt(timeoutSeconds.value, 10) || 3,
       isolatePrivateByAgent: kind === 'None' ? false : isolatePrivateByAgent.value,
@@ -227,6 +278,12 @@ const save = useMutation({
               ...m,
               id: m.id.startsWith('draft-') ? '' : m.id,
             })),
+      mcpServerSlug: kind === 'Mcp' ? mcpServerSlug.value.trim() || null : null,
+      mcpRecallTool: kind === 'Mcp' ? mcpRecallTool.value.trim() || null : null,
+      mcpRecallQueryArg: kind === 'Mcp' ? mcpRecallQueryArg.value.trim() || null : null,
+      mcpRetainTool: kind === 'Mcp' && mcpRetainTool.value !== '__none__' ? mcpRetainTool.value.trim() || null : null,
+      mcpRetainTextArg: kind === 'Mcp' ? mcpRetainTextArg.value.trim() || null : null,
+      mcpScopeArg: kind === 'Mcp' ? mcpScopeArg.value.trim() || null : null,
     }),
   onMutate: clearFeedback,
   onSuccess: async (_result, kind) => {
@@ -257,10 +314,14 @@ const testConn = useMutation({
   mutationFn: () =>
     testExternalMemoryProvider({
       providerKind: providerKind.value,
-      baseUrl: baseUrl.value.trim() || null,
+      baseUrl: providerKind.value === 'Hindsight' ? baseUrl.value.trim() || null : null,
       bankPrefix: bankPrefix.value.trim() || null,
-      apiKey: apiKey.value.trim() || null,
+      apiKey: providerKind.value === 'Hindsight' ? apiKey.value.trim() || null : null,
       timeoutSeconds: Number.parseInt(timeoutSeconds.value, 10) || 3,
+      mcpServerSlug: providerKind.value === 'Mcp' ? mcpServerSlug.value.trim() || null : null,
+      mcpRecallTool: providerKind.value === 'Mcp' ? mcpRecallTool.value.trim() || null : null,
+      mcpRetainTool:
+        providerKind.value === 'Mcp' && mcpRetainTool.value !== '__none__' ? mcpRetainTool.value.trim() || null : null,
     }),
   onMutate: () => {
     clearFeedback()
@@ -295,7 +356,7 @@ function submit() {
     <CardHeader>
       <CardTitle>External memory provider</CardTitle>
       <CardDescription>
-        Connect Hindsight, Honcho, or a generic HTTP memory service to augment or replace recall while keeping per-person and per-room scopes isolated.
+        Meshstead includes built-in Postgres/pgvector memory by default. Optionally connect Hindsight natively or bind any MCP memory plugin (Mem0, Zep, Qdrant, Supermemory, etc.) for automatic per-turn recall and retain.
       </CardDescription>
     </CardHeader>
     <CardContent>
@@ -322,25 +383,136 @@ function submit() {
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value="None">Off (built-in memory only)</SelectItem>
-                  <SelectItem value="Hindsight">Hindsight</SelectItem>
-                  <SelectItem value="Honcho">Honcho</SelectItem>
-                  <SelectItem value="GenericHttp">Generic HTTP</SelectItem>
+                  <SelectItem value="Hindsight">Hindsight (native)</SelectItem>
+                  <SelectItem value="Mcp">MCP server (plugin hook)</SelectItem>
                 </SelectGroup>
               </SelectContent>
             </Select>
+            <FieldDescription>
+              Want agents to call a memory store on demand instead? Install any MCP memory server under
+              <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations → Plugins &amp; MCP</router-link>.
+            </FieldDescription>
           </Field>
 
           <template v-if="providerKind !== 'None'">
-            <Field>
-              <FieldLabel for="ext-memory-url">Base URL</FieldLabel>
-              <Input
-                id="ext-memory-url"
-                v-model="baseUrl"
-                type="url"
-                placeholder="https://memory.example.com"
-                @input="clearFeedback"
-              />
-            </Field>
+            <template v-if="providerKind === 'Hindsight'">
+              <Field>
+                <FieldLabel for="ext-memory-url">Base URL</FieldLabel>
+                <Input
+                  id="ext-memory-url"
+                  v-model="baseUrl"
+                  type="url"
+                  placeholder="https://memory.example.com"
+                  @input="clearFeedback"
+                />
+              </Field>
+
+              <Field>
+                <FieldLabel for="ext-memory-key">API key</FieldLabel>
+                <Input
+                  id="ext-memory-key"
+                  v-model="apiKey"
+                  type="password"
+                  autocomplete="off"
+                  :placeholder="keyPlaceholder || 'Optional bearer token'"
+                  @input="clearFeedback"
+                />
+                <FieldDescription v-if="view?.apiKeySet">
+                  Leave blank to keep the currently saved key.
+                </FieldDescription>
+              </Field>
+            </template>
+
+            <template v-if="providerKind === 'Mcp'">
+              <Field>
+                <FieldLabel for="ext-memory-mcp-server">MCP server</FieldLabel>
+                <p v-if="mcpServers.length === 0" class="text-sm text-muted-foreground">
+                  No MCP servers configured yet. Add one under
+                  <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations → Plugins &amp; MCP</router-link>
+                  first.
+                </p>
+                <Select v-else :model-value="mcpServerSlug" @update:model-value="(v) => onSelectMcpServer(String(v))">
+                  <SelectTrigger id="ext-memory-mcp-server" class="w-full">
+                    <SelectValue placeholder="Choose an MCP server" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem v-for="s in mcpServers" :key="s.slug" :value="s.slug">
+                        {{ s.name }} ({{ s.slug }})
+                      </SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              </Field>
+
+              <div v-if="selectedMcpServer" class="grid gap-4 sm:grid-cols-2">
+                <Field>
+                  <FieldLabel for="ext-memory-mcp-recall-tool">Recall tool</FieldLabel>
+                  <Select :model-value="mcpRecallTool" @update:model-value="(v) => onSelectRecallTool(String(v))">
+                    <SelectTrigger id="ext-memory-mcp-recall-tool" class="w-full">
+                      <SelectValue placeholder="Choose recall tool" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem v-for="t in mcpTools" :key="t.remoteName" :value="t.remoteName">
+                          {{ t.remoteName }}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field>
+                  <FieldLabel for="ext-memory-mcp-recall-arg">Recall query argument</FieldLabel>
+                  <Input
+                    id="ext-memory-mcp-recall-arg"
+                    v-model="mcpRecallQueryArg"
+                    placeholder="query"
+                    @input="clearFeedback"
+                  />
+                </Field>
+
+                <Field>
+                  <FieldLabel for="ext-memory-mcp-retain-tool">Retain tool (optional)</FieldLabel>
+                  <Select :model-value="mcpRetainTool" @update:model-value="(v) => onSelectRetainTool(String(v))">
+                    <SelectTrigger id="ext-memory-mcp-retain-tool" class="w-full">
+                      <SelectValue placeholder="None (read-only)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectGroup>
+                        <SelectItem value="__none__">None (read-only recall)</SelectItem>
+                        <SelectItem v-for="t in mcpTools" :key="t.remoteName" :value="t.remoteName">
+                          {{ t.remoteName }}
+                        </SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+                </Field>
+
+                <Field v-if="mcpRetainTool !== '__none__'">
+                  <FieldLabel for="ext-memory-mcp-retain-arg">Retain text argument</FieldLabel>
+                  <Input
+                    id="ext-memory-mcp-retain-arg"
+                    v-model="mcpRetainTextArg"
+                    placeholder="content"
+                    @input="clearFeedback"
+                  />
+                </Field>
+
+                <Field class="sm:col-span-2">
+                  <FieldLabel for="ext-memory-mcp-scope-arg">Scope / bank argument (optional)</FieldLabel>
+                  <Input
+                    id="ext-memory-mcp-scope-arg"
+                    v-model="mcpScopeArg"
+                    placeholder="Leave blank if the MCP server handles scoping internally (e.g. bank_id, user_id)"
+                    @input="clearFeedback"
+                  />
+                  <FieldDescription>
+                    When set, Meshstead passes the resolved per-person/room/agent bank key in this tool argument so private scopes stay isolated.
+                  </FieldDescription>
+                </Field>
+              </div>
+            </template>
 
             <Field>
               <FieldLabel for="ext-memory-prefix">Bank prefix</FieldLabel>
@@ -353,21 +525,6 @@ function submit() {
               />
               <FieldDescription>
                 Every bank key automatically includes the organization and scope (private person or room) so memories never mix across people.
-              </FieldDescription>
-            </Field>
-
-            <Field>
-              <FieldLabel for="ext-memory-key">API key</FieldLabel>
-              <Input
-                id="ext-memory-key"
-                v-model="apiKey"
-                type="password"
-                autocomplete="off"
-                :placeholder="keyPlaceholder || 'Optional bearer token'"
-                @input="clearFeedback"
-              />
-              <FieldDescription v-if="view?.apiKeySet">
-                Leave blank to keep the currently saved key.
               </FieldDescription>
             </Field>
 

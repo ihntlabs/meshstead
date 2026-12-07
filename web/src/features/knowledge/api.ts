@@ -1,6 +1,11 @@
 import { ApiError, api } from '@/shared/api/client'
 import type {
   CreateKnowledgeCollectionInput,
+  DeltaSyncApplyInput,
+  DeltaSyncApplyResponse,
+  DeltaSyncPlanInput,
+  DeltaSyncPlanResponse,
+  KnowledgeCapabilities,
   KnowledgeCollectionView,
   KnowledgeDocumentDetail,
   KnowledgeDocumentSummary,
@@ -14,7 +19,7 @@ import type {
   UpsertKnowledgeDocumentInput,
 } from './types'
 
-export const getKnowledgeCapabilities = () => api<{ directorySyncEnabled: boolean }>('/api/knowledge/capabilities')
+export const getKnowledgeCapabilities = () => api<KnowledgeCapabilities>('/api/knowledge/capabilities')
 
 export const listCollections = () => api<KnowledgeCollectionView[]>('/api/knowledge/collections')
 
@@ -99,4 +104,16 @@ export const triggerCollectionSync = (collectionId: string) =>
 export const reembedCollection = (collectionId: string) =>
   api<ReembedKnowledgeResponse>(`/api/knowledge/collections/${encodeURIComponent(collectionId)}/reembed`, {
     method: 'POST',
+  })
+
+export const planDeltaSync = (collectionId: string, input: DeltaSyncPlanInput) =>
+  api<DeltaSyncPlanResponse>(`/api/knowledge/collections/${encodeURIComponent(collectionId)}/sync/plan`, {
+    method: 'POST',
+    body: input,
+  })
+
+export const applyDeltaSync = (collectionId: string, input: DeltaSyncApplyInput) =>
+  api<DeltaSyncApplyResponse>(`/api/knowledge/collections/${encodeURIComponent(collectionId)}/sync/apply`, {
+    method: 'POST',
+    body: input,
   })

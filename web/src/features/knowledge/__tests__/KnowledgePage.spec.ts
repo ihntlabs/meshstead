@@ -20,10 +20,18 @@ describe('KnowledgePage', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         if (url === '/api/knowledge/capabilities') {
-          return new Response(JSON.stringify({ directorySyncEnabled: true }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })
+          return new Response(
+            JSON.stringify({
+              directorySyncEnabled: true,
+              embeddingsEnabled: true,
+              embeddingsProvider: 'ollama',
+              embeddingsModel: 'nomic-embed-text',
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
         }
         if (url === '/api/knowledge/collections') {
           return new Response(
@@ -92,11 +100,13 @@ describe('KnowledgePage', () => {
     const wrapper = mount(KnowledgePage, {
       global: {
         plugins: [[VueQueryPlugin, { queryClient: qc }]],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
       },
     })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Engineering Vault')
+    expect(wrapper.text()).toContain('Hybrid search (FTS + Vector · nomic-embed-text)')
     expect(wrapper.text()).toContain('directory')
     expect(wrapper.text()).toContain('Deploy Runbook')
     expect(wrapper.text()).toContain('#ops')
@@ -113,10 +123,18 @@ describe('KnowledgePage', () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
         if (url === '/api/knowledge/capabilities') {
-          return new Response(JSON.stringify({ directorySyncEnabled: false }), {
-            status: 200,
-            headers: { 'content-type': 'application/json' },
-          })
+          return new Response(
+            JSON.stringify({
+              directorySyncEnabled: false,
+              embeddingsEnabled: false,
+              embeddingsProvider: null,
+              embeddingsModel: null,
+            }),
+            {
+              status: 200,
+              headers: { 'content-type': 'application/json' },
+            },
+          )
         }
         if (url === '/api/knowledge/collections') {
           return new Response(
@@ -164,11 +182,16 @@ describe('KnowledgePage', () => {
     const wrapper = mount(KnowledgePage, {
       global: {
         plugins: [[VueQueryPlugin, { queryClient: qc }]],
+        stubs: { RouterLink: { template: '<a><slot /></a>' } },
       },
     })
     await flushPromises()
 
     expect(wrapper.text()).toContain('Scouting America')
+    expect(wrapper.text()).toContain('Full-text search only')
+    expect(wrapper.text()).toContain('Import / sync folder')
+    const reembedBtn = wrapper.findAll('button').find((b) => b.text().includes('Re-embed'))
+    expect(reembedBtn?.attributes('disabled')).toBeDefined()
     expect(wrapper.find('input[value="directory"]').exists()).toBe(false)
     expect(wrapper.find('input[value="git"]').exists()).toBe(true)
   })

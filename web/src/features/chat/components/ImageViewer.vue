@@ -63,7 +63,7 @@ function toggleZoom() {
         <Button variant="ghost" size="icon" aria-label="Zoom in" :disabled="level === ZOOMS.length - 1" @click="level++"><Plus /></Button>
         <Button variant="ghost" size="icon" aria-label="Fit to screen" :disabled="level === 0" class="max-[380px]:hidden" @click="level = 0"><Maximize2 /></Button>
         <Button v-if="downloadUrl" variant="ghost" size="icon" as="a" :href="downloadUrl" :download="title" aria-label="Download"><Download /></Button>
-        <Button variant="ghost" size="icon" as="a" :href="src" target="_blank" rel="noopener noreferrer" aria-label="Open in new tab"><ExternalLink /></Button>
+        <Button v-if="!src.startsWith('blob:')" variant="ghost" size="icon" as="a" :href="src" target="_blank" rel="noopener noreferrer" aria-label="Open in new tab"><ExternalLink /></Button>
         <DialogClose as-child>
           <Button variant="ghost" size="icon" aria-label="Close"><X /></Button>
         </DialogClose>
@@ -82,7 +82,10 @@ function toggleZoom() {
           :alt="alt"
           referrerpolicy="no-referrer"
           draggable="false"
-          :class="level === 0 ? 'max-h-full max-w-full cursor-zoom-in object-contain' : 'max-w-none cursor-zoom-out'"
+          :class="[
+            level === 0 ? 'max-h-full max-w-full cursor-zoom-in object-contain' : 'max-w-none cursor-zoom-out',
+            src.startsWith('blob:') ? 'bg-white' : '',
+          ]"
           :style="level === 0 ? undefined : { width: `${zoom * 100}%` }"
           @click="toggleZoom"
         >

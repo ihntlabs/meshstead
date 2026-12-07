@@ -109,7 +109,7 @@ public class MemoryPortabilityTests(MeshsteadFixture f) : IAsyncLifetime
             s.Store(new ExternalMemoryConfig
             {
                 OrgId = org,
-                ProviderKind = ExternalMemoryProviderKind.GenericHttp,
+                ProviderKind = ExternalMemoryProviderKind.Hindsight,
                 BaseUrl = "http://127.0.0.1:1/unused",
                 BankPrefix = "team",
                 Mode = ExternalMemoryMode.Augment,

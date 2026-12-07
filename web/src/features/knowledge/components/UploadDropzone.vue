@@ -1,24 +1,35 @@
 <script setup lang="ts">
-import { Upload } from '@lucide/vue'
+import { FolderUp, Upload } from '@lucide/vue'
 import { ref } from 'vue'
+import { Button } from '@/shared/ui/button'
+import { collectDroppedFolderEntries, entriesFromFileList, type FolderSyncEntry, type FolderSyncResult } from '../folderSync'
 import type { KnowledgeUploadResult } from '../types'
 
 defineProps<{
   uploading?: boolean
   result?: KnowledgeUploadResult | null
+  folderResult?: FolderSyncResult | null
   error?: string | null
 }>()
 
 const emit = defineEmits<{
   upload: [files: File[]]
+  'sync-folder': [payload: { entries: FolderSyncEntry[]; deleteMissing: boolean }]
 }>()
 
 const dragging = ref(false)
+const deleteMissing = ref(false)
 const fileInput = ref<HTMLInputElement | null>(null)
+const folderInput = ref<HTMLInputElement | null>(null)
 
-function onDrop(e: DragEvent) {
+async function onDrop(e: DragEvent) {
   dragging.value = false
-  const files = Array.from(e.dataTransfer?.files ?? [])
+  if (!e.dataTransfer) return
+  const { isDirectoryDrop, entries, files } = await collectDroppedFolderEntries(e.dataTransfer)
+  if (isDirectoryDrop && entries.length > 0) {
+    emit('sync-folder', { entries, deleteMissing: deleteMissing.value })
+    return
+  }
   if (files.length > 0) emit('upload', files)
 }
 
@@ -28,23 +39,50 @@ function onPick(e: Event) {
   if (files.length > 0) emit('upload', files)
   input.value = ''
 }
+
+function onPickFolder(e: Event) {
+  const input = e.target as HTMLInputElement
+  const files = Array.from(input.files ?? [])
+  if (files.length > 0) {
+    emit('sync-folder', {
+      entries: entriesFromFileList(files),
+      deleteMissing: deleteMissing.value,
+    })
+  }
+  input.value = ''
+}
 </script>
 
 <template>
-  <div class="grid gap-2">
+  <div class="grid gap-2.5">
     <div
-      class="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border-2 border-dashed px-4 py-6 text-center transition-colors"
+      class="flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed px-4 py-5 text-center transition-colors"
       :class="dragging ? 'border-primary bg-primary/5' : 'border-muted-foreground/25 hover:border-primary/50'"
       @dragover.prevent="dragging = true"
       @dragleave.prevent="dragging = false"
       @drop.prevent="onDrop"
-      @click="fileInput?.click()"
     >
       <Upload class="size-5 text-muted-foreground" />
       <p class="text-sm font-medium">
-        {{ uploading ? 'Uploading and indexing…' : 'Drop .md, .pdf, .txt, .json, .csv, .html, or .zip files here' }}
+        {{ uploading ? 'Syncing and indexing…' : 'Drop an Obsidian vault folder, .zip, or .md / .pdf files here' }}
       </p>
-      <p class="text-xs text-muted-foreground">Or click to browse (max 50 MB / 500 files per upload)</p>
+      <p class="text-xs text-muted-foreground">
+        Folder sync skips .obsidian/ and .trash/, preserves subfolders, and only uploads new or changed notes.
+      </p>
+      <div class="mt-1 flex flex-wrap items-center justify-center gap-2">
+        <Button type="button" size="sm" variant="outline" :disabled="uploading" @click="fileInput?.click()">
+          <Upload class="mr-1.5 size-3.5" />
+          Browse files / .zip
+        </Button>
+        <Button type="button" size="sm" variant="secondary" :disabled="uploading" @click="folderInput?.click()">
+          <FolderUp class="mr-1.5 size-3.5" />
+          Import / sync folder
+        </Button>
+      </div>
+      <label class="mt-1 flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+        <input v-model="deleteMissing" type="checkbox" class="check" />
+        <span>Remove notes deleted from folder</span>
+      </label>
       <input
         ref="fileInput"
         type="file"
@@ -52,6 +90,15 @@ function onPick(e: Event) {
         multiple
         accept=".md,.markdown,.txt,.json,.csv,.html,.htm,.pdf,.zip"
         @change="onPick"
+      />
+      <input
+        ref="folderInput"
+        type="file"
+        class="hidden"
+        webkitdirectory
+        directory
+        multiple
+        @change="onPickFolder"
       />
     </div>
 
@@ -61,6 +108,17 @@ function onPick(e: Event) {
       <span v-if="result.skipped > 0"> · Skipped {{ result.skipped }}</span>
       <ul v-if="result.errors.length > 0" class="mt-1 list-disc pl-4 text-destructive">
         <li v-for="(err, idx) in result.errors" :key="idx">{{ err }}</li>
+      </ul>
+    </div>
+    <div v-if="folderResult" class="rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+      <span class="font-medium">
+        Synced {{ folderResult.upserted + folderResult.pdfsUploaded }} updated
+      </span>
+      <span v-if="folderResult.unchanged > 0"> · {{ folderResult.unchanged }} unchanged</span>
+      <span v-if="folderResult.deleted > 0"> · {{ folderResult.deleted }} deleted</span>
+      <span v-if="folderResult.skipped > 0"> · {{ folderResult.skipped }} skipped</span>
+      <ul v-if="folderResult.errors.length > 0" class="mt-1 list-disc pl-4 text-destructive">
+        <li v-for="(err, idx) in folderResult.errors" :key="idx">{{ err }}</li>
       </ul>
     </div>
   </div>
