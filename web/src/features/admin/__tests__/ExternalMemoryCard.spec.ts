@@ -144,5 +144,12 @@ describe('ExternalMemoryCard', () => {
     expect(copyBtn).toBeDefined()
     await copyBtn!.trigger('click')
     expect(writeText).toHaveBeenCalledWith('prod:org:1111:private:p1:agent:jules')
+
+    // Unchecking read-only reveals the exclude private chat writes option
+    expect(wrapper.find('#ext-mapping-exclude-private').exists()).toBe(false)
+    await wrapper.get('#ext-mapping-readonly').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('#ext-mapping-exclude-private').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Exclude private chat writes')
   })
 })

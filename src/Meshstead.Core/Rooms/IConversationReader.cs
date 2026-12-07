@@ -35,6 +35,12 @@ public interface IConversationReader
         CancellationToken ct);
 
     /// <summary>
+    /// Returns the subset of <paramref name="messageIds"/> in <paramref name="org"/> that still exist in non-closed chats,
+    /// without per-room or per-message audience filtering (used for <see cref="Meshstead.Agents.AgentMemoryScope.Shared"/>).
+    /// </summary>
+    Task<IReadOnlySet<Guid>> ExistingMessageIdsAsync(IReadOnlyCollection<Guid> messageIds, OrgId org, CancellationToken ct);
+
+    /// <summary>
     /// Reads visible messages after <paramref name="afterVersion"/> (and at most <paramref name="upToVersion"/> when set)
     /// oldest-first, ignoring summaries, up to <paramref name="max"/>.
     /// </summary>

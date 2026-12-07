@@ -44,7 +44,7 @@ const uninstalled = computed(() => (toolsQuery.data.value ? form.value.tools.fil
 /** The lists have arrived. Until then their places hold skeletons; the form itself is usable throughout. */
 const loading = computed(() => agentsQuery.isPending.value || providerNamesQuery.isPending.value || toolsQuery.isPending.value)
 const editing = ref<string | null>(null) // agent id, or null for a new agent
-const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], groupIds: [] as string[], knowledgeCollectionIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true })
+const blank = () => ({ id: '', displayName: '', role: '', ttsVoice: '', provider: '', model: '', soul: '', tools: [] as string[], fallbacks: [] as { provider: string; model: string }[], groupIds: [] as string[], knowledgeCollectionIds: [] as string[], contextWindow: '', commandSeconds: '', containers: false, skillReview: true, learns: true, memoryScope: 'Conversation' as 'Conversation' | 'Shared', excludePrivateChatsFromSharedMemory: false })
 type Draft = ReturnType<typeof blank>
 const form = ref<Draft>(blank())
 // The form as the server last gave it, or as it was last saved: what is unsaved is what differs from it. `containers` and `skillReview` are
@@ -103,8 +103,8 @@ const commandSecondsInvalid = computed(() => {
 })
 
 const pristine = () => {
-  const { tools, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, ...text } = form.value
-  return tools.length === 0 && fallbacks.length === 0 && groupIds.length === 0 && knowledgeCollectionIds.length === 0 && !containers && skillReview && learns && Object.values(text).every((v) => v === '')
+  const { tools, fallbacks, groupIds, knowledgeCollectionIds, containers, skillReview, learns, memoryScope, excludePrivateChatsFromSharedMemory, ...text } = form.value
+  return tools.length === 0 && fallbacks.length === 0 && groupIds.length === 0 && knowledgeCollectionIds.length === 0 && !containers && skillReview && learns && memoryScope === 'Conversation' && !excludePrivateChatsFromSharedMemory && Object.values(text).every((v) => v === '')
 }
 
 // Saving changes what the list and the chat's directory of agents show, so both are refetched.
@@ -184,6 +184,8 @@ function open(agent: AgentSummary) {
     containers: agent.containers === true,
     skillReview: agent.skillReview !== false,
     learns: agent.learns !== false,
+    memoryScope: agent.memoryScope ?? 'Conversation',
+    excludePrivateChatsFromSharedMemory: agent.excludePrivateChatsFromSharedMemory === true,
   })
 }
 
@@ -295,7 +297,7 @@ function save() {
   if (commandSecondsInvalid.value || busy.value || !form.value.provider || !form.value.model.trim() || backupModelMissing.value) return
   const draft = copy(form.value)
   const { id, ...rest } = draft
-  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), groupIds: rest.groupIds, knowledgeCollectionIds: rest.knowledgeCollectionIds, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds) }
+  const input: AgentInput = { displayName: rest.displayName, role: rest.role, ttsVoice: rest.ttsVoice.trim(), soul: rest.soul, provider: rest.provider, model: rest.model, tools: rest.tools, fallbacks: rest.fallbacks.map((f) => ({ provider: f.provider, model: f.model.trim() })), groupIds: rest.groupIds, knowledgeCollectionIds: rest.knowledgeCollectionIds, contextWindow: rest.contextWindow === '' ? null : Number(rest.contextWindow), commandSeconds: rest.commandSeconds === '' ? null : Number(rest.commandSeconds), memoryScope: rest.memoryScope, excludePrivateChatsFromSharedMemory: rest.memoryScope === 'Shared' ? rest.excludePrivateChatsFromSharedMemory : false }
   // Only a changed box is sent, and never for a new agent (it has none yet: the box is off until the agent exists).
   if (!isNew.value && !alwaysOn.value && rest.containers !== baseline.value.containers) input.containers = rest.containers
   if (!isNew.value && rest.skillReview !== baseline.value.skillReview) input.skillReview = rest.skillReview
@@ -450,6 +452,30 @@ function save() {
                 <span class="font-semibold">Learns from chats</span>
               </label>
               <FieldDescription id="agent-learns-about">After a chat goes quiet, remembers lasting facts people said there (only where everyone listening can read them). What it learned can be forgotten under Settings, Memory.</FieldDescription>
+            </Field>
+            <Field data-memory-scope>
+              <FieldLabel for="agent-memory-scope">Memory sharing</FieldLabel>
+              <Select v-model="form.memoryScope">
+                <SelectTrigger id="agent-memory-scope" class="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="Conversation">Isolated per conversation</SelectItem>
+                    <SelectItem value="Shared">Shared across everyone who can use this agent</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <FieldDescription>
+                Shared memory lets this agent carry saved notes and learned facts across rooms and people who can access this agent.
+              </FieldDescription>
+            </Field>
+            <Field v-if="form.memoryScope === 'Shared'" data-exclude-private-shared>
+              <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
+                <input type="checkbox" class="check mt-px" id="agent-exclude-private-shared" v-model="form.excludePrivateChatsFromSharedMemory" aria-describedby="agent-exclude-private-shared-about" />
+                <span class="font-semibold">Keep private chats out of shared memory</span>
+              </label>
+              <FieldDescription id="agent-exclude-private-shared-about">Private 1:1 chats can still read shared memory, but facts saved or learned there stay private to that person.</FieldDescription>
             </Field>
             <Field v-if="!isNew" data-containers>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60">

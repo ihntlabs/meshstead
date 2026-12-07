@@ -1,5 +1,6 @@
 using System.Globalization;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -25,9 +26,18 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     public const int MaxCardChars = 1_200;
     public const double MinVectorCosine = 0.25;
 
-    /// <summary>Homes searched for <paramref name="ctx"/>: the speaker's private home plus their current shared rooms in a private chat; the room's home only in a shared room.</summary>
-    public static IReadOnlyList<string> HomesFor(TurnContext ctx, OrgSnapshot org) =>
-        HomesFor(JobTools.InPrivateChat(ctx), ctx.Speaker, ctx.Room, org);
+    /// <summary>Homes searched for <paramref name="ctx"/>: the speaker's private home plus their current shared rooms in a private chat; the room's home only in a shared room; plus the agent's shared home when enabled.</summary>
+    public static IReadOnlyList<string> HomesFor(TurnContext ctx, OrgSnapshot org, AgentDefinition? agent = null)
+    {
+        var homes = HomesFor(JobTools.InPrivateChat(ctx), ctx.Speaker, ctx.Room, org);
+        if (agent is not null && AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org))
+        {
+            var sharedHome = Scope.Agent(ctx.Agent).ToString();
+            if (!homes.Contains(sharedHome, StringComparer.Ordinal))
+                return [.. homes, sharedHome];
+        }
+        return homes;
+    }
 
     private static IReadOnlyList<string> HomesFor(bool inPrivateChat, PersonId speaker, RoomId room, OrgSnapshot org)
     {
@@ -61,18 +71,44 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
     /// <summary>
     /// Filters <paramref name="memories"/> down to those with at least one source whose entire <see cref="LearnedMemory.Sources"/>
-    /// list is currently readable by every person in <paramref name="audience"/>. Preserves input order.
+    /// list is currently readable by every person in <paramref name="audience"/> (or still exists when in <paramref name="agent"/>'s shared home). Preserves input order.
     /// </summary>
     public async Task<IReadOnlyList<LearnedMemory>> UsableAsync(IReadOnlySet<PersonId> audience, OrgSnapshot org,
-        IReadOnlyList<LearnedMemory> memories, CancellationToken ct)
+        IReadOnlyList<LearnedMemory> memories, CancellationToken ct, AgentDefinition? agent = null)
     {
         if (audience.Count == 0 || memories.Count == 0) return [];
         var withSources = memories.Where(m => m.Sources.Count > 0).ToList();
         if (withSources.Count == 0) return [];
 
-        var allIds = withSources.SelectMany(m => m.Sources).Distinct().ToArray();
-        var visible = (await reader.ReadByIdsAsync(allIds, audience, org, ct)).Select(m => m.Id).ToHashSet();
-        return [.. withSources.Where(m => m.Sources.All(visible.Contains))];
+        var sharedAgentHome = agent is not null && AgentMemoryAccess.UsableForAudience(audience, agent, org)
+            ? Scope.Agent(new AgentId(agent.Id)).ToString()
+            : null;
+
+        var sharedRows = sharedAgentHome is null
+            ? []
+            : withSources.Where(m => m.Home == sharedAgentHome && m.Agent == agent!.Id).ToList();
+        var scopedRows = withSources
+            .Where(m => !m.Home.StartsWith("agent:", StringComparison.Ordinal))
+            .ToList();
+
+        HashSet<Guid> existingSharedIds = [];
+        if (sharedRows.Count > 0)
+        {
+            var sharedSourceIds = sharedRows.SelectMany(m => m.Sources).Distinct().ToArray();
+            existingSharedIds = [.. await reader.ExistingMessageIdsAsync(sharedSourceIds, org.Id, ct)];
+        }
+
+        HashSet<Guid> visibleScopedIds = [];
+        if (scopedRows.Count > 0)
+        {
+            var scopedSourceIds = scopedRows.SelectMany(m => m.Sources).Distinct().ToArray();
+            visibleScopedIds = (await reader.ReadByIdsAsync(scopedSourceIds, audience, org, ct)).Select(m => m.Id).ToHashSet();
+        }
+
+        return [.. withSources.Where(m =>
+            sharedAgentHome is not null && m.Home == sharedAgentHome && m.Agent == agent!.Id
+                ? m.Sources.All(existingSharedIds.Contains)
+                : !m.Home.StartsWith("agent:", StringComparison.Ordinal) && m.Sources.All(visibleScopedIds.Contains))];
     }
 
     /// <summary>
@@ -82,9 +118,9 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     /// Set <paramref name="matchAnyTerm"/> for conversational triggers so non-stopword terms match via <c>OR</c> instead of requiring every word.
     /// </summary>
     public async Task<Recalled> RecallAsync(TurnContext ctx, OrgSnapshot org, string query, float[]? vector,
-        string? embeddingKey, CancellationToken ct, bool includeCards = true, bool matchAnyTerm = false)
+        string? embeddingKey, CancellationToken ct, bool includeCards = true, bool matchAnyTerm = false, AgentDefinition? agent = null)
     {
-        var homes = HomesFor(ctx, org).ToArray();
+        var homes = HomesFor(ctx, org, agent).ToArray();
         var emptyCards = new Dictionary<PersonId, IReadOnlyList<LearnedMemory>>();
         if (homes.Length == 0 || ctx.Audience.Count == 0) return new Recalled([], emptyCards);
 
@@ -93,14 +129,14 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
         // When an ambient trigger has only @mentions/punctuation (empty FTS query) and no vector, skip FTS rather than falling back to unfiltered recency.
         if (matchAnyTerm && !string.IsNullOrWhiteSpace(query) && string.IsNullOrWhiteSpace(ftsQuery) && !hasVector)
         {
-            var onlyCards = includeCards ? await RecallCardsAsync(ctx, org, homes, ct) : emptyCards;
+            var onlyCards = includeCards ? await RecallCardsAsync(ctx, org, homes, ct, agent) : emptyCards;
             return new Recalled([], onlyCards);
         }
 
-        var recalled = await SearchCandidatesAsync(ctx, org, homes, ftsQuery, vector, embeddingKey, ct);
+        var recalled = await SearchCandidatesAsync(ctx, org, homes, ftsQuery, vector, embeddingKey, ct, agent);
         if (!includeCards) return new Recalled(recalled, emptyCards);
 
-        var cards = await RecallCardsAsync(ctx, org, homes, ct);
+        var cards = await RecallCardsAsync(ctx, org, homes, ct, agent);
         return new Recalled(recalled, cards);
     }
 
@@ -121,7 +157,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     private string Table => $"{q.DocumentStore.Options.DatabaseSchemaName}.mt_doc_learnedmemory";
 
     private async Task<IReadOnlyList<LearnedMemory>> SearchCandidatesAsync(TurnContext ctx, OrgSnapshot org, string[] homes,
-        string query, float[]? vector, string? embeddingKey, CancellationToken ct)
+        string query, float[]? vector, string? embeddingKey, CancellationToken ct, AgentDefinition? agent = null)
     {
         var table = Table;
         var hasVector = vector is { Length: > 0 } && !string.IsNullOrWhiteSpace(embeddingKey);
@@ -196,8 +232,8 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
 
             if (page.Count == 0) break;
 
-            var usable = await UsableAsync(ctx.Audience, org, page, ct);
-            var active = await SuppressReplacedAsync(q, usable, rows => UsableAsync(ctx.Audience, org, rows, ct), ct);
+            var usable = await UsableAsync(ctx.Audience, org, page, ct, agent);
+            var active = await SuppressReplacedAsync(q, usable, rows => UsableAsync(ctx.Audience, org, rows, ct, agent), ct);
             foreach (var item in active)
             {
                 selected.Add(item);
@@ -212,7 +248,7 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     }
 
     private async Task<IReadOnlyDictionary<PersonId, IReadOnlyList<LearnedMemory>>> RecallCardsAsync(
-        TurnContext ctx, OrgSnapshot org, string[] homes, CancellationToken ct)
+        TurnContext ctx, OrgSnapshot org, string[] homes, CancellationToken ct, AgentDefinition? agent = null)
     {
         var distinctPeople = new List<PersonId>(ctx.Audience.Count) { ctx.Speaker };
         distinctPeople.AddRange(ctx.Audience.Where(p => p != ctx.Speaker).OrderBy(p => p.Value));
@@ -262,8 +298,8 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
             var remaining = page.Where(m => m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson).ToList();
             if (remaining.Count > 0)
             {
-                var usable = await UsableAsync(ctx.Audience, org, remaining, ct);
-                var active = await SuppressReplacedAsync(q, usable, rows => UsableAsync(ctx.Audience, org, rows, ct), ct);
+                var usable = await UsableAsync(ctx.Audience, org, remaining, ct, agent);
+                var active = await SuppressReplacedAsync(q, usable, rows => UsableAsync(ctx.Audience, org, rows, ct, agent), ct);
                 foreach (var m in active)
                 {
                     if (m.About is { } a && buckets.TryGetValue(new PersonId(a), out var list) && list.Count < MaxCardsPerPerson)
@@ -366,12 +402,12 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     }
 
     /// <summary>Finds one learned memory by id in <paramref name="session"/> if this turn's agent and audience may currently use it.</summary>
-    public async Task<LearnedMemory?> FindUsableForTurnAsync(IQuerySession session, TurnContext ctx, OrgSnapshot org, Guid id, CancellationToken ct)
+    public async Task<LearnedMemory?> FindUsableForTurnAsync(IQuerySession session, TurnContext ctx, OrgSnapshot org, Guid id, CancellationToken ct, AgentDefinition? agent = null)
     {
         var memory = await session.LoadAsync<LearnedMemory>(id, ct);
         if (memory is null || memory.OrgId != ctx.Org.Value || memory.Agent != ctx.Agent.Value) return null;
-        if (!HomesFor(ctx, org).Contains(memory.Home, StringComparer.Ordinal)) return null;
-        return (await UsableAsync(ctx.Audience, org, [memory], ct)).FirstOrDefault();
+        if (!HomesFor(ctx, org, agent).Contains(memory.Home, StringComparer.Ordinal)) return null;
+        return (await UsableAsync(ctx.Audience, org, [memory], ct, agent)).FirstOrDefault();
     }
 
     /// <summary>

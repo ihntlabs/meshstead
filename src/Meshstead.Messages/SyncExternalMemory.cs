@@ -16,4 +16,7 @@ public sealed record SyncExternalMemory(
     DateTimeOffset At,
     Guid? PersonId = null,
     Guid? RoomId = null,
-    bool? IsPrivateChat = null);
+    bool? IsPrivateChat = null,
+    bool SharedAgentMemory = false,
+    bool ExcludePrivateWritesFromShared = false,
+    IReadOnlyCollection<Guid>? AudienceGroupIds = null);

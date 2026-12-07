@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -74,7 +75,10 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
                 request.PersonId,
                 request.RoomId,
                 request.AgentId,
-                request.IsPrivateChat));
+                request.IsPrivateChat,
+                request.SharedAgentMemory,
+                request.ExcludePrivateWritesFromShared,
+                request.AudienceGroupIds));
 
         var baseUrl = config!.BaseUrl!.TrimEnd('/');
         var apiKey = UnprotectKey(config);
@@ -187,7 +191,10 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
                 request.PersonId,
                 request.RoomId,
                 request.AgentId,
-                request.IsPrivateChat)).PrimaryBankKey;
+                request.IsPrivateChat,
+                request.SharedAgentMemory,
+                request.ExcludePrivateWritesFromShared,
+                request.AudienceGroupIds)).PrimaryBankKey;
         var baseUrl = config!.BaseUrl!.TrimEnd('/');
         var apiKey = UnprotectKey(config);
         var timestamp = (request.At ?? _clock.GetUtcNow()).ToString("O");
@@ -354,8 +361,15 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
 
             var id = TryGetString(item, "id");
             DateTimeOffset? at = null;
-            var ts = TryGetString(item, "timestamp") ?? TryGetString(item, "at") ?? TryGetString(item, "occurred_start");
-            if (ts is not null && DateTimeOffset.TryParse(ts, out var parsedAt))
+            var ts = TryGetString(item, "occurred_start")
+                ?? TryGetString(item, "mentioned_at")
+                ?? TryGetString(item, "occurred_end")
+                ?? TryGetString(item, "timestamp")
+                ?? TryGetString(item, "at")
+                ?? TryGetString(item, "created_at")
+                ?? TryGetString(item, "updated_at")
+                ?? TryGetString(item, "date");
+            if (ts is not null && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsedAt))
                 at = parsedAt;
 
             entries.Add(new ExternalMemoryEntry(text.Trim(), at, id));

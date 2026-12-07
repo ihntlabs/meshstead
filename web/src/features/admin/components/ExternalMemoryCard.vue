@@ -27,6 +27,7 @@ import {
   type ExternalMemoryProviderKind,
   type ExternalMemoryTestView,
 } from '../api'
+import { listGroups } from '../groupsApi'
 
 const queryClient = useQueryClient()
 
@@ -67,25 +68,37 @@ const banksQuery = useQuery({
   queryFn: getExternalMemoryBanks,
   enabled: isConfigured,
 })
+const groupsQuery = useQuery({
+  queryKey: keys.groups.all(),
+  queryFn: listGroups,
+  enabled: isConfigured,
+})
 
 const people = computed(() => peopleQuery.data.value ?? [])
 const rooms = computed(() => roomsQuery.data.value ?? [])
+const groups = computed(() => groupsQuery.data.value ?? [])
 const agents = computed(() => agentsQuery.data.value ?? [])
 const computedBanks = computed(() => banksQuery.data.value?.computedBanks ?? [])
 
-const newTargetKind = ref<'private' | 'room'>('private')
+const newTargetKind = ref<'private' | 'room' | 'org' | 'group'>('private')
 const newTargetId = ref('')
 const newAgentId = ref('__all__')
 const newBankId = ref('')
 const newReadOnly = ref(true)
+const newExcludePrivateWrites = ref(false)
 const showComputedBanks = ref(false)
 const copiedBankId = ref<string | null>(null)
 
-const availableTargets = computed(() =>
-  newTargetKind.value === 'private'
-    ? people.value.map((p) => ({ id: p.id, name: p.displayName }))
-    : rooms.value.map((r) => ({ id: r.id, name: r.name })),
-)
+const availableTargets = computed(() => {
+  if (newTargetKind.value === 'private')
+    return people.value.map((p) => ({ id: p.id, name: p.displayName }))
+  if (newTargetKind.value === 'room')
+    return rooms.value.map((r) => ({ id: r.id, name: r.name }))
+  if (newTargetKind.value === 'group')
+    return groups.value.map((g) => ({ id: g.id, name: g.name }))
+  const orgId = view.value?.orgId ?? ''
+  return orgId ? [{ id: orgId, name: 'Entire organization' }] : []
+})
 
 watch(
   [newTargetKind, availableTargets],
@@ -137,7 +150,20 @@ function targetName(mapping: ExternalMemoryBankMapping): string {
   if (mapping.targetKind === 'private') {
     return people.value.find((p) => p.id === mapping.targetId)?.displayName ?? mapping.targetId
   }
-  return rooms.value.find((r) => r.id === mapping.targetId)?.name ?? mapping.targetId
+  if (mapping.targetKind === 'room') {
+    return rooms.value.find((r) => r.id === mapping.targetId)?.name ?? mapping.targetId
+  }
+  if (mapping.targetKind === 'group') {
+    return groups.value.find((g) => g.id === mapping.targetId)?.name ?? mapping.targetId
+  }
+  return 'Entire organization'
+}
+
+function targetKindLabel(kind: ExternalMemoryBankMapping['targetKind']): string {
+  if (kind === 'private') return 'Private'
+  if (kind === 'room') return 'Room'
+  if (kind === 'group') return 'Group'
+  return 'Org'
 }
 
 function agentName(agentId: string | null): string {
@@ -158,10 +184,12 @@ function addMapping() {
       agentId: newAgentId.value === '__all__' ? null : newAgentId.value,
       bankId,
       readOnly: newReadOnly.value,
+      excludePrivateWrites: !newReadOnly.value && newExcludePrivateWrites.value,
     },
   ]
   newBankId.value = ''
   newReadOnly.value = true
+  newExcludePrivateWrites.value = false
 }
 
 function removeMapping(id: string) {
@@ -411,14 +439,19 @@ function submit() {
                   </thead>
                   <tbody>
                     <tr v-for="m in bankMappings" :key="m.id" class="border-b last:border-b-0">
-                      <td class="py-2 pr-3 capitalize">{{ m.targetKind === 'private' ? 'Private' : 'Room' }}</td>
+                      <td class="py-2 pr-3">{{ targetKindLabel(m.targetKind) }}</td>
                       <td class="py-2 pr-3">{{ targetName(m) }}</td>
                       <td class="py-2 pr-3">{{ agentName(m.agentId) }}</td>
                       <td class="py-2 pr-3 font-mono text-xs">{{ m.bankId }}</td>
                       <td class="py-2 pr-3">
-                        <Badge :variant="m.readOnly ? 'secondary' : 'default'">
-                          {{ m.readOnly ? 'Read-only' : 'Primary' }}
-                        </Badge>
+                        <div class="flex flex-wrap items-center gap-1">
+                          <Badge :variant="m.readOnly ? 'secondary' : 'default'">
+                            {{ m.readOnly ? 'Read-only' : 'Primary' }}
+                          </Badge>
+                          <Badge v-if="!m.readOnly && m.excludePrivateWrites" variant="outline">
+                            No private writes
+                          </Badge>
+                        </div>
                       </td>
                       <td class="py-2 text-right">
                         <Button
@@ -450,13 +483,15 @@ function submit() {
                         <SelectGroup>
                           <SelectItem value="private">Private person</SelectItem>
                           <SelectItem value="room">Shared room</SelectItem>
+                          <SelectItem value="group">Group</SelectItem>
+                          <SelectItem value="org">Organization-wide</SelectItem>
                         </SelectGroup>
                       </SelectContent>
                     </Select>
                   </Field>
 
                   <Field>
-                    <FieldLabel for="ext-mapping-target">{{ newTargetKind === 'private' ? 'Person' : 'Room' }}</FieldLabel>
+                    <FieldLabel for="ext-mapping-target">{{ newTargetKind === 'private' ? 'Person' : newTargetKind === 'room' ? 'Room' : newTargetKind === 'group' ? 'Group' : 'Organization' }}</FieldLabel>
                     <Select v-model="newTargetId" :disabled="availableTargets.length === 0" @update:model-value="clearFeedback">
                       <SelectTrigger id="ext-mapping-target" class="w-full">
                         <SelectValue :placeholder="availableTargets.length === 0 ? 'None available' : 'Select target'" />
@@ -501,14 +536,24 @@ function submit() {
                 </div>
 
                 <div class="flex flex-wrap items-center justify-between gap-3">
-                  <label class="flex items-center gap-2 text-sm cursor-pointer">
-                    <Checkbox
-                      id="ext-mapping-readonly"
-                      :model-value="newReadOnly"
-                      @update:model-value="(v) => { newReadOnly = v === true }"
-                    />
-                    <span>Read-only legacy bank</span>
-                  </label>
+                  <div class="flex flex-wrap items-center gap-4">
+                    <label class="flex items-center gap-2 text-sm cursor-pointer">
+                      <Checkbox
+                        id="ext-mapping-readonly"
+                        :model-value="newReadOnly"
+                        @update:model-value="(v) => { newReadOnly = v === true }"
+                      />
+                      <span>Read-only legacy bank</span>
+                    </label>
+                    <label v-if="!newReadOnly" class="flex items-center gap-2 text-sm cursor-pointer">
+                      <Checkbox
+                        id="ext-mapping-exclude-private"
+                        :model-value="newExcludePrivateWrites"
+                        @update:model-value="(v) => { newExcludePrivateWrites = v === true }"
+                      />
+                      <span>Exclude private chat writes</span>
+                    </label>
+                  </div>
 
                   <Button
                     type="button"
@@ -546,8 +591,8 @@ function submit() {
                 >
                   <div class="min-w-0 space-y-0.5">
                     <div class="font-medium">
-                      {{ b.targetKind === 'private' ? 'Private' : 'Room' }}: {{ b.targetName }}
-                      <span v-if="b.agentName" class="text-muted-foreground"> · {{ b.agentName }}</span>
+                      {{ b.targetKind === 'private' ? 'Private' : b.targetKind === 'agent' ? 'Agent' : 'Room' }}: {{ b.targetName }}
+                      <span v-if="b.agentName && b.targetKind !== 'agent'" class="text-muted-foreground"> · {{ b.agentName }}</span>
                     </div>
                     <div class="truncate font-mono text-muted-foreground">{{ b.bankId }}</div>
                   </div>

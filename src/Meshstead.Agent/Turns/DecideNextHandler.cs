@@ -404,9 +404,9 @@ public static class DecideNextHandler
                 // Refresh org membership after awaiting the embedder so room removals during that wait are respected.
                 var recallOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
                 // Notes too, with the same refreshed snapshot: another room's are read only while its people still include this one's.
-                memories = await MemoryStore.ForPromptAsync(q, ctx, recallOrg, timeout.Token);
+                memories = await MemoryStore.ForPromptAsync(q, ctx, recallOrg, timeout.Token, agent);
                 var learnedStore = new LearnedStore(q, reader, snapshots, clock);
-                var recalled = await learnedStore.RecallAsync(ctx, recallOrg, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true);
+                var recalled = await learnedStore.RecallAsync(ctx, recallOrg, recallQuery, qVector, qKey, timeout.Token, includeCards: true, matchAnyTerm: true, agent: agent);
                 (learnedLines, _) = LearnedStore.SelectLearnedForPrompt(recalled.Memories, PromptBuilder.OneLine);
                 (cardEntries, _) = LearnedStore.SelectCardsForPrompt(
                     recalled.Cards, ctx, p => names.TryGetValue(p, out var n) ? n : "Someone", PromptBuilder.OneLine);
@@ -415,7 +415,8 @@ public static class DecideNextHandler
                     && !string.IsNullOrWhiteSpace(recallQuery)
                     && !trigger.OffRecord
                     && !chatOffRecord
-                    && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), recallOrg))
+                    && (VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), recallOrg)
+                        || AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, recallOrg)))
                 {
                     var scrubbedQuery = await MemoryQueryScrubber.ScrubAsync(recallQuery, secrets, timeout.Token);
                     if (scrubbedQuery is not null)
@@ -428,7 +429,10 @@ public static class DecideNextHandler
                                 PersonId: ctx.Speaker.Value,
                                 RoomId: ctx.Room.Value,
                                 AgentId: ctx.Agent.Value,
-                                IsPrivateChat: JobTools.InPrivateChat(ctx)),
+                                IsPrivateChat: JobTools.InPrivateChat(ctx),
+                                SharedAgentMemory: agent.MemoryScope == AgentMemoryScope.Shared,
+                                ExcludePrivateWritesFromShared: agent.ExcludePrivateChatsFromSharedMemory,
+                                AudienceGroupIds: ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, recallOrg)),
                             timeout.Token);
                         if (ext is { Configured: true, Succeeded: true })
                         {
@@ -445,11 +449,16 @@ public static class DecideNextHandler
                                 ? 0
                                 : combined.Sum(l => l.Length) + (combined.Count - 1);
 
-                            foreach (var m in ext.Memories)
+                            var orderedExternal = ext.Memories
+                                .OrderByDescending(m => m.At.HasValue)
+                                .ThenByDescending(m => m.At);
+                            foreach (var m in orderedExternal)
                             {
                                 var body = PromptBuilder.OneLine(m.Text);
                                 if (body.Length == 0 || !seenBodies.Add(body)) continue;
-                                var stamp = (m.At ?? clock.GetUtcNow()).UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+                                var stamp = m.At is { } at
+                                    ? at.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)
+                                    : "undated";
                                 var line = $"- [{stamp}] {body}";
                                 var addedChars = (combined.Count > 0 ? 1 : 0) + line.Length;
                                 if (chars + addedChars > LearnedStore.MaxLearnedChars) break;
@@ -527,7 +536,7 @@ public static class DecideNextHandler
                         trigger.Id, loaded.OnTrigger),
                     // An optional turn that is offered a tool that changes things is told to change nothing unless the message is its own.
                     mayChange: optional && offered.Any(t => t.Effect != ToolEffect.Read),
-                    skills: skills?.Lines, memories: [.. memories.Select(m => m.Text)],
+                    skills: skills?.Lines, memories: [.. memories.Select(m => $"[{m.At.UtcDateTime.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}] {m.Text}")],
                     learned: learnedLines, cards: cardEntries, reasoningSource: reasoningSource, secrets: secretLines,
                     scratchpadNotes: scratchpadNotes, deferredMcpNote: deferredMcpNote, doomLoopNote: doomNudge,
                     workspaceInstructions: discoveredInstructions, invokedSkill: invokedSkill, attachments: promptAttachments,

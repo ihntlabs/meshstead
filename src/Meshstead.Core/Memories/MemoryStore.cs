@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -51,8 +52,8 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     /// <summary><paramref name="text"/> as it is kept: one line, trimmed.</summary>
     public static string Line(string text) => Spaces().Replace(text, " ").Trim();
 
-    /// <summary>Saves <paramref name="text"/> in the turn's scope.</summary>
-    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct)
+    /// <summary>Saves <paramref name="text"/> in the turn's scope (or the agent's shared scope when enabled).</summary>
+    public async Task<MemorySave> SaveAsync(TurnContext ctx, string text, DateTimeOffset now, CancellationToken ct, AgentDefinition? agent = null)
     {
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(ctx.Thread.Value, ct);
         if (stream.Aggregate is not { Closed: false } thread) return MemorySave.NotHere;
@@ -61,13 +62,17 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
         if (await session.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
             && await session.LoadAsync<MessageRecord>(turn.TriggerMessageId, ct) is { OffRecord: true })
             return MemorySave.OffRecord;
-        var scope = ScopeOf(ctx);
+        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, JobTools.InPrivateChat(ctx));
+        var scope = writeShared ? Scope.Agent(ctx.Agent) : ScopeOf(ctx);
         var line = Line(text);
         var org = await snapshots.GetAsync(ctx.Org, ct);
         // Fail closed: a room that is gone, or that the speaker left since the call was made, keeps nothing.
-        if (!VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org)) return MemorySave.NotHere;
+        var usable = writeShared
+            ? AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
+            : VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(scope), org);
+        if (!usable) return MemorySave.NotHere;
         // Only this chat's own scope: a matching note from another room must not stand in for saving here.
-        if ((await UsableAsync(session, ctx, org, ct)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
+        if ((await UsableAsync(session, ctx, org, ct, agent)).Any(m => m.Scope == scope.ToString() && string.Equals(m.Text, line, StringComparison.OrdinalIgnoreCase))) return MemorySave.Same;
         var key = scope.ToString();
         if (await session.Query<Memory>().CountAsync(m => m.OrgId == ctx.Org.Value && m.Scope == key, ct) >= MaxPerScope) return MemorySave.Full;
         session.Insert(new Memory
@@ -80,21 +85,21 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>The turn's memories that hold every word of <paramref name="query"/> (any case), newest first; all of them for no words.</summary>
-    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, CancellationToken ct) =>
-        await SearchAsync(ctx, query, await snapshots.GetAsync(ctx.Org, ct), ct);
+    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, CancellationToken ct, AgentDefinition? agent = null) =>
+        await SearchAsync(ctx, query, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
 
     /// <summary>The same, against <paramref name="org"/>, so a caller reading learned memories too uses one snapshot for both.</summary>
-    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, OrgSnapshot org, CancellationToken ct)
+    public async Task<IReadOnlyList<Memory>> SearchAsync(TurnContext ctx, string query, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)
     {
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        var usable = await UsableAsync(session, ctx, org, ct);
+        var usable = await UsableAsync(session, ctx, org, ct, agent);
         return [.. usable.Where(m => words.All(w => m.Text.Contains(w, StringComparison.OrdinalIgnoreCase))).Take(MaxFound)];
     }
 
     /// <summary>Deletes one of the turn's memories; false when it has none of that id.</summary>
-    public async Task<bool> ForgetAsync(TurnContext ctx, Guid id, CancellationToken ct)
+    public async Task<bool> ForgetAsync(TurnContext ctx, Guid id, CancellationToken ct, AgentDefinition? agent = null)
     {
-        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct);
+        var usable = await UsableAsync(session, ctx, await snapshots.GetAsync(ctx.Org, ct), ct, agent);
         if (usable.FirstOrDefault(m => m.Id == id) is not { } memory) return false;
         session.Delete(memory);
         await session.SaveChangesAsync(ct);
@@ -102,11 +107,11 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>What a turn's prompt shows: the newest, within <see cref="MaxInPrompt"/> and <see cref="MaxPromptChars"/>.</summary>
-    public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
+    public static async Task<IReadOnlyList<Memory>> ForPromptAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)
     {
         var shown = new List<Memory>();
         var chars = 0;
-        foreach (var memory in (await UsableAsync(query, ctx, org, ct)).Take(MaxInPrompt))
+        foreach (var memory in (await UsableAsync(query, ctx, org, ct, agent)).Take(MaxInPrompt))
         {
             if ((chars += memory.Text.Length) > MaxPromptChars) break;
             shown.Add(memory);
@@ -139,7 +144,22 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     {
         var snapshot = await snapshots.GetAsync(org, ct);
         var rows = await session.Query<Memory>().Where(m => m.OrgId == org.Value && m.ThreadId == threadId).OrderByDescending(m => m.At).Take(max).ToListAsync(ct);
-        return [.. rows.Where(m => VisibilityPolicy.CanSee(person, VisibilityOf(m), snapshot))];
+        var agentIds = rows
+            .Select(m => Scope.TryParse(m.Scope, out var s) && s.Kind == ScopeKind.Agent ? s.Id : null)
+            .Where(id => id is not null)
+            .Cast<string>()
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        Dictionary<string, AgentDefinition> sharedAgents = agentIds.Length == 0
+            ? []
+            : (await session.LoadManyAsync<AgentDefinition>(ct, agentIds)).Where(a => a.OrgId == org.Value).ToDictionary(a => a.Id, StringComparer.Ordinal);
+        return [.. rows.Where(m =>
+        {
+            var vis = VisibilityOf(m);
+            if (vis.Scope.Kind == ScopeKind.Agent)
+                return sharedAgents.TryGetValue(vis.Scope.Id, out var a) && AgentMemoryAccess.CanAccess(person, a, snapshot);
+            return VisibilityPolicy.CanSee(person, vis, snapshot);
+        })];
     }
 
     /// <summary>One page of <paramref name="person"/>'s own notes, newest first, filtered and admitted as the list is.</summary>
@@ -166,15 +186,23 @@ public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSo
     }
 
     /// <summary>The turn's notes, newest first.</summary>
-    private static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct)
+    public static async Task<IReadOnlyList<Memory>> UsableAsync(IQuerySession query, TurnContext ctx, OrgSnapshot org, CancellationToken ct, AgentDefinition? agent = null)
     {
         var scope = ScopeOf(ctx);
         var key = scope.ToString();
         // A shared room also reads the rooms whose people include all of its own (LearnedStore.HomesFor); a private chat, its one scope.
-        string[] homes = JobTools.InPrivateChat(ctx) ? [key] : [.. LearnedStore.HomesFor(ctx, org)];
+        var homesList = JobTools.InPrivateChat(ctx) ? new List<string> { key } : [.. LearnedStore.HomesFor(ctx, org)];
+        var sharedAgentKey = agent is not null && AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org)
+            ? Scope.Agent(ctx.Agent).ToString()
+            : null;
+        if (sharedAgentKey is not null && !homesList.Contains(sharedAgentKey, StringComparer.Ordinal))
+            homesList.Add(sharedAgentKey);
+        string[] homes = [.. homesList];
         var all = await query.Query<Memory>().Where(m => m.OrgId == ctx.Org.Value && m.Scope.IsOneOf(homes)).OrderByDescending(m => m.At).ToListAsync(ct);
-        return [.. all.Where(m => (m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
-            && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org))];
+        return [.. all.Where(m =>
+            (sharedAgentKey is not null && m.Scope == sharedAgentKey)
+            || ((m.Scope == key ? IsAgents(m, scope, ctx.Agent) : m.Agent == ctx.Agent.Value)
+                && VisibilityPolicy.UsableFor(ctx.Audience, VisibilityOf(m), org)))];
     }
 
     private static bool IsAgents(Memory memory, Scope scope, AgentId agent) =>

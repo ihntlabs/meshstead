@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text.Json;
 using Marten;
+using Meshstead.Agents;
 using Meshstead.Jobs;
 using Meshstead.Memories;
 using Meshstead.Orgs;
@@ -55,10 +57,14 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
 
     public async Task<ToolResult> InvokeAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
     {
-        var home = MemoryToolset.Home(ctx);
+        await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
+        var agent = await q.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
+        var isPrivate = JobTools.InPrivateChat(ctx);
+        var writeShared = AgentMemoryAccess.ShouldWriteShared(agent, isPrivate);
+        var home = writeShared ? Visibility.Of(Scope.Agent(ctx.Agent)) : MemoryToolset.Home(ctx);
         var text = MemoryToolset.Text(call, "text")!;
         var now = clock.GetUtcNow();
-        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, text, now, ct);
+        var saved = await MemoryToolset.Store(services).SaveAsync(ctx, text, now, ct, agent);
         // The chat's line for it: after the save has committed, so a page that re-reads finds it.
         if (saved == MemorySave.Saved)
         {
@@ -68,16 +74,23 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
             var scrubbed = await MemoryQueryScrubber.ScrubAsync(line, services.GetServices<IKnownSecrets>(), ct);
             if (scrubbed is not null)
             {
+                var org = await services.GetRequiredService<IOrgSnapshotSource>().GetAsync(ctx.Org, ct);
+                var scopeKey = writeShared
+                    ? ExternalMemoryScopeKey.ForAgent(ctx.Org.Value, ctx.Agent.Value)
+                    : ExternalMemoryScopeKey.ForTurn(ctx);
                 await bus.PublishAsync(new SyncExternalMemory(
                     ctx.Org.Value,
-                    ExternalMemoryScopeKey.ForTurn(ctx),
+                    scopeKey,
                     scrubbed,
                     ctx.Agent.Value,
                     ctx.Thread.Value,
                     now,
                     PersonId: ctx.Speaker.Value,
                     RoomId: ctx.Room.Value,
-                    IsPrivateChat: JobTools.InPrivateChat(ctx)));
+                    IsPrivateChat: isPrivate,
+                    SharedAgentMemory: agent?.MemoryScope == AgentMemoryScope.Shared,
+                    ExcludePrivateWritesFromShared: agent?.ExcludePrivateChatsFromSharedMemory == true,
+                    AudienceGroupIds: [.. ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)]));
             }
         }
         return saved switch
@@ -116,9 +129,10 @@ public sealed class MemorySearchTool : ITool
         float[]? qVector = null;
         string? qKey = null;
         var offRecord = false;
+        await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
+        var agent = await q.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
         if (!string.IsNullOrWhiteSpace(query))
         {
-            await using var q = services.GetRequiredService<IDocumentStore>().QuerySession();
             var thread = await q.LoadAsync<ConversationThread>(ctx.Thread.Value, ct);
             offRecord = thread?.OffRecord == true
                 || (await q.LoadAsync<TurnRecord>(ctx.Turn.Value, ct) is { } turn
@@ -137,7 +151,8 @@ public sealed class MemorySearchTool : ITool
         ExternalMemoryRecallResult? external = null;
         if (!offRecord
             && !string.IsNullOrWhiteSpace(query)
-            && VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), org)
+            && (VisibilityPolicy.UsableFor(ctx.Audience, Visibility.Of(MemoryStore.ScopeOf(ctx)), org)
+                || AgentMemoryAccess.UsableForAudience(ctx.Audience, agent, org))
             && services.GetService<IExternalMemoryProvider>() is { } externalProvider)
         {
             var scrubbedQuery = await MemoryQueryScrubber.ScrubAsync(query, services.GetServices<IKnownSecrets>(), ct);
@@ -151,7 +166,10 @@ public sealed class MemorySearchTool : ITool
                         PersonId: ctx.Speaker.Value,
                         RoomId: ctx.Room.Value,
                         AgentId: ctx.Agent.Value,
-                        IsPrivateChat: JobTools.InPrivateChat(ctx)),
+                        IsPrivateChat: JobTools.InPrivateChat(ctx),
+                        SharedAgentMemory: agent?.MemoryScope == AgentMemoryScope.Shared,
+                        ExcludePrivateWritesFromShared: agent?.ExcludePrivateChatsFromSharedMemory == true,
+                        AudienceGroupIds: ExternalMemoryBankResolver.CommonGroupIds(ctx.Audience, org)),
                     ct);
             }
         }
@@ -161,20 +179,20 @@ public sealed class MemorySearchTool : ITool
         {
             if (external.Memories.Count == 0) return ToolResult.Ok("Nothing remembered about that.", home);
             var extLines = external.Memories.Select(m =>
-                $"{m.ExternalId ?? "ext"}  {(m.At ?? DateTimeOffset.UtcNow):yyyy-MM-dd}  {m.Text}");
+                $"{m.ExternalId ?? "ext"}  {(m.At?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "undated")}  {m.Text}");
             return ToolResult.Ok(string.Join("\n", extLines), home);
         }
 
-        var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false);
+        var learned = await services.GetRequiredService<LearnedStore>().RecallAsync(ctx, org, query, qVector, qKey, ct, includeCards: false, agent: agent);
         // Notes after the wait too, as recall reads them, so both follow the same membership.
-        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct);
+        var notes = await MemoryToolset.Store(services).SearchAsync(ctx, query, org, ct, agent);
 
         var lines = notes.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}")
             .Concat(learned.Memories.Select(m => $"{m.Id}  {m.At:yyyy-MM-dd}  {m.Text}"));
         if (external is { Configured: true, Succeeded: true, Memories.Count: > 0 })
         {
             lines = lines.Concat(external.Memories.Select(m =>
-                $"{m.ExternalId ?? "ext"}  {(m.At ?? DateTimeOffset.UtcNow):yyyy-MM-dd}  {m.Text}"));
+                $"{m.ExternalId ?? "ext"}  {(m.At?.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "undated")}  {m.Text}"));
         }
 
         var materialized = lines.ToList();
@@ -201,16 +219,17 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
         if (!Guid.TryParse(MemoryToolset.Text(call, "id"), out var id))
             return ToolResult.Fail("There is no memory with that id here.", home);
 
-        if (await MemoryToolset.Store(services).ForgetAsync(ctx, id, ct))
+        var store = services.GetRequiredService<IDocumentStore>();
+        await using var session = store.LightweightSession();
+        var agent = await session.LoadAsync<AgentDefinition>(ctx.Agent.Value, ct);
+        if (await MemoryToolset.Store(services).ForgetAsync(ctx, id, ct, agent))
             return ToolResult.Ok("Forgotten.", home);
 
-        var store = services.GetRequiredService<IDocumentStore>();
         var snapshots = services.GetRequiredService<IOrgSnapshotSource>();
         var reader = services.GetRequiredService<IConversationReader>();
-        await using var session = store.LightweightSession();
         var learned = new LearnedStore(session, reader, snapshots, clock);
         var org = await snapshots.GetAsync(ctx.Org, ct);
-        if (await learned.FindUsableForTurnAsync(session, ctx, org, id, ct) is not { } found)
+        if (await learned.FindUsableForTurnAsync(session, ctx, org, id, ct, agent) is not { } found)
             return ToolResult.Fail("There is no memory with that id here.", home);
 
         var stream = await session.Events.FetchForExclusiveWriting<ConversationThread>(found.ThreadId, ct);
@@ -218,7 +237,7 @@ public sealed class MemoryForgetTool(TimeProvider clock) : ITool
             return ToolResult.Fail("There is no memory with that id here.", home);
 
         var freshOrg = await snapshots.GetAsync(ctx.Org, ct);
-        if (await learned.FindUsableForTurnAsync(session, ctx, freshOrg, id, ct) is not { } current)
+        if (await learned.FindUsableForTurnAsync(session, ctx, freshOrg, id, ct, agent) is not { } current)
             return ToolResult.Fail("There is no memory with that id here.", home);
 
         await LearnedStore.ForgetAsync(session, current, clock.GetUtcNow(), ct);

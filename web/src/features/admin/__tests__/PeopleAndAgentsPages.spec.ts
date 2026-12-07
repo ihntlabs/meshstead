@@ -76,6 +76,8 @@ describe('PeoplePage and AgentsPage lifecycle controls', () => {
                 containers: false,
                 skillReview: true,
                 learns: true,
+                memoryScope: 'Shared',
+                excludePrivateChatsFromSharedMemory: true,
                 fallbacks: [],
               },
             ]),
@@ -123,5 +125,7 @@ describe('PeoplePage and AgentsPage lifecycle controls', () => {
 
     expect(wrapper.find('[data-archive-agent]').exists()).toBe(true)
     expect(wrapper.find('[data-archive-agent]').text()).toContain('Archive agent')
+    expect(wrapper.find('[data-memory-scope]').exists()).toBe(true)
+    expect(wrapper.find('[data-exclude-private-shared]').exists()).toBe(true)
   })
 })

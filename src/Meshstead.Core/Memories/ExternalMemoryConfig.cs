@@ -66,7 +66,7 @@ public sealed class ExternalMemoryBankMapping
 
     public string Id { get; set; } = "";
 
-    /// <summary><c>"private"</c> or <c>"room"</c>.</summary>
+    /// <summary><c>"private"</c>, <c>"room"</c>, <c>"org"</c>, or <c>"group"</c>.</summary>
     public string TargetKind { get; set; } = "";
 
     public Guid TargetId { get; set; }
@@ -77,4 +77,7 @@ public sealed class ExternalMemoryBankMapping
     public string BankId { get; set; } = "";
 
     public bool ReadOnly { get; set; } = true;
+
+    /// <summary>When true, private 1:1 chats never write to this mapped bank even if <see cref="ReadOnly"/> is false.</summary>
+    public bool ExcludePrivateWrites { get; set; }
 }

@@ -68,6 +68,24 @@ const roomAgents = computed(() => {
   }))
 })
 
+const sharedMemoryAgents = computed(() => {
+  const room = chat.currentRoom
+  if (!room) return []
+  return room.agents
+    .map((id) => chat.agents.find((a) => a.id === id))
+    .filter((a): a is NonNullable<typeof a> => a?.memoryScope === 'Shared')
+})
+
+const sharedMemoryTooltip = computed(() => {
+  if (!sharedMemoryAgents.value.length) return ''
+  const names = sharedMemoryAgents.value.map((a) => a.displayName).join(', ')
+  const allExcludePrivate = sharedMemoryAgents.value.every((a) => a.excludePrivateChatsFromSharedMemory)
+  if (chat.currentRoom?.kind === 'Private' && allExcludePrivate) {
+    return `${names} can read shared memory here, but private chats are not written to shared memory.`
+  }
+  return `${names} ${sharedMemoryAgents.value.length === 1 ? 'shares' : 'share'} memory across everyone who can use ${sharedMemoryAgents.value.length === 1 ? 'it' : 'them'}.`
+})
+
 const defaultScreenAgent = computed(() => screenPreferredAgent.value ?? roomAgents.value[0]?.id ?? null)
 
 function toggleFilesPanel() {
@@ -412,6 +430,14 @@ const subtitle = computed(() => {
             <h2 class="truncate font-serif text-lg leading-tight font-semibold tracking-[-0.01em]">{{ title }}</h2>
             <p v-if="subtitle" class="truncate text-sm text-muted-foreground" aria-live="polite">{{ subtitle }}</p>
           </div>
+          <span
+            v-if="sharedMemoryAgents.length"
+            data-shared-memory-pill
+            :title="sharedMemoryTooltip"
+            class="inline-flex shrink-0 items-center gap-1 rounded-full border border-border/70 bg-muted/60 px-2.5 py-0.5 text-xs font-medium text-muted-foreground"
+          >
+            Shared memory
+          </span>
           <Button
             v-if="!wide && isSharedRoom"
             variant="ghost"

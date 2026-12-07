@@ -3,7 +3,7 @@ import type { JobOutcome } from '@/features/settings/jobWords'
 import type { AgentSummary, PersonSummary, Room } from '@/features/chat/types'
 
 export type Role = PersonSummary['role']
-export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[] }
+export type AgentInput = { displayName: string; role: string; soul: string; provider: string; model: string; tools: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow: number | null; commandSeconds: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[]; knowledgeCollectionIds?: string[]; memoryScope?: 'Conversation' | 'Shared'; excludePrivateChatsFromSharedMemory?: boolean }
 export type ToolInfo = { name: string; description: string; effect: 'Read' | 'Write' | 'Destructive'; note: string | null; group?: string; automatic?: boolean }
 
 export const listPeople = () => api<PersonSummary[]>('/api/people')
@@ -203,11 +203,12 @@ export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Honcho' | 'Gene
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
 export type ExternalMemoryBankMapping = {
   id: string
-  targetKind: 'private' | 'room'
+  targetKind: 'private' | 'room' | 'org' | 'group'
   targetId: string
   agentId: string | null
   bankId: string
   readOnly: boolean
+  excludePrivateWrites?: boolean
 }
 export type ExternalMemoryProviderView = {
   providerKind: ExternalMemoryProviderKind
@@ -220,9 +221,10 @@ export type ExternalMemoryProviderView = {
   updatedAt: string | null
   isolatePrivateByAgent?: boolean
   bankMappings?: ExternalMemoryBankMapping[]
+  orgId?: string | null
 }
 export type ComputedExternalBankView = {
-  targetKind: 'private' | 'room'
+  targetKind: 'private' | 'room' | 'agent'
   targetId: string
   targetName: string
   agentId: string | null
@@ -251,6 +253,7 @@ export const saveExternalMemoryProvider = (input: {
   timeoutSeconds: number
   isolatePrivateByAgent?: boolean
   bankMappings?: ExternalMemoryBankMapping[]
+  orgId?: string | null
 }) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
 export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
 export const testExternalMemoryProvider = (input?: {

@@ -109,6 +109,17 @@ public static class GetMemoryProviderBanksEndpoint
                 ExternalMemoryScopeKey.ForRoom(caller.OrgId, room.Id, prefix)));
         }
 
+        foreach (var agent in loaded.Agents.Where(a => a.MemoryScope == AgentMemoryScope.Shared))
+        {
+            computed.Add(new ComputedExternalBankView(
+                "agent",
+                caller.OrgId,
+                agent.DisplayName,
+                agent.Id,
+                agent.DisplayName,
+                ExternalMemoryScopeKey.ForAgent(caller.OrgId, agent.Id, prefix)));
+        }
+
         var mappings = config?.BankMappings.Select(GetMemoryProviderEndpoint.ToView).ToList() ?? [];
         return new ExternalMemoryBanksView(isolate, computed, mappings);
     }

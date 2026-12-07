@@ -96,6 +96,15 @@ public sealed class AdminManageAgentTool : ITool
               "type": "array",
               "items": { "type": "string" },
               "description": "Knowledge collection slugs or GUIDs this agent can access (empty = all readable collections in the turn)."
+            },
+            "memory_scope": {
+              "type": "string",
+              "enum": ["conversation", "shared"],
+              "description": "Whether memories are isolated per conversation or shared across everyone who can use this agent."
+            },
+            "exclude_private_chats_from_shared_memory": {
+              "type": "boolean",
+              "description": "When memory_scope is 'shared', keeps private 1:1 chats from writing into the agent's shared memory."
             }
           }
         }
@@ -125,6 +134,8 @@ public sealed class AdminManageAgentTool : ITool
         List<Guid> GroupIds,
         List<Guid> KnowledgeCollectionIds,
         List<string> KnowledgeCollectionSlugs,
+        AgentMemoryScope MemoryScope,
+        bool ExcludePrivateChatsFromSharedMemory,
         AgentDefinition? Existing);
 
     public async Task<ApprovalNeed?> ApprovalNeededAsync(ToolCall call, TurnContext ctx, IServiceProvider services, CancellationToken ct)
@@ -169,6 +180,8 @@ public sealed class AdminManageAgentTool : ITool
                 Fallbacks = p.Fallbacks,
                 GroupIds = p.GroupIds,
                 KnowledgeCollectionIds = p.KnowledgeCollectionIds,
+                MemoryScope = p.MemoryScope,
+                ExcludePrivateChatsFromSharedMemory = p.ExcludePrivateChatsFromSharedMemory,
             };
             session.Insert(agent);
         }
@@ -187,6 +200,8 @@ public sealed class AdminManageAgentTool : ITool
             agent.Fallbacks = p.Fallbacks;
             agent.GroupIds = p.GroupIds;
             agent.KnowledgeCollectionIds = p.KnowledgeCollectionIds;
+            agent.MemoryScope = p.MemoryScope;
+            agent.ExcludePrivateChatsFromSharedMemory = p.ExcludePrivateChatsFromSharedMemory;
             session.Store(agent);
         }
 
@@ -214,6 +229,8 @@ public sealed class AdminManageAgentTool : ITool
             fallbacks = agent.Fallbacks.Select(f => new { provider = f.Provider, model = f.Model }).ToList(),
             group_ids = agent.GroupIds,
             knowledge_collections = agent.KnowledgeCollectionIds,
+            memory_scope = agent.MemoryScope.ToString(),
+            exclude_private_chats_from_shared_memory = agent.ExcludePrivateChatsFromSharedMemory,
         };
         return ToolResult.Ok(JsonSerializer.Serialize(result, JsonOptions), vis);
     }
@@ -290,6 +307,26 @@ public sealed class AdminManageAgentTool : ITool
         if (!TryReadKnowledgeCollections(root, out var hasKnowledgeCollections, out var rawKnowledgeCollections, out var kcErr))
             return (null, kcErr);
 
+        var memoryScope = existing?.MemoryScope ?? AgentMemoryScope.Conversation;
+        if (root.TryGetProperty("memory_scope", out var msProp) && msProp.ValueKind != JsonValueKind.Null)
+        {
+            if (msProp.ValueKind != JsonValueKind.String
+                || !Enum.TryParse<AgentMemoryScope>(msProp.GetString(), ignoreCase: true, out var parsedScope)
+                || !Enum.IsDefined(parsedScope))
+            {
+                return (null, "Parameter \"memory_scope\" must be \"conversation\" or \"shared\".");
+            }
+            memoryScope = parsedScope;
+        }
+
+        var excludePrivateChats = existing?.ExcludePrivateChatsFromSharedMemory ?? false;
+        if (root.TryGetProperty("exclude_private_chats_from_shared_memory", out var epProp) && epProp.ValueKind != JsonValueKind.Null)
+        {
+            if (epProp.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                return (null, "Parameter \"exclude_private_chats_from_shared_memory\" must be a boolean.");
+            excludePrivateChats = epProp.GetBoolean();
+        }
+
         var providers = services.GetRequiredService<IAgentProviderCatalog>();
         var catalog = services.GetRequiredService<IToolCatalog>();
         var mcpServers = services.GetRequiredService<McpServerStore>();
@@ -363,6 +400,8 @@ public sealed class AdminManageAgentTool : ITool
             normalizedGroups,
             knowledgeCollectionIds,
             knowledgeCollectionSlugs,
+            memoryScope,
+            excludePrivateChats,
             existing), null);
     }
 
@@ -378,6 +417,8 @@ public sealed class AdminManageAgentTool : ITool
             sb.Append($"\nGroups: {string.Join(", ", plan.GroupIds)}");
         if (plan.KnowledgeCollectionSlugs.Count > 0)
             sb.Append($"\nKnowledge collections: {string.Join(", ", plan.KnowledgeCollectionSlugs)}");
+        if (plan.MemoryScope == AgentMemoryScope.Shared)
+            sb.Append($"\nMemory scope: Shared{(plan.ExcludePrivateChatsFromSharedMemory ? " (excluding private chat writes)" : "")}");
         if (plan.Fallbacks.Count > 0)
             sb.Append($"\nFallbacks: {string.Join(", ", plan.Fallbacks.Select(f => $"{f.Provider}/{f.Model}"))}");
         if (plan.IsCreate && !string.IsNullOrEmpty(plan.Soul))

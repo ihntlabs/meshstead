@@ -16,7 +16,8 @@ namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
     List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null,
-    List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null);
+    List<Guid>? GroupIds = null, List<Guid>? KnowledgeCollectionIds = null,
+    AgentMemoryScope? MemoryScope = null, bool? ExcludePrivateChatsFromSharedMemory = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -40,6 +41,8 @@ public static class CreateAgentEndpoint
             return wrongBackup;
         if (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
             return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
+        if (cmd.MemoryScope is { } ms && !Enum.IsDefined(ms))
+            return new ProblemDetails { Status = 400, Title = "MemoryScope must be Conversation or Shared." };
         if (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, caller.OrgId, groupIds, ct) is { } groupProblem)
             return new ProblemDetails { Status = 400, Title = groupProblem };
         if (cmd.KnowledgeCollectionIds is { Count: > 0 } kcIds)
@@ -75,5 +78,7 @@ public static class CreateAgentEndpoint
             Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks),
             GroupIds = (cmd.GroupIds ?? []).Distinct().ToList(),
             KnowledgeCollectionIds = (cmd.KnowledgeCollectionIds ?? []).Distinct().ToList(),
+            MemoryScope = cmd.MemoryScope ?? AgentMemoryScope.Conversation,
+            ExcludePrivateChatsFromSharedMemory = cmd.ExcludePrivateChatsFromSharedMemory ?? false,
         }));
 }

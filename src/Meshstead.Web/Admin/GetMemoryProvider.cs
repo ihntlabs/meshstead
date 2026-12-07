@@ -14,7 +14,8 @@ public sealed record ExternalMemoryBankMappingView(
     Guid TargetId,
     string? AgentId,
     string BankId,
-    bool ReadOnly);
+    bool ReadOnly,
+    bool ExcludePrivateWrites = false);
 
 /// <summary>
 /// Admin view of the org's external memory provider configuration. Never returns the raw or encrypted API key.
@@ -29,7 +30,8 @@ public sealed record ExternalMemoryProviderView(
     int TimeoutSeconds,
     DateTimeOffset? UpdatedAt,
     bool IsolatePrivateByAgent = false,
-    IReadOnlyList<ExternalMemoryBankMappingView>? BankMappings = null);
+    IReadOnlyList<ExternalMemoryBankMappingView>? BankMappings = null,
+    Guid? OrgId = null);
 
 public static class GetMemoryProviderEndpoint
 {
@@ -39,7 +41,7 @@ public static class GetMemoryProviderEndpoint
     [Authorize(Policy = Policies.Admin)]
     [NonTransactional]
     [WolverineGet("/api/admin/memory-provider")]
-    public static ExternalMemoryProviderView Get([NotBody] ExternalMemoryConfig? config) =>
+    public static ExternalMemoryProviderView Get([NotBody] ExternalMemoryConfig? config, [NotBody] Person caller) =>
         config is null
             ? new ExternalMemoryProviderView(
                 nameof(ExternalMemoryProviderKind.None),
@@ -51,7 +53,8 @@ public static class GetMemoryProviderEndpoint
                 ExternalMemoryConfig.DefaultTimeoutSeconds,
                 null,
                 false,
-                [])
+                [],
+                caller.OrgId)
             : new ExternalMemoryProviderView(
                 config.ProviderKind.ToString(),
                 config.BaseUrl,
@@ -62,8 +65,9 @@ public static class GetMemoryProviderEndpoint
                 config.TimeoutSeconds,
                 config.UpdatedAt,
                 config.IsolatePrivateByAgent,
-                config.BankMappings.Select(ToView).ToList());
+                config.BankMappings.Select(ToView).ToList(),
+                caller.OrgId);
 
     internal static ExternalMemoryBankMappingView ToView(ExternalMemoryBankMapping m) =>
-        new(m.Id, m.TargetKind, m.TargetId, m.AgentId, m.BankId, m.ReadOnly);
+        new(m.Id, m.TargetKind, m.TargetId, m.AgentId, m.BankId, m.ReadOnly, m.ExcludePrivateWrites);
 }

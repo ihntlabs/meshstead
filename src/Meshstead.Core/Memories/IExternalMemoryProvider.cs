@@ -56,7 +56,10 @@ public sealed record ExternalMemoryRecallRequest(
     Guid? PersonId = null,
     Guid? RoomId = null,
     string? AgentId = null,
-    bool? IsPrivateChat = null);
+    bool? IsPrivateChat = null,
+    bool SharedAgentMemory = false,
+    bool ExcludePrivateWritesFromShared = false,
+    IReadOnlySet<Guid>? AudienceGroupIds = null);
 
 public sealed record ExternalMemoryEntry(string Text, DateTimeOffset? At = null, string? ExternalId = null);
 
@@ -82,7 +85,10 @@ public sealed record ExternalMemoryRetainRequest(
     DateTimeOffset? At = null,
     Guid? PersonId = null,
     Guid? RoomId = null,
-    bool? IsPrivateChat = null);
+    bool? IsPrivateChat = null,
+    bool SharedAgentMemory = false,
+    bool ExcludePrivateWritesFromShared = false,
+    IReadOnlySet<Guid>? AudienceGroupIds = null);
 
 public sealed record ExternalMemoryHealthResult(bool Configured, bool Reachable, int? StatusCode, long LatencyMs);
 
