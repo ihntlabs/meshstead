@@ -34,6 +34,7 @@ public sealed class KnowledgeSourceConfig
     public string? EncryptedAuthToken { get; set; }
     public string? AuthTokenLast4 { get; set; }
     public string? WebhookSecretHash { get; set; }
+    public string? EncryptedWebhookSecret { get; set; }
     public List<string> IgnoreGlobs { get; set; } = [".obsidian/**", ".trash/**", ".git/**", "node_modules/**"];
     public int SyncIntervalMinutes { get; set; } = 15;
     public string? WritebackSubfolder { get; set; }

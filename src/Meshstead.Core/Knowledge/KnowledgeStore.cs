@@ -116,6 +116,29 @@ public sealed class KnowledgeStore(IQuerySession q)
             .OrderBy(c => c.Name)
             .ToListAsync(ct);
 
+    /// <summary>Loads a collection by id for system workers and webhooks (no org filter).</summary>
+    public async Task<KnowledgeCollection?> GetCollectionByIdForSystemAsync(Guid collectionId, CancellationToken ct) =>
+        await q.LoadAsync<KnowledgeCollection>(collectionId, ct);
+
+    /// <summary>Lists all collections configured for periodic Directory or Git sync that are currently due.</summary>
+    public async Task<IReadOnlyList<KnowledgeCollection>> ListDueSyncCollectionsAsync(DateTimeOffset now, CancellationToken ct)
+    {
+        var all = await q.Query<KnowledgeCollection>()
+            .Where(c => c.Source.Kind != KnowledgeSourceKind.Manual && c.Source.SyncIntervalMinutes > 0)
+            .ToListAsync(ct);
+        return [.. all.Where(c => c.Source.LastSyncedAt is null || c.Source.LastSyncedAt.Value.AddMinutes(c.Source.SyncIntervalMinutes) <= now)];
+    }
+
+    /// <summary>Returns all non-empty encrypted auth tokens across all collections (for <c>IKnownSecrets</c>).</summary>
+    public async Task<IReadOnlyList<string>> ListAllEncryptedAuthTokensAsync(CancellationToken ct)
+    {
+        var tokens = await q.Query<KnowledgeCollection>()
+            .Where(c => c.Source.EncryptedAuthToken != null && c.Source.EncryptedAuthToken != "")
+            .Select(c => c.Source.EncryptedAuthToken!)
+            .ToListAsync(ct);
+        return tokens;
+    }
+
     /// <summary>
     /// Collections usable in <paramref name="ctx"/>. When <paramref name="agentCollectionIds"/> is non-empty,
     /// restricts to those collection ids (still filtered by <see cref="UsableInTurn"/>).
@@ -151,6 +174,12 @@ public sealed class KnowledgeStore(IQuerySession q)
             .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
             .OrderBy(d => d.Path)
             .Take(limit)
+            .ToListAsync(ct);
+
+    /// <summary>Lists all documents in a collection without pagination, for sync delta comparison.</summary>
+    public async Task<IReadOnlyList<KnowledgeDocument>> ListAllDocumentsInCollectionAsync(Guid orgId, Guid collectionId, CancellationToken ct) =>
+        await q.Query<KnowledgeDocument>()
+            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
             .ToListAsync(ct);
 
     public async Task<IReadOnlyList<KnowledgeChunk>> GetChunksForDocumentAsync(Guid orgId, Guid documentId, CancellationToken ct) =>
@@ -285,7 +314,8 @@ public sealed class KnowledgeStore(IQuerySession q)
         KnowledgeDocument document,
         IReadOnlyList<KnowledgeChunkDraft> drafts,
         DateTimeOffset now,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool recomputeStats = true)
     {
         if (document.Id == Guid.Empty)
             document.Id = Guid.NewGuid();
@@ -317,19 +347,49 @@ public sealed class KnowledgeStore(IQuerySession q)
         document.UpdatedAt = now;
         session.Store(document);
 
-        await RecomputeCollectionStatsAsync(session, document.OrgId, document.CollectionId, document, deleted: false, now, ct);
+        if (recomputeStats)
+            await RecomputeCollectionStatsAsync(session, document.OrgId, document.CollectionId, document, deleted: false, now, ct);
         return chunks;
     }
 
-    public async Task<bool> DeleteDocumentAsync(IDocumentSession session, Guid orgId, Guid documentId, DateTimeOffset now, CancellationToken ct)
+    public async Task<bool> DeleteDocumentAsync(IDocumentSession session, Guid orgId, Guid documentId, DateTimeOffset now, CancellationToken ct, bool recomputeStats = true)
     {
         var doc = await GetDocumentAsync(orgId, documentId, ct);
         if (doc is null) return false;
 
         session.DeleteWhere<KnowledgeChunk>(c => c.DocumentId == documentId);
         session.Delete<KnowledgeDocument>(documentId);
-        await RecomputeCollectionStatsAsync(session, orgId, doc.CollectionId, doc, deleted: true, now, ct);
+        if (recomputeStats)
+            await RecomputeCollectionStatsAsync(session, orgId, doc.CollectionId, doc, deleted: true, now, ct);
         return true;
+    }
+
+    /// <summary>
+    /// Reloads <paramref name="collectionId"/>, recomputes its document/chunk/byte totals from persisted documents,
+    /// applies <paramref name="update"/>, and stores the collection once in <paramref name="session"/>.
+    /// </summary>
+    public async Task FinalizeSyncCollectionAsync(
+        IDocumentSession session,
+        Guid orgId,
+        Guid collectionId,
+        DateTimeOffset now,
+        Action<KnowledgeCollection> update,
+        CancellationToken ct)
+    {
+        var col = await session.LoadAsync<KnowledgeCollection>(collectionId, ct);
+        if (col is null || col.OrgId != orgId) return;
+
+        var docs = await q.Query<KnowledgeDocument>()
+            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
+            .Select(d => new { d.ChunkCount, d.ByteCount })
+            .ToListAsync(ct);
+
+        col.DocumentCount = docs.Count;
+        col.ChunkCount = docs.Sum(d => d.ChunkCount);
+        col.TotalBytes = docs.Sum(d => (long)d.ByteCount);
+        col.UpdatedAt = now;
+        update(col);
+        session.Store(col);
     }
 
     public async Task<bool> DeleteCollectionAsync(IDocumentSession session, Guid orgId, Guid collectionId, CancellationToken ct)

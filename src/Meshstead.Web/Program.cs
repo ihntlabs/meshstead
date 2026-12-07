@@ -305,6 +305,15 @@ builder.Services.AddSingleton(sp => new Meshstead.Auth.OidcClient(
     () => sp.GetRequiredService<IHttpClientFactory>().CreateClient(Meshstead.Auth.OidcClient.HttpClientName),
     sp.GetRequiredService<TimeProvider>()));
 builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Auth.OidcKnownSecrets>();
+builder.Services.Configure<Meshstead.Knowledge.KnowledgeSyncOptions>(
+    builder.Configuration.GetSection(Meshstead.Knowledge.KnowledgeSyncOptions.Section));
+builder.Services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.Knowledge.KnowledgeSourceKnownSecrets>();
+builder.Services.AddScoped<Meshstead.Knowledge.IKnowledgeEmbeddingDispatcher, Meshstead.Web.Knowledge.WolverineKnowledgeEmbeddingDispatcher>();
+builder.Services.AddScoped<Meshstead.Knowledge.IKnowledgeGitUrlValidator, Meshstead.Web.Knowledge.KnowledgeGitUrlValidator>();
+builder.Services.AddScoped<Meshstead.Knowledge.DirectoryKnowledgeSyncer>();
+builder.Services.AddScoped<Meshstead.Knowledge.GitKnowledgeSyncer>();
+builder.Services.AddScoped<Meshstead.Knowledge.IKnowledgeWriteback, Meshstead.Knowledge.KnowledgeWritebackService>();
+builder.Services.AddSingleton<Meshstead.Web.Knowledge.KnowledgeSyncCoordinator>();
 var embeddingSettings = new Meshstead.Memories.EmbeddingSettings();
 builder.Configuration.GetSection(Meshstead.Memories.EmbeddingSettings.Section).Bind(embeddingSettings);
 builder.Services.AddSingleton(embeddingSettings);
@@ -709,6 +718,7 @@ builder.Services.CritterStackDefaults(x =>
 builder.Services.AddHostedService<SetupTokenStartup>();
 // Also after Marten: gives rooms from before ownership an owner. Idempotent.
 builder.Services.AddHostedService<RoomUpgradeStartup>();
+builder.Services.AddHostedService<Meshstead.Web.Knowledge.KnowledgeSyncWorker>();
 
 var app = builder.Build();
 
