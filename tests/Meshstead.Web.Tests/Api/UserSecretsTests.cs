@@ -305,13 +305,16 @@ public class UserSecretsTests(MeshsteadFixture f) : IAsyncLifetime
         await using (var scope = f.Host.Services.CreateAsyncScope())
         {
             var store = scope.ServiceProvider.GetRequiredService<UserSecretStore>();
-            var (env, _, sshVars, missing) = await store.ResolveCommandEnvironmentAsync(
+            using var resolved = await store.ResolveCommandSecretsAsync(
                 new OrgId(orgId), new PersonId(fam.Jeff), ["HOMELAB_SSH"], default);
-            missing.ShouldBeNull();
-            sshVars.ShouldBe(["HOMELAB_SSH"]);
-            env["HOMELAB_SSH_USERNAME"].ShouldBe("root");
-            innerLine = env["HOMELAB_SSH"].Split('\n', StringSplitOptions.RemoveEmptyEntries)
-                .First(l => !l.StartsWith("-----", StringComparison.Ordinal) && l.Length >= 16);
+            resolved.MissingName.ShouldBeNull();
+            resolved.BrokeredSshKeys.Count.ShouldBe(1);
+            resolved.BrokeredSshKeys[0].Name.ShouldBe("HOMELAB_SSH");
+            resolved.SshAgentLease.ShouldNotBeNull();
+            resolved.Env["HOMELAB_SSH_USERNAME"].ShouldBe("root");
+            resolved.Env.ContainsKey("HOMELAB_SSH").ShouldBeFalse();
+            innerLine = resolved.RawSecrets
+                .First(l => !l.StartsWith("-----", StringComparison.Ordinal) && l.Length >= 16 && !l.Contains('\n'));
         }
 
         RunRequest? captured = null;
@@ -334,9 +337,14 @@ public class UserSecretsTests(MeshsteadFixture f) : IAsyncLifetime
             .OfType<ToolExecuted>().ShouldHaveSingleItem();
         reply.Outcome.ShouldBe(ToolOutcome.Succeeded);
         captured.ShouldNotBeNull();
+        captured.SecretEnvironment.ShouldNotBeNull();
+        captured.SecretEnvironment.ContainsKey("HOMELAB_SSH").ShouldBeFalse();
+        captured.SecretEnvironment["HOMELAB_SSH_USERNAME"].ShouldBe("root");
         captured.Command.ShouldContain("mktemp -d /tmp/meshstead-ssh.XXXXXX");
         captured.Command.ShouldContain("export HOMELAB_SSH_FILE=");
-        captured.Command.ShouldContain("unset HOMELAB_SSH");
+        captured.Command.ShouldContain("export SSH_AUTH_SOCK=");
+        captured.Command.ShouldContain("ssh-agent-");
+        captured.Command.ShouldContain(".meshstead.internal:22");
         captured.Command.ShouldContain("ssh root@10.0.0.12 uname -a");
         reply.Content.ShouldNotContain(innerLine!);
         reply.Content.ShouldContain("[redacted]");

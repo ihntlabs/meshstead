@@ -48,6 +48,7 @@ public sealed class EgressListener : BackgroundService
     private readonly EgressPeers _peers;
     private readonly EgressDialer _dialer;
     private readonly GitHttpBroker _git;
+    private readonly SshAgentBroker _sshAgent;
     private readonly EgressOptions _options;
     private readonly TimeProvider _time;
     private readonly ILogger<EgressListener> _log;
@@ -62,7 +63,7 @@ public sealed class EgressListener : BackgroundService
     private DateTimeOffset? _unreadableLoggedAt;
 
     public EgressListener(EgressWindows windows, EgressPeers peers, EgressDialer dialer, IOptions<EgressOptions> options, TimeProvider time,
-        ILogger<EgressListener> logger, GitHttpBroker git)
+        ILogger<EgressListener> logger, GitHttpBroker git, SshAgentBroker? sshAgent = null)
     {
         _windows = windows;
         _peers = peers;
@@ -70,6 +71,7 @@ public sealed class EgressListener : BackgroundService
         _time = time;
         _log = logger;
         _git = git;
+        _sshAgent = sshAgent ?? new SshAgentBroker(time);
         _dialer = dialer;
     }
 
@@ -149,6 +151,19 @@ public sealed class EgressListener : BackgroundService
             // deadlock, since the sandbox waits for the answer before forwarding the head), and the broker reads, checks, opens,
             // signs, and relays one smart-HTTP request. The OK means admitted, not validated, signed, or reached. CONNECT and
             // everything else keep the dial/answer/relay path below, byte for byte.
+            if (connection.SshAgentAdmitted)
+            {
+                var openVerdict = connection.Open();
+                if (openVerdict.Refused is not null)
+                {
+                    await AnswerAsync(client, openVerdict, stopping);
+                    return;
+                }
+                await AnswerAsync(client, EgressAnswer.Ok, stopping);
+                await _sshAgent.ServeAsync(client, connection, TimeSpan.FromSeconds(_options.DestinationIdleSeconds), stopping);
+                return;
+            }
+
             if (connection.Git is not null)
             {
                 await AnswerAsync(client, EgressAnswer.Ok, stopping);

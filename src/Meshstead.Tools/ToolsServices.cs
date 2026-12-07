@@ -201,6 +201,7 @@ public static class ToolsServices
             services.AddSingleton<EgressDialer>();
             services.TryAddSingleton<Meshstead.Tools.Git.IApiHopTransport, Meshstead.Tools.Git.EgressHopTransport>();
             services.AddSingleton<Meshstead.Tools.Git.GitHttpBroker>();
+            services.AddSingleton<SshAgentBroker>();
             services.AddSingleton<EgressListener>();
             services.AddHostedService(sp => sp.GetRequiredService<EgressListener>());
         }

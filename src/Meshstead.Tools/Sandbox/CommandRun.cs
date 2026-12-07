@@ -305,21 +305,28 @@ internal static class CommandRun
         var workspace = Workspaces.For(ctx);
         IReadOnlyDictionary<string, string>? secretEnv = null;
         IReadOnlyList<string> rawSecrets = [];
-        IReadOnlyList<string> sshKeyVars = [];
+        IReadOnlyList<string> legacySshKeyVars = [];
+        IReadOnlyList<BrokeredSshKey> brokeredSshKeys = [];
+        SshAgentLease? sshAgentLease = null;
         if (secrets is { Count: > 0 })
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
             if (!own) return await FailAsync(ctx, services, SharedRoomSecretsRefusal, ct);
-            var (resolvedEnv, resolvedRaw, resolvedSshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
-                .ResolveCommandEnvironmentAsync(ctx.Org, ctx.Speaker, secrets, ct);
-            if (missing is not null)
-                return await FailAsync(ctx, services, $"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", ct);
-            secretEnv = resolvedEnv;
-            rawSecrets = resolvedRaw;
-            sshKeyVars = resolvedSshKeyVars;
+            var resolved = await services.GetRequiredService<UserSecretStore>()
+                .ResolveCommandSecretsAsync(ctx.Org, ctx.Speaker, secrets, ct);
+            if (resolved.MissingName is not null)
+            {
+                resolved.Dispose();
+                return await FailAsync(ctx, services, $"Saved secret \"{resolved.MissingName}\" could not be read. Check Settings → Secrets.", ct);
+            }
+            secretEnv = resolved.Env;
+            rawSecrets = resolved.RawSecrets;
+            legacySshKeyVars = resolved.LegacySshKeyEnvVars;
+            brokeredSshKeys = resolved.BrokeredSshKeys;
+            sshAgentLease = resolved.SshAgentLease;
         }
-        var sshConfig = await BuildSshConfigForCommandAsync(ctx, services, secretEnv, sshKeyVars, ct);
-        var effectiveCommand = WrapWithSshKeys(command, sshKeyVars, sshConfig);
+        var sshConfig = await BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
+        var effectiveCommand = WrapWithSshKeys(command, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
 
         var sandbox = services.GetRequiredService<ISandboxClient>();
         var windows = services.GetRequiredService<EgressWindows>();
@@ -337,7 +344,9 @@ internal static class CommandRun
             // broker attaches the credential in core memory. No connection resolves no descriptor and the run is exactly what
             // it always was, so anonymous Git stays available.
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ct);
+            var ownedLease = sshAgentLease;
+            sshAgentLease = null;
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct);
             // Read while the window is open: closing it drops them.
             transports = window.GitTransports;
             answered = await sandbox.RunAsync(workspace.Key,
@@ -351,6 +360,7 @@ internal static class CommandRun
         }
         finally
         {
+            sshAgentLease?.Dispose();
             window?.Dispose();
             // However it ended: a call still counted as under way keeps its turn's files from being measured.
             await Workspaces.NoteCallEndedAsync(ctx, workspace, answered?.Checkpoint, firstChange, services);
@@ -387,15 +397,35 @@ internal static class CommandRun
     /// Builds an ephemeral OpenSSH config for the command when the org has host aliases/SSH users/custom ports
     /// or an injected SSH key has a default username.
     /// </summary>
+    public static Task<string?> BuildSshConfigForCommandAsync(
+        TurnContext ctx,
+        IServiceProvider services,
+        IReadOnlyDictionary<string, string>? secretEnv,
+        IReadOnlyList<string> sshKeyVars,
+        CancellationToken ct) =>
+        BuildSshConfigForCommandAsync(ctx, services, secretEnv, sshKeyVars, brokeredKeys: null, ct);
+
     public static async Task<string?> BuildSshConfigForCommandAsync(
         TurnContext ctx,
         IServiceProvider services,
         IReadOnlyDictionary<string, string>? secretEnv,
         IReadOnlyList<string> sshKeyVars,
+        IReadOnlyList<BrokeredSshKey>? brokeredKeys,
         CancellationToken ct)
     {
         string? defaultKeyUser = null;
-        if (secretEnv is not null && sshKeyVars.Count > 0)
+        if (brokeredKeys is not null)
+        {
+            foreach (var key in brokeredKeys)
+            {
+                if (!string.IsNullOrWhiteSpace(key.Username))
+                {
+                    defaultKeyUser = key.Username;
+                    break;
+                }
+            }
+        }
+        if (defaultKeyUser is null && secretEnv is not null && sshKeyVars.Count > 0)
         {
             foreach (var keyVar in sshKeyVars)
             {
@@ -420,17 +450,45 @@ internal static class CommandRun
     /// raw secret env vars, leaves stdin untouched, and deletes the temporary directory on exit.
     /// </summary>
     public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars) =>
-        WrapWithSshKeys(command, sshKeyEnvVars, sshConfig: null);
+        WrapWithSshKeys(command, sshKeyEnvVars, sshConfig: null, sshAgentHost: null, brokeredKeys: null);
 
     /// <summary>
     /// Overload of <see cref="WrapWithSshKeys(string, IReadOnlyList{string})"/> that also materializes an ephemeral
     /// OpenSSH config (<c>MESHSTEAD_SSH_CONFIG</c>) when <paramref name="sshConfig"/> is provided.
     /// </summary>
-    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars, string? sshConfig)
+    public static string WrapWithSshKeys(string command, IReadOnlyList<string> sshKeyEnvVars, string? sshConfig) =>
+        WrapWithSshKeys(command, sshKeyEnvVars, sshConfig, sshAgentHost: null, brokeredKeys: null);
+
+    /// <summary>
+    /// Full overload supporting out-of-VM <c>SSH_AUTH_SOCK</c> brokering via <c>socat</c> and public-key-only <c>${NAME}_FILE</c> exports.
+    /// </summary>
+    public static string WrapWithSshKeys(
+        string command,
+        IReadOnlyList<string> sshKeyEnvVars,
+        string? sshConfig,
+        string? sshAgentHost,
+        IReadOnlyList<BrokeredSshKey>? brokeredKeys)
     {
-        if (sshKeyEnvVars.Count == 0 && string.IsNullOrEmpty(sshConfig)) return command;
+        var hasBrokered = !string.IsNullOrEmpty(sshAgentHost) || brokeredKeys is { Count: > 0 };
+        if (sshKeyEnvVars.Count == 0 && string.IsNullOrEmpty(sshConfig) && !hasBrokered) return command;
         var sb = new StringBuilder();
-        sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" && trap 'rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM");
+        sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" && trap '[ -n \"${__ms_ssh_agent_pid:-}\" ] && kill \"$__ms_ssh_agent_pid\" 2>/dev/null || true; rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM");
+        if (brokeredKeys is { Count: > 0 })
+        {
+            foreach (var key in brokeredKeys)
+            {
+                var pubB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(key.PublicKeyLine.TrimEnd('\n') + "\n"));
+                sb.Append($" && printf '%s' '{pubB64}' | base64 -d > \"$__ms_ssh_dir/{key.Name}.pub\"")
+                  .Append($" && chmod 644 \"$__ms_ssh_dir/{key.Name}.pub\"")
+                  .Append($" && export {key.Name}_FILE=\"$__ms_ssh_dir/{key.Name}.pub\"");
+            }
+        }
+        if (!string.IsNullOrEmpty(sshAgentHost))
+        {
+            sb.Append($" && socat UNIX-LISTEN:\"$__ms_ssh_dir/agent.sock\",mode=600,fork \"PROXY:127.0.0.1:{sshAgentHost}:22,proxyport=${{MESHSTEAD_PROXY_PORT:-3128}}\" </dev/null >/dev/null 2>&1 & __ms_ssh_agent_pid=$!")
+              .Append(" && __ms_i=0 && while [ ! -S \"$__ms_ssh_dir/agent.sock\" ] && [ \"$__ms_i\" -lt 50 ]; do sleep 0.02; __ms_i=$((__ms_i+1)); done")
+              .Append(" && export SSH_AUTH_SOCK=\"$__ms_ssh_dir/agent.sock\"");
+        }
         foreach (var keyVar in sshKeyEnvVars)
         {
             sb.Append($" && printf '%s\\n' \"${keyVar}\" > \"$__ms_ssh_dir/{keyVar}\"")

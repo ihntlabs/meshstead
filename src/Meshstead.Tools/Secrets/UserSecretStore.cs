@@ -1,5 +1,6 @@
 using Marten;
 using Meshstead.Connections;
+using Meshstead.Tools;
 using Wolverine.Marten;
 
 namespace Meshstead.Secrets;
@@ -244,11 +245,27 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
     public async Task<(IReadOnlyDictionary<string, string> Env, IReadOnlyList<string> RawSecrets, IReadOnlyList<string> SshKeyEnvVars, string? MissingName)>
         ResolveCommandEnvironmentAsync(OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)
     {
+        using var resolved = await ResolveCommandSecretsAsync(org, owner, names, ct);
+        return (resolved.Env, resolved.RawSecrets, resolved.LegacySshKeyEnvVars, resolved.MissingName);
+    }
+
+    /// <summary>
+    /// Resolves and unseals the requested secret names for a single command/process execution. Parseable SSH keys are kept
+    /// strictly inside <see cref="ResolvedCommandSecrets.SshAgentLease"/> (never placed into <see cref="ResolvedCommandSecrets.Env"/>),
+    /// while any unparseable legacy keys fall back to ephemeral file env vars.
+    /// </summary>
+    public async Task<ResolvedCommandSecrets> ResolveCommandSecretsAsync(
+        OrgId org, PersonId owner, IReadOnlyList<string> names, CancellationToken ct)
+    {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         var raw = new List<string>();
-        var sshKeys = new List<string>();
-        if (names.Count == 0) return (env, raw, sshKeys, null);
-        if (!key.Present) return (env, raw, sshKeys, names[0]);
+        var legacySshKeys = new List<string>();
+        var brokeredSshKeys = new List<BrokeredSshKey>();
+        var signers = new List<SshSignerKey>();
+        if (names.Count == 0)
+            return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, null, null);
+        if (!key.Present)
+            return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, null, names[0]);
 
         await using var q = store.QuerySession();
         var docs = await q.Query<UserSecret>()
@@ -260,30 +277,63 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
         foreach (var requested in names)
         {
             if (!byName.TryGetValue(requested, out var doc))
-                return (new Dictionary<string, string>(StringComparer.Ordinal), [], [], requested);
+                return new ResolvedCommandSecrets(new Dictionary<string, string>(StringComparer.Ordinal), [], [], [], null, requested);
             selected.Add(doc);
         }
 
         var blobIds = selected.Select(s => s.SecretBlobId).Distinct().ToList();
         var blobs = (await q.LoadManyAsync<SecretBlob>(ct, blobIds)).ToDictionary(b => b.Id);
 
-        foreach (var s in selected)
+        try
         {
-            if (!blobs.TryGetValue(s.SecretBlobId, out var blob) || !SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
-                return (new Dictionary<string, string>(StringComparer.Ordinal), [], [], s.Name);
-            if (s.Kind == UserSecretKind.SshKey)
+            foreach (var s in selected)
             {
-                sshKeys.Add(s.Name);
-                raw.AddRange(SshKeyGen.ScrubFragments(plain));
+                if (!blobs.TryGetValue(s.SecretBlobId, out var blob) || !SecretBox.TryOpen(blob.ToSealed(), BindOf(s), key, out var plain))
+                {
+                    DisposeAll(signers);
+                    return new ResolvedCommandSecrets(new Dictionary<string, string>(StringComparer.Ordinal), [], [], [], null, s.Name);
+                }
+
+                if (s.Kind == UserSecretKind.SshKey)
+                {
+                    raw.AddRange(SshKeyGen.ScrubFragments(plain));
+                    if (SshSignerKey.TryParse(plain, $"meshstead-{s.Name.ToLowerInvariant()}", out var signer) && signer is not null)
+                    {
+                        signers.Add(signer);
+                        brokeredSshKeys.Add(new BrokeredSshKey(s.Name, signer.PublicKeyLine, s.Username));
+                        if (!string.IsNullOrWhiteSpace(s.Username))
+                            env[$"{s.Name}_USERNAME"] = s.Username;
+                    }
+                    else
+                    {
+                        legacySshKeys.Add(s.Name);
+                        foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
+                            env[envKey] = envValue;
+                    }
+                }
+                else
+                {
+                    raw.Add(plain);
+                    foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
+                        env[envKey] = envValue;
+                }
             }
-            else
-            {
-                raw.Add(plain);
-            }
-            foreach (var (envKey, envValue) in UserSecretRules.BuildEnvironment(s, plain))
-                env[envKey] = envValue;
+
+            var lease = signers.Count > 0 ? new SshAgentLease(signers) : null;
+            return new ResolvedCommandSecrets(env, raw, legacySshKeys, brokeredSshKeys, lease, null);
         }
-        return (env, raw, sshKeys, null);
+        catch
+        {
+            DisposeAll(signers);
+            throw;
+        }
+    }
+
+    private static void DisposeAll(List<SshSignerKey> signers)
+    {
+        foreach (var signer in signers)
+            signer.Dispose();
+        signers.Clear();
     }
 
     /// <summary>Returns every readable saved secret value install-wide for scrubbing and host-leak checks.</summary>
@@ -312,3 +362,16 @@ public sealed class UserSecretStore(IDocumentStore store, SecretKey key)
 
 public sealed class UserSecretRaceException(Exception inner)
     : Exception("A secret with this name was saved at the same moment.", inner);
+
+public sealed record BrokeredSshKey(string Name, string PublicKeyLine, string? Username);
+
+public sealed record ResolvedCommandSecrets(
+    IReadOnlyDictionary<string, string> Env,
+    IReadOnlyList<string> RawSecrets,
+    IReadOnlyList<string> LegacySshKeyEnvVars,
+    IReadOnlyList<BrokeredSshKey> BrokeredSshKeys,
+    SshAgentLease? SshAgentLease,
+    string? MissingName) : IDisposable
+{
+    public void Dispose() => SshAgentLease?.Dispose();
+}

@@ -26,6 +26,7 @@ public static class SshKeyGen
     private static readonly BigInteger Ed2D = Mod(2 * EdD, EdP);
     private static readonly BigInteger EdBx = BigInteger.Parse("15112221349535400772501151409588531511454012693041857206046113283949847762202");
     private static readonly BigInteger EdBy = BigInteger.Parse("46316835694926478169428394003475163141307993866256225615783033603165251855960");
+    private static readonly BigInteger EdL = BigInteger.Parse("7237005577332262213973186563042994240857116359379907606001950938285454250989");
 
     /// <summary>
     /// Generates a fresh Ed25519 keypair returning an unencrypted OpenSSH v1 private key
@@ -98,12 +99,66 @@ public static class SshKeyGen
     internal static byte[] DeriveEd25519PublicKey(ReadOnlySpan<byte> seed)
     {
         var hash = SHA512.HashData(seed);
-        hash[0] &= 248;
-        hash[31] &= 127;
-        hash[31] |= 64;
-        var scalar = new BigInteger(hash.AsSpan(0, 32), isUnsigned: true, isBigEndian: false);
-        var point = ScalarMultBase(scalar);
-        return EncodeEdPoint(point);
+        try
+        {
+            hash[0] &= 248;
+            hash[31] &= 127;
+            hash[31] |= 64;
+            var scalar = new BigInteger(hash.AsSpan(0, 32), isUnsigned: true, isBigEndian: false);
+            var point = ScalarMultBase(scalar);
+            return EncodeEdPoint(point);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(hash);
+        }
+    }
+
+    /// <summary>
+    /// Signs <paramref name="message"/> using pure RFC 8032 §5.1.6 Ed25519 with the 32-byte <paramref name="seed"/> and
+    /// 32-byte <paramref name="publicKey"/>, returning the 64-byte <c>R || S</c> signature.
+    /// </summary>
+    internal static byte[] SignEd25519(ReadOnlySpan<byte> seed, ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message)
+    {
+        if (seed.Length != 32) throw new ArgumentException("Ed25519 seed must be 32 bytes.", nameof(seed));
+        if (publicKey.Length != 32) throw new ArgumentException("Ed25519 public key must be 32 bytes.", nameof(publicKey));
+
+        var h = SHA512.HashData(seed);
+        var rInput = new byte[32 + message.Length];
+        var rHash = Array.Empty<byte>();
+        try
+        {
+            h[0] &= 248;
+            h[31] &= 127;
+            h[31] |= 64;
+            var a = new BigInteger(h.AsSpan(0, 32), isUnsigned: true, isBigEndian: false);
+
+            h.AsSpan(32, 32).CopyTo(rInput);
+            message.CopyTo(rInput.AsSpan(32));
+            rHash = SHA512.HashData(rInput);
+            var r = Mod(new BigInteger(rHash, isUnsigned: true, isBigEndian: false), EdL);
+            var rEncoded = EncodeEdPoint(ScalarMultBase(r));
+
+            var kInput = new byte[64 + message.Length];
+            rEncoded.CopyTo(kInput.AsSpan(0, 32));
+            publicKey.CopyTo(kInput.AsSpan(32, 32));
+            message.CopyTo(kInput.AsSpan(64));
+            var kHash = SHA512.HashData(kInput);
+            var k = Mod(new BigInteger(kHash, isUnsigned: true, isBigEndian: false), EdL);
+
+            var s = Mod(r + k * a, EdL);
+            var sig = new byte[64];
+            Buffer.BlockCopy(rEncoded, 0, sig, 0, 32);
+            var sBytes = s.ToByteArray(isUnsigned: true, isBigEndian: false);
+            Buffer.BlockCopy(sBytes, 0, sig, 32, Math.Min(32, sBytes.Length));
+            return sig;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(h);
+            CryptographicOperations.ZeroMemory(rInput);
+            if (rHash.Length > 0) CryptographicOperations.ZeroMemory(rHash);
+        }
     }
 
     private readonly record struct EdPoint(BigInteger X, BigInteger Y, BigInteger Z, BigInteger T);
@@ -245,27 +300,41 @@ public static class SshKeyGen
     }
 
     /// <summary>
-    /// Extracts an <c>authorized_keys</c>-ready public key line from an unencrypted OpenSSH v1 private key when possible.
+    /// Extracts an <c>authorized_keys</c>-ready public key line from an unencrypted OpenSSH v1 or PEM private key when possible.
     /// </summary>
     public static bool TryExtractPublicKey(string? privateKey, out string? publicKeyLine)
     {
         publicKeyLine = null;
         if (string.IsNullOrWhiteSpace(privateKey)) return false;
-        if (!TryReadOpenSshHeader(privateKey, out _, out var pubBlob) || pubBlob is null)
-            return false;
-        var offset = 0;
-        if (!TryReadSshString(pubBlob, ref offset, out var algBytes))
-            return false;
-        var alg = Encoding.ASCII.GetString(algBytes);
-        if (string.IsNullOrWhiteSpace(alg)) return false;
-        publicKeyLine = $"{alg} {Convert.ToBase64String(pubBlob)}";
-        return true;
+        if (TryReadOpenSshHeader(privateKey, out _, out var pubBlob) && pubBlob is not null)
+        {
+            var offset = 0;
+            if (!TryReadSshString(pubBlob, ref offset, out var algBytes))
+                return false;
+            var alg = Encoding.ASCII.GetString(algBytes);
+            if (string.IsNullOrWhiteSpace(alg)) return false;
+            publicKeyLine = $"{alg} {Convert.ToBase64String(pubBlob)}";
+            return true;
+        }
+        if (SshSignerKey.TryParse(privateKey, fallbackComment: null, out var signer) && signer is not null)
+        {
+            using (signer)
+            {
+                publicKeyLine = signer.PublicKeyLine;
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static bool TryReadOpenSshHeader(string armored, out string? cipherName, out byte[]? firstPubKeyBlob)
+    internal static bool TryReadOpenSshHeader(string armored, out string? cipherName, out byte[]? firstPubKeyBlob) =>
+        TryReadOpenSshContainer(armored, out cipherName, out firstPubKeyBlob, out _);
+
+    internal static bool TryReadOpenSshContainer(string armored, out string? cipherName, out byte[]? firstPubKeyBlob, out byte[]? privateSection)
     {
         cipherName = null;
         firstPubKeyBlob = null;
+        privateSection = null;
         var start = armored.IndexOf(OpenSshBegin, StringComparison.Ordinal);
         var end = armored.IndexOf(OpenSshEnd, StringComparison.Ordinal);
         if (start < 0 || end <= start) return false;
@@ -295,17 +364,23 @@ public static class SshKeyGen
         offset += 4;
         if (nkeys >= 1 && TryReadSshString(raw, ref offset, out var pub))
             firstPubKeyBlob = pub;
+        for (uint i = 1; i < nkeys; i++)
+        {
+            if (!TryReadSshString(raw, ref offset, out _)) return false;
+        }
+        if (nkeys >= 1 && TryReadSshString(raw, ref offset, out var priv))
+            privateSection = priv;
         return true;
     }
 
-    private static bool TryReadSshString(byte[] data, ref int offset, out byte[] value)
+    internal static bool TryReadSshString(ReadOnlySpan<byte> data, ref int offset, out byte[] value)
     {
         value = [];
         if (offset + 4 > data.Length) return false;
-        var len = BinaryPrimitives.ReadUInt32BigEndian(data.AsSpan(offset, 4));
+        var len = BinaryPrimitives.ReadUInt32BigEndian(data.Slice(offset, 4));
         offset += 4;
         if (len > (uint)(data.Length - offset)) return false;
-        value = data.AsSpan(offset, (int)len).ToArray();
+        value = data.Slice(offset, (int)len).ToArray();
         offset += (int)len;
         return true;
     }
@@ -348,11 +423,30 @@ public static class SshKeyGen
         return padded;
     }
 
-    private static void WriteSshString(Stream s, ReadOnlySpan<byte> bytes)
+    internal static void WriteSshString(Stream s, ReadOnlySpan<byte> bytes)
     {
         Span<byte> len = stackalloc byte[4];
         BinaryPrimitives.WriteUInt32BigEndian(len, (uint)bytes.Length);
         s.Write(len);
         s.Write(bytes);
+    }
+
+    /// <summary>Writes an unsigned big-endian integer in SSH <c>mpint</c> (RFC 4251 §5) format.</summary>
+    internal static void WriteMpInt(Stream s, ReadOnlySpan<byte> unsignedBigEndian)
+    {
+        var span = unsignedBigEndian;
+        while (span.Length > 0 && span[0] == 0)
+            span = span[1..];
+        if (span.Length == 0)
+        {
+            WriteSshString(s, ReadOnlySpan<byte>.Empty);
+            return;
+        }
+        var needZero = (span[0] & 0x80) != 0;
+        Span<byte> len = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(len, (uint)(span.Length + (needZero ? 1 : 0)));
+        s.Write(len);
+        if (needZero) s.WriteByte(0);
+        s.Write(span);
     }
 }
