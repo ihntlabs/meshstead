@@ -25,6 +25,7 @@ import AdminPage from '../components/AdminPage.vue'
 import { presetFor, providerPresets, suggestedName, type ProviderPreset } from '../providerPresets'
 import SearchCard from '../components/SearchCard.vue'
 import VoiceCard from '../components/VoiceCard.vue'
+import ImageGenCard from '../components/ImageGenCard.vue'
 
 const queryClient = useQueryClient()
 
@@ -354,5 +355,6 @@ function drop() {
 
     <SearchCard />
     <VoiceCard />
+    <ImageGenCard />
   </AdminPage>
 </template>

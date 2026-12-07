@@ -15,6 +15,7 @@ async function mountPage(providers: unknown[]) {
     'PUT /api/admin/providers/openrouter': { status: 204 },
     'PUT /api/admin/providers/anthropic': { status: 204 },
     'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+    'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
     // The page sits inside the app shell, which loads the room directory.
     'GET /api/rooms': { status: 200, body: [] },
     'GET /api/people': { status: 200, body: [] },
@@ -86,6 +87,7 @@ describe('ProvidersPage', () => {
       {
         'GET /api/admin/provider-settings': { status: 200, body: [stored] },
         'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+        'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
         'GET /api/rooms': { status: 200, body: [] },
         'GET /api/people': { status: 200, body: [] },
         'GET /api/agents': { status: 200, body: [] },
@@ -122,6 +124,7 @@ describe('ProvidersPage', () => {
     stubApi({
       'GET /api/admin/provider-settings': { status: 500, body: { title: 'The list could not be read.' } },
       'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+    'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -220,6 +223,7 @@ describe('ProvidersPage', () => {
     stubApi({
       'GET /api/admin/provider-settings': { status: 200, body: [stored] },
       'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+    'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -249,6 +253,7 @@ describe('ProvidersPage', () => {
       'GET /api/admin/provider-settings': { status: 200, body: [] },
       'POST /api/admin/providers/chatgpt/chatgpt-sign-in': { status: 200, body: { signInId: 's1', userCode: 'ABCD-1234', verificationUrl: 'https://auth.openai.com/codex/device', expiresAt: '2030-01-01T00:00:00Z' } },
       'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+    'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
       'GET /api/rooms': { status: 200, body: [] },
       'GET /api/people': { status: 200, body: [] },
       'GET /api/agents': { status: 200, body: [] },
@@ -285,6 +290,7 @@ describe('ProvidersPage', () => {
         'POST /api/admin/providers/chatgpt/chatgpt-sign-in': { status: 200, body: { signInId: 's1', userCode: 'ABCD-1234', verificationUrl: 'https://auth.openai.com/codex/device', expiresAt: '2030-01-01T00:00:00Z' } },
         'POST /api/admin/providers/chatgpt/chatgpt-sign-in/s1/check': { status: 200, body: { state: 'done' } },
         'GET /api/admin/search': { status: 200, body: { kind: 'off', url: null, keySet: false, keyLast4: null } },
+        'GET /api/admin/image-gen': { status: 200, body: { kind: 'off', provider: null, url: null, model: null, defaultSize: '1024x1024', defaultQuality: 'auto', keySet: false, keyLast4: null, updatedAt: null } },
         'GET /api/rooms': { status: 200, body: [] },
         'GET /api/people': { status: 200, body: [] },
         'GET /api/agents': { status: 200, body: [] },

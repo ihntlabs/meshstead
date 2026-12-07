@@ -1,5 +1,6 @@
 using Marten;
 using Microsoft.AspNetCore.Authorization;
+using Meshstead.ImageGen;
 using Meshstead.Mcp;
 using Meshstead.Orgs;
 using Meshstead.Plugins;
@@ -17,20 +18,30 @@ namespace Meshstead.Web.Admin;
 /// </summary>
 public sealed record ToolListing(string Name, string Description, ToolEffect Effect, string? Note, string Group, bool Automatic);
 
-public sealed record AdminToolsData(SearchSetting? Search, Organization? Org, IReadOnlyList<McpServer> McpServers);
+public sealed record AdminToolsData(SearchSetting? Search, ImageGenSetting? ImageGen, Organization? Org, IReadOnlyList<McpServer> McpServers);
 
 public static class AdminToolsEndpoint
 {
     /// <summary>The note under <c>web_search</c> while the org has chosen no search service.</summary>
     public const string SearchNotSetUp = "Not set up yet: an admin can choose a search service on the Providers page.";
 
-    /// <summary>Loads the org's search setting, disabled plugins, and discovered MCP tools.</summary>
+    /// <summary>The note under <c>generate_image</c> while the org has chosen no image generation service.</summary>
+    public const string ImageGenNotSetUp = "Not set up yet: an admin can set up image generation on the Providers page.";
+
+    /// <summary>Loads the org's search/image-gen settings, disabled plugins, and discovered MCP tools.</summary>
     public static async Task<AdminToolsData> LoadAsync([NotBody] Person caller, IQuerySession session, McpServerStore mcpServers, CancellationToken ct)
     {
-        var search = await session.LoadAsync<SearchSetting>(caller.OrgId, ct);
-        var org = await session.LoadAsync<Organization>(caller.OrgId, ct);
+        var batch = session.CreateBatchQuery();
+        var searchRead = batch.Load<SearchSetting>(caller.OrgId);
+        var imageGenRead = batch.Load<ImageGenSetting>(caller.OrgId);
+        var orgRead = batch.Load<Organization>(caller.OrgId);
+        await batch.Execute(ct);
+
+        var search = await searchRead;
+        var imageGen = await imageGenRead;
+        var org = await orgRead;
         var servers = await mcpServers.ListAsync(new OrgId(caller.OrgId), ct);
-        return new AdminToolsData(search, org, servers);
+        return new AdminToolsData(search, imageGen, org, servers);
     }
 
     /// <summary>
@@ -43,8 +54,15 @@ public static class AdminToolsEndpoint
     {
         var list = catalog.All
             .Where(t => data.Org is null || data.Org.IsPluginEnabled(plugins.PluginOfTool(t.Name)))
-            .Select(t => new ToolListing(t.Name, t.Description, t.Effect, t.Name == SearchSetting.ToolName && data.Search is null ? SearchNotSetUp : null,
-                t.Group, catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))
+            .Select(t => new ToolListing(
+                t.Name,
+                t.Description,
+                t.Effect,
+                t.Name == SearchSetting.ToolName && data.Search is null ? SearchNotSetUp
+                    : t.Name == ImageGenSetting.ToolName && data.ImageGen is null ? ImageGenNotSetUp
+                    : null,
+                t.Group,
+                catalog.AlwaysOffered.Contains(t.Name) || t.Name == Meshstead.Jobs.JobTools.Check))
             .ToList();
 
         foreach (var server in data.McpServers.Where(s => s.Enabled))

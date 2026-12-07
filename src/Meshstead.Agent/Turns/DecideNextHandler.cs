@@ -5,6 +5,7 @@ using Marten;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Meshstead.Artifacts;
+using Meshstead.ImageGen;
 using Meshstead.MailCalendar;
 using Meshstead.Mcp;
 using Meshstead.Memories;
@@ -188,7 +189,9 @@ public static class DecideNextHandler
             : Array.Empty<string>();
         var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
-            .Where(t => ToolAllowed(t.Name) && (loaded.SearchReady || t.Name != SearchSetting.ToolName))
+            .Where(t => ToolAllowed(t.Name)
+                && (loaded.SearchReady || t.Name != SearchSetting.ToolName)
+                && (loaded.ImageGenReady || t.Name != ImageGenSetting.ToolName))
             // An agent that learns from its chats pins a note only when asked: everything else is learned.
             .Select(t => t.Name == MemoryTools.Save && MemoryTools.LearnsFromChats(agent) ? t with { Description = MemoryTools.SaveWhenLearning } : t)
             .ToList();

@@ -156,6 +156,7 @@ builder.Services.AddSingleton(_ =>
 builder.Services.AddSingleton<ContextWindows>();
 builder.Services.AddSingleton<ProviderSkips>();
 builder.Services.AddMeshsteadTools(builder.Configuration);
+builder.Services.AddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.Web.ImageGen.ProviderDirectoryImageGenResolver>();
 // The plugins in the box, each named here once and nowhere else in the core.
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.HomeAssistant.HomeAssistantPlugin());
 builder.Services.AddMeshsteadPlugin(new Meshstead.Plugins.GitHub.GitHubPlugin());
@@ -430,6 +431,8 @@ builder.Services.AddMarten(sp =>
             .Index(k => k.PersonId);
         // The org's web search setting: one per org, loaded by the org's id. Its key is encrypted, as a stored provider's is.
         opts.Schema.For<SearchSetting>();
+        // The org's image generation setting: one per org, loaded by the org's id.
+        opts.Schema.For<Meshstead.ImageGen.ImageGenSetting>();
         // The org's voice (STT & TTS) setting: one per org, loaded by org id.
         opts.Schema.For<Meshstead.Voice.VoiceSettings>();
         // Skills: a small head found by agent; live names are unique within a reach (LiveKey), under a fixed index name so the

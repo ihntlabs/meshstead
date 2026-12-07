@@ -127,7 +127,7 @@ public class AdminAnswerTests
         new("ToolListing", "Description", ["GET /api/admin/tools"],
             "The description of a tool the product registered (IToolCatalog), written in the build, so an admin can tell what the tool does: a constant of the build."),
         new("ToolListing", "Note", ["GET /api/admin/tools"],
-            "A fixed hint written by the build (AdminToolsEndpoint.SearchNotSetUp) that says how to turn a tool on, set only while the org has not chosen a search service: never a person's text."),
+            "A fixed hint written by the build (AdminToolsEndpoint.SearchNotSetUp / AdminToolsEndpoint.ImageGenNotSetUp) that says how to turn a tool on while the org has not chosen a service: never a person's text."),
         new("SandboxView", "Problem", ["GET /api/admin/sandbox"],
             "Why the sandbox could not be reached: the sandbox host's own error words or a fixed sentence, from the status call. An operating fact about the sandbox, which carries nothing of a chat or a job."),
         new("SandboxView", "IsolationReason", ["GET /api/admin/sandbox"],
@@ -186,6 +186,8 @@ public class AdminAnswerTests
             "The operational connection or authentication error returned when an admin tests an organization or agent mailbox, never a person's chat or job content."),
         new("VoiceTestView", "Error", ["POST /api/admin/voice/test"],
             "The operational connection or upstream status error returned when an admin tests a voice provider configuration, scrubbed of API keys and never carrying user chat or job content."),
+        new("ImageGenTestView", "Error", ["POST /api/admin/image-gen/test"],
+            "The operational connection or upstream status error returned when an admin tests an image generation provider configuration, scrubbed of API keys and never carrying user chat or job content."),
     ];
 
     private sealed record Allowance(string Type, string Property, string[] Routes, string Reason);
