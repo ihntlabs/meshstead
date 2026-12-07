@@ -300,8 +300,8 @@ public static partial class PromptBuilder
             sb.Append("- ").Append(s.Name);
             if (s.Kind == UserSecretKind.SshKey)
             {
-                sb.Append(" (SSH key — ephemeral chmod 600 file in ").Append(string.Join(", ", s.EnvVars))
-                  .Append(", auto-used by ssh/scp/sftp when injected");
+                sb.Append(" (SSH key — brokered out-of-VM via SSH_AUTH_SOCK; private key never enters the workspace; public key in ").Append(string.Join(", ", s.EnvVars))
+                  .Append(", auto-used by ssh/scp/sftp/rsync/git/ansible when injected");
                 if (!string.IsNullOrWhiteSpace(s.Username))
                     sb.Append("; default user: ").Append(OneLine(s.Username));
                 sb.Append(')');

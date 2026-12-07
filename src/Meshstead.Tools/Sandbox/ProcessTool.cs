@@ -92,21 +92,28 @@ public sealed partial class ProcessTool : ITool
     {
         IReadOnlyDictionary<string, string>? secretEnv = null;
         IReadOnlyList<string> rawSecrets = [];
-        IReadOnlyList<string> sshKeyVars = [];
+        IReadOnlyList<string> legacySshKeyVars = [];
+        IReadOnlyList<BrokeredSshKey> brokeredSshKeys = [];
+        SshAgentLease? sshAgentLease = null;
         if (ask.Secrets.Count > 0)
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
             if (!own) return ToolResult.Fail(CommandRun.SharedRoomSecretsRefusal, visibility);
-            var (resolvedEnv, resolvedRaw, resolvedSshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
-                .ResolveCommandEnvironmentAsync(ctx.Org, ctx.Speaker, ask.Secrets, ct);
-            if (missing is not null)
-                return ToolResult.Fail($"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", visibility);
-            secretEnv = resolvedEnv;
-            rawSecrets = resolvedRaw;
-            sshKeyVars = resolvedSshKeyVars;
+            var resolved = await services.GetRequiredService<UserSecretStore>()
+                .ResolveCommandSecretsAsync(ctx.Org, ctx.Speaker, ask.Secrets, ct);
+            if (resolved.MissingName is not null)
+            {
+                resolved.Dispose();
+                return ToolResult.Fail($"Saved secret \"{resolved.MissingName}\" could not be read. Check Settings → Secrets.", visibility);
+            }
+            secretEnv = resolved.Env;
+            rawSecrets = resolved.RawSecrets;
+            legacySshKeyVars = resolved.LegacySshKeyEnvVars;
+            brokeredSshKeys = resolved.BrokeredSshKeys;
+            sshAgentLease = resolved.SshAgentLease;
         }
-        var sshConfig = await CommandRun.BuildSshConfigForCommandAsync(ctx, services, secretEnv, sshKeyVars, ct);
-        var effectiveCommand = CommandRun.WrapWithSshKeys(ask.Command!, sshKeyVars, sshConfig);
+        var sshConfig = await CommandRun.BuildSshConfigForCommandAsync(ctx, services, secretEnv, legacySshKeyVars, brokeredSshKeys, ct);
+        var effectiveCommand = CommandRun.WrapWithSshKeys(ask.Command!, legacySshKeyVars, sshConfig, sshAgentLease?.VirtualHost, brokeredSshKeys);
 
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         StartProcessResult? started = null;
@@ -115,7 +122,9 @@ public sealed partial class ProcessTool : ITool
         {
             var windows = services.GetRequiredService<EgressWindows>();
             var broker = services.GetRequiredService<Git.IGitBrokerAccess>();
-            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ct);
+            var ownedLease = sshAgentLease;
+            sshAgentLease = null;
+            window = await windows.OpenAsync(workspace.Key, ctx.Org, ctx.Room, ct2 => broker.ResolveAsync(ctx, ct2), ownedLease, ct);
             var transports = window.GitTransports;
             started = await sandbox.StartProcessAsync(
                 workspace.Key,
@@ -139,6 +148,7 @@ public sealed partial class ProcessTool : ITool
         }
         finally
         {
+            sshAgentLease?.Dispose();
             window?.Dispose();
             await Workspaces.NoteCallEndedAsync(ctx, workspace, started?.Checkpoint, firstChange, services);
         }

@@ -49,12 +49,12 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// closed, so the command runs with no network (fail closed); a cancelled read closes it and throws.
     /// </summary>
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room, CancellationToken ct) =>
-        OpenAsync(key, org, room, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), ct);
+        OpenAsync(key, org, room, static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, ct);
 
     /// <summary>Opens a workspace egress window governed by org-wide network settings (used by org-level sandboxed MCP runners).</summary>
     public Task<EgressWindow> OpenForOrgAsync(string key, OrgId org, CancellationToken ct) =>
         OpenCoreAsync(key, org, () => policies.ReadForOrgAsync(org, ct),
-            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), ct);
+            static _ => Task.FromResult<IReadOnlyList<GitTransportOption>>([]), sshAgent: null, ct);
 
     /// <summary>
     /// A window for a command that resolves its Git transports: registered <em>pending</em> before the first await, so a connection
@@ -63,18 +63,34 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
     /// secrets are read as in the plain overload; a resolver that fails closes the window, as an unreadable policy does.
     /// </summary>
     public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, CancellationToken ct)
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, CancellationToken ct) =>
+        OpenAsync(key, org, room, resolveGit, sshAgent: null, ct);
+
+    /// <summary>
+    /// Opens a window with both resolved Git transports and an optional in-memory <see cref="SshAgentLease"/> for out-of-VM SSH signing.
+    /// The window takes ownership of <paramref name="sshAgent"/> and disposes it when closed, turned off, or on open failure.
+    /// </summary>
+    public Task<EgressWindow> OpenAsync(string key, OrgId org, RoomId room,
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(resolveGit);
-        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, ct);
+        return OpenCoreAsync(key, org, () => policies.ReadAsync(org, room, ct), resolveGit, sshAgent, ct);
     }
 
     private async Task<EgressWindow> OpenCoreAsync(string key, OrgId org, Func<Task<EgressPolicy>> readPolicy,
-        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, CancellationToken ct)
+        Func<CancellationToken, Task<IReadOnlyList<GitTransportOption>>> resolveGit, SshAgentLease? sshAgent, CancellationToken ct)
     {
-        if (!WorkspaceKey.IsValid(key)) throw new ArgumentException("Not a workspace key.", nameof(key));
+        if (!WorkspaceKey.IsValid(key))
+        {
+            sshAgent?.Dispose();
+            throw new ArgumentException("Not a workspace key.", nameof(key));
+        }
         var window = new EgressWindow(this, key, org);
-        lock (_gate) StateOf(key).Windows.Add(window);
+        lock (_gate)
+        {
+            StateOf(key).Windows.Add(window);
+            window.ArriveSshAgentLocked(sshAgent);
+        }
         try
         {
             var policy = await readPolicy();
@@ -383,6 +399,20 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             c.Ask = new EgressAsk(c.Key, kind, host, port, carries, overRate, OpenNowLocked(c.Key));
             c.RowHost = carries ? null : host.ToLowerInvariant();
             var policy = PolicyOfLocked(c);
+            if (kind == EgressKind.Connect && port == SshAgentBroker.VirtualPort && SshAgentBroker.TryParseLeaseHost(host, out var leaseId))
+            {
+                EgressWindow? matchedWindow = null;
+                var sshVerdict = IsCut(c) ? CutAnswer(c) : DecideSshAgentLocked(c, policy, leaseId, maxOpen, out matchedWindow);
+                if (sshVerdict is not null)
+                {
+                    RefuseLocked(c, sshVerdict);
+                    return sshVerdict;
+                }
+                c.SshAgentLeaseId = leaseId;
+                c.SshAgentWindow = matchedWindow;
+                c.Stage = Stage.Dialling;
+                return null;
+            }
             var destinations = policy?.DestinationKeys ?? NoInternalDestinations;
             var verdict = IsCut(c) ? CutAnswer(c) : EgressDecision.Decide(c.Ask, policy, maxOpen, destinations);
             // A plain-http request to a registered Git provider's host is judged by the window intersection instead of the
@@ -415,6 +445,18 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         lock (_gate)
         {
             if (c.Stage != Stage.Dialling) throw new InvalidOperationException("Only a connection that was let through is opened.");
+            if (c.SshAgentLeaseId is { } leaseId)
+            {
+                var sshPolicy = PolicyOfLocked(c);
+                var sshVerdict = IsCut(c) ? CutAnswer(c) : DecideSshAgentOpenLocked(c, sshPolicy, leaseId);
+                if (sshVerdict is not null)
+                {
+                    RefuseLocked(c, sshVerdict);
+                    return sshVerdict;
+                }
+                c.Stage = Stage.Open;
+                return EgressAnswer.Ok;
+            }
             // Checked again after the dial: a cut, or its windows closing or turning off, while it dialled is never relayed.
             var policy = PolicyOfLocked(c);
             var destinations = policy?.DestinationKeys ?? NoInternalDestinations;
@@ -478,6 +520,7 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
         {
             if (c.Stage is not (Stage.Refused or Stage.Ended)) c.Stage = Stage.Ended;
             c.ClearGitLocked();
+            c.ClearSshAgentLocked();
             if (_keys.TryGetValue(c.Key, out var state)) state.Live.Remove(c);
             PruneLocked(c.Key);
         }
@@ -493,16 +536,75 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             if (_keys.TryGetValue(window.Key, out var state))
             {
                 state.Windows.Remove(window);
-                // A connection whose windows are now all closed is cut, while this window still counts it, so its record says so.
+                // A connection whose windows are now all closed (or whose bound SSH agent window closed) is cut.
                 foreach (var connection in state.Live)
-                    if (connection.Windows.All(w => w == window || w.ClosedLocked)) CutLocked(connection, EgressEnd.CommandEnded, cancel);
+                    if (connection.SshAgentWindow == window || connection.Windows.All(w => w == window || w.ClosedLocked))
+                        CutLocked(connection, EgressEnd.CommandEnded, cancel);
             }
             record = window.CloseLocked();
             window.DropGitLocked();
+            window.DropSshAgentLocked();
             PruneLocked(window.Key);
         }
         CancelAll(cancel);
         LogRecord(window.Key, record);
+    }
+
+    private static EgressAnswer? DecideSshAgentLocked(EgressConnection c, EgressPolicy? policy, Guid leaseId, int maxOpen, out EgressWindow? matchedWindow)
+    {
+        matchedWindow = null;
+        if (policy is null) return EgressAnswer.No(EgressRefusal.NoCommand);
+        if (c.Ask!.CarriesKey) return EgressAnswer.No(EgressRefusal.CarriesKey);
+        if (c.Ask.OverRate) return EgressAnswer.No(EgressRefusal.TooFast);
+        var person = c.Key.StartsWith("p-", StringComparison.Ordinal);
+        var room = c.Key.StartsWith("r-", StringComparison.Ordinal);
+        var mcp = c.Key.StartsWith("m-", StringComparison.Ordinal);
+        if (!policy.OrgOn || !(person || room || mcp)) return EgressAnswer.No(EgressRefusal.Off);
+        if (c.Ask.OpenNow >= maxOpen) return EgressAnswer.No(EgressRefusal.TooMany, maxOpen);
+        matchedWindow = OpenWindowsOf(c).FirstOrDefault(w => w.SshAgentLocked is { Live: true } lease && lease.LeaseId == leaseId);
+        return matchedWindow is null ? EgressAnswer.No(EgressRefusal.NotAllowed) : null;
+    }
+
+    private static EgressAnswer? DecideSshAgentOpenLocked(EgressConnection c, EgressPolicy? policy, Guid leaseId)
+    {
+        if (policy is null) return EgressAnswer.No(EgressRefusal.NoCommand);
+        if (!policy.OrgOn) return EgressAnswer.No(EgressRefusal.Off);
+        if (c.SshAgentWindow is not { ClosedLocked: false, OffLocked: false, SshAgentLocked: { Live: true } lease }
+            || lease.LeaseId != leaseId)
+        {
+            return EgressAnswer.No(EgressRefusal.NotAllowed);
+        }
+        return null;
+    }
+
+    internal IReadOnlyList<(byte[] PublicKeyBlob, string Comment)>? ListSshIdentities(EgressConnection c)
+    {
+        lock (_gate)
+        {
+            if (c.Stage != Stage.Open || IsCut(c)) return null;
+            if (c.SshAgentLeaseId is not { } leaseId
+                || c.SshAgentWindow is not { ClosedLocked: false, OffLocked: false, SshAgentLocked: { Live: true } lease }
+                || lease.LeaseId != leaseId)
+            {
+                return null;
+            }
+            return lease.ListIdentities();
+        }
+    }
+
+    internal byte[]? SignSsh(EgressConnection c, ReadOnlySpan<byte> keyBlob, ReadOnlySpan<byte> data, uint flags)
+    {
+        lock (_gate)
+        {
+            if (c.Stage != Stage.Open || IsCut(c)) return null;
+            if (c.SshAgentLeaseId is not { } leaseId
+                || c.SshAgentWindow is not { ClosedLocked: false, OffLocked: false, SshAgentLocked: { Live: true } lease }
+                || lease.LeaseId != leaseId)
+            {
+                return null;
+            }
+            return lease.Sign(keyBlob, data, flags);
+        }
     }
 
     internal EgressPolicy PolicyOf(EgressWindow window) { lock (_gate) return window.PolicyLocked; }
@@ -630,6 +732,7 @@ public sealed class EgressWindow : IDisposable
     private readonly List<GitUse> _gitUses = [];
     private readonly HashSet<(string Kind, Guid ConnectionId, string Repository, GitOperation Operation)> _gitLeftOut = [];
     private List<GitTransportOption>? _git; // null while the command's Git transports resolve
+    private SshAgentLease? _sshAgent;
     private EgressPolicy? _read;
     private bool _off;
     private int _allowed, _refused;
@@ -669,6 +772,7 @@ public sealed class EgressWindow : IDisposable
         _off = true;
         // Off refuses before the Git rule is reached, so the leases can hold nothing now; they go with the cut.
         DropGitLocked();
+        DropSshAgentLocked();
     }
 
     internal void RemoveDestinationLocked(string host, int port)
@@ -698,6 +802,25 @@ public sealed class EgressWindow : IDisposable
         if (_git is null) return;
         foreach (var option in _git) option.Lease?.Dispose();
         _git = [];
+    }
+
+    internal SshAgentLease? SshAgentLocked => _sshAgent;
+
+    internal void ArriveSshAgentLocked(SshAgentLease? lease)
+    {
+        if (lease is null) return;
+        if (_off || _final is not null)
+        {
+            lease.Dispose();
+            return;
+        }
+        _sshAgent = lease;
+    }
+
+    internal void DropSshAgentLocked()
+    {
+        _sshAgent?.Dispose();
+        _sshAgent = null;
     }
 
     /// <summary>A revocation: the window's option for <paramref name="id"/> loses its lease and fails closed, under the gate.</summary>
@@ -851,7 +974,21 @@ public sealed class EgressConnection : IDisposable
     /// <summary>True when this connection matched an org-allowlisted <see cref="InternalDestination"/> (pinned LAN or public).</summary>
     internal bool IsListedDestination { get; set; }
 
+    internal Guid? SshAgentLeaseId { get; set; }
+    internal EgressWindow? SshAgentWindow { get; set; }
+    internal bool SshAgentAdmitted => SshAgentLeaseId.HasValue;
+
     internal void ClearGitLocked() => Git = null;
+
+    internal void ClearSshAgentLocked()
+    {
+        SshAgentLeaseId = null;
+        SshAgentWindow = null;
+    }
+
+    internal IReadOnlyList<(byte[] PublicKeyBlob, string Comment)>? ListSshIdentities() => _owner.ListSshIdentities(this);
+
+    internal byte[]? SignSsh(ReadOnlySpan<byte> keyBlob, ReadOnlySpan<byte> data, uint flags) => _owner.SignSsh(this, keyBlob, data, flags);
 
     public EgressPolicy? Policy => _owner.PolicyOf(this);
 

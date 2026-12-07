@@ -14,7 +14,7 @@ public enum UserSecretKind
 /// <summary>
 /// A person's saved external credential metadata in Marten: holds no secret value (<see cref="SecretBlobId"/> points to the sealed
 /// blob). Tokens inject one env var (<see cref="Name"/>); logins inject <c>{Name}_USERNAME</c> and <c>{Name}_PASSWORD</c>;
-/// SSH keys materialize an ephemeral <c>0600</c> file at <c>${Name}_FILE</c> (and optional <c>{Name}_USERNAME</c>).
+/// SSH keys are brokered out-of-VM via <c>SSH_AUTH_SOCK</c> (private key sealed in core memory; public key at <c>${Name}_FILE</c> and optional <c>{Name}_USERNAME</c>).
 /// </summary>
 public sealed class UserSecret
 {
