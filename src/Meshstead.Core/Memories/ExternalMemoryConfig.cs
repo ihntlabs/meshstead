@@ -25,6 +25,7 @@ public sealed class ExternalMemoryConfig
     public const int DefaultTimeoutSeconds = 3;
     public const int MinTimeoutSeconds = 1;
     public const int MaxTimeoutSeconds = 30;
+    public const int MaxBankMappings = 100;
 
     public Guid OrgId { get; set; }
 
@@ -42,11 +43,38 @@ public sealed class ExternalMemoryConfig
 
     public int TimeoutSeconds { get; set; } = DefaultTimeoutSeconds;
 
+    public bool IsolatePrivateByAgent { get; set; }
+
+    public List<ExternalMemoryBankMapping> BankMappings { get; set; } = [];
+
     public DateTimeOffset UpdatedAt { get; set; }
 
     public Guid UpdatedBy { get; set; }
 
     /// <summary>Leaves the encrypted API key out so it never appears in logs or diagnostics.</summary>
     public override string ToString() =>
-        $"{nameof(ExternalMemoryConfig)} {{ OrgId = {OrgId}, ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, ApiKeyLast4 = {ApiKeyLast4}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, UpdatedAt = {UpdatedAt} }}";
+        $"{nameof(ExternalMemoryConfig)} {{ OrgId = {OrgId}, ProviderKind = {ProviderKind}, BaseUrl = {BaseUrl}, BankPrefix = {BankPrefix}, ApiKeyLast4 = {ApiKeyLast4}, Mode = {Mode}, TimeoutSeconds = {TimeoutSeconds}, IsolatePrivateByAgent = {IsolatePrivateByAgent}, BankMappings = {BankMappings.Count}, UpdatedAt = {UpdatedAt} }}";
+}
+
+/// <summary>
+/// Admin-configured mapping from a Meshstead private person or shared room (optionally scoped to one agent)
+/// to an external memory bank id.
+/// </summary>
+public sealed class ExternalMemoryBankMapping
+{
+    public const int MaxBankIdLength = 128;
+
+    public string Id { get; set; } = "";
+
+    /// <summary><c>"private"</c> or <c>"room"</c>.</summary>
+    public string TargetKind { get; set; } = "";
+
+    public Guid TargetId { get; set; }
+
+    /// <summary>Optional agent slug when scoping this mapping to a single agent.</summary>
+    public string? AgentId { get; set; }
+
+    public string BankId { get; set; } = "";
+
+    public bool ReadOnly { get; set; } = true;
 }

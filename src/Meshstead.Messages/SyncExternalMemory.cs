@@ -13,4 +13,7 @@ public sealed record SyncExternalMemory(
     string Text,
     string? AgentId,
     Guid? ThreadId,
-    DateTimeOffset At);
+    DateTimeOffset At,
+    Guid? PersonId = null,
+    Guid? RoomId = null,
+    bool? IsPrivateChat = null);

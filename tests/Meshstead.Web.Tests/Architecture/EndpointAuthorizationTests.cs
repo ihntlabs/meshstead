@@ -108,6 +108,7 @@ public class EndpointAuthorizationTests(MeshsteadFixture f)
         ["GET /api/admin/rooms/{roomId}/threads"] = Audience.AdminPolicy,
         ["GET /api/admin/sandbox"] = Audience.AdminPolicy,
         ["GET /api/admin/memory-provider"] = Audience.AdminPolicy,
+        ["GET /api/admin/memory-provider/banks"] = Audience.AdminPolicy,
         ["PUT /api/admin/memory-provider"] = Audience.AdminPolicy,
         ["DELETE /api/admin/memory-provider"] = Audience.AdminPolicy,
         ["POST /api/admin/memory-provider/test"] = Audience.AdminPolicy,

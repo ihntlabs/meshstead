@@ -19,6 +19,12 @@ public static class ExternalMemoryScopeKey
     public static string ForPrivate(Guid orgId, string personId, string? bankPrefix = null) =>
         $"{NormalizePrefix(bankPrefix)}org:{orgId:N}:private:{NormalizeId(personId)}";
 
+    public static string ForPrivateAgent(Guid orgId, Guid personId, string agentId, string? bankPrefix = null) =>
+        ForPrivateAgent(orgId, personId.ToString("N"), agentId, bankPrefix);
+
+    public static string ForPrivateAgent(Guid orgId, string personId, string agentId, string? bankPrefix = null) =>
+        $"{NormalizePrefix(bankPrefix)}org:{orgId:N}:private:{NormalizeId(personId)}:agent:{NormalizeId(agentId)}";
+
     public static string ForRoom(Guid orgId, Guid roomId, string? bankPrefix = null) =>
         ForRoom(orgId, roomId.ToString("N"), bankPrefix);
 
@@ -42,7 +48,15 @@ public static class ExternalMemoryScopeKey
     }
 }
 
-public sealed record ExternalMemoryRecallRequest(Guid OrgId, string ScopeKey, string Query, int Limit = 10);
+public sealed record ExternalMemoryRecallRequest(
+    Guid OrgId,
+    string ScopeKey,
+    string Query,
+    int Limit = 10,
+    Guid? PersonId = null,
+    Guid? RoomId = null,
+    string? AgentId = null,
+    bool? IsPrivateChat = null);
 
 public sealed record ExternalMemoryEntry(string Text, DateTimeOffset? At = null, string? ExternalId = null);
 
@@ -65,7 +79,10 @@ public sealed record ExternalMemoryRetainRequest(
     string Text,
     string? AgentId = null,
     Guid? ThreadId = null,
-    DateTimeOffset? At = null);
+    DateTimeOffset? At = null,
+    Guid? PersonId = null,
+    Guid? RoomId = null,
+    bool? IsPrivateChat = null);
 
 public sealed record ExternalMemoryHealthResult(bool Configured, bool Reachable, int? StatusCode, long LatencyMs);
 

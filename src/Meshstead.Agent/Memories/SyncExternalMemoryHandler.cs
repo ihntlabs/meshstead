@@ -19,6 +19,9 @@ public static class SyncExternalMemoryHandler
                 message.Text,
                 message.AgentId,
                 message.ThreadId,
-                message.At),
+                message.At,
+                message.PersonId,
+                message.RoomId,
+                message.IsPrivateChat),
             ct);
 }

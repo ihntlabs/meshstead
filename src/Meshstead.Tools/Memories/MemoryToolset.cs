@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Marten;
+using Meshstead.Jobs;
 using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -73,7 +74,10 @@ public sealed class MemorySaveTool(TimeProvider clock) : ITool
                     scrubbed,
                     ctx.Agent.Value,
                     ctx.Thread.Value,
-                    now));
+                    now,
+                    PersonId: ctx.Speaker.Value,
+                    RoomId: ctx.Room.Value,
+                    IsPrivateChat: JobTools.InPrivateChat(ctx)));
             }
         }
         return saved switch
@@ -140,7 +144,14 @@ public sealed class MemorySearchTool : ITool
             if (scrubbedQuery is not null)
             {
                 external = await externalProvider.RecallAsync(
-                    new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), scrubbedQuery),
+                    new ExternalMemoryRecallRequest(
+                        ctx.Org.Value,
+                        ExternalMemoryScopeKey.ForTurn(ctx),
+                        scrubbedQuery,
+                        PersonId: ctx.Speaker.Value,
+                        RoomId: ctx.Room.Value,
+                        AgentId: ctx.Agent.Value,
+                        IsPrivateChat: JobTools.InPrivateChat(ctx)),
                     ct);
             }
         }

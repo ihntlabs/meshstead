@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
+import { ChevronDownIcon, ChevronRightIcon, CopyIcon, PlusIcon, Trash2Icon } from '@lucide/vue'
 import { computed, ref, watch } from 'vue'
 import { toast } from 'vue-sonner'
 import { ApiError } from '@/shared/api/client'
@@ -7,15 +8,21 @@ import { keys } from '@/shared/query/keys'
 import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card'
+import { Checkbox } from '@/shared/ui/checkbox'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/shared/ui/field'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import {
   deleteExternalMemoryProvider,
+  getExternalMemoryBanks,
   getExternalMemoryProvider,
+  listAgents,
+  listPeople,
+  listSharedRooms,
   saveExternalMemoryProvider,
   testExternalMemoryProvider,
+  type ExternalMemoryBankMapping,
   type ExternalMemoryMode,
   type ExternalMemoryProviderKind,
   type ExternalMemoryTestView,
@@ -35,6 +42,60 @@ const bankPrefix = ref('')
 const apiKey = ref('')
 const mode = ref<ExternalMemoryMode>('Augment')
 const timeoutSeconds = ref('3')
+const isolatePrivateByAgent = ref(false)
+const bankMappings = ref<ExternalMemoryBankMapping[]>([])
+
+const isConfigured = computed(() => providerKind.value !== 'None')
+
+const peopleQuery = useQuery({
+  queryKey: keys.people.all(),
+  queryFn: listPeople,
+  enabled: isConfigured,
+})
+const roomsQuery = useQuery({
+  queryKey: keys.rooms.all(),
+  queryFn: listSharedRooms,
+  enabled: isConfigured,
+})
+const agentsQuery = useQuery({
+  queryKey: keys.agents.all(),
+  queryFn: listAgents,
+  enabled: isConfigured,
+})
+const banksQuery = useQuery({
+  queryKey: keys.externalMemory.banks(),
+  queryFn: getExternalMemoryBanks,
+  enabled: isConfigured,
+})
+
+const people = computed(() => peopleQuery.data.value ?? [])
+const rooms = computed(() => roomsQuery.data.value ?? [])
+const agents = computed(() => agentsQuery.data.value ?? [])
+const computedBanks = computed(() => banksQuery.data.value?.computedBanks ?? [])
+
+const newTargetKind = ref<'private' | 'room'>('private')
+const newTargetId = ref('')
+const newAgentId = ref('__all__')
+const newBankId = ref('')
+const newReadOnly = ref(true)
+const showComputedBanks = ref(false)
+const copiedBankId = ref<string | null>(null)
+
+const availableTargets = computed(() =>
+  newTargetKind.value === 'private'
+    ? people.value.map((p) => ({ id: p.id, name: p.displayName }))
+    : rooms.value.map((r) => ({ id: r.id, name: r.name })),
+)
+
+watch(
+  [newTargetKind, availableTargets],
+  ([, targets]) => {
+    if (!targets.some((t) => t.id === newTargetId.value)) {
+      newTargetId.value = targets[0]?.id ?? ''
+    }
+  },
+  { immediate: true },
+)
 
 function follow() {
   const v = view.value
@@ -45,6 +106,8 @@ function follow() {
   apiKey.value = ''
   mode.value = v.mode
   timeoutSeconds.value = String(v.timeoutSeconds ?? 3)
+  isolatePrivateByAgent.value = v.isolatePrivateByAgent ?? false
+  bankMappings.value = (v.bankMappings ?? []).map((m) => ({ ...m }))
 }
 
 let followed = false
@@ -70,6 +133,55 @@ function clearFeedback() {
   testResult.value = null
 }
 
+function targetName(mapping: ExternalMemoryBankMapping): string {
+  if (mapping.targetKind === 'private') {
+    return people.value.find((p) => p.id === mapping.targetId)?.displayName ?? mapping.targetId
+  }
+  return rooms.value.find((r) => r.id === mapping.targetId)?.name ?? mapping.targetId
+}
+
+function agentName(agentId: string | null): string {
+  if (!agentId) return 'All agents'
+  return agents.value.find((a) => a.id === agentId)?.displayName ?? agentId
+}
+
+function addMapping() {
+  clearFeedback()
+  const bankId = newBankId.value.trim()
+  if (!newTargetId.value || !bankId) return
+  bankMappings.value = [
+    ...bankMappings.value,
+    {
+      id: `draft-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      targetKind: newTargetKind.value,
+      targetId: newTargetId.value,
+      agentId: newAgentId.value === '__all__' ? null : newAgentId.value,
+      bankId,
+      readOnly: newReadOnly.value,
+    },
+  ]
+  newBankId.value = ''
+  newReadOnly.value = true
+}
+
+function removeMapping(id: string) {
+  clearFeedback()
+  bankMappings.value = bankMappings.value.filter((m) => m.id !== id)
+}
+
+async function copyBankId(bankId: string) {
+  try {
+    await navigator.clipboard.writeText(bankId)
+    copiedBankId.value = bankId
+    toast.success('Bank ID copied.')
+    setTimeout(() => {
+      if (copiedBankId.value === bankId) copiedBankId.value = null
+    }, 1500)
+  } catch {
+    toast.error('Could not copy bank ID.')
+  }
+}
+
 const save = useMutation({
   mutationFn: (kind: ExternalMemoryProviderKind) =>
     saveExternalMemoryProvider({
@@ -79,6 +191,14 @@ const save = useMutation({
       apiKey: kind === 'None' ? null : apiKey.value.trim() || null,
       mode: mode.value,
       timeoutSeconds: Number.parseInt(timeoutSeconds.value, 10) || 3,
+      isolatePrivateByAgent: kind === 'None' ? false : isolatePrivateByAgent.value,
+      bankMappings:
+        kind === 'None'
+          ? []
+          : bankMappings.value.map((m) => ({
+              ...m,
+              id: m.id.startsWith('draft-') ? '' : m.id,
+            })),
     }),
   onMutate: clearFeedback,
   onSuccess: async (_result, kind) => {
@@ -250,6 +370,199 @@ function submit() {
                   @input="clearFeedback"
                 />
               </Field>
+            </div>
+
+            <div class="rounded-lg border p-4 space-y-2">
+              <label class="flex items-start gap-3 cursor-pointer">
+                <Checkbox
+                  id="ext-memory-isolate-agent"
+                  class="mt-0.5"
+                  :model-value="isolatePrivateByAgent"
+                  @update:model-value="(v) => { isolatePrivateByAgent = v === true; clearFeedback() }"
+                />
+                <span class="space-y-1">
+                  <span class="block text-sm font-medium leading-none">Separate private memory banks per agent</span>
+                  <span class="block text-xs text-muted-foreground">
+                    Give each agent its own isolated private bank per person instead of sharing one private bank across all agents.
+                  </span>
+                </span>
+              </label>
+            </div>
+
+            <div class="rounded-lg border p-4 space-y-4">
+              <div>
+                <h3 class="text-sm font-medium">Bank mappings</h3>
+                <p class="text-xs text-muted-foreground">
+                  Map a person or shared room to an existing external bank as a read-only legacy source or a primary bank override.
+                </p>
+              </div>
+
+              <div v-if="bankMappings.length > 0" class="overflow-x-auto">
+                <table class="w-full text-sm">
+                  <thead>
+                    <tr class="border-b text-left text-xs text-muted-foreground">
+                      <th class="pb-2 pr-3 font-medium">Scope</th>
+                      <th class="pb-2 pr-3 font-medium">Target</th>
+                      <th class="pb-2 pr-3 font-medium">Agent</th>
+                      <th class="pb-2 pr-3 font-medium">Bank ID</th>
+                      <th class="pb-2 pr-3 font-medium">Mode</th>
+                      <th class="pb-2 text-right font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="m in bankMappings" :key="m.id" class="border-b last:border-b-0">
+                      <td class="py-2 pr-3 capitalize">{{ m.targetKind === 'private' ? 'Private' : 'Room' }}</td>
+                      <td class="py-2 pr-3">{{ targetName(m) }}</td>
+                      <td class="py-2 pr-3">{{ agentName(m.agentId) }}</td>
+                      <td class="py-2 pr-3 font-mono text-xs">{{ m.bankId }}</td>
+                      <td class="py-2 pr-3">
+                        <Badge :variant="m.readOnly ? 'secondary' : 'default'">
+                          {{ m.readOnly ? 'Read-only' : 'Primary' }}
+                        </Badge>
+                      </td>
+                      <td class="py-2 text-right">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label="Remove bank mapping"
+                          @click="removeMapping(m.id)"
+                        >
+                          <Trash2Icon class="size-4" />
+                        </Button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p v-else class="text-xs text-muted-foreground">No custom bank mappings configured.</p>
+
+              <div class="space-y-3 border-t pt-3">
+                <p class="text-xs font-medium text-muted-foreground">Add bank mapping</p>
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <Field>
+                    <FieldLabel for="ext-mapping-scope">Scope</FieldLabel>
+                    <Select v-model="newTargetKind" @update:model-value="clearFeedback">
+                      <SelectTrigger id="ext-mapping-scope" class="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="private">Private person</SelectItem>
+                          <SelectItem value="room">Shared room</SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel for="ext-mapping-target">{{ newTargetKind === 'private' ? 'Person' : 'Room' }}</FieldLabel>
+                    <Select v-model="newTargetId" :disabled="availableTargets.length === 0" @update:model-value="clearFeedback">
+                      <SelectTrigger id="ext-mapping-target" class="w-full">
+                        <SelectValue :placeholder="availableTargets.length === 0 ? 'None available' : 'Select target'" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem v-for="t in availableTargets" :key="t.id" :value="t.id">
+                            {{ t.name }}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel for="ext-mapping-agent">Agent</FieldLabel>
+                    <Select v-model="newAgentId" @update:model-value="clearFeedback">
+                      <SelectTrigger id="ext-mapping-agent" class="w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          <SelectItem value="__all__">All agents</SelectItem>
+                          <SelectItem v-for="a in agents" :key="a.id" :value="a.id">
+                            {{ a.displayName }}
+                          </SelectItem>
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  </Field>
+
+                  <Field>
+                    <FieldLabel for="ext-mapping-bank-id">Bank ID</FieldLabel>
+                    <Input
+                      id="ext-mapping-bank-id"
+                      v-model="newBankId"
+                      type="text"
+                      placeholder="legacy-bank-id"
+                      @input="clearFeedback"
+                    />
+                  </Field>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                  <label class="flex items-center gap-2 text-sm cursor-pointer">
+                    <Checkbox
+                      id="ext-mapping-readonly"
+                      :model-value="newReadOnly"
+                      @update:model-value="(v) => { newReadOnly = v === true }"
+                    />
+                    <span>Read-only legacy bank</span>
+                  </label>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    :disabled="!newTargetId || !newBankId.trim()"
+                    @click="addMapping"
+                  >
+                    <PlusIcon class="mr-1.5 size-4" />
+                    Add mapping
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            <div class="rounded-lg border p-4 space-y-3">
+              <button
+                type="button"
+                class="flex w-full items-center justify-between text-left text-sm font-medium"
+                :aria-expanded="showComputedBanks"
+                @click="showComputedBanks = !showComputedBanks"
+              >
+                <span>Computed bank IDs</span>
+                <ChevronDownIcon v-if="showComputedBanks" class="size-4 text-muted-foreground" />
+                <ChevronRightIcon v-else class="size-4 text-muted-foreground" />
+              </button>
+
+              <div v-if="showComputedBanks" class="space-y-2 border-t pt-3">
+                <p v-if="banksQuery.isPending.value" class="text-xs text-muted-foreground">Loading computed bank IDs…</p>
+                <p v-else-if="computedBanks.length === 0" class="text-xs text-muted-foreground">No people or shared rooms found.</p>
+                <div
+                  v-for="b in computedBanks"
+                  :key="b.bankId"
+                  class="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-3 py-2 text-xs"
+                >
+                  <div class="min-w-0 space-y-0.5">
+                    <div class="font-medium">
+                      {{ b.targetKind === 'private' ? 'Private' : 'Room' }}: {{ b.targetName }}
+                      <span v-if="b.agentName" class="text-muted-foreground"> · {{ b.agentName }}</span>
+                    </div>
+                    <div class="truncate font-mono text-muted-foreground">{{ b.bankId }}</div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    :aria-label="`Copy bank ID ${b.bankId}`"
+                    @click="copyBankId(b.bankId)"
+                  >
+                    <CopyIcon class="mr-1 size-3.5" />
+                    {{ copiedBankId === b.bankId ? 'Copied' : 'Copy' }}
+                  </Button>
+                </div>
+              </div>
             </div>
           </template>
 

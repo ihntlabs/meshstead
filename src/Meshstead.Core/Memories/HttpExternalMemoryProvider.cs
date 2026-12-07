@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -65,10 +66,63 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
         if (!IsActive(config))
             return ExternalMemoryRecallResult.NotConfigured;
 
-        var bankKey = ApplyBankPrefix(config!.BankPrefix, request.ScopeKey);
-        var baseUrl = config.BaseUrl!.TrimEnd('/');
-        var apiKey = UnprotectKey(config);
+        var resolved = ExternalMemoryBankResolver.Resolve(
+            config!,
+            new ExternalMemoryBankContext(
+                request.OrgId,
+                request.ScopeKey,
+                request.PersonId,
+                request.RoomId,
+                request.AgentId,
+                request.IsPrivateChat));
 
+        var baseUrl = config!.BaseUrl!.TrimEnd('/');
+        var apiKey = UnprotectKey(config);
+        using var timeoutCts = TimeoutTokenSource(config, ct);
+
+        if (resolved.AdditionalReadOnlyBankKeys.Count == 0)
+        {
+            var single = await RecallBankAsync(config, baseUrl, apiKey, resolved.PrimaryBankKey, request, ct, timeoutCts.Token);
+            return single.Succeeded
+                ? new ExternalMemoryRecallResult(Configured: true, Succeeded: true, config.Mode, single.Entries)
+                : ExternalMemoryRecallResult.Failed(config.Mode);
+        }
+
+        var bankKeys = new List<string>(1 + resolved.AdditionalReadOnlyBankKeys.Count) { resolved.PrimaryBankKey };
+        bankKeys.AddRange(resolved.AdditionalReadOnlyBankKeys);
+
+        var results = await Task.WhenAll(
+            bankKeys.Select(bankKey => RecallBankAsync(config, baseUrl, apiKey, bankKey, request, ct, timeoutCts.Token)));
+
+        if (!results.Any(r => r.Succeeded))
+            return ExternalMemoryRecallResult.Failed(config.Mode);
+
+        var seenTexts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var merged = new List<ExternalMemoryEntry>();
+        foreach (var result in results)
+        {
+            if (!result.Succeeded) continue;
+            foreach (var entry in result.Entries)
+            {
+                if (merged.Count >= request.Limit) break;
+                if (seenTexts.Add(entry.Text))
+                    merged.Add(entry);
+            }
+            if (merged.Count >= request.Limit) break;
+        }
+
+        return new ExternalMemoryRecallResult(Configured: true, Succeeded: true, config.Mode, merged);
+    }
+
+    private async Task<(bool Succeeded, IReadOnlyList<ExternalMemoryEntry> Entries)> RecallBankAsync(
+        ExternalMemoryConfig config,
+        string baseUrl,
+        string? apiKey,
+        string bankKey,
+        ExternalMemoryRecallRequest request,
+        CancellationToken callerCt,
+        CancellationToken timeoutCt)
+    {
         var (path, payload) = config.ProviderKind switch
         {
             ExternalMemoryProviderKind.Hindsight => (
@@ -83,35 +137,36 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
             _ => throw new InvalidOperationException($"Unsupported provider kind: {config.ProviderKind}")
         };
 
-        using var timeoutCts = TimeoutTokenSource(config, ct);
         try
         {
             using var client = _createClient();
             using var msg = CreateRequest(HttpMethod.Post, path, apiKey, payload);
-            using var response = await client.SendAsync(msg, timeoutCts.Token);
+            using var response = await client.SendAsync(msg, timeoutCt);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                return (true, []);
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning("External memory recall failed with status {StatusCode} for org {OrgId} ({Provider})",
                     (int)response.StatusCode, request.OrgId, config.ProviderKind);
-                return ExternalMemoryRecallResult.Failed(config.Mode);
+                return (false, []);
             }
 
-            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCts.Token);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCts.Token);
+            await using var stream = await response.Content.ReadAsStreamAsync(timeoutCt);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: timeoutCt);
             var entries = ParseRecallEntries(doc.RootElement, request.Limit);
-            return new ExternalMemoryRecallResult(Configured: true, Succeeded: true, config.Mode, entries);
+            return (true, entries);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!callerCt.IsCancellationRequested)
         {
             _logger.LogWarning("External memory recall timed out after {TimeoutSeconds}s for org {OrgId} ({Provider})",
                 config.TimeoutSeconds, request.OrgId, config.ProviderKind);
-            return ExternalMemoryRecallResult.Failed(config.Mode);
+            return (false, []);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or UriFormatException or InvalidOperationException or FormatException)
         {
             _logger.LogWarning("External memory recall error ({ErrorType}) for org {OrgId} ({Provider})",
                 ex.GetType().Name, request.OrgId, config.ProviderKind);
-            return ExternalMemoryRecallResult.Failed(config.Mode);
+            return (false, []);
         }
     }
 
@@ -124,8 +179,16 @@ public sealed class HttpExternalMemoryProvider : IExternalMemoryProvider
         if (!IsActive(config))
             return false;
 
-        var bankKey = ApplyBankPrefix(config!.BankPrefix, request.ScopeKey);
-        var baseUrl = config.BaseUrl!.TrimEnd('/');
+        var bankKey = ExternalMemoryBankResolver.Resolve(
+            config!,
+            new ExternalMemoryBankContext(
+                request.OrgId,
+                request.ScopeKey,
+                request.PersonId,
+                request.RoomId,
+                request.AgentId,
+                request.IsPrivateChat)).PrimaryBankKey;
+        var baseUrl = config!.BaseUrl!.TrimEnd('/');
         var apiKey = UnprotectKey(config);
         var timestamp = (request.At ?? _clock.GetUtcNow()).ToString("O");
 
