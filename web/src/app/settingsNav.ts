@@ -7,7 +7,7 @@ export type SettingsLink = { to: string; label: string; icon: Component }
 export const personalLinks: SettingsLink[] = [
   { to: '/settings/account', label: 'Account & Channels', icon: UserCog },
   { to: '/settings/jobs', label: 'Jobs', icon: CalendarClock },
-  { to: '/settings/memory', label: 'Memory & Skills', icon: Brain },
+  { to: '/settings/memory', label: 'Knowledge, Memory & Skills', icon: Brain },
   { to: '/settings/integrations', label: 'Integrations & Credentials', icon: Plug },
   { to: '/settings/workspace', label: 'Workspace & Network', icon: Globe },
   { to: '/settings/safety', label: 'Safety & Approvals', icon: ShieldCheck },

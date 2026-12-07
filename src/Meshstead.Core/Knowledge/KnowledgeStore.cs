@@ -176,12 +176,44 @@ public sealed class KnowledgeStore(IQuerySession q)
             .Take(limit)
             .ToListAsync(ct);
 
+    public async Task<IReadOnlyList<KnowledgeDocument>> ListDocumentsFilteredAsync(
+        Guid orgId, Guid collectionId, string? prefix, string? tag, CancellationToken ct, int limit = 500)
+    {
+        var docs = await q.Query<KnowledgeDocument>()
+            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
+            .OrderBy(d => d.Path)
+            .ToListAsync(ct);
+
+        IEnumerable<KnowledgeDocument> filtered = docs;
+        if (!string.IsNullOrWhiteSpace(prefix))
+        {
+            var p = prefix.Trim().Replace('\\', '/').TrimStart('/');
+            filtered = filtered.Where(d => d.Path.StartsWith(p, StringComparison.OrdinalIgnoreCase));
+        }
+        if (!string.IsNullOrWhiteSpace(tag))
+        {
+            var t = tag.Trim().TrimStart('#');
+            filtered = filtered.Where(d => d.Tags.Any(dt => string.Equals(dt, t, StringComparison.OrdinalIgnoreCase)));
+        }
+        return [.. filtered.Take(Math.Clamp(limit, 1, 2000))];
+    }
+
+    public async Task<IReadOnlyList<(Guid Id, string Path, string ContentHash)>> ListDocumentManifestAsync(
+        Guid orgId, Guid collectionId, CancellationToken ct)
+    {
+        var rows = await q.Query<KnowledgeDocument>()
+            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
+            .OrderBy(d => d.Path)
+            .Select(d => new { d.Id, d.Path, d.ContentHash })
+            .ToListAsync(ct);
+        return [.. rows.Select(r => (r.Id, r.Path, r.ContentHash))];
+    }
+
     /// <summary>Lists all documents in a collection without pagination, for sync delta comparison.</summary>
     public async Task<IReadOnlyList<KnowledgeDocument>> ListAllDocumentsInCollectionAsync(Guid orgId, Guid collectionId, CancellationToken ct) =>
         await q.Query<KnowledgeDocument>()
             .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
             .ToListAsync(ct);
-
     public async Task<IReadOnlyList<KnowledgeChunk>> GetChunksForDocumentAsync(Guid orgId, Guid documentId, CancellationToken ct) =>
         await q.Query<KnowledgeChunk>()
             .Where(c => c.OrgId == orgId && c.DocumentId == documentId)
@@ -442,8 +474,8 @@ public sealed class KnowledgeStore(IQuerySession q)
         DateTimeOffset now,
         CancellationToken ct)
     {
-        var col = await GetCollectionAsync(orgId, collectionId, ct);
-        if (col is null) return;
+        var col = await session.LoadAsync<KnowledgeCollection>(collectionId, ct);
+        if (col is null || col.OrgId != orgId) return;
 
         var existingDocs = await q.Query<KnowledgeDocument>()
             .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
@@ -483,6 +515,32 @@ public sealed class KnowledgeStore(IQuerySession q)
         col.DocumentCount = docCount;
         col.ChunkCount = chunkCount;
         col.TotalBytes = totalBytes;
+        col.UpdatedAt = now;
+        session.Store(col);
+    }
+
+    /// <summary>
+    /// Recomputes <see cref="KnowledgeCollection"/> counts from committed documents in the store.
+    /// Call after <c>SaveChangesAsync</c> following bulk document upserts or deletes.
+    /// </summary>
+    public async Task RecalculateCollectionStatsAsync(
+        IDocumentSession session,
+        Guid orgId,
+        Guid collectionId,
+        DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var col = await session.LoadAsync<KnowledgeCollection>(collectionId, ct);
+        if (col is null || col.OrgId != orgId) return;
+
+        var existingDocs = await q.Query<KnowledgeDocument>()
+            .Where(d => d.OrgId == orgId && d.CollectionId == collectionId)
+            .Select(d => new { d.ChunkCount, d.ByteCount })
+            .ToListAsync(ct);
+
+        col.DocumentCount = existingDocs.Count;
+        col.ChunkCount = existingDocs.Sum(d => d.ChunkCount);
+        col.TotalBytes = existingDocs.Sum(d => (long)d.ByteCount);
         col.UpdatedAt = now;
         session.Store(col);
     }

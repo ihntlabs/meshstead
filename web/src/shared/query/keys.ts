@@ -246,4 +246,16 @@ export const keys = {
     /** Full board detail including all cards, comments, and audit trails. */
     detail: (boardId: string) => ['boards', 'detail', boardId] as const,
   },
+  knowledge: {
+    /** Every knowledge collection and document query. */
+    root: () => ['knowledge'] as const,
+    /** Readable collections for the signed-in person. */
+    collections: () => ['knowledge', 'collections'] as const,
+    /** Documents inside a collection, optionally filtered. */
+    documents: (collectionId: string, prefix = '', tag = '') =>
+      ['knowledge', 'documents', collectionId, prefix, tag] as const,
+    /** Full content of one document by path. */
+    documentContent: (collectionId: string, path: string) =>
+      ['knowledge', 'document', collectionId, path] as const,
+  },
 }

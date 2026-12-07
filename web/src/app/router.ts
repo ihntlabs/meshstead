@@ -41,6 +41,7 @@ export function createAppRouter(history: RouterHistory) {
       { path: '/settings/secrets', redirect: '/settings/integrations?tab=secrets' },
       { path: '/settings/sign-in', redirect: '/settings/account?tab=sign-in' },
       { path: '/settings/skills', redirect: '/settings/memory?tab=skills' },
+      { path: '/settings/knowledge', redirect: '/settings/memory?tab=knowledge' },
       { path: '/admin/channels', redirect: '/settings/account?tab=org-channels', meta: { admin: true } },
       { path: '/admin/providers', redirect: '/admin/agents?tab=providers', meta: { admin: true } },
       { path: '/admin/rooms', redirect: '/admin/people?tab=rooms', meta: { admin: true } },

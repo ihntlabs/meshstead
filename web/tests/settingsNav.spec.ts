@@ -127,7 +127,7 @@ describe('the settings space', () => {
     expect(links.map((a) => a.text())).toEqual([
       'Account & Channels',
       'Jobs',
-      'Memory & Skills',
+      'Knowledge, Memory & Skills',
       'Integrations & Credentials',
       'Workspace & Network',
       'Safety & Approvals',
