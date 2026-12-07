@@ -89,7 +89,10 @@ public static class RequestDeliveryHandler
         else
         {
             webPushEligible = devices.Count > 0 && !viewingInWeb;
-            eligibleAccounts = viewingInWeb
+            // Never mirror ordinary web-originated agent replies into linked chat channels (Discord/Telegram/Slack)
+            // just because the user switched tabs or closed the browser; reserve channel fan-out for proactive
+            // notifications (jobs, approvals, mentions, person messages) or channel-initiated conversations above.
+            eligibleAccounts = viewingInWeb || cmd.Kind == DeliveryKind.AgentReply
                 ? []
                 : configuredAccounts.Where(a => a.DeliveryEnabled).ToList();
         }

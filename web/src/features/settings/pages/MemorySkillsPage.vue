@@ -32,6 +32,7 @@ const activeTab = useQueryTab(tabs)
   <AdminPage
     title="Knowledge, Memory & Skills"
     description="Manage knowledge collections, agent memory, skills, and external memory providers."
+    :wide="activeTab === 'knowledge'"
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="Knowledge, Memory & Skills sections" />
     <ExternalMemoryCard v-if="activeTab === 'external-memory' && isAdmin" />

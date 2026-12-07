@@ -316,11 +316,11 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             new ChannelInboundMessage(TelegramChannel.Id, "7001", "@jeffcj", "7001", true, "c4", null, "/new", f.Clock.GetUtcNow()),
             CancellationToken.None);
 
-        // Post in shared room so Telegram receives an outbound notification carrying MessageId -> creates outbound ChannelMessageLink
-        await f.PostAndWaitAsync(fam.Jeff, fam.GThread, "@jules ping shared room");
+        // Post a proactive mention in shared room so Telegram receives an outbound notification carrying MessageId -> creates outbound ChannelMessageLink
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@Jeff ping shared room");
         var sharedBotMsg = f.Telegram.Sent[^1];
-        sharedBotMsg.HtmlText.ShouldContain("Jules in Family");
-        sharedBotMsg.HtmlText.ShouldContain("@jules ping shared room");
+        sharedBotMsg.HtmlText.ShouldContain("Amanda mentioned you in Family");
+        sharedBotMsg.HtmlText.ShouldContain("@Jeff ping shared room");
 
         // Swipe-to-reply to that shared room Telegram message routes into fam.GThread!
         await ReceiveDmAsync("7001", "dm-swipe-1", "@jules follow up on shared", replyToMsgId: sharedBotMsg.MessageId);
@@ -362,6 +362,11 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(200);
         });
 
+        // 0. Web-originated AgentReply notifies Web Push only and does NOT leak to Telegram
+        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "web reply stays off telegram");
+        f.WebPush.Sent.Count.ShouldBe(1);
+        f.Telegram.Sent.Count.ShouldBe(0);
+
         // 1. Transient failure (429) on Telegram retries cleanly WITHOUT double-ringing Web Push
         f.Telegram.ScriptSequence(
             "7001",
@@ -373,13 +378,13 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             {
                 await f.Host.Scenario(s =>
                 {
-                    s.AsPerson(fam.Jeff);
-                    s.Post.Json(new { text = "ring both channels" }).ToUrl($"/api/threads/{fam.PJThread}/messages");
+                    s.AsPerson(fam.Amanda);
+                    s.Post.Json(new { text = "@Jeff ring both channels" }).ToUrl($"/api/threads/{fam.GThread}/messages");
                     s.StatusCodeShouldBe(202);
                 });
             }));
 
-        f.WebPush.Sent.Count.ShouldBe(1);
+        f.WebPush.Sent.Count.ShouldBe(2);
         f.Telegram.Sent.Count.ShouldBe(2);
 
         // 2. Delivery toggle off suppresses Telegram outbound while Web Push still delivers
@@ -389,8 +394,8 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.Put.Json(new { enabled = false }).ToUrl("/api/me/channels/telegram/delivery");
             s.StatusCodeShouldBe(204);
         });
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "push only now");
-        f.WebPush.Sent.Count.ShouldBe(2);
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@Jeff push only now");
+        f.WebPush.Sent.Count.ShouldBe(3);
         f.Telegram.Sent.Count.ShouldBe(2);
 
         // 3. Re-enable delivery, then script 403 Unreachable -> auto-disables DeliveryEnabled on ChannelAccount
@@ -401,7 +406,7 @@ public class TelegramChannelTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
         f.Telegram.ScriptResult("7001", new ChannelOutboundResult(ChannelSendOutcome.Unreachable, null, 403, "Forbidden: blocked"));
-        await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "user blocked bot");
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@Jeff user blocked bot");
 
         await using var q = f.Query();
         var acct = await q.LoadAsync<ChannelAccount>(ChannelIds.AccountId(TelegramChannel.Id, "7001"));

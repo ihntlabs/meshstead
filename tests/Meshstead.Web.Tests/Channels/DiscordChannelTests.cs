@@ -360,6 +360,11 @@ public class DiscordChannelTests(MeshsteadFixture f) : IAsyncLifetime
         var sentCountBeforeWeb = f.Discord.Sent.Count;
         await f.PostAndWaitAsync(fam.Jeff, fam.PJThread, "Posted from Web UI");
         f.WebPush.Sent.Count.ShouldBe(1);
+        f.Telegram.Sent.Count.ShouldBe(0);
+        f.Discord.Sent.Count.ShouldBe(sentCountBeforeWeb);
+
+        await f.PostAndWaitAsync(fam.Amanda, fam.GThread, "@Jeff proactive mention");
+        f.WebPush.Sent.Count.ShouldBe(2);
         f.Telegram.Sent.Count.ShouldBe(1);
         f.Discord.Sent.Count.ShouldBe(sentCountBeforeWeb);
     }

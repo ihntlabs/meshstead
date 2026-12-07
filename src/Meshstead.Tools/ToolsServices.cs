@@ -137,7 +137,7 @@ public static class ToolsServices
 
         // The org's internal destinations, read (the addresses on its network Meshstead may reach). It needs a Marten session from the host.
         services.AddScoped<InternalDestinations>();
-        services.AddScoped<INetworkDestinationReader>(sp => sp.GetRequiredService<InternalDestinations>());
+        services.AddScoped<INetworkDestinationReader, InternalDestinations>();
         services.AddSingleton<ITool, NetworkAllowEndpointsTool>();
 
         // Connections: the secrets key, read once at start (or auto-generated in the data folder when no external key dir is
