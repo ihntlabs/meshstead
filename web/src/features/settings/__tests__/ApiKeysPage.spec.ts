@@ -27,6 +27,7 @@ describe('ApiKeysPage', () => {
     session.me = {
       personId: 'p1',
       orgId: 'o1',
+      orgName: 'Test Org',
       displayName: 'Test User',
       role,
       timeZone: 'America/New_York',
