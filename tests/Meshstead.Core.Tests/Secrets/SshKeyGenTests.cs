@@ -222,4 +222,57 @@ public class SshKeyGenTests
         stdout.ShouldContain("User root");
         stdout.ShouldContain("proxyport=41234");
     }
+
+    [Fact]
+    public async Task wrap_with_ssh_keys_brokered_agent_sets_env_ssh_config_and_exits_cleanly()
+    {
+        var (_, pubLine) = SshKeyGen.GenerateEd25519("broker-bash-test");
+        var cfg = NetworkEndpointHelper.BuildSshHostsConfig(
+            [new InternalDestination { Host = "10.0.0.100", Port = 22, Alias = "mini-pc", SshUser = "root" }],
+            defaultKeyUser: "root");
+        var brokered = new BrokeredSshKey("HOMELAB_SSH", pubLine, "root");
+        var agentHost = SshAgentBroker.HostFor(Guid.NewGuid());
+        var wrapped = CommandRun.WrapWithSshKeys(
+            """
+            echo "dir=$__ms_ssh_dir"
+            echo "sock=$SSH_AUTH_SOCK"
+            echo "cfg=$MESHSTEAD_SSH_CONFIG"
+            echo "pub=$(cat "$HOMELAB_SSH_FILE")"
+            command -v ssh
+            grep -E 'Host mini-pc|User root' "$MESHSTEAD_SSH_CONFIG"
+            """,
+            [],
+            cfg,
+            agentHost,
+            [brokered]);
+
+        var psi = new ProcessStartInfo("bash", ["--noprofile", "--norc", "-c", wrapped])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var proc = Process.Start(psi)!;
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(cts.Token);
+        var stderrTask = proc.StandardError.ReadToEndAsync(cts.Token);
+        await proc.WaitForExitAsync(cts.Token);
+        var stdout = await stdoutTask;
+        var stderr = await stderrTask;
+
+        proc.ExitCode.ShouldBe(0, stderr);
+        stdout.ShouldContain("dir=/tmp/meshstead-ssh.");
+        stdout.ShouldContain("sock=/tmp/meshstead-ssh.");
+        stdout.ShouldContain("/agent.sock");
+        stdout.ShouldContain("cfg=/tmp/meshstead-ssh.");
+        stdout.ShouldContain("/ssh_config");
+        stdout.ShouldContain(pubLine);
+        stdout.ShouldContain("Host mini-pc");
+        stdout.ShouldContain("User root");
+        stdout.ShouldContain("/bin/ssh");
+
+        var dirLine = stdout.Split('\n').First(l => l.StartsWith("dir=", StringComparison.Ordinal));
+        var dirPath = dirLine["dir=".Length..].Trim();
+        Directory.Exists(dirPath).ShouldBeFalse();
+    }
 }
