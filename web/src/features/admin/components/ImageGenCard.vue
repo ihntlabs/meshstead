@@ -23,6 +23,7 @@ import {
 } from '../api'
 
 const DEFAULT_MODELS: Record<Exclude<ImageGenKind, 'off'>, string> = {
+  'chatgpt-account': 'gpt-image-2.5',
   provider: 'gpt-image-1',
   openai: 'gpt-image-1',
   gemini: 'gemini-2.5-flash-image',
@@ -97,6 +98,8 @@ const keyPlaceholder = computed(() =>
 )
 
 const NOTICE: Record<Exclude<ImageGenKind, 'off'>, string> = {
+  'chatgpt-account':
+    "Image prompts are sent to OpenAI using your linked ChatGPT account. An agent writes the prompt from the conversation. OpenAI's terms apply.",
   provider:
     'Image prompts are sent to the selected model provider. An agent writes the prompt from the conversation. That provider’s terms apply.',
   openai:
@@ -201,6 +204,7 @@ function formatBytes(bytes: number | null): string {
               <SelectContent>
                 <SelectGroup>
                   <SelectItem value="off">Off</SelectItem>
+                  <SelectItem value="chatgpt-account" :disabled="!view?.chatGptAvailable">ChatGPT account (linked)</SelectItem>
                   <SelectItem value="provider">Model provider (OpenAI-compatible)</SelectItem>
                   <SelectItem value="openai">OpenAI (GPT Image / DALL·E)</SelectItem>
                   <SelectItem value="gemini">Google Gemini (Gemini Image / Imagen)</SelectItem>
@@ -208,7 +212,17 @@ function formatBytes(bytes: number | null): string {
                 </SelectGroup>
               </SelectContent>
             </Select>
+            <FieldDescription v-if="view && !view.chatGptAvailable">Link and sign in to a ChatGPT account above to enable ChatGPT account image generation.</FieldDescription>
           </Field>
+
+          <div
+            v-if="view?.usingChatGptDefault && kind === 'chatgpt-account'"
+            data-chatgpt-default-note
+            class="flex items-start gap-3 rounded-2xl border border-notice-border bg-notice px-4 py-3 text-sm leading-snug text-notice-foreground"
+          >
+            <Info class="mt-0.5 size-4 shrink-0 text-notice-strong" aria-hidden="true" />
+            <p class="min-w-0">Automatically enabled via your linked ChatGPT account. Click Turn off to disable.</p>
+          </div>
 
           <Field v-if="kind === 'provider'">
             <FieldLabel for="image-gen-provider">Model provider</FieldLabel>
@@ -266,6 +280,7 @@ function formatBytes(bytes: number | null): string {
                 @input="clearFeedback"
               />
               <FieldDescription v-if="kind === 'gemini'">e.g. gemini-2.5-flash-image or imagen-3.0-generate-002</FieldDescription>
+              <FieldDescription v-else-if="kind === 'chatgpt-account'">e.g. gpt-image-2.5</FieldDescription>
               <FieldDescription v-else>e.g. gpt-image-1 or dall-e-3</FieldDescription>
             </Field>
 

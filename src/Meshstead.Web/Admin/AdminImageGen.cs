@@ -19,21 +19,51 @@ public sealed record ImageGenView(
     string DefaultQuality,
     bool KeySet,
     string? KeyLast4,
-    DateTimeOffset? UpdatedAt)
+    DateTimeOffset? UpdatedAt,
+    bool ChatGptAvailable,
+    bool UsingChatGptDefault)
 {
     public const string Off = "off";
 }
 
+public sealed record AdminImageGenData(ImageGenSetting? Setting, bool ChatGptAvailable);
+
 public static class AdminImageGenEndpoint
 {
-    public static Task<ImageGenSetting?> LoadAsync([NotBody] Person caller, IQuerySession session, CancellationToken ct) =>
-        session.LoadAsync<ImageGenSetting>(caller.OrgId, ct);
+    public static async Task<AdminImageGenData> LoadAsync(
+        [NotBody] Person caller,
+        IQuerySession session,
+        IChatGptImageGenAccess chatGptAccess,
+        CancellationToken ct)
+    {
+        var setting = await session.LoadAsync<ImageGenSetting>(caller.OrgId, ct);
+        var chatGptAvailable = await chatGptAccess.IsAvailableAsync(caller.OrgId, ct);
+        return new AdminImageGenData(setting, chatGptAvailable);
+    }
 
     [Authorize(Policy = Policies.Admin)]
     [WolverineGet("/api/admin/image-gen")]
-    public static ImageGenView Get([NotBody] ImageGenSetting? setting) =>
-        setting is null
-            ? new ImageGenView(
+    public static ImageGenView Get([NotBody] AdminImageGenData data)
+    {
+        if (data.Setting is null && data.ChatGptAvailable)
+        {
+            return new ImageGenView(
+                ImageGenSetting.ChatGptAccount,
+                null,
+                null,
+                ImageGenSetting.DefaultChatGptModel,
+                ImageGenSetting.DefaultSizeValue,
+                ImageGenSetting.DefaultQualityValue,
+                false,
+                null,
+                null,
+                ChatGptAvailable: true,
+                UsingChatGptDefault: true);
+        }
+
+        if (data.Setting is null || data.Setting.Disabled)
+        {
+            return new ImageGenView(
                 ImageGenView.Off,
                 null,
                 null,
@@ -42,15 +72,23 @@ public static class AdminImageGenEndpoint
                 ImageGenSetting.DefaultQualityValue,
                 false,
                 null,
-                null)
-            : new ImageGenView(
-                setting.Kind,
-                setting.ProviderName,
-                setting.Url,
-                setting.Model,
-                setting.DefaultSize,
-                setting.DefaultQuality,
-                !string.IsNullOrEmpty(setting.ProtectedKey),
-                setting.KeyLast4,
-                setting.UpdatedAt);
+                data.Setting?.UpdatedAt,
+                ChatGptAvailable: data.ChatGptAvailable,
+                UsingChatGptDefault: false);
+        }
+
+        var setting = data.Setting;
+        return new ImageGenView(
+            setting.Kind,
+            setting.ProviderName,
+            setting.Url,
+            setting.Model,
+            setting.DefaultSize,
+            setting.DefaultQuality,
+            !string.IsNullOrEmpty(setting.ProtectedKey),
+            setting.KeyLast4,
+            setting.UpdatedAt,
+            ChatGptAvailable: data.ChatGptAvailable,
+            UsingChatGptDefault: false);
+    }
 }
