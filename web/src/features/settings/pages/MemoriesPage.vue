@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Brain } from '@lucide/vue'
+import { Brain, ChevronDown, Download, Upload } from '@lucide/vue'
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { refDebounced } from '@vueuse/core'
 import { computed, ref } from 'vue'
@@ -12,11 +12,13 @@ import { Badge } from '@/shared/ui/badge'
 import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/shared/ui/dropdown-menu'
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/shared/ui/empty'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
-import { editMemory, forgetLearned, forgetMemory, type KnownItem, listKnown, shareMemory } from '../memoriesApi'
+import { editMemory, exportMemoriesUrl, forgetLearned, forgetMemory, type KnownItem, listKnown, shareMemory } from '../memoriesApi'
+import MemoryImportDialog from '../components/MemoryImportDialog.vue'
 
 const ALL = 'all'
 
@@ -56,6 +58,7 @@ const fromText = (m: KnownItem) =>
 
 const editing = ref<{ id: string; text: string } | null>(null)
 const forgetting = ref<{ kind: 'note' | 'learned'; id: string; text: string } | null>(null)
+const importOpen = ref(false)
 // Forgetting or editing restarts the list from its first page: a row that moved is never skipped.
 const refresh = () => queryClient.invalidateQueries({ queryKey: keys.memories.root() })
 
@@ -93,6 +96,30 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     description="Notes and facts your agents learned from chats, scoped to the rooms where they were shared. Use Off the record in a chat menu to prevent learning, or forget an item to stop future use."
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
+
+    <div class="flex flex-wrap items-center justify-end gap-2">
+      <Button type="button" variant="outline" size="sm" data-open-import @click="importOpen = true">
+        <Upload class="mr-1.5 size-4" />
+        Import
+      </Button>
+      <DropdownMenu>
+        <DropdownMenuTrigger as-child>
+          <Button type="button" variant="outline" size="sm" data-export-menu>
+            <Download class="mr-1.5 size-4" />
+            Export
+            <ChevronDown class="ml-1 size-4" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem as-child>
+            <a :href="exportMemoriesUrl('json')" download="meshstead-memories.json" data-export-json>Export as JSON</a>
+          </DropdownMenuItem>
+          <DropdownMenuItem as-child>
+            <a :href="exportMemoriesUrl('markdown')" download="meshstead-memories.md" data-export-markdown>Export as Markdown</a>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">
       <Input v-model="search" data-search type="search" class="min-w-0 flex-1" placeholder="Search what agents know" aria-label="Search what agents know" maxlength="200" />
@@ -188,5 +215,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
         </DialogFooter>
       </DialogContent>
     </Dialog>
+
+    <MemoryImportDialog v-model:open="importOpen" :agents="agentChoices" @imported="refresh()" />
   </AdminPage>
 </template>

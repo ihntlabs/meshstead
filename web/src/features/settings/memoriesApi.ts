@@ -38,3 +38,52 @@ export const listKnown = (filter: KnownFilter, after?: string | null) => {
   const text = query.toString()
   return api<KnownPage>(`/api/me/known${text ? `?${text}` : ''}`)
 }
+
+export type MemoryImportFormat = 'auto' | 'json' | 'markdown' | 'text'
+export type MemoryImportStatus = 'add' | 'duplicate' | 'too_long' | 'over_limit'
+
+export type MemoryImportRequest = {
+  content: string
+  format?: MemoryImportFormat
+  allAgents: boolean
+  agentId?: string | null
+}
+
+export type MemoryImportPreviewItem = {
+  text: string
+  status: MemoryImportStatus
+  agent: string
+  allAgents: boolean
+}
+
+export type MemoryImportPreview = {
+  totalCount: number
+  addCount: number
+  duplicateCount: number
+  tooLongCount: number
+  overLimitCount: number
+  remainingCapacity: number
+  items: MemoryImportPreviewItem[]
+  truncated: boolean
+}
+
+export type MemoryImportResult = {
+  addedCount: number
+  duplicateCount: number
+  tooLongCount: number
+  overLimitCount: number
+  remainingCapacity: number
+  addedMemories: Memory[]
+}
+
+export const exportMemoriesUrl = (format: 'json' | 'markdown', includeLearned = false) => {
+  const query = new URLSearchParams({ format })
+  if (includeLearned) query.set('includeLearned', 'true')
+  return `/api/me/memories/export?${query.toString()}`
+}
+
+export const previewMemoryImport = (request: MemoryImportRequest) =>
+  api<MemoryImportPreview>('/api/me/memories/import/preview', { method: 'POST', body: request })
+
+export const importMemories = (request: MemoryImportRequest) =>
+  api<MemoryImportResult>('/api/me/memories/import', { method: 'POST', body: request })

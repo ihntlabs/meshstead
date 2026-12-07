@@ -32,7 +32,7 @@ public enum MemorySave
 public sealed partial class MemoryStore(IDocumentSession session, IOrgSnapshotSource snapshots)
 {
     public const int MaxChars = 500;
-    public const int MaxPerScope = 300;
+    public const int MaxPerScope = 1000;
     public const int MaxFound = 20;
     public const int MaxInPrompt = 30;
     public const int MaxPromptChars = 4000;
