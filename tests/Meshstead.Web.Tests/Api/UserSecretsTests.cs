@@ -258,7 +258,7 @@ public class UserSecretsTests(MeshsteadFixture f) : IAsyncLifetime
             .ShouldBe(["HOMELAB_SSH_FILE", "HOMELAB_SSH_USERNAME"]);
         var pubKey = genJson.GetProperty("publicKey").GetString();
         pubKey.ShouldNotBeNullOrWhiteSpace();
-        pubKey.ShouldStartWith("ecdsa-sha2-nistp256 ");
+        pubKey.ShouldStartWith("ssh-ed25519 ");
 
         // Reject pasting a public key where a private key is required.
         await f.Host.Scenario(s =>

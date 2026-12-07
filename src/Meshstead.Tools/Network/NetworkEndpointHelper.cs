@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Net;
+using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Meshstead.Tools;
 
@@ -7,10 +9,70 @@ namespace Meshstead.Tools;
 /// Parses <c>host:port</c> (or <c>[ipv6]:port</c>, or bare <c>host</c> with a default port) strings and classifies/pins them
 /// through DNS resolution + <see cref="Reach.Classify"/> for admin network allow-listing and chat-proposed endpoints.
 /// </summary>
-public static class NetworkEndpointHelper
+public static partial class NetworkEndpointHelper
 {
+    public const int MaxAliasLength = 64;
+    public const int MaxSshUserLength = 64;
+    public const int MaxNotesLength = 200;
+
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9._-]{0,63}\z")]
+    private static partial Regex ValidAliasRegex();
+
+    [GeneratedRegex(@"^[a-zA-Z0-9._-]{1,64}\z")]
+    private static partial Regex ValidSshUserRegex();
+
     /// <summary>Outcome of resolving and building a candidate <see cref="InternalDestination"/> entry.</summary>
     public sealed record BuildResult(InternalDestination? Destination, bool IsPublic, string? Error);
+
+    public static bool TryNormalizeAlias(string? raw, out string? normalized, out string? error)
+    {
+        normalized = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var candidate = raw.Trim().ToLowerInvariant();
+        if (!ValidAliasRegex().IsMatch(candidate))
+        {
+            error = $"Alias \"{raw.Trim()}\" must be 1–{MaxAliasLength} characters using lowercase letters, digits, '.', '_' or '-'.";
+            return false;
+        }
+        normalized = candidate;
+        return true;
+    }
+
+    public static bool TryNormalizeSshUser(string? raw, out string? normalized, out string? error)
+    {
+        normalized = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var candidate = raw.Trim();
+        if (!ValidSshUserRegex().IsMatch(candidate))
+        {
+            error = $"SSH user \"{candidate}\" must be 1–{MaxSshUserLength} characters using letters, digits, '.', '_' or '-'.";
+            return false;
+        }
+        normalized = candidate;
+        return true;
+    }
+
+    public static bool TryNormalizeNotes(string? raw, out string? normalized, out string? error)
+    {
+        normalized = null;
+        error = null;
+        if (string.IsNullOrWhiteSpace(raw)) return true;
+        var candidate = raw.Trim();
+        if (candidate.Length > MaxNotesLength)
+        {
+            error = $"Notes must be at most {MaxNotesLength} characters.";
+            return false;
+        }
+        if (candidate.Any(char.IsControl))
+        {
+            error = "Notes cannot contain control characters.";
+            return false;
+        }
+        normalized = candidate;
+        return true;
+    }
 
     /// <summary>
     /// Parses a raw endpoint entry into a normalized host (<see cref="GuardedConnector.NormaliseHost"/>) and TCP port (1–65535).
@@ -136,13 +198,23 @@ public static class NetworkEndpointHelper
         Guid? fromThread,
         IHostResolver resolver,
         GuardFloor floor,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool allowSelfHost = false,
+        string? alias = null,
+        string? sshUser = null,
+        string? notes = null)
     {
         var normal = GuardedConnector.NormaliseHost(host);
         if (normal is null)
             return new BuildResult(null, false, $"\"{host}\" is not a valid host name or IP address.");
         if (port is < 1 or > 65535)
             return new BuildResult(null, false, $"Port {port} must be between 1 and 65535.");
+        if (!TryNormalizeAlias(alias, out var cleanAlias, out var aliasErr))
+            return new BuildResult(null, false, aliasErr);
+        if (!TryNormalizeSshUser(sshUser, out var cleanSshUser, out var userErr))
+            return new BuildResult(null, false, userErr);
+        if (!TryNormalizeNotes(notes, out var cleanNotes, out var notesErr))
+            return new BuildResult(null, false, notesErr);
 
         IPAddress[] addresses;
         if (IPAddress.TryParse(normal, out var literal))
@@ -161,14 +233,29 @@ public static class NetworkEndpointHelper
             }
         }
 
-        return Reach.Classify(https: true, addresses, floor) switch
+        if (!allowSelfHost && addresses.Length > 0
+            && addresses.Any(floor.IsHostAddress)
+            && !addresses.Any(a => floor.Refuses(a, allowSelfHost: true)))
+        {
+            return new BuildResult(
+                null,
+                IsPublic: false,
+                Error: $"Meshstead can't reach {normal}:{port} because it is this server's own address. Enable \"Allow this server\" (allow_self_host) to opt in explicitly.");
+        }
+
+        var hasSelfHost = allowSelfHost && addresses.Any(floor.IsHostAddress);
+        return Reach.Classify(https: true, addresses, floor, allowSelfHost) switch
         {
             ReachVerdict.Internal internalReach => new BuildResult(
-                InternalDestination.Of(orgId, normal, port, internalReach, allowedBy, now, fromThread),
+                InternalDestination.Of(orgId, normal, port, internalReach, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, hasSelfHost),
                 IsPublic: false,
                 Error: null),
+            ReachVerdict.Public when hasSelfHost => new BuildResult(
+                InternalDestination.OfPinned(orgId, normal, port, addresses, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes, allowSelfHost: true),
+                IsPublic: true,
+                Error: null),
             ReachVerdict.Public => new BuildResult(
-                InternalDestination.OfPublic(orgId, normal, port, allowedBy, now, fromThread),
+                InternalDestination.OfPublic(orgId, normal, port, allowedBy, now, fromThread, cleanAlias, cleanSshUser, cleanNotes),
                 IsPublic: true,
                 Error: null),
             ReachVerdict.Refused refused => new BuildResult(
@@ -177,5 +264,79 @@ public static class NetworkEndpointHelper
                 Error: Reach.Says(refused.Why, normal, port)),
             _ => new BuildResult(null, false, $"Could not classify {normal}:{port}."),
         };
+    }
+
+    /// <summary>Placeholder replaced at command startup with <c>${MESHSTEAD_PROXY_PORT:-3128}</c>.</summary>
+    public const string ProxyPortPlaceholder = "__MESHSTEAD_PROXY_PORT__";
+
+    /// <summary>
+    /// Builds an ephemeral OpenSSH config file for workspace commands when host aliases, per-host SSH users,
+    /// custom ports, or a default SSH key username are configured; returns null when no custom config is needed.
+    /// </summary>
+    public static string? BuildSshHostsConfig(
+        IReadOnlyList<InternalDestination> destinations,
+        string? defaultKeyUser,
+        int? proxyPort = null)
+    {
+        var hasCustomHosts = destinations.Any(d =>
+            !string.IsNullOrWhiteSpace(d.Alias)
+            || !string.IsNullOrWhiteSpace(d.SshUser)
+            || d.Port != 22);
+        var cleanDefaultUser = TryNormalizeSshUser(defaultKeyUser, out var normalizedDefaultUser, out _)
+            ? normalizedDefaultUser
+            : null;
+        if (!hasCustomHosts && cleanDefaultUser is null && proxyPort is null or 3128)
+            return null;
+
+        var sb = new StringBuilder();
+        var emittedAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var d in destinations.Where(d => !string.IsNullOrWhiteSpace(d.Alias)))
+        {
+            var alias = d.Alias!.Trim();
+            if (!emittedAliases.Add(alias)) continue;
+            sb.Append("Host ").Append(alias).Append('\n');
+            sb.Append("    HostName ").Append(d.Host).Append('\n');
+            if (d.Port != 22)
+                sb.Append("    Port ").Append(d.Port.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            if (!string.IsNullOrWhiteSpace(d.SshUser))
+                sb.Append("    User ").Append(d.SshUser.Trim()).Append('\n');
+        }
+
+        // For direct `ssh <host>` invocations, prefer port 22 or an entry with SshUser/Alias when a host has multiple ports.
+        foreach (var group in destinations.GroupBy(d => d.Host, StringComparer.OrdinalIgnoreCase))
+        {
+            var preferred = group
+                .OrderByDescending(d => d.Port == 22)
+                .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.SshUser))
+                .ThenByDescending(d => !string.IsNullOrWhiteSpace(d.Alias))
+                .ThenBy(d => d.Port)
+                .First();
+            if (string.IsNullOrWhiteSpace(preferred.SshUser) && preferred.Port == 22)
+                continue;
+            sb.Append("Host ").Append(preferred.Host).Append('\n');
+            if (preferred.Port != 22)
+                sb.Append("    Port ").Append(preferred.Port.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            if (!string.IsNullOrWhiteSpace(preferred.SshUser))
+                sb.Append("    User ").Append(preferred.SshUser.Trim()).Append('\n');
+        }
+
+        if (cleanDefaultUser is not null)
+        {
+            sb.Append("Host *\n");
+            sb.Append("    User ").Append(cleanDefaultUser).Append('\n');
+        }
+
+        var portExpr = proxyPort is { } p ? p.ToString(CultureInfo.InvariantCulture) : ProxyPortPlaceholder;
+        sb.Append("Host * !localhost !127.0.0.1 !::1\n");
+        sb.Append("    ProxyCommand socat - PROXY:127.0.0.1:%h:%p,proxyport=").Append(portExpr).Append('\n');
+        sb.Append("    StrictHostKeyChecking accept-new\n");
+        sb.Append("    UserKnownHostsFile /tmp/meshstead-known_hosts\n");
+        sb.Append("    ServerAliveInterval 30\n");
+        sb.Append("    ServerAliveCountMax 6\n");
+        sb.Append("    BatchMode yes\n");
+        sb.Append("    ConnectTimeout 15\n");
+        sb.Append("Include /etc/ssh/ssh_config\n");
+        return sb.ToString();
     }
 }

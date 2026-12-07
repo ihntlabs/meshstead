@@ -10,11 +10,22 @@ using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
 
+public sealed record NetworkHostInput(
+    string Endpoint,
+    string? Alias = null,
+    string? SshUser = null,
+    string? Notes = null);
+
 public sealed record AddNetworkDestinationsRequest(
     IReadOnlyList<string>? Endpoints = null,
     string? Host = null,
     int? Port = null,
-    int? DefaultPort = null);
+    int? DefaultPort = null,
+    string? Alias = null,
+    string? SshUser = null,
+    string? Notes = null,
+    bool AllowSelfHost = false,
+    IReadOnlyList<NetworkHostInput>? Hosts = null);
 
 public static class AddNetworkDestinationEndpoint
 {
@@ -38,32 +49,48 @@ public static class AddNetworkDestinationEndpoint
         if (body.Port is < 1 or > 65535)
             return (Refusals.BadRequest("Port must be between 1 and 65535."), null);
 
-        var rawItems = new List<string>();
-        if (body.Endpoints is { Count: > 0 } endpoints)
+        var rawSpecs = new List<(string Endpoint, string? Alias, string? SshUser, string? Notes)>();
+        if (body.Hosts is { Count: > 0 } hosts)
+        {
+            if (hosts.Count > MaxPerRequest)
+                return (Refusals.BadRequest($"Allow at most {MaxPerRequest} addresses at a time."), null);
+            foreach (var h in hosts)
+            {
+                if (string.IsNullOrWhiteSpace(h.Endpoint)) continue;
+                rawSpecs.Add((h.Endpoint, h.Alias ?? body.Alias, h.SshUser ?? body.SshUser, h.Notes ?? body.Notes));
+            }
+        }
+        else if (body.Endpoints is { Count: > 0 } endpoints)
         {
             if (endpoints.Count > MaxPerRequest)
                 return (Refusals.BadRequest($"Allow at most {MaxPerRequest} addresses at a time."), null);
-            rawItems.AddRange(endpoints);
+            foreach (var ep in endpoints)
+            {
+                if (!string.IsNullOrWhiteSpace(ep))
+                    rawSpecs.Add((ep, body.Alias, body.SshUser, body.Notes));
+            }
         }
         else if (!string.IsNullOrWhiteSpace(body.Host))
         {
             var h = body.Host.Trim();
-            rawItems.Add(body.Port is { } p ? $"{h}:{p}" : h);
+            rawSpecs.Add((body.Port is { } p ? $"{h}:{p}" : h, body.Alias, body.SshUser, body.Notes));
         }
         else
         {
             return (Refusals.BadRequest("Enter at least one host:port address (for example, 10.0.0.12:22)."), null);
         }
 
-        var parsed = new List<(string Host, int Port)>();
+        if (!string.IsNullOrWhiteSpace(body.Alias) && rawSpecs.Count > 1 && body.Hosts is not { Count: > 0 })
+            return (Refusals.BadRequest("Alias can only be set when adding a single address."), null);
+
+        var parsed = new List<(string Host, int Port, string? Alias, string? SshUser, string? Notes)>();
         var seen = new HashSet<(string Host, int Port)>();
-        foreach (var raw in rawItems)
+        foreach (var spec in rawSpecs)
         {
-            if (string.IsNullOrWhiteSpace(raw)) continue;
-            if (!NetworkEndpointHelper.TryParseEndpoint(raw, body.DefaultPort, out var host, out var port, out var parseError))
+            if (!NetworkEndpointHelper.TryParseEndpoint(spec.Endpoint, body.DefaultPort, out var host, out var port, out var parseError))
                 return (Refusals.BadRequest(parseError!), null);
             if (seen.Add((host, port)))
-                parsed.Add((host, port));
+                parsed.Add((host, port, spec.Alias, spec.SshUser, spec.Notes));
         }
 
         if (parsed.Count == 0)
@@ -77,11 +104,12 @@ public static class AddNetworkDestinationEndpoint
         var now = clock.GetUtcNow();
         var toInsert = new List<InternalDestination>();
         var audits = new List<DestinationAudit>();
-        foreach (var (host, port) in parsed)
+        foreach (var (host, port, alias, sshUser, notes) in parsed)
         {
             if (existing.Contains((host, port))) continue;
             var built = await NetworkEndpointHelper.ResolveAndBuildAsync(
-                caller.OrgId, host, port, caller.Id, now, fromThread: null, resolver, floor, ct);
+                caller.OrgId, host, port, caller.Id, now, fromThread: null, resolver, floor, ct,
+                allowSelfHost: body.AllowSelfHost, alias: alias, sshUser: sshUser, notes: notes);
             if (built.Error is not null || built.Destination is null)
                 return (Refusals.BadRequest(built.Error ?? $"Could not allow {host}:{port}."), null);
             toInsert.Add(built.Destination);
@@ -124,6 +152,6 @@ public static class AddNetworkDestinationEndpoint
 
         var entries = await destinations.ListAsync(new OrgId(caller.OrgId), ct);
         var names = await AuthorNames.LoadAsync(querySession, caller.OrgId, ct);
-        return [.. entries.Select(e => new NetworkEntryView(e.Id, e.Host, e.Port, e.Addresses, names.Person(e.AllowedBy), e.AllowedAt))];
+        return [.. entries.Select(e => NetworkEntryView.From(e, names))];
     }
 }

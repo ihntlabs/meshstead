@@ -19,8 +19,9 @@ public static class JobCard
     /// <c>{name}: {schedule}. Next: {three runs}. Posts in Briefs &amp; alerts. Up to {budget} tokens a day.</c>, then the instruction.
     /// </summary>
     public static string Create(string name, JobSchedule schedule, string zone, string? instruction, IReadOnlyList<DateTimeOffset> next,
-        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null, string? targetRoomName = null) =>
-        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens, arrival, targetRoomName), Checks(check), ArrivalLine(arrival), Does(instruction), Script(check));
+        long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null, string? targetRoomName = null,
+        IReadOnlyList<string>? secrets = null) =>
+        Lines(Summary(name, schedule, zone, next, paused: false, dailyTokens, arrival, targetRoomName), Checks(check), ArrivalLine(arrival), SecretsLine(secrets), Does(instruction), Script(check));
 
     /// <summary>
     /// An update: the job as it will be, then each field that changes as it was and as it will be, the instruction last. A paused job's
@@ -28,7 +29,8 @@ public static class JobCard
     /// </summary>
     public static string Update(Job before, string name, JobSchedule schedule, string? instruction, IReadOnlyList<DateTimeOffset> next,
         long dailyTokens, JobCheck? check = null, JobArrivalTrigger? arrival = null,
-        string? beforeTargetRoomName = null, string? afterTargetRoomName = null, Guid? afterTargetRoomId = null)
+        string? beforeTargetRoomName = null, string? afterTargetRoomName = null, Guid? afterTargetRoomId = null,
+        IReadOnlyList<string>? afterSecrets = null)
     {
         var lines = new List<string>
         {
@@ -48,6 +50,16 @@ public static class JobCard
         else if (Checks(check) is { } checks) lines.Add(checks);
         if (!SameArrival(arrival, before.Arrival)) lines.Add($"Trigger was: {DescribeArrivalOrNone(before.Arrival)}. Now: {DescribeArrivalOrNone(arrival)}.");
         else if (ArrivalLine(arrival) is { } arrLine) lines.Add(arrLine);
+        if (afterSecrets is not null && !afterSecrets.SequenceEqual(before.Secrets, StringComparer.OrdinalIgnoreCase))
+        {
+            var was = before.Secrets.Count == 0 ? "none" : string.Join(", ", before.Secrets);
+            var now = afterSecrets.Count == 0 ? "none" : string.Join(", ", afterSecrets);
+            lines.Add($"Secrets granted were: {was}. Now: {now}.");
+        }
+        else if (SecretsLine(afterSecrets ?? before.Secrets) is { } secLine)
+        {
+            lines.Add(secLine);
+        }
         if (instruction != before.Instruction)
         {
             lines.Add($"What it does each time was: {before.Instruction ?? NoInstruction}");
@@ -109,6 +121,9 @@ public static class JobCard
 
     /// <summary>The script, in full, as it is stored and run: the last thing on the card. Null for a check with none, or no check.</summary>
     private static string? Script(JobCheck? check) => check?.Script is { } script ? $"The check's script, in full:\n{script}" : null;
+
+    private static string? SecretsLine(IReadOnlyList<string>? secrets) =>
+        secrets is { Count: > 0 } ? $"Pre-authorized secrets: {string.Join(", ", secrets)}." : null;
 
     private static string? ArrivalLine(JobArrivalTrigger? arrival) => arrival is null ? null
         : $"Before each run it checks {DescribeArrivalOrNone(arrival)}.";

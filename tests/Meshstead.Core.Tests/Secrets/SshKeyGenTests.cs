@@ -123,4 +123,103 @@ public class SshKeyGenTests
         File.Exists(keyFile).ShouldBeFalse("temporary SSH key directory must be removed on exit");
         Directory.Exists(Path.GetDirectoryName(keyFile)!).ShouldBeFalse();
     }
+
+    [Fact]
+    public void generate_ed25519_matches_rfc8032_vector_and_ssh_keygen()
+    {
+        // RFC 8032 §7.1 test vector 1
+        var seed = Convert.FromHexString("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60");
+        var expectedPub = Convert.FromHexString("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a");
+        SshKeyGen.DeriveEd25519PublicKey(seed).ShouldBe(expectedPub);
+
+        var (priv, pub) = SshKeyGen.GenerateEd25519("meshstead-homelab");
+        priv.ShouldStartWith("-----BEGIN OPENSSH PRIVATE KEY-----\n");
+        pub.ShouldStartWith("ssh-ed25519 ");
+        pub.ShouldEndWith(" meshstead-homelab");
+
+        SshKeyGen.TryExtractPublicKey(priv, out var extracted).ShouldBeTrue();
+        extracted.ShouldNotBeNull();
+        extracted!.Split(' ')[1].ShouldBe(pub.Split(' ')[1]);
+
+        var temp = Path.Combine(Path.GetTempPath(), $"meshstead-ed25519-{Guid.NewGuid():N}");
+        try
+        {
+            File.WriteAllText(temp, priv);
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(temp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+            using var proc = Process.Start(new ProcessStartInfo("ssh-keygen", ["-y", "-f", temp])
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            })!;
+            var derived = proc.StandardOutput.ReadToEnd().Trim();
+            proc.WaitForExit();
+            proc.ExitCode.ShouldBe(0);
+            derived.Split(' ')[1].ShouldBe(pub.Split(' ')[1]);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    [Fact]
+    public void try_validate_private_key_rejects_passphrase_protected_keys()
+    {
+        var encryptedLegacy = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,00112233\nAAAA\n-----END RSA PRIVATE KEY-----\n";
+        SshKeyGen.TryValidatePrivateKey(encryptedLegacy, out _, out var err1).ShouldBeFalse();
+        err1.ShouldNotBeNull();
+        err1.ShouldContain("Passphrase-protected");
+
+        // OpenSSH v1 key with ciphername="aes256-ctr"
+        using var ms = new MemoryStream();
+        ms.Write("openssh-key-v1\0"u8);
+        void WriteStr(string s)
+        {
+            var b = System.Text.Encoding.ASCII.GetBytes(s);
+            Span<byte> len = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(len, (uint)b.Length);
+            ms.Write(len);
+            ms.Write(b);
+        }
+        WriteStr("aes256-ctr");
+        WriteStr("bcrypt");
+        WriteStr("");
+        ms.Write(new byte[4]);
+        var encryptedOpenSsh = $"-----BEGIN OPENSSH PRIVATE KEY-----\n{Convert.ToBase64String(ms.ToArray())}\n-----END OPENSSH PRIVATE KEY-----\n";
+        SshKeyGen.TryValidatePrivateKey(encryptedOpenSsh, out _, out var err2).ShouldBeFalse();
+        err2.ShouldNotBeNull();
+        err2.ShouldContain("Passphrase-protected");
+    }
+
+    [Fact]
+    public async Task wrap_with_ssh_keys_writes_ssh_config_and_expands_proxy_port()
+    {
+        var (priv, _) = SshKeyGen.GenerateEd25519("cfg-test");
+        var cfg = NetworkEndpointHelper.BuildSshHostsConfig(
+            [new InternalDestination { Host = "10.0.0.12", Port = 22, Alias = "pve1", SshUser = "root" }],
+            defaultKeyUser: "patchbot");
+        var wrapped = CommandRun.WrapWithSshKeys(
+            """echo "cfg=$MESHSTEAD_SSH_CONFIG"; grep -E 'Host pve1|User root|proxyport=41234' "$MESHSTEAD_SSH_CONFIG" """,
+            ["HOMELAB_SSH"],
+            cfg);
+
+        var psi = new ProcessStartInfo("bash", ["--noprofile", "--norc", "-c", wrapped])
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        psi.Environment["HOMELAB_SSH"] = priv;
+        psi.Environment["MESHSTEAD_PROXY_PORT"] = "41234";
+
+        using var proc = Process.Start(psi)!;
+        var stdout = await proc.StandardOutput.ReadToEndAsync();
+        await proc.WaitForExitAsync();
+
+        proc.ExitCode.ShouldBe(0);
+        stdout.ShouldContain("Host pve1");
+        stdout.ShouldContain("User root");
+        stdout.ShouldContain("proxyport=41234");
+    }
 }

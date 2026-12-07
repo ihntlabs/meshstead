@@ -137,6 +137,7 @@ public static class ToolsServices
 
         // The org's internal destinations, read (the addresses on its network Meshstead may reach). It needs a Marten session from the host.
         services.AddScoped<InternalDestinations>();
+        services.AddScoped<INetworkDestinationReader>(sp => sp.GetRequiredService<InternalDestinations>());
         services.AddSingleton<ITool, NetworkAllowEndpointsTool>();
 
         // Connections: the secrets key, read once at start (or auto-generated in the data folder when no external key dir is
@@ -180,6 +181,8 @@ public static class ToolsServices
         services.AddSingleton<EgressWindows>();
         // What each command that connected did, kept 30 days under its result's label; the only reader and writer of NetworkUse.
         services.AddSingleton<NetworkUseStore>();
+        services.AddSingleton<BackgroundProcessEgressTracker>();
+        services.AddHostedService(sp => sp.GetRequiredService<BackgroundProcessEgressTracker>());
         services.AddSingleton<Meshstead.Secrets.IKnownSecrets, EgressTokenSecret>();
         // The gate's listener, only with a sandbox to serve and a token to check: without both it does not listen at all.
         if (!string.IsNullOrWhiteSpace(config[$"{SandboxOptions.Section}:{nameof(SandboxOptions.Url)}"])

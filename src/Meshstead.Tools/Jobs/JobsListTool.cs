@@ -55,6 +55,7 @@ public sealed class JobsListTool : ITool
         target_room_id = j.TargetRoomId?.ToString(),
         target_room_name = j.TargetRoomId is { } tid && roomNames.TryGetValue(tid, out var rname) ? rname : null,
         deny_and_carry_on = j.DenyAndCarryOn,
+        secrets = j.Secrets,
         // The check as it is stored, script and all: an update sends it back whole (Task 8b).
         check = j.Check is { } c ? new { fetch = c.Fetch, script = c.Script } : null,
         arrival = j.Arrival is { } a ? new { source = a.Source.ToString().ToLowerInvariant(), mode = a.Mode.ToString().ToLowerInvariant(), account_id = a.AccountId } : null,

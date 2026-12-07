@@ -104,7 +104,7 @@ public sealed record EgressPolicy(
     {
         if (a is null && b is null) return true;
         if (a is null || b is null) return false;
-        return a.Host == b.Host && a.Port == b.Port && a.Addresses.SequenceEqual(b.Addresses);
+        return a.Host == b.Host && a.Port == b.Port && a.AllowSelfHost == b.AllowSelfHost && a.Addresses.SequenceEqual(b.Addresses);
     }
 }
 

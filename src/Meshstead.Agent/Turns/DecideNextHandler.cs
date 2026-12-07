@@ -102,7 +102,8 @@ public static class DecideNextHandler
         IArtifactFileStore? artifactFiles = null,
         ArtifactSettings? artifactSettings = null,
         IExternalMemoryProvider? externalMemory = null,
-        IMailCalCapabilityProbe? mailCalProbe = null)
+        IMailCalCapabilityProbe? mailCalProbe = null,
+        INetworkDestinationReader? networkDestinationReader = null)
     {
         skips ??= new ProviderSkips(clock);
         // The step's precondition, on the turn's record. Checked before the model call and again, under
@@ -182,7 +183,7 @@ public static class DecideNextHandler
         // search up (LoadedTurn.SearchReady): the model is never told of a tool that could only answer "not set up".
         var gated = JobTools.IsGated(trigger, ctx.InitiatedBy);
         var autoWorkspaceTools = agent.Tools.Any(PlatformPrompt.WorkspaceTools.Contains)
-            ? new[] { "browser" }
+            ? new[] { "browser", "network_allow_endpoints" }
             : Array.Empty<string>();
         var autoBoardTools = Initiators.BoardCardOf(ctx.InitiatedBy) is not null
             ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign" }
@@ -505,6 +506,9 @@ public static class DecideNextHandler
                         .ToArray();
                 }
             }
+            IReadOnlyList<NetworkDestinationLine> networkDestinations = [];
+            if (networkDestinationReader is not null && offered.Any(t => t.Name is "terminal" or "execute_code" or "process"))
+                networkDestinations = await networkDestinationReader.ListForOrgAsync(ctx.Org, timeout.Token);
             var promptAttachments = await PromptAttachmentLoader.LoadAsync(
                 history, cmd.ThreadId, artifactFiles, artifactSettings ?? new ArtifactSettings(), timeout.Token);
 
@@ -544,7 +548,8 @@ public static class DecideNextHandler
                     steeringNotes: record.SteeringNotes,
                     remainingAgentHops: remainingAgentHops,
                     knowledgeCollections: knowledgeCollections,
-                    speakerProfile: loaded.SpeakerProfile);
+                    speakerProfile: loaded.SpeakerProfile,
+                    networkDestinations: networkDestinations);
                 if (atLimit)
                 {
                     var limitNote = doomBreak?.Message ?? guardHit?.SystemNote ?? StepLimitNote;

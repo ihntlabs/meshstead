@@ -398,9 +398,10 @@ public sealed class EgressWindows(IEgressPolicySource policies, IEnumerable<IKno
             }
             if (verdict is null)
             {
-                c.ApprovedDestination = policy is not null && policy.TryGetApprovedDestination(host, port, out var pinned)
-                    ? pinned
-                    : null;
+                ApprovedDestination? pinned = null;
+                var listed = policy is not null && policy.TryGetApprovedDestination(host, port, out pinned);
+                c.IsListedDestination = listed;
+                c.ApprovedDestination = listed ? pinned : null;
                 c.Stage = Stage.Dialling;
                 return null;
             }
@@ -846,6 +847,9 @@ public sealed class EgressConnection : IDisposable
 
     /// <summary>Pinned LAN destination selected during <see cref="Admit"/>, or null for public destinations.</summary>
     internal ApprovedDestination? ApprovedDestination { get; set; }
+
+    /// <summary>True when this connection matched an org-allowlisted <see cref="InternalDestination"/> (pinned LAN or public).</summary>
+    internal bool IsListedDestination { get; set; }
 
     internal void ClearGitLocked() => Git = null;
 

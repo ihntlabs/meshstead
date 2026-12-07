@@ -37,7 +37,8 @@ public static class CheckBackgroundProcessHandler
         IEnumerable<IKnownSecrets> secretSources,
         TimeProvider clock,
         ILogger<CheckBackgroundProcess> logger,
-        CancellationToken ct)
+        CancellationToken ct,
+        BackgroundProcessEgressTracker? tracker = null)
     {
         var watch = await session.LoadAsync<BackgroundProcessWatch>(cmd.WatchId, ct);
         if (watch is null || watch.Status != BackgroundProcessWatchStatus.Watching)
@@ -49,7 +50,10 @@ public static class CheckBackgroundProcessHandler
 
         var now = clock.GetUtcNow();
         if (now - watch.StartedAt > MaxWatchDuration)
+        {
+            if (tracker is not null) await tracker.ReleaseAsync(watch.WorkspaceKey, watch.ProcessId);
             return (watch, new PollSnapshot(false, null, "Watch timed out after 24 hours.", TimedOut: true));
+        }
 
         ProcessLogsResult? logs = null;
         try
@@ -64,11 +68,15 @@ public static class CheckBackgroundProcessHandler
         }
 
         if (logs is null)
+        {
+            if (tracker is not null) await tracker.ReleaseAsync(watch.WorkspaceKey, watch.ProcessId);
             return (watch, new PollSnapshot(StillRunning: false, null, "", TimedOut: false));
+        }
 
         if (logs.Process.Status == BackgroundProcessStatuses.Running)
             return (watch, new PollSnapshot(StillRunning: true, logs, "", TimedOut: false));
 
+        if (tracker is not null) await tracker.ReleaseAsync(watch.WorkspaceKey, watch.ProcessId);
         var rawTail = BuildTail(logs);
         var cleanTail = await ScrubTailAsync(rawTail, secretSources, logger);
         return (watch, new PollSnapshot(StillRunning: false, logs, cleanTail, TimedOut: false));

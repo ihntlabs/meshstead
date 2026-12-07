@@ -28,6 +28,9 @@ public sealed class EgressOptions
 
     public int IdleSeconds { get; set; } = 120;
 
+    /// <summary>Idle timeout in seconds for explicitly allowlisted destinations (e.g. long-running SSH/apt sessions).</summary>
+    public int DestinationIdleSeconds { get; set; } = 600;
+
     public int PreambleSeconds { get; set; } = 5;
 
     /// <summary>
@@ -57,7 +60,8 @@ public sealed class EgressOptionsCheck : IValidateOptions<EgressOptions>
             if (value is < 1 or > 65535) wrong.Add($"{EgressOptions.Section}:{setting} must be from 1 to 65535.");
         foreach (var (setting, value) in new[]
                  {
-                     (nameof(EgressOptions.IdleSeconds), options.IdleSeconds), (nameof(EgressOptions.PreambleSeconds), options.PreambleSeconds),
+                     (nameof(EgressOptions.IdleSeconds), options.IdleSeconds), (nameof(EgressOptions.DestinationIdleSeconds), options.DestinationIdleSeconds),
+                     (nameof(EgressOptions.PreambleSeconds), options.PreambleSeconds),
                      (nameof(EgressOptions.AttemptsPerSecond), options.AttemptsPerSecond), (nameof(EgressOptions.AttemptBurst), options.AttemptBurst),
                      (nameof(EgressOptions.MaxWaitingPreambles), options.MaxWaitingPreambles),
                  })

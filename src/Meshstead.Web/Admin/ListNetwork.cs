@@ -14,7 +14,22 @@ namespace Meshstead.Web.Admin;
 /// "Someone" for a person who has since gone) and when. A copy of <see cref="InternalDestination"/> that is the wire's own, so a field
 /// added to the stored document reaches no client until it is added here. A host and port are configuration, never a secret.
 /// </summary>
-public sealed record NetworkEntryView(Guid Id, string Host, int Port, IReadOnlyList<string> Addresses, string AllowedByName, DateTimeOffset AllowedAt);
+public sealed record NetworkEntryView(
+    Guid Id,
+    string Host,
+    int Port,
+    IReadOnlyList<string> Addresses,
+    string AllowedByName,
+    DateTimeOffset AllowedAt,
+    string? Alias = null,
+    string? SshUser = null,
+    string? Notes = null,
+    bool AllowSelfHost = false)
+{
+    public static NetworkEntryView From(InternalDestination e, AuthorNames names) =>
+        new(e.Id, e.Host, e.Port, e.Addresses, names.Person(e.AllowedBy), e.AllowedAt,
+            e.Alias, e.SshUser, e.Notes, e.AllowSelfHost);
+}
 
 public static class ListNetworkEndpoint
 {
@@ -31,6 +46,6 @@ public static class ListNetworkEndpoint
     {
         var entries = await destinations.ListAsync(new OrgId(caller.OrgId), ct);
         var names = await AuthorNames.LoadAsync(session, caller.OrgId, ct);
-        return [.. entries.Select(e => new NetworkEntryView(e.Id, e.Host, e.Port, e.Addresses, names.Person(e.AllowedBy), e.AllowedAt))];
+        return [.. entries.Select(e => NetworkEntryView.From(e, names))];
     }
 }

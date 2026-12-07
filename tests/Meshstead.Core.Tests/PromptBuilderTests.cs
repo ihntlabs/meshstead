@@ -2097,4 +2097,23 @@ public class PromptBuilderTests
             speakerProfile: new SpeakerProfile("   ", UnitPreference.Auto, "\n  "));
         Tail(emptyProfile).ShouldBe(Tail(baseline));
     }
+
+    [Fact]
+    public void allowed_network_destinations_stay_in_tail_and_preserve_head()
+    {
+        var agent = new AgentDefinition { Id = "jules", DisplayName = "Jules", Provider = "fake", Model = "m", Tools = ["terminal"] };
+        var baseline = PromptBuilder.Build(Ctx(Jeff, Jeff), agent, Names, [], toolsOffered: true, now: Noon);
+        var destinations = new List<Meshstead.Tools.NetworkDestinationLine>
+        {
+            new("10.0.0.12", 22, "pve1", "root", "Proxmox host", AllowSelfHost: false),
+            new("10.0.0.11", 22, "appsvr2", "jeff", "Meshstead server", AllowSelfHost: true),
+        };
+        var withDests = PromptBuilder.Build(Ctx(Jeff, Jeff), agent, Names, [], toolsOffered: true, now: Noon, networkDestinations: destinations);
+
+        withDests[0].Text.ShouldBe(baseline[0].Text);
+        var tail = Tail(withDests);
+        tail.ShouldContain("## Allowed network destinations");
+        tail.ShouldContain("`pve1` → `10.0.0.12:22` (user: `root`) — Proxmox host");
+        tail.ShouldContain("`appsvr2` → `10.0.0.11:22` (user: `jeff`) [this server] — Meshstead server");
+    }
 }

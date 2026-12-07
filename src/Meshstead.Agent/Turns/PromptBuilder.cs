@@ -175,7 +175,8 @@ public static partial class PromptBuilder
         IReadOnlyList<SteeringNote>? steeringNotes = null,
         int? remainingAgentHops = null,
         IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection>? knowledgeCollections = null,
-        SpeakerProfile? speakerProfile = null)
+        SpeakerProfile? speakerProfile = null,
+        IReadOnlyList<NetworkDestinationLine>? networkDestinations = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -238,6 +239,7 @@ public static partial class PromptBuilder
         if (Initiators.ByJob(ctx.InitiatedBy)) tail += "\n\n" + ScheduledNote(PersonName(names, ctx.Speaker));
         if (Initiators.BoardCardOf(ctx.InitiatedBy) is not null) tail += "\n\n" + BoardCardNote();
         if (toolsOffered && secrets is { Count: > 0 }) tail += "\n\n" + SavedSecretsNote(secrets);
+        if (toolsOffered && networkDestinations is { Count: > 0 }) tail += "\n\n" + AllowedDestinationsNote(networkDestinations);
         if (toolsOffered && mailCalAccounts is { Count: > 0 }) tail += "\n\n" + MailCalAccountsNote(mailCalAccounts, PersonName(names, ctx.Speaker));
         if (mode == TurnMode.Optional)
         {
@@ -299,7 +301,7 @@ public static partial class PromptBuilder
             if (s.Kind == UserSecretKind.SshKey)
             {
                 sb.Append(" (SSH key — ephemeral chmod 600 file in ").Append(string.Join(", ", s.EnvVars))
-                  .Append(", auto-used by ssh/scp when injected");
+                  .Append(", auto-used by ssh/scp/sftp when injected");
                 if (!string.IsNullOrWhiteSpace(s.Username))
                     sb.Append("; default user: ").Append(OneLine(s.Username));
                 sb.Append(')');
@@ -312,6 +314,28 @@ public static partial class PromptBuilder
                 sb.Append(" — ").Append(OneLine(s.Description));
             if (s.PreAuthorized)
                 sb.Append(" [pre-authorized for this job]");
+            sb.Append('\n');
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    internal static string AllowedDestinationsNote(IReadOnlyList<NetworkDestinationLine> destinations)
+    {
+        var sb = new StringBuilder();
+        sb.Append("## Allowed network destinations\n");
+        sb.Append("Workspace commands can connect to these org-approved endpoints (and use any listed alias directly with `ssh`/`scp`/`sftp`). Admins can add more via `network_allow_endpoints` or Admin → Network:\n");
+        foreach (var d in destinations.OrderBy(d => d.Alias ?? d.Host, StringComparer.OrdinalIgnoreCase).ThenBy(d => d.Port))
+        {
+            sb.Append("- ");
+            if (!string.IsNullOrWhiteSpace(d.Alias))
+                sb.Append('`').Append(OneLine(d.Alias)).Append("` → ");
+            sb.Append('`').Append(OneLine(d.Host)).Append(':').Append(d.Port.ToString(CultureInfo.InvariantCulture)).Append('`');
+            if (!string.IsNullOrWhiteSpace(d.SshUser))
+                sb.Append(" (user: `").Append(OneLine(d.SshUser)).Append("`)");
+            if (d.AllowSelfHost)
+                sb.Append(" [this server]");
+            if (!string.IsNullOrWhiteSpace(d.Notes))
+                sb.Append(" — ").Append(OneLine(d.Notes));
             sb.Append('\n');
         }
         return sb.ToString().TrimEnd();

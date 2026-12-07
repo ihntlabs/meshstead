@@ -74,7 +74,7 @@ public sealed partial class ProcessTool : ITool
         {
             "start" => await StartAsync(ask, ctx, workspace, visibility, sandbox, services, ct),
             "list" => await ListAsync(workspace, visibility, sandbox, ct),
-            "status" or "logs" => await StatusOrLogsAsync(ask, workspace, visibility, sandbox, ct),
+            "status" or "logs" => await StatusOrLogsAsync(ask, workspace, visibility, sandbox, services, ct),
             "send_input" => await SendInputAsync(ask, workspace, visibility, sandbox, ct),
             "kill" => await KillAsync(ask, workspace, visibility, sandbox, services, ct),
             _ => ToolResult.Fail($"Unknown action \"{ask.Action}\".", visibility),
@@ -92,20 +92,21 @@ public sealed partial class ProcessTool : ITool
     {
         IReadOnlyDictionary<string, string>? secretEnv = null;
         IReadOnlyList<string> rawSecrets = [];
-        var effectiveCommand = ask.Command!;
+        IReadOnlyList<string> sshKeyVars = [];
         if (ask.Secrets.Count > 0)
         {
             var own = workspace.Scope.Kind == ScopeKind.Person && ctx.Audience.Count == 1 && ctx.Audience.Contains(ctx.Speaker);
             if (!own) return ToolResult.Fail(CommandRun.SharedRoomSecretsRefusal, visibility);
-            var (resolvedEnv, resolvedRaw, sshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
+            var (resolvedEnv, resolvedRaw, resolvedSshKeyVars, missing) = await services.GetRequiredService<UserSecretStore>()
                 .ResolveCommandEnvironmentAsync(ctx.Org, ctx.Speaker, ask.Secrets, ct);
             if (missing is not null)
                 return ToolResult.Fail($"Saved secret \"{missing}\" could not be read. Check Settings → Secrets.", visibility);
             secretEnv = resolvedEnv;
             rawSecrets = resolvedRaw;
-            if (sshKeyVars.Count > 0)
-                effectiveCommand = CommandRun.WrapWithSshKeys(effectiveCommand, sshKeyVars);
+            sshKeyVars = resolvedSshKeyVars;
         }
+        var sshConfig = await CommandRun.BuildSshConfigForCommandAsync(ctx, services, secretEnv, sshKeyVars, ct);
+        var effectiveCommand = CommandRun.WrapWithSshKeys(ask.Command!, sshKeyVars, sshConfig);
 
         var firstChange = await Workspaces.NoteChangeAsync(ctx, workspace, services, ct);
         StartProcessResult? started = null;
@@ -125,6 +126,12 @@ public sealed partial class ProcessTool : ITool
                     GitTransports: transports.Count > 0 ? transports : null,
                     SecretEnvironment: secretEnv is { Count: > 0 } ? secretEnv : null),
                 ct);
+            if (started.Process.Status == BackgroundProcessStatuses.Running
+                && services.GetService<BackgroundProcessEgressTracker>() is { } tracker)
+            {
+                tracker.Track(workspace.Key, started.Process.Id, window, ctx, workspace);
+                window = null;
+            }
         }
         catch (SandboxUnavailableException e)
         {
@@ -224,7 +231,7 @@ public sealed partial class ProcessTool : ITool
         return ToolResult.Ok(sb.ToString(), visibility);
     }
 
-    private static async Task<ToolResult> StatusOrLogsAsync(Asked ask, Workspace workspace, Visibility visibility, ISandboxClient sandbox, CancellationToken ct)
+    private static async Task<ToolResult> StatusOrLogsAsync(Asked ask, Workspace workspace, Visibility visibility, ISandboxClient sandbox, IServiceProvider services, CancellationToken ct)
     {
         ProcessLogsResult? logs;
         try
@@ -237,21 +244,59 @@ public sealed partial class ProcessTool : ITool
         }
 
         if (logs is null)
+        {
+            if (services.GetService<BackgroundProcessEgressTracker>() is { } tracker)
+                await tracker.ReleaseAsync(workspace.Key, ask.Id!);
             return ToolResult.Fail($"There is no background process with id {ask.Id}.", visibility);
+        }
 
         var p = logs.Process;
+        if (p.Status != BackgroundProcessStatuses.Running
+            && services.GetService<BackgroundProcessEgressTracker>() is { } doneTracker)
+        {
+            await doneTracker.ReleaseAsync(workspace.Key, ask.Id!);
+        }
+
+        var held = await LoadHeldSecretsAsync(services);
+        var cleanCmd = string.IsNullOrWhiteSpace(p.Command) ? "" : CleanSecrets(TruncateCommand(p.Command), held);
+        var cleanStdout = CleanSecrets(logs.Stdout, held);
+        var cleanStderr = CleanSecrets(logs.Stderr, held);
+
         var sb = new StringBuilder();
         sb.Append(p.Id);
         if (!string.IsNullOrWhiteSpace(p.Name)) sb.Append(" (").Append(p.Name).Append(')');
         sb.Append("  status=").Append(p.Status);
         if (p.Pid is { } pid) sb.Append("  pid=").Append(pid.ToString(CultureInfo.InvariantCulture));
         if (p.ExitCode is { } exit) sb.Append("  exit=").Append(exit.ToString(CultureInfo.InvariantCulture));
-        if (!string.IsNullOrWhiteSpace(p.Command)) sb.Append("\ncommand: ").Append(TruncateCommand(p.Command));
-        if (!string.IsNullOrEmpty(logs.Stdout)) sb.Append("\n[stdout]\n").Append(logs.Stdout);
-        if (!string.IsNullOrEmpty(logs.Stderr)) sb.Append("\n[stderr]\n").Append(logs.Stderr);
-        if (string.IsNullOrEmpty(logs.Stdout) && string.IsNullOrEmpty(logs.Stderr)) sb.Append("\n(no output yet)");
+        if (!string.IsNullOrWhiteSpace(cleanCmd)) sb.Append("\ncommand: ").Append(cleanCmd);
+        if (!string.IsNullOrEmpty(cleanStdout)) sb.Append("\n[stdout]\n").Append(cleanStdout);
+        if (!string.IsNullOrEmpty(cleanStderr)) sb.Append("\n[stderr]\n").Append(cleanStderr);
+        if (string.IsNullOrEmpty(cleanStdout) && string.IsNullOrEmpty(cleanStderr)) sb.Append("\n(no output yet)");
         if (logs.Truncated) sb.Append("\n[log output truncated]");
         return ToolResult.Ok(sb.ToString(), visibility);
+    }
+
+    private static async Task<HeldSecrets?> LoadHeldSecretsAsync(IServiceProvider services)
+    {
+        try
+        {
+            var sources = services.GetServices<IKnownSecrets>();
+            var listed = new List<string>();
+            foreach (var source in sources)
+                listed.AddRange(source.ForContent(await source.ListAsync(CancellationToken.None)));
+            return HeldSecrets.Of(listed);
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string CleanSecrets(string? text, HeldSecrets? held)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        if (held is null) return SecretForms.Unchecked;
+        return AnswerText.Clean(text, held, out _, out _);
     }
 
     private static async Task<ToolResult> SendInputAsync(Asked ask, Workspace workspace, Visibility visibility, ISandboxClient sandbox, CancellationToken ct)
@@ -292,6 +337,9 @@ public sealed partial class ProcessTool : ITool
 
         if (info is null)
             return ToolResult.Fail($"There is no background process with id {ask.Id}.", visibility);
+
+        if (services.GetService<BackgroundProcessEgressTracker>() is { } tracker)
+            await tracker.ReleaseAsync(workspace.Key, ask.Id!);
 
         // Cancel any pending watch so an explicitly killed process does not later wake the agent.
         var cancelledWatch = false;
