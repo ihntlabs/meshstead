@@ -466,6 +466,18 @@ builder.Services.AddMarten(sp =>
         opts.Schema.For<Meshstead.Memories.MemoryLearning>().Index(l => l.ThreadId).UseOptimisticConcurrency(true);
         opts.Schema.For<Meshstead.Memories.ExternalMemoryConfig>().Identity(c => c.OrgId);
 
+        opts.Schema.For<Meshstead.Knowledge.KnowledgeCollection>()
+            .Index(c => c.OrgId)
+            .UniqueIndex(c => c.OrgId, c => c.Slug)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Knowledge.KnowledgeDocument>()
+            .Index(d => new { d.OrgId, d.CollectionId })
+            .UniqueIndex(d => d.CollectionId, d => d.Path)
+            .UseOptimisticConcurrency(true);
+        opts.Schema.For<Meshstead.Knowledge.KnowledgeChunk>()
+            .Index(c => new { c.OrgId, c.CollectionId })
+            .Index(c => c.DocumentId);
+
         // A scheduled job: found by owner (the Jobs page), and by what is due (the tick). Postgres plans the due query, lease arm
         // included, on the (state, next run) index by its state prefix, so a Run.ClaimedAt index was dropped: it was never chosen
         // (checked when it was added). Two writers of one job (the tick's claim, a pause, a run ending) must not lose each other's write.

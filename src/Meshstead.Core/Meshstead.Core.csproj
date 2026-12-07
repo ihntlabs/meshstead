@@ -8,6 +8,7 @@
   <ItemGroup>
     <PackageReference Include="Cronos" />
     <PackageReference Include="Marten" />
+    <PackageReference Include="PdfLexer" />
     <PackageReference Include="YamlDotNet" />
   </ItemGroup>
   <ItemGroup>

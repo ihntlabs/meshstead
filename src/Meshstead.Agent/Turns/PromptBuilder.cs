@@ -172,7 +172,8 @@ public static partial class PromptBuilder
         IReadOnlyDictionary<string, PromptAttachment>? attachments = null,
         IReadOnlyList<MailCalAccountSummary>? mailCalAccounts = null,
         IReadOnlyList<SteeringNote>? steeringNotes = null,
-        int? remainingAgentHops = null)
+        int? remainingAgentHops = null,
+        IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection>? knowledgeCollections = null)
     {
         bool IsOwn(MessageRecord m) => m.AuthorKind == AuthorKind.Agent && m.AuthorId == agent.Id;
         string Name(PersonId p) => names.TryGetValue(p, out var n) ? n : Unknown;
@@ -183,6 +184,8 @@ public static partial class PromptBuilder
         // The skills block closes the head, so everything before it is the same in every room of this agent.
         if (toolsOffered && skills is not null && PlatformPrompt.Skills(agent.Tools, skills) is { } block)
             head += "\n\n" + block.Text;
+        if (toolsOffered && knowledgeCollections is { Count: > 0 } && PlatformPrompt.Knowledge(agent.Tools, knowledgeCollections) is { } knBlock)
+            head += "\n\n" + knBlock.Text;
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head) };
         if (summary is not null) messages.Add(new ChatMessage(ChatRole.User, SummaryPrefix + summary));
