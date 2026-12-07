@@ -822,10 +822,16 @@ app.UseStaticFiles(new StaticFileOptions
     OnPrepareResponse = ctx =>
     {
         var path = ctx.Context.Request.Path.Value;
-        if (string.Equals(path, "/sw.js", StringComparison.OrdinalIgnoreCase)
+        if (string.Equals(path, "/", StringComparison.Ordinal)
+            || string.Equals(path, "/index.html", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(path, "/sw.js", StringComparison.OrdinalIgnoreCase)
             || string.Equals(path, "/manifest.webmanifest", StringComparison.OrdinalIgnoreCase))
         {
-            ctx.Context.Response.Headers.CacheControl = "no-cache";
+            ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate";
+        }
+        else if (path is not null && path.StartsWith("/assets/", StringComparison.Ordinal))
+        {
+            ctx.Context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
         }
     },
 });
@@ -853,7 +859,13 @@ app.MapHub<ChatHub>("/hubs/chat");
 
 // Client-side routes get index.html. Never /api, /hubs, or /v1 (those 404 or 401), and never a missing
 // file (nonfile excludes paths with an extension, so a missing asset stays a 404).
-app.MapFallbackToFile("{*path:regex(^(?!(api|hubs|v1)(/|$)).*$):nonfile}", "index.html").AllowAnonymous();
+app.MapFallbackToFile(
+    "{*path:regex(^(?!(api|hubs|v1)(/|$)).*$):nonfile}",
+    "index.html",
+    new StaticFileOptions
+    {
+        OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache, no-store, must-revalidate",
+    }).AllowAnonymous();
 
 return await app.RunJasperFxCommands(args);
 

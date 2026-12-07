@@ -63,6 +63,22 @@ function sanitizeStyleText(css: string): string {
   return cleaned.trim()
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  nbsp: '&#160;',
+  deg: '&#176;',
+  middot: '&#183;',
+  ndash: '&#8211;',
+  mdash: '&#8212;',
+  copy: '&#169;',
+  times: '&#215;',
+}
+
+function normalizeXmlEntities(raw: string): string {
+  return raw
+    .replace(/&([a-z]+);/gi, (full, name: string) => HTML_ENTITIES[name.toLowerCase()] ?? full)
+    .replace(/&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-f]+;)/gi, '&amp;')
+}
+
 /**
  * Parses and sanitizes an SVG document for safe `<img>` blob rendering.
  * Returns `null` for non-SVG text, malformed XML, or empty input.
@@ -71,7 +87,8 @@ export function sanitizeSvg(raw: string): string | null {
   if (!raw || !startsLikeSvg(raw)) return null
   if (typeof DOMParser === 'undefined' || typeof XMLSerializer === 'undefined') return null
 
-  const doc = new DOMParser().parseFromString(raw.replace(/^\uFEFF/, '').trim(), 'image/svg+xml')
+  const normalized = normalizeXmlEntities(raw.replace(/^\uFEFF/, '').trim())
+  const doc = new DOMParser().parseFromString(normalized, 'image/svg+xml')
   if (doc.getElementsByTagName('parsererror').length > 0) return null
 
   const root = doc.documentElement

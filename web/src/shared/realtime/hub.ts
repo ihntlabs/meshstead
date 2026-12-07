@@ -1,5 +1,6 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr'
 import type { QueryClient } from '@tanstack/vue-query'
+import { notifyIfAppUpdated } from '@/shared/lib/appVersionCheck'
 import { hubInvalidations } from '@/shared/query/hubInvalidation'
 
 export type HubHandlers = Record<string, (payload: never) => void>
@@ -48,6 +49,7 @@ export function createHub(handlers: HubHandlers, onReconnected: () => void, opti
     invalidations?.onReconnected()
     syncVisibility(true)
     onReconnected()
+    void notifyIfAppUpdated()
   }
   connection.onreconnected(reconnected)
 
