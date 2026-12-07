@@ -250,4 +250,66 @@ internal static class OidcHelpers
 
         return (user, ops, cascade);
     }
+
+    public static async Task SyncGroupsAsync(
+        IQuerySession querySession,
+        Guid orgId,
+        Guid personId,
+        IReadOnlyList<string>? claimGroups,
+        DateTimeOffset now,
+        List<IMartenOp> ops,
+        OutgoingMessages cascade,
+        CancellationToken ct)
+    {
+        if (claimGroups is null || claimGroups.Count == 0) return;
+
+        var claimSet = claimGroups
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(c => c.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (claimSet.Count == 0) return;
+
+        var orgGroups = await querySession.Query<OrgGroup>()
+            .Where(g => g.OrgId == orgId && g.ExternalClaim != null)
+            .ToListAsync(ct);
+
+        var matched = orgGroups
+            .Where(g => !string.IsNullOrWhiteSpace(g.ExternalClaim) && claimSet.Contains(g.ExternalClaim.Trim()))
+            .ToList();
+        if (matched.Count == 0) return;
+
+        foreach (var group in matched)
+        {
+            if (!group.Members.Contains(personId))
+            {
+                group.Members.Add(personId);
+                group.UpdatedAt = now;
+                ops.Add(MartenOps.Store(group));
+            }
+        }
+
+        var matchedIds = matched.Select(g => g.Id).ToHashSet();
+        var openRooms = await querySession.Query<Room>()
+            .Where(r => r.OrgId == orgId && r.Kind == RoomKind.Shared && r.OpenToGroup && r.GroupId != null && r.DeletingAt == null)
+            .ToListAsync(ct);
+
+        foreach (var room in openRooms.Where(r => r.GroupId is { } gid && matchedIds.Contains(gid)))
+        {
+            if (room.HasMember(new PersonId(personId))) continue;
+            List<Guid> before = [.. room.People];
+            RoomOwnership.Join(room, personId, now);
+            ops.Add(MartenOps.Update(room));
+            ops.Add(MartenOps.Insert(new RoomAudit
+            {
+                Id = Guid.NewGuid(),
+                RoomId = room.Id,
+                OrgId = room.OrgId,
+                Kind = RoomEventKind.PeopleChanged,
+                Actor = personId,
+                Subject = personId,
+                At = now,
+            }));
+            cascade.Add(LifecycleNotice.RoomChanged(room, before));
+        }
+    }
 }

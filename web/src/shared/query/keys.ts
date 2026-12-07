@@ -14,6 +14,12 @@ export const keys = {
     /** How each person signs in, for the admin's People page. Under `root`, so adding a person refreshes it. */
     signIns: () => ['people', 'sign-ins'] as const,
   },
+  groups: {
+    /** Every group query. Invalidate when a group is created, updated, or deleted. */
+    root: () => ['groups'] as const,
+    /** All groups visible to the signed-in person. */
+    all: () => ['groups', 'all'] as const,
+  },
   signIn: {
     /** Every query about the signed-in person's own sign-in. Invalidate this when their name or password changes. */
     root: () => ['sign-in'] as const,

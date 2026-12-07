@@ -21,6 +21,7 @@ public sealed class WorkBoard
     /// <summary>Canonical <see cref="Meshstead.Scope"/> text (<c>org:</c>, <c>room:</c>, or <c>person:</c>).</summary>
     public string Scope { get; set; } = "";
     public Guid? RoomId { get; set; }
+    public Guid? GroupId { get; set; }
     public int NextCardNumber { get; set; } = 1;
     public string CreatedByKind { get; set; } = "";
     public string CreatedById { get; set; } = "";

@@ -14,7 +14,8 @@ using Wolverine.Persistence;
 namespace Meshstead.Web.Admin;
 
 public sealed record CreateAgent(string Id, string DisplayName, string Soul, string Provider, string Model,
-    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null);
+    List<string>? Tools = null, int? ContextWindow = null, int? CommandSeconds = null, string? Role = null, List<ProviderChoice>? Fallbacks = null, string? TtsVoice = null,
+    List<Guid>? GroupIds = null);
 
 public sealed record AgentCreated(string Id) : CreationResponse("/api/agents/" + Id);
 
@@ -38,6 +39,8 @@ public static class CreateAgentEndpoint
             return wrongBackup;
         if (cmd.TtsVoice is { } tv && tv.Trim().Length > AgentDefinition.MaxTtsVoiceLength)
             return new ProblemDetails { Status = 400, Title = $"Voice override must be at most {AgentDefinition.MaxTtsVoiceLength} characters." };
+        if (cmd.GroupIds is { Count: > 0 } groupIds && await RoomRules.CheckGroupsAsync(session, caller.OrgId, groupIds, ct) is { } groupProblem)
+            return new ProblemDetails { Status = 400, Title = groupProblem };
         return WolverineContinue.NoProblems;
     }
 
@@ -62,5 +65,6 @@ public static class CreateAgentEndpoint
             Role = cmd.Role?.Trim() ?? "",
             TtsVoice = string.IsNullOrWhiteSpace(cmd.TtsVoice) ? null : cmd.TtsVoice.Trim(),
             Fallbacks = AgentRules.StoredFallbacks(cmd.Fallbacks),
+            GroupIds = (cmd.GroupIds ?? []).Distinct().ToList(),
         }));
 }

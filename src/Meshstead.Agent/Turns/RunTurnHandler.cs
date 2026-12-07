@@ -60,7 +60,7 @@ public static class RunTurnHandler
             var org = await snapshots.GetAsync(new OrgId(room.OrgId), ct);
             try
             {
-                ctx = TurnContextBuilder.Build(trigger, room, org, agentId);
+                ctx = TurnContextBuilder.Build(trigger, room, org, agentId, agentDefinition: agent);
             }
             catch (InvalidOperationException e)
             {

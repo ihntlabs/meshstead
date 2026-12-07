@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { useMutation, useQueryClient } from '@tanstack/vue-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/vue-query'
 import { computed, ref } from 'vue'
 import { toast } from 'vue-sonner'
+import { listGroups } from '@/features/admin/groupsApi'
 import { useSession } from '@/features/auth/store'
 import { ApiError } from '@/shared/api/client'
 import { keys } from '@/shared/query/keys'
@@ -23,9 +24,13 @@ const queryClient = useQueryClient()
 
 const name = ref('')
 const openToOrg = ref(false)
+const groupId = ref<string>('')
+const openToGroup = ref(false)
 const picked = ref<string[]>([])
 const pickedAgents = ref<string[]>([])
 const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
+const groupsQuery = useQuery({ queryKey: keys.groups.all(), queryFn: listGroups })
+const groups = computed(() => groupsQuery.data.value ?? [])
 
 function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
   const i = list.indexOf(id)
@@ -34,7 +39,18 @@ function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
 }
 
 const create = useMutation({
-  mutationFn: () => createRoom(name.value.trim(), openToOrg.value ? [] : picked.value, pickedAgents.value, openToOrg.value),
+  mutationFn: () => {
+    const selectedGroupId = !openToOrg.value && groupId.value ? groupId.value : null
+    const autoGroup = selectedGroupId !== null && openToGroup.value
+    return createRoom(
+      name.value.trim(),
+      openToOrg.value || autoGroup ? [] : picked.value,
+      pickedAgents.value,
+      openToOrg.value,
+      selectedGroupId,
+      autoGroup,
+    )
+  },
   onSuccess: async ({ roomId }) => {
     toast.success(`${name.value.trim()} created.`)
     void queryClient.invalidateQueries({ queryKey: keys.rooms.all() })
@@ -63,13 +79,33 @@ const optionClass =
           <Input v-model="name" type="text" maxlength="100" autocomplete="off" placeholder="Family" />
         </label>
         <label :class="optionClass">
-          <Checkbox :model-value="openToOrg" @update:model-value="(v) => (openToOrg = v === true)" />
+          <Checkbox :model-value="openToOrg" @update:model-value="(v) => { openToOrg = v === true; if (openToOrg) { groupId = ''; openToGroup = false } }" />
           <span class="min-w-0 flex-1">
             <span class="block">Everyone in org</span>
             <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
           </span>
         </label>
-        <fieldset v-if="!openToOrg && others.length" class="grid gap-2">
+        <div v-if="!openToOrg && groups.length > 0" class="grid gap-2">
+          <label class="flex flex-col gap-1.5 text-sm font-semibold">
+            Group (optional)
+            <select
+              v-model="groupId"
+              class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
+              @change="() => { if (!groupId) openToGroup = false }"
+            >
+              <option value="">None (manual people)</option>
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
+          </label>
+          <label v-if="groupId" :class="optionClass">
+            <Checkbox :model-value="openToGroup" @update:model-value="(v) => (openToGroup = v === true)" />
+            <span class="min-w-0 flex-1">
+              <span class="block">Open to everyone in this group</span>
+              <span class="block text-xs font-normal text-muted-foreground">Automatically keeps room membership synced with the group</span>
+            </span>
+          </label>
+        </div>
+        <fieldset v-if="!openToOrg && !(groupId && openToGroup) && others.length" class="grid gap-2">
           <legend class="pb-1 text-sm font-semibold">People</legend>
           <div class="grid max-h-[24dvh] gap-2 overflow-y-auto">
             <label v-for="p in others" :key="p.id" :class="optionClass">

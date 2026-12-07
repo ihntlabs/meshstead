@@ -23,7 +23,8 @@ public sealed record OidcIdTokenClaims(
     string? Email,
     bool? EmailVerified,
     string? Name,
-    string? PreferredUsername);
+    string? PreferredUsername,
+    IReadOnlyList<string>? Groups = null);
 
 /// <summary>Exception thrown when an OIDC ID token fails cryptographic or claim validation.</summary>
 public class OidcTokenValidationException(string message) : Exception(message);
@@ -128,8 +129,9 @@ public static class OidcJwtValidator
             : null;
         var name = GetOptionalString(payload, "name");
         var preferredUsername = GetOptionalString(payload, "preferred_username");
+        var groups = GetOptionalStringList(payload, "groups");
 
-        return new OidcIdTokenClaims(sub, iss!, email, emailVerified, name, preferredUsername);
+        return new OidcIdTokenClaims(sub, iss!, email, emailVerified, name, preferredUsername, groups);
     }
 
     private static bool IsSupportedAlgorithm(string alg) => alg is
@@ -270,6 +272,24 @@ public static class OidcJwtValidator
 
     private static string? GetOptionalString(JsonElement obj, string prop) =>
         obj.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() : null;
+
+    private static IReadOnlyList<string>? GetOptionalStringList(JsonElement obj, string prop)
+    {
+        if (!obj.TryGetProperty(prop, out var el)) return null;
+        if (el.ValueKind == JsonValueKind.String)
+        {
+            var val = el.GetString();
+            return string.IsNullOrWhiteSpace(val) ? null : [val.Trim()];
+        }
+        if (el.ValueKind != JsonValueKind.Array) return null;
+        var list = new List<string>();
+        foreach (var item in el.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { } s && !string.IsNullOrWhiteSpace(s))
+                list.Add(s.Trim());
+        }
+        return list.Count > 0 ? list : null;
+    }
 
     private static DateTimeOffset? GetOptionalUnixTimestamp(JsonElement obj, string prop)
     {

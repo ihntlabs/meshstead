@@ -56,6 +56,12 @@ public sealed class AgentDefinition
     /// </summary>
     public List<ProviderChoice> Fallbacks { get; set; } = [];
 
+    /// <summary>
+    /// Group ids that restrict who can see and use this agent. Empty means org-wide (available to everyone in the org);
+    /// non-empty means restricted to members of at least one listed group, plus Org Admins.
+    /// </summary>
+    public List<Guid> GroupIds { get; set; } = [];
+
     /// <summary>The agent's own provider and model, then its backups: the order it tries them in.</summary>
     [JsonIgnore]
     public IReadOnlyList<ProviderChoice> Chain => [new(Provider, Model), .. Fallbacks];
@@ -75,6 +81,7 @@ public sealed class AgentDefinition
         copy.ContextWindow = null;
         copy.Tools = [.. Tools];
         copy.Fallbacks = [.. Fallbacks];
+        copy.GroupIds = [.. GroupIds];
         return copy;
     }
 

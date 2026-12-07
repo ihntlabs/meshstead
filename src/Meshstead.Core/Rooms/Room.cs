@@ -47,6 +47,15 @@ public sealed class Room
     /// </summary>
     public bool OpenToOrg { get; set; }
 
+    /// <summary>Optional <see cref="Orgs.OrgGroup"/> id that this shared room is scoped to.</summary>
+    public Guid? GroupId { get; set; }
+
+    /// <summary>
+    /// When true on a shared room with <see cref="GroupId"/> set, every current member of that group
+    /// belongs to the room automatically.
+    /// </summary>
+    public bool OpenToGroup { get; set; }
+
     public bool Archived => ArchivedAt is not null;
     public bool Gone => DeletingAt is not null;
 
