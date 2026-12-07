@@ -17,6 +17,13 @@ import { useChat } from '../store'
  * Starting a shared room: a name, who is in it and which agents. The server adds the person starting it as the room's owner,
  * so they are not a choice here. It is shown while it is mounted; once the room exists the parent is told its id.
  */
+const props = withDefaults(defineProps<{
+  initialGroupId?: string
+  initialOpenToGroup?: boolean
+}>(), {
+  initialGroupId: '',
+  initialOpenToGroup: false,
+})
 const emit = defineEmits<{ created: [roomId: string]; cancel: [] }>()
 const chat = useChat()
 const session = useSession()
@@ -24,8 +31,8 @@ const queryClient = useQueryClient()
 
 const name = ref('')
 const openToOrg = ref(false)
-const groupId = ref<string>('')
-const openToGroup = ref(false)
+const groupId = ref<string>(props.initialGroupId)
+const openToGroup = ref(props.initialGroupId ? props.initialOpenToGroup : false)
 const picked = ref<string[]>([])
 const pickedAgents = ref<string[]>([])
 const others = computed(() => chat.people.filter((p) => p.id !== session.me?.personId))
