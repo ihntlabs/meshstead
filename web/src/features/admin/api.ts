@@ -261,6 +261,29 @@ export const testExternalMemoryProvider = (input?: {
   timeoutSeconds?: number
 }) => api<ExternalMemoryTestView>('/api/admin/memory-provider/test', { method: 'POST', body: input ?? {} })
 
+export type MemoryReconciliationRunView = {
+  lastRunAt: string
+  status: string
+  trigger: string
+  notesDeduplicated: number
+  learnedDeduplicated: number
+  learnedSuperseded: number
+  externalBanksConsolidated: number
+  agentsProcessed: number
+  error: string | null
+}
+
+export type MemoryReconciliationStatusView = {
+  scheduleName: string
+  cron: string
+  lastRun: MemoryReconciliationRunView | null
+}
+
+export const getMemoryReconciliation = () =>
+  api<MemoryReconciliationStatusView>('/api/admin/memory/reconciliation')
+export const runMemoryReconciliation = () =>
+  api<{ queued: boolean; scheduledAt: string }>('/api/admin/memory/reconciliation/run', { method: 'POST' })
+
 export const listSharedRooms = () => api<Room[]>('/api/admin/rooms')
 /** A chat as the admin list shows it. The server sends no title: an admin picks a chat to delete without reading it. */
 export type AdminThreadRow = { id: string; startedAt: string }

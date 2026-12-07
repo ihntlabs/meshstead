@@ -449,6 +449,39 @@ public sealed class LearnedStore(IQuerySession q, IConversationReader reader, IO
     public static void EraseHome(IDocumentSession s, Guid org, string home) =>
         s.DeleteWhere<LearnedMemory>(m => m.OrgId == org && m.Home == home);
 
+    /// <summary>Loads all active (non-superseded) <see cref="LearnedMemory"/> rows for an organization (for nightly reconciliation).</summary>
+    public static Task<IReadOnlyList<LearnedMemory>> AllActiveForOrgAsync(IQuerySession session, Guid orgId, CancellationToken ct) =>
+        session.Query<LearnedMemory>()
+            .Where(m => m.OrgId == orgId && m.ReplacedBy == null)
+            .OrderByDescending(m => m.At)
+            .ToListAsync(ct);
+
+    /// <summary>Marks <see cref="LearnedMemory.ReplacedBy"/> for each validated supersession pair.</summary>
+    public static async Task<int> MarkReplacedAsync(
+        IDocumentSession session,
+        IReadOnlyList<MemorySupersession> supersessions,
+        CancellationToken ct)
+    {
+        if (supersessions.Count == 0) return 0;
+        var olderIds = supersessions.Select(s => s.OlderId).Distinct().ToArray();
+        var rows = await session.LoadManyAsync<LearnedMemory>(ct, olderIds);
+        var byId = rows.ToDictionary(r => r.Id);
+        var updated = 0;
+
+        foreach (var s in supersessions)
+        {
+            if (!byId.TryGetValue(s.OlderId, out var older) || older.ReplacedBy is not null) continue;
+            older.ReplacedBy = s.NewerId;
+            session.Update(older);
+            updated++;
+        }
+
+        if (updated > 0)
+            await session.SaveChangesAsync(ct);
+
+        return updated;
+    }
+
     /// <summary>Formats admitted learned memories into bullet lines within <see cref="MaxLearnedChars"/>.</summary>
     public static (IReadOnlyList<string> Lines, IReadOnlyList<LearnedMemory> Used) SelectLearnedForPrompt(
         IReadOnlyList<LearnedMemory> memories, Func<string?, string>? sanitize = null)

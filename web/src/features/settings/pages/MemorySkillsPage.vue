@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import AdminPage from '@/features/admin/components/AdminPage.vue'
 import ExternalMemoryCard from '@/features/admin/components/ExternalMemoryCard.vue'
+import MemoryReconciliationCard from '@/features/admin/components/MemoryReconciliationCard.vue'
 import { useSession } from '@/features/auth/store'
 import { useQueryTab } from '@/shared/lib/useQueryTab'
 import PageTabs, { type PageTab } from '@/shared/ui/PageTabs.vue'
@@ -36,6 +37,9 @@ const activeTab = useQueryTab(tabs)
     <ExternalMemoryCard v-if="activeTab === 'external-memory' && isAdmin" />
     <KnowledgePage v-else-if="activeTab === 'knowledge'" />
     <SkillsPage v-else-if="activeTab === 'skills'" />
-    <MemoriesPage v-else />
+    <div v-else class="space-y-6">
+      <MemoryReconciliationCard v-if="isAdmin" />
+      <MemoriesPage />
+    </div>
   </AdminPage>
 </template>

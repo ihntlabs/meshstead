@@ -97,4 +97,6 @@ public interface IExternalMemoryProvider
     Task<bool> RetainAsync(ExternalMemoryRetainRequest request, CancellationToken ct);
 
     Task<ExternalMemoryHealthResult> CheckHealthAsync(ExternalMemoryConfig config, CancellationToken ct);
+
+    Task<bool> ConsolidateAsync(Guid orgId, string bankKey, CancellationToken ct);
 }
