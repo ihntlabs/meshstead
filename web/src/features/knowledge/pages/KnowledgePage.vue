@@ -13,6 +13,7 @@ import {
   deleteCollection,
   deleteDocument,
   getDocumentContent,
+  getKnowledgeCapabilities,
   listCollections,
   listDocuments,
   reembedCollection,
@@ -38,6 +39,12 @@ import type {
 } from '../types'
 
 const queryClient = useQueryClient()
+
+const capabilitiesQuery = useQuery({
+  queryKey: ['knowledge', 'capabilities'] as const,
+  queryFn: getKnowledgeCapabilities,
+})
+const directorySyncEnabled = computed(() => capabilitiesQuery.data.value?.directorySyncEnabled ?? false)
 
 const collectionsQuery = useQuery({
   queryKey: keys.knowledge.collections(),
@@ -338,7 +345,7 @@ const reembedMutation = useMutation({
       <div>
         <h2 class="text-lg font-semibold">Knowledge Collections</h2>
         <p class="text-sm text-muted-foreground">
-          Curate Obsidian vaults, Markdown notes, PDFs, and synced repositories that agents can search.
+          Reference libraries of documents, notes, and PDFs your agents can search.
         </p>
       </div>
       <Button data-new-collection-btn @click="openNewCollection">
@@ -390,6 +397,16 @@ const reembedMutation = useMutation({
               </CardDescription>
             </div>
             <div v-if="selectedCollection.canManage" class="flex gap-2">
+              <Button
+                v-if="selectedCollection.source.kind !== 'manual'"
+                size="sm"
+                variant="outline"
+                :disabled="syncNowMutation.isPending.value"
+                @click="syncNowMutation.mutate()"
+              >
+                <RefreshCw class="mr-1.5 size-3.5" />
+                Sync now
+              </Button>
               <Button size="sm" variant="outline" @click="openEditCollection(selectedCollection)">Edit</Button>
               <Button
                 size="sm"
@@ -447,16 +464,14 @@ const reembedMutation = useMutation({
           </CardContent>
         </Card>
 
-        <!-- Live Search Tester -->
-        <Card>
-          <CardHeader>
-            <CardTitle class="flex items-center gap-2 text-base">
-              <Search class="size-4" />
-              Search tester
-            </CardTitle>
-            <CardDescription>Test hybrid full-text and vector search against this collection.</CardDescription>
-          </CardHeader>
-          <CardContent class="grid gap-3">
+        <!-- Live Search Tester (progressive disclosure) -->
+        <details class="rounded-xl border bg-card text-card-foreground">
+          <summary class="flex cursor-pointer items-center gap-2 px-6 py-4 text-base font-semibold">
+            <Search class="size-4" />
+            Search tester
+          </summary>
+          <div class="grid gap-3 border-t px-6 py-4">
+            <p class="text-sm text-muted-foreground">Test hybrid full-text and semantic search against this collection.</p>
             <form class="flex flex-wrap gap-2" @submit.prevent="searchMutation.mutate()">
               <Input v-model="searchQuery" placeholder="Search query…" class="min-w-[200px] flex-1" />
               <Input v-model="searchTag" placeholder="Optional #tag" class="w-36" />
@@ -476,51 +491,33 @@ const reembedMutation = useMutation({
                 <p class="mt-1.5 whitespace-pre-wrap text-foreground/90">{{ hit.text }}</p>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </details>
 
-        <!-- Sync Source & Re-embed -->
-        <Card v-if="selectedCollection.canManage">
-          <CardHeader class="flex flex-row flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle class="flex items-center gap-2 text-base">
-                <FolderSync class="size-4" />
-                Sync source &amp; embeddings
-              </CardTitle>
-              <CardDescription>
-                Connect an Obsidian directory or Git repository, or trigger manual sync and re-embedding.
-              </CardDescription>
-            </div>
-            <div class="flex gap-2">
-              <Button
-                v-if="selectedCollection.source.kind !== 'manual'"
-                size="sm"
-                variant="outline"
-                :disabled="syncNowMutation.isPending.value"
-                @click="syncNowMutation.mutate()"
-              >
-                <RefreshCw class="mr-1.5 size-3.5" />
-                Sync now
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                :disabled="reembedMutation.isPending.value"
-                @click="reembedMutation.mutate()"
-              >
-                <Sparkles class="mr-1.5 size-3.5" />
-                Re-embed
-              </Button>
-            </div>
-          </CardHeader>
+        <!-- Sync & Advanced (progressive disclosure) -->
+        <details
+          v-if="selectedCollection.canManage"
+          :open="selectedCollection.source.kind !== 'manual'"
+          class="rounded-xl border bg-card text-card-foreground"
+        >
+          <summary class="flex cursor-pointer items-center gap-2 px-6 py-4 text-base font-semibold">
+            <FolderSync class="size-4" />
+            Sync &amp; Advanced
+          </summary>
+          <div class="grid gap-4 border-t px-6 py-4">
+            <p class="text-sm text-muted-foreground">
+              Connect a Git repository or synced folder to keep this collection up to date.
+            </p>
 
-          <CardContent class="grid gap-4">
             <div class="flex flex-wrap gap-3 text-sm">
               <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
                 <input v-model="sourceKind" type="radio" value="manual" />
                 <span>Manual</span>
               </label>
-              <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5">
+              <label
+                v-if="directorySyncEnabled || selectedCollection.source.kind === 'directory'"
+                class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-1.5"
+              >
                 <input v-model="sourceKind" type="radio" value="directory" />
                 <span>Directory</span>
               </label>
@@ -532,13 +529,13 @@ const reembedMutation = useMutation({
 
             <div v-if="sourceKind === 'directory'" class="grid gap-1.5">
               <label for="ks-dir" class="text-sm font-medium">Directory path</label>
-              <Input id="ks-dir" v-model="directoryPath" placeholder="/vaults/engineering" />
+              <Input id="ks-dir" v-model="directoryPath" placeholder="/knowledge-sources/vault" />
             </div>
 
             <div v-if="sourceKind === 'git'" class="grid gap-3 sm:grid-cols-2">
               <div class="grid gap-1.5 sm:col-span-2">
                 <label for="ks-git-url" class="text-sm font-medium">Git repository URL</label>
-                <Input id="ks-git-url" v-model="gitRepoUrl" placeholder="https://github.com/org/vault.git" />
+                <Input id="ks-git-url" v-model="gitRepoUrl" placeholder="https://github.com/org/docs.git" />
               </div>
               <div class="grid gap-1.5">
                 <label for="ks-git-branch" class="text-sm font-medium">Branch</label>
@@ -563,24 +560,43 @@ const reembedMutation = useMutation({
               </div>
             </div>
 
-            <div v-if="sourceKind !== 'manual'" class="grid gap-3 sm:grid-cols-3">
-              <div class="grid gap-1.5 sm:col-span-2">
-                <label for="ks-ignore" class="text-sm font-medium">Ignore globs</label>
-                <Input id="ks-ignore" v-model="ignoreGlobsText" placeholder=".obsidian/**, .trash/**, .git/**" />
+            <details class="rounded-lg border px-3 py-2 text-sm">
+              <summary class="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                Advanced sync &amp; indexing
+              </summary>
+              <div class="mt-3 grid gap-3">
+                <div v-if="sourceKind !== 'manual'" class="grid gap-3 sm:grid-cols-3">
+                  <div class="grid gap-1.5 sm:col-span-2">
+                    <label for="ks-ignore" class="text-sm font-medium">Ignore globs</label>
+                    <Input id="ks-ignore" v-model="ignoreGlobsText" placeholder=".obsidian/**, .trash/**, .git/**" />
+                  </div>
+                  <div class="grid gap-1.5">
+                    <label for="ks-interval" class="text-sm font-medium">Sync interval (min)</label>
+                    <Input id="ks-interval" v-model.number="syncIntervalMinutes" type="number" min="1" />
+                  </div>
+                  <div class="grid gap-1.5 sm:col-span-2">
+                    <label for="ks-writeback" class="text-sm font-medium">Inbox writeback subfolder (optional)</label>
+                    <Input id="ks-writeback" v-model="writebackSubfolder" placeholder="Inbox" />
+                  </div>
+                  <label class="flex items-center gap-2 self-end pb-2 text-xs">
+                    <input v-model="rotateWebhookSecret" type="checkbox" class="check" />
+                    <span>Rotate webhook secret</span>
+                  </label>
+                </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
+                  <span class="text-xs text-muted-foreground">Rebuild search embeddings for all documents in this collection.</span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    :disabled="reembedMutation.isPending.value"
+                    @click="reembedMutation.mutate()"
+                  >
+                    <Sparkles class="mr-1.5 size-3.5" />
+                    Re-embed
+                  </Button>
+                </div>
               </div>
-              <div class="grid gap-1.5">
-                <label for="ks-interval" class="text-sm font-medium">Sync interval (min)</label>
-                <Input id="ks-interval" v-model.number="syncIntervalMinutes" type="number" min="1" />
-              </div>
-              <div class="grid gap-1.5 sm:col-span-2">
-                <label for="ks-writeback" class="text-sm font-medium">Inbox writeback subfolder (optional)</label>
-                <Input id="ks-writeback" v-model="writebackSubfolder" placeholder="Inbox" />
-              </div>
-              <label class="flex items-center gap-2 self-end pb-2 text-xs">
-                <input v-model="rotateWebhookSecret" type="checkbox" class="check" />
-                <span>Rotate webhook secret</span>
-              </label>
-            </div>
+            </details>
 
             <div v-if="newWebhookSecret" class="rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
               <div class="font-semibold">New webhook secret (shown once):</div>
@@ -605,8 +621,8 @@ const reembedMutation = useMutation({
                 {{ saveSourceMutation.isPending.value ? 'Saving…' : 'Save source settings' }}
               </Button>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </details>
       </div>
     </div>
 

@@ -187,7 +187,10 @@ public static class DecideNextHandler
         var autoBoardTools = Initiators.BoardCardOf(ctx.InitiatedBy) is not null
             ? new[] { "board_list", "card_comment", "card_update", "card_move", "card_assign" }
             : Array.Empty<string>();
-        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. gated ? new[] { JobTools.Check } : []]),
+        var autoKnowledgeTools = agent.KnowledgeCollectionIds.Count > 0
+            ? new[] { Meshstead.Knowledge.KnowledgeTools.Search, Meshstead.Knowledge.KnowledgeTools.List, Meshstead.Knowledge.KnowledgeTools.Read }
+            : Array.Empty<string>();
+        var baseTools = JobTools.OfferedTo(catalog.For([.. agent.Tools, .. catalog.AlwaysOffered, .. autoWorkspaceTools, .. autoBoardTools, .. autoKnowledgeTools, .. gated ? new[] { JobTools.Check } : []]),
             ctx.InitiatedBy, gated)
             .Where(t => ToolAllowed(t.Name)
                 && (loaded.SearchReady || t.Name != SearchSetting.ToolName)
@@ -498,7 +501,7 @@ public static class DecideNextHandler
                 : null;
 
             IReadOnlyList<Meshstead.Knowledge.KnowledgeCollection> knowledgeCollections = [];
-            if (Meshstead.Knowledge.KnowledgeTools.HasAnyReadTool(agent.Tools))
+            if (agent.KnowledgeCollectionIds.Count > 0 || Meshstead.Knowledge.KnowledgeTools.HasAnyReadTool(agent.Tools))
             {
                 await using var kq = store.QuerySession();
                 var kOrg = await snapshots.GetAsync(ctx.Org, timeout.Token);
@@ -509,7 +512,7 @@ public static class DecideNextHandler
             IList<ChatMessage> BuildPromptFor(IReadOnlyList<TurnStepRecord> promptSteps)
             {
                 var built = PromptBuilder.Build(ctx, agent, names, history, agentNames, mode, record.NamedPlainly,
-                    promptSteps, toolsOffered: ticked.Count > 0 || autoBoardTools.Length > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
+                    promptSteps, toolsOffered: ticked.Count > 0 || autoBoardTools.Length > 0 || autoKnowledgeTools.Length > 0 || steps.Count > 0, timeZones: timeZones, summary: context.Summary?.Text,
                     ownTurnExempt: ownTurnExempt, orgName: loaded.OrgName, now: record.StartedAt ?? clock.GetUtcNow(), microVmContainers: microVmContainers,
                     // The room's other agents (never the org's) and what they did with this message: tail only, never the head.
                     others: new OtherAgents(agent.Role,

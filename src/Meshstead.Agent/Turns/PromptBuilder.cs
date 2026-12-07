@@ -184,7 +184,7 @@ public static partial class PromptBuilder
         // The skills block closes the head, so everything before it is the same in every room of this agent.
         if (toolsOffered && skills is not null && PlatformPrompt.Skills(agent.Tools, skills) is { } block)
             head += "\n\n" + block.Text;
-        if (toolsOffered && knowledgeCollections is { Count: > 0 } && PlatformPrompt.Knowledge(agent.Tools, knowledgeCollections) is { } knBlock)
+        if (toolsOffered && knowledgeCollections is { Count: > 0 } && PlatformPrompt.Knowledge(agent.Tools, knowledgeCollections, agent.KnowledgeCollectionIds.Count > 0) is { } knBlock)
             head += "\n\n" + knBlock.Text;
 
         var messages = new List<ChatMessage> { new(ChatRole.System, head) };

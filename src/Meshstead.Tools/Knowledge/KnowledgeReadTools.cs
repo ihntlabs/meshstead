@@ -128,19 +128,30 @@ public sealed class KnowledgeSearchTool : ITool
         if (hits.Count == 0)
             return ToolResult.Ok("No matching knowledge chunks found.", home);
 
-        var slugById = usable.ToDictionary(c => c.Id, c => c.Slug);
+        var byId = usable.ToDictionary(c => c.Id);
         var sb = new StringBuilder();
+        var citations = new List<KnowledgeCitationOutput>();
+        var seenCitations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var hit in hits)
         {
-            var slug = slugById.GetValueOrDefault(hit.CollectionId, hit.CollectionId.ToString());
+            var col = byId.GetValueOrDefault(hit.CollectionId);
+            var slug = col?.Slug ?? hit.CollectionId.ToString();
             var heading = string.IsNullOrWhiteSpace(hit.HeadingPath) ? "" : $" > {hit.HeadingPath}";
             sb.Append('[').Append(slug).Append("] ").Append(hit.DocumentPath).Append(heading)
                 .Append(" — ").AppendLine(hit.DocumentTitle);
             sb.AppendLine(hit.Text);
             sb.AppendLine();
+
+            if (col is not null && citations.Count < 5)
+            {
+                var headingKey = string.IsNullOrWhiteSpace(hit.HeadingPath) ? null : hit.HeadingPath.Trim();
+                var key = $"{col.Id:N}|{hit.DocumentPath}|{headingKey}";
+                if (seenCitations.Add(key))
+                    citations.Add(new KnowledgeCitationOutput(col.Id, col.Slug, col.Name, hit.DocumentPath, hit.DocumentTitle, headingKey));
+            }
         }
 
-        return ToolResult.Ok(sb.ToString().TrimEnd(), home);
+        return ToolResult.Ok(sb.ToString().TrimEnd(), home) with { Outputs = citations };
     }
 }
 
@@ -253,7 +264,11 @@ public sealed class KnowledgeReadTool : ITool
         if (offset >= content.Length)
         {
             sb.Append($"[Offset {offset} is at or beyond document length {content.Length}.]");
-            return ToolResult.Ok(sb.ToString(), home);
+            var earlyCitations = new ToolOutput[]
+            {
+                new KnowledgeCitationOutput(target.Id, target.Slug, target.Name, doc.Path, doc.Title),
+            };
+            return ToolResult.Ok(sb.ToString(), home) with { Outputs = earlyCitations };
         }
 
         var take = Math.Min(limit, content.Length - offset);
@@ -264,6 +279,10 @@ public sealed class KnowledgeReadTool : ITool
             sb.Append($"[Truncated: showing chars {offset}..{offset + take} of {content.Length}. Pass offset={offset + take} to continue.]");
         }
 
-        return ToolResult.Ok(sb.ToString(), home);
+        var readCitations = new ToolOutput[]
+        {
+            new KnowledgeCitationOutput(target.Id, target.Slug, target.Name, doc.Path, doc.Title),
+        };
+        return ToolResult.Ok(sb.ToString(), home) with { Outputs = readCitations };
     }
 }

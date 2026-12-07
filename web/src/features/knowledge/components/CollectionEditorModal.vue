@@ -81,7 +81,7 @@ function submit() {
       <DialogHeader>
         <DialogTitle>{{ collection ? 'Edit collection' : 'New knowledge collection' }}</DialogTitle>
         <DialogDescription>
-          Organize documents, Obsidian notes, and PDFs into a scoped collection for your agents.
+          Organize reference documents, notes, handbooks, and PDFs into a collection your agents can search.
         </DialogDescription>
       </DialogHeader>
 
@@ -92,36 +92,43 @@ function submit() {
         </Field>
 
         <Field>
-          <FieldLabel for="kc-slug">Slug</FieldLabel>
-          <Input id="kc-slug" v-model="slug" maxlength="64" placeholder="engineering-runbooks (auto-generated if blank)" />
-          <FieldDescription>Lowercase letters, numbers, and hyphens (2–64 chars).</FieldDescription>
-        </Field>
-
-        <Field>
           <FieldLabel for="kc-desc">Description</FieldLabel>
           <Textarea id="kc-desc" v-model="description" rows="2" maxlength="500" placeholder="Optional summary of what lives here" />
         </Field>
 
         <Field>
-          <FieldLabel>Visibility scope</FieldLabel>
+          <FieldLabel>Who can see it</FieldLabel>
           <div class="grid gap-2 sm:grid-cols-3">
             <label
               v-if="isAdmin"
               class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60"
             >
               <input v-model="scopeKind" type="radio" value="Org" />
-              <span>Org-wide</span>
+              <span>Everyone in org</span>
             </label>
             <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60">
               <input v-model="scopeKind" type="radio" value="Group" />
-              <span>Groups</span>
+              <span>Specific groups</span>
             </label>
             <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium hover:bg-muted/60">
               <input v-model="scopeKind" type="radio" value="Personal" />
-              <span>Personal</span>
+              <span>Just me</span>
             </label>
           </div>
         </Field>
+
+        <details :open="!!collection" class="rounded-lg border px-3 py-2 text-sm">
+          <summary class="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+            Advanced options
+          </summary>
+          <div class="mt-3 grid gap-2">
+            <Field>
+              <FieldLabel for="kc-slug">Slug</FieldLabel>
+              <Input id="kc-slug" v-model="slug" maxlength="64" placeholder="engineering-runbooks (auto-generated if blank)" />
+              <FieldDescription>Lowercase letters, numbers, and hyphens (2–64 chars).</FieldDescription>
+            </Field>
+          </div>
+        </details>
 
         <Field v-if="scopeKind === 'Group'">
           <FieldLabel>Groups</FieldLabel>
