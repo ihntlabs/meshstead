@@ -47,7 +47,7 @@ public sealed class ApiKeyAuthenticationHandler(
             return AuthenticateResult.Fail("Invalid or revoked API key.");
 
         var person = await query.LoadAsync<Person>(key.PersonId, Context.RequestAborted);
-        if (person is null || person.OrgId != key.OrgId || !Enum.IsDefined(person.Role))
+        if (person is null || person.DisabledAt is not null || person.OrgId != key.OrgId || !Enum.IsDefined(person.Role))
             return AuthenticateResult.Fail("API key owner is not an active person in the org.");
 
         var now = clock.GetUtcNow();
@@ -66,13 +66,17 @@ public sealed class ApiKeyAuthenticationHandler(
             }
         }
 
+        var effectiveRole = person.Role == OrgRole.Admin && key.HasScope(ApiKeyScopes.Admin)
+            ? OrgRole.Admin
+            : OrgRole.Member;
+
         var claims = new List<Claim>
         {
             new(ClaimTypes.NameIdentifier, person.Id.ToString()),
             new(ClaimTypes.Name, person.Id.ToString("N")),
             new(ClaimsPrincipalExtensions.PersonClaim, person.Id.ToString()),
             new("meshstead:org", person.OrgId.ToString()),
-            new(ClaimTypes.Role, person.Role.ToString()),
+            new(ClaimTypes.Role, effectiveRole.ToString()),
             new(ApiKeyIdClaim, key.Id.ToString()),
         };
         if (!string.IsNullOrEmpty(key.DefaultAgentId))

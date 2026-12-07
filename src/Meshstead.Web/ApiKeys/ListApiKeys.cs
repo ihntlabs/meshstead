@@ -10,6 +10,7 @@ public sealed record ApiKeySummary(
     string Name,
     string KeyPrefix,
     string? DefaultAgentId,
+    IReadOnlyList<string> Scopes,
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastUsedAt);
 
@@ -31,6 +32,7 @@ public static class ListApiKeysEndpoint
                 k.Name,
                 k.KeyPrefix,
                 k.DefaultAgentId,
+                k.Scopes is { Count: > 0 } ? k.Scopes : [ApiKeyScopes.Chat],
                 k.CreatedAt,
                 k.LastUsedAt))
             .ToList();

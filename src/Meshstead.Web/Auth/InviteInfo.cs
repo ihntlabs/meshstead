@@ -2,6 +2,7 @@ using Marten;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Meshstead.Identity;
 using Wolverine.Http;
 
@@ -25,6 +26,7 @@ public static class InviteInfoEndpoint
 
     /// <summary>The invited person's display name, their sign-in name when they have one, and a suggested one when they do not. Anonymous: the code says who.</summary>
     [AllowAnonymous]
+    [EnableRateLimiting(PasswordRateLimit.InvitePolicy)]
     [WolverinePost("/api/auth/invite")]
     public static async Task<InviteInfo> Post(AskInvite cmd, [NotBody] UsableInvite invite, UserManager<MeshsteadUser> users)
     {

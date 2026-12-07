@@ -24,10 +24,10 @@ public class DatabaseSettingsTests
 
     [Fact]
     public void a_configured_schema_is_used() =>
-        DatabaseSettings.Schema(Config(" porchlight ")).ShouldBe("porchlight");
+        DatabaseSettings.Schema(Config(" custom_schema ")).ShouldBe("custom_schema");
 
     [Theory]
-    [InlineData("Porchlight")]
+    [InlineData("CustomSchema")]
     [InlineData("1schema")]
     [InlineData("a-b")]
     [InlineData("a;drop schema public")]
@@ -63,7 +63,7 @@ public class DatabaseSchemaHostTests(MeshsteadFixture fixture)
     }
 
     [Fact]
-    public async Task an_install_that_was_called_porchlight_keeps_its_schema_through_configuration()
+    public async Task a_configured_schema_is_kept_through_configuration()
     {
         // A throwaway database in the same server: the host creates it, and nothing else is in it.
         var database = "meshstead_schema_" + Guid.NewGuid().ToString("N")[..12];
@@ -73,7 +73,7 @@ public class DatabaseSchemaHostTests(MeshsteadFixture fixture)
             await using (var host = await AlbaHost.For<Program>(x =>
             {
                 x.UseSetting("ConnectionStrings:Meshstead", conn);
-                x.UseSetting("Meshstead:Database:Schema", "porchlight");
+                x.UseSetting("Meshstead:Database:Schema", "custom_schema");
                 x.UseSetting("Meshstead:DataDir", fixture.DataDir);
                 x.UseSetting("Meshstead:PublicUrl", "https://meshstead.test");
                 x.UseSetting("Meshstead:SetupToken", MeshsteadFixture.SetupToken);
@@ -84,11 +84,11 @@ public class DatabaseSchemaHostTests(MeshsteadFixture fixture)
                 });
             }))
             {
-                host.Services.GetRequiredService<IDocumentStore>().Options.DatabaseSchemaName.ShouldBe("porchlight");
+                host.Services.GetRequiredService<IDocumentStore>().Options.DatabaseSchemaName.ShouldBe("custom_schema");
             }
 
-            (await Schemas(conn)).ShouldBe(["porchlight"]);
-            (await Schemas(conn, "wolverine_incoming_envelopes")).ShouldBe(["porchlight"]);
+            (await Schemas(conn)).ShouldBe(["custom_schema"]);
+            (await Schemas(conn, "wolverine_incoming_envelopes")).ShouldBe(["custom_schema"]);
         }
         finally
         {

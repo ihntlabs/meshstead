@@ -11,8 +11,12 @@ namespace Meshstead.Web.Auth;
 public static class PasswordRateLimit
 {
     public const string Policy = "password";
+    public const string InvitePolicy = "invite";
+    public const string ApiV1Policy = "api-v1";
 
     public const int PermitsPerMinute = 10;
+    public const int InvitePermitsPerMinute = 120;
+    public const int ApiV1PermitsPerMinute = 120;
 
     /// <summary>The partition of every request whose connection has no remote address.</summary>
     private const string NoAddress = "no-address";
@@ -20,15 +24,30 @@ public static class PasswordRateLimit
     public static IServiceCollection Add(IServiceCollection services) =>
         services.AddRateLimiter(o =>
         {
-            o.AddPolicy(Policy, context => RateLimitPartition.GetFixedWindowLimiter(
+            o.AddPolicy(Policy, context => FixedWindow(
                 context.Connection.RemoteIpAddress?.ToString() ?? NoAddress,
-                _ => new FixedWindowRateLimiterOptions
-                {
-                    PermitLimit = PermitsPerMinute,
-                    Window = TimeSpan.FromMinutes(1),
-                    QueueLimit = 0,
-                }));
+                PermitsPerMinute));
+            o.AddPolicy(InvitePolicy, context => FixedWindow(
+                context.Connection.RemoteIpAddress?.ToString() ?? NoAddress,
+                InvitePermitsPerMinute));
+            o.AddPolicy(ApiV1Policy, context =>
+            {
+                var key = context.User.GetPersonId()?.Value.ToString()
+                    ?? context.Connection.RemoteIpAddress?.ToString()
+                    ?? NoAddress;
+                return FixedWindow(key, ApiV1PermitsPerMinute);
+            });
             o.OnRejected = (rejected, _) => new ValueTask(Results.Problem(statusCode: StatusCodes.Status429TooManyRequests, title: SignInRules.TooManyTitle)
                 .ExecuteAsync(rejected.HttpContext));
         });
+
+    private static RateLimitPartition<string> FixedWindow(string partitionKey, int permitsPerMinute) =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey,
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permitsPerMinute,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0,
+            });
 }

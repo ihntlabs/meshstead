@@ -57,7 +57,7 @@ ages_for() { # <days> -> sets KEEP_AGES and PRUNE_AGES
 run_script() {
   local script="$1" dir="$2" days="$3"
   : > "$STUB_LOG"
-  local -a env=(env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX -u PORCHLIGHT_BACKUP_OFFBOX)
+  local -a env=(env -u MESHSTEAD_BACKUP_DAYS -u MESHSTEAD_BACKUP_OFFBOX)
   [[ -z "$locale_name" ]] || env+=("LC_ALL=$locale_name")
   [[ "$days" == UNSET ]] || env+=("MESHSTEAD_BACKUP_DAYS=$days")
   case "$script" in
@@ -166,8 +166,6 @@ env_case 'export MESHSTEAD_BACKUP_DAYS=3' UNSET none "d2"
 env_case 'MESHSTEAD_BACKUP_DAYS = 3' UNSET none "d2"
 env_case $'  export   MESHSTEAD_BACKUP_OFFBOX = "nas:/spaced/"  # c\nMESHSTEAD_BACKUP_DAYS=\t7' UNSET "nas:/spaced/" "d2 d5"
 env_case 'MESHSTEAD_BACKUP_DAYS=3' UNSET none "d2"
-env_case 'PORCHLIGHT_BACKUP_OFFBOX=nas:/legacy/' UNSET "nas:/legacy/" "d2 d5"
-env_case $'PORCHLIGHT_BACKUP_OFFBOX=nas:/legacy/\nMESHSTEAD_BACKUP_OFFBOX=nas:/new/' UNSET "nas:/new/" "d2 d5"
 env_case $'MESHSTEAD_BACKUP_OFFBOX=\nMESHSTEAD_BACKUP_DAYS=' UNSET none "d2 d5"
 env_case $'OTHER_MESHSTEAD_BACKUP_OFFBOX=nas:/no/\nXMESHSTEAD_BACKUP_DAYS=1' UNSET none "d2 d5"
 # The file is read, not run.
@@ -188,17 +186,15 @@ env -u MESHSTEAD_BACKUP_DAYS MESHSTEAD_BACKUP_OFFBOX=nas:/env/ MESHSTEAD_BACKUP_
 grep -qx 'rsync nas:/env/' "$STUB_LOG" && ok || bad "the environment's off-box value did not win over deploy/.env"
 rm -f "$tmp/deploy/.env"
 
-# --- compose tells the app about an off-box copy under either name, as two keys -----------------------------------------------
+# --- compose tells the app about an off-box copy -------------------------------------------------------------------------
 if [[ -n "$real_docker" ]] && "$real_docker" compose version > /dev/null 2>&1; then
   mkdir -p "$tmp/compose"; cp "$root/deploy/compose.yaml" "$tmp/compose/"; : > "$tmp/compose/.env"
-  render() { # <extra env assignments...> -> "OffBox LegacyOffBox" as compose renders them
+  render() { # <extra env assignments...> -> "OffBox" as compose renders it
     env -i PATH="$PATH" HOME="$HOME" MESHSTEAD_SANDBOX_TOKEN=t MESHSTEAD_EGRESS_TOKEN=t POSTGRES_PASSWORD=p MESHSTEAD_SANDBOX_UID=1 MESHSTEAD_SANDBOX_GID=1 MESHSTEAD_PODMAN_DIR=/x "$@" \
-      "$real_docker" compose -f "$tmp/compose/compose.yaml" config 2>&1 | awk '/Meshstead__Backup__OffBox:/ {a=$2} /Meshstead__Backup__LegacyOffBox:/ {b=$2} END {print a " " b}'
+      "$real_docker" compose -f "$tmp/compose/compose.yaml" config 2>&1 | awk '/Meshstead__Backup__OffBox:/ {a=$2} END {print a}'
   }
-  [[ "$(render)" == '"" ""' ]] && ok || bad "compose: neither name set did not render empty: $(render)"
-  [[ "$(render MESHSTEAD_BACKUP_OFFBOX=a)" == '"true" ""' ]] && ok || bad "compose: new name only: $(render MESHSTEAD_BACKUP_OFFBOX=a)"
-  [[ "$(render PORCHLIGHT_BACKUP_OFFBOX=a)" == '"" "true"' ]] && ok || bad "compose: legacy name only: $(render PORCHLIGHT_BACKUP_OFFBOX=a)"
-  [[ "$(render MESHSTEAD_BACKUP_OFFBOX=a PORCHLIGHT_BACKUP_OFFBOX=b)" == '"true" "true"' ]] && ok || bad "compose: both names: $(render MESHSTEAD_BACKUP_OFFBOX=a PORCHLIGHT_BACKUP_OFFBOX=b)"
+  [[ "$(render)" == '""' ]] && ok || bad "compose: unset did not render empty: $(render)"
+  [[ "$(render MESHSTEAD_BACKUP_OFFBOX=a)" == '"true"' ]] && ok || bad "compose: set: $(render MESHSTEAD_BACKUP_OFFBOX=a)"
 else
   echo "docker compose not available: the compose off-box checks were skipped" >&2
 fi

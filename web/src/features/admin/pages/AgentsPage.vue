@@ -20,7 +20,7 @@ import { Skeleton } from '@/shared/ui/skeleton'
 import SpeakerAvatar from '@/shared/ui/SpeakerAvatar.vue'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { Textarea } from '@/shared/ui/textarea'
-import { createAgent, getSandbox, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, type SandboxView, updateAgent } from '../api'
+import { createAgent, deleteAgent, getSandbox, listAgents, listProviderModels, listProviders, listTools, type AgentInput, type ProviderModels, type SandboxView, updateAgent } from '../api'
 import AdminPage from '../components/AdminPage.vue'
 import AgentGroupsPicker from '../components/AgentGroupsPicker.vue'
 import PlatformPromptPanel from '../components/PlatformPromptPanel.vue'
@@ -119,7 +119,22 @@ const saveAgent = useMutation({
   },
   onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent was not saved.'),
 })
-const busy = computed(() => saveAgent.isPending.value)
+const busy = computed(() => saveAgent.isPending.value || archiveAgent.isPending.value)
+
+const confirmArchive = ref(false)
+const archiveAgent = useMutation({
+  mutationFn: (id: string) => deleteAgent(id),
+  onSuccess: (_res, id) => {
+    confirmArchive.value = false
+    const remaining = agents.value.filter((a) => a.id !== id)
+    if (remaining[0]) open(remaining[0])
+    else openNew()
+    void queryClient.invalidateQueries({ queryKey: keys.agents.root() })
+    void chat.loadDirectory()
+    toast.success('Agent archived.')
+  },
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The agent could not be archived.'),
+})
 
 // When the lists first arrive, pick the first agent to show (or a new form) — but only if the form is still
 // empty, so someone who started typing before they did is never reset.
@@ -468,6 +483,14 @@ function save() {
               <FieldDescription>Optional. With no persona the agent is plain and still follows every platform rule.</FieldDescription>
             </Field>
             <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
+            <div v-if="!isNew" class="flex items-center justify-between border-t pt-4">
+              <div class="text-sm text-muted-foreground">
+                Archiving hides this agent from new chats and removes it from shared rooms.
+              </div>
+              <Button type="button" variant="destructive" size="sm" data-archive-agent :disabled="busy" @click="confirmArchive = true">
+                Archive agent
+              </Button>
+            </div>
           </FieldGroup>
         </form>
       </CardContent>
@@ -482,6 +505,29 @@ function save() {
       <Button v-if="!isNew" type="button" variant="outline" data-discard :disabled="busy" @click="discard">Discard</Button>
       <Button type="submit" form="agent-form" data-save :disabled="busy || !form.provider || !form.model.trim() || backupModelMissing || commandSecondsInvalid || (!isNew && !dirty)">{{ isNew ? 'Create agent' : 'Save changes' }}</Button>
     </div>
+
+    <Dialog :open="confirmArchive" @update:open="(now) => { if (!now) confirmArchive = false }">
+      <DialogContent class="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Archive {{ form.displayName || editing }}?</DialogTitle>
+          <DialogDescription>
+            This agent will be removed from shared rooms and hidden from new chats. Existing chat history is preserved.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <Button type="button" variant="outline" @click="confirmArchive = false">Cancel</Button>
+          <Button
+            type="button"
+            variant="destructive"
+            data-confirm-archive
+            :disabled="archiveAgent.isPending.value"
+            @click="editing && archiveAgent.mutate(editing)"
+          >
+            Archive agent
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
 
     <Dialog :open="asking !== null" @update:open="(now) => { if (!now) answer(false) }">
       <DialogContent class="sm:max-w-md" :show-close-button="false">

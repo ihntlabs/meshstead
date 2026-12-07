@@ -5,8 +5,7 @@
 #   compose.microvm.yaml     /dev/kvm for the sandbox, so workspaces run as microVMs
 #   compose.https.yaml       Caddy in front of the core, with a certificate for MESHSTEAD_DOMAIN
 #   cd /srv/meshstead && docker compose up -d --build
-# The project name decides the volume names (<name>_core-data, <name>_pg-data). An install that was
-# called Porchlight keeps its data by setting COMPOSE_PROJECT_NAME=porchlight in deploy/.env (README).
+# The project name decides the volume names (<name>_core-data, <name>_pg-data).
 # Networks: postgres sits on `db` and the sandbox service on `sandbox`, both internal (no route out); only core is on
 # the default network too (it publishes 8780 and calls model providers). The sandbox service holds only its own data folder
 # (README, "The sandbox"), which an unprivileged number owns, and the host's time zone file; workspaces run as microVMs the service
@@ -43,10 +42,8 @@ services:
       Meshstead__Sandbox__Token: "${MESHSTEAD_SANDBOX_TOKEN:?set MESHSTEAD_SANDBOX_TOKEN in .env}"
       Meshstead__Preview__PublicUrl: "${MESHSTEAD_PREVIEW_URL:-}"
       Meshstead__Backup__Days: "${MESHSTEAD_BACKUP_DAYS:-14}"
-      # true when backup.sh copies off the box: MESHSTEAD_BACKUP_OFFBOX, or the older PORCHLIGHT_BACKUP_OFFBOX of an install
-      # that was called Porchlight. Two keys, and the app takes either.
+      # true when backup.sh copies off the box via MESHSTEAD_BACKUP_OFFBOX.
       Meshstead__Backup__OffBox: "${MESHSTEAD_BACKUP_OFFBOX:+true}"
-      Meshstead__Backup__LegacyOffBox: "${PORCHLIGHT_BACKUP_OFFBOX:+true}"
       # The connector floor (web_fetch refuses these): the core's own interfaces, which inside this container are the compose
       # bridges, and the machine's own addresses, from MESHSTEAD_HOST_ADDRESSES (README). Empty is accepted, and then the
       # machine's own addresses are not refused by name; a malformed entry stops the core at start. Core only.

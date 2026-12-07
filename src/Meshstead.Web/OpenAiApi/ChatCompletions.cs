@@ -82,6 +82,7 @@ public static class ChatCompletionsEndpoint
         return OpenAiTurnBridge.ValidatePrompt(prompt, "messages must contain at least one non-empty user message.");
     }
 
+    [Microsoft.AspNetCore.RateLimiting.EnableRateLimiting(Auth.PasswordRateLimit.ApiV1Policy)]
     [WolverinePost("/v1/chat/completions")]
     public static async Task<IResult> Post(
         ChatCompletionRequest req,

@@ -74,7 +74,7 @@ public static class ListRunningTurnsEndpoint
     /// The chat's running turns, oldest first, that speak to the caller: the turn holding the chat and the turns parked on a
     /// card, each read from its <see cref="TurnRecord"/> and judged by <see cref="RunningTurnView.For"/>. Never arguments (the
     /// cards carry those, for the people who may see a card), never words. A 404 problem (from <see cref="LoadAsync"/>) unless the
-    /// caller is in the room. The chat is the gate's own read (plan 2026-11-16-idiom-cleanup-2, Task 1.2): it is not read again.
+    /// caller is in the room. The chat is the gate's own read: it is not read again.
     /// <para>
     /// A turn is listed only to its audience (<see cref="TurnContextBuilder.Pins"/>), as its hub events are sent (<c>HubTurnNotifier</c>): someone
     /// added to the room while it runs is shown no bubble and no tool for it, and so is left with no bubble that its end, which

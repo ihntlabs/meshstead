@@ -85,15 +85,17 @@ public static class TestImageGenEndpoint
     public static async Task<ImageGenTestView> Post(
         TestImageGenRequest req,
         [NotBody] ImageGenSetting? existing,
+        [NotBody] Person caller,
         IEnumerable<IImageGenProvider> providers,
         IImageGenProviderResolver providerResolver,
+        IChatGptImageGenAccess chatGptAccess,
         IImageGenTransport transport,
         ISecretProtector protector,
         TimeProvider clock,
         CancellationToken ct)
     {
         var sw = Stopwatch.StartNew();
-        var (access, resolveError) = await ResolveAccessAsync(req, existing, providerResolver, protector, ct);
+        var (access, resolveError) = await ResolveAccessAsync(req, existing, caller.OrgId, providerResolver, chatGptAccess, protector, ct);
         if (access is null)
         {
             sw.Stop();
@@ -135,7 +137,9 @@ public static class TestImageGenEndpoint
     private static async Task<(ImageGenAccess? Access, string? Error)> ResolveAccessAsync(
         TestImageGenRequest req,
         ImageGenSetting? existing,
+        Guid orgId,
         IImageGenProviderResolver providerResolver,
+        IChatGptImageGenAccess chatGptAccess,
         ISecretProtector protector,
         CancellationToken ct)
     {
@@ -188,6 +192,13 @@ public static class TestImageGenEndpoint
                     return (null, "The stored API key could not be decrypted. Enter it again.");
                 }
                 return (new ImageGenAccess(req.Url!.Trim(), null), null);
+            }
+
+            case ImageGenSetting.ChatGptAccount:
+            {
+                if (!await chatGptAccess.IsAvailableAsync(orgId, ct))
+                    return (null, "No linked ChatGPT account is available. Sign in on the Providers page.");
+                return (new ImageGenAccess(ImageGenSetting.DefaultChatGptImagesUrl, null, orgId), null);
             }
 
             default:

@@ -83,7 +83,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
             s.Insert(new LearnedMemory
             {
                 Id = Guid.NewGuid(), OrgId = orgId, Agent = "jules", Home = $"person:{fam.Jeff}", ThreadId = fam.PJThread,
-                Text = "Jeff deploys appsvr2 over SSH.", Sources = [pjMsg], At = now.AddMinutes(-2),
+                Text = "Jeff deploys staging over SSH.", Sources = [pjMsg], At = now.AddMinutes(-2),
             });
             s.Insert(new LearnedMemory
             {
@@ -97,7 +97,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
         var pjFresh = await f.StartThreadAsync(fam.Jeff, fam.PJ, "Deploy ask");
         await f.PostAndWaitAsync(fam.Jeff, pjFresh, "When do we deploy?");
         var pjCall = f.Model.Calls[^1];
-        pjCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Jeff deploys appsvr2 over SSH."));
+        pjCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Jeff deploys staging over SSH."));
         pjCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Room G deploys Postgres 16 weekly."));
 
         // A job's turn in Jeff's private room gets the same:
@@ -127,7 +127,7 @@ public class RecallTests(MeshsteadFixture f) : IAsyncLifetime
 
         f.Model.Calls.Count.ShouldBeGreaterThan(callsBefore);
         var jobCall = f.Model.Calls[^1];
-        jobCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Jeff deploys appsvr2 over SSH."));
+        jobCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Jeff deploys staging over SSH."));
         jobCall.ShouldContain(m => m.Role == ChatRole.User && m.Text.Contains("Room G deploys Postgres 16 weekly."));
     }
 

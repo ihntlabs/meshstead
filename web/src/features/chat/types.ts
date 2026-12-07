@@ -101,7 +101,7 @@ export type RoomDeletedEvent = { roomId: string; threadId: string | null }
 export type ThreadDeletedEvent = { roomId: string; threadId: string }
 /** A chat's state changed (e.g. off the record): the room and the chat. */
 export type ThreadChangedEvent = { roomId: string; threadId: string }
-export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member' }
+export type PersonSummary = { id: string; displayName: string; role: 'Admin' | 'Member'; disabledAt?: string | null }
 export type AgentSummary = { id: string; displayName: string; role?: string; soul?: string; provider?: string; model?: string; tools?: string[]; fallbacks?: { provider: string; model: string }[]; contextWindow?: number | null; commandSeconds?: number | null; containers?: boolean; skillReview?: boolean; learns?: boolean; ttsVoice?: string | null; groupIds?: string[] }
 
 /** `listening`: an untagged turn of an engaged agent, which Send away can stop; absent (an older server) means not. `startedAt`: when the turn began, on the server's clock; absent from an older server. */

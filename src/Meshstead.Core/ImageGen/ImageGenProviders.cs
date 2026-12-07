@@ -518,3 +518,156 @@ public sealed class GeminiImageGenProvider : IImageGenProvider
         }
     }
 }
+
+/// <summary>
+/// Calls ChatGPT's native Codex <c>/images/generations</c> endpoint using a linked ChatGPT account's OAuth token,
+/// retrying once on HTTP 401 via <see cref="IChatGptImageGenAccess.GetCredentialAsync"/>.
+/// </summary>
+public sealed class ChatGptAccountImageGenProvider(IChatGptImageGenAccess? chatGptAccess = null) : IImageGenProvider
+{
+    private readonly IChatGptImageGenAccess _chatGptAccess = chatGptAccess ?? new NoChatGptImageGenAccess();
+
+    public bool Handles(string kind) => kind == ImageGenSetting.ChatGptAccount;
+
+    public async Task<ImageGenAnswer> GenerateAsync(ImageGenRequest request, ImageGenAccess access, HttpMessageInvoker http, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentNullException.ThrowIfNull(access);
+        ArgumentNullException.ThrowIfNull(http);
+
+        if (access.OrgId is not { } orgId)
+            return ImageGenAnswer.Failed(ImageGenFault.KeyRefused, diagnostic: "No linked ChatGPT account is available.");
+
+        var endpoint = string.IsNullOrWhiteSpace(access.BaseUrl)
+            ? ImageGenSetting.DefaultChatGptImagesUrl
+            : access.BaseUrl.Trim();
+        if (!Uri.TryCreate(endpoint, UriKind.Absolute, out var endpointUri))
+            return ImageGenAnswer.Failed(ImageGenFault.BadRequest, diagnostic: "Invalid ChatGPT images URL.");
+
+        var cred = await _chatGptAccess.GetCredentialAsync(orgId, failedRevision: null, ct);
+        if (cred is null)
+            return ImageGenAnswer.Failed(ImageGenFault.KeyRefused, diagnostic: "No linked ChatGPT account is available.");
+
+        var payloadJson = BuildPayload(request).ToJsonString();
+
+        var (answer, unauthorized) = await SendOnceAsync(endpointUri, payloadJson, cred, http, ct);
+        if (!unauthorized)
+            return answer;
+
+        var refreshed = await _chatGptAccess.GetCredentialAsync(orgId, cred.Revision, ct);
+        if (refreshed is null)
+            return answer;
+
+        var (retryAnswer, _) = await SendOnceAsync(endpointUri, payloadJson, refreshed, http, ct);
+        return retryAnswer;
+    }
+
+    private static async Task<(ImageGenAnswer Answer, bool Unauthorized)> SendOnceAsync(
+        Uri endpointUri,
+        string payloadJson,
+        ChatGptImageCredential cred,
+        HttpMessageInvoker http,
+        CancellationToken ct)
+    {
+        using var message = new HttpRequestMessage(HttpMethod.Post, endpointUri)
+        {
+            Content = new StringContent(payloadJson, Encoding.UTF8, "application/json"),
+        };
+        message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", cred.AccessToken);
+        message.Headers.TryAddWithoutValidation("chatgpt-account-id", cred.AccountId);
+        message.Headers.TryAddWithoutValidation("OpenAI-Beta", "responses=experimental");
+        message.Headers.TryAddWithoutValidation("originator", "codex_cli_rs");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await http.SendAsync(message, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return (ImageGenAnswer.Failed(ImageGenFault.Down, diagnostic: ImageGenHttp.ScrubKey(ex.Message, cred.AccessToken)), false);
+        }
+
+        using (response)
+        {
+            var (rawBytes, tooLarge) = await ImageGenHttp.ReadBoundedBytesAsync(response.Content, ImageGenHttp.MaxResponseJsonBytes, ct);
+            if (tooLarge || rawBytes is null)
+                return (ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, (int)response.StatusCode, "Response exceeded size limit."), false);
+
+            var bodyText = Encoding.UTF8.GetString(rawBytes);
+            if (!response.IsSuccessStatusCode)
+            {
+                var failed = ImageGenHttp.ClassifyHttpFailure(response.StatusCode, bodyText, cred.AccessToken);
+                return (failed, response.StatusCode == HttpStatusCode.Unauthorized);
+            }
+
+            return (ParseSuccess(bodyText), false);
+        }
+    }
+
+    private static JsonObject BuildPayload(ImageGenRequest request)
+    {
+        var model = string.IsNullOrWhiteSpace(request.Model)
+            ? ImageGenSetting.DefaultChatGptModel
+            : request.Model.Trim();
+        var size = string.IsNullOrWhiteSpace(request.Size) ? "auto" : request.Size.Trim().ToLowerInvariant();
+        var quality = string.IsNullOrWhiteSpace(request.Quality) ? "auto" : request.Quality.Trim().ToLowerInvariant();
+
+        var obj = new JsonObject
+        {
+            ["model"] = model,
+            ["prompt"] = request.Prompt,
+            ["n"] = 1,
+        };
+        if (size != "auto")
+            obj["size"] = size;
+        if (quality != "auto")
+            obj["quality"] = quality;
+
+        return obj;
+    }
+
+    private static ImageGenAnswer ParseSuccess(string bodyText)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(bodyText);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object
+                || !root.TryGetProperty("data", out var data)
+                || data.ValueKind != JsonValueKind.Array
+                || data.GetArrayLength() == 0)
+            {
+                return ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, diagnostic: "Missing image data.");
+            }
+
+            var first = data[0];
+            if (first.ValueKind != JsonValueKind.Object)
+                return ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, diagnostic: "Invalid image data item.");
+
+            var revisedPrompt = first.TryGetProperty("revised_prompt", out var rp) && rp.ValueKind == JsonValueKind.String
+                ? rp.GetString()
+                : null;
+
+            byte[]? imageBytes = null;
+            if (first.TryGetProperty("b64_json", out var b64) && b64.ValueKind == JsonValueKind.String)
+                imageBytes = ImageGenHttp.TryDecodeBase64(b64.GetString());
+
+            if (imageBytes is null)
+                return ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, diagnostic: "No valid image payload returned.");
+
+            var mediaType = ImageGenHttp.SniffImageMediaType(imageBytes);
+            return mediaType is null
+                ? ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, diagnostic: "Returned bytes are not a supported image.")
+                : ImageGenAnswer.Ok(imageBytes, mediaType, revisedPrompt);
+        }
+        catch (JsonException)
+        {
+            return ImageGenAnswer.Failed(ImageGenFault.InvalidResponse, diagnostic: "Invalid JSON response.");
+        }
+    }
+}

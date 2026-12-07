@@ -175,7 +175,7 @@ public class JobCheckTests(MeshsteadFixture f) : IAsyncLifetime
     }
 
     /// <summary>
-    /// The live failure (APPSVR2, 2026-11-17): DeepSeek's thinking mode refused a woken turn's first model call, whose history held the
+    /// The live failure (2026-11-17): DeepSeek's thinking mode refused a woken turn's first model call, whose history held the
     /// harness's job_check call, which no model made (HTTP 400, "The `reasoning_content` in the thinking mode must be passed back to the
     /// API."). With a model that refuses any tool call it did not make, the woken turn answers; so does the next run's, whose history holds
     /// the first run's check step as well. Each check's output reaches the model as context, in the untrusted wrapper, never as a call.

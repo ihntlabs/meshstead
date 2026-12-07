@@ -173,7 +173,7 @@ public static class OidcCallbackEndpoint
         if (existingLink is not null)
         {
             var personExists = await querySession.Query<Person>()
-                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId, ct);
+                .AnyAsync(p => p.Id == existingLink.PersonId && p.OrgId == config.OrgId && p.DisabledAt == null, ct);
             if (!personExists)
                 return (Results.Problem(statusCode: StatusCodes.Status403Forbidden, title: NotProvisionedTitle), emptyOps, emptyCascade);
 

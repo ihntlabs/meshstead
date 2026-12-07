@@ -1,11 +1,9 @@
 # Traefik file-provider dynamic config for Meshstead. Drop into the Traefik host's dynamic
-# config directory. Uses the existing TLS resolver; change `certResolver` to match yours.
-# The Host rule is the address people already use; renaming the product does not rename DNS. If this replaces
-# a route file from when the app was called Porchlight, delete the old file: both define a router for the host.
+# config directory. Uses the existing TLS resolver; change `certResolver` and hostnames to match yours.
 http:
   routers:
     meshstead:
-      rule: Host(`porchlight.homelab.familytimeoverland.org`)
+      rule: Host(`meshstead.example.org`)
       entryPoints:
         - websecure
       service: meshstead
@@ -13,20 +11,20 @@ http:
         certResolver: letsencrypt
     meshstead-preview:
       # Isolated wildcard preview host (requires DNS wildcard + DNS-01/wildcard cert on certResolver).
-      # Single-host fallback without wildcard TLS: Host(`porchlight-preview.homelab.familytimeoverland.org`)
-      rule: HostRegexp(`^[a-z0-9]{12,32}\.preview\.porchlight\.homelab\.familytimeoverland\.org$`)
+      # Single-host fallback without wildcard TLS: Host(`preview.meshstead.example.org`)
+      rule: HostRegexp(`^[a-z0-9]{12,32}\.preview\.meshstead\.example\.org$`)
       entryPoints:
         - websecure
       service: meshstead
       tls:
         certResolver: letsencrypt
         domains:
-          - main: "preview.porchlight.homelab.familytimeoverland.org"
+          - main: "preview.meshstead.example.org"
             sans:
-              - "*.preview.porchlight.homelab.familytimeoverland.org"
+              - "*.preview.meshstead.example.org"
   services:
     meshstead:
       loadBalancer:
         passHostHeader: true
         servers:
-          - url: http://10.0.0.11:8780
+          - url: http://127.0.0.1:8780

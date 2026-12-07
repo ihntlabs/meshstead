@@ -2,13 +2,14 @@ using Marten;
 using Meshstead.Agents;
 using Meshstead.ApiKeys;
 using Meshstead.Orgs;
+using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Mvc;
 using Wolverine.Http;
 using Wolverine.Persistence;
 
 namespace Meshstead.Web.ApiKeys;
 
-public sealed record CreateApiKey(string Name, string? DefaultAgentId = null);
+public sealed record CreateApiKey(string Name, string? DefaultAgentId = null, bool AllowAdmin = false);
 
 public sealed record ApiKeyCreated(
     Guid Id,
@@ -16,19 +17,27 @@ public sealed record ApiKeyCreated(
     string KeyPrefix,
     string Key,
     string? DefaultAgentId,
+    IReadOnlyList<string> Scopes,
     DateTimeOffset CreatedAt) : CreationResponse("/api/me/api-keys/" + Id);
 
 public static class CreateApiKeyEndpoint
 {
     public const string NameTitle = "An API key name is 1 to 100 characters.";
     public const string LimitTitle = "You have reached the maximum number of active API keys.";
+    public const string AdminScopeTitle = "Only admins can create admin-scoped API keys.";
 
     public static async Task<(ProblemDetails, AgentDefinition?)> LoadAsync(
         CreateApiKey cmd,
         [NotBody] Person caller,
+        HttpContext httpContext,
         IQuerySession session,
         CancellationToken ct)
     {
+        if (cmd.AllowAdmin && (caller.Role != OrgRole.Admin
+            || (httpContext.User.HasClaim(c => c.Type == ApiKeyAuthenticationHandler.ApiKeyIdClaim)
+                && !httpContext.User.IsInRole(nameof(OrgRole.Admin)))))
+            return (Refusals.BadRequest(AdminScopeTitle), null);
+
         var activeCount = await session.Query<PersonalApiKey>()
             .CountAsync(k => k.OrgId == caller.OrgId && k.PersonId == caller.Id && k.RevokedAt == null, ct);
         if (activeCount >= PersonalApiKey.MaxActiveKeysPerPerson)
@@ -68,6 +77,10 @@ public static class CreateApiKeyEndpoint
         var name = cmd.Name.Trim();
         var (rawKey, prefix, hash) = ApiKeyCrypto.Generate();
 
+        var scopes = cmd.AllowAdmin && caller.Role == OrgRole.Admin
+            ? new List<string> { ApiKeyScopes.Chat, ApiKeyScopes.Admin }
+            : new List<string> { ApiKeyScopes.Chat };
+
         var doc = new PersonalApiKey
         {
             Id = id,
@@ -77,11 +90,12 @@ public static class CreateApiKeyEndpoint
             KeyPrefix = prefix,
             KeyHash = hash,
             DefaultAgentId = defaultAgent?.Id,
+            Scopes = scopes,
             CreatedAt = now,
         };
 
         return (
-            new ApiKeyCreated(id, name, prefix, rawKey, defaultAgent?.Id, now),
+            new ApiKeyCreated(id, name, prefix, rawKey, defaultAgent?.Id, scopes, now),
             Storage.Store(doc));
     }
 }

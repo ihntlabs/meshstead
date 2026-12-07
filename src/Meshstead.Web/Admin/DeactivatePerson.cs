@@ -1,0 +1,139 @@
+using Marten;
+using Meshstead.ApiKeys;
+using Meshstead.Identity;
+using Meshstead.Orgs;
+using Meshstead.Rooms;
+using Meshstead.Web.Auth;
+using Meshstead.Web.Chat;
+using Meshstead.Web.Lifecycle;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Wolverine;
+using Wolverine.Http;
+using Wolverine.Marten;
+
+namespace Meshstead.Web.Admin;
+
+public sealed record DeactivatePersonContext(
+    IReadOnlyList<Person> ActivePeople,
+    IReadOnlyList<PersonalApiKey> ActiveKeys,
+    IReadOnlyList<Room> SharedRooms);
+
+public static class DeactivatePersonEndpoint
+{
+    public const string SelfDeactivateTitle = "You cannot deactivate yourself.";
+    public const string LastAdminTitle = "Cannot deactivate the last active admin.";
+
+    public static async Task<(ProblemDetails, TargetPerson?, DeactivatePersonContext?)> LoadAsync(
+        Guid personId,
+        [NotBody] Person caller,
+        IQuerySession session,
+        CancellationToken ct)
+    {
+        var target = await session.LoadAsync<Person>(personId, ct);
+        if (target is null || target.OrgId != caller.OrgId)
+            return (Refusals.NotFound(), null, null);
+
+        var batch = session.CreateBatchQuery();
+        var activePeopleRead = batch.Query<Person>()
+            .Where(p => p.OrgId == caller.OrgId && p.DisabledAt == null)
+            .ToList();
+        var activeKeysRead = batch.Query<PersonalApiKey>()
+            .Where(k => k.OrgId == caller.OrgId && k.PersonId == target.Id && k.RevokedAt == null)
+            .ToList();
+        var sharedRoomsRead = batch.Query<Room>()
+            .Where(r => r.OrgId == caller.OrgId && r.Kind == RoomKind.Shared && r.DeletingAt == null && r.People.Contains(target.Id))
+            .ToList();
+        await batch.Execute(ct);
+
+        return (
+            WolverineContinue.NoProblems,
+            new TargetPerson(target),
+            new DeactivatePersonContext(
+                [.. await activePeopleRead],
+                [.. await activeKeysRead],
+                [.. await sharedRoomsRead]));
+    }
+
+    public static ProblemDetails Validate(
+        [NotBody] TargetPerson target,
+        [NotBody] Person caller,
+        [NotBody] DeactivatePersonContext ctx)
+    {
+        if (target.Value.Id == caller.Id)
+            return Refusals.Conflict(SelfDeactivateTitle);
+
+        var activeAdmins = ctx.ActivePeople.Count(p => p.Role == OrgRole.Admin && Enum.IsDefined(p.Role));
+        if (target.Value.Role == OrgRole.Admin && target.Value.DisabledAt is null && activeAdmins <= 1)
+            return Refusals.Conflict(LastAdminTitle);
+
+        return WolverineContinue.NoProblems;
+    }
+
+    [Authorize(Policy = Policies.Admin)]
+    [WolverinePost("/api/admin/people/{personId}/deactivate"), EmptyResponse]
+    public static async Task<(IEnumerable<IMartenOp>, OutgoingMessages)> Post(
+        [NotBody] TargetPerson target,
+        [NotBody] Person caller,
+        [NotBody] DeactivatePersonContext ctx,
+        UserManager<MeshsteadUser> users,
+        TimeProvider clock)
+    {
+        var person = target.Value;
+        var now = clock.GetUtcNow();
+        if (person.DisabledAt is null)
+            person.DisabledAt = now;
+
+        var login = await users.FindByIdAsync(person.Id.ToString());
+        if (login is not null)
+            await users.UpdateSecurityStampAsync(login);
+
+        List<IMartenOp> ops = [MartenOps.Store(person)];
+        foreach (var key in ctx.ActiveKeys)
+        {
+            key.RevokedAt = now;
+            ops.Add(MartenOps.Store(key));
+        }
+
+        var cascade = new OutgoingMessages();
+        var remainingActive = ctx.ActivePeople.Where(p => p.Id != person.Id).ToList();
+        var roles = remainingActive.ToDictionary(p => new PersonId(p.Id), p => p.Role);
+        var fallbackAdmin = RoomOwnership.FallbackAdmin(remainingActive);
+
+        foreach (var room in ctx.SharedRooms)
+        {
+            List<Guid> before = [.. room.People];
+            RoomOwnership.Remove(room, person.Id);
+            if (room.Owner == person.Id)
+            {
+                var successor = RoomOwnership.HandOn(room, person.Id, roles, fallbackAdmin);
+                ops.Add(MartenOps.Insert(new RoomAudit
+                {
+                    Id = Guid.NewGuid(),
+                    RoomId = room.Id,
+                    OrgId = room.OrgId,
+                    Kind = RoomEventKind.OwnerChanged,
+                    Actor = caller.Id,
+                    Subject = successor,
+                    At = now,
+                }));
+            }
+            ops.Add(MartenOps.Update(room));
+            ops.Add(MartenOps.Insert(new RoomAudit
+            {
+                Id = Guid.NewGuid(),
+                RoomId = room.Id,
+                OrgId = room.OrgId,
+                Kind = RoomEventKind.PeopleChanged,
+                Actor = caller.Id,
+                Subject = person.Id,
+                At = now,
+            }));
+            cascade.Add(new RoomPeopleChanged(room.Id, [person.Id]));
+            cascade.Add(LifecycleNotice.RoomChanged(room, before));
+        }
+
+        return (ops, cascade);
+    }
+}
