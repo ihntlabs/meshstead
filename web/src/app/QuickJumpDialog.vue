@@ -17,7 +17,7 @@ interface JumpItem {
   subtitle?: string
   keywords?: string
   adminOnly?: boolean
-  run: () => Promise<void> | void
+  run: () => Promise<unknown> | unknown
 }
 
 const router = useRouter()
@@ -36,7 +36,7 @@ function goTo(to: string) {
   return router?.push(to)
 }
 
-const settingsDestinations: Omit<JumpItem, 'run'>[] = [
+const settingsDestinations: JumpItem[] = [
   // Account & Channels
   { id: 'settings:account:profile', group: 'Settings', label: 'Profile', subtitle: 'Account & Channels', keywords: 'account profile name', to: '/settings/account?tab=profile' },
   { id: 'settings:account:sign-in', group: 'Settings', label: 'Sign-in', subtitle: 'Account & Channels', keywords: 'password passkey auth', to: '/settings/account?tab=sign-in' },
@@ -84,7 +84,7 @@ const settingsDestinations: Omit<JumpItem, 'run'>[] = [
   { id: 'admin:agents:image-gen', group: 'Settings', label: 'Image generation', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'images dall-e', adminOnly: true, to: '/admin/agents?tab=capabilities' },
   { id: 'admin:agents:embeddings', group: 'Settings', label: 'Semantic Embeddings', subtitle: 'Agents, Models & Usage · Capabilities', keywords: 'embeddings vector search knowledge', adminOnly: true, to: '/admin/agents?tab=capabilities#embeddings' },
   { id: 'admin:agents:usage', group: 'Settings', label: 'Usage', subtitle: 'Agents, Models & Usage', keywords: 'tokens cost 30-day', adminOnly: true, to: '/admin/agents?tab=usage' },
-].map((dest) => {
+].map((dest): JumpItem => {
   const { to, ...rest } = dest as Omit<JumpItem, 'run'> & { to: string }
   return {
     ...rest,
