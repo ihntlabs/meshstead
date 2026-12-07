@@ -201,6 +201,14 @@ export const testImageGen = (input: TestImageGenInput) =>
 
 export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Honcho' | 'GenericHttp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
+export type ExternalMemoryBankMapping = {
+  id: string
+  targetKind: 'private' | 'room'
+  targetId: string
+  agentId: string | null
+  bankId: string
+  readOnly: boolean
+}
 export type ExternalMemoryProviderView = {
   providerKind: ExternalMemoryProviderKind
   baseUrl: string | null
@@ -210,6 +218,21 @@ export type ExternalMemoryProviderView = {
   mode: ExternalMemoryMode
   timeoutSeconds: number
   updatedAt: string | null
+  isolatePrivateByAgent?: boolean
+  bankMappings?: ExternalMemoryBankMapping[]
+}
+export type ComputedExternalBankView = {
+  targetKind: 'private' | 'room'
+  targetId: string
+  targetName: string
+  agentId: string | null
+  agentName: string | null
+  bankId: string
+}
+export type ExternalMemoryBanksView = {
+  isolatePrivateByAgent: boolean
+  computedBanks: ComputedExternalBankView[]
+  mappings: ExternalMemoryBankMapping[]
 }
 export type ExternalMemoryTestView = {
   configured: boolean
@@ -218,6 +241,7 @@ export type ExternalMemoryTestView = {
   latencyMs: number
 }
 export const getExternalMemoryProvider = () => api<ExternalMemoryProviderView>('/api/admin/memory-provider')
+export const getExternalMemoryBanks = () => api<ExternalMemoryBanksView>('/api/admin/memory-provider/banks')
 export const saveExternalMemoryProvider = (input: {
   providerKind: ExternalMemoryProviderKind
   baseUrl: string | null
@@ -225,6 +249,8 @@ export const saveExternalMemoryProvider = (input: {
   apiKey: string | null
   mode: ExternalMemoryMode
   timeoutSeconds: number
+  isolatePrivateByAgent?: boolean
+  bankMappings?: ExternalMemoryBankMapping[]
 }) => api('/api/admin/memory-provider', { method: 'PUT', body: input })
 export const deleteExternalMemoryProvider = () => api('/api/admin/memory-provider', { method: 'DELETE' })
 export const testExternalMemoryProvider = (input?: {

@@ -93,6 +93,8 @@ export const keys = {
   externalMemory: {
     /** The org's external memory provider setting. */
     setting: () => ['external-memory', 'setting'] as const,
+    /** Computed bank IDs and mappings for the org's external memory provider. */
+    banks: () => ['external-memory', 'banks'] as const,
     /** Every external memory query. */
     root: () => ['external-memory'] as const,
   },

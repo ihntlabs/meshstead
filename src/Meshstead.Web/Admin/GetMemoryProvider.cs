@@ -3,9 +3,18 @@ using Meshstead.Memories;
 using Meshstead.Orgs;
 using Meshstead.Web.Auth;
 using Microsoft.AspNetCore.Authorization;
+using Wolverine.Attributes;
 using Wolverine.Http;
 
 namespace Meshstead.Web.Admin;
+
+public sealed record ExternalMemoryBankMappingView(
+    string Id,
+    string TargetKind,
+    Guid TargetId,
+    string? AgentId,
+    string BankId,
+    bool ReadOnly);
 
 /// <summary>
 /// Admin view of the org's external memory provider configuration. Never returns the raw or encrypted API key.
@@ -18,7 +27,9 @@ public sealed record ExternalMemoryProviderView(
     string? ApiKeyLast4,
     string Mode,
     int TimeoutSeconds,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool IsolatePrivateByAgent = false,
+    IReadOnlyList<ExternalMemoryBankMappingView>? BankMappings = null);
 
 public static class GetMemoryProviderEndpoint
 {
@@ -26,6 +37,7 @@ public static class GetMemoryProviderEndpoint
         session.LoadAsync<ExternalMemoryConfig>(caller.OrgId, ct);
 
     [Authorize(Policy = Policies.Admin)]
+    [NonTransactional]
     [WolverineGet("/api/admin/memory-provider")]
     public static ExternalMemoryProviderView Get([NotBody] ExternalMemoryConfig? config) =>
         config is null
@@ -37,7 +49,9 @@ public static class GetMemoryProviderEndpoint
                 null,
                 nameof(ExternalMemoryMode.Augment),
                 ExternalMemoryConfig.DefaultTimeoutSeconds,
-                null)
+                null,
+                false,
+                [])
             : new ExternalMemoryProviderView(
                 config.ProviderKind.ToString(),
                 config.BaseUrl,
@@ -46,5 +60,10 @@ public static class GetMemoryProviderEndpoint
                 config.ApiKeyLast4,
                 config.Mode.ToString(),
                 config.TimeoutSeconds,
-                config.UpdatedAt);
+                config.UpdatedAt,
+                config.IsolatePrivateByAgent,
+                config.BankMappings.Select(ToView).ToList());
+
+    internal static ExternalMemoryBankMappingView ToView(ExternalMemoryBankMapping m) =>
+        new(m.Id, m.TargetKind, m.TargetId, m.AgentId, m.BankId, m.ReadOnly);
 }

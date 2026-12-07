@@ -421,7 +421,14 @@ public static class DecideNextHandler
                     if (scrubbedQuery is not null)
                     {
                         var ext = await externalMemory.RecallAsync(
-                            new ExternalMemoryRecallRequest(ctx.Org.Value, ExternalMemoryScopeKey.ForTurn(ctx), scrubbedQuery),
+                            new ExternalMemoryRecallRequest(
+                                ctx.Org.Value,
+                                ExternalMemoryScopeKey.ForTurn(ctx),
+                                scrubbedQuery,
+                                PersonId: ctx.Speaker.Value,
+                                RoomId: ctx.Room.Value,
+                                AgentId: ctx.Agent.Value,
+                                IsPrivateChat: JobTools.InPrivateChat(ctx)),
                             timeout.Token);
                         if (ext is { Configured: true, Succeeded: true })
                         {

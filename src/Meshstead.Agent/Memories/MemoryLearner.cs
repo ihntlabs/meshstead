@@ -452,13 +452,17 @@ public sealed class MemoryLearner(
                             _ => null
                         };
                         if (scopeKey is null) continue;
+                        var parsedScopeId = Guid.TryParse(memScope.Id, out var g) ? g : (Guid?)null;
                         await bus.PublishAsync(new SyncExternalMemory(
                             row.OrgId,
                             scopeKey,
                             row.Text,
                             found.Agent.Id,
                             row.ThreadId,
-                            row.At));
+                            row.At,
+                            PersonId: memScope.Kind == ScopeKind.Person ? parsedScopeId : null,
+                            RoomId: memScope.Kind == ScopeKind.Room ? parsedScopeId : null,
+                            IsPrivateChat: memScope.Kind == ScopeKind.Person));
                     }
                 }
             }
