@@ -24,11 +24,11 @@ const lastRun = computed(() => data.value?.lastRun ?? null)
 const triggerRun = useMutation({
   mutationFn: runMemoryReconciliation,
   onSuccess: async () => {
-    toast.success('Memory tidying queued.')
+    toast.success('Memory maintenance queued.')
     await queryClient.refetchQueries({ queryKey: keys.externalMemory.reconciliation() })
   },
   onError: (err) => {
-    const message = err instanceof ApiError ? err.message : 'Failed to queue memory tidying.'
+    const message = err instanceof ApiError ? err.message : 'Could not queue memory maintenance.'
     toast.error(message)
   },
 })
@@ -51,7 +51,7 @@ function formatDate(iso: string): string {
       <div class="space-y-1">
         <CardTitle class="flex items-center gap-2 text-base">
           <SparklesIcon class="size-4 text-muted-foreground" />
-          Nightly memory tidying
+          Memory maintenance
         </CardTitle>
         <CardDescription>
           Deduplicates exact notes and learned memories, supersedes outdated facts per agent, and consolidates Hindsight banks.
@@ -63,7 +63,7 @@ function formatDate(iso: string): string {
         :disabled="triggerRun.isPending.value"
         @click="triggerRun.mutate()"
       >
-        {{ triggerRun.isPending.value ? 'Queuing...' : 'Tidy now' }}
+        {{ triggerRun.isPending.value ? 'Queuing…' : 'Run now' }}
       </Button>
     </CardHeader>
     <CardContent class="space-y-3 text-sm">
@@ -110,7 +110,7 @@ function formatDate(iso: string): string {
           </div>
           <p v-if="lastRun.error" class="text-xs text-destructive">{{ lastRun.error }}</p>
         </div>
-        <p v-else class="text-xs text-muted-foreground">No tidying run recorded yet.</p>
+        <p v-else class="text-xs text-muted-foreground">No maintenance run recorded yet.</p>
       </template>
     </CardContent>
   </Card>

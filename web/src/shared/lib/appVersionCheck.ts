@@ -35,8 +35,8 @@ export async function notifyIfAppUpdated(): Promise<void> {
   if (notifiedUpdate) return
   if (!(await checkForAppUpdate())) return
   notifiedUpdate = true
-  toast.info('Meshstead was updated', {
-    description: 'Reload to get the latest UI.',
+  toast.info('Meshstead updated', {
+    description: 'Reload to use the latest version.',
     duration: Infinity,
     action: {
       label: 'Reload',

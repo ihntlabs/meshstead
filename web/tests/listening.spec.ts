@@ -58,7 +58,7 @@ describe('listening', () => {
     await wrapper.get('button').trigger('click')
     await flush()
 
-    expect(vi.mocked(toast.success).mock.calls).toEqual([['Carlos stopped listening.']])
+    expect(vi.mocked(toast.success).mock.calls).toEqual([['Carlos dismissed.']])
   })
 
   it('send_away_calls_the_api_and_clears_the_chip', async () => {
@@ -71,13 +71,13 @@ describe('listening', () => {
     chat.onListeningChanged({ threadId: 't1', listening: [{ agent: 'carlos', expiresAt: inMinutes(30) }] })
 
     const wrapper = mount(ListeningChips, { global: { plugins: [pinia] } })
-    expect(wrapper.text()).toContain('Carlos is listening')
+    expect(wrapper.text()).toContain('Carlos is active')
 
     await wrapper.get('button').trigger('click')
     await flush()
 
     expect(calls).toContain('POST /api/threads/t1/agents/carlos/send-away')
-    expect(wrapper.text()).not.toContain('Carlos is listening')
+    expect(wrapper.text()).not.toContain('Carlos is active')
   })
 })
 

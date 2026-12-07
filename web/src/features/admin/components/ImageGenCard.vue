@@ -185,7 +185,7 @@ function formatBytes(bytes: number | null): string {
   <Card>
     <CardHeader>
       <CardTitle>Image generation</CardTitle>
-      <CardDescription>Lets agents create images inline in chat with generate_image. Off until a service is chosen here.</CardDescription>
+      <CardDescription>Enables inline image generation in threads. Disabled until a service is configured.</CardDescription>
     </CardHeader>
     <CardContent>
       <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
@@ -212,7 +212,7 @@ function formatBytes(bytes: number | null): string {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldDescription v-if="view && !view.chatGptAvailable">Link and sign in to a ChatGPT account above to enable ChatGPT account image generation.</FieldDescription>
+            <FieldDescription v-if="view && !view.chatGptAvailable">Link and sign in to a ChatGPT account under Providers to enable ChatGPT account image generation.</FieldDescription>
           </Field>
 
           <div
@@ -236,7 +236,7 @@ function formatBytes(bytes: number | null): string {
                 </SelectGroup>
               </SelectContent>
             </Select>
-            <FieldDescription v-if="openAiProviders.length === 0">Add an OpenAI-compatible provider above first (such as OpenAI).</FieldDescription>
+            <FieldDescription v-if="openAiProviders.length === 0">Add an OpenAI-compatible provider under Providers first (such as OpenAI).</FieldDescription>
           </Field>
 
           <Field v-if="kind === 'openai-custom'">

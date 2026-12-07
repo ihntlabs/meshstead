@@ -60,7 +60,7 @@ export class BrowserSpeechSession {
   start(opts: BrowserSpeechStartOptions): boolean {
     const Ctor = getSpeechRecognitionCtor()
     if (!Ctor) {
-      opts.onError?.('Browser speech recognition is not supported in this browser. Try Chrome, Edge, or Safari, or configure a server STT provider.')
+      opts.onError?.('Speech recognition is not supported in this browser. Try Chrome, Edge, or Safari.')
       return false
     }
 
@@ -103,7 +103,7 @@ export class BrowserSpeechSession {
         opts.onError?.('No microphone was found.')
         return
       }
-      opts.onError?.(`Speech recognition error (${e.error}).`)
+      opts.onError?.('Speech recognition failed.')
     }
 
     rec.onend = () => {

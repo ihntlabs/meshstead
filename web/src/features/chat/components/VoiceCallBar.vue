@@ -27,9 +27,9 @@ const statusLabel = computed(() => {
   if (props.phase === 'thinking') return 'Thinking…'
   if (props.phase === 'speaking') return 'Speaking…'
   if (props.muted) return 'Voice call muted'
-  if (!props.handsFree) return props.manualRecording ? 'Recording… tap Send when done' : 'Tap Talk to speak'
-  if (props.speechDetected) return 'Hearing you…'
-  return 'Listening… speak naturally'
+  if (!props.handsFree) return props.manualRecording ? 'Recording… click Send when done' : 'Click Talk to speak'
+  if (props.speechDetected) return 'Speech detected…'
+  return 'Listening…'
 })
 
 const dotClass = computed(() => {

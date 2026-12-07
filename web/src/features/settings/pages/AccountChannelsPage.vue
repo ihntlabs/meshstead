@@ -22,7 +22,7 @@ const tabs = computed<PageTab[]>(() => {
     { id: 'channels', label: 'Channels' },
     { id: 'api-keys', label: 'API keys' },
   ]
-  if (isAdmin.value) base.push({ id: 'org-channels', label: 'Org bots' })
+  if (isAdmin.value) base.push({ id: 'org-channels', label: 'Organization bots' })
   return base
 })
 

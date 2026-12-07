@@ -22,8 +22,8 @@ function toggle(id: string, on: boolean | 'indeterminate') {
     <DialogContent class="sm:max-w-md" :show-close-button="false">
       <form class="grid gap-4" @submit.prevent="emit('save', [...checked])">
         <DialogHeader>
-          <DialogTitle class="break-words">Who is in {{ room.name }}</DialogTitle>
-          <DialogDescription>Removing someone takes away their access to this room's history right away.</DialogDescription>
+          <DialogTitle class="break-words">Members in {{ room.name }}</DialogTitle>
+          <DialogDescription>Removing a member revokes their access to this room's history immediately.</DialogDescription>
         </DialogHeader>
         <div class="grid max-h-[50dvh] gap-2 overflow-y-auto">
           <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">

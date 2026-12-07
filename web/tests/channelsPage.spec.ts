@@ -35,7 +35,7 @@ describe('ChannelsPage', () => {
   it('shows_telegram_unconfigured_note_then_linking_default_agent_bots_toggle_test_and_unlink', async () => {
     const unconfigured = await mountPage()
     expect(unconfigured.wrapper.get('[data-channel-tab="telegram"]').attributes('aria-selected')).toBe('true')
-    expect(unconfigured.wrapper.get('[data-telegram-unconfigured]').text()).toContain('Account & Channels → Org bots')
+    expect(unconfigured.wrapper.get('[data-telegram-unconfigured]').text()).toContain('Account & Channels → Organization bots')
 
     const configuredChannel = {
       channelId: 'telegram',

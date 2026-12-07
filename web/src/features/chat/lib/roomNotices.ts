@@ -4,15 +4,15 @@ import type { RoomNotice } from '../types'
 export function noticeText(n: RoomNotice): string | null {
   switch (n.kind) {
     case 'OwnerChanged':
-      return `${n.subjectName ?? 'Someone'} now looks after this room`
+      return `${n.subjectName ?? 'Someone'} is now room owner`
     case 'Archived':
       return `${n.actorName} archived this room`
     case 'Restored':
       return `${n.actorName} restored this room`
     case 'AdminJoined':
-      return `${n.actorName} joined to look after this room`
+      return `${n.actorName} joined as room owner`
     case 'MachineReset':
-      return `${n.actorName} reset this room's computer`
+      return `${n.actorName} reset the workspace`
     default:
       return null
   }

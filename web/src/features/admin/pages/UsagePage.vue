@@ -49,14 +49,14 @@ const pause = useMutation({
   mutationFn: (j: AdminJob) => pauseAdminJob(j.id),
   onSuccess: () => toast.success('Paused.'),
   onError: (e) => {
-    if (e instanceof ApiError && e.status === 409) toast.error("It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands.")
-    else if (e instanceof ApiError && e.status === 404) toast.error('That job is no longer there. The list has been updated.')
-    else toast.error(e instanceof ApiError ? e.message : 'It could not be paused.')
+    if (e instanceof ApiError && e.status === 409) toast.error('Could not pause job: it may have just started or is already paused.')
+    else if (e instanceof ApiError && e.status === 404) toast.error('Job no longer exists.')
+    else toast.error(e instanceof ApiError ? e.message : 'Could not pause job.')
   },
   onSettled: () => queryClient.invalidateQueries({ queryKey: keys.jobs.root() }),
 })
 
-const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'It could not be loaded.') : null))
+const error = computed(() => (usage.error.value ? (usage.error.value instanceof ApiError ? usage.error.value.message : 'Could not load usage data.') : null))
 
 const fmt = (n: number) => n.toLocaleString('en-US')
 
@@ -76,7 +76,7 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
       <CardHeader>
         <CardTitle>Scheduled jobs</CardTitle>
         <CardDescription>
-          While this is on, no job runs for anyone. A run already under way stops at its next step. Jobs that come due meanwhile run once when it is turned off.
+          When enabled, no scheduled jobs run across the organization. Active runs stop at their next step; due jobs run once when resumed.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -90,7 +90,7 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
       <CardHeader>
         <CardTitle>Jobs</CardTitle>
         <CardDescription>
-          Every job in the organization: whose it is, its agent, when it runs and how its last run went, and the tokens it used today. What a job does stays with its owner. Pausing a job tells its owner, who can turn it back on. To stop every job, use the switch above.
+          All scheduled jobs in the organization, their status, and today's token usage. Pausing a job notifies its owner.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -105,8 +105,8 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
         <Empty v-else-if="jobs.data.value && !jobs.data.value.length" data-jobs-empty class="rounded-2xl border border-solid bg-card py-10">
           <EmptyHeader>
             <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><CalendarClock class="size-5" /></EmptyMedia>
-            <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No jobs yet.</EmptyTitle>
-            <EmptyDescription class="text-muted-foreground">When someone sets up a scheduled job, it is listed here.</EmptyDescription>
+            <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No jobs yet</EmptyTitle>
+            <EmptyDescription class="text-muted-foreground">Scheduled jobs created by members appear here.</EmptyDescription>
           </EmptyHeader>
         </Empty>
         <!-- Wide rows scroll sideways inside the card on a phone, rather than squeezing. -->
@@ -132,7 +132,7 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
                 <td class="px-2 py-2.5"><Badge data-pill :variant="statePill(j.state, j.running).variant">{{ statePill(j.state, j.running).label }}</Badge></td>
                 <td class="px-2 py-2.5">{{ j.schedule }}</td>
                 <td data-next class="px-2 py-2.5">{{ nextRun(j) }}</td>
-                <td data-last class="px-2 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : "It hasn't run yet." }}</td>
+                <td data-last class="px-2 py-2.5 text-muted-foreground">{{ j.last ? lastRunLine(j.last, j.timeZone) : 'Never' }}</td>
                 <td class="px-2 py-2.5 text-right">{{ fmt(j.tokensToday) }}</td>
                 <td class="px-2 py-2 text-right">
                   <Button
@@ -143,7 +143,7 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
                     size="sm"
                     class="min-h-9 pointer-coarse:min-h-11"
                     :disabled="pause.isPending.value"
-                    :aria-label="`Pause this job of ${j.ownerName}`"
+                    :aria-label="`Pause ${j.ownerName}'s job`"
                     @click="pause.mutate(j)"
                   >Pause</Button>
                 </td>
@@ -159,8 +159,8 @@ const total = (pick: (row: UsageRow) => number) => (data.value ?? []).reduce((su
     <Empty v-else-if="data && !data.length" class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Activity class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No model calls in the last 30 days.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Each time an agent answers, its tokens are counted here.</EmptyDescription>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No model calls in the last 30 days</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Token usage from agent responses is recorded here.</EmptyDescription>
       </EmptyHeader>
     </Empty>
     <!-- Wide numbers scroll sideways inside the card on a phone, rather than squeezing. -->

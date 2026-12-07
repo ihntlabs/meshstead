@@ -27,7 +27,7 @@ const activeTab = useQueryTab(tabs)
 <template>
   <AdminPage
     title="Workspace & Network"
-    description="Review outbound network activity from your chats, and—for admins—manage sandbox isolation and workspace network rules."
+    description="Review outbound network activity and manage sandbox isolation and network rules."
   >
     <PageTabs v-if="tabs.length > 1" v-model="activeTab" :tabs="tabs" label="Workspace & Network sections" />
     <SandboxPage v-if="isAdmin && activeTab === 'sandbox'" />

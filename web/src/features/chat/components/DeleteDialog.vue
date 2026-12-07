@@ -80,8 +80,8 @@ const counts = computed<string | null>(() => {
  * number to give, so it says "after the retention period". A chat whose counts are withheld says the same and is not held.
  */
 const backup = computed(() => {
-  if (props.loss) return `It is gone now, and out of backups within ${props.loss.backupDays} days.`
-  return isRoom.value || props.countsWithheld ? 'It is gone now, and out of backups after the retention period.' : ''
+  if (props.loss) return `This cannot be undone. Deleted data is purged from backups within ${props.loss.backupDays} days.`
+  return isRoom.value || props.countsWithheld ? 'This cannot be undone. Deleted data is purged from backups after the retention period.' : ''
 })
 
 function setClear(value: boolean) {
@@ -100,24 +100,24 @@ function submit() {
       <form class="grid gap-4" @submit.prevent="submit">
         <DialogHeader>
           <DialogTitle class="break-words">
-            <template v-if="isRoom">Delete {{ name }} for everyone in it?</template>
-            <template v-else>Delete this chat for everyone in it? {{ backup }}</template>
+            <template v-if="isRoom">Delete {{ name }} for everyone?</template>
+            <template v-else>Delete this thread for everyone?</template>
           </DialogTitle>
-          <DialogDescription v-if="isRoom" class="break-words">{{ backup }}</DialogDescription>
-          <DialogDescription v-else class="sr-only">What deleting this chat removes.</DialogDescription>
+          <DialogDescription v-if="backup" class="break-words">{{ backup }}</DialogDescription>
+          <DialogDescription v-else class="sr-only">Deletion summary for this thread.</DialogDescription>
         </DialogHeader>
 
         <div class="flex flex-col gap-2 text-sm">
-          <p v-if="!loss && !lossError && !countsWithheld" data-reading class="text-muted-foreground">Reading what this deletes…</p>
-          <p v-if="lossError" data-loss-error role="alert" class="text-destructive">What this deletes couldn't be read. Close this and try again.</p>
-          <p v-if="countsWithheld" data-withheld>You aren't in this room, so what it holds isn't shown to you.</p>
-          <p v-if="loss?.offBoxCopy" data-off-box>Copies you keep elsewhere are yours to remove.</p>
+          <p v-if="!loss && !lossError && !countsWithheld" data-reading class="text-muted-foreground">Loading deletion summary…</p>
+          <p v-if="lossError" data-loss-error role="alert" class="text-destructive">Could not load deletion summary. Close and try again.</p>
+          <p v-if="countsWithheld" data-withheld>You are not a member of this room, so its contents are hidden.</p>
+          <p v-if="loss?.offBoxCopy" data-off-box>External copies must be removed separately.</p>
           <p v-if="counts" data-counts class="break-words">{{ counts }}</p>
-          <p v-if="loss && !isRoom && clear && known" data-workspace>The workspace has {{ workspaceSentence }}.</p>
-          <p v-if="loss && tooLarge" data-too-large>The workspace is too large to download here. You can download the shared files alone.</p>
-          <p v-if="loss?.workspace === 'unknown'" data-unknown>The workspace's size couldn't be read.</p>
-          <p data-fixed class="text-muted-foreground">Files shared only with other people aren't counted or included.</p>
-          <p data-memory class="text-muted-foreground">{{ isRoom ? "Notes agents pinned for this room and what agents learned from it are deleted with it, and aren't in the download." : 'What agents learned from this chat is deleted with it.' }}</p>
+          <p v-if="loss && !isRoom && clear && known" data-workspace>Workspace contains {{ workspaceSentence }}.</p>
+          <p v-if="loss && tooLarge" data-too-large>The workspace is too large to download here. You can still download the shared files.</p>
+          <p v-if="loss?.workspace === 'unknown'" data-unknown>Could not determine workspace size.</p>
+          <p data-fixed class="text-muted-foreground">Files shared only with other members are not counted or included.</p>
+          <p data-memory class="text-muted-foreground">{{ isRoom ? 'Room memories and pinned notes are deleted with the room and excluded from downloads.' : 'Memories learned from this thread are deleted with it.' }}</p>
         </div>
 
         <label v-if="canClearWorkspace" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm font-semibold">

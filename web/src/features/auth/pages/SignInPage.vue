@@ -71,12 +71,12 @@ async function withPassword() {
   <AuthLayout>
     <div class="flex flex-col gap-6">
       <div class="flex flex-col gap-3">
-        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Welcome home</h1>
-        <p class="font-serif text-lg text-muted-foreground">Sign in with a passkey, or your name and password.</p>
+        <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Sign in</h1>
+        <p class="font-serif text-lg text-muted-foreground">Sign in with a passkey or your username and password.</p>
       </div>
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <!-- One entry per way in; a later single sign-on button joins this list. -->
-      <ul class="flex flex-col gap-6" aria-label="Ways to sign in">
+      <ul class="flex flex-col gap-6" aria-label="Sign-in options">
         <li v-if="oidcStatus?.enabled" class="flex flex-col">
           <Button type="button" size="lg" variant="secondary" data-way="oidc" :disabled="busy !== null" @click="withOidc">
             <Spinner v-if="busy === 'oidc'" data-icon="inline-start" />
@@ -95,7 +95,7 @@ async function withPassword() {
           <form data-way="password" class="flex flex-col gap-4" @submit.prevent="withPassword">
             <FieldGroup>
               <Field>
-                <FieldLabel for="signin-name">Sign-in name</FieldLabel>
+                <FieldLabel for="signin-name">Username</FieldLabel>
                 <Input id="signin-name" v-model="name" autocomplete="username" autocapitalize="none" spellcheck="false" required />
               </Field>
               <Field>
@@ -110,7 +110,7 @@ async function withPassword() {
           </form>
         </li>
       </ul>
-      <p class="text-sm text-muted-foreground">New here? Open the invite link you were sent.</p>
+      <p class="text-sm text-muted-foreground">Have an invite link? Open it to create your account.</p>
     </div>
   </AuthLayout>
 </template>

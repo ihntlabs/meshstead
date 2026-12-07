@@ -29,7 +29,7 @@ const oidcError = ref('')
 const loadError = computed(() => {
   const e = mine.error.value
   if (!e) return null
-  return e instanceof ApiError ? e.message : 'How you sign in could not be loaded.'
+  return e instanceof ApiError ? e.message : 'Could not load sign-in settings.'
 })
 
 // The typed passwords live only in these page-local refs: never in a query key, a mutation's cached variables or the query cache, and
@@ -143,17 +143,17 @@ async function doUnlinkOidc() {
 </script>
 
 <template>
-  <AdminPage title="Sign-in" description="How you sign in to Meshstead, and your sign-in name and password.">
+  <AdminPage title="Sign-in" description="Manage passkeys, username, and password.">
     <p v-if="loadError" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ loadError }}</p>
 
-    <div v-if="mine.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading how you sign in">
+    <div v-if="mine.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading sign-in settings">
       <Skeleton v-for="n in 2" :key="n" class="h-5" :style="{ width: `${100 - n * 20}%` }" />
     </div>
 
     <template v-else-if="info">
       <div class="flex flex-col gap-1 rounded-2xl border bg-card p-4 shadow-soft sm:p-5">
-        <p class="text-[0.9375rem]">You sign in with: {{ signInWays(info.passkey, info.password, Boolean(oidcInfo?.linked)) }}</p>
-        <p v-if="info.name" class="text-sm text-muted-foreground">Sign-in name: <span class="font-mono">{{ info.name }}</span></p>
+        <p class="text-[0.9375rem]">Sign-in methods: {{ signInWays(info.passkey, info.password, Boolean(oidcInfo?.linked)) }}</p>
+        <p v-if="info.name" class="text-sm text-muted-foreground">Username: <span class="font-mono">{{ info.name }}</span></p>
       </div>
 
       <template v-if="info.password">
@@ -171,7 +171,7 @@ async function doUnlinkOidc() {
                 <Field>
                   <FieldLabel for="new-password">New password</FieldLabel>
                   <Input id="new-password" v-model="next" type="password" autocomplete="new-password" maxlength="128" required />
-                  <FieldDescription>At least 10 characters. A few words together works well.</FieldDescription>
+                  <FieldDescription>At least 10 characters.</FieldDescription>
                 </Field>
               </FieldGroup>
               <p v-if="errors.change" data-error role="alert" class="text-sm font-semibold text-destructive">{{ errors.change }}</p>
@@ -181,12 +181,12 @@ async function doUnlinkOidc() {
         </Card>
 
         <Card>
-          <CardHeader><CardTitle>Change your sign-in name</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Change username</CardTitle></CardHeader>
           <CardContent>
             <form data-form="rename" class="flex flex-col gap-4" @submit.prevent="rename">
               <FieldGroup>
                 <Field>
-                  <FieldLabel for="rename-name">New sign-in name</FieldLabel>
+                  <FieldLabel for="rename-name">New username</FieldLabel>
                   <Input id="rename-name" v-model="renameTo" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
                 </Field>
                 <Field>
@@ -195,25 +195,25 @@ async function doUnlinkOidc() {
                 </Field>
               </FieldGroup>
               <p v-if="errors.rename" data-error role="alert" class="text-sm font-semibold text-destructive">{{ errors.rename }}</p>
-              <Button type="submit" class="self-start" :disabled="busy !== null">Change sign-in name</Button>
+              <Button type="submit" class="self-start" :disabled="busy !== null">Change username</Button>
             </form>
           </CardContent>
         </Card>
       </template>
 
       <Card v-else>
-        <CardHeader><CardTitle>Add a name and password</CardTitle></CardHeader>
+        <CardHeader><CardTitle>Add username and password</CardTitle></CardHeader>
         <CardContent>
           <form data-form="add" class="flex flex-col gap-4" @submit.prevent="add">
             <FieldGroup>
               <Field>
-                <FieldLabel for="add-name">Sign-in name</FieldLabel>
+                <FieldLabel for="add-name">Username</FieldLabel>
                 <Input id="add-name" v-model="addName" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required />
               </Field>
               <Field>
                 <FieldLabel for="add-password">Password</FieldLabel>
                 <Input id="add-password" v-model="addPasswordText" type="password" autocomplete="new-password" maxlength="128" required />
-                <FieldDescription>At least 10 characters. A few words together works well.</FieldDescription>
+                <FieldDescription>At least 10 characters.</FieldDescription>
               </Field>
             </FieldGroup>
             <div

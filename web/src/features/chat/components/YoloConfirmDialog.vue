@@ -10,15 +10,15 @@ const emit = defineEmits<{ confirm: []; cancel: [] }>()
   <Dialog :open="open" @update:open="(v) => { if (!v) emit('cancel') }">
     <DialogContent class="sm:max-w-md" :show-close-button="false">
       <DialogHeader>
-        <DialogTitle>Turn on yolo mode for 8 hours?</DialogTitle>
+        <DialogTitle>Enable auto-approve for 8 hours?</DialogTitle>
         <DialogDescription>
-          Your own named turns in this chat will auto-approve eligible risky actions on your own workspace and tools without asking.
-          Job changes, whole-workspace deletes, fork bombs, and anything belonging to a shared room or another person still ask.
+          Your turns in this thread will automatically approve eligible workspace and tool actions without prompting.
+          High-risk actions (job changes, workspace deletion, shared rooms, or other members' resources) still require approval.
         </DialogDescription>
       </DialogHeader>
       <DialogFooter>
         <Button type="button" variant="outline" :disabled="busy" @click="emit('cancel')">Cancel</Button>
-        <Button type="button" :disabled="busy" @click="emit('confirm')">Turn on yolo</Button>
+        <Button type="button" :disabled="busy" @click="emit('confirm')">Enable auto-approve</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>

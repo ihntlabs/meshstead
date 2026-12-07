@@ -96,7 +96,7 @@ const newRoomBoxes = () => [...dialog()!.querySelectorAll<HTMLElement>('button[r
 const optionLabel = (b: HTMLElement) => b.closest('label')!.textContent!.trim()
 /** Opens the new-room dialog from the list and waits for it to be drawn. */
 async function openNewRoom(w: VueWrapper) {
-  await w.findAll('button').find((b) => b.text() === 'New shared room')!.trigger('click')
+  await w.findAll('button').find((b) => b.text() === 'New room')!.trigger('click')
   await until(() => expect(dialog()?.querySelector('input[type="text"]')).not.toBeNull())
 }
 async function nameNewRoom(value: string) {
@@ -150,28 +150,28 @@ describe('RoomMenu', () => {
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
     // The design's order (§7): Leave comes before Delete.
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Leave', 'Delete'])
   })
 
   it('an_archived_room_offers_restore_in_place_of_archive', async () => {
     stubFetch({})
     const { w } = mountMenu(managed({ archivedAt: FIXED_AT, archivedBy: 'p-owner' }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Restore', 'Leave', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Transfer ownership…', 'Reset workspace', 'Restore', 'Leave', 'Delete'])
   })
 
   it('an_admin_who_is_not_in_the_room_manages_it_but_has_no_leave', async () => {
     stubFetch({})
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'People', 'Manage agents', 'Open to everyone in org', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage members', 'Manage agents', 'Open to everyone in organization', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
   })
 
   it('an_open_to_org_room_hides_people_and_leave_and_toggles_visibility', async () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/open-to-org': { status: 204 } })
     const { w } = mountMenu(managed({ openToOrg: true }), 'p-owner')
     await openMenu(w)
-    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Hand this room to…', "Reset the room's computer", 'Archive', 'Delete'])
+    expect(menuItems()).toEqual(['Notifications (All)', 'Rename', 'Manage agents', 'Make invite-only', 'Transfer ownership…', 'Reset workspace', 'Archive', 'Delete'])
     menuItem('Make invite-only').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/open-to-org'])
@@ -205,9 +205,9 @@ describe('RoomMenu', () => {
     const { mutations } = stubFetch({ 'POST /api/rooms/r1/machine/reset': { status: 204 } })
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
-    menuItem("Reset the room's computer").click()
+    menuItem('Reset workspace').click()
     await settle()
-    expect(dialog()!.textContent).toContain('Files in /workspace stay.')
+    expect(dialog()!.textContent).toContain('Files in /workspace are kept.')
     expect(mutations()).toEqual([])
     dialogButton('Reset').click()
     await settle()
@@ -237,14 +237,14 @@ describe('RoomMenu', () => {
     expect(dialog()!.textContent).not.toContain('The admin')
     expect(mutations()).toEqual([])
     // With no one picked, confirming does nothing.
-    expect(dialogButton('Hand over and leave').disabled).toBe(true)
-    dialogButton('Hand over and leave').click()
+    expect(dialogButton('Transfer and leave').disabled).toBe(true)
+    dialogButton('Transfer and leave').click()
     await settle()
     expect(mutations()).toEqual([])
 
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
 
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner', 'POST /api/rooms/r1/leave'])
@@ -262,7 +262,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
 
     expect(toast.error).toHaveBeenCalledWith('Only someone in the room can look after it.')
@@ -308,7 +308,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
     expect(chat.departed).toMatchObject({ own: true })
     expect(await removedLater(chat)).toMatchObject({ roomId: 'r1', own: false, removed: true })
@@ -322,7 +322,7 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
     expect(chat.departed).toBeNull()
     expect(await removedLater(chat)).toMatchObject({ roomId: 'r1', own: false, removed: true })
@@ -339,11 +339,11 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
 
     // Told what happened, and not left in a dialog whose next press would hand the room on a second time (and be refused).
-    expect(toast.error).toHaveBeenCalledWith('You handed the room on, but leaving failed. Try Leave again.')
+    expect(toast.error).toHaveBeenCalledWith('Ownership transferred, but leaving failed. Try Leave again.')
     expect(dialog()).toBeNull()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner', 'POST /api/rooms/r1/leave'])
     expect(chat.departed).toBeNull()
@@ -357,10 +357,10 @@ describe('RoomMenu', () => {
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over and leave').click()
+    dialogButton('Transfer and leave').click()
     await settle()
     expect(toast.error).toHaveBeenCalledWith('Pick someone in the room.')
-    expect(toast.error).not.toHaveBeenCalledWith('You handed the room on, but leaving failed. Try Leave again.')
+    expect(toast.error).not.toHaveBeenCalledWith('Ownership transferred, but leaving failed. Try Leave again.')
     expect(dialog()).not.toBeNull()
   })
 
@@ -378,11 +378,11 @@ describe('RoomMenu', () => {
     const { mutations } = stubFetch({ 'PUT /api/rooms/r1/owner': { status: 204 }, 'POST /api/rooms/r1/leave': { status: 204 } })
     const { w, chat } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
-    menuItem('Hand this room to…').click()
+    menuItem('Transfer ownership…').click()
     await settle()
     dialogButton('The member').click()
     await settle()
-    dialogButton('Hand over').click()
+    dialogButton('Transfer ownership').click()
     await settle()
     expect(mutations()).toEqual(['PUT /api/rooms/r1/owner'])
     expect(chat.departed).toBeNull()
@@ -419,7 +419,7 @@ describe('RoomMenu', () => {
     const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
     // Everyone in the directory but the person looking is listed; the room's own people are ticked.
@@ -437,7 +437,7 @@ describe('RoomMenu', () => {
     const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     // Taking oneself out is Leave (which hands the room on first), not an unticked box.
     expect(dialog()!.textContent).not.toContain('The owner')
@@ -453,7 +453,7 @@ describe('RoomMenu', () => {
     const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     expect(dialog()!.textContent).toContain('The admin')
     const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
@@ -469,7 +469,7 @@ describe('RoomMenu', () => {
     const { bodies } = stubFetch({ 'PUT /api/rooms/r1/people': { status: 204 } })
     const { w } = mountMenu(managed(), 'p-admin')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     const boxes = [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
     boxes[1]!.click() // the member goes; the admin is left unticked
@@ -484,7 +484,7 @@ describe('RoomMenu', () => {
     const r = managed()
     const { w } = mountMenu(r, 'p-admin')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     // Another admin adds them while the dialog is up: they are a member now and are no longer in the dialog's list.
     await w.setProps({ room: { ...r, people: [...r.people, 'p-admin'] } })
@@ -499,7 +499,7 @@ describe('RoomMenu', () => {
     stubFetch({ 'PUT /api/rooms/r1/people': { status: 409, body: { title: 'Hand this room to someone before you leave.' } } })
     const { w } = mountMenu(managed(), 'p-owner')
     await openMenu(w)
-    menuItem('People').click()
+    menuItem('Manage members').click()
     await settle()
     dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')[0]!.click()
     await settle()
@@ -522,7 +522,7 @@ describe('RoomMenu', () => {
     const watching = collectUnhandled()
     try {
       await openMenu(w)
-      menuItem('People').click()
+      menuItem('Manage members').click()
       await settle()
       dialogButton('Save').click()
       await until(() => expect(toast.success).toHaveBeenCalledWith('People updated. Anyone removed can no longer see this room.'))
@@ -540,7 +540,7 @@ describe('RoomMenu', () => {
     try {
       await openMenu(w)
       menuItem('Archive').click()
-      await until(() => expect(toast.success).toHaveBeenCalledWith('Room archived. It is under Archived.'))
+      await until(() => expect(toast.success).toHaveBeenCalledWith('Room archived.'))
       await settle()
       expect(watching.seen).toEqual([])
     } finally {
@@ -632,9 +632,9 @@ describe('RoomMenu', () => {
     await settle()
     expect(dialog()!.textContent).toContain("3 files were shared in this room's 2 chats.")
     // The member's dialog names the server's number of days, not the number-less sentence.
-    expect(dialog()!.textContent).toContain('It is gone now, and out of backups within 30 days.')
+    expect(dialog()!.textContent).toContain('This cannot be undone. Deleted data is purged from backups within 30 days.')
     expect(dialog()!.textContent).not.toContain('after the retention period')
-    expect(document.getElementById(dialog()!.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe('It is gone now, and out of backups within 30 days.')
+    expect(document.getElementById(dialog()!.getAttribute('aria-describedby')!)?.textContent?.trim()).toBe('This cannot be undone. Deleted data is purged from backups within 30 days.')
     expect(dialogButton('Delete').disabled).toBe(true)
     await typeName('Garden')
     expect(dialogButton('Delete').disabled).toBe(false)
@@ -677,10 +677,10 @@ describe('RoomMenu', () => {
     // A refusal to count is not a failure and not "still reading": no counts, no error, the name is what stands in the way.
     expect(dialog()!.textContent).not.toContain('were shared')
     expect(dialog()!.textContent).not.toContain('Reading what this deletes')
-    expect(dialog()!.textContent).not.toContain("couldn't be read")
+    expect(dialog()!.textContent).not.toContain('Could not load deletion summary')
     expect(toast.error).not.toHaveBeenCalled()
     // The dialog still says it is irreversible, with no number to give, as the dialog's own description.
-    const sentence = 'It is gone now, and out of backups after the retention period.'
+    const sentence = 'This cannot be undone. Deleted data is purged from backups after the retention period.'
     expect(dialog()!.textContent).toContain(sentence)
     expect(dialog()!.textContent).not.toContain('backups within')
     const describedBy = dialog()!.getAttribute('aria-describedby')
@@ -700,7 +700,7 @@ describe('RoomMenu', () => {
     await openMenu(w)
     menuItem('Delete').click()
     await settle()
-    expect(dialog()!.textContent).toContain("What this deletes couldn't be read.")
+    expect(dialog()!.textContent).toContain('Could not load deletion summary.')
     expect(dialog()!.textContent).not.toContain('Reading what this deletes')
   })
 })
@@ -717,7 +717,7 @@ describe('the archived banner', () => {
   it('an_archived_room_shows_the_banner_and_restore_only_to_a_manager', async () => {
     const { mutations } = stubFetch({ 'POST /api/rooms/r1/restore': { status: 204 } })
     const manager = mountBanner(managed({ archivedAt: FIXED_AT, archivedBy: 'p-admin' }))
-    expect(manager.text()).toContain('Archived by The admin on 12 November. Read-only.')
+    expect(manager.text()).toContain('Archived by The admin on November 12. Read-only.')
     const restore = manager.findAll('button').find((b) => b.text() === 'Restore')
     expect(restore).toBeDefined()
     await restore!.trigger('click')
@@ -725,7 +725,7 @@ describe('the archived banner', () => {
     expect(mutations()).toEqual(['POST /api/rooms/r1/restore'])
 
     const member = mountBanner(room({ archivedAt: FIXED_AT, archivedBy: 'p-admin' }))
-    expect(member.text()).toContain('Archived by The admin on 12 November. Read-only.')
+    expect(member.text()).toContain('Archived by The admin on November 12. Read-only.')
     expect(member.findAll('button').find((b) => b.text() === 'Restore')).toBeUndefined()
   })
 
@@ -752,7 +752,7 @@ describe('the room list', { timeout: 30_000 }, () => {
   it('archived_rooms_are_listed_under_archived_not_in_the_sidebar', async () => {
     stubFetch({})
     const w = mountList([kitchen, attic])
-    const together = w.get('section[aria-label="Together"]')
+    const together = w.get('section[aria-label="Rooms"]')
     expect(together.text()).toContain('Kitchen table')
     expect(w.text()).not.toContain('Old attic')
 
@@ -779,7 +779,7 @@ describe('the room list', { timeout: 30_000 }, () => {
     expect(toggle.attributes('aria-expanded')).toBe('true')
   })
 
-  const newRoomButton = (w: VueWrapper) => w.findAll('button').find((b) => b.text() === 'New shared room')
+  const newRoomButton = (w: VueWrapper) => w.findAll('button').find((b) => b.text() === 'New room')
 
   it('anyone_signed_in_can_start_a_shared_room', async () => {
     stubFetch({ 'POST /api/rooms': { status: 201, body: { roomId: 'r9' } } })
@@ -815,7 +815,7 @@ describe('the room list', { timeout: 30_000 }, () => {
     const { plugins } = setup(room({ kind: 'Private', id: 'r8', name: 'Cartographer' }), 'p-owner', [], 'Member')
     const w = mount(RoomList, { global: { plugins }, attachTo: document.body })
     wrappers.push(w)
-    expect(w.get('section[aria-label="Together"]').text()).toContain('New shared room')
+    expect(w.get('section[aria-label="Rooms"]').text()).toContain('New room')
   })
 
   it('the_creator_is_not_offered_in_the_new_room_dialog', async () => {
@@ -824,7 +824,7 @@ describe('the room list', { timeout: 30_000 }, () => {
     await openNewRoom(w)
     // Everyone else is offered; the server adds the creator, so they are not a choice.
     expect(newRoomBoxes().map(optionLabel)).toEqual([
-      'Everyone in orgAutomatically includes current and future members',
+      'Everyone in organizationAutomatically includes current and future members',
       'The member',
       'The neighbour',
       'The admin',
@@ -869,7 +869,7 @@ describe('the room list', { timeout: 30_000 }, () => {
     const unreadKitchen = room({ id: 'r2', name: 'Kitchen table', unreadCount: 4 })
     const w = mountList([unreadKitchen])
 
-    const together = w.get('section[aria-label="Together"]')
+    const together = w.get('section[aria-label="Rooms"]')
     expect(together.text()).toContain('Kitchen table')
     expect(together.find('[data-section-unread]').exists()).toBe(false)
 
@@ -884,8 +884,8 @@ describe('the room list', { timeout: 30_000 }, () => {
 
     // Re-mounting reads persisted collapsed state from localStorage.
     const w2 = mountList([unreadKitchen])
-    expect(w2.get('section[aria-label="Together"]').text()).not.toContain('Kitchen table')
-    expect(w2.get('section[aria-label="Together"] [data-section-unread]').text()).toBe('4')
+    expect(w2.get('section[aria-label="Rooms"]').text()).not.toContain('Kitchen table')
+    expect(w2.get('section[aria-label="Rooms"] [data-section-unread]').text()).toBe('4')
     localStorage.removeItem('meshstead.sidebar.collapsed')
   })
 })
@@ -946,7 +946,7 @@ describe('room notices', () => {
   it('a_hand_over_notice_reads_as_the_design_says', async () => {
     const w = mountNotices([notice({})])
     await settle()
-    expect(w.text()).toContain('The member now looks after this room')
+    expect(w.text()).toContain('The member is now room owner')
   })
 
   it('each_notice_reads_as_the_design_says', async () => {
@@ -961,10 +961,10 @@ describe('room notices', () => {
     )
     await settle()
     expect(w.findAll('[data-notice]').map((n) => n.text().replace(/\s+/g, ' ').trim())).toEqual([
-      expect.stringContaining('The admin joined to look after this room'),
+      expect.stringContaining('The admin joined as room owner'),
       expect.stringContaining('The owner restored this room'),
       expect.stringContaining('The owner archived this room'),
-      expect.stringContaining('The member now looks after this room'),
+      expect.stringContaining('The member is now room owner'),
     ])
   })
 
@@ -973,7 +973,7 @@ describe('room notices', () => {
     await settle()
     expect(w.findAll('[data-notice]')).toHaveLength(1)
     expect(w.text()).toContain('The owner archived this room')
-    expect(w.text()).not.toContain('now looks after')
+    expect(w.text()).not.toContain('is now room owner')
     expect(w.find('img, svg, [data-slot="avatar"], [role="img"]').exists()).toBe(false)
   })
 

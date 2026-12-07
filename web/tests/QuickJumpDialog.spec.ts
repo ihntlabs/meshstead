@@ -102,9 +102,9 @@ describe('QuickJumpDialog', () => {
 
       const adminInput = document.body.querySelector('input[aria-label="Quick jump search"]') as HTMLInputElement
       expect(adminInput).not.toBeNull()
-      expect(document.body.textContent).toContain('Semantic Embeddings')
+      expect(document.body.textContent).toContain('Semantic embeddings')
 
-      adminInput.value = 'Semantic Embeddings'
+      adminInput.value = 'Semantic embeddings'
       adminInput.dispatchEvent(new Event('input', { bubbles: true }))
       await flush()
 

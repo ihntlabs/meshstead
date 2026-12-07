@@ -389,8 +389,8 @@ function submit() {
               </SelectContent>
             </Select>
             <FieldDescription>
-              Want agents to call a memory store on demand instead? Install any MCP memory server under
-              <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations → Plugins &amp; MCP</router-link>.
+              To let agents call a memory store on demand, install an MCP memory server under
+              <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations &amp; Credentials → Plugins &amp; MCP</router-link>.
             </FieldDescription>
           </Field>
 
@@ -428,7 +428,7 @@ function submit() {
                 <FieldLabel for="ext-memory-mcp-server">MCP server</FieldLabel>
                 <p v-if="mcpServers.length === 0" class="text-sm text-muted-foreground">
                   No MCP servers configured yet. Add one under
-                  <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations → Plugins &amp; MCP</router-link>
+                  <router-link to="/settings/integrations?tab=plugins" class="underline hover:text-foreground">Integrations &amp; Credentials → Plugins &amp; MCP</router-link>
                   first.
                 </p>
                 <Select v-else :model-value="mcpServerSlug" @update:model-value="(v) => onSelectMcpServer(String(v))">

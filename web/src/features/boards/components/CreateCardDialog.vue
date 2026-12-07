@@ -82,7 +82,7 @@ function onSubmit() {
     <DialogContent class="sm:max-w-lg">
       <DialogHeader>
         <DialogTitle>New card</DialogTitle>
-        <DialogDescription>Add a task card for an agent or teammate.</DialogDescription>
+        <DialogDescription>Add a task card for an agent or member.</DialogDescription>
       </DialogHeader>
       <form class="flex flex-col gap-3.5" @submit.prevent="onSubmit">
         <div class="flex flex-col gap-1.5">
@@ -118,7 +118,7 @@ function onSubmit() {
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="card-labels">Labels (comma-separated)</Label>
-          <Input id="card-labels" v-model="labelsText" placeholder="backend, qa, wave-3" />
+          <Input id="card-labels" v-model="labelsText" placeholder="backend, qa, api" />
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="card-criteria">Acceptance criteria (one per line)</Label>

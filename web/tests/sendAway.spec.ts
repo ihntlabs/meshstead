@@ -24,7 +24,7 @@ describe('sendAwayWithNotice', () => {
 
     stubApi({ 'POST /api/threads/t1/agents/jules/send-away': { status: 204 } })
     await sendAwayWithNotice('jules')
-    expect(vi.mocked(toast.success).mock.calls).toEqual([['Jules stopped listening.']])
+    expect(vi.mocked(toast.success).mock.calls).toEqual([['Jules dismissed.']])
     expect(toast.error).not.toHaveBeenCalled()
 
     vi.mocked(toast.success).mockClear()
@@ -61,7 +61,7 @@ describe('sendAwayWithNotice', () => {
     it('tries_once_more_after_a_short_wait_and_reports_the_success', async () => {
       const calls = await sendAwayWith(409, 204)
       expect(calls).toEqual([route, route])
-      expect(vi.mocked(toast.success).mock.calls).toEqual([['Jules stopped listening.']])
+      expect(vi.mocked(toast.success).mock.calls).toEqual([['Jules dismissed.']])
       expect(toast.error).not.toHaveBeenCalled()
     })
 

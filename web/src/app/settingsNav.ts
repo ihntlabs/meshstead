@@ -15,7 +15,7 @@ export const personalLinks: SettingsLink[] = [
 
 /** Organization-wide directory and agent configuration; only admins see this section. */
 export const orgLinks: SettingsLink[] = [
-  { to: '/admin/people', label: 'People & Rooms', icon: Users },
+  { to: '/admin/people', label: 'Members & Rooms', icon: Users },
   { to: '/admin/agents', label: 'Agents, Models & Usage', icon: Sparkles },
 ]
 

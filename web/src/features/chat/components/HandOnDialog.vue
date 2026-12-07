@@ -22,22 +22,22 @@ function submit() {
     <DialogContent class="sm:max-w-md" :show-close-button="false">
       <form class="grid gap-4" @submit.prevent="submit">
         <DialogHeader>
-          <DialogTitle class="break-words">{{ leaving ? `Hand ${roomName} to someone before you leave` : `Hand ${roomName} to someone` }}</DialogTitle>
-          <DialogDescription>They will look after the room: rename it, change who is in it, archive it or delete it.</DialogDescription>
+          <DialogTitle class="break-words">{{ leaving ? `Transfer ${roomName} before leaving` : `Transfer ${roomName} ownership` }}</DialogTitle>
+          <DialogDescription>The new owner can rename the room, manage members, archive it, or delete it.</DialogDescription>
         </DialogHeader>
 
-        <ul v-if="candidates.length" class="flex flex-col gap-2" aria-label="People who can look after this room">
+        <ul v-if="candidates.length" class="flex flex-col gap-2" aria-label="Eligible room owners">
           <li v-for="p in candidates" :key="p.id">
             <Button type="button" variant="outline" class="h-auto pointer-coarse:h-auto min-h-12 w-full justify-start whitespace-normal break-words" :aria-pressed="picked === p.id" :class="picked === p.id ? 'border-primary bg-primary/[0.06]' : ''" @click="picked = p.id">
               {{ p.displayName }}
             </Button>
           </li>
         </ul>
-        <p v-else class="text-sm text-muted-foreground">No one else in this room can look after it. Add a member under People first, or delete the room.</p>
+        <p v-else class="text-sm text-muted-foreground">No other members in this room can take ownership. Add a member first, or delete the room.</p>
 
         <DialogFooter>
           <Button type="button" variant="outline" @click="emit('cancel')">Cancel</Button>
-          <Button type="submit" :disabled="!picked || busy">{{ leaving ? 'Hand over and leave' : 'Hand over' }}</Button>
+          <Button type="submit" :disabled="!picked || busy">{{ leaving ? 'Transfer and leave' : 'Transfer ownership' }}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

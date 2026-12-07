@@ -212,7 +212,7 @@ function formatDate(iso: string | null) {
             <EmptyMedia variant="icon" class="size-10 rounded-xl bg-secondary text-secondary-foreground">
               <Smartphone class="size-5" />
             </EmptyMedia>
-            <EmptyTitle class="font-serif text-base font-semibold text-foreground">No devices yet.</EmptyTitle>
+            <EmptyTitle class="font-serif text-base font-semibold text-foreground">No devices yet</EmptyTitle>
             <EmptyDescription class="text-muted-foreground">Turn notifications on above from the browsers or phones you want to reach.</EmptyDescription>
           </EmptyHeader>
         </Empty>

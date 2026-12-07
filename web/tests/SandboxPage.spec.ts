@@ -61,9 +61,9 @@ async function mountSwitch(network: Network, put: Route, after: Network = networ
 }
 // The Copy table's sentences, written out here so a change to the card's words fails a spec.
 const MEANS =
-  'When this is on, commands an agent runs in a private chat or a shared room can reach the public internet: package installs (pip, npm, NuGet), git over https, downloads and public APIs, with no card for each request. Machines on the local network, this server and its services stay out of reach.'
+  'When enabled, agent commands can reach the public internet (package installs, git over HTTPS, downloads, and public APIs) without per-request approval. Local network hosts, this server, and its services remain unreachable.'
 const ACCEPTS =
-  "An agent that reads a hostile page can be made to send anything in that conversation or its workspace (in a shared room, other people's words and files too) to any site on the internet, be driven remotely while a command runs, and act from this server's internet address."
+  'An agent reading untrusted content could exfiltrate conversation or workspace data (including shared room files) to external hosts or act from this server’s IP address.'
 const puts = (fetchMock: ReturnType<typeof stubApi>['fetchMock']) => fetchMock.mock.calls.filter(([, init]) => init?.method === 'PUT')
 const toggle = (wrapper: ReturnType<typeof mount>) => wrapper.get('[data-network-toggle]')
 
@@ -79,7 +79,7 @@ describe('SandboxPage', () => {
   it('says_so_when_it_is_not_set_up', async () => {
     const { wrapper } = await mountPage({ configured: false, reachable: false, imagePresent: false, warnings: [], problem: null })
 
-    expect(wrapper.get('[data-status]').text()).toBe("Not set up. Agents can't run commands or keep files until it is.")
+    expect(wrapper.get('[data-status]').text()).toBe('Not configured. Agents cannot run commands or store workspace files until enabled.')
     expect(wrapper.findAll('[data-warning]')).toHaveLength(0)
     // The switch is the org's, not the sandbox's: it can be changed while the sandbox is down.
     expect(wrapper.get('[data-network-toggle]').text()).toBe('Turn off')
@@ -104,13 +104,13 @@ describe('SandboxPage', () => {
   it('says_so_when_the_image_is_missing', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: true, imagePresent: false, warnings: [], problem: null })
 
-    expect(wrapper.get('[data-status]').text()).toBe('Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).')
+    expect(wrapper.get('[data-status]').text()).toBe('Connected, but the agent container image is missing. Build it as the sandbox user.')
   })
 
   it('says_what_to_run_when_the_microvm_root_image_is_missing', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: true, imagePresent: false, isolation: 'microvm', warnings: [], problem: null })
 
-    expect(wrapper.get('[data-status]').text()).toBe('Connected, but the image the microVMs boot from is missing. Run sudo deploy/setup.sh again (see the README).')
+    expect(wrapper.get('[data-status]').text()).toBe('Connected, but the microVM boot image is missing. Run sudo deploy/setup.sh.')
   })
 
   it('says_workspace_tools_are_off_when_the_sandbox_has_no_backend', async () => {
@@ -124,7 +124,7 @@ describe('SandboxPage', () => {
   it('says_so_when_it_cannot_be_reached', async () => {
     const { wrapper } = await mountPage({ configured: true, reachable: false, imagePresent: false, warnings: [], problem: "The sandbox can't be reached." })
 
-    expect(wrapper.get('[data-status]').text()).toBe("Can't be reached: The sandbox can't be reached. Run docker compose logs sandbox to see why.")
+    expect(wrapper.get('[data-status]').text()).toBe("Unreachable: The sandbox can't be reached. Check docker compose logs sandbox.")
   })
 
   it('warnings_are_listed', async () => {
@@ -172,13 +172,13 @@ describe('SandboxPage', () => {
     const { wrapper } = await mountPage(healthy)
 
     expect(wrapper.get('[data-network] h2').text()).toBe('Workspace network')
-    expect(wrapper.get('[data-network-state]').text()).toBe('On (the default)')
-    expect(wrapper.get('[data-network-about]').text()).toBe('Commands an agent runs in a private chat or a shared room can reach the public internet.')
+    expect(wrapper.get('[data-network-state]').text()).toBe('On (default)')
+    expect(wrapper.get('[data-network-about]').text()).toBe('Workspace commands can reach the public internet.')
     // On is the default, so what it accepts is shown while it is on; what turning it on means is not.
     expect(wrapper.get('[data-network-accepts]').text()).toBe(ACCEPTS)
     expect(wrapper.find('[data-network-means]').exists()).toBe(false)
     expect(toggle(wrapper).text()).toBe('Turn off')
-    expect(wrapper.get('[data-network]').text()).toContain('Turning it off closes every open connection at once.')
+    expect(wrapper.get('[data-network]').text()).toContain('Turning off closes all active connections immediately.')
   })
 
   it('names_who_and_when', async () => {
@@ -197,7 +197,7 @@ describe('SandboxPage', () => {
     expect(reads()).toBe(2)
     expect(wrapper.get('[data-network-state]').text()).toBe('Off since 11/3/2026, by Ada')
     expect(toggle(wrapper).text()).toBe('Turn on')
-    expect(wrapper.get('[data-network-about]').text()).toBe("Commands in agents' workspaces can't reach the internet. Agents can still read public web pages with their fetch tool.")
+    expect(wrapper.get('[data-network-about]').text()).toBe('Workspace commands cannot access the internet. Agents can still fetch public web pages with the web fetch tool.')
     expect(toast.success).toHaveBeenCalledWith('Workspace network is off. Open connections were closed.')
     // A disabled button drops focus, so the card puts it back on the button it just changed.
     expect(document.activeElement).toBe(toggle(wrapper).element)
@@ -246,7 +246,7 @@ describe('SandboxPage', () => {
     await toggle(wrapper).trigger('click')
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.get('[data-network-error]').text()).toBe("It wasn't changed: something else was saved at the same moment. The card now shows where it stands.")
+    expect(wrapper.get('[data-network-error]').text()).toBe('Settings changed concurrently. Refreshed with the latest state.')
     expect(reads()).toBe(2)
     expect(wrapper.get('[data-network-state]').text()).toBe('Off since 11/3/2026, by Ada')
     expect(toast.success).not.toHaveBeenCalled()
@@ -293,7 +293,7 @@ describe('SandboxPage', () => {
   it('the_page_names_the_isolation_the_reason_and_the_machines', async () => {
     const reason = 'microVMs are not set up on this computer. Run deploy/vm/setup.sh, which sets them up where this computer supports KVM.'
     const containers = await mountPage({ ...healthy, isolation: 'containers', isolationReason: reason, machines: { count: 1, reservedMemoryMb: 2048 } })
-    expect(containers.wrapper.get('[data-isolation]').text()).toBe('Isolation: container (shared kernel — personal / trusted team)')
+    expect(containers.wrapper.get('[data-isolation]').text()).toBe('Isolation: container (shared kernel; personal or trusted team)')
     expect(containers.wrapper.get('[data-isolation-reason]').text()).toBe(reason)
     expect(containers.wrapper.get('[data-machines-running]').text()).toBe('Running now: 1 machine, 2048 MB reserved')
     containers.wrapper.unmount()

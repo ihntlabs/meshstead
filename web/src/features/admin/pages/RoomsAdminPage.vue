@@ -38,8 +38,8 @@ const agentName = (id: string) => agents.value.find((a) => a.id === id)?.display
 
 /** Who looks after a room, in words: only someone in the room can, so an owner who has left it is no one. */
 function ownerName(room: Room) {
-  if (!room.owner || !room.people.includes(room.owner)) return 'No one in the room'
-  return people.value.find((p) => p.id === room.owner)?.displayName ?? 'Someone'
+  if (!room.owner || !room.people.includes(room.owner)) return 'None'
+  return people.value.find((p) => p.id === room.owner)?.displayName ?? 'Unknown'
 }
 
 function toggle(list: string[], id: string, on: boolean | 'indeterminate') {
@@ -69,7 +69,7 @@ const createRoom = useMutation({
     toast.success(`${name} created.`)
     draft.value = { name: '', openToOrg: false, groupId: '', openToGroup: false, people: [], agents: [] }
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The room was not created.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not create room.'),
 })
 
 function create() {
@@ -77,32 +77,32 @@ function create() {
 }
 
 const error = computed(() => {
-  if (createRoom.error.value) return createRoom.error.value instanceof ApiError ? createRoom.error.value.message : 'The room was not created.'
+  if (createRoom.error.value) return createRoom.error.value instanceof ApiError ? createRoom.error.value.message : 'Could not create room.'
   const failed = [roomsQuery, peopleQuery, agentsQuery].find((q) => q.error.value)
-  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
+  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'Could not load rooms.') : null
 })
 </script>
 
 <template>
-  <AdminPage title="Shared rooms" description="Rooms where several people talk with an agent together.">
+  <AdminPage title="Rooms" description="Shared rooms for members and agents.">
     <!-- Outside the chain below, so a message can never hide the form or the rooms next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <Card>
       <CardHeader>
-        <CardTitle>New shared room</CardTitle>
-        <CardDescription>Everyone in it can see its conversations, and so can its agent.</CardDescription>
+        <CardTitle>New room</CardTitle>
+        <CardDescription>Members and assigned agents can read all threads in this room.</CardDescription>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="create">
           <FieldGroup>
             <Field>
               <FieldLabel for="room-name">Name</FieldLabel>
-              <Input id="room-name" v-model="draft.name" placeholder="Family" maxlength="100" required />
+              <Input id="room-name" v-model="draft.name" placeholder="Engineering" maxlength="100" required />
             </Field>
             <label class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
               <Checkbox :model-value="draft.openToOrg" @update:model-value="(v) => { draft.openToOrg = v === true; if (draft.openToOrg) { draft.groupId = ''; draft.openToGroup = false } }" />
               <span class="min-w-0 flex-1">
-                <span class="block">Everyone in org</span>
+                <span class="block">Everyone in organization</span>
                 <span class="block text-xs font-normal text-muted-foreground">Automatically includes current and future members</span>
               </span>
             </label>
@@ -115,7 +115,7 @@ const error = computed(() => {
                   class="h-10 rounded-xl border bg-background px-3 text-sm font-normal"
                   @change="() => { if (!draft.groupId) draft.openToGroup = false }"
                 >
-                  <option value="">None (manual people)</option>
+                  <option value="">None (select members manually)</option>
                   <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
                 </select>
               </label>
@@ -128,7 +128,7 @@ const error = computed(() => {
               </label>
             </div>
             <FieldSet v-if="!draft.openToOrg && !(draft.groupId && draft.openToGroup)">
-              <FieldLegend variant="label">People</FieldLegend>
+              <FieldLegend variant="label">Members</FieldLegend>
               <div class="grid gap-2 sm:grid-cols-2">
                 <label v-for="p in people" :key="p.id" class="flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2.5 font-semibold transition-colors hover:bg-muted/60 has-[[data-state=checked]]:border-primary/40 has-[[data-state=checked]]:bg-primary/[0.06]">
                   <Checkbox :model-value="draft.people.includes(p.id)" @update:model-value="(v) => toggle(draft.people, p.id, v)" />
@@ -157,7 +157,7 @@ const error = computed(() => {
         <CardHeader>
           <CardTitle class="flex flex-wrap items-center gap-2">
             <span class="min-w-0 break-words">{{ room.name }}</span>
-            <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in org</Badge>
+            <Badge v-if="room.openToOrg" data-open-to-org variant="outline">Everyone in organization</Badge>
             <Badge v-if="room.groupId" data-room-group variant="outline">
               {{ groupName(room.groupId) }}{{ room.openToGroup ? ' (all members)' : '' }}
             </Badge>

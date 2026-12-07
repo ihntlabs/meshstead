@@ -25,10 +25,10 @@ const error = ref('')
 const inviteCode = ref('')
 
 function setupError(e: unknown): string {
-  if (e instanceof ApiError && e.status === 403) return "That setup link has expired or isn't valid. Print a new one with setup-link."
-  if (e instanceof ApiError && e.status === 409) return 'Meshstead is already set up here. Sign in instead.'
+  if (e instanceof ApiError && e.status === 403) return 'This setup link has expired or is invalid. Generate a new one with setup-link.'
+  if (e instanceof ApiError && e.status === 409) return 'Meshstead is already set up. Sign in instead.'
   if (e instanceof ApiError && e.status === 400) return e.message
-  return `Setup didn't finish: ${e instanceof Error ? e.message : 'unknown error'}.`
+  return `Setup failed: ${e instanceof Error ? e.message : 'unknown error'}.`
 }
 
 // The link carries the secret in its fragment, which never reaches a server or its logs. The page has it
@@ -68,14 +68,14 @@ async function signedIn() {
       <div class="flex flex-col gap-3">
         <h1 class="font-serif text-[2.25rem] leading-tight font-semibold tracking-[-0.015em]">Set up Meshstead</h1>
         <p class="font-serif text-lg text-muted-foreground">
-          You'll be the first person here and its admin. After this, you can invite everyone else.
+          Create the first admin account. You can invite members after setup.
         </p>
       </div>
       <Alert v-if="error" variant="destructive"><AlertDescription>{{ error }}</AlertDescription></Alert>
       <FieldGroup>
         <Field>
-          <FieldLabel for="org">What should we call your organization, circle or team?</FieldLabel>
-          <Input id="org" v-model="orgName" placeholder="Maple Street, or Acme Ltd" maxlength="100" required />
+          <FieldLabel for="org">Organization name</FieldLabel>
+          <Input id="org" v-model="orgName" placeholder="Acme Corp" maxlength="100" required />
         </Field>
         <Field>
           <FieldLabel for="name">Your name</FieldLabel>

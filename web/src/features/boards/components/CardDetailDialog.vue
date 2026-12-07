@@ -255,7 +255,7 @@ function submitComment() {
             >
               <Monitor v-if="preview.port === 6080" class="mr-1 size-3.5" />
               <Globe v-else class="mr-1 size-3.5" />
-              {{ preview.port === 6080 ? 'Desktop Screen' : `${preview.title} :${preview.port}` }}
+              {{ preview.port === 6080 ? 'Agent screen' : `${preview.title} :${preview.port}` }}
             </Button>
             <RouterLink
               v-if="card.linkedRoomId && card.linkedThreadId"

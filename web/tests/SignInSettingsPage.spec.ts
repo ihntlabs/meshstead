@@ -50,7 +50,7 @@ describe('SignInSettingsPage', () => {
       { 'POST /api/me/sign-in-name': { status: 204 } },
     )
 
-    expect(wrapper.text()).toContain('You sign in with: passkey and password')
+    expect(wrapper.text()).toContain('Sign-in methods: passkey and password')
     expect(wrapper.find('#current-password').exists()).toBe(true)
     expect(wrapper.find('form[data-form="add"]').exists()).toBe(false)
 
@@ -66,7 +66,7 @@ describe('SignInSettingsPage', () => {
   it('without_a_password_offers_to_add_one_with_the_suggested_name', async () => {
     const { wrapper } = await mountPage({ name: null, passkey: true, password: false, suggested: 'jeff' })
 
-    expect(wrapper.text()).toContain('You sign in with: passkey')
+    expect(wrapper.text()).toContain('Sign-in methods: passkey')
     expect(wrapper.find('#current-password').exists()).toBe(false)
     expect(wrapper.find('form[data-form="rename"]').exists()).toBe(false)
     expect((wrapper.get('#add-name').element as HTMLInputElement).value).toBe('jeff')

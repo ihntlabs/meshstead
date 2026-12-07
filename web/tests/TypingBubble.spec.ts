@@ -143,7 +143,7 @@ describe('TypingBubble', () => {
   it('a_listening_bubble_offers_send_away_and_a_named_one_does_not', async () => {
     const listening = mount(TypingBubble, { props: { agentName: 'Jules', text: '', listening: true } })
     const away = listening.get('[data-send-away]')
-    expect(away.text()).toBe('Send away')
+    expect(away.text()).toBe('Dismiss')
     await away.trigger('click')
     expect(listening.emitted('sendAway')).toEqual([[]])
 

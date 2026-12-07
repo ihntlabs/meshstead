@@ -51,7 +51,7 @@ describe('SetupPage', () => {
 
     const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
     expect(JSON.parse(post![1]!.body as string)).toEqual({ token: 'abc123', orgName: 'The Johnsons', adminDisplayName: 'Jeff' })
-    expect(wrapper.text()).toContain("That setup link has expired or isn't valid. Print a new one with setup-link.")
+    expect(wrapper.text()).toContain('This setup link has expired or is invalid. Generate a new one with setup-link.')
     expect(wrapper.find('#token').exists()).toBe(false)
   })
 
@@ -97,7 +97,7 @@ describe('SetupPage', () => {
 
     // The chooser, for the invite setup issued: a passkey or a name and password.
     expect(wrapper.find('#org').exists()).toBe(false)
-    expect(wrapper.findAll('button').some((b) => b.text().includes('Create my passkey'))).toBe(true)
+    expect(wrapper.findAll('button').some((b) => b.text().includes('Create passkey'))).toBe(true)
     expect((wrapper.get('#invite-name').element as HTMLInputElement).value).toBe('jeff')
 
     await wrapper.get('#invite-password').setValue('a long new password')

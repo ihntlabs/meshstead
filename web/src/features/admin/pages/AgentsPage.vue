@@ -227,9 +227,9 @@ onBeforeUnmount(() => {
 // Why the sandbox can't take containers now, in the order the server checks (UpdateAgentEndpoint): can't be reached (or none set up, or its
 // status can't be read), then too old to honour the flag, then a runtime image without the containers label. Null once it can, and while
 // the status is still loading (the box waits, with no sentence).
-const SANDBOX_UNREACHABLE = "The sandbox can't be reached, so containers can't be turned on."
-const SANDBOX_TOO_OLD = 'Update the sandbox to turn on containers.'
-const IMAGE_WITHOUT_CONTAINERS = "The sandbox's runtime image is from before containers; rebuild it (see the README) to turn them on."
+const SANDBOX_UNREACHABLE = 'Sandbox is unreachable; containers cannot be enabled.'
+const SANDBOX_TOO_OLD = 'Update the sandbox to enable containers.'
+const IMAGE_WITHOUT_CONTAINERS = 'The sandbox runtime image does not support containers; rebuild it to enable them.'
 const sandboxQuery = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
 const containersRefusal = (view: SandboxView | undefined, failed: boolean): string | null => {
   if (failed || (view && (!view.configured || !view.reachable))) return SANDBOX_UNREACHABLE
@@ -240,7 +240,7 @@ const containersRefusal = (view: SandboxView | undefined, failed: boolean): stri
 const refusal = computed(() => containersRefusal(sandboxQuery.data.value, sandboxQuery.isError.value))
 // Under microVMs whose guest runs compose, every machine with sudo runs containers whatever the flag: the box shows ticked and locked, and a
 // save leaves the stored flag alone (it still matters if the sandbox goes back to the container backend), so a stale page cannot untick it.
-const ALWAYS_ON = 'Always on where commands have sudo: this sandbox runs each machine as a microVM.'
+const ALWAYS_ON = 'Always enabled when commands have sudo (microVM sandbox).'
 const alwaysOn = computed(() => {
   const view = sandboxQuery.data.value
   return view?.isolation === 'microvm' && view.machine?.guestCompose === true
@@ -289,7 +289,7 @@ const saveError = computed(() => {
 // What could not be loaded; a save that failed says so beside its button.
 const error = computed(() => {
   const failed = [agentsQuery, providerNamesQuery, toolsQuery].find((q) => q.error.value)
-  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'It could not be loaded.') : null
+  return failed ? (failed.error.value instanceof ApiError ? failed.error.value.message : 'Could not load agents.') : null
 })
 
 function save() {
@@ -307,7 +307,7 @@ function save() {
 </script>
 
 <template>
-  <AdminPage title="Agents" :description="`Who your ${nouns.org} talks with: their name, their model, and their persona.`">
+  <AdminPage title="Agents" :description="`Configure ${nouns.org} agents, models, tools, and personas.`">
     <!-- Outside the chain below, so a message can never hide the list or the form next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div class="flex flex-wrap gap-2">
@@ -345,19 +345,19 @@ function save() {
                 <Input id="agent-name" v-model="form.displayName" maxlength="100" required />
               </Field>
               <Field>
-                <FieldLabel for="agent-id">Id</FieldLabel>
+                <FieldLabel for="agent-id">ID</FieldLabel>
                 <Input id="agent-id" v-model="form.id" :disabled="!isNew || busy" pattern="[a-z][a-z0-9\-]{1,31}" required />
-                <FieldDescription>Lowercase letters, digits and dashes. It can't change later.</FieldDescription>
+                <FieldDescription>Lowercase letters, digits, and dashes. Cannot be changed after creation.</FieldDescription>
               </Field>
               <Field class="sm:col-span-2">
-                <FieldLabel for="agent-role">Role (one line)</FieldLabel>
+                <FieldLabel for="agent-role">Role</FieldLabel>
                 <Input id="agent-role" v-model="form.role" maxlength="160" />
-                <FieldDescription>What this agent is for. Other agents in a shared room are told it, and people there may hear it from them. Leave empty if it has no set role.</FieldDescription>
+                <FieldDescription>Short description of this agent's role, shared with other agents in rooms. Optional.</FieldDescription>
               </Field>
               <Field class="sm:col-span-2">
                 <FieldLabel for="agent-tts-voice">Voice override (optional)</FieldLabel>
                 <Input id="agent-tts-voice" v-model="form.ttsVoice" maxlength="128" placeholder="en-US-AndrewNeural" />
-                <FieldDescription>Optional TTS voice ID for this agent (for example <code class="font-mono">en-US-AndrewNeural</code> or an ElevenLabs voice ID). Leave empty to use the organization default.</FieldDescription>
+                <FieldDescription>Optional TTS voice ID (for example <code class="font-mono">en-US-AndrewNeural</code> or an ElevenLabs voice ID). Defaults to the {{ nouns.org }} setting.</FieldDescription>
               </Field>
               <Field>
                 <FieldLabel for="agent-provider">Provider</FieldLabel>
@@ -388,43 +388,43 @@ function save() {
                 </template>
                 <template v-else>
                   <Input id="agent-model" v-model="form.model" required />
-                  <FieldDescription v-if="offered.error">{{ offered.error }} Type the model id exactly as the provider names it.</FieldDescription>
+                  <FieldDescription v-if="offered.error">{{ offered.error }} Enter the exact model ID from the provider.</FieldDescription>
                 </template>
               </Field>
               <Field>
                 <FieldLabel for="agent-context-window">Context window (tokens)</FieldLabel>
                 <Input id="agent-context-window" v-model="form.contextWindow" type="number" min="1000" />
-                <FieldDescription>Leave it empty to use what the provider reports for this model (32,000 if it reports nothing).</FieldDescription>
+                <FieldDescription>Leave empty to use the provider's reported limit (defaults to 32,000).</FieldDescription>
               </Field>
               <Field :data-invalid="commandSecondsInvalid ? true : undefined">
-                <FieldLabel for="agent-command-seconds">Command time (seconds)</FieldLabel>
+                <FieldLabel for="agent-command-seconds">Command timeout (seconds)</FieldLabel>
                 <Input id="agent-command-seconds" data-command-seconds v-model="form.commandSeconds" type="number" min="30" max="600" placeholder="180" :aria-invalid="commandSecondsInvalid ? true : undefined" />
                 <FieldError v-if="commandSecondsInvalid">Between 30 and 600.</FieldError>
-                <FieldDescription v-else>How long one command may run. Leave empty for 180.</FieldDescription>
+                <FieldDescription v-else>Maximum runtime per command. Defaults to 180.</FieldDescription>
               </Field>
             </div>
             <FieldSet data-backups>
-              <FieldLegend variant="label">Backups</FieldLegend>
-              <FieldDescription>If this model fails, the agent answers with these, in order. Each one is sent the conversation.</FieldDescription>
+              <FieldLegend variant="label">Fallback models</FieldLegend>
+              <FieldDescription>Tried in order if the primary model fails.</FieldDescription>
               <div v-for="(backup, i) in form.fallbacks" :key="i" data-backup class="grid gap-2 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
                 <Select v-model="backup.provider">
-                  <SelectTrigger :id="`agent-backup-provider-${i}`" class="w-full" :aria-label="`Backup ${i + 1} provider`"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
+                  <SelectTrigger :id="`agent-backup-provider-${i}`" class="w-full" :aria-label="`Fallback ${i + 1} provider`"><SelectValue placeholder="Choose a provider" /></SelectTrigger>
                   <SelectContent>
                     <SelectGroup>
                       <SelectItem v-for="p in providers" :key="p" :value="p">{{ p }}</SelectItem>
                     </SelectGroup>
                   </SelectContent>
                 </Select>
-                <Input :id="`agent-backup-model-${i}`" v-model="backup.model" :aria-label="`Backup ${i + 1} model`" placeholder="Model" required />
-                <Button type="button" size="sm" variant="outline" :aria-label="`Remove backup ${i + 1}`" @click="form.fallbacks.splice(i, 1)">Remove backup</Button>
+                <Input :id="`agent-backup-model-${i}`" v-model="backup.model" :aria-label="`Fallback ${i + 1} model`" placeholder="Model" required />
+                <Button type="button" size="sm" variant="outline" :aria-label="`Remove fallback ${i + 1}`" @click="form.fallbacks.splice(i, 1)">Remove fallback</Button>
               </div>
               <div v-if="form.fallbacks.length < maxBackups">
-                <Button type="button" size="sm" variant="outline" data-add-backup @click="addBackup"><Plus data-icon="inline-start" />Add a backup</Button>
+                <Button type="button" size="sm" variant="outline" data-add-backup @click="addBackup"><Plus data-icon="inline-start" />Add fallback</Button>
               </div>
             </FieldSet>
             <FieldSet>
               <FieldLegend variant="label">Tools</FieldLegend>
-              <FieldDescription>What this agent may use. A tool marked “asks first” waits for a person to approve each use, even when it is turned on.</FieldDescription>
+              <FieldDescription>Enabled tools for this agent. Tools marked “requires approval” prompt before each run.</FieldDescription>
               <div ref="allToolsButtons" class="flex flex-wrap gap-2" role="group" aria-label="All tools">
                 <Button type="button" size="sm" variant="outline" data-tools-on-all :disabled="loading || !tools.length || allToolsOn" @click="turnOnAllTools">Turn on all</Button>
                 <Button type="button" size="sm" variant="outline" data-tools-off-all :disabled="loading || !tools.some((t) => form.tools.includes(t.name))" @click="turnOffAllTools">Turn off all</Button>
@@ -442,32 +442,32 @@ function save() {
             <Field v-if="!isNew && form.tools.includes('skill_manage')" data-skill-review>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
                 <input type="checkbox" class="check mt-px" id="agent-skill-review" v-model="form.skillReview" aria-describedby="agent-skill-review-about" />
-                <span class="font-semibold">Reviews its quiet chats and improves its skills</span>
+                <span class="font-semibold">Auto-improve skills</span>
               </label>
-              <FieldDescription id="agent-skill-review-about">Half an hour after a chat goes quiet, at most once a day for each chat, with this agent's model. Its changes are listed under Settings, Skills, where they can be undone.</FieldDescription>
+              <FieldDescription id="agent-skill-review-about">Reviews inactive threads (30 minutes after the last message, up to once per day) to refine skills. Changes can be reverted under Knowledge, Memory &amp; Skills → Skills.</FieldDescription>
             </Field>
             <Field v-if="!isNew && form.tools.includes('memory_search')" data-learns>
               <label class="flex min-h-12 cursor-pointer items-start gap-3.5 rounded-xl border bg-card px-3.5 py-3">
                 <input type="checkbox" class="check mt-px" id="agent-learns" v-model="form.learns" aria-describedby="agent-learns-about" />
-                <span class="font-semibold">Learns from chats</span>
+                <span class="font-semibold">Auto-learn memory</span>
               </label>
-              <FieldDescription id="agent-learns-about">After a chat goes quiet, remembers lasting facts people said there (only where everyone listening can read them). What it learned can be forgotten under Settings, Memory.</FieldDescription>
+              <FieldDescription id="agent-learns-about">Extracts lasting facts from inactive threads (excluding off-the-record threads). Learned facts can be removed under Knowledge, Memory &amp; Skills → Memory.</FieldDescription>
             </Field>
             <Field data-memory-scope>
-              <FieldLabel for="agent-memory-scope">Memory sharing</FieldLabel>
+              <FieldLabel for="agent-memory-scope">Memory scope</FieldLabel>
               <Select v-model="form.memoryScope">
                 <SelectTrigger id="agent-memory-scope" class="w-full">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectGroup>
-                    <SelectItem value="Conversation">Isolated per conversation</SelectItem>
-                    <SelectItem value="Shared">Shared across everyone who can use this agent</SelectItem>
+                    <SelectItem value="Conversation">Isolated per thread</SelectItem>
+                    <SelectItem value="Shared">Shared across members with access</SelectItem>
                   </SelectGroup>
                 </SelectContent>
               </Select>
               <FieldDescription>
-                Shared memory lets this agent carry saved notes and learned facts across rooms and people who can access this agent.
+                Shared memory lets this agent carry saved memories across rooms and members with access.
               </FieldDescription>
             </Field>
             <Field v-if="form.memoryScope === 'Shared'" data-exclude-private-shared>
@@ -497,10 +497,10 @@ function save() {
                   :disabled="containersLocked"
                   :aria-describedby="showRefusal ? 'agent-containers-about agent-containers-reason' : 'agent-containers-about'"
                 />
-                <span class="font-semibold">Containers in its machine</span>
+                <span class="font-semibold">Allow containers in sandbox</span>
               </label>
               <FieldDescription v-if="alwaysOn" id="agent-containers-about" data-containers-about>{{ ALWAYS_ON }}</FieldDescription>
-              <FieldDescription v-else id="agent-containers-about" data-containers-about>Lets this agent run containers in its machine. That makes the wall between the agent and this computer thinner: keep this computer's kernel updated. Changing it remakes this agent's machines (only /workspace is kept), and turning it off stops what runs in them at once.</FieldDescription>
+              <FieldDescription v-else id="agent-containers-about" data-containers-about>Allows this agent to run containers inside its sandbox, which reduces host isolation (keep the host kernel updated). Changing this recreates the agent's sandboxes (preserving /workspace) and stops running containers immediately.</FieldDescription>
               <FieldDescription v-if="showRefusal && !alwaysOn" id="agent-containers-reason" data-containers-reason class="font-medium text-notice-foreground">{{ refusal }}</FieldDescription>
             </Field>
             <AgentGroupsPicker :key="form.id || 'new'" v-model="form.groupIds" />
@@ -509,12 +509,12 @@ function save() {
             <Field>
               <FieldLabel for="agent-soul">Persona (SOUL.md)</FieldLabel>
               <Textarea id="agent-soul" v-model="form.soul" class="min-h-[22rem] font-mono text-sm leading-relaxed" spellcheck="true" />
-              <FieldDescription>Optional. With no persona the agent is plain and still follows every platform rule.</FieldDescription>
+              <FieldDescription>Optional system instructions for this agent's persona.</FieldDescription>
             </Field>
             <PlatformPromptPanel v-if="!isNew" :key="form.id" :agent-id="form.id" />
             <div v-if="!isNew" class="flex items-center justify-between border-t pt-4">
               <div class="text-sm text-muted-foreground">
-                Archiving hides this agent from new chats and removes it from shared rooms.
+                Archiving hides this agent from new threads and removes it from rooms.
               </div>
               <Button type="button" variant="destructive" size="sm" data-archive-agent :disabled="busy" @click="confirmArchive = true">
                 Archive agent

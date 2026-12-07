@@ -11,7 +11,7 @@ const chat = useChat()
 const hint = computed(() => {
   const room = chat.currentRoom
   if (!room || room.kind !== 'Shared' || chat.listening.length || !room.agents.length) return null
-  return `Mention ${room.agents.map(chat.agentName).join(' or ')} to ask.`
+  return `Mention ${room.agents.map(chat.agentName).join(' or ')} to include an agent.`
 })
 </script>
 
@@ -21,9 +21,9 @@ const hint = computed(() => {
     <div v-for="l in chat.listening" :key="l.agent" class="flex shrink-0 items-center gap-1 whitespace-nowrap rounded-pill lg:shrink lg:whitespace-normal bg-secondary py-0.5 pr-0.5 pl-3">
       <Badge variant="secondary" class="h-auto gap-2 px-0 text-[0.8125rem]">
         <span class="listening-dot" aria-hidden="true" />
-        {{ chat.agentName(l.agent) }} is listening
+        {{ chat.agentName(l.agent) }} is active
       </Badge>
-      <Button variant="ghost" size="sm" class="rounded-pill text-muted-foreground hover:bg-card" @click="sendAwayWithNotice(l.agent)">Send away</Button>
+      <Button variant="ghost" size="sm" class="rounded-pill text-muted-foreground hover:bg-card" @click="sendAwayWithNotice(l.agent)">Dismiss</Button>
     </div>
   </div>
   <p v-else-if="hint" class="px-1 text-[0.8125rem] text-muted-foreground">{{ hint }}</p>

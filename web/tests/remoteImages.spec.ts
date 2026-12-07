@@ -31,7 +31,7 @@ describe('remote images in markdown', () => {
     expect(w.find('img').exists()).toBe(false)
     expect(w.text()).toContain('Image from x.example')
     expect(w.text()).toContain('La Follette weather')
-    expect(w.get('button[data-load-image]').text()).toBe('Tap to load')
+    expect(w.get('button[data-load-image]').text()).toBe('Click to load')
   })
 
   it('the_image_loads_only_after_the_tap', async () => {

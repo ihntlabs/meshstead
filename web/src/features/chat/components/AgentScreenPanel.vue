@@ -148,7 +148,7 @@ async function loadScreen() {
     renderKey.value++
   } catch (e) {
     if (gen !== generation) return
-    error.value = e instanceof Error ? e.message : 'Could not start agent desktop.'
+    error.value = e instanceof Error ? e.message : 'Could not start agent screen.'
   } finally {
     if (gen === generation) loading.value = false
   }
@@ -220,7 +220,7 @@ function openNewTab() {
         <option v-for="a in agents" :key="a.id" :value="a.id">{{ a.displayName }}</option>
       </select>
       <span v-else class="truncate text-sm font-semibold">
-        {{ agents[0]?.displayName ?? 'Agent' }} Screen
+        {{ agents[0]?.displayName ?? 'Agent' }} screen
       </span>
 
       <span
@@ -249,7 +249,7 @@ function openNewTab() {
         <Button v-if="url" type="button" variant="ghost" size="icon" class="size-8" aria-label="Open screen in new tab" @click="openNewTab">
           <ExternalLink class="size-4" />
         </Button>
-        <Button type="button" variant="ghost" size="icon" class="size-8 text-muted-foreground hover:text-destructive" aria-label="Stop agent desktop" data-screen-stop @click="stopDesktop">
+        <Button type="button" variant="ghost" size="icon" class="size-8 text-muted-foreground hover:text-destructive" aria-label="Stop agent screen" data-screen-stop @click="stopDesktop">
           <Power class="size-4" />
         </Button>
         <Button type="button" variant="ghost" size="icon" class="size-8" aria-label="Close screen" @click="open = false">
@@ -260,7 +260,7 @@ function openNewTab() {
 
     <div class="relative min-h-0 flex-1 bg-black">
       <div v-if="loading" class="flex size-full flex-col items-center justify-center gap-2 text-sm text-white/80">
-        <span>Starting agent desktop…</span>
+        <span>Starting agent screen…</span>
       </div>
       <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-white/85">
         <p>{{ error }}</p>
@@ -271,7 +271,7 @@ function openNewTab() {
         :key="renderKey"
         :src="url"
         data-agent-screen-frame
-        title="Live Agent Desktop"
+        title="Agent screen"
         class="size-full border-0 bg-black"
         allow="clipboard-read; clipboard-write"
       />
@@ -280,28 +280,28 @@ function openNewTab() {
 
   <Sheet v-else-if="open && !wide" :open="open" @update:open="open = $event">
     <SheetContent side="right" class="flex w-full flex-col p-0 sm:max-w-lg">
-      <SheetTitle class="sr-only">Agent Screen</SheetTitle>
+      <SheetTitle class="sr-only">Agent screen</SheetTitle>
       <SheetDescription class="sr-only">Live virtual desktop for the workspace browser.</SheetDescription>
       <header class="flex min-h-14 items-center gap-2 border-b px-3 py-2">
         <Monitor class="size-4 shrink-0 text-primary" />
-        <span class="truncate text-sm font-semibold">Agent Screen</span>
+        <span class="truncate text-sm font-semibold">Agent screen</span>
         <div class="ml-auto flex items-center gap-1">
           <Button type="button" size="sm" :variant="viewOnly ? 'outline' : 'secondary'" class="h-8 gap-1 px-2 text-xs" @click="toggleControl">
             <Hand class="size-3.5" />
             {{ viewOnly ? 'Take control' : 'View only' }}
           </Button>
-          <Button type="button" variant="ghost" size="icon" class="size-8" aria-label="Stop agent desktop" @click="stopDesktop">
+          <Button type="button" variant="ghost" size="icon" class="size-8" aria-label="Stop agent screen" @click="stopDesktop">
             <Power class="size-4" />
           </Button>
         </div>
       </header>
       <div class="relative min-h-0 flex-1 bg-black">
-        <div v-if="loading" class="flex size-full items-center justify-center text-sm text-white/80">Starting agent desktop…</div>
+        <div v-if="loading" class="flex size-full items-center justify-center text-sm text-white/80">Starting agent screen…</div>
         <div v-else-if="error" class="flex size-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-white/85">
           <p>{{ error }}</p>
           <Button type="button" size="sm" variant="secondary" @click="loadScreen">Retry</Button>
         </div>
-        <iframe v-else-if="url" :key="renderKey" :src="url" title="Live Agent Desktop" class="size-full border-0 bg-black" />
+        <iframe v-else-if="url" :key="renderKey" :src="url" title="Agent screen" class="size-full border-0 bg-black" />
       </div>
     </SheetContent>
   </Sheet>

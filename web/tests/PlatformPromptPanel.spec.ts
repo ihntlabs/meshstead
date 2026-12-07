@@ -65,7 +65,7 @@ describe('PlatformPromptPanel', () => {
     const { wrapper } = mountPanel()
     for (let i = 0; i < 3; i++) await flush()
 
-    expect(wrapper.get('summary').text()).toBe('What every agent is told')
+    expect(wrapper.get('summary').text()).toBe('Platform system prompt')
     expect(wrapper.text()).toContain(view.nameLine)
     expect(wrapper.text()).toContain('The core of it')
     expect(wrapper.text()).toContain('You are in Meshstead.')
@@ -77,7 +77,7 @@ describe('PlatformPromptPanel', () => {
     const { wrapper } = mountPanel()
     for (let i = 0; i < 3; i++) await flush()
 
-    expect(wrapper.text()).toContain('On a turn it may pass, it is also told:')
+    expect(wrapper.text()).toContain('Passive thread listening prompt:')
     const example = wrapper.get('[data-listening-example]')
     expect(example.text()).toBe(view.listeningExample)
     expect(example.classes()).toContain('whitespace-pre-wrap')

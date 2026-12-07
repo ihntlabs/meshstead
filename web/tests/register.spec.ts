@@ -42,22 +42,22 @@ describe('RegisterPage', () => {
     }, 'bad')
 
     expect(calls).toContain('POST /api/auth/invite')
-    expect(wrapper.text()).toContain("This invite link isn't valid any more. Ask whoever invited you for a new one.")
-    expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
+    expect(wrapper.text()).toContain('This invite link is no longer valid. Request a new one from an admin.')
+    expect(buttonNamed(wrapper, 'Create passkey')).toBeUndefined()
   })
 
   it('a_failed_invite_lookup_can_be_tried_again', async () => {
     const { wrapper, table } = await mountPage({
       'POST /api/auth/invite': { status: 500, body: { title: 'Something went wrong.' } },
     })
-    expect(buttonNamed(wrapper, 'Create my passkey')).toBeUndefined()
+    expect(buttonNamed(wrapper, 'Create passkey')).toBeUndefined()
 
     table['POST /api/auth/invite'] = { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } }
     await buttonNamed(wrapper, 'Try again')!.trigger('click')
     for (let i = 0; i < 3; i++) await flush()
 
-    expect(buttonNamed(wrapper, 'Create my passkey')).toBeDefined()
-    expect(buttonNamed(wrapper, 'Create my sign-in')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create passkey')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create account')).toBeDefined()
   })
 
   it('offers_a_passkey_or_a_name_and_password_with_the_suggested_name', async () => {
@@ -65,8 +65,8 @@ describe('RegisterPage', () => {
       'POST /api/auth/invite': { status: 200, body: { displayName: 'Jeff', hasName: false, suggested: 'jeff' } },
     })
 
-    expect(buttonNamed(wrapper, 'Create my passkey')).toBeDefined()
-    expect(buttonNamed(wrapper, 'Create my sign-in')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create passkey')).toBeDefined()
+    expect(buttonNamed(wrapper, 'Create account')).toBeDefined()
     expect((wrapper.get('#invite-name').element as HTMLInputElement).value).toBe('jeff')
     expect(wrapper.get('#invite-password').attributes('autocomplete')).toBe('new-password')
   })
@@ -78,7 +78,7 @@ describe('RegisterPage', () => {
     })
     expect(wrapper.find('#invite-name').exists()).toBe(false)
     // A reset shows the name the person keeps, in case they forgot it too.
-    expect(wrapper.get('[data-kept-name]').text()).toBe('Your sign-in name is jeff.j')
+    expect(wrapper.get('[data-kept-name]').text()).toBe('Username: jeff.j')
 
     // Signed in once the registration lands.
     table['GET /api/me'] = { status: 200, body: me }

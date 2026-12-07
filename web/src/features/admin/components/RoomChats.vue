@@ -56,7 +56,7 @@ const loss = useQuery({
 watch(
   () => loss.isError.value,
   (failed) => {
-    if (failed) toast.error("What deleting this chat removes couldn't be read.")
+    if (failed) toast.error('Could not load deletion summary.')
   },
 )
 const countsWithheld = computed(() => loss.isSuccess.value && loss.data.value === null)
@@ -72,9 +72,9 @@ const remove = useMutation({
     void chat.onThreadDeleted({ roomId: props.room.id, threadId })
     void queryClient.invalidateQueries({ queryKey: keys.lifecycle.root() })
     deleting.value = null
-    toast.success('Chat deleted.')
+    toast.success('Thread deleted.')
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'The chat was not deleted.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not delete thread.'),
   onSettled: (_result, _error, threadId) => chat.endSelfDelete('thread', threadId),
 })
 </script>
@@ -89,19 +89,19 @@ const remove = useMutation({
       @click="open = !open"
     >
       <ChevronDown class="size-4 transition-transform" :class="open ? '' : '-rotate-90'" aria-hidden="true" />
-      Chats
+      Threads
     </button>
     <div :id="listId">
       <template v-if="open">
         <p v-if="threads.isError.value" data-chats-error role="alert" class="text-sm text-destructive">
-          {{ threads.error.value instanceof ApiError ? threads.error.value.message : 'The chats could not be read.' }}
+          {{ threads.error.value instanceof ApiError ? threads.error.value.message : 'Could not load threads.' }}
         </p>
-        <p v-else-if="threads.isPending.value" class="text-sm text-muted-foreground">Reading the chats…</p>
-        <p v-else-if="!threads.data.value?.length" data-no-chats class="text-sm text-muted-foreground">No chats yet.</p>
+        <p v-else-if="threads.isPending.value" class="text-sm text-muted-foreground">Loading threads…</p>
+        <p v-else-if="!threads.data.value?.length" data-no-chats class="text-sm text-muted-foreground">No threads yet.</p>
         <ul v-else class="flex flex-col gap-2">
           <li v-for="t in threads.data.value" :key="t.id" :data-chat="t.id" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-3.5 py-2">
             <span :id="lineId(t.id)" data-chat-line class="min-w-0 break-words text-sm font-semibold">{{ line(t) }}</span>
-            <Button type="button" variant="outline" size="sm" :aria-describedby="lineId(t.id)" @click="deleting = t.id">Delete this chat</Button>
+            <Button type="button" variant="outline" size="sm" :aria-describedby="lineId(t.id)" @click="deleting = t.id">Delete thread</Button>
           </li>
         </ul>
       </template>

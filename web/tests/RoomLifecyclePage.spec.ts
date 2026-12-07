@@ -155,7 +155,7 @@ async function startChatDelete() {
   const slow = held()
   const page = await mountPage('/rooms/r1/threads/t1', { 'GET /api/threads/t1/loss': { status: 200, body: loss }, 'DELETE /api/threads/t1': slow.route })
   await openMenu(page.wrapper, 'Actions for Plan the beds')
-  menuItem('Delete this chat').click()
+  menuItem('Delete thread').click()
   await settle()
   dialogButton('Delete').click()
   await settle()
@@ -217,7 +217,7 @@ describe('whoever deletes a room or a chat sees exactly one toast', () => {
     release()
     await settle()
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
-    expect(toasts()).toEqual(['Chat deleted.'])
+    expect(toasts()).toEqual(['Thread deleted.'])
   })
 
   it('the_deleter_of_a_chat_sees_one_toast_when_the_http_response_comes_first', async () => {
@@ -228,7 +228,7 @@ describe('whoever deletes a room or a chat sees exactly one toast', () => {
     await chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
     await settle()
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
-    expect(toasts()).toEqual(['Chat deleted.'])
+    expect(toasts()).toEqual(['Thread deleted.'])
   })
 
   it('someone_else_with_the_chat_open_is_told_it_was_deleted', async () => {
@@ -237,7 +237,7 @@ describe('whoever deletes a room or a chat sees exactly one toast', () => {
     await chat.onThreadDeleted({ roomId: 'r1', threadId: 't1' })
     await settle()
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
-    expect(toasts()).toEqual(['That chat was deleted.'])
+    expect(toasts()).toEqual(['That thread was deleted.'])
   })
 })
 
@@ -288,7 +288,7 @@ describe('the open room', () => {
     await settle()
 
     expect(page.router.currentRoute.value.path).toBe('/rooms/r1/threads/t1')
-    expect(page.wrapper.text()).toContain('Archived by The owner on 12 November. Read-only.')
+    expect(page.wrapper.text()).toContain('Archived by The owner on November 12. Read-only.')
   })
 })
 
@@ -388,9 +388,9 @@ describe('a question about a room', () => {
     })
     chat.rooms = serverRooms = [sharedRoom(), sharedRoom({ id: 'r2', name: 'Kitchen' })]
     await openMenu(wrapper, 'Actions for Garden')
-    menuItem("Reset the room's computer").click()
+    menuItem('Reset workspace').click()
     await settle()
-    expect(dialog()!.textContent).toContain("Reset the room's computer?")
+    expect(dialog()!.textContent).toContain('Reset workspace?')
 
     await router.push('/rooms/r2')
     await settle()

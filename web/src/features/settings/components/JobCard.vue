@@ -52,7 +52,7 @@ const last = computed(() => {
 const next = computed(() => {
   const j = props.job
   if (j.state === 'done') return null
-  if (j.state === 'paused') return j.canResume ? "It won't run until it is resumed." : j.resumeRefusal
+  if (j.state === 'paused') return j.canResume ? 'Paused until resumed.' : j.resumeRefusal
   return nextRunLine(j, props.jobsPaused, Date.now())
 })
 
@@ -70,8 +70,8 @@ const arrivalPillLabel = computed(() => {
       <CardTitle class="flex flex-wrap items-center gap-2">
         <span class="min-w-0 break-words">{{ job.name }}</span>
         <Badge data-pill :variant="pill.variant">{{ pill.label }}</Badge>
-        <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Yolo</Badge>
-        <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; carry on</Badge>
+        <Badge v-if="job.yolo" data-yolo-pill variant="outline" class="border-amber-500/50 bg-amber-500/10 text-amber-700 dark:text-amber-300">Auto-approve</Badge>
+        <Badge v-if="job.denyAndCarryOn" data-deny-carry-on-pill variant="outline">Deny &amp; continue</Badge>
         <Badge v-if="job.targetRoomName" data-target-room-pill variant="secondary" class="gap-1"><Users class="size-3" />{{ job.targetRoomName }}</Badge>
         <Badge v-if="job.arrival" data-job-arrival-pill variant="outline" class="gap-1"><Mail class="size-3" />{{ arrivalPillLabel }}</Badge>
         <Badge v-for="secret in job.secrets ?? []" :key="secret" data-job-secret-pill variant="secondary" class="font-mono text-xs">{{ secret }}</Badge>
@@ -100,7 +100,7 @@ const arrivalPillLabel = computed(() => {
           <template v-if="last">
             {{ last.line }}<template v-if="last.reason"> <span data-reason class="block break-words">{{ last.reason }}</span></template>
           </template>
-          <template v-else>It hasn't run yet.</template>
+          <template v-else>Never run.</template>
         </p>
         <p data-tokens class="text-muted-foreground tabular-nums">{{ fmt(job.tokensToday) }} of {{ fmt(dailyTokens) }} tokens used today</p>
       </div>
@@ -127,11 +127,11 @@ const arrivalPillLabel = computed(() => {
           size="sm"
           :disabled="busy || (!job.yolo && job.state === 'done')"
           :aria-pressed="job.yolo"
-          :aria-label="`Yolo ${job.name}`"
+          :aria-label="`Auto-approve ${job.name}`"
           @click="emit('toggleYolo')"
         >
           <Zap class="size-3.5" />
-          <span>{{ job.yolo ? 'Yolo: On' : 'Yolo: Off' }}</span>
+          <span>{{ job.yolo ? 'Auto-approve: On' : 'Auto-approve: Off' }}</span>
         </Button>
         <Button
           data-deny-carry-on
@@ -139,11 +139,11 @@ const arrivalPillLabel = computed(() => {
           size="sm"
           :disabled="busy || (!job.denyAndCarryOn && job.state === 'done')"
           :aria-pressed="Boolean(job.denyAndCarryOn)"
-          :aria-label="`If card needed ${job.name}`"
+          :aria-label="`On approval needed ${job.name}`"
           @click="emit('toggleDenyAndCarryOn')"
         >
           <ShieldOff class="size-3.5" />
-          <span>{{ job.denyAndCarryOn ? 'If card needed: Deny & carry on' : 'If card needed: Wait' }}</span>
+          <span>{{ job.denyAndCarryOn ? 'On approval needed: Deny & continue' : 'On approval needed: Wait' }}</span>
         </Button>
         <Button
           v-if="!job.targetRoomId && (hasSavedSecrets || (job.secrets?.length ?? 0) > 0)"

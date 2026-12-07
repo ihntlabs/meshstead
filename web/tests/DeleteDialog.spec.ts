@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import DeleteDialog from '@/features/chat/components/DeleteDialog.vue'
 import type { Loss } from '@/features/chat/types'
 
-const FIXED = "Files shared only with other people aren't counted or included."
+const FIXED = 'Files shared only with other members are not counted or included.'
 const URL_OF = (workspace: boolean) => `/download?workspace=${workspace}`
 
 const loss = (over: Partial<Loss> = {}): Loss => ({
@@ -79,7 +79,8 @@ describe('DeleteDialog', () => {
     const w = await show({ kind: 'chat', name: 'Plan the beds', loss: loss({ workspace: 'hidden', workspaceFiles: null, workspaceBytes: null }), canClearWorkspace: false })
     expect(nameField()).toBeNull()
     expect(dialog().querySelector('input')).toBeNull()
-    expect(text()).toContain('Delete this chat for everyone in it? It is gone now, and out of backups within 30 days.')
+    expect(text()).toContain('Delete this thread for everyone?')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups within 30 days.')
     expect(text()).not.toContain('Also clear the workspace')
     expect(button('Delete')!.disabled).toBe(false)
     button('Delete')!.click()
@@ -89,8 +90,8 @@ describe('DeleteDialog', () => {
 
   it('the_room_title_names_the_room_and_the_backup_sentence_sits_beneath_it', async () => {
     await show()
-    expect(text()).toContain('Delete Garden for everyone in it?')
-    expect(text()).toContain('It is gone now, and out of backups within 30 days.')
+    expect(text()).toContain('Delete Garden for everyone?')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups within 30 days.')
     expect(text()).not.toContain('Delete this chat')
   })
 
@@ -131,26 +132,26 @@ describe('DeleteDialog', () => {
     const none = { workspaceFiles: null, workspaceBytes: null }
     const w = await show({ kind: 'chat', name: 'Plan', canClearWorkspace: true, loss: loss({ workspace: 'hidden', ...none, sharedFiles: 4 }) })
     expect(text()).toContain('4 files were shared in this chat.')
-    expect(text()).not.toContain('The workspace has')
+    expect(text()).not.toContain('Workspace contains')
     // The box is there and unticked; ticking it tells the parent, which asks again with the workspace.
     expect(box().getAttribute('aria-checked')).toBe('false')
     expect(text()).toContain('Also clear the workspace')
 
     // Unticked, even a known workspace is not counted: the person has not asked about it.
     await w.setProps({ loss: loss({ workspace: 'known', workspaceFiles: 214, workspaceBytes: 39_845_888, sharedFiles: 4 }) })
-    expect(text()).not.toContain('The workspace has')
+    expect(text()).not.toContain('Workspace contains')
 
     box().click()
     await nextTick()
     expect(w.emitted('update:clearWorkspace')).toEqual([[true]])
     // Ticked, a workspace the viewer may not read, or could not be measured, is not counted either.
     await w.setProps({ loss: loss({ workspace: 'hidden', ...none, sharedFiles: 4 }) })
-    expect(text()).not.toContain('The workspace has')
+    expect(text()).not.toContain('Workspace contains')
     await w.setProps({ loss: loss({ workspace: 'unknown', ...none, sharedFiles: 4 }) })
-    expect(text()).not.toContain('The workspace has')
+    expect(text()).not.toContain('Workspace contains')
     // Ticked and known: it is.
     await w.setProps({ loss: loss({ workspace: 'known', workspaceFiles: 214, workspaceBytes: 39_845_888, sharedFiles: 4 }) })
-    expect(text()).toContain('The workspace has 214 files (38.0 MB).')
+    expect(text()).toContain('Workspace contains 214 files (38.0 MB).')
     button('Delete')!.click()
     await nextTick()
     expect(w.emitted('confirm')).toEqual([[true]])
@@ -171,13 +172,14 @@ describe('DeleteDialog', () => {
     const w = await show({ kind: 'chat', name: 'Plan', loss: null })
     // Loading: no consequence sentence yet, so no Delete; the reason is said.
     expect(button('Delete')!.disabled).toBe(true)
-    expect(text()).toContain('Reading what this deletes')
+    expect(text()).toContain('Loading deletion summary…')
     expect(text()).not.toContain('backups within')
     expect(text()).not.toContain("couldn't be read")
     await w.setProps({ loss: loss({ backupDays: 21 }) })
     expect(button('Delete')!.disabled).toBe(false)
-    expect(text()).toContain('Delete this chat for everyone in it? It is gone now, and out of backups within 21 days.')
-    expect(text()).not.toContain('Reading what this deletes')
+    expect(text()).toContain('Delete this thread for everyone?')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups within 21 days.')
+    expect(text()).not.toContain('Loading deletion summary…')
     // Control: a room with no counts is not held by this rule (it is asked for its name instead).
     mounted.pop()!.unmount()
     await show({ kind: 'room', loss: null })
@@ -189,8 +191,8 @@ describe('DeleteDialog', () => {
   it('a_room_says_after_the_retention_period_while_its_counts_are_still_being_read', async () => {
     // A room's dialog always says it is gone and irreversible, before there is a number of days to give.
     await show({ kind: 'room', name: 'Garden', loss: null })
-    expect(text()).toContain('Reading what this deletes')
-    expect(text()).toContain('It is gone now, and out of backups after the retention period.')
+    expect(text()).toContain('Loading deletion summary…')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups after the retention period.')
     expect(text()).not.toContain('backups within')
   })
 
@@ -198,16 +200,17 @@ describe('DeleteDialog', () => {
     // An admin who is not in the room is refused the counts: there is nothing to wait for, and no number to give.
     await show({ kind: 'chat', name: 'This chat', loss: null, countsWithheld: true })
     expect(button('Delete')!.disabled).toBe(false)
-    expect(text()).toContain("You aren't in this room, so what it holds isn't shown to you.")
-    expect(text()).toContain('Delete this chat for everyone in it? It is gone now, and out of backups after the retention period.')
-    expect(text()).not.toContain('Reading what this deletes')
+    expect(text()).toContain('You are not a member of this room, so its contents are hidden.')
+    expect(text()).toContain('Delete this thread for everyone?')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups after the retention period.')
+    expect(text()).not.toContain('Loading deletion summary…')
     expect(text()).not.toContain('backups within')
   })
 
   it('a_failed_read_is_said_and_holds_a_chat', async () => {
     await show({ kind: 'chat', name: 'Plan', loss: null, lossError: true })
-    expect(text()).toContain("What this deletes couldn't be read.")
-    expect(text()).not.toContain('Reading what this deletes')
+    expect(text()).toContain('Could not load deletion summary.')
+    expect(text()).not.toContain('Loading deletion summary…')
     expect(button('Delete')!.disabled).toBe(true)
     mounted.pop()!.unmount()
     // Control: no failure, no failure line.
@@ -242,15 +245,15 @@ describe('DeleteDialog', () => {
 
   it('the_backup_sentence_uses_the_servers_days', async () => {
     await show({ kind: 'chat', name: 'Plan', loss: loss({ backupDays: 21 }) })
-    expect(text()).toContain('out of backups within 21 days.')
+    expect(text()).toContain('purged from backups within 21 days.')
     expect(text()).not.toContain('30 days')
     mounted.pop()!.unmount()
     await show({ loss: loss({ backupDays: 21 }) })
-    expect(text()).toContain('It is gone now, and out of backups within 21 days.')
+    expect(text()).toContain('This cannot be undone. Deleted data is purged from backups within 21 days.')
   })
 
   it('the_off_box_sentence_shows_only_when_configured', async () => {
-    const sentence = 'Copies you keep elsewhere are yours to remove.'
+    const sentence = 'External copies must be removed separately.'
     await show({ loss: loss({ offBoxCopy: true }) })
     expect(text()).toContain(sentence)
     mounted.pop()!.unmount()
@@ -260,7 +263,7 @@ describe('DeleteDialog', () => {
 
   it('too_large_offers_the_shared_files_alone', async () => {
     await show({ loss: loss({ workspace: 'tooLarge' }) })
-    expect(text()).toContain('The workspace is too large to download here. You can download the shared files alone.')
+    expect(text()).toContain('The workspace is too large to download here. You can still download the shared files.')
     const link = download()!
     expect(link.getAttribute('href')).toBe(URL_OF(false))
     expect(link.hasAttribute('download')).toBe(true)
@@ -274,12 +277,12 @@ describe('DeleteDialog', () => {
 
   it('an_unreadable_workspace_says_so', async () => {
     await show({ loss: loss({ workspace: 'unknown', workspaceFiles: null, workspaceBytes: null }) })
-    expect(text()).toContain("The workspace's size couldn't be read.")
+    expect(text()).toContain('Could not determine workspace size.')
     mounted.pop()!.unmount()
     // Control: a workspace that was measured, or one the viewer may not read, does not say it couldn't be read.
     for (const l of [loss({ workspace: 'known' }), loss({ workspace: 'hidden', workspaceFiles: null, workspaceBytes: null })]) {
       await show({ loss: l })
-      expect(text()).not.toContain("size couldn't be read")
+      expect(text()).not.toContain("determine workspace size")
       mounted.pop()!.unmount()
     }
   })
@@ -305,7 +308,7 @@ describe('DeleteDialog', () => {
 
   it('says_learned_memories_go_with_the_chat_or_room', async () => {
     const w = await show({ kind: 'chat', name: 'Plans', loss: loss({ workspace: 'known', workspaceFiles: 0, workspaceBytes: 0 }) })
-    expect(text()).toContain('What agents learned from this chat is deleted with it.')
+    expect(text()).toContain('Memories learned from this thread are deleted with it.')
     expect(dialog().querySelector('[data-forget-learned]')).toBeNull()
     button('Delete')!.click()
     await nextTick()
@@ -313,6 +316,6 @@ describe('DeleteDialog', () => {
     mounted.pop()!.unmount()
 
     await show({ kind: 'room', name: 'Garden' })
-    expect(text()).toContain("Notes agents pinned for this room and what agents learned from it are deleted with it, and aren't in the download.")
+    expect(text()).toContain('Room memories and pinned notes are deleted with the room and excluded from downloads.')
   })
 })

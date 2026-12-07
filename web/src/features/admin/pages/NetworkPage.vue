@@ -90,8 +90,8 @@ const addError = computed(() => {
 })
 
 const error = computed(() => {
-  if (remove.error.value) return 'It could not be removed.'
-  if (list.error.value) return list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.'
+  if (remove.error.value) return 'Could not remove network rule.'
+  if (list.error.value) return list.error.value instanceof ApiError ? list.error.value.message : 'Could not load network rules.'
   return null
 })
 </script>
@@ -152,8 +152,8 @@ const error = computed(() => {
     <Empty v-else-if="rows && !rows.length" class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Network class="size-5" /></EmptyMedia>
-        <EmptyTitle data-empty class="font-serif text-lg font-semibold text-foreground">None yet.</EmptyTitle>
-        <EmptyDescription class="text-muted-foreground">Connecting something on your network adds its address here.</EmptyDescription>
+        <EmptyTitle data-empty class="font-serif text-lg font-semibold text-foreground">No allowed addresses</EmptyTitle>
+        <EmptyDescription class="text-muted-foreground">Approved local network addresses and non-HTTPS ports appear here.</EmptyDescription>
       </EmptyHeader>
     </Empty>
     <!-- Wide tables scroll sideways inside the card on a phone, rather than squeezing. -->
@@ -188,7 +188,7 @@ const error = computed(() => {
       <DialogContent class="sm:max-w-md" :show-close-button="false">
         <DialogHeader>
           <DialogTitle class="break-words">Remove {{ removing ? address(removing) : '' }}?</DialogTitle>
-          <DialogDescription>Connections that use it stop working until an admin connects them again.</DialogDescription>
+          <DialogDescription>Connections to this address will be blocked until allowed again by an admin.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
           <Button type="button" variant="outline" @click="removing = null">Cancel</Button>

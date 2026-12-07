@@ -189,7 +189,7 @@ export class SpeechQueue {
 
       audio.onended = finish
       audio.onerror = () => {
-        this.onError?.(new Error('Could not play synthesized audio.'))
+        this.onError?.(new Error('Could not play audio.'))
         finish()
       }
 

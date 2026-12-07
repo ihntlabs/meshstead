@@ -115,8 +115,8 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
           <div class="flex items-center gap-3">
             <NavButton />
             <div>
-              <h1 class="font-serif text-2xl font-semibold tracking-tight">Work Boards</h1>
-              <p class="text-sm text-muted-foreground">Coordinate tasks across agents and teammates.</p>
+              <h1 class="font-serif text-2xl font-semibold tracking-tight">Work boards</h1>
+              <p class="text-sm text-muted-foreground">Coordinate tasks across agents and members.</p>
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -213,12 +213,12 @@ async function handleSaveSettings(payload: UpdateBoardSettingsInput) {
               <Kanban class="size-5" />
             </EmptyMedia>
             <EmptyTitle class="font-serif text-lg font-semibold">No boards yet</EmptyTitle>
-            <EmptyDescription>Create a Kanban board to track work across agents and people, or ask an agent to create cards in chat.</EmptyDescription>
+            <EmptyDescription>Create a board to track work across agents and members, or ask an agent to create cards in a thread.</EmptyDescription>
           </EmptyHeader>
           <div class="mt-4 flex justify-center">
             <Button type="button" @click="createBoardOpen = true">
               <Plus class="mr-1.5 size-4" />
-              Create your first board
+              New board
             </Button>
           </div>
         </Empty>

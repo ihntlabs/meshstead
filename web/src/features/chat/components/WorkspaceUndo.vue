@@ -49,7 +49,7 @@ function ask(open: boolean) {
         <Button type="button" size="sm" :disabled="chat.undoBusy" @click="ask(true)">Undo</Button>
       </div>
       <div v-else data-undo-confirm class="flex flex-col gap-2.5">
-        <p class="text-[0.9375rem] font-semibold break-words">Put the files back the way they were before that reply?</p>
+        <p class="text-[0.9375rem] font-semibold break-words">Revert file changes from this reply?</p>
         <div v-if="checkpoint.alsoUndoes.length" data-also-undoes class="flex flex-col gap-1">
           <p class="text-sm text-muted-foreground">This also undoes later changes:</p>
           <ul class="flex list-none flex-col gap-0.5 text-sm text-muted-foreground">
@@ -59,7 +59,7 @@ function ask(open: boolean) {
           </ul>
         </div>
         <div class="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" :disabled="chat.undoBusy" @click="ask(false)">Keep</Button>
+          <Button type="button" variant="outline" :disabled="chat.undoBusy" @click="ask(false)">Cancel</Button>
           <Button type="button" :disabled="chat.undoBusy" @click="chat.undo(checkpoint)">
             <Spinner v-if="chat.undoBusy" data-icon="inline-start" />
             {{ chat.undoBusy ? 'Undoing…' : 'Undo changes' }}

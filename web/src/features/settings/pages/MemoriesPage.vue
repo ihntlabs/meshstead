@@ -92,8 +92,8 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 
 <template>
   <AdminPage
-    title="What agents know"
-    description="Notes and facts your agents learned from chats, scoped to the rooms where they were shared. Use Off the record in a chat menu to prevent learning, or forget an item to stop future use."
+    title="Memory"
+    description="Facts and notes remembered by agents from your threads, scoped by room. Use Off the record in a thread menu to prevent learning, or forget an item to remove it."
   >
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
@@ -122,7 +122,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
     </div>
 
     <div class="flex flex-col gap-2 sm:flex-row">
-      <Input v-model="search" data-search type="search" class="min-w-0 flex-1" placeholder="Search what agents know" aria-label="Search what agents know" maxlength="200" />
+      <Input v-model="search" data-search type="search" class="min-w-0 flex-1" placeholder="Search memory…" aria-label="Search memory" maxlength="200" />
       <Select v-model="agent">
         <SelectTrigger data-agent-filter class="sm:w-44" aria-label="Agent"><SelectValue /></SelectTrigger>
         <SelectContent>
@@ -137,22 +137,22 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
         <SelectContent>
           <SelectGroup>
             <SelectItem :value="ALL">Everywhere</SelectItem>
-            <SelectItem value="private">Private chats</SelectItem>
+            <SelectItem value="private">Private threads</SelectItem>
             <SelectItem v-for="r in rooms" :key="r.id" :value="`room:${r.id}`">{{ r.name }}</SelectItem>
           </SelectGroup>
         </SelectContent>
       </Select>
     </div>
 
-    <div v-if="known.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading what agents know">
+    <div v-if="known.isPending.value" class="flex flex-col gap-3 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading memory">
       <Skeleton v-for="n in 3" :key="n" class="h-5" :style="{ width: `${100 - n * 9}%` }" />
     </div>
 
     <Empty v-else-if="!items.length" data-empty>
       <EmptyHeader>
         <EmptyMedia variant="icon"><Brain /></EmptyMedia>
-        <EmptyTitle>{{ filtered ? 'Nothing matches' : 'Nothing yet' }}</EmptyTitle>
-        <EmptyDescription>{{ filtered ? 'Try other words, or every agent and every place.' : 'Nothing yet. Agents learn from your chats after they go quiet.' }}</EmptyDescription>
+        <EmptyTitle>{{ filtered ? 'No matching memories' : 'No memories yet' }}</EmptyTitle>
+        <EmptyDescription>{{ filtered ? 'Try a different query or filter.' : 'Memories learned from threads appear here.' }}</EmptyDescription>
       </EmptyHeader>
     </Empty>
 
@@ -210,7 +210,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
           <DialogDescription>{{ forgetting?.text }}</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button variant="outline" @click="forgetting = null">Keep it</Button>
+          <Button variant="outline" @click="forgetting = null">Cancel</Button>
           <Button variant="destructive" data-confirm :disabled="forget.isPending.value" @click="forgetting && forget.mutate({ kind: forgetting.kind, id: forgetting.id })">Forget</Button>
         </DialogFooter>
       </DialogContent>

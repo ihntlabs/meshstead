@@ -86,7 +86,7 @@ describe('OIDC SSO UI', () => {
     mounted.push(wrapper)
     for (let i = 0; i < 4; i++) await flush()
 
-    expect(wrapper.text()).toContain('You sign in with: single sign-on')
+    expect(wrapper.text()).toContain('Sign-in methods: single sign-on')
     const card = wrapper.get('[data-card="oidc"]')
     expect(card.text()).toContain('alice@example.com')
     expect(card.text()).toContain('Add a password or passkey before unlinking')

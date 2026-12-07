@@ -133,9 +133,9 @@ const loadError = computed(() =>
   <Card>
     <CardHeader class="flex flex-row flex-wrap items-start justify-between gap-2">
       <div class="space-y-1">
-        <CardTitle>Semantic Embeddings</CardTitle>
+        <CardTitle>Semantic embeddings</CardTitle>
         <CardDescription>
-          Powers hybrid vector + full-text recall across both Built-in Memory and Knowledge Collections.
+          Enables hybrid vector and full-text recall across built-in memory and knowledge collections.
         </CardDescription>
       </div>
       <Badge v-if="view" :variant="view.enabled ? 'default' : 'secondary'">
@@ -176,7 +176,7 @@ const loadError = computed(() =>
             <Field>
               <FieldLabel for="embeddings-provider">Provider</FieldLabel>
               <p v-if="compatibleProviders.length === 0" class="text-sm text-muted-foreground">
-                Add an OpenAI-compatible provider above first (OpenAI, OpenRouter, LiteLLM, or local Ollama/LM Studio).
+                Add an OpenAI-compatible provider under Providers first (OpenAI, OpenRouter, LiteLLM, or local Ollama/LM Studio).
               </p>
               <Select v-else v-model="provider" @update:model-value="clearFeedback">
                 <SelectTrigger id="embeddings-provider" class="w-full">

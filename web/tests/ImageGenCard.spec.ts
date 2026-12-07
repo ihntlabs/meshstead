@@ -166,7 +166,7 @@ describe('ImageGenCard', () => {
 
   it('disables_chatgpt_option_when_not_available', async () => {
     const { wrapper } = await mountCard(offView)
-    expect(wrapper.text()).toContain('Link and sign in to a ChatGPT account above to enable ChatGPT account image generation.')
+    expect(wrapper.text()).toContain('Link and sign in to a ChatGPT account under Providers to enable ChatGPT account image generation.')
     wrapper.unmount()
   })
 })

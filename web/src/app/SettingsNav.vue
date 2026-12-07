@@ -28,10 +28,10 @@ const unreadSkills = computed(() => (unread.data.value ?? []).reduce((sum, u) =>
       active-class="bg-sidebar-accent font-semibold text-primary shadow-soft"
     >
       <ArrowLeft class="size-4 opacity-75 transition-transform group-hover/link:scale-110" />
-      Back to chats
+      Back to rooms
     </RouterLink>
     <nav aria-label="Settings" class="flex flex-col gap-0.5">
-      <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">You</div>
+      <div class="px-3 pt-3 pb-1 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Personal</div>
       <RouterLink
         v-for="link in personalLinks"
         :key="link.to"

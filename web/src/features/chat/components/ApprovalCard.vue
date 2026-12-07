@@ -29,8 +29,8 @@ const reason = computed(() => reasonParts(props.approval.tool, props.approval.re
 /** What "Always allow" sets up, in the server's words when it sent them; never an empty "Always allow: ." */
 const alwaysLine = computed(() =>
   props.approval.standingLabel
-    ? `Always allow: ${props.approval.standingLabel}. You can take this back in Settings.`
-    : `Always allow lets ${props.agentName} do this again without asking. You can take this back in Settings.`,
+    ? `Always allow: ${props.approval.standingLabel}. You can revoke this in Settings.`
+    : `Allow ${props.agentName} to do this without asking. You can revoke this in Settings.`,
 )
 const alwaysOffered = computed(() => props.approval.canApprove && props.approval.canAlwaysAllow)
 
@@ -60,7 +60,7 @@ const argumentsBlock =
         <ShieldCheck class="size-5" />
       </span>
       <div class="flex min-w-0 flex-1 flex-col gap-1 pt-0.5">
-        <p data-title class="text-[1.0625rem] leading-snug font-semibold break-words">{{ agentName }} needs your OK</p>
+        <p data-title class="text-[1.0625rem] leading-snug font-semibold break-words">{{ agentName }} requires approval</p>
         <!-- The reason leads: the dangers, each on its own line. -->
         <p data-reason class="text-[0.9375rem] leading-relaxed whitespace-pre-wrap break-words text-notice-foreground/85">{{ reason.lead }}</p>
       </div>
@@ -94,7 +94,7 @@ const argumentsBlock =
     <!-- The two plain choices weigh the same: neither is the solid, strongest button. Side by side, even on a phone. -->
     <div v-if="approval.canApprove || approval.canDeny" data-decision class="grid grid-cols-2 gap-2 sm:grid-cols-[repeat(2,max-content)]">
       <Button v-if="approval.canApprove" data-approve type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('approve')">Approve once</Button>
-      <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Don't allow</Button>
+      <Button v-if="approval.canDeny" data-deny type="button" size="lg" variant="outline" class="h-auto min-h-11 min-w-0 px-3 py-2 whitespace-normal sm:px-5" :disabled="busy" @click="$emit('deny')">Deny</Button>
     </div>
     <!-- The wider grants wait behind a fold, so the plain answer is the easy one. Each says what it covers on the line beneath it. -->
     <details v-if="turnOffered || alwaysOffered" data-more class="group min-w-0">
@@ -102,7 +102,7 @@ const argumentsBlock =
         class="flex w-fit max-w-full min-w-0 cursor-pointer list-none items-center gap-1.5 rounded-md py-1 text-sm font-medium text-notice-foreground/85 outline-none select-none hover:text-notice-foreground focus-visible:ring-3 focus-visible:ring-ring/50 [&::-webkit-details-marker]:hidden"
       >
         <ChevronRight class="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
-        <span>More choices</span>
+        <span>More options</span>
       </summary>
       <div class="mt-2 flex min-w-0 flex-col gap-3">
         <div v-if="turnOffered" class="flex min-w-0 flex-col items-start gap-1.5">
@@ -121,8 +121,8 @@ const argumentsBlock =
     </p>
     <!-- A listening turn (an untagged message to an engaged agent) can be stopped from its card, by anyone who sees it. -->
     <div v-if="approval.listening" data-listening class="flex min-w-0 flex-col gap-2 border-t border-notice-border/70 pt-3 sm:flex-row sm:items-center sm:justify-between">
-      <p class="min-w-0 text-sm break-words text-notice-foreground/85">{{ agentName }} is listening in and wasn't named.</p>
-      <Button data-send-away type="button" size="lg" variant="ghost" class="w-full min-w-0 sm:w-auto" @click="$emit('sendAway')">Send away {{ agentName }}</Button>
+      <p class="min-w-0 text-sm break-words text-notice-foreground/85">{{ agentName }} is active in this thread without a mention.</p>
+      <Button data-send-away type="button" size="lg" variant="ghost" class="w-full min-w-0 sm:w-auto" @click="$emit('sendAway')">Dismiss {{ agentName }}</Button>
     </div>
   </Alert>
 </template>

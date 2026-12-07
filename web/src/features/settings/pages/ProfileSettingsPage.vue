@@ -228,7 +228,7 @@ function submit() {
               v-model="location"
               type="text"
               maxlength="120"
-              placeholder="e.g. Oneida, TN 37766"
+              placeholder="e.g. Austin, TX"
               @input="refusal = null"
             />
             <FieldDescription>
@@ -266,7 +266,7 @@ function submit() {
               @input="refusal = null"
             />
             <FieldDescription>
-              Standing context and communication preferences applied across your chats. Never enter passwords or API keys here — use Settings → Secrets instead.
+              Standing context and communication preferences applied across your threads. Never enter passwords or API keys here; use Integrations &amp; Credentials → Secrets instead.
             </FieldDescription>
           </Field>
 

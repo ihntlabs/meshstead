@@ -34,7 +34,7 @@ const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', y
 const connectedDate = computed(() => day.format(new Date(props.account.connectedAt)))
 const protocolLabel = computed(() => kindLabels[props.account.kind] ?? props.account.kind.toUpperCase())
 const scopeLabel = computed(() => {
-  if (props.account.scope === 'org') return 'Org / Family'
+  if (props.account.scope === 'org') return 'Organization'
   if (props.account.scope === 'agent') return `Agent: ${props.agentName || props.account.agentId || 'agent'}`
   return 'Personal'
 })

@@ -33,7 +33,7 @@ function toggleCollection(id: string) {
   <FieldSet data-agent-knowledge-picker>
     <FieldLegend>Knowledge collections</FieldLegend>
     <FieldDescription>
-      Attached collections are automatically searchable and readable by this agent — no extra knowledge read tools need to be ticked below. Leave all unchecked to allow searching any readable collection (requires ticking read tools manually).
+      Attached collections are automatically searchable and readable by this agent without enabling extra knowledge read tools above. Leave all unchecked to allow searching any readable collection (requires enabling read tools manually).
     </FieldDescription>
 
     <p v-if="collections.length === 0" class="text-sm text-muted-foreground">

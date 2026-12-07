@@ -51,12 +51,12 @@ const addPersonMutation = useMutation({
 const busy = computed(() => addPersonMutation.isPending.value)
 
 const roleHelp: Record<Role, string> = {
-  Admin: 'Can add people, agents and rooms.',
-  Member: `A full part of the ${nouns.org}.`,
+  Admin: 'Can manage members, agents, and rooms.',
+  Member: `Standard ${nouns.org} member.`,
 }
 
 const error = computed(() =>
-  list.error.value ? (list.error.value instanceof ApiError ? list.error.value.message : 'It could not be loaded.') : null,
+  list.error.value ? (list.error.value instanceof ApiError ? list.error.value.message : 'Could not load members.') : null,
 )
 
 function add() {
@@ -83,28 +83,28 @@ const deactivateMutation = useMutation({
   mutationFn: (personId: string) => deactivatePerson(personId),
   onSuccess: () => {
     confirmDeactivate.value = null
-    toast.success('Person deactivated.')
+    toast.success('Member deactivated.')
     void queryClient.invalidateQueries({ queryKey: keys.people.root() })
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not deactivate person.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not deactivate member.'),
 })
 
 const reactivateMutation = useMutation({
   mutationFn: (personId: string) => reactivatePerson(personId),
   onSuccess: () => {
-    toast.success('Person reactivated.')
+    toast.success('Member reactivated.')
     void queryClient.invalidateQueries({ queryKey: keys.people.root() })
   },
-  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reactivate person.'),
+  onError: (e) => toast.error(e instanceof ApiError ? e.message : 'Could not reactivate member.'),
 })
 </script>
 
 <template>
-  <AdminPage title="People" :description="`Everyone in your ${nouns.org}, and invite links for newcomers.`">
+  <AdminPage title="Members" :description="`Manage ${nouns.org} members and invite links.`">
     <Card>
       <CardHeader>
-        <CardTitle>Add a person</CardTitle>
-        <CardDescription>They get an invite link to set up a passkey or a password on their own device.</CardDescription>
+        <CardTitle>Add member</CardTitle>
+        <CardDescription>Creates an invite link to set up a passkey or password.</CardDescription>
       </CardHeader>
       <CardContent>
         <form @submit.prevent="add">
@@ -140,8 +140,8 @@ const reactivateMutation = useMutation({
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
     <section class="flex flex-col gap-3">
-      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">In the {{ nouns.org }}</h2>
-      <ul v-if="list.isPending.value" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading people">
+      <h2 class="font-serif text-xl font-semibold tracking-[-0.01em]">Members</h2>
+      <ul v-if="list.isPending.value" class="flex flex-col divide-y overflow-hidden rounded-2xl border bg-card shadow-soft" aria-busy="true" aria-label="Loading members">
         <li v-for="n in 3" :key="n" class="flex items-center gap-3 px-4 py-3">
           <Skeleton class="size-9 rounded-person" />
           <Skeleton class="h-4" :style="{ width: `${5 + n * 2}rem` }" />
@@ -152,7 +152,6 @@ const reactivateMutation = useMutation({
           <SpeakerAvatar :name="person.displayName" />
           <span class="flex min-w-0 flex-1 flex-col">
             <span class="truncate font-semibold">{{ person.displayName }}</span>
-            <span class="text-sm text-muted-foreground">{{ roleHelp[person.role] }}</span>
             <span v-if="ways" class="text-sm text-muted-foreground">
               <span data-sign-in>Signs in with: {{ ways }}</span>
               <template v-if="signInName">
@@ -172,7 +171,7 @@ const reactivateMutation = useMutation({
             >
               {{ person.role === 'Admin' ? 'Make Member' : 'Make Admin' }}
             </Button>
-            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person)">New sign-in link</Button>
+            <Button v-if="!person.disabledAt" variant="ghost" size="sm" @click="newLink(person)">New invite link</Button>
             <Button
               v-if="!person.disabledAt"
               variant="ghost"

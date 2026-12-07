@@ -4,10 +4,10 @@ export type Starter = { label: string; text: string }
 
 /** Things worth asking first. A trailing space means "carry on typing": the prompt needs the reader's own detail. */
 const STARTERS: Starter[] = [
-  { label: 'What can you help me with?', text: 'What can you help me with here?' },
-  { label: 'Plan dinners for the week', text: 'Plan five easy dinners for this week and make a shopping list.' },
-  { label: 'Check the weekend weather', text: "What's the weather looking like this weekend?" },
-  { label: 'Summarise a page', text: 'Summarise this page for me: ' },
+  { label: 'What can you help me with?', text: 'What can you help me with?' },
+  { label: 'Summarize a page', text: 'Summarize this page for me: ' },
+  { label: 'Draft a checklist', text: 'Draft a checklist for ' },
+  { label: 'Check the weather', text: "What's the weather forecast for this weekend?" },
 ]
 
 /**

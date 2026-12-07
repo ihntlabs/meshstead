@@ -61,9 +61,9 @@ function cardError(card: GitConnectionView): string | null {
   if (blank[card.kind]) return 'Enter a token first.'
   const tried = connect.variables.value
   if (connect.error.value && tried?.kind === card.kind)
-    return connect.error.value instanceof ApiError ? connect.error.value.message : 'It could not be saved.'
+    return connect.error.value instanceof ApiError ? connect.error.value.message : 'Could not save Git connection.'
   if (remove.error.value && remove.variables.value === card.id)
-    return remove.error.value instanceof ApiError ? remove.error.value.message : 'It could not be removed.'
+    return remove.error.value instanceof ApiError ? remove.error.value.message : 'Could not remove Git connection.'
   return null
 }
 </script>
@@ -93,7 +93,7 @@ function cardError(card: GitConnectionView): string | null {
         <!-- The setup help and link are the provider's own sentences; the page composes nothing with them. -->
         <p class="text-sm leading-relaxed text-muted-foreground">{{ card.secretHelp }}</p>
         <a v-if="card.helpUrl" data-help :href="card.helpUrl" target="_blank" rel="noopener noreferrer" class="w-fit text-sm text-primary underline-offset-4 hover:underline">
-          How to make a token
+          How to create a token
         </a>
 
         <p data-warning class="rounded-xl border border-border bg-secondary/40 px-3.5 py-2.5 text-sm leading-relaxed text-muted-foreground">

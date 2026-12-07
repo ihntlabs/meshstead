@@ -24,16 +24,16 @@ const stop = useMutation({
 const date = (iso: string) => new Date(iso).toLocaleDateString('en-US')
 
 const error = computed(() => {
-  if (stop.error.value) return stop.error.value instanceof ApiError ? stop.error.value.message : 'It could not be stopped.'
-  if (rules.error.value) return rules.error.value instanceof ApiError ? rules.error.value.message : 'It could not be loaded.'
+  if (stop.error.value) return stop.error.value instanceof ApiError ? stop.error.value.message : 'Could not revoke approval.'
+  if (rules.error.value) return rules.error.value instanceof ApiError ? rules.error.value.message : 'Could not load standing approvals.'
   return null
 })
 </script>
 
 <template>
   <AdminPage
-    title="Always allowed"
-    description="Things you told your agents they may do without asking. They apply only when you are the one asking."
+    title="Standing approvals"
+    description="Actions you have allowed agents to run without asking. These rules apply only to your own requests."
   >
     <!-- Outside the chain below, so a message can never hide the list or the empty state next to it. -->
         <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">
@@ -49,7 +49,7 @@ const error = computed(() => {
             <span class="grid size-11 shrink-0 place-items-center rounded-xl bg-secondary text-secondary-foreground" aria-hidden="true">
               <ShieldCheck class="size-5" />
             </span>
-            <p data-empty class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">Nothing is always allowed.</p>
+            <p data-empty class="min-w-0 flex-1 self-center text-[0.9375rem] leading-relaxed text-card-foreground">No standing approvals.</p>
           </div>
 
           <ul v-else-if="data" class="flex flex-col gap-3">
@@ -58,16 +58,16 @@ const error = computed(() => {
                 <p class="text-[0.9375rem] font-semibold text-foreground">{{ rule.label }}</p>
                 <p class="text-sm text-muted-foreground">{{ rule.tool }} · {{ rule.where }} · since {{ date(rule.createdAt) }}</p>
               </div>
-              <Button variant="outline" size="sm" class="min-h-9 shrink-0 pointer-coarse:min-h-11" data-revoke @click="stop.mutate(rule.id)">Stop allowing</Button>
+              <Button variant="outline" size="sm" class="min-h-9 shrink-0 pointer-coarse:min-h-11" data-revoke @click="stop.mutate(rule.id)">Revoke</Button>
             </li>
           </ul>
 
           <section v-if="data?.takenBack.length" class="flex flex-col gap-3">
-            <h2 class="font-serif text-lg font-semibold tracking-[-0.01em]">Taken back by an admin</h2>
+            <h2 class="font-serif text-lg font-semibold tracking-[-0.01em]">Revoked by an admin</h2>
             <ul class="flex flex-col gap-3">
               <li v-for="rule in data.takenBack" :key="rule.id" data-taken-back class="rounded-2xl border bg-card p-4 shadow-soft">
                 <p class="text-[0.9375rem] font-semibold text-foreground">{{ rule.label }}</p>
-                <p class="text-sm text-muted-foreground">{{ rule.revokedByName }} took this back on {{ rule.revokedAt ? date(rule.revokedAt) : '' }}</p>
+                <p class="text-sm text-muted-foreground">Revoked by {{ rule.revokedByName }} on {{ rule.revokedAt ? date(rule.revokedAt) : '' }}</p>
               </li>
             </ul>
           </section>

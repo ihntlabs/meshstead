@@ -38,9 +38,9 @@ describe('PeoplePage', () => {
     const { wrapper } = await mountPage([gardener, reader])
 
     expect(wrapper.text()).toContain('The gardener')
-    expect(wrapper.text()).toContain('Can add people, agents and rooms.')
+    expect(wrapper.text()).toContain('Standard organization member.')
     expect(wrapper.text()).toContain('The reader')
-    expect(wrapper.text()).toContain('A full part of the organization.')
+    expect(wrapper.text()).toContain('Member')
   })
 
   it('each_row_says_how_the_person_signs_in', async () => {
@@ -62,7 +62,7 @@ describe('PeoplePage', () => {
       'Signs in with: passkey',
       'Signs in with: password',
       'Signs in with: passkey and password',
-      'Signs in with: not yet',
+      'Signs in with: None',
     ])
     expect(rows[1].get('[data-sign-in-name]').text()).toBe('ben')
     expect(rows[0].find('[data-sign-in-name]').exists()).toBe(false)
@@ -87,7 +87,7 @@ describe('PeoplePage', () => {
     expect(calls).toContain('POST /api/people')
     // The list was refetched after the add, so the new person would show up once the server has them.
     expect(calls.lastIndexOf('GET /api/people')).toBeGreaterThan(calls.indexOf('POST /api/people'))
-    expect(wrapper.text()).toContain('Send this link to The reader. It works once and expires in 3 days.')
+    expect(wrapper.text()).toContain('Invite link for The reader (single-use, expires in 3 days).')
     expect((wrapper.get('input#person-name').element as HTMLInputElement).value).toBe('')
   })
 

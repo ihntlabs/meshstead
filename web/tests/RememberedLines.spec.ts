@@ -44,7 +44,7 @@ describe('the remembered lines', () => {
     ])
 
     const toggle = wrapper.get('[data-remembered-toggle]')
-    expect(toggle.text()).toBe('Jules remembered 2 things')
+    expect(toggle.text()).toBe('Jules remembered 2 items')
     expect(toggle.attributes('aria-expanded')).toBe('false')
     expect(wrapper.findAll('[data-remembered]')).toHaveLength(0)
 
@@ -66,13 +66,13 @@ describe('the remembered lines', () => {
       { kind: 'learned', id: 'b2', agent: 'bill', text: 'Note 2', at: '2026-11-30T12:01:00Z' },
       { kind: 'learned', id: 's1', agent: 'scout', text: 'Note 3', at: '2026-11-30T12:02:00Z' },
     ])
-    expect(two.get('[data-remembered-toggle]').text()).toBe('Bill and Scout remembered 3 things')
+    expect(two.get('[data-remembered-toggle]').text()).toBe('Bill and Scout remembered 3 items')
 
     const { wrapper: three } = await mountLines([
       { kind: 'learned', id: 'b1', agent: 'bill', text: 'Note 1', at: '2026-11-30T12:00:00Z' },
       { kind: 'learned', id: 's1', agent: 'scout', text: 'Note 2', at: '2026-11-30T12:01:00Z' },
       { kind: 'learned', id: 'n1', agent: 'nova', text: 'Note 3', at: '2026-11-30T12:02:00Z' },
     ])
-    expect(three.get('[data-remembered-toggle]').text()).toBe('Bill, Scout, and 1 other remembered 3 things')
+    expect(three.get('[data-remembered-toggle]').text()).toBe('Bill, Scout, and 1 other remembered 3 items')
   })
 })

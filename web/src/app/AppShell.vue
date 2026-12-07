@@ -57,7 +57,7 @@ watch(
     <Sheet v-model:open="navOpen">
       <SheetContent side="left" :show-close-button="false" class="w-[86%] max-w-[22rem] gap-0 rounded-r-3xl border-sidebar-border bg-sidebar p-0 text-base text-sidebar-foreground">
         <SheetTitle class="sr-only">Menu</SheetTitle>
-        <SheetDescription class="sr-only">Rooms, settings and your account.</SheetDescription>
+        <SheetDescription class="sr-only">Rooms, settings, and your account.</SheetDescription>
         <AppSidebar :answering="answering" :loading="loadingDirectory" />
       </SheetContent>
     </Sheet>

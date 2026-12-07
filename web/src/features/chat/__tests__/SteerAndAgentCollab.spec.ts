@@ -423,7 +423,7 @@ describe('Slices 2 & 3: /steer + Agent-to-Agent @tagging', () => {
     // 1. Nothing running
     conv.vm.$emit('send', '/steer use TypeScript')
     await settle()
-    expect(toast.info).toHaveBeenCalledWith('Nothing is running right now to steer.')
+    expect(toast.info).toHaveBeenCalledWith('No active response to steer.')
 
     // 2. Running turn, missing instruction
     chat.onTurnStarted({ turnId: 'turn-2', threadId: 't1', agent: 'ada' })

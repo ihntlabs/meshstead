@@ -65,7 +65,7 @@ describe('the skills page', () => {
     expect(rows[0]!.text()).toContain("deploy-notes: Updated by the reviewer, 11/25/2026, citing a person's message")
     expect(rows[0]!.text()).toContain('“No: <b>test</b> first.”')
     expect(rows[1]!.find('[data-recent-undo]').exists()).toBe(false)
-    expect(wrapper.get('[data-ready]').text()).toContain("looks safe to use in all of Jules's chats.")
+    expect(wrapper.get('[data-ready]').text()).toContain('is ready to share across all Jules threads.')
     expect(stub.calls).toContain('POST /api/agents/jules/skills/seen')
     await rows[0]!.get('[data-recent-undo]').trigger('click')
     await flush()
@@ -157,16 +157,16 @@ describe('the skills page', () => {
   it('says who gets a skill before it is shared', async () => {
     await mountPage()
     await click('[data-skill] button')
-    expect(document.querySelector('[data-share]')!.textContent).toContain("Use in all of Jules's chats")
+    expect(document.querySelector('[data-share]')!.textContent).toContain('Use in all Jules threads')
     await click('[data-share]')
     const said = document.querySelector('[role="dialog"]')!.textContent!
-    for (const words of ['Everyone who talks with Jules', 'private chats', 'Other agents never']) expect(said).toContain(words)
+    for (const words of ['Makes this skill available to everyone using Jules', 'private threads', 'other agents do not receive it']) expect(said).toContain(words)
   })
 
   it.each([
-    [null, 'Your private chat'],
-    [3, "Your private chat · a copy is in all of Jules's chats"],
-    [2, "Your private chat · a copy is in all of Jules's chats · changed since"],
+    [null, 'Private thread'],
+    [3, 'Private thread · shared across all Jules threads'],
+    [2, 'Private thread · shared across all Jules threads · updated since'],
   ])('says whether a copy is shared (%s)', async (sharedVersion, words) => {
     const { wrapper } = await mountPage({ 'GET /api/agents/jules/skills': { status: 200, body: { skills: [{ ...row, sharedVersion }], hiddenCount: 0, bundled: [] } } })
     expect(wrapper.get('[data-where]').text().split(' · changed 1')[0]).toBe(words)
@@ -179,12 +179,12 @@ describe('the skills page', () => {
       'GET /api/skills/s1': { status: 200, body: detail({ sharedVersion: 3 }) },
       'GET /api/skills/s2': { status: 200, body: detail({ id: 's2', reach: 'agent', private: false }) },
     })
-    expect(document.querySelectorAll('[data-where]')[1]!.textContent).toContain("In all of Jules's chats")
+    expect(document.querySelectorAll('[data-where]')[1]!.textContent).toContain('In all Jules threads')
     await click('[data-skill] button')
     await click('[data-view-copy]')
     expect(document.querySelector('[data-delete]')!.textContent).toContain('Delete the shared copy')
     await click('[data-delete]')
-    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Chats with their own copy keep it')
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Thread-specific copies are kept')
   })
 
   it('offers export .md and .zip links for an open skill', async () => {

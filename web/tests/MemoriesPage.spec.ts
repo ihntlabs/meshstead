@@ -56,7 +56,7 @@ describe('the memory page', () => {
 
   it('says so when there is nothing', async () => {
     const { wrapper } = await mountPage([])
-    expect(wrapper.find('[data-empty]').text()).toContain('Nothing yet. Agents learn from your chats after they go quiet.')
+    expect(wrapper.find('[data-empty]').text()).toContain('Memories learned from threads appear here.')
   })
 
   it('saves an edit', async () => {

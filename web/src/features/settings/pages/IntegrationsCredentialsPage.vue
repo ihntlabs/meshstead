@@ -28,7 +28,7 @@ const activeTab = useQueryTab(tabs)
 <template>
   <AdminPage
     title="Integrations & Credentials"
-    description="Manage your connected services, saved sealed secrets, mail & calendar accounts, and—for admins—built-in plugins and MCP servers."
+    description="Manage connected services, secrets, mail and calendar accounts, plugins, and MCP servers."
   >
     <PageTabs v-model="activeTab" :tabs="tabs" label="Integrations & Credentials sections" />
     <SecretsPage v-if="activeTab === 'secrets'" />

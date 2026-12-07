@@ -120,7 +120,7 @@ describe('WorkspaceUndo', () => {
     await button(wrapper, 'Undo').trigger('click')
 
     const confirm = wrapper.get('[data-undo-confirm]')
-    expect(confirm.text()).toContain('Put the files back the way they were before that reply?')
+    expect(confirm.text()).toContain('Revert file changes from this reply?')
   })
 
   it('names_the_later_turns_an_undo_would_take_with_it', async () => {
@@ -174,7 +174,7 @@ describe('WorkspaceUndo', () => {
     await button(wrapper, 'Undo').trigger('click')
     expect(wrapper.find('[data-undo-confirm]').exists()).toBe(true)
 
-    await button(wrapper, 'Keep').trigger('click')
+    await button(wrapper, 'Cancel').trigger('click')
 
     expect(wrapper.find('[data-undo-confirm]').exists()).toBe(false)
     expect(undoSpy).not.toHaveBeenCalled()
@@ -232,7 +232,7 @@ describe('WorkspaceUndo', () => {
     const pending = button(wrapper, 'Undoing…')
     expect(pending.attributes('disabled')).toBeDefined()
     expect(pending.get('[role="status"]').attributes('aria-label')).toBe('Loading')
-    expect(button(wrapper, 'Keep').attributes('disabled')).toBeDefined()
+    expect(button(wrapper, 'Cancel').attributes('disabled')).toBeDefined()
 
     await pending.trigger('click')
     await chat.undo(chat.checkpoints[0]!) // a second tap that slips past the disabled button does nothing
@@ -291,7 +291,7 @@ describe('WorkspaceUndo', () => {
 
     chat.undoError = 'Something is still changing these files.'
     await flush()
-    await button(wrapper, 'Keep').trigger('click')
+    await button(wrapper, 'Cancel').trigger('click')
     expect(wrapper.find('[data-undo-error]').exists()).toBe(false)
   })
 })

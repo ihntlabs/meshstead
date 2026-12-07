@@ -52,8 +52,8 @@ describe('MessageView', () => {
   })
 
   it('an_agent_is_marked_as_an_agent_and_a_person_is_not', () => {
-    expect(mount(MessageView, { props: { message: msg('hi', 'Agent') } }).find('header').text()).toContain('agent')
-    expect(mount(MessageView, { props: { message: msg('hi') } }).find('header').text()).not.toContain('agent')
+    expect(mount(MessageView, { props: { message: msg('hi', 'Agent') } }).find('header').text()).toContain('Agent')
+    expect(mount(MessageView, { props: { message: msg('hi') } }).find('header').text()).not.toContain('Agent')
   })
 
   it('a_job_message_shows_its_scheduled_chip', () => {

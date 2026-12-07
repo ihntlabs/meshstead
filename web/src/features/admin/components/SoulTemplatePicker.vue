@@ -42,30 +42,30 @@ const missing = computed(() => (applied.value ? applied.value.suggestedTools.fil
 </script>
 
 <template>
-  <p class="text-sm font-semibold">Start from a template</p>
-  <div v-if="templatesQuery.isPending.value" class="mt-2 flex flex-col gap-2" aria-busy="true" aria-label="Loading starter souls">
+  <p class="text-sm font-semibold">Templates</p>
+  <div v-if="templatesQuery.isPending.value" class="mt-2 flex flex-col gap-2" aria-busy="true" aria-label="Loading persona templates">
     <Skeleton v-for="n in 2" :key="n" class="h-16 rounded-xl" />
   </div>
-  <p v-else-if="!templates.length" class="mt-2 text-muted-foreground">No starter souls are installed.</p>
-  <div v-else class="mt-2 flex flex-col divide-y overflow-hidden rounded-xl border bg-card" role="group" aria-label="Starter souls">
+  <p v-else-if="!templates.length" class="mt-2 text-muted-foreground">No persona templates installed.</p>
+  <div v-else class="mt-2 flex flex-col divide-y overflow-hidden rounded-xl border bg-card" role="group" aria-label="Persona templates">
     <div v-for="t in templates" :key="t.id" class="flex items-start justify-between gap-3.5 px-3.5 py-3">
       <div class="min-w-0 flex-1">
         <p class="font-semibold">{{ t.title }}</p>
         <p class="text-sm leading-snug text-muted-foreground">{{ t.summary }}</p>
       </div>
-      <Button type="button" size="sm" data-use-soul @click="choose(t)">Use this soul</Button>
+      <Button type="button" size="sm" data-use-soul @click="choose(t)">Use template</Button>
     </div>
   </div>
   <p v-if="applied && applied.suggestedTools.length" class="mt-2 flex flex-wrap items-center gap-2 text-sm">
-    Works best with: {{ applied.suggestedTools.join(', ') }}
-    <Button v-if="missing.length" type="button" size="sm" variant="outline" data-turn-on @click="emit('turnOn', missing)">Turn these on</Button>
+    Recommended tools: {{ applied.suggestedTools.join(', ') }}
+    <Button v-if="missing.length" type="button" size="sm" variant="outline" data-turn-on @click="emit('turnOn', missing)">Enable recommended</Button>
   </p>
 
   <Dialog :open="pending !== null" @update:open="(open) => (pending = open ? pending : null)">
     <DialogContent class="sm:max-w-md">
       <DialogHeader>
-        <DialogTitle>Replace the current persona?</DialogTitle>
-        <DialogDescription>{{ pending?.title }} will replace the persona in the box below. The tools this agent may use stay as they are.</DialogDescription>
+        <DialogTitle>Replace current persona?</DialogTitle>
+        <DialogDescription>{{ pending?.title }} will replace the current persona text. Enabled tools are not changed.</DialogDescription>
       </DialogHeader>
       <DialogFooter>
         <Button type="button" variant="outline" data-cancel @click="pending = null">Cancel</Button>

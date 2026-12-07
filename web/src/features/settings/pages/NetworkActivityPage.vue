@@ -26,7 +26,7 @@ const agentName = (id: string) => agentsQuery.data.value?.find((a) => a.id === i
  * The room's name from the directory the page already holds. The answer carries ids only, so a room that is not there — one the
  * person left, or one the directory has not read yet — is named "A room" rather than by its id, which means nothing to a person.
  */
-const roomName = (id: string) => chat.rooms.find((r) => r.id === id)?.name ?? 'A room'
+const roomName = (id: string) => chat.rooms.find((r) => r.id === id)?.name ?? 'Unknown room'
 
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' })
@@ -68,12 +68,12 @@ function gitUseLine(use: NetworkActivityGitUse): string {
 const error = computed(() => {
   const e = activityQuery.error.value
   if (!e) return null
-  return e instanceof ApiError ? e.message : 'The network activity could not be loaded.'
+  return e instanceof ApiError ? e.message : 'Could not load network activity.'
 })
 </script>
 
 <template>
-  <AdminPage title="Network activity" description="Outbound connections from your workspaces and rooms. Only the address and byte counts are kept; a credentialed Git provider attempt also names the provider, account, repository when there is one, and operation, under the same visibility. Kept for 30 days.">
+  <AdminPage title="Network activity" description="Outbound connections and brokered Git operations from your workspaces and rooms. Retained for 30 days.">
     <!-- Outside the chain below, so a failed first load can show why without the empty state beside it, and a failed refetch never hides the list. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
 
@@ -83,7 +83,7 @@ const error = computed(() => {
     <Empty v-else-if="data && !data.blocks.length" data-empty class="rounded-2xl border border-solid bg-card py-12 shadow-soft">
       <EmptyHeader>
         <EmptyMedia variant="icon" class="size-11 rounded-xl bg-secondary text-secondary-foreground"><Globe class="size-5" /></EmptyMedia>
-        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No network activity in the last 30 days.</EmptyTitle>
+        <EmptyTitle class="font-serif text-lg font-semibold text-foreground">No network activity in the last 30 days</EmptyTitle>
       </EmptyHeader>
     </Empty>
     <div v-else-if="data" class="flex flex-col gap-4">

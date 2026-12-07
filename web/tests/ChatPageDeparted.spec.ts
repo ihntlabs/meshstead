@@ -101,7 +101,7 @@ describe('ChatPage leaves a deleted room or chat', () => {
 
     expect(router.currentRoute.value.path).toBe('/rooms/r1')
     // The notice is how the page tells you why the chat went; the hide test below relies on this spy seeing it.
-    expect(toast.info).toHaveBeenCalledWith('That chat was deleted.')
+    expect(toast.info).toHaveBeenCalledWith('That thread was deleted.')
   })
 
   it('hiding_the_open_chat_brings_you_back_to_its_room_without_a_deleted_notice', async () => {

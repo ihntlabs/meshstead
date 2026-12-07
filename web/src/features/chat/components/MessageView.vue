@@ -116,14 +116,14 @@ async function toggleListen() {
     audio.onended = () => stopPlayback()
     audio.onerror = () => {
       stopPlayback()
-      toast.error('Could not play synthesized audio.')
+      toast.error('Could not play audio.')
     }
     ttsPlaying.value = true
     await audio.play()
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return
     stopPlayback()
-    toast.error(err instanceof ApiError ? err.message : 'Could not synthesize speech.')
+    toast.error(err instanceof ApiError ? err.message : 'Could not generate speech.')
   } finally {
     if (ttsAbort === abort) ttsAbort = null
     ttsLoading.value = false

@@ -51,7 +51,7 @@ function onSubmit() {
     <DialogContent class="sm:max-w-md">
       <DialogHeader>
         <DialogTitle>New work board</DialogTitle>
-        <DialogDescription>Organize tasks across Backlog, Ready, In Progress, In Review, Blocked, and Done.</DialogDescription>
+        <DialogDescription>Track tasks across board columns from Backlog to Done.</DialogDescription>
       </DialogHeader>
       <form class="flex flex-col gap-4" @submit.prevent="onSubmit">
         <div class="flex flex-col gap-1.5">

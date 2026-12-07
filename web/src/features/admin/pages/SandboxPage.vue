@@ -14,21 +14,21 @@ import WorkspaceNetworkCard from '../components/WorkspaceNetworkCard.vue'
 const status = useQuery({ queryKey: keys.sandbox.status(), queryFn: getSandbox })
 const view = computed(() => status.data.value)
 
-const error = computed(() => (status.error.value ? (status.error.value instanceof ApiError ? status.error.value.message : 'It could not be loaded.') : null))
+const error = computed(() => (status.error.value ? (status.error.value instanceof ApiError ? status.error.value.message : 'Could not load sandbox status.') : null))
 
 // A sandbox with no workspace backend (no KVM here) says no isolation and no image, and its first warning says why.
 const line = (view: SandboxView) =>
   !view.configured
-    ? "Not set up. Agents can't run commands or keep files until it is."
+    ? 'Not configured. Agents cannot run commands or store workspace files until enabled.'
     : !view.reachable
-      ? `Can't be reached: ${view.problem} Run docker compose logs sandbox to see why.`
+      ? `Unreachable: ${view.problem} Check docker compose logs sandbox.`
       : view.imagePresent
         ? 'Connected.'
         : view.isolation == null && view.warnings.length
           ? `Workspace tools are off: ${view.warnings[0]}`
           : view.isolation === 'microvm'
-            ? 'Connected, but the image the microVMs boot from is missing. Run sudo deploy/setup.sh again (see the README).'
-            : 'Connected, but the image agents run in is missing. Build it as the sandbox user (see the README).'
+            ? 'Connected, but the microVM boot image is missing. Run sudo deploy/setup.sh.'
+            : 'Connected, but the agent container image is missing. Build it as the sandbox user.'
 
 /** What the machines are: the two words the sandbox says, as the owner reads them. */
 // The sandbox's own wall time (its offset as sent), so it reads as the host's clock wherever the browser is.
@@ -37,7 +37,7 @@ const backupsLine = (b: BackupSummaryView) =>
     ? `Workspace backups: ${b.finishedAt.slice(0, 10)} ${b.finishedAt.slice(11, 16)}, ${b.copied} copied, ${b.unchanged} unchanged, ${b.skipped} skipped, ${b.failed} failed.`
     : `Workspace backups: none yet (nightly at ${String(b.hour).padStart(2, '0')}:30).`
 const isolationLine = (isolation: NonNullable<SandboxView['isolation']>) =>
-  isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: container (shared kernel — personal / trusted team)'
+  isolation === 'microvm' ? 'Isolation: microVM' : 'Isolation: container (shared kernel; personal or trusted team)'
 const machinesLine = (n: number, reservedMb: number) => `Running now: ${n} ${n === 1 ? 'machine' : 'machines'}, ${reservedMb} MB reserved`
 
 /** How the status reads at a glance: ready, needs attention, or not there at all. Presentation only. */
@@ -49,7 +49,7 @@ const tone = computed(() => {
 </script>
 
 <template>
-  <AdminPage title="Sandbox" description="Where agents run commands and keep files.">
+  <AdminPage title="Sandbox" description="Execution environment where agents run commands and manage workspace files.">
     <!-- Outside the chain below, so a message can never hide the status next to it. -->
     <p v-if="error" data-error role="alert" class="rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm font-semibold text-destructive">{{ error }}</p>
     <div v-if="status.isPending.value" class="flex items-center gap-3.5 rounded-2xl border bg-card p-4 shadow-soft" aria-busy="true" aria-label="Loading the sandbox status">

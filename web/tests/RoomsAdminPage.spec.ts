@@ -126,7 +126,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     // The create form offers everyone and every agent.
     expect(wrapper.get('form').findAll('label').map((l) => l.text())).toEqual([
       'Name',
-      'Everyone in orgAutomatically includes current and future members',
+      'Everyone in organizationAutomatically includes current and future members',
       'The gardener',
       'The reader',
       'The admin',
@@ -142,8 +142,8 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(wrapper.get('[data-room="r1"]').findAll('button[role=checkbox]')).toHaveLength(0)
 
     await openMenu(wrapper, 'Kitchen table')
-    ;(await menuItem('People')).click()
-    await until(() => expect(dialog()?.textContent).toContain('Who is in Kitchen table'))
+    ;(await menuItem('Manage members')).click()
+    await until(() => expect(dialog()?.textContent).toContain('Members in Kitchen table'))
     const boxes = () => [...dialog()!.querySelectorAll<HTMLElement>('button[role="checkbox"]')]
     // The room's own people are ticked; the admin is not.
     expect(boxes().map((b) => b.getAttribute('data-state'))).toEqual(['checked', 'checked', 'unchecked'])
@@ -196,8 +196,8 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     ])
 
     expect(wrapper.get('[data-room="r1"] [data-owner]').text()).toBe('Owner: The gardener')
-    expect(wrapper.get('[data-room="r2"] [data-owner]').text()).toBe('Owner: No one in the room')
-    expect(wrapper.get('[data-room="r3"] [data-owner]').text()).toBe('Owner: No one in the room')
+    expect(wrapper.get('[data-room="r2"] [data-owner]').text()).toBe('Owner: None')
+    expect(wrapper.get('[data-room="r3"] [data-owner]').text()).toBe('Owner: None')
   })
 
   it('an_archived_room_wears_an_archived_badge_and_an_active_one_does_not', async () => {
@@ -211,7 +211,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
   })
 
   const openChats = async (wrapper: VueWrapper) => {
-    const disclosure = wrapper.findAll('[data-room="r1"] button').find((b) => b.text() === 'Chats')!
+    const disclosure = wrapper.findAll('[data-room="r1"] button').find((b) => b.text() === 'Threads')!
     await disclosure.trigger('click')
     return disclosure
   }
@@ -242,7 +242,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
 
     // Nothing is read until the disclosure is opened.
     expect(calls).not.toContain('GET /api/admin/rooms/r1/threads')
-    const disclosure = wrapper.findAll('[data-room="r1"] button').find((b) => b.text() === 'Chats')!
+    const disclosure = wrapper.findAll('[data-room="r1"] button').find((b) => b.text() === 'Threads')!
     expect(disclosure.attributes('aria-expanded')).toBe('false')
     await disclosure.trigger('click')
     await until(() => expect(wrapper.findAll('[data-room="r1"] [data-chat-line]').map((l) => l.text())).toEqual([
@@ -269,9 +269,9 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
 
     // The server declined to count, so the dialog has no counts to wait for: it says so, and still asks.
     await wrapper.get('[data-room="r1"] [data-chat="c1"] button').trigger('click')
-    await until(() => expect(dialog()?.querySelector('[data-withheld]')?.textContent).toContain("You aren't in this room, so what it holds isn't shown to you."))
-    expect(dialog()!.textContent).toContain('It is gone now, and out of backups after the retention period.')
-    expect(dialog()!.textContent).not.toContain('Reading what this deletes')
+    await until(() => expect(dialog()?.querySelector('[data-withheld]')?.textContent).toContain('You are not a member of this room, so its contents are hidden.'))
+    expect(dialog()!.textContent).toContain('This cannot be undone. Deleted data is purged from backups after the retention period.')
+    expect(dialog()!.textContent).not.toContain('Loading deletion summary…')
     expect(calls).toContain('GET /api/threads/c1/loss')
     expect(calls).not.toContain('DELETE /api/threads/c1')
     expect(findButton('Delete')!.disabled).toBe(false)
@@ -285,7 +285,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
     expect(deletes).toEqual(['/api/threads/c1'])
     // The deleter hears once.
     expect(toast.success).toHaveBeenCalledTimes(1)
-    expect(toast.success).toHaveBeenCalledWith('Chat deleted.')
+    expect(toast.success).toHaveBeenCalledWith('Thread deleted.')
     expect(toast.error).not.toHaveBeenCalled()
     expect(chat.departed).toBeNull()
   })
@@ -327,7 +327,7 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       await until(() => expect(findButton('Delete')!.disabled).toBe(false))
       expect(dialog()!.querySelector('[data-reading]')).toBeNull()
       expect(dialog()!.querySelector('[data-withheld]')).toBeNull()
-      expect(dialog()!.textContent).toContain('It is gone now, and out of backups within 30 days.')
+      expect(dialog()!.textContent).toContain('This cannot be undone. Deleted data is purged from backups within 30 days.')
     })
 
     it('stays_held_when_the_counts_cannot_be_read', async () => {
@@ -337,10 +337,10 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       await askToDelete(wrapper)
       await until(() => expect(dialog()?.querySelector('[data-loss-error]')).not.toBeNull())
       expect(calls).toContain('GET /api/threads/c1/loss')
-      expect(dialog()!.textContent).toContain("What this deletes couldn't be read.")
+      expect(dialog()!.textContent).toContain('Could not load deletion summary.')
       expect(dialog()!.querySelector('[data-withheld]')).toBeNull()
       expect(findButton('Delete')!.disabled).toBe(true)
-      expect(toast.error).toHaveBeenCalledWith("What deleting this chat removes couldn't be read.")
+      expect(toast.error).toHaveBeenCalledWith('Could not load deletion summary.')
     })
 
     it('does_not_leave_the_chat_menu_waiting_on_a_withheld_answer_it_never_asked_for', async () => {
@@ -364,10 +364,10 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       })
       wrappers.push(menu)
       await openMenu(menu, 'Plan')
-      ;(await menuItem('Delete this chat')).click()
+      ;(await menuItem('Delete thread')).click()
       await until(() => expect(findButton('Delete')?.disabled).toBe(false))
-      expect(dialog()!.textContent).toContain('It is gone now, and out of backups within 30 days.')
-      expect(dialog()!.textContent).not.toContain('Reading what this deletes')
+      expect(dialog()!.textContent).toContain('This cannot be undone. Deleted data is purged from backups within 30 days.')
+      expect(dialog()!.textContent).not.toContain('Loading deletion summary…')
     })
 
     it('the_two_screens_keep_their_counts_under_different_keys', () => {
@@ -381,15 +381,15 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       extra: { 'GET /api/admin/rooms/r1/threads': { status: 200, body: [] } },
     })
     await openChats(wrapper)
-    await until(() => expect(wrapper.get('[data-room="r1"] [data-no-chats]').text()).toBe('No chats yet.'))
+    await until(() => expect(wrapper.get('[data-room="r1"] [data-no-chats]').text()).toBe('No threads yet.'))
   })
 
   it('a_failed_chat_list_says_so', async () => {
     const { wrapper } = await mountPage(oneRoom, undefined, {
-      extra: { 'GET /api/admin/rooms/r1/threads': { status: 500, body: { title: 'The chats could not be read.' } } },
+      extra: { 'GET /api/admin/rooms/r1/threads': { status: 500, body: { title: 'Could not load threads.' } } },
     })
     await openChats(wrapper)
-    await until(() => expect(wrapper.get('[data-room="r1"] [data-chats-error]').text()).toBe('The chats could not be read.'))
+    await until(() => expect(wrapper.get('[data-room="r1"] [data-chats-error]').text()).toBe('Could not load threads.'))
   })
 
   describe('a_room_menu_action_reads_the_admin_list_again', () => {
@@ -412,8 +412,8 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
 
     const cases: { action: string; archived?: boolean; inRoom?: boolean; call: string; run: () => Promise<void> }[] = [
       { action: 'rename', call: 'PUT /api/rooms/r1/name', run: async () => { await click('Rename'); await typeName('Allotment'); await press('Save') } },
-      { action: 'people', call: 'PUT /api/rooms/r1/people', run: async () => { await click('People'); await press('Save') } },
-      { action: 'hand_on', call: 'PUT /api/rooms/r1/owner', run: async () => { await click('Hand this room to…'); (await dialogButton('The reader')).click(); await press('Hand over') } },
+      { action: 'people', call: 'PUT /api/rooms/r1/people', run: async () => { await click('Manage members'); await press('Save') } },
+      { action: 'hand_on', call: 'PUT /api/rooms/r1/owner', run: async () => { await click('Transfer ownership…'); (await dialogButton('The reader')).click(); await press('Transfer ownership') } },
       { action: 'archive', call: 'POST /api/rooms/r1/archive', run: async () => { await click('Archive') } },
       { action: 'restore', archived: true, call: 'POST /api/rooms/r1/restore', run: async () => { await click('Restore') } },
       { action: 'archive_instead_of_delete', call: 'POST /api/rooms/r1/archive', run: async () => { await click('Delete'); await press('Archive instead') } },
@@ -443,12 +443,12 @@ describe('RoomsAdminPage', { timeout: 30_000 }, () => {
       )
       await openMenu(wrapper, 'Kitchen table')
       await click('Delete')
-      await until(() => expect(dialog()?.querySelector('[data-withheld]')?.textContent).toContain("You aren't in this room, so what it holds isn't shown to you."))
+      await until(() => expect(dialog()?.querySelector('[data-withheld]')?.textContent).toContain('You are not a member of this room, so its contents are hidden.'))
 
       expect(calls).toContain('GET /api/rooms/r1/loss')
       // A refusal to count is not a failure and not "still reading": the name stands in the way.
-      expect(dialog()!.textContent).toContain('It is gone now, and out of backups after the retention period.')
-      expect(dialog()!.textContent).not.toContain('Reading what this deletes')
+      expect(dialog()!.textContent).toContain('This cannot be undone. Deleted data is purged from backups after the retention period.')
+      expect(dialog()!.textContent).not.toContain('Loading deletion summary…')
       expect(dialog()!.textContent).not.toContain('backups within')
       expect(findButton('Delete')!.disabled).toBe(true)
       await typeName('Kitchen table')

@@ -37,7 +37,7 @@ describe('SecretsPage', () => {
 
   it('shows_empty_state_when_no_secrets_are_saved', async () => {
     const { wrapper } = await mountSecrets({ keyConfigured: true, secrets: [] })
-    expect(wrapper.get('[data-empty]').text()).toContain('No saved secrets yet.')
+    expect(wrapper.get('[data-empty]').text()).toContain('No saved secrets yet')
   })
 
   it('creates_a_token_secret_and_never_displays_the_value', async () => {

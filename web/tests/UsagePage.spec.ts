@@ -73,7 +73,7 @@ describe('UsagePage', () => {
   it('says_so_when_there_is_nothing', async () => {
     const { wrapper } = await mountPage([])
 
-    expect(wrapper.text()).toContain('No model calls in the last 30 days.')
+    expect(wrapper.text()).toContain('No model calls in the last 30 days')
     expect(wrapper.find('table').exists()).toBe(false)
   })
 
@@ -92,14 +92,14 @@ describe('UsagePage', () => {
     for (let i = 0; i < 4; i++) await flush()
 
     expect(wrapper.get('[data-error]').text()).toBe('The counts could not be read.')
-    expect(wrapper.text()).not.toContain('No model calls in the last 30 days.')
+    expect(wrapper.text()).not.toContain('No model calls in the last 30 days')
   })
   it('the_jobs_switch_shows_the_orgs_state_and_a_change_is_saved_and_read_back', async () => {
     const { wrapper, calls, fetchMock } = await mountPage([])
 
     const card = wrapper.get('[data-jobs-switch]')
     expect(card.text()).toContain('Pause all scheduled jobs')
-    expect(card.text()).toContain('While this is on, no job runs for anyone.')
+    expect(card.text()).toContain('When enabled, no scheduled jobs run across the organization.')
     const box = card.get('button[role=checkbox]')
     expect(box.attributes('data-state')).toBe('unchecked')
 
@@ -155,7 +155,7 @@ describe('UsagePage', () => {
     // The switch does not vanish: its place says what happened, and the usage table is still there.
     expect(wrapper.find('[data-jobs-switch]').exists()).toBe(false)
     expect(wrapper.get('[data-jobs-switch-error]').text()).toContain('The setting for scheduled jobs could not be loaded.')
-    expect(wrapper.text()).toContain('No model calls in the last 30 days.')
+    expect(wrapper.text()).toContain('No model calls in the last 30 days')
 
     const retry = wrapper.get('[data-jobs-switch-error] button')
     expect(retry.text()).toBe('Try again')
@@ -172,7 +172,7 @@ describe('UsagePage', () => {
 
     const card = wrapper.get('[data-jobs-table]')
     expect(card.get('h3, [data-slot=card-title]').text()).toBe('Jobs')
-    expect(card.text()).toContain('What a job does stays with its owner.')
+    expect(card.text()).toContain('Pausing a job notifies its owner.')
     expect(card.findAll('thead th').map((c) => c.text())).toEqual(['Owner', 'Agent', 'State', 'Schedule', 'Next run', 'Last run', 'Tokens today', 'Pause'])
     const first = card.findAll('tbody tr')[0]!.findAll('td').map((c) => c.text())
     // The last-run line is the owner's card words: outcome, when it ran in the job's zone, how late.
@@ -189,7 +189,7 @@ describe('UsagePage', () => {
     const second = card.findAll('tbody tr')[1]!.findAll('td').map((c) => c.text())
     expect(second.slice(0, 3)).toEqual(['Member B', 'Helper', 'Paused'])
     expect(second[4]).toBe('—')
-    expect(second[5]).toBe("It hasn't run yet.")
+    expect(second[5]).toBe('Never')
   })
 
   it('a job with a run under way says so', async () => {
@@ -215,8 +215,8 @@ describe('UsagePage', () => {
     const { wrapper } = await mountPage([])
 
     const card = wrapper.get('[data-jobs-table]')
-    expect(card.text()).toContain('No jobs yet.')
-    expect(card.text()).toContain('When someone sets up a scheduled job, it is listed here.')
+    expect(card.text()).toContain('No jobs yet')
+    expect(card.text()).toContain('Scheduled jobs created by members appear here.')
     expect(card.find('table').exists()).toBe(false)
   })
 
@@ -304,7 +304,7 @@ describe('UsagePage', () => {
 
     const button = wrapper.get('[data-job-row="j2"] [data-pause]')
     expect(button.text()).toBe('Pause')
-    expect(button.attributes('aria-label')).toBe('Pause this job of Member B')
+    expect(button.attributes('aria-label')).toBe("Pause Member B's job")
     await pauseRow(wrapper, 'j2')
 
     expect(calls.filter((c) => c.startsWith('POST'))).toEqual(['POST /api/admin/jobs/j2/pause'])
@@ -367,7 +367,7 @@ describe('UsagePage', () => {
 
     await pauseRow(wrapper, 'j1')
 
-    expect(error).toHaveBeenCalledWith("It couldn't be paused just now: it may have just started a run, or already be paused. The list now shows where it stands.")
+    expect(error).toHaveBeenCalledWith('Could not pause job: it may have just started or is already paused.')
     expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
   })
 
@@ -379,7 +379,7 @@ describe('UsagePage', () => {
 
     await pauseRow(wrapper, 'j1')
 
-    expect(error).toHaveBeenCalledWith('That job is no longer there. The list has been updated.')
+    expect(error).toHaveBeenCalledWith('Job no longer exists.')
     expect(calls.filter((c) => c === 'GET /api/admin/jobs')).toHaveLength(2)
   })
 })

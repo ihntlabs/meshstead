@@ -656,7 +656,7 @@ const reembedMutation = useMutation({
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
                   <span class="text-xs text-muted-foreground">
-                    {{ embeddingsEnabled ? 'Rebuild search embeddings for all documents in this collection.' : 'Enable an embedding model in Admin → Model keys to generate vector embeddings.' }}
+                    {{ embeddingsEnabled ? 'Rebuild search embeddings for all documents in this collection.' : 'Enable an embedding model in Agents, Models & Usage → Capabilities to generate vector embeddings.' }}
                   </span>
                   <Button
                     size="sm"

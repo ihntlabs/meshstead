@@ -131,7 +131,7 @@ describe('the settings space', () => {
       'Integrations & Credentials',
       'Workspace & Network',
       'Safety & Approvals',
-      'People & Rooms',
+      'Members & Rooms',
       'Agents, Models & Usage',
     ])
   })
@@ -187,7 +187,7 @@ describe('the settings space', () => {
 
     const back = admin.wrapper.find('a[href="/"]')
     expect(back.exists()).toBe(true)
-    expect(back.text()).toContain('Back to chats')
+    expect(back.text()).toContain('Back to rooms')
   })
 
   it('the_sidebar_has_no_settings_links_above_the_user_on_a_chat', async () => {
