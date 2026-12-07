@@ -1,6 +1,7 @@
 using Marten;
 using Meshstead.Agents;
 using Meshstead.Boards;
+using Meshstead.ImageGen;
 using Meshstead.Jobs;
 using Meshstead.Orgs;
 using Meshstead.Rooms;
@@ -39,6 +40,12 @@ public sealed record LoadedTurn(
     /// Read only for an agent with the tool ticked; false for any other.
     /// </summary>
     public bool SearchReady { get; init; }
+
+    /// <summary>
+    /// The agent has <see cref="ImageGenSetting.ToolName"/> ticked and its org has an image generation setting: only then is the tool offered.
+    /// Read only for an agent with the tool ticked; false for any other.
+    /// </summary>
+    public bool ImageGenReady { get; init; }
 
     /// <summary>Whether the room is private or shared.</summary>
     public RoomKind RoomKind { get; init; }
@@ -93,13 +100,20 @@ public static class TurnLoader
             if (!string.IsNullOrWhiteSpace(card?.WorkspaceKey))
                 ctx = ctx with { WorkspaceKeyOverride = card.WorkspaceKey };
         }
-        // The org's switch stops a job's turn at its next step, as an archived room stops any turn. Asked of every job initiator
-        // (Initiators.ByJob), a malformed one included, so no initiator a job wrote can carry its turn past the switch.
-        var organization = await q.LoadAsync<Organization>(room.OrgId, ct);
+        // Batch organization + conditional SearchSetting/ImageGenSetting in one round-trip.
+        var wantsSearch = agent.Tools.Contains(SearchSetting.ToolName);
+        var wantsImageGen = agent.Tools.Contains(ImageGenSetting.ToolName);
+        var batch = q.CreateBatchQuery();
+        var orgRead = batch.Load<Organization>(room.OrgId);
+        var searchRead = wantsSearch ? batch.Load<SearchSetting>(room.OrgId) : null;
+        var imageGenRead = wantsImageGen ? batch.Load<ImageGenSetting>(room.OrgId) : null;
+        await batch.Execute(ct);
+
+        var organization = await orgRead;
         if (organization is { JobsPaused: true } && Initiators.ByJob(ctx.InitiatedBy))
             throw new TurnCannotRunException(JobRuns.PausedReason);
-        // Read at every step, so a setting saved mid-reply is offered at the next one; a turn whose agent can't search pays no read.
-        var searchReady = agent.Tools.Contains(SearchSetting.ToolName) && await q.LoadAsync<SearchSetting>(room.OrgId, ct) is not null;
+        var searchReady = searchRead is not null && await searchRead is not null;
+        var imageGenReady = imageGenRead is not null && await imageGenRead is not null;
 
         var people = await q.Query<Person>().Where(p => p.OrgId == room.OrgId).ToListAsync(ct);
         var names = people.ToDictionary(p => new PersonId(p.Id), p => p.DisplayName);
@@ -128,6 +142,7 @@ public static class TurnLoader
             RoomAgents = roomAgents,
             OnTrigger = onTrigger,
             SearchReady = searchReady,
+            ImageGenReady = imageGenReady,
             RoomKind = room.Kind,
         };
     }

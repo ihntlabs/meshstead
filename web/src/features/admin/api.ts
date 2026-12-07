@@ -145,6 +145,51 @@ export const getSearch = () => api<SearchView>('/api/admin/search')
 /** Saves the setting (204). An empty `apiKey` (null) keeps the stored key; `off` removes the setting. A 400 carries one plain sentence. */
 export const saveSearch = (input: { kind: SearchKind; url: string | null; apiKey: string | null }) => api('/api/admin/search', { method: 'PUT', body: input })
 
+export type ImageGenKind = 'off' | 'provider' | 'openai' | 'gemini' | 'openai-custom'
+export type ImageGenSize = 'auto' | '1024x1024' | '1536x1024' | '1024x1536'
+export type ImageGenQuality = 'auto' | 'low' | 'medium' | 'high'
+export type ImageGenView = {
+  kind: ImageGenKind
+  provider: string | null
+  url: string | null
+  model: string | null
+  defaultSize: ImageGenSize
+  defaultQuality: ImageGenQuality
+  keySet: boolean
+  keyLast4: string | null
+  updatedAt: string | null
+}
+export type PutImageGenInput = {
+  kind: ImageGenKind
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  defaultSize: ImageGenSize
+  defaultQuality: ImageGenQuality
+}
+export type TestImageGenInput = {
+  kind: Exclude<ImageGenKind, 'off'>
+  provider: string | null
+  url: string | null
+  apiKey: string | null
+  model: string | null
+  defaultSize: ImageGenSize
+  defaultQuality: ImageGenQuality
+}
+export type ImageGenTestView = {
+  ok: boolean
+  statusCode: number | null
+  latencyMs: number
+  imageBytes: number | null
+  mediaType: string | null
+  error: string | null
+}
+export const getImageGen = () => api<ImageGenView>('/api/admin/image-gen')
+export const saveImageGen = (input: PutImageGenInput) => api('/api/admin/image-gen', { method: 'PUT', body: input })
+export const testImageGen = (input: TestImageGenInput) =>
+  api<ImageGenTestView>('/api/admin/image-gen/test', { method: 'POST', body: input })
+
 export type ExternalMemoryProviderKind = 'None' | 'Hindsight' | 'Honcho' | 'GenericHttp'
 export type ExternalMemoryMode = 'Augment' | 'ReplaceRecall'
 export type ExternalMemoryProviderView = {

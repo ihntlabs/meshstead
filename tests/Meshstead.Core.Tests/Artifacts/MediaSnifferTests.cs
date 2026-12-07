@@ -73,8 +73,11 @@ public class MediaSnifferTests
     }
 
     [Fact]
-    public void an_image_over_one_mib_is_a_download_row()
+    public void an_image_over_ten_mib_is_a_download_row()
     {
+        var twoMib = Sniff(Png, 2_097_152);
+        twoMib.Display.ShouldBe(FileDisplay.Image);
+
         var atLimit = Sniff(Png, MediaSniffer.InlineImageBytes);
         atLimit.Display.ShouldBe(FileDisplay.Image);
 

@@ -17,6 +17,7 @@ public static class ToolGroups
 {
     public const string Workspace = "Workspace";
     public const string Web = "Web";
+    public const string Media = "Media";
     public const string Memory = "Memory";
     public const string Skills = "Skills";
     public const string Jobs = "Jobs";

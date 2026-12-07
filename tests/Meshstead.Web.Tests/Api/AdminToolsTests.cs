@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Meshstead.ImageGen;
 using Meshstead.Orgs;
 using Marten;
 using Meshstead.Plugins;
@@ -41,7 +42,7 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void web_search_says_how_to_turn_it_on_until_it_is_set_up()
     {
-        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, []));
+        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, null, []));
 
         rows.Single(r => r.Name == SearchSetting.ToolName).Note
             .ShouldBe("Not set up yet: an admin can choose a search service on the Providers page.");
@@ -51,7 +52,7 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     public void web_search_says_nothing_once_it_is_set_up()
     {
         var search = new SearchSetting { Id = Guid.NewGuid(), Kind = SearchSetting.Searxng, Url = "http://searxng:8080" };
-        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(search, null, []));
+        var rows = AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(search, null, null, []));
 
         rows.Single(r => r.Name == SearchSetting.ToolName).Note.ShouldBeNull();
     }
@@ -59,7 +60,7 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
     [Fact]
     public void no_other_tool_has_a_note()
     {
-        AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, []))
+        AdminToolsEndpoint.Get(Both, NoPlugins, new AdminToolsData(null, null, null, []))
             .Single(r => r.Name == "echo_tool").Note.ShouldBeNull();
     }
 
@@ -83,8 +84,9 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
         static string? NoteOf(List<JsonElement> rows, string tool) =>
             rows.Single(t => t.GetProperty("name").GetString() == tool).GetProperty("note").GetString();
 
-        // Before the org has a setting, web_search says how to turn it on (and the field is there, empty, on the others).
+        // Before the org has a setting, web_search and generate_image say how to turn them on.
         NoteOf(await ListAsync(setup.PersonId), SearchSetting.ToolName).ShouldBe(AdminToolsEndpoint.SearchNotSetUp);
+        NoteOf(await ListAsync(setup.PersonId), ImageGenSetting.ToolName).ShouldBe(AdminToolsEndpoint.ImageGenNotSetUp);
 
         await f.Host.Scenario(s =>
         {
@@ -93,8 +95,19 @@ public class AdminToolsTests(MeshsteadFixture f) : IAsyncLifetime
             s.StatusCodeShouldBe(204);
         });
 
-        // Once this org has saved its setting, no tool has a note, and another org's admin still has the hint.
+        NoteOf(await ListAsync(setup.PersonId), SearchSetting.ToolName).ShouldBeNull();
+        NoteOf(await ListAsync(setup.PersonId), ImageGenSetting.ToolName).ShouldBe(AdminToolsEndpoint.ImageGenNotSetUp);
+
+        await f.Host.Scenario(s =>
+        {
+            s.AsPerson(setup.PersonId);
+            s.Put.Json(new { kind = "openai-custom", url = "http://imagegen:7860/v1" }).ToUrl("/api/admin/image-gen");
+            s.StatusCodeShouldBe(204);
+        });
+
+        // Once this org has saved both settings, no tool has a note, and another org's admin still has both hints.
         (await ListAsync(setup.PersonId)).ShouldAllBe(t => t.GetProperty("note").ValueKind == JsonValueKind.Null);
         NoteOf(await ListAsync(otherAdmin), SearchSetting.ToolName).ShouldBe(AdminToolsEndpoint.SearchNotSetUp);
+        NoteOf(await ListAsync(otherAdmin), ImageGenSetting.ToolName).ShouldBe(AdminToolsEndpoint.ImageGenNotSetUp);
     }
 }

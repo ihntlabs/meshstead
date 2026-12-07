@@ -78,6 +78,12 @@ export const keys = {
     /** Every search query. */
     root: () => ['search'] as const,
   },
+  imageGen: {
+    /** The org's image generation setting, for the Providers page's card. */
+    setting: () => ['image-gen', 'setting'] as const,
+    /** Every image generation query. */
+    root: () => ['image-gen'] as const,
+  },
   externalMemory: {
     /** The org's external memory provider setting. */
     setting: () => ['external-memory', 'setting'] as const,

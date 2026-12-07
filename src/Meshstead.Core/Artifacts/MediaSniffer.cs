@@ -26,8 +26,8 @@ public sealed record Sniffed(string MediaType, FileDisplay Display, bool Source)
 /// </summary>
 public static class MediaSniffer
 {
-    /// <summary>A picture is shown inline up to this many bytes (1 MiB); a larger one is a download row.</summary>
-    public const long InlineImageBytes = 1_048_576;
+    /// <summary>A picture is shown inline up to this many bytes (10 MiB); a larger one is a download row.</summary>
+    public const long InlineImageBytes = 10_485_760;
 
     /// <summary>Text gets a preview up to this many bytes (2 MiB); a larger file is a download row.</summary>
     public const long TextPreviewBytes = 2_097_152;

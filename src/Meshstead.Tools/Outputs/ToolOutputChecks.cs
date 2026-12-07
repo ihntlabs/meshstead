@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Meshstead.Artifacts;
+using Meshstead.ImageGen;
 using Meshstead.Messages;
 using Meshstead.Rooms;
 using Meshstead.Skills;
@@ -56,7 +57,9 @@ public static class ToolOutputChecks
         var files = services.GetRequiredService<IArtifactFileStore>();
         var settings = services.GetRequiredService<ArtifactSettings>();
         var logger = services.GetRequiredService<ILogger<ExecuteTool>>();
-        var provenance = tool.Name == ShareFileTool ? FileProvenance.Workspace() : FileProvenance.FromTool(tool.Name);
+        var provenance = tool.Name == ShareFileTool ? FileProvenance.Workspace()
+            : tool.Name == ImageGenSetting.ToolName ? FileProvenance.GeneratedBy(tool.Name)
+            : FileProvenance.FromTool(tool.Name);
         var seen = new HashSet<string>(StringComparer.Ordinal);
         // Ids that already name a file: never shown again, and never deleted (they are another part's bytes).
         var claimed = await ClaimedAsync(outputs, services, logger, ct);

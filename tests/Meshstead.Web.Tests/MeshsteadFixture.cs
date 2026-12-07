@@ -47,6 +47,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
     public Connections.GitHubApiStub GitHubApi { get; } = new();
     /// <summary>The search service <c>web_search</c> reaches: every request recorded, every answer scripted.</summary>
     public TestSearch Search { get; } = new();
+    public TestImageGen ImageGen { get; } = new();
     /// <summary>Holds two list saves so that they collide (see <see cref="SaveGate{T}"/>). Disarmed unless a test arms it.</summary>
     public SaveGate<Meshstead.Tools.SharedList> ListGate { get; } = new();
     /// <summary>Holds two room saves so that they collide. Disarmed unless a test arms it.</summary>
@@ -189,6 +190,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
                     new TestMailCalTransport(Ha.TransportOver(sp.GetRequiredService<GuardFloor>()), Ha.Resolver, sp.GetRequiredService<GuardFloor>()));
                 // web_search's transport: a recorder with a scripted answer, so no search leaves the machine.
                 services.AddSingleton<ISearchTransport>(Search);
+                services.AddSingleton<Meshstead.ImageGen.IImageGenTransport>(ImageGen);
                 services.AddSingleton<ISandboxClient>(Sandbox);
                 services.AddSingleton<TimeProvider>(Clock);
                 // Telemetry as the host configured it (no OTLP endpoint): the spans it would export, and where an exporter would send.
@@ -278,6 +280,7 @@ public sealed class MeshsteadFixture : IAsyncLifetime
         Ha.Reset();
         GitHubApi.Reset();
         Search.Reset();
+        ImageGen.Reset();
         Sandbox.Reset();
         Host.Services.GetRequiredService<Meshstead.Web.Preview.PreviewSessionStore>().Clear();
         ListGate.Disarm();

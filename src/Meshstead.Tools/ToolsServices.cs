@@ -98,6 +98,13 @@ public static class ToolsServices
         services.AddSingleton<ISearchProvider, SearxngSearch>();
         services.AddSingleton<ITool, WebSearchTool>();
 
+        services.AddSingleton<Meshstead.Secrets.IKnownSecrets, Meshstead.ImageGen.ImageGenKeySecret>();
+        services.TryAddSingleton<Meshstead.ImageGen.IImageGenTransport, Meshstead.ImageGen.ImageGenTransport>();
+        services.TryAddSingleton<Meshstead.ImageGen.IImageGenProviderResolver, Meshstead.ImageGen.NoImageGenProviderResolver>();
+        services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.OpenAiImageGenProvider>();
+        services.AddSingleton<Meshstead.ImageGen.IImageGenProvider, Meshstead.ImageGen.GeminiImageGenProvider>();
+        services.AddSingleton<ITool, GenerateImageTool>();
+
         services.AddScoped<ListStore>();
         // Checkpoint records, undo and redo (Task 13): the store needs an ISandboxClient, which is always registered below.
         services.AddSingleton<CheckpointLocks>();

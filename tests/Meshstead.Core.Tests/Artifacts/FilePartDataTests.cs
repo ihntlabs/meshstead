@@ -57,6 +57,8 @@ public class FilePartDataTests
     {
         FileProvenance.Workspace().ShouldBe(new FileProvenance("supplied", "workspace", null, "From the agent's workspace"));
         FileProvenance.FromTool("web_fetch").ShouldBe(new FileProvenance("supplied", "tool", "web_fetch", "Fetched by web_fetch"));
+        FileProvenance.GeneratedBy("generate_image").ShouldBe(new FileProvenance("supplied", "tool", "generate_image", "Generated image"));
+        Part(provenance: FileProvenance.GeneratedBy("generate_image")).Summary().ShouldBe("File: plot.png, 84 KB, generated image");
     }
 
     [Theory]
