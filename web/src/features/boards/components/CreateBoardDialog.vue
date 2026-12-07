@@ -60,7 +60,7 @@ function onSubmit() {
         </div>
         <div class="flex flex-col gap-1.5">
           <Label for="board-description">Description</Label>
-          <Textarea id="board-description" v-model="description" maxlength="1000" rows="2" placeholder="Optional scope or workflow notes" />
+          <Textarea id="board-description" v-model="description" maxlength="1000" rows="2" class="max-h-40 resize-y" placeholder="Optional scope or workflow notes" />
         </div>
         <div v-if="sharedRooms.length" class="flex flex-col gap-1.5">
           <Label for="board-scope">Visibility</Label>

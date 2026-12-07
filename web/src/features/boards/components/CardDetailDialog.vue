@@ -214,21 +214,21 @@ function submitComment() {
   <Dialog :open="card !== null" @update:open="(open) => { if (!open) emit('close') }">
     <DialogContent v-if="card" class="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
       <DialogHeader>
-        <DialogTitle class="flex items-center gap-2">
-          <span class="font-mono text-sm text-muted-foreground">#{{ card.number }}</span>
-          <span class="truncate">{{ card.title }}</span>
+        <DialogTitle class="flex min-w-0 items-center gap-2">
+          <span class="shrink-0 font-mono text-sm text-muted-foreground">#{{ card.number }}</span>
+          <span class="min-w-0 truncate">{{ card.title }}</span>
         </DialogTitle>
         <DialogDescription>
           Created by {{ card.createdByName }} ({{ card.createdByKind }})
         </DialogDescription>
       </DialogHeader>
 
-      <div class="flex flex-col gap-4">
+      <div class="flex min-w-0 flex-col gap-4">
         <div
           v-if="card.dispatchStatus !== 'Idle' || card.lastDispatchSummary || (card.linkedRoomId && card.linkedThreadId) || card.assignee?.kind === 'Agent'"
           class="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3 py-2 text-xs"
         >
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             <Badge
               v-if="card.dispatchStatus !== 'Idle'"
               :variant="card.dispatchStatus === 'Failed' ? 'destructive' : 'secondary'"
@@ -239,7 +239,7 @@ function submitComment() {
             <Badge v-if="pinnedWorkspaceAgent" variant="outline" class="font-mono text-[0.6875rem]">
               Workspace: {{ pinnedWorkspaceAgent }}
             </Badge>
-            <span v-if="card.lastDispatchSummary" class="text-muted-foreground">{{ card.lastDispatchSummary }}</span>
+            <span v-if="card.lastDispatchSummary" class="break-words text-muted-foreground">{{ card.lastDispatchSummary }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <Button
@@ -313,11 +313,11 @@ function submitComment() {
           </div>
         </div>
 
-        <div class="flex flex-col gap-2">
+        <div class="flex min-w-0 flex-col gap-2">
           <Label for="detail-title">Title</Label>
           <Input id="detail-title" v-model="title" maxlength="200" />
           <Label for="detail-desc">Description</Label>
-          <Textarea id="detail-desc" v-model="description" rows="3" />
+          <Textarea id="detail-desc" v-model="description" rows="3" class="max-h-56 resize-y" />
           <Label for="detail-labels">Labels (comma-separated)</Label>
           <Input id="detail-labels" v-model="labelsText" />
           <div class="flex justify-end">
@@ -330,14 +330,14 @@ function submitComment() {
         <section class="flex flex-col gap-2 border-t pt-3">
           <h3 class="text-sm font-semibold">Acceptance criteria</h3>
           <ul class="flex flex-col gap-1.5">
-            <li v-for="(item, index) in criteria" :key="item.id ?? index" class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
+            <li v-for="(item, index) in criteria" :key="item.id ?? index" class="flex min-w-0 items-center gap-2 rounded-lg border px-2.5 py-1.5 text-sm">
               <input
                 type="checkbox"
                 :checked="item.checked"
-                class="size-4 rounded border-input accent-primary"
+                class="size-4 shrink-0 rounded border-input accent-primary"
                 @change="toggleCriterion(index)"
               />
-              <span :class="item.checked ? 'flex-1 line-through text-muted-foreground' : 'flex-1'">{{ item.text }}</span>
+              <span :class="item.checked ? 'min-w-0 flex-1 break-words line-through text-muted-foreground' : 'min-w-0 flex-1 break-words'">{{ item.text }}</span>
               <Button type="button" variant="ghost" size="icon" class="size-6" aria-label="Remove criterion" @click="removeCriterion(index)">
                 <Trash2 class="size-3.5" />
               </Button>
@@ -373,18 +373,18 @@ function submitComment() {
             </Button>
           </div>
 
-          <div v-if="activeTab === 'comments'" class="flex flex-col gap-2.5">
-            <div v-for="c in card.comments" :key="c.id" class="rounded-xl border bg-card p-3 text-sm">
+          <div v-if="activeTab === 'comments'" class="flex min-w-0 flex-col gap-2.5">
+            <div v-for="c in card.comments" :key="c.id" class="min-w-0 rounded-xl border bg-card p-3 text-sm">
               <div class="mb-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span class="font-semibold text-foreground">{{ c.authorName }} ({{ c.authorKind }})</span>
                 <time>{{ new Date(c.createdAt).toLocaleString() }}</time>
               </div>
-              <p class="whitespace-pre-wrap">{{ c.body }}</p>
+              <p class="whitespace-pre-wrap break-words">{{ c.body }}</p>
             </div>
             <p v-if="!card.comments.length" class="text-xs text-muted-foreground">No comments yet.</p>
 
-            <form class="flex flex-col gap-2" @submit.prevent="submitComment">
-              <Textarea v-model="commentBody" data-comment-input rows="2" placeholder="Add a comment, review note, or QA result..." />
+            <form class="flex min-w-0 flex-col gap-2" @submit.prevent="submitComment">
+              <Textarea v-model="commentBody" data-comment-input rows="2" class="max-h-40 resize-y" placeholder="Add a comment, review note, or QA result..." />
               <div class="flex items-center justify-between gap-2">
                 <label
                   v-if="card.column !== 'Done' && card.assignee?.kind === 'Agent'"
@@ -404,9 +404,9 @@ function submitComment() {
             </form>
           </div>
 
-          <div v-else class="flex flex-col gap-1.5" data-audit-list>
-            <div v-for="entry in [...card.auditTrail].reverse()" :key="entry.id" class="flex items-baseline justify-between gap-3 rounded-lg border px-3 py-2 text-xs">
-              <span>
+          <div v-else class="flex min-w-0 flex-col gap-1.5" data-audit-list>
+            <div v-for="entry in [...card.auditTrail].reverse()" :key="entry.id" class="flex min-w-0 items-baseline justify-between gap-3 rounded-lg border px-3 py-2 text-xs">
+              <span class="min-w-0 break-words">
                 <span class="font-semibold">{{ entry.actorName }}</span>
                 <span class="text-muted-foreground"> · {{ entry.summary }}</span>
               </span>
