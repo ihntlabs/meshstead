@@ -896,9 +896,9 @@ export const useChat = defineStore('chat', () => {
   }
 
   async function openDirectRoom(personId: string) {
-    const { id } = await chatApi.openDirectRoom(personId)
-    if (!rooms.value.some((r) => r.id === id)) await loadDirectory()
-    return id
+    const { roomId } = await chatApi.openDirectRoom(personId)
+    if (!rooms.value.some((r) => r.id === roomId)) await loadDirectory()
+    return roomId
   }
 
   async function ensureMainThread(roomId: string) {

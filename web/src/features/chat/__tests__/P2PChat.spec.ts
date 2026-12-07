@@ -103,7 +103,7 @@ describe('P2P Chat & Notifications', () => {
 
   it('opens a direct room via POST /api/people/{personId}/direct-room and returns id', async () => {
     const calls = stubFetch({
-      'POST /api/people/p2/direct-room': { status: 200, body: { id: 'dm-2' } },
+      'POST /api/people/p2/direct-room': { status: 200, body: { roomId: 'dm-2' } },
       'GET /api/rooms': { status: 200, body: [makeRoom({ id: 'dm-2', kind: 'Direct', name: 'Bob', people: ['p1', 'p2'] })] },
       'GET /api/people': { status: 200, body: [{ id: 'p1', displayName: 'Alice', role: 'Admin' }, { id: 'p2', displayName: 'Bob', role: 'Member' }] },
       'GET /api/agents': { status: 200, body: [] },
