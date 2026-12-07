@@ -3,9 +3,9 @@ namespace Meshstead.Agents;
 /// <summary>
 /// What an admin did to one agent's setting. Members are only ever appended: the kind is stored as a number.
 /// <see cref="ContainersOn"/> and <see cref="ContainersOff"/> are what the admin set <see cref="AgentDefinition.MachineContainers"/> to.
-/// The default (off, for an agent whose box was never ticked) leaves no row.
+/// <see cref="Created"/> and <see cref="Updated"/> record when an agent was created or updated via the <c>admin_manage_agent</c> tool.
 /// </summary>
-public enum AgentAuditKind { ContainersOn, ContainersOff }
+public enum AgentAuditKind { ContainersOn, ContainersOff, Created, Updated }
 
 /// <summary>
 /// One admin act on an agent, for admins to read: containers inside its machine turned on or off. Ids only, never a name or text; kept
