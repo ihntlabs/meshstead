@@ -63,6 +63,11 @@ async function mountCard(view: unknown, routes: Parameters<typeof stubApi>[0] = 
     [PUT]: { status: 204 },
     [DELETE]: { status: 204 },
     [TEST]: { status: 200, body: { configured: true, reachable: true, statusCode: 200, latencyMs: 42 } },
+    'GET /api/people': { status: 200, body: [] },
+    'GET /api/admin/rooms': { status: 200, body: [] },
+    'GET /api/admin/agents': { status: 200, body: [] },
+    'GET /api/admin/groups': { status: 200, body: [] },
+    'GET /api/admin/memory-provider/banks': { status: 200, body: { computedBanks: [] } },
     ...routes,
   })
   const client = testQueryClient()
@@ -86,7 +91,6 @@ describe('ExternalMemoryCard', () => {
   })
 
   afterEach(() => {
-    document.body.innerHTML = ''
     vi.restoreAllMocks()
   })
 
@@ -122,6 +126,8 @@ describe('ExternalMemoryCard', () => {
       apiKey: 'secret-ext-key-123456',
       mode: 'ReplaceRecall',
       timeoutSeconds: 7,
+      isolatePrivateByAgent: false,
+      bankMappings: [],
     })
     expect(toast.success).toHaveBeenCalledWith('External memory provider saved.')
     wrapper.unmount()
