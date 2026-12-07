@@ -471,40 +471,57 @@ internal static class CommandRun
     {
         var hasBrokered = !string.IsNullOrEmpty(sshAgentHost) || brokeredKeys is { Count: > 0 };
         if (sshKeyEnvVars.Count == 0 && string.IsNullOrEmpty(sshConfig) && !hasBrokered) return command;
+
         var sb = new StringBuilder();
-        sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" && trap '[ -n \"${__ms_ssh_agent_pid:-}\" ] && kill \"$__ms_ssh_agent_pid\" 2>/dev/null || true; rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM");
+        sb.Append("__ms_ssh_dir=\"$(mktemp -d /tmp/meshstead-ssh.XXXXXX)\" || exit 1\n");
+        sb.Append("trap '[ -n \"${__ms_ssh_agent_pid:-}\" ] && kill \"$__ms_ssh_agent_pid\" 2>/dev/null || true; rm -rf \"$__ms_ssh_dir\"' EXIT INT TERM\n");
+
         if (brokeredKeys is { Count: > 0 })
         {
             foreach (var key in brokeredKeys)
             {
                 var pubB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(key.PublicKeyLine.TrimEnd('\n') + "\n"));
-                sb.Append($" && printf '%s' '{pubB64}' | base64 -d > \"$__ms_ssh_dir/{key.Name}.pub\"")
-                  .Append($" && chmod 644 \"$__ms_ssh_dir/{key.Name}.pub\"")
-                  .Append($" && export {key.Name}_FILE=\"$__ms_ssh_dir/{key.Name}.pub\"");
+                sb.Append($"printf '%s' '{pubB64}' | base64 -d > \"$__ms_ssh_dir/{key.Name}.pub\" || exit 1\n")
+                  .Append($"chmod 644 \"$__ms_ssh_dir/{key.Name}.pub\" || exit 1\n")
+                  .Append($"export {key.Name}_FILE=\"$__ms_ssh_dir/{key.Name}.pub\"\n");
             }
         }
+
         if (!string.IsNullOrEmpty(sshAgentHost))
         {
-            sb.Append($" && socat UNIX-LISTEN:\"$__ms_ssh_dir/agent.sock\",mode=600,fork \"PROXY:127.0.0.1:{sshAgentHost}:22,proxyport=${{MESHSTEAD_PROXY_PORT:-3128}}\" </dev/null >/dev/null 2>&1 & __ms_ssh_agent_pid=$!")
-              .Append(" && __ms_i=0 && while [ ! -S \"$__ms_ssh_dir/agent.sock\" ] && [ \"$__ms_i\" -lt 50 ]; do sleep 0.02; __ms_i=$((__ms_i+1)); done")
-              .Append(" && export SSH_AUTH_SOCK=\"$__ms_ssh_dir/agent.sock\"");
+            // Keep background '&' on its own statement; chaining '&&' before '&' backgrounds the whole pipeline.
+            sb.Append($"socat UNIX-LISTEN:\"$__ms_ssh_dir/agent.sock\",mode=600,fork \"PROXY:127.0.0.1:{sshAgentHost}:22,proxyport=${{MESHSTEAD_PROXY_PORT:-3128}}\" </dev/null >/dev/null 2>&1 &\n")
+              .Append("__ms_ssh_agent_pid=$!\n")
+              .Append("__ms_i=0; while [ ! -S \"$__ms_ssh_dir/agent.sock\" ] && [ \"$__ms_i\" -lt 50 ]; do sleep 0.02; __ms_i=$((__ms_i+1)); done\n")
+              .Append("export SSH_AUTH_SOCK=\"$__ms_ssh_dir/agent.sock\"\n");
         }
+
         foreach (var keyVar in sshKeyEnvVars)
         {
-            sb.Append($" && printf '%s\\n' \"${keyVar}\" > \"$__ms_ssh_dir/{keyVar}\"")
-              .Append($" && chmod 600 \"$__ms_ssh_dir/{keyVar}\"")
-              .Append($" && export {keyVar}_FILE=\"$__ms_ssh_dir/{keyVar}\"")
-              .Append($" MESHSTEAD_SSH_KEYS=\"${{MESHSTEAD_SSH_KEYS:+$MESHSTEAD_SSH_KEYS:}}$__ms_ssh_dir/{keyVar}\"")
-              .Append($" && unset {keyVar}");
+            sb.Append($"printf '%s\\n' \"${keyVar}\" > \"$__ms_ssh_dir/{keyVar}\" || exit 1\n")
+              .Append($"chmod 600 \"$__ms_ssh_dir/{keyVar}\" || exit 1\n")
+              .Append($"export {keyVar}_FILE=\"$__ms_ssh_dir/{keyVar}\" MESHSTEAD_SSH_KEYS=\"${{MESHSTEAD_SSH_KEYS:+$MESHSTEAD_SSH_KEYS:}}$__ms_ssh_dir/{keyVar}\"\n")
+              .Append($"unset {keyVar}\n");
         }
+
         if (!string.IsNullOrEmpty(sshConfig))
         {
             var b64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(sshConfig));
-            sb.Append($" && printf '%s' '{b64}' | base64 -d | sed \"s/{NetworkEndpointHelper.ProxyPortPlaceholder}/${{MESHSTEAD_PROXY_PORT:-3128}}/g\" > \"$__ms_ssh_dir/ssh_config\"")
-              .Append(" && chmod 600 \"$__ms_ssh_dir/ssh_config\"")
-              .Append(" && export MESHSTEAD_SSH_CONFIG=\"$__ms_ssh_dir/ssh_config\"");
+            sb.Append($"printf '%s' '{b64}' | base64 -d | sed \"s/{NetworkEndpointHelper.ProxyPortPlaceholder}/${{MESHSTEAD_PROXY_PORT:-3128}}/g\" > \"$__ms_ssh_dir/ssh_config\" || exit 1\n")
+              .Append("chmod 600 \"$__ms_ssh_dir/ssh_config\" || exit 1\n")
+              .Append("export MESHSTEAD_SSH_CONFIG=\"$__ms_ssh_dir/ssh_config\"\n");
+
+            // Ensure ssh/scp/sftp honor MESHSTEAD_SSH_CONFIG even on older guest root images.
+            sb.Append("mkdir -p \"$__ms_ssh_dir/bin\" || exit 1\n");
+            foreach (var tool in new[] { "ssh", "scp", "sftp" })
+            {
+                var shim = $"#!/bin/sh\nhas_cfg=0\nfor a in \"$@\"; do case \"$a\" in --) break ;; -F|-F?*) has_cfg=1 ;; esac; done\nif [ \"$has_cfg\" -eq 0 ] && [ -n \"${{MESHSTEAD_SSH_CONFIG:-}}\" ] && [ -r \"${{MESHSTEAD_SSH_CONFIG}}\" ]; then set -- -F \"${{MESHSTEAD_SSH_CONFIG}}\" \"$@\"; fi\nif [ -x /usr/local/bin/{tool} ]; then exec /usr/local/bin/{tool} \"$@\"; fi\nexec /usr/bin/{tool} \"$@\"\n";
+                var shimB64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(shim));
+                sb.Append($"printf '%s' '{shimB64}' | base64 -d > \"$__ms_ssh_dir/bin/{tool}\" && chmod 755 \"$__ms_ssh_dir/bin/{tool}\" || exit 1\n");
+            }
+            sb.Append("export PATH=\"$__ms_ssh_dir/bin:$PATH\"\n");
         }
-        sb.Append(" || exit 1\n");
+
         sb.Append(command);
         return sb.ToString();
     }
